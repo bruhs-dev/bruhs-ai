@@ -16,28 +16,63 @@ cd crates/bruhs-server && cargo run        # API on :3001
 cargo run -p bruhs-desktop          # native app
 cargo run -p bruhs-capture          # capture daemon on :3002 (macOS)
 cargo run -p bruhs-mcp              # MCP server over stdio
-cd site && npm test           # landing page (Node 22.18+)
+cd site && npm test           # landing page (Node 22.23.4+)
 ```
+
+## Commit subjects
+
+Use an imperative summary with a type and an optional scope. For example,
+`fix(core): preserve mail events with equal timestamps` or
+`perf(desktop,models): reuse filtered diff rows`. Use `!` for breaking changes.
+Move details to the body when the subject runs past 100 characters.
+
+`python3 scripts/check_commit.py --history HEAD` reports on recent commits.
+For opt-in feedback, add the following line to an executable local
+`commit-msg` hook. Keep any existing hook commands.
+
+```sh
+python3 scripts/check_commit.py "$1"
+```
+
+The default gives advice. Add `--strict` to reject malformed headers and
+unknown types locally. Length stays advisory. Git-generated merge, revert,
+and autosquash subjects are accepted.
 
 ## The gate
 
-`scripts/gate.sh` must pass before anything merges to `main`
-(`--quick` runs fmt, clippy and tests only). Each step's output goes to
-`target/gate/<step>.log`.
+Run `scripts/gate.sh` before merging to `main`. Logs go to
+`target/gate/<step>.log`. Install the pinned Rust toolchain and its targets,
+Python 3.11+, Node 22.23.4+ and npm. Run `npm ci` in both `site` and
+`mobile-expo`. The full run also needs ShellCheck, actionlint and cargo-deny.
+Missing required checks fail the gate.
 
-| Step | Command |
+| Both modes | Coverage |
 |---|---|
-| `fmt` | `cargo fmt --all --check` |
-| `clippy` | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` |
-| `test` | `cargo test --workspace --locked` |
-| `wasm-check` | `cargo check -p bruhs-models -p bruhs-backup --target wasm32-unknown-unknown --locked` |
-| `bench-check` | `scripts/task-bench.sh --self-check` (no agent, no tokens) |
-| `desktop-release` | `cargo check -p bruhs-desktop --release --locked` |
-| `rustdoc` | `cargo doc --workspace --no-deps` with `-D warnings` |
-| `deny` | `cargo deny check` (skipped if `cargo-deny` isn't installed) |
+| `fmt`, `clippy`, `test` | Workspace formatting, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
+| `wasm-check` | Models and backup on wasm32-unknown-unknown |
+| `node-install`, `site-test`, `site-types`, `mobile` | Installed versions against both lockfiles, site build and tests, Expo reference tests, TypeScript checks for both |
+| `mobile-targets` | iOS simulator lint and Android checks when the corresponding Rust targets are installed. Check this log for skips. Android requires the NDK. |
+| `bench-check`, `bench-integrity`, `bench-extra`, `script-tests` | Task fixture self-checks, Python benchmark and tooling suites, embedded notice versions |
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on hosted
-Linux and macOS runners when started from the Actions tab.
+| Full run only (omitted by `--quick`) | Coverage |
+|---|---|
+| `shellcheck`, `actionlint`, `inventory` | Tracked shell scripts at warning severity, workflow lint, performance action discovery |
+| `bench-projects`, `workbench-flow` | Locked metadata for standalone crates, unit tests for SSE, transcription and native parity, isolated server acceptance with a synthetic provider |
+| `desktop-release`, `rustdoc`, `deny` | Release check, workspace docs with warnings denied, dependency policy |
+| `npm-audit` | Registry checks for both npm lockfiles. High or critical reports fail the gate. |
+
+The workbench gate keeps reports, hashes and failed binaries. Standalone
+campaigns retain the executable by default. For low disk usage, set
+`CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`
+before building. Switching profiles can cause a rebuild.
+
+GitHub Actions runs manually. Its Linux and macOS jobs select platform-specific
+packages and features. The local gate covers additional packages and tooling.
+
+After dependency updates, refresh the embedded Settings catalog with
+`scripts/third-party-licenses.sh target/THIRD_PARTY_LICENSES` and copy
+the resulting ZIP to `crates/bruhs-desktop/assets/THIRD_PARTY_LICENSES.zip`.
+Review the changed components before committing.
 
 ## Code rules
 
@@ -48,8 +83,13 @@ Linux and macOS runners when started from the Actions tab.
   fail the gate. Use `From`/`TryFrom`, `EpochMs` for timestamps, or
   `bruhs_models::num` (`to_f64_lossy`, `to_u32_saturating`, …) when rounding
   is the intent.
-- Dependencies must pass `cargo deny check`: permissive licenses only, no
-  open advisories.
+- Dependencies must pass `cargo deny check` under the license allowlist
+  and advisory policy in [deny.toml](deny.toml). The list includes MPL-2.0.
+  The advisory policy has no exceptions. Check the resolved tree for
+  all targets when updating platform dependencies.
+- The site temporarily overrides css-what under SVGO. Remove that override
+  when SVGO and css-select both resolve a fixed parser (8.1.0 or later).
+  Run `npm audit` from both `site` and `mobile-expo` after dependency updates.
 
 ## Design rules
 
@@ -125,12 +165,30 @@ The release script checks the native binaries' commit and version, bundles the l
   assets change, copy that archive into `crates/bruhs-desktop/assets/` for source builds.
 - `BRUHS_RELEASE_VERSION`, set by the bundle script, makes a build a release:
   it then updates from GitHub releases instead of git.
-- The icon is `packaging/macos/AppIcon.icns`, generated from
-  `packaging/macos/AppIcon.svg` and `AppIcon-small.svg` (written by
-  `site/brand/logo.mjs`) by `packaging/macos/make-icon.sh`.
 - gpui's `sum_tree` depends on zed's GPL-3.0 `ztracing`; the workspace patches
   it to the no-op `third_party/ztracing-noop` so the shipped binaries stay
   MIT.
+
+## Logos and icons
+
+Keep Bruhs logos and icons in SVG and use the SVG directly wherever supported.
+Generate required platform formats from those sources. The site and in-app
+mark come from `node site/brand/logo.mjs`. All launcher sizes and the favicon
+use the same 640-dot B Clean artwork in `packaging/icons/master.svg`.
+
+After changing the launcher SVG, regenerate the tracked exports from the repo
+root with librsvg and ImageMagick installed. The Mac command also needs iconutil.
+
+```sh
+bash packaging/macos/make-icon.sh
+bash packaging/windows/make-icon.sh
+bash packaging/icons/render-mobile.sh
+sh site/brand/render.sh --icons-only
+```
+
+Linux packaging installs a scalable SVG and fixed-size PNGs. The tasks web
+app serves the master SVG with a PNG fallback. Keep mobile artwork square
+and opaque so the system can apply its own mask.
 
 ## Third-party code
 
