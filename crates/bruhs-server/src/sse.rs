@@ -224,15 +224,14 @@ where
             }
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => {
-                if let Some((interval, sleep)) = &mut this.keep_alive {
-                    if sleep.as_mut().poll(cx).is_ready() {
-                        sleep
-                            .as_mut()
-                            .reset(tokio::time::Instant::now() + *interval);
-                        return Poll::Ready(Some(Ok(Bytes::from_static(KEEP_ALIVE_BYTES))));
-                    }
-                }
-                Poll::Pending
+                let Some((interval, sleep)) = &mut this.keep_alive else {
+                    return Poll::Pending;
+                };
+                std::task::ready!(sleep.as_mut().poll(cx));
+                sleep
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + *interval);
+                Poll::Ready(Some(Ok(Bytes::from_static(KEEP_ALIVE_BYTES))))
             }
         }
     }

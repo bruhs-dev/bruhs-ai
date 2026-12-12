@@ -7,9 +7,10 @@ edition = "2024"
 
 [dependencies]
 axum = { version = "=0.8.9", features = ["json", "ws"] }
+futures-core = "=0.3.32"
 futures-util = { version = "=0.3.32", features = ["sink"] }
 serde = { version = "=1.0.228", features = ["derive", "rc"] }
-serde_json = "=1.0.149"
+serde_json = { version = "=1.0.149", features = ["raw_value"] }
 sha2 = "=0.10.9"
 simdutf8 = "=0.1.5"
 tokio = { version = "=1.54.1", features = ["full"] }
@@ -24,6 +25,3 @@ count-allocations = []
 opt-level = 3
 lto = true
 codegen-units = 1
-
-[patch.crates-io]
-axum = { path = "../../third_party/axum" }

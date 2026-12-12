@@ -2,17 +2,23 @@
 
 This standalone probe compares task-event construction methods and checks their exact raw SSE output. It helped identify repeated per-field framing work, the memory cost of a full temporary JSON string and the Unicode cost of checked string adapters. It measures the constructor, not a complete HTTP request.
 
-From the repository root, run:
+For a quick byte-contract check from the repository root, run
+
+```sh
+cargo test --locked --manifest-path bench/sse-encoding-probe/Cargo.toml --target-dir target --all-features
+```
+
+For the full study, run
 
 ```sh
 python3 bench/sse-encoding-probe/run.py target/task-sse-study-new
 ```
 
-Use a new output directory under `target`, relative to the repository root. The runner retains source snapshots, build/test logs, executable hashes, raw intervals and separate allocation observations. It builds both executables before measuring, checks for other builders/performance executables and holds Cargo locks during four fresh processes: two timing processes and two allocation processes. Forward and reverse runs change method and case order. It never launches the application or calls providers.
+Use a new output directory under `target`, relative to the repository root. The runner retains source snapshots, Cargo artifact messages, build/test logs, executable hashes, raw intervals and separate allocation observations. It selects each executable by manifest and feature set, then checks its hash before and after each run. The runner checks for competing builders and holds Cargo's build, compatibility and artifact locks for host, selected target and WebAssembly profiles throughout the four processes. Timing and allocation each run once in forward order and once in reverse order. The study never launches the application or calls providers.
 
 The probe imports the actual `bruhs-core` task wire-model definitions. Ordinary and escaped fixtures contain 0, 1, 2, 8, 32, 200 or 10,001 tasks. Additional single-task fixtures contain a long CRLF log, a 64 KiB ASCII field or a 64 KiB Unicode field. All run as named and unnamed events, giving 34 case/count variants. Generated IDs and times are fixed synthetic data; frame hashes need no normalization.
 
-Nine methods cover the original `json_data`, a full JSON-string temporary, five checked buffer sizes, a SIMD-checked buffer and the borrowed byte-writer buffer. The 8 KiB byte writer is the selected application candidate. The earlier checked-buffer sweep covered 256 through 16,384 bytes; the byte adapter is validated at 8 KiB. That configuration is not a universal optimum or an event-size limit.
+Eight methods use registry Axum. They include its stock `json_data`, a full JSON-string temporary, five checked buffer sizes and a SIMD-checked buffer. The ninth method, `byte-buffer-8192`, calls `Event::json_data` from the production [server SSE module](../../crates/bruhs-server/src/sse.rs). Each implementation uses its own response stream for validation. The production default is 8 KiB. The probe's standalone lockfile pins dependencies separately from the application workspace.
 
 Timing retains 30 constructor intervals after five warmups per method/case/process. Across the two timing processes there are 18,360 primary intervals and 3,060 excluded warmups. Turning the returned `Event` into an HTTP/SSE body, adding its final frame separator, collecting that body, raw-frame validation, hashing and event destruction are outside those intervals. The allocation executable instead records constructor and destruction together in each observation, with 612 observations across the two orders. It does not produce timing samples.
 

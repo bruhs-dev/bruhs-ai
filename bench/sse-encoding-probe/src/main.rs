@@ -16,6 +16,12 @@ mod allocations;
 mod buffered;
 #[expect(
     dead_code,
+    reason = "the constructor study does not exercise keep-alive configuration or plain text"
+)]
+#[path = "../../../crates/bruhs-server/src/sse.rs"]
+mod production;
+#[expect(
+    dead_code,
     reason = "the production module also defines unrelated TaskEvent variants"
 )]
 #[path = "../../../crates/bruhs-core/src/models/task.rs"]
@@ -55,11 +61,18 @@ const METHODS: [Method; 9] = [
     Method::ByteBuffer8192,
 ];
 
+// Keep both events unfinalized until the constructor measurement ends.
+#[derive(Debug)]
+enum Encoded {
+    Axum(Event),
+    Production(production::Event),
+}
+
 fn construct<T: Serialize + ?Sized>(
     tasks: &T,
     method: Method,
     named: bool,
-) -> Result<Event, String> {
+) -> Result<Encoded, String> {
     let event = match method {
         Method::JsonData => Event::default()
             .json_data(tasks)
@@ -73,20 +86,22 @@ fn construct<T: Serialize + ?Sized>(
         Method::Buffer8192 => buffered::event::<_, false>(tasks, 8192)?,
         Method::Buffer16384 => buffered::event::<_, false>(tasks, 16384)?,
         Method::SimdBuffer8192 => buffered::event::<_, true>(tasks, 8192)?,
-        Method::ByteBuffer8192 => byte_event(tasks, 8192)?,
+        Method::ByteBuffer8192 => {
+            let event = production::Event::default()
+                .json_data(tasks)
+                .map_err(|error| error.to_string())?;
+            return Ok(Encoded::Production(if named {
+                event.event("tasks")
+            } else {
+                event
+            }));
+        }
     };
-    Ok(if named { event.event("tasks") } else { event })
-}
-
-fn byte_event<T: Serialize + ?Sized>(data: &T, capacity: usize) -> Result<Event, String> {
-    use std::io::Write as _;
-    let mut event = Event::default().into_data_writer();
-    {
-        let mut writer = std::io::BufWriter::with_capacity(capacity, event.as_io_write());
-        serde_json::to_writer(&mut writer, data).map_err(|error| error.to_string())?;
-        writer.flush().map_err(|error| error.to_string())?;
-    }
-    Ok(event.into_event())
+    Ok(Encoded::Axum(if named {
+        event.event("tasks")
+    } else {
+        event
+    }))
 }
 
 async fn byte_contracts() {
@@ -99,13 +114,19 @@ async fn byte_contracts() {
             .json_data(&raw)
             .expect("reference raw JSON");
         assert_eq!(
-            frame_bytes(byte_event(&raw, capacity).expect("buffered raw JSON")).await,
+            production::Event::default()
+                .json_data_buffered(&raw, capacity)
+                .expect("buffered raw JSON")
+                .finalize(),
             frame_bytes(old).await
         );
         let text = json!({"text": "aΩ😀中\r\n\0z", "empty": []});
         let old = Event::default().json_data(&text).expect("reference JSON");
         assert_eq!(
-            frame_bytes(byte_event(&text, capacity).expect("buffered JSON")).await,
+            production::Event::default()
+                .json_data_buffered(&text, capacity)
+                .expect("buffered JSON")
+                .finalize(),
             frame_bytes(old).await
         );
     }
@@ -157,10 +178,21 @@ async fn frame_bytes(event: Event) -> Vec<u8> {
     frame.to_vec()
 }
 
-async fn validate(event: Event, expected: &[u8]) {
+async fn validate(event: Encoded, expected: &[u8]) {
+    let frame = match event {
+        Encoded::Axum(event) => frame_bytes(event).await,
+        Encoded::Production(event) => {
+            let body = production::Sse::new(futures_util::stream::iter([Ok(event)]))
+                .into_response()
+                .into_body();
+            axum::body::to_bytes(body, usize::MAX)
+                .await
+                .expect("complete production SSE body")
+                .to_vec()
+        }
+    };
     assert_eq!(
-        frame_bytes(event).await,
-        expected,
+        frame, expected,
         "every raw SSE byte, including escapes and named-field ordering"
     );
 }
@@ -184,6 +216,23 @@ fn error_contract() {
             assert_eq!(old, candidate);
         }
         assert_eq!(old, "fixture serialization refused");
+    }
+}
+
+#[tokio::test]
+async fn all_encoders_match_exact_task_frames() {
+    for (shape, records) in [("ordinary", 0), ("escaped", 2), ("large-unicode", 1)] {
+        let tasks = tasks(records, shape);
+        for named in [false, true] {
+            let expected = expected(&tasks, named);
+            for method in METHODS {
+                validate(
+                    construct(&tasks, method, named).expect("task event"),
+                    &expected,
+                )
+                .await;
+            }
+        }
     }
 }
 
@@ -274,6 +323,6 @@ async fn main() {
         }
     }
     println!(
-        "SSE_CONTRACTS complete raw frames,UTF-8/CR/LF/quotes/NUL,empty arrays,named-field order andpartial-error propagation passed"
+        "SSE_CONTRACTS complete raw frames, UTF-8/CR/LF/quotes/NUL, empty arrays, named-field order and partial-error propagation passed"
     );
 }
