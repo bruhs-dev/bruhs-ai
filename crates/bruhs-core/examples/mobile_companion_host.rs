@@ -142,11 +142,11 @@ impl Desktop {
                 });
             }
             if std::env::args().any(|arg| arg == "--long-inbox") {
-                for index in 1..=24 {
-                    let mut sample = inbox[index % 4].clone();
+                for index in 1_u16..=24 {
+                    let mut sample = inbox[usize::from(index % 4)].clone();
                     sample.id = format!("sample-{index}");
                     sample.title = format!("{} #{index}", sample.title);
-                    sample.updated_at_ms -= index as i64 * 60000;
+                    sample.updated_at_ms -= i64::from(index) * 60000;
                     inbox.push(sample);
                 }
             }
@@ -163,7 +163,11 @@ impl Desktop {
 
     fn read(&mut self, read: MobileRead) -> MobileResult<MobileReadReply> {
         if let Some(at) = self.sent_at {
-            let row = self.snapshot.messages.last_mut().unwrap();
+            let row = self
+                .snapshot
+                .messages
+                .last_mut()
+                .ok_or_else(|| MobileError::Invalid("Missing simulated agent reply".into()))?;
             let elapsed = at.elapsed().as_secs();
             if elapsed >= 3 {
                 row.text = "Your reply reached the desktop. The conversation is up to date.".into();
@@ -333,7 +337,7 @@ impl Desktop {
             _ => {
                 return Err(MobileError::Conflict(
                     "This fixture request has changed.".into(),
-                ))
+                ));
             }
         }
         Ok(MobileCommandOutcome::Accepted { queued: false })
