@@ -107,7 +107,7 @@ impl Workspace {
                     "This computer",
                     "",
                     on_press_view(
-                        shortcut_button("view-local-shortcuts", "View keybindings", state.busy),
+                        shortcut_button("view-local-shortcuts", "View shortcuts", state.busy),
                         cx,
                         |this, _, cx| this.view_host_shortcuts(None, cx),
                     )
@@ -137,7 +137,7 @@ impl Workspace {
                         .child(on_press_view(
                             shortcut_button(
                                 format!("view-shortcuts-{id}"),
-                                "View keybindings",
+                                "View shortcuts",
                                 state.busy,
                             ),
                             cx,
@@ -196,9 +196,10 @@ impl Workspace {
             div().child(on_press_view(
                 shortcut_button(
                     "link-shortcut-host",
-                    "Link keybindings",
+                    "Link",
                     state.busy || state.retry.is_some(),
-                ),
+                )
+                .aria_label("Link keyboard shortcuts"),
                 cx,
                 |this, w, cx| {
                     this.open_shortcut_link(None, w, cx);
@@ -207,7 +208,7 @@ impl Workspace {
         };
         rows.push(self.settings_row(
             "settings-linked-shortcuts",
-            "Shared keybindings",
+            "Shared keyboard shortcuts",
             state.error.as_deref().unwrap_or_default(),
             controls.into_any_element(),
         ));

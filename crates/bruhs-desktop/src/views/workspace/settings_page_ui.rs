@@ -1660,8 +1660,9 @@ impl Workspace {
                 .settings_keybindings()
                 .iter()
                 .any(|rule| rule.command == command);
-            self.keybinding_filter
-                .update(cx, |input, cx| input.set_value(command.clone(), window, cx));
+            self.keybinding_filter.update(cx, |input, cx| {
+                input.set_value(keybindings_ui::command_label(&command), window, cx)
+            });
             if !assigned {
                 self.open_new_binding_for(Some(command), window, cx);
             }
@@ -3330,7 +3331,7 @@ mod ui_audit_tests {
         cx.run_until_parked();
         workspace.read_with(cx, |ws, cx| {
             assert_eq!(ws.settings_section, SettingsSection::Keyboard);
-            assert_eq!(ws.keybinding_filter.read(cx).value().as_ref(), "chat.new");
+            assert_eq!(ws.keybinding_filter.read(cx).value().as_ref(), "New thread");
             assert_eq!(
                 ws.keybinding_draft
                     .as_ref()

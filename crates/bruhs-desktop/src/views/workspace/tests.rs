@@ -3285,20 +3285,19 @@ fn settings_records_a_dictation_shortcut_and_applies_the_voice_model_to_chats(
         for thread in &workspace.threads {
             assert_eq!(thread.chat.read(cx).dictation_prefs, saved);
         }
-        workspace.set_settings_section(super::SettingsSection::Keyboard, cx);
-        let index = workspace
-            .keybindings
-            .iter()
-            .position(|rule| rule.command == "voice.dictate")
-            .unwrap();
-        workspace
-            .keybinding_filter
-            .update(cx, |input, cx| input.set_value("voice.dictate", window, cx));
-        workspace.select_keybinding(index, window, cx);
     });
     cx.run_until_parked();
-    click_debug_selector(cx, "desktop-record-shortcut");
+    click_debug_selector(cx, "voice-edit-shortcut");
     cx.run_until_parked();
+    workspace.read_with(cx, |ws, cx| {
+        assert_eq!(ws.settings_section, super::SettingsSection::Keyboard);
+        assert_eq!(
+            ws.keybinding_filter.read(cx).value().as_ref(),
+            "Start dictation"
+        );
+    });
+    assert_no_rendered_bounds(cx, "shortcut-options-voice.dictate");
+    assert_rendered_bounds(cx, "desktop-record-shortcut");
     press_key(
         cx,
         if cfg!(target_os = "macos") {
@@ -3472,8 +3471,14 @@ fn settings_new_keybinding_previews_conflicts_and_applies_only_on_save(
             },
         );
         assert_rendered_bounds(cx, "keybinding-new-conflict");
+        // Keeping focus on the recorder must not replace the captured chord.
+        press_key(cx, "z");
+        cx.run_until_parked();
+        assert_rendered_bounds(cx, "keybinding-new-conflict");
         click(cx, "keybinding-new-record");
         press_key(cx, "escape");
+        cx.run_until_parked();
+        assert_rendered_bounds(cx, "keybinding-new-conflict");
         workspace.read_with(cx, |ws, _| assert!(ws.keybinding_draft.is_some()));
         click(cx, "keybinding-new-record");
         press_key(cx, shortcut);

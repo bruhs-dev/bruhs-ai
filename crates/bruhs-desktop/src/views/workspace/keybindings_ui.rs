@@ -258,19 +258,15 @@ fn intercept_keybinding(
         });
         return;
     }
-    let focused_draft = ws
-        .keybinding_draft
-        .as_ref()
-        .is_some_and(|draft| draft.focus.is_focused(window));
-    let active = if focused_draft
-        && (event.keystroke.key != "tab" || ws.keybinding_recording == Some(BindingEditor::New))
-    {
-        Some(BindingEditor::New)
-    } else {
-        ws.keybinding_recording.filter(|editor| {
-            *editor == BindingEditor::Existing && ws.keybinding_record_focus.is_focused(window)
-        })
-    };
+    // Focus stays on the recorder after a chord. Only capture another key
+    // when the user explicitly starts recording again.
+    let active = ws.keybinding_recording.filter(|editor| match editor {
+        BindingEditor::New => ws
+            .keybinding_draft
+            .as_ref()
+            .is_some_and(|draft| draft.focus.is_focused(window)),
+        BindingEditor::Existing => ws.keybinding_record_focus.is_focused(window),
+    });
     if let Some(editor) = active {
         window.prevent_default();
         cx.stop_propagation();
@@ -317,10 +313,6 @@ fn intercept_keybinding(
                 }
             } else if editor == BindingEditor::Existing {
                 this.keybinding_edit_open = false;
-            } else if editor == BindingEditor::New {
-                if let Some(draft) = &mut this.keybinding_draft {
-                    draft.key.clear();
-                }
             }
             cx.notify();
         });
@@ -692,6 +684,21 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(super) fn record_existing_shortcut(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !self.linked_keybindings.editable() || index >= self.settings_keybindings().len() {
+            return;
+        }
+        self.keybinding_draft = None;
+        self.select_keybinding(index, window, cx);
+        self.keybinding_recording = Some(BindingEditor::Existing);
+        self.keybinding_record_focus.focus(window, cx);
+    }
+
     fn valid_binding_change(&self, cx: &App) -> bool {
         let Some(row) = self.settings_keybindings().get(self.keybinding_index) else {
             return false;
@@ -835,7 +842,7 @@ impl Workspace {
         )
         .debug_selector(|| "desktop-keybindings-add".into())
         .track_focus(&self.keybinding_add_focus)
-        .aria_label("Add keybinding")
+        .aria_label("Add shortcut")
         // A 12px plus beside the small button's 12px words.
         .child(
             gpui::svg()
@@ -850,8 +857,6 @@ impl Workspace {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .px_3()
-            .py_2()
             .child(
                 div().flex_1().min_w(px(130.)).child(
                     Input::new(&self.keybinding_filter)
@@ -905,7 +910,11 @@ impl Workspace {
                 );
                 let scope = rule.when.as_deref().unwrap_or("");
                 super::palette_ui::text_matches_query(
-                    &format!("{label} {command} {} {displayed} {named} {scope}", rule.key),
+                    &format!(
+                        "{label} {command} {} {displayed} {named} {scope} {}",
+                        rule.key,
+                        scope_label(scope)
+                    ),
                     &query,
                 )
             }) {
@@ -913,8 +922,8 @@ impl Workspace {
             }
             let group = match command.split('.').next().unwrap_or("") {
                 "thread" | "chat" => 1,
-                "composer" | "draft" | "model" | "effort" => 2,
-                "workspace" | "project" | "git" | "terminal" => 3,
+                "composer" | "draft" | "model" | "effort" | "voice" | "mention" => 2,
+                "workspace" | "project" | "git" | "terminal" | "branch" | "worktree" => 3,
                 _ => 0,
             };
             groups[group].push(self.shortcut_row(&indices, &label, &defaults, cx));
@@ -1058,16 +1067,22 @@ impl Workspace {
                 ButtonState::disabled_if(!editable),
             )
             .debug_selector(move || format!("shortcut-key-{index}"));
-            let button = shortcut_caps(button, &rule.key, &format!("Change {label} shortcut"));
+            let action = if !editable {
+                "View"
+            } else if rule.key.is_empty() {
+                "Set"
+            } else {
+                "Change"
+            };
+            let button = if !editable && rule.key.is_empty() {
+                button
+                    .aria_label(format!("{label}, unassigned"))
+                    .child("Unassigned")
+            } else {
+                shortcut_caps(button, &rule.key, &format!("{action} {label} shortcut"))
+            };
             let button = bruhs_ui::press::on_press_view(button, cx, move |ws, w, cx| {
-                if !ws.linked_keybindings.editable() {
-                    return;
-                }
-                ws.keybinding_draft = None;
-                ws.select_keybinding(index, w, cx);
-                ws.keybinding_recording = Some(BindingEditor::Existing);
-                ws.keybinding_record_focus.focus(w, cx);
-                cx.notify();
+                ws.record_existing_shortcut(index, w, cx);
             });
             if index != first {
                 keys = keys.child(
@@ -1108,11 +1123,15 @@ impl Workspace {
         if editable {
             let id = format!("shortcut-options-{}", rules[first].command);
             let (toggle, select) = self.settings_dropdown_handlers(id.clone(), cx);
-            let mut options = vec![DropdownOption {
-                value: "add".into(),
-                label: "Add another shortcut".into(),
-                description: None,
-            }];
+            let unassigned = indices.len() == 1 && rules[first].key.is_empty();
+            let mut options = Vec::new();
+            if !unassigned {
+                options.push(DropdownOption {
+                    value: "add".into(),
+                    label: "Add another shortcut".into(),
+                    description: None,
+                });
+            }
             let mut originals = defaults
                 .iter()
                 .filter(|r| r.command == rules[first].command);
@@ -1123,7 +1142,7 @@ impl Workspace {
                 let scope = rule
                     .when
                     .as_ref()
-                    .map(|s| format!(" ({s})"))
+                    .map(|s| format!(" ({})", scope_label(s)))
                     .unwrap_or_default();
                 let suffix = if indices.len() > 1 {
                     format!(" {key}{scope}")
@@ -1131,7 +1150,7 @@ impl Workspace {
                     String::new()
                 };
                 for (action, title) in [("reset", "Reset"), ("remove", "Remove")] {
-                    if action == "reset" && !can_reset {
+                    if (action == "reset" && !can_reset) || (action == "remove" && unassigned) {
                         continue;
                     }
                     options.push(DropdownOption {
@@ -1140,6 +1159,11 @@ impl Workspace {
                         description: None,
                     });
                 }
+            }
+            if options.is_empty() {
+                return row
+                    .child(div().w(px(crate::theme::CONTROL_SM_PX)))
+                    .into_any_element();
             }
             row = row.child(
                 Dropdown::new(
@@ -1209,6 +1233,9 @@ pub(super) fn shortcut_caps<E: StatefulInteractiveElement + ParentElement + Styl
     raw: &str,
     action: &str,
 ) -> E {
+    if raw.is_empty() {
+        return button.aria_label(action.to_owned()).child("Set shortcut");
+    }
     let mac = cfg!(target_os = "macos");
     let Some(chord) = bruhs_models::logic::keybindings::parse_chord(raw, mac) else {
         let label = shortcut_label(raw);
@@ -1250,12 +1277,13 @@ pub(super) fn shortcut_caps<E: StatefulInteractiveElement + ParentElement + Styl
     });
     caps.push(key);
     let spoken = names.join(" + ");
+    let tooltip = format!("{action} ({spoken})");
     button
         .px(px(2.))
         .py(px(0.))
         .gap(px(4.))
         .aria_label(format!("{action}, {spoken}"))
-        .tooltip(move |w, cx| bruhs_ui::tooltip::Tooltip::new(spoken.clone()).build(w, cx))
+        .tooltip(move |w, cx| bruhs_ui::tooltip::Tooltip::new(tooltip.clone()).build(w, cx))
         .children(caps.into_iter().map(|cap| {
             bruhs_ui::kbd::kbd(cap)
                 .min_w(px(24.))

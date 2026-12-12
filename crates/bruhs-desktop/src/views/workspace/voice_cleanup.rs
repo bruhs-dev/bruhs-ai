@@ -70,7 +70,7 @@ impl Workspace {
         let mut rows = vec![self.settings_row(
             "voice-row-clean-transcripts",
             "Clean up transcripts",
-            "Edit transcripts with a model before inserting.",
+            "Use a model to edit text before inserting it.",
             settings_ui::switch(
                 "voice-cleanup-enabled",
                 prefs.enabled,
@@ -90,7 +90,7 @@ impl Workspace {
         rows.push(self.settings_row(
             "voice-row-cleanup-style",
             "Instructions",
-            "How the model edits dictated text.",
+            "",
             settings_ui::control_column(self.choice_control(
                 "settings-voice-cleanup-style",
                 "Cleanup instructions",
@@ -104,7 +104,7 @@ impl Workspace {
                 self.settings_row(
                     "voice-row-cleanup-prompt",
                     "Custom instructions",
-                    "Describe how to edit dictated text.",
+                    "",
                     settings_ui::control_column(
                         self.voice_cleanup_fields
                             .instructions
@@ -118,7 +118,7 @@ impl Workspace {
             self.settings_row(
                 "voice-row-cleanup-model",
                 "Cleanup model",
-                "Model used to clean up transcripts.",
+                "",
                 settings_ui::control_column(
                     self.text_model_control(
                         "settings-voice-cleanup-model",

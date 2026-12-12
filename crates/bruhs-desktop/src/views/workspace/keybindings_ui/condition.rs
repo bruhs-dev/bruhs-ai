@@ -168,11 +168,11 @@ impl Workspace {
         })
         .max_w_full()
         .overflow_hidden()
-        .aria_label("Edit when clause")
+        .aria_label("Edit shortcut conditions")
         .child(if when.is_empty() {
             "Always".into()
         } else {
-            when.to_string()
+            scope_label(when.trim()).to_owned()
         });
         let mut control = div()
             .min_w_0()

@@ -113,8 +113,8 @@ impl Workspace {
                 ),
                 self.settings_row_opts(
                     "desktop-settings-row-voice-unload",
-                    "Unload model",
-                    "Unload the dictation model after idle time.",
+                    "Unload model when idle",
+                    "",
                     None,
                     true,
                     div()
@@ -168,7 +168,7 @@ impl Workspace {
             self.settings_row(
                 "desktop-settings-row-voice-hardware",
                 "Transcription hardware",
-                "Processor used for local dictation.",
+                "",
                 control(dropdown(
                     HARDWARE,
                     "Transcription hardware",
@@ -185,9 +185,9 @@ impl Workspace {
             ),
             self.settings_row(
                 "desktop-settings-row-voice-unload",
-                "Unload model",
-                "Unload the dictation model after idle time.",
-                control(self.choice_control(UNLOAD, "Unload model", policy, &unload, cx)),
+                "Unload model when idle",
+                "",
+                control(self.choice_control(UNLOAD, "Unload model when idle", policy, &unload, cx)),
             ),
         ]
     }

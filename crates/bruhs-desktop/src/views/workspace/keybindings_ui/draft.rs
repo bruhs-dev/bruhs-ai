@@ -153,7 +153,11 @@ impl Workspace {
         let record = if self.keybinding_recording == Some(BindingEditor::New) {
             record
                 .aria_label("Record new shortcut")
-                .child("Press a shortcut…")
+                .child("Press shortcut… Esc cancels")
+        } else if key.is_empty() {
+            record
+                .aria_label("Record new shortcut")
+                .child("Record shortcut")
         } else {
             shortcut_caps(record, key, "Record new shortcut")
         };
@@ -171,17 +175,12 @@ impl Workspace {
         let cancel = web_button(
             "keybinding-new-cancel",
             WebButtonVariant::Ghost,
-            WebButtonSize::IconSmall,
+            WebButtonSize::Small,
             ButtonState::Enabled,
         )
         .debug_selector(|| "keybinding-new-cancel".into())
         .aria_label("Cancel new shortcut")
-        .tooltip(|w, cx| bruhs_ui::tooltip::Tooltip::new("Cancel").build(w, cx))
-        .child(crate::views::workspace::updates_ui::icon_svg(
-            crate::assets::CLOSE_ICON_PATH,
-            14.,
-            crate::theme::rambutan_400(),
-        ));
+        .child("Cancel");
         let controls = div()
             .flex()
             .flex_wrap()
@@ -190,7 +189,8 @@ impl Workspace {
             .child(div().w(px(175.)).max_w_full().child(picker))
             .child(on_press_view(record, cx, |ws, w, cx| {
                 if let Some(draft) = &ws.keybinding_draft {
-                    ws.keybinding_recording = Some(BindingEditor::New);
+                    ws.keybinding_recording = (ws.keybinding_recording != Some(BindingEditor::New))
+                        .then_some(BindingEditor::New);
                     draft.focus.focus(w, cx);
                 }
                 cx.notify();
@@ -275,7 +275,7 @@ pub(super) fn conflict_message(
         return None;
     }
     Some(format!(
-        "Conflicts with {}. The most recent matching shortcut wins.",
+        "Also used by {}. The last matching shortcut wins.",
         labels.into_iter().collect::<Vec<_>>().join(", ")
     ))
 }

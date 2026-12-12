@@ -3662,7 +3662,11 @@ fn voice_picker_persists_a_preference_and_search_reveals_cleanup(cx: &mut gpui::
     let (workspace, cx, _, _) = thread_menu_workspace(cx);
     workspace.update_in(cx, |ws, w, cx| {
         ws.open_settings(&OpenSettings, w, cx);
-        ws.set_settings_section(super::super::SettingsSection::Voice, cx);
+        ws.settings_search
+            .update(cx, |field, cx| field.set_value("test microphone", w, cx));
+        ws.refresh_settings_search(cx);
+        ws.open_settings_hit(0, w, cx);
+        assert_eq!(ws.settings_section, super::super::SettingsSection::Voice);
         ws.select_settings_option("settings-voice-microphone", "device:USB", w, cx);
         assert_eq!(
             ws.snapshot(cx)

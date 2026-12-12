@@ -114,7 +114,7 @@ impl Workspace {
         };
         let mut options = vec![DropdownOption {
             value: "auto".into(),
-            label: "Auto".into(),
+            label: "Auto-detect".into(),
             description: None,
         }];
         if unavailable {
@@ -205,11 +205,12 @@ impl Workspace {
                     || destination == Destination::Off,
             ),
         )
-        .child("Test model");
-        let shortcut = self
-            .keybindings
-            .iter()
-            .position(|rule| rule.command == "voice.dictate");
+        .aria_label("Test transcription")
+        .child(if self.voice_testing {
+            "Testing…"
+        } else {
+            "Record sample"
+        });
         let microphone = self.microphone_rows(cx);
         let mut input = Vec::new();
         let mut advanced = Vec::new();
@@ -261,7 +262,7 @@ impl Workspace {
                     self.settings_row(
                         "settings-row-voice-environment",
                         "Transcription environment",
-                        "Choose which machine runs speech transcription for composer dictation.",
+                        "",
                         settings_ui::control_column(
                             bruhs_ui::dropdown::Dropdown::new(
                                 env_id,
@@ -295,7 +296,7 @@ impl Workspace {
             transcription.push(
                 self.settings_row(
                     "settings-row-voice-server-model",
-                    "Server transcription model",
+                    "Server model",
                     self.compatible_description(),
                     settings_ui::control_column(
                         Input::new(&self.voice_model_input)
@@ -361,54 +362,53 @@ impl Workspace {
         )];
         cleanup.extend(self.cleanup_rows(cx));
         let mode = self.dictation_prefs.shortcut_mode;
-        if let Some(index) = shortcut {
-            let key = &self.keybindings[index].key;
-            let button = web_button(
-                "voice-edit-shortcut",
-                WebButtonVariant::Ghost,
-                WebButtonSize::Small,
-                ButtonState::Enabled,
-            );
-            let button = if key.is_empty() {
-                button
-                    .aria_label("Set dictation shortcut")
-                    .child(
-                        gpui::svg()
-                            .path(crate::assets::KEYBOARD_ICON_PATH)
-                            .size(px(14.))
-                            .text_color(crate::theme::rambutan_300()),
-                    )
-                    .child("Set shortcut")
-            } else {
-                keybindings_ui::shortcut_caps(button, key, "Change dictation shortcut")
-            };
-            input.push(
-                self.settings_row(
-                    "desktop-settings-row-voice-shortcut",
-                    "Dictation shortcut",
-                    "",
-                    on_press_view(button, cx, move |this, window, cx| {
-                        this.set_settings_section(SettingsSection::Keyboard, cx);
-                        this.keybinding_filter
-                            .update(cx, |field, cx| field.set_value("voice.dictate", window, cx));
-                        let Some(index) = this
-                            .settings_keybindings()
-                            .iter()
-                            .position(|r| r.command == "voice.dictate")
-                        else {
-                            return;
-                        };
-                        if this.linked_keybindings.editable() {
-                            this.select_keybinding(index, window, cx);
-                            this.keybinding_recording =
-                                Some(keybindings_ui::BindingEditor::Existing);
-                            this.keybinding_record_focus.focus(window, cx);
-                        }
-                    })
-                    .into_any_element(),
-                ),
-            );
-        }
+        // A second binding can coexist with the empty default slot.
+        let shortcut = self
+            .settings_keybindings()
+            .iter()
+            .enumerate()
+            .filter(|(_, rule)| rule.command == "voice.dictate")
+            .min_by_key(|(_, rule)| rule.key.is_empty());
+        let key = shortcut.map_or("", |(_, rule)| rule.key.as_str());
+        let index = shortcut.map(|(index, _)| index);
+        let button = web_button(
+            "voice-edit-shortcut",
+            WebButtonVariant::Ghost,
+            WebButtonSize::Small,
+            ButtonState::Enabled,
+        )
+        .debug_selector(|| "voice-edit-shortcut".into());
+        let action = if !self.linked_keybindings.editable() {
+            "View dictation shortcut"
+        } else if key.is_empty() {
+            "Set dictation shortcut"
+        } else {
+            "Change dictation shortcut"
+        };
+        let button = if key.is_empty() && !self.linked_keybindings.editable() {
+            button.aria_label(action).child("View shortcuts")
+        } else {
+            keybindings_ui::shortcut_caps(button, key, action)
+        };
+        input.push(
+            self.settings_row(
+                "desktop-settings-row-voice-shortcut",
+                "Dictation shortcut",
+                "",
+                on_press_view(button, cx, move |this, window, cx| {
+                    this.set_settings_section(SettingsSection::Keyboard, cx);
+                    this.keybinding_filter.update(cx, |field, cx| {
+                        field.set_value(keybindings_ui::command_label("voice.dictate"), window, cx)
+                    });
+                    if let Some(index) = index {
+                        this.record_existing_shortcut(index, window, cx);
+                    } else {
+                        this.open_new_binding_for(Some("voice.dictate".into()), window, cx);
+                    }
+                })
+                .into_any_element(),
+            ),
+        );
         input.push(self.settings_row(
             "desktop-settings-row-dictation-shortcut-mode",
             "Shortcut behavior",
@@ -426,18 +426,31 @@ impl Workspace {
             )),
         ));
         if destination == Destination::Local {
-            advanced.push(self.settings_row("voice-row-streaming","Streaming transcription","Show provisional words in the composer as you speak. Stopping transcribes the complete recording.",
-                settings_ui::switch("voice-streaming",self.dictation_prefs.streaming,false,"Streaming transcription",cx,|this,_,cx|{
-                    this.dictation_prefs.streaming = !this.dictation_prefs.streaming;this.stamp_run_prefs_on_threads(cx);this.persist_and_notify(cx);
-                })));
+            advanced.push(self.settings_row(
+                "voice-row-streaming",
+                "Streaming transcription",
+                "Preview text as you speak. The final transcript uses the full recording.",
+                settings_ui::switch(
+                    "voice-streaming",
+                    self.dictation_prefs.streaming,
+                    false,
+                    "Streaming transcription",
+                    cx,
+                    |this, _, cx| {
+                        this.dictation_prefs.streaming = !this.dictation_prefs.streaming;
+                        this.stamp_run_prefs_on_threads(cx);
+                        this.persist_and_notify(cx);
+                    },
+                ),
+            ));
             advanced.extend(self.voice_runtime_rows(cx));
         }
         if destination != Destination::Off {
             advanced.push(
                 self.settings_row(
                     "desktop-settings-row-voice-test-model",
-                    "Test model",
-                    "Transcribe a two-second sample without inserting it in a chat.",
+                    "Test transcription",
+                    "Records two seconds without adding text to your chat.",
                     on_press_view(model_test, cx, |this, _, cx| this.test_voice_model(cx))
                         .into_any_element(),
                 ),
@@ -492,7 +505,7 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(24.))
             .child(self.settings_card("Microphone", "", microphone))
             .child(self.settings_card("Dictation", "", input))
             .child(self.settings_card("Transcription", "", transcription))

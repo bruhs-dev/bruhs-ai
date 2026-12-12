@@ -69,8 +69,7 @@ impl ShortcutMode {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Auto => "Tap to toggle, hold to talk.",
-            Self::Hold => "Record while held.",
-            Self::Toggle => "Tap to start, tap to stop.",
+            Self::Hold | Self::Toggle => "",
         }
     }
 }

@@ -74,16 +74,19 @@ impl Workspace {
         .leading_icon(crate::assets::MIC_ICON_PATH)
         .into_any_element();
         let controls = div()
-            .id("desktop-settings-row-voice-mic")
+            .w_full()
             .flex()
             .flex_col()
-            .p_4()
             .gap_3()
             .child(picker)
             .when(!status.is_empty(), |el| {
                 el.child(div().text_sm().child(status))
             })
             .child(self.microphone_test_control(cx));
-        vec![controls.into_any_element()]
+        vec![self.settings_status_row(
+            "desktop-settings-row-voice-mic",
+            "Microphone",
+            controls.into_any_element(),
+        )]
     }
 }
