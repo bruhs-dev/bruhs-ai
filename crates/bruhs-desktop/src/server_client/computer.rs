@@ -12,12 +12,17 @@ use bruhs_models::local_tools::{
     ScreencastMessage, FRAME_ACK,
 };
 use futures_util::{SinkExt, StreamExt};
+use std::sync::Arc;
+use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::{self, protocol::WebSocketConfig, Message};
 
 /// The largest message the live view reads: one JPEG frame or a state.
 const MAX_MESSAGE_BYTES: usize = 16 << 20;
 /// Messages read ahead of the view. The server sends one frame at a time.
 const EVENT_QUEUE: usize = 16;
+/// A stalled peer must not accumulate input indefinitely. If a complete
+/// input sequence no longer fits, disconnect rather than drop a key-up.
+const INPUT_QUEUE: usize = 256;
 
 /// What the live view hears from the server.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,17 +48,28 @@ enum Outgoing {
 pub struct Screencast {
     pub events: async_channel::Receiver<ScreencastEvent>,
     outgoing: async_channel::Sender<Outgoing>,
+    overflow: Arc<Notify>,
 }
 
 impl Screencast {
+    fn enqueue(&self, message: Outgoing) {
+        if let Err(async_channel::TrySendError::Full(_)) = self.outgoing.try_send(message) {
+            // Closing a channel still permits draining queued inputs. An overflow
+            // invalidates the sequence, whereas ordinary drop must flush it.
+            self.overflow.notify_one();
+            self.outgoing.close();
+            self.events.close();
+        }
+    }
+
     /// The last frame is decoded: the server may send the next.
     pub(crate) fn ack(&self) {
-        let _ = self.outgoing.try_send(Outgoing::Ack);
+        self.enqueue(Outgoing::Ack);
     }
 
     /// Owner input for the page.
     pub(crate) fn send(&self, input: ComputerInput) {
-        let _ = self.outgoing.try_send(Outgoing::Input(input));
+        self.enqueue(Outgoing::Input(input));
     }
 }
 
@@ -139,9 +155,14 @@ impl ServerClient {
             }
         };
         let (events_tx, events) = async_channel::bounded(EVENT_QUEUE);
-        let (outgoing, outgoing_rx) = async_channel::unbounded();
-        tokio::spawn(pump(socket, events_tx, outgoing_rx));
-        Ok(Screencast { events, outgoing })
+        let (outgoing, outgoing_rx) = async_channel::bounded(INPUT_QUEUE);
+        let overflow = Arc::new(Notify::new());
+        tokio::spawn(pump(socket, events_tx, outgoing_rx, Arc::clone(&overflow)));
+        Ok(Screencast {
+            events,
+            outgoing,
+            overflow,
+        })
     }
 }
 
@@ -171,6 +192,7 @@ async fn pump(
     socket: Socket,
     events: async_channel::Sender<ScreencastEvent>,
     outgoing: async_channel::Receiver<Outgoing>,
+    overflow: Arc<Notify>,
 ) {
     let (mut write, mut read) = socket.split();
     loop {
@@ -215,8 +237,16 @@ async fn pump(
                         return;
                     }
                 };
-                if write.send(message).await.is_err() {
-                    break;
+                // Check the stored signal before polling a ready write, and
+                // interrupt any blocked write as soon as the queue overflows.
+                tokio::select! {
+                    biased;
+                    _ = overflow.notified() => break,
+                    sent = tokio::time::timeout(REQUEST_TIMEOUT, write.send(message)) => {
+                        if !matches!(sent, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -238,6 +268,35 @@ mod tests {
         handshake::server::{Request, Response},
         Message,
     };
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn overflow_disconnects_without_sending_queued_input() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let peer = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            socket.next().await
+        });
+        let client = ServerClient::new(&base, &base).unwrap();
+        let view = client.screencast("s").await.unwrap();
+        // No yield on this single-threaded runtime until both the queue and
+        // cancellation signal are ready for the socket task's first poll.
+        for _ in 0..super::INPUT_QUEUE {
+            view.send(ComputerInput::Text { text: "a".into() });
+        }
+        assert!(!view.events.is_closed());
+        view.ack();
+        assert!(view.events.is_closed());
+        let first = tokio::time::timeout(super::REQUEST_TIMEOUT, peer)
+            .await
+            .expect("overflow must disconnect the peer")
+            .unwrap();
+        assert!(
+            matches!(first, Some(Ok(Message::Close(_)) | Err(_)) | None),
+            "peer received stale input: {first:?}"
+        );
+    }
 
     fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread()
