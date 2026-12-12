@@ -181,11 +181,11 @@ impl Workspace {
         let status = if self.maintenance.power.is_some() && self.background_paused() {
             "Paused by power policy."
         } else {
-            "Cadence for Git fetches and health checks."
+            "Sets Git fetch and provider check intervals."
         };
         let mut rows = vec![self.environment_maintenance_row(
             "settings-row-background-profile",
-            "Background activity profile",
+            "Profile",
             status,
             match policy.profile {
                 Profile::Balanced => "Balanced",
@@ -211,6 +211,9 @@ impl Workspace {
             return rows;
         }
         rows.push(self.pause_conditions_row(policy, cx));
+        if !policy.monitors() {
+            return rows;
+        }
         rows.push(self.settings_advanced_button(
             "background-advanced",
             "Advanced background settings",
@@ -242,7 +245,7 @@ impl Workspace {
             rows.push(self.environment_maintenance_row(
                 id,
                 label,
-                "How often to check the local computer’s power state.",
+                "",
                 format!("{seconds} seconds"),
                 settings_ui::control_column(self.choice_control(
                     id,
@@ -302,7 +305,7 @@ impl Workspace {
         self.environment_maintenance_row(
             "settings-row-background-pause",
             "Pause when",
-            "Pause scheduled Git fetches and provider health checks.",
+            "",
             if chosen.is_empty() {
                 "Never".to_owned()
             } else {
@@ -344,7 +347,7 @@ impl Workspace {
             self.maintenance
                 .git_status
                 .clone()
-                .unwrap_or_else(|| "How often to fetch remote changes for open projects.".into()),
+                .unwrap_or_else(|| "Applies to open projects.".into()),
             fetch_label(seconds),
             settings_ui::control_column(
                 self.settings_options_dropdown(

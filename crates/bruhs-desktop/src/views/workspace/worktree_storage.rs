@@ -41,63 +41,75 @@ impl CleanupTarget {
 
 impl Workspace {
     pub(super) fn worktree_location_row(&self, cx: &Context<'_, Self>) -> AnyElement {
+        const BROWSE: &str = "settings-browse-worktree-location";
+        const COPY: &str = "settings-copy-worktree-location";
+        let path = self
+            .worktree_location
+            .as_ref()
+            .map(|p| p.display().to_string());
+        let label = path.clone().unwrap_or_else(|| {
+            if self.location_busy {
+                "Loading…"
+            } else {
+                "Choose folder"
+            }
+            .to_owned()
+        });
         let browse = web_button(
-            "settings-browse-worktree-location",
-            WebButtonVariant::Ghost,
-            WebButtonSize::IconSmall,
+            BROWSE,
+            WebButtonVariant::Outline,
+            WebButtonSize::Small,
             ButtonState::disabled_if(self.location_busy),
         )
-        .aria_label("Choose worktree folder")
-        .tooltip(|window, cx| {
-            bruhs_ui::tooltip::Tooltip::new("Choose worktree folder").build(window, cx)
-        })
+        .debug_selector(|| BROWSE.into())
+        .aria_label(format!("Choose worktree folder, {label}"))
+        .min_w_0()
+        .flex_1()
+        .gap_2()
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .child(label),
+        )
         .child(
             svg()
                 .path(bruhs_ui::icons::FOLDER)
-                .size(px(14.))
+                .flex_none()
+                .size(px(theme::ICON_PX))
                 .text_color(theme::rambutan_400()),
-        );
-        let status = match &self.location_status {
-            Some(Err(error)) => error.as_str(),
-            _ => "",
-        };
-        let location_input = self.location_input.clone();
+        )
+        .when_some(path.clone(), |button, path| {
+            button.tooltip(move |window, cx| {
+                bruhs_ui::tooltip::Tooltip::new(path.clone()).build(window, cx)
+            })
+        });
+        let control = div()
+            .w(px(400.))
+            .max_w_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(on_press_view(browse, cx, |this, _, cx| {
+                this.choose_worktree_location(cx)
+            }))
+            .when_some(path, |control, path| {
+                control.child(updates_ui::copy_button(
+                    COPY,
+                    path,
+                    "Copy worktree path",
+                    self.updates.read(cx).copied.is_shown(COPY),
+                    cx,
+                ))
+            });
         self.settings_row(
             "settings-worktree-location",
             "Worktree folder",
-            status,
-            div()
-                .w(px(400.))
-                .max_w_full()
-                .flex()
-                .items_center()
-                .pr_0p5()
-                .rounded(px(settings_page_ui::SETTINGS_CONTROL_RADIUS_PX))
-                .bg(theme::control_surface())
-                .border_1()
-                .border_color(theme::ring_card())
-                .child(
-                    div()
-                        .id("worktree-location-field")
-                        .min_w_0()
-                        .flex_1()
-                        .when(!location_input.read(cx).is_empty(), |field| {
-                            field.tooltip(move |window, cx| {
-                                let value = location_input.read(cx).value();
-                                bruhs_ui::tooltip::Tooltip::new(value).build(window, cx)
-                            })
-                        })
-                        .child(
-                            Input::new(&self.location_input)
-                                .aria_label("Worktree folder")
-                                .appearance(false)
-                                .readonly(true),
-                        ),
-                )
-                .child(on_press_view(browse.flex_none(), cx, |this, _, cx| {
-                    this.choose_worktree_location(cx);
-                }))
-                .into_any_element(),
+            self.location_error.clone().unwrap_or_default(),
+            control.into_any_element(),
         )
     }
 
@@ -130,7 +142,7 @@ impl Workspace {
                 }
                 Err(()) => {
                     this.location_busy = false;
-                    this.location_status = Some(Err("Could not open the folder picker.".into()));
+                    this.location_error = Some("Could not open the folder picker.".into());
                     cx.notify();
                 }
             });
@@ -153,23 +165,18 @@ impl Workspace {
         request: Task<std::io::Result<PathBuf>>,
         cx: &mut Context<'_, Self>,
     ) {
-        let window = self.workflow_window;
         cx.spawn(async move |this, cx| {
             let result = request.await;
-            let _ = window.update(cx, |_, window, cx| {
-                this.update(cx, |this, cx| {
-                    this.location_busy = false;
-                    if let Ok(path) = &result {
-                        let value = path.to_string_lossy();
-                        if this.location_input.read(cx).text() != value {
-                            this.location_input.update(cx, |input, cx| {
-                                input.set_value(value.into_owned(), window, cx);
-                            });
-                        }
+            let _ = this.update(cx, |this, cx| {
+                this.location_busy = false;
+                match result {
+                    Ok(path) => {
+                        this.worktree_location = Some(path);
+                        this.location_error = None;
                     }
-                    this.location_status = Some(result.map_err(|error| error.to_string()));
-                    cx.notify();
-                })
+                    Err(error) => this.location_error = Some(error.to_string()),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -255,8 +262,11 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap_4()
-            .child(self.settings_card("", "", vec![self.defaults_scope_row(cx)]))
+            .gap(px(24.))
+            .when_some(
+                self.optional_project_scope_row("Apply settings to", cx),
+                |page, scope| page.child(self.settings_card("", "", vec![scope])),
+            )
             .child(self.settings_card("Creation", "", creation))
             .child(self.settings_card("Branches", "", self.branch_naming_rows(cx)))
             .child(self.settings_card("Cleanup", "", self.worktree_cleanup_rows(cx)))
@@ -519,26 +529,33 @@ impl Workspace {
                 return rows;
             }
         }
-        let label = "Delete worktrees with deleted threads";
+        let label = "Delete worktrees when deleting threads";
         rows.push(self.settings_row(
             "settings-row-cleanup-deleted",
             label,
             self.worktree_cleanup_status.clone().unwrap_or_else(|| {
-                "Remove an unused worktree or scratch folder when its thread is deleted. Worktree branches are kept.".into()
+                "Only unused worktrees and scratch folders are removed. Branches are kept.".into()
             }),
-            settings_ui::switch("settings-cleanup-deleted", on, false, label, cx, |this, _, cx| {
-                let project = &this.settings_project_scope;
-                let enabled = !this.cleanup_rules(project).0;
-                if project.is_empty() {
-                    this.cleanup_deleted_worktrees = enabled;
-                } else if this.project_cleanup_mode(project) == Some(CleanupMode::Custom) {
-                    let prefs = this.project_defaults.entry(project.clone()).or_default();
-                    prefs.cleanup_mode = Some(CleanupMode::Custom);
-                    prefs.cleanup_deleted_worktrees = Some(enabled);
-                }
-                this.worktree_cleanup_status = None;
-                this.persist_and_notify(cx);
-            }),
+            settings_ui::switch(
+                "settings-cleanup-deleted",
+                on,
+                false,
+                label,
+                cx,
+                |this, _, cx| {
+                    let project = &this.settings_project_scope;
+                    let enabled = !this.cleanup_rules(project).0;
+                    if project.is_empty() {
+                        this.cleanup_deleted_worktrees = enabled;
+                    } else if this.project_cleanup_mode(project) == Some(CleanupMode::Custom) {
+                        let prefs = this.project_defaults.entry(project.clone()).or_default();
+                        prefs.cleanup_mode = Some(CleanupMode::Custom);
+                        prefs.cleanup_deleted_worktrees = Some(enabled);
+                    }
+                    this.worktree_cleanup_status = None;
+                    this.persist_and_notify(cx);
+                },
+            ),
         ));
         rows.extend(self.retention_rows(false, cx));
         rows.push(self.settings_advanced_button(

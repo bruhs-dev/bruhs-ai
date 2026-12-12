@@ -80,7 +80,7 @@ impl Workspace {
             "settings-continue-threads",
             "desktop-settings-row-continue-threads",
             "Continue threads after restarts",
-            "Resume active sessions after restart.",
+            "Resume interrupted agent runs when Bruhs reopens.",
             self.maintenance.prefs.continue_threads,
             cx,
         )

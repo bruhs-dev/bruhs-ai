@@ -1842,8 +1842,8 @@ pub struct Workspace {
     health_timer: Option<Task<()>>,
     health_check: Option<Task<()>>,
     retention_editor: Option<worktree_storage::retention::DaysEditor>,
-    location_input: Entity<InputState>,
-    location_status: Option<Result<PathBuf, String>>,
+    worktree_location: Option<PathBuf>,
+    location_error: Option<String>,
     worktree_cleanup_status: Option<String>,
     settings_advanced: std::collections::BTreeSet<&'static str>,
     location_busy: bool,
@@ -2413,8 +2413,6 @@ impl Workspace {
                 }
             },
         ));
-        let location_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("No folder available"));
         let (branch_prefix_input, branch_instructions_input) =
             Self::new_branch_fields(&branch_naming, window, cx, &mut subscriptions);
         let project_start_folder_input = cx.new(|cx| {
@@ -3316,8 +3314,8 @@ impl Workspace {
                 .unwrap_or_default(),
             #[cfg(target_os = "macos")]
             fast_checkout: Default::default(),
-            location_input,
-            location_status: None,
+            worktree_location: None,
+            location_error: None,
             location_busy: false,
             worktree_cleanup_status: None,
             settings_advanced: Default::default(),

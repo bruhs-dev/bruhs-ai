@@ -33,6 +33,7 @@ impl Default for EnvironmentSharingPrefs {
     }
 }
 
+#[cfg(test)]
 impl EnvironmentSharingPrefs {
     pub(super) fn weight_for(&self, key: &str) -> u8 {
         self.load_balancing_weights
@@ -53,13 +54,6 @@ impl EnvironmentSharingPrefs {
     }
 
     /// Pick the candidate environment with the highest weighted free-capacity score.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by shared-project thread placement and load-balancing tests"
-        )
-    )]
     pub(super) fn select_weighted_target(&self, candidates: &[(&str, f32)]) -> Option<String> {
         candidates
             .iter()
@@ -97,7 +91,7 @@ impl Environments {
     pub(super) fn new(window: &mut Window, cx: &mut Context<'_, Workspace>) -> Self {
         Self {
             snapshot: None,
-            fields: FIELDS.map(|label| cx.new(|cx| InputState::new(window, cx).placeholder(label))),
+            fields: FIELDS.map(|_| cx.new(|cx| InputState::new(window, cx))),
             editing: None,
             deleting: None,
             error: None,
@@ -265,6 +259,7 @@ impl Workspace {
             field.update(cx, |f, cx| f.set_value(value, window, cx));
         }
         state.fields[0].update(cx, |f, cx| f.focus(window, cx));
+        self.reveal_settings_row("settings-environment-editor".into(), cx);
         cx.notify();
     }
 
@@ -366,11 +361,12 @@ impl Workspace {
         let state = &self.environments;
         let button = |id: SharedString, label: &'static str, disabled: bool| {
             web_button(
-                id,
+                id.clone(),
                 WebButtonVariant::Outline,
                 WebButtonSize::Small,
                 ButtonState::disabled_if(disabled),
             )
+            .debug_selector(move || id.to_string())
             .aria_label(label)
             .child(label)
         };
@@ -399,7 +395,8 @@ impl Workspace {
                             WebButtonSize::Small,
                             ButtonState::disabled_if(state.saving),
                         )
-                        .aria_label("Add remote environment")
+                        .debug_selector(|| "environment-add".into())
+                        .aria_label("Add remote environment via SSH")
                         .gap_1p5()
                         .child(
                             svg()
@@ -407,7 +404,7 @@ impl Workspace {
                                 .size(px(14.))
                                 .text_color(theme::longan_950()),
                         )
-                        .child("Add remote environment"),
+                        .child("Add via SSH"),
                         cx,
                         |this, w, cx| this.edit_environment(None, w, cx),
                     )
@@ -555,7 +552,7 @@ impl Workspace {
                         .size(px(14.))
                         .text_color(theme::rambutan_400())
                         .into_any_element(),
-                    "Use an OpenSSH alias or a user and host you trust.".into(),
+                    "Only connect to a host you trust.".into(),
                     form.when_some(state.error.clone(), |form, error| {
                         form.child(
                             div()
@@ -590,6 +587,7 @@ impl Workspace {
                                 |this, _, cx| {
                                     this.environments.editing = None;
                                     this.environments.error = None;
+                                    this.settings_search_anchor = None;
                                     cx.notify();
                                 },
                             )),
@@ -598,100 +596,8 @@ impl Workspace {
                 ),
             );
         }
-        let mut balancing = vec![self.settings_row(
-            "settings-environment-load-balancing",
-            "Load balancing",
-            "Send new shared-project threads to machines with spare CPU and memory.",
-            settings_ui::switch(
-                "settings-toggle-load-balancing",
-                self.environment_sharing.load_balancing_enabled,
-                false,
-                "Automatically balance load",
-                cx,
-                |this, _, cx| {
-                    this.environment_sharing.load_balancing_enabled =
-                        !this.environment_sharing.load_balancing_enabled;
-                    this.persist_and_notify(cx);
-                },
-            ),
-        )];
-        if self.environment_sharing.load_balancing_enabled {
-            let mut targets: Vec<(String, String)> = vec![("local".into(), "This computer".into())];
-            for (id, name, _connected) in self.linked_projects.host_summaries() {
-                targets.push((id, name));
-            }
-            for (key, label) in targets {
-                let weight = self.environment_sharing.weight_for(&key);
-                let dec_key = key.clone();
-                let inc_key = key.clone();
-                let controls = div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(on_press_view(
-                        web_button(
-                            SharedString::from(format!("lb-weight-dec-{key}")),
-                            WebButtonVariant::Outline,
-                            WebButtonSize::Small,
-                            ButtonState::disabled_if(weight <= 10),
-                        )
-                        .aria_label(format!("Decrease weight for {label}"))
-                        .child("−"),
-                        cx,
-                        move |this, _, cx| {
-                            this.environment_sharing.step_weight(dec_key.clone(), -10);
-                            this.persist_and_notify(cx);
-                        },
-                    ))
-                    .child(
-                        div()
-                            .min_w(px(44.0))
-                            .text_center()
-                            .text_xs()
-                            .text_color(theme::rambutan_200())
-                            .child(format!("{weight}%")),
-                    )
-                    .child(on_press_view(
-                        web_button(
-                            SharedString::from(format!("lb-weight-inc-{key}")),
-                            WebButtonVariant::Outline,
-                            WebButtonSize::Small,
-                            ButtonState::disabled_if(weight >= 200),
-                        )
-                        .aria_label(format!("Increase weight for {label}"))
-                        .child("+"),
-                        cx,
-                        move |this, _, cx| {
-                            this.environment_sharing.step_weight(inc_key.clone(), 10);
-                            this.persist_and_notify(cx);
-                        },
-                    ));
-                balancing.push(self.settings_row(
-                    format!("settings-lb-weight-{key}"),
-                    label,
-                    "",
-                    controls.into_any_element(),
-                ));
-            }
-        }
+        // Load balancing and PR sharing have persisted preferences but no runtime behavior yet.
         let mut sharing = vec![self.settings_row(
-            "settings-environment-pr-sharing",
-            "Pull request sharing",
-            "Sync pull request status, review guides, and branch links.",
-            settings_ui::switch(
-                "settings-toggle-pr-sharing",
-                self.environment_sharing.pull_request_sharing,
-                false,
-                "Pull request sharing",
-                cx,
-                |this, _, cx| {
-                    this.environment_sharing.pull_request_sharing =
-                        !this.environment_sharing.pull_request_sharing;
-                    this.persist_and_notify(cx);
-                },
-            ),
-        )];
-        sharing.push(self.settings_row(
             "settings-environment-share-favorites",
             "Share favorite models",
             "",
@@ -708,7 +614,7 @@ impl Workspace {
                     this.persist_and_notify(cx);
                 },
             ),
-        ));
+        )];
         sharing.extend(self.project_environment_rows(cx));
         sharing.extend(self.shortcut_environment_rows(cx));
         let sharing_heading = div()
@@ -717,25 +623,32 @@ impl Workspace {
             .justify_between()
             .pr_4()
             .child(self.settings_heading("Sharing", ""))
-            .child(on_press_view(
-                button("manage-environment-access".into(), "Manage access", false),
-                cx,
-                |_, _, cx| {
-                    if let Ok(url) =
-                        crate::server_client::ServerClient::workbench_client().shortcut_access_url()
-                    {
-                        cx.open_url(url.as_str());
-                    }
+            .when_some(
+                ServerClient::workbench_client().shortcut_access_url().ok(),
+                |heading, url| {
+                    heading.child(on_press_view(
+                        button("manage-environment-access".into(), "Manage access", false)
+                            .aria_label("Manage access in browser")
+                            .gap_1p5()
+                            .child(
+                                svg()
+                                    .path(bruhs_ui::icons::EXTERNAL_LINK)
+                                    .size(px(theme::ICON_XS_PX))
+                                    .flex_none()
+                                    .text_color(theme::rambutan_300()),
+                            ),
+                        cx,
+                        move |_, _, cx| cx.open_url(url.as_str()),
+                    ))
                 },
-            ));
+            );
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(24.))
             .child(self.settings_card("", "", vec![local, self.render_environment_icon_row(cx)]))
             .child(self.settings_card("", "", remotes))
             .child(self.settings_card_with_heading(sharing_heading.into_any_element(), sharing))
-            .child(self.settings_card("Thread placement", "", balancing))
             .into_any_element()
     }
 }

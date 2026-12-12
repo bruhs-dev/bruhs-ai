@@ -607,7 +607,7 @@ impl Workspace {
             self.settings_row(
                 "desktop-settings-row-project-start-folder",
                 "Default project folder",
-                "Where Add project opens.",
+                "",
                 settings_ui::control_column(
                     Input::new(&self.project_start_folder_input)
                         .aria_label("Default project folder")
@@ -616,13 +616,13 @@ impl Workspace {
             ),
             self.settings_row(
                 "desktop-settings-row-clone-host-folders",
-                "Clone into host folders",
-                "Group clones by host and owner.",
+                "Group clones by host and owner",
+                "",
                 settings_ui::switch(
                     "settings-clone-host-folders",
                     self.clone_host_folders,
                     false,
-                    "Clone into host folders",
+                    "Group clones by host and owner",
                     cx,
                     |this, _, cx| {
                         this.clone_host_folders = !this.clone_host_folders;
@@ -637,12 +637,24 @@ impl Workspace {
         let corner = px(settings_page_ui::SETTINGS_CARD_RADIUS_PX) - gpui::px(1.);
         let manage = "project-checkout-groups";
         let project_rows = if projects.is_empty() {
-            vec![div()
-                .p_4()
-                .text_sm()
-                .text_color(theme::rambutan_400())
-                .child("Add a project from the sidebar to manage it here.")
-                .into_any_element()]
+            let add = web_button(
+                "settings-add-project",
+                WebButtonVariant::Primary,
+                WebButtonSize::Small,
+                ButtonState::Enabled,
+            )
+            .debug_selector(|| "settings-add-project".into())
+            .aria_label("Add project")
+            .child("Add project");
+            vec![self.settings_row(
+                "settings-projects-empty",
+                "No projects",
+                "",
+                on_press_view(add, cx, |this, window, cx| {
+                    this.open_palette_picker(PalettePickerPage::AddProject, window, cx);
+                })
+                .into_any_element(),
+            )]
         } else {
             projects
                 .into_iter()
@@ -713,9 +725,13 @@ impl Workspace {
         };
         let groups = self.linked_checkout_cards(cx);
         page.when(!self.linked_projects.host_summaries().is_empty(), |page| {
-            page.child(self.settings_card("", "", vec![self.projects_scope_row(cx)]))
+            page.child(self.settings_card(
+                "",
+                "",
+                vec![self.projects_scope_row(SettingsSection::Projects, cx)],
+            ))
         })
-        .child(self.settings_card("Project list", "", project_rows))
+        .child(self.settings_card("", "", project_rows))
         .child(self.settings_card("New projects", "", new_projects))
         .when(!groups.is_empty(), |page| {
             page.child(self.settings_card(
@@ -871,8 +887,12 @@ impl Workspace {
         rows.push(
             self.settings_row(
                 "settings-project-action-add",
-                "Save a command to run in a checkout or worktree.",
-                "",
+                "Project commands",
+                if rows.is_empty() {
+                    "Run saved commands in a checkout or worktree."
+                } else {
+                    ""
+                },
                 on_press_view(
                     button(
                         "settings-project-action-add-button".into(),

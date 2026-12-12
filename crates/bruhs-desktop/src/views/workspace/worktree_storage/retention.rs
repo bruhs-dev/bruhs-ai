@@ -221,8 +221,6 @@ impl Workspace {
                 .child(self.days_value(rule, value.unwrap_or(8), editor, cx))
                 .child(div().text_color(theme::rambutan_400()).child("days"))
                 .child(step(1, "+", "Increase"));
-        } else {
-            control = control.child(div().text_color(theme::rambutan_400()).child("Off"));
         }
         control = control.child(settings_ui::switch(
             id,
@@ -242,11 +240,11 @@ impl Workspace {
         let (row, help) = match rule {
             DaysRule::Inactive => (
                 "settings-row-cleanup-inactive",
-                "Remove worktrees and scratch folders after this many days without thread activity. Thread history is kept.",
+                "Remove worktrees and scratch folders after inactivity. Keep thread history.",
             ),
             DaysRule::Settled => (
                 "settings-row-cleanup-settled",
-                "Remove worktrees and scratch folders this many days after the thread settles. Set 0 for the next cleanup.",
+                "Remove worktrees and scratch folders after the thread settles. Use 0 for the next cleanup.",
             ),
         };
         self.settings_row(row, label, help, control.into_any_element())
@@ -270,7 +268,7 @@ impl Workspace {
                 self.settings_row(
                     "settings-row-cleanup-merged",
                     label,
-                    "Remove worktrees whose pull request has merged into the default branch.",
+                    "After the pull request merges into the default branch.",
                     settings_ui::switch(
                         "settings-cleanup-merged",
                         rules.merged,

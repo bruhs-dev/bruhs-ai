@@ -82,12 +82,10 @@ impl Workspace {
 
     pub(in crate::views::workspace) fn projects_scope_row(
         &self,
+        section: SettingsSection,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
         let links = &self.linked_projects;
-        if links.hosts.is_empty() && links.scope.is_none() {
-            return self.defaults_scope_row(cx);
-        }
         let id = "settings-project-defaults-scope";
         let mut options = self.settings_project_options(cx);
         options.insert(
@@ -137,7 +135,7 @@ impl Workspace {
                 .data
                 .schedules
                 .as_ref()
-                .filter(|_| self.settings_section == SettingsSection::ScheduledTasks)
+                .filter(|_| section == SettingsSection::ScheduledTasks)
             {
                 let mut paths: BTreeSet<_> =
                     host.data.projects.iter().map(|c| c.path.as_str()).collect();
@@ -156,10 +154,10 @@ impl Workspace {
                 options,
             });
         }
-        let (label, description) = if self.settings_section == SettingsSection::ScheduledTasks {
-            ("Scope", "Filter tasks by environment or project.")
+        let label = if section == SettingsSection::ScheduledTasks {
+            "Show tasks for"
         } else {
-            ("Scope", "Choose an environment or checkout.")
+            "Show projects for"
         };
         let value = links.scope.as_ref().map(ProjectView::key);
         let (toggle, select) = self.settings_dropdown_handlers(id, cx);
@@ -194,7 +192,7 @@ impl Workspace {
         self.settings_row(
             "desktop-settings-row-defaults-scope",
             label,
-            description,
+            "",
             settings_ui::control_column(control.into_any_element()),
         )
     }
@@ -215,7 +213,7 @@ impl Workspace {
                     .child(self.settings_card(
                         "Project overview",
                         "",
-                        vec![self.projects_scope_row(cx)],
+                        vec![self.projects_scope_row(SettingsSection::Projects, cx)],
                     ))
                     .children(self.linked_checkout_cards(cx))
                     .into_any_element(),
@@ -245,7 +243,7 @@ impl Workspace {
             Some(_) if members.is_empty() => "This environment has no saved checkouts.".to_owned(),
             Some(_) => checkout_count(members.len(), "linked"),
         };
-        let mut overview = vec![self.projects_scope_row(cx)];
+        let mut overview = vec![self.projects_scope_row(SettingsSection::Projects, cx)];
         let refresh_disabled =
             self.linked_projects.reading || self.linked_projects.busy || host.is_none();
         let actions = div()

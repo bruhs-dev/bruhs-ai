@@ -1377,6 +1377,87 @@ fn thread_details_defaults_and_explicit_effort_preferences_load_from_older_files
 }
 
 #[gpui::test]
+fn settings_worktree_folder_opens_from_the_path_and_copies_separately(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    let path = "/tmp/long parent folder/example/worktrees";
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.threads.truncate(1);
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.settings_section = super::super::SettingsSection::Worktrees;
+        ws.worktree_location = Some(path.into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "settings-project-defaults-scope");
+    let picker = rendered_bounds(cx, "settings-browse-worktree-location");
+    let copy = rendered_bounds(cx, "settings-copy-worktree-location");
+    assert!(picker.size.width > px(180.) && picker.right() <= copy.left());
+    click_debug_selector(cx, "settings-copy-worktree-location");
+    cx.run_until_parked();
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(path));
+    assert!(!cx.did_prompt_for_paths());
+    click_debug_selector(cx, "settings-browse-worktree-location");
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files && !options.multiple);
+        None
+    });
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| {
+        assert!(!ws.location_busy);
+        assert_eq!(
+            ws.worktree_location.as_deref(),
+            Some(std::path::Path::new(path))
+        );
+    });
+}
+
+#[gpui::test]
+fn settings_environments_search_opens_ssh_setup_and_cancel_keeps_saved_preferences(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::SettingsSection;
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(960.)));
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.environment_sharing.load_balancing_enabled = true;
+        ws.environment_sharing.pull_request_sharing = true;
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.settings_search.update(cx, |input, cx| {
+            input.set_value("add remote environment", w, cx)
+        });
+        ws.refresh_settings_search(cx);
+        ws.open_settings_hit(0, w, cx);
+        assert_eq!(ws.settings_section, SettingsSection::Environments);
+    });
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "settings-toggle-load-balancing");
+    assert_no_rendered_bounds(cx, "settings-toggle-pr-sharing");
+    assert_rendered_bounds(cx, "settings-toggle-share-favorites");
+    click_debug_selector(cx, "environment-add");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "settings-environment-editor");
+    assert_no_rendered_bounds(cx, "environment-add");
+    click_debug_selector(cx, "environment-cancel");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "environment-add");
+    assert_no_rendered_bounds(cx, "settings-environment-editor");
+    workspace.read_with(cx, |ws, cx| {
+        let prefs = ws.snapshot(cx).environment_sharing;
+        assert!(prefs.load_balancing_enabled && prefs.pull_request_sharing);
+    });
+    click_debug_selector(cx, "environment-sharing");
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.settings_section, SettingsSection::Access)
+    });
+}
+
+#[gpui::test]
 fn worktree_cleanup_inherits_project_rules_and_reveals_advanced_search_results(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -3509,6 +3590,71 @@ fn new_threads_use_the_last_model_to_start_a_turn(cx: &mut gpui::TestAppContext)
             "gpt-5.5"
         );
     });
+}
+
+#[gpui::test]
+fn settings_empty_project_list_opens_add_project_without_reassigning_the_thread(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::{PalettePickerPage, SettingsSection, TopLayer};
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.threads.truncate(1);
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.set_settings_section(SettingsSection::Projects, cx);
+        assert!(ws.settings_project_options(cx).is_empty());
+    });
+    cx.run_until_parked();
+    click_debug_selector(cx, "settings-add-project");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "desktop-project-picker-dialog");
+    workspace.read_with(cx, |ws, _| {
+        assert!(matches!(
+            ws.top_layer,
+            Some(TopLayer::ProjectPicker {
+                palette_page: Some(PalettePickerPage::AddProject),
+                thread: None,
+                ..
+            })
+        ));
+    });
+}
+
+#[gpui::test]
+fn settings_task_and_source_scope_only_appear_with_a_choice(cx: &mut gpui::TestAppContext) {
+    use super::super::SettingsSection;
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.threads.truncate(1);
+        ws.reactive_automations.update(cx, |panel, cx| {
+            panel.show_snapshot_for_test(Default::default(), cx);
+        });
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.set_settings_section(SettingsSection::ScheduledTasks, cx);
+    });
+    cx.run_until_parked();
+    let scope = "settings-project-defaults-scope";
+    assert_no_rendered_bounds(cx, scope);
+    assert_rendered_bounds(cx, "reactive-New task");
+    workspace.update(cx, |ws, cx| {
+        ws.set_settings_section(SettingsSection::SourceControl, cx)
+    });
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, scope);
+    assert_rendered_bounds(cx, "desktop-settings-row-auto-pull");
+    workspace.update(cx, |ws, cx| {
+        ws.project_defaults.entry("/tmp/alpha".into()).or_default();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, scope);
+    workspace.update(cx, |ws, cx| {
+        ws.set_settings_section(SettingsSection::ScheduledTasks, cx)
+    });
+    cx.run_until_parked();
+    click_debug_selector(cx, scope);
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "settings-project-defaults-scope-option-/tmp/alpha");
 }
 
 #[gpui::test]

@@ -115,7 +115,7 @@ impl Workspace {
                 .await;
                 results.push(match result {
                     Ok(Ok(true)) => "Deleted one expired desktop log.".into(),
-                    Ok(Ok(false)) => "No rotated log met the retention period.".into(),
+                    Ok(Ok(false)) => "No expired logs.".into(),
                     Ok(Err(e)) => format!("Could not clean up rotated logs. {e}"),
                     Err(e) => format!("The log check was interrupted. {e}"),
                 });
@@ -126,7 +126,7 @@ impl Workspace {
                         .prune_browser_captures()
                         .await
                     {
-                        Ok(0) => "No browser capture met the retention period.".into(),
+                        Ok(0) => "No expired browser captures.".into(),
                         Ok(1) => "Deleted one expired browser capture.".into(),
                         Ok(count) => format!("Deleted {count} expired browser captures."),
                         Err(e) => format!("Could not clean up browser captures. {e}"),
@@ -272,23 +272,22 @@ impl Workspace {
         } else {
             "settings-auto-pull"
         };
-        let checkout = vec![
-            self.defaults_scope_row(cx),
-            self.scoped_switch_row(
-                ScopedSwitch::AutoPull,
-                id,
-                "desktop-settings-row-auto-pull",
-                "Keep checkout up to date",
-                "Fast-forward clean default checkouts after fetching.",
-                self.maintenance.prefs.auto_pull,
-                cx,
-            ),
-        ];
+        let mut checkout = Vec::new();
+        checkout.extend(self.optional_project_scope_row("Apply settings to", cx));
+        checkout.push(self.scoped_switch_row(
+            ScopedSwitch::AutoPull,
+            id,
+            "desktop-settings-row-auto-pull",
+            "Keep checkout up to date",
+            "Fast-forward clean default checkouts after fetching.",
+            self.maintenance.prefs.auto_pull,
+            cx,
+        ));
         let (merging, template_row) = self.delivery_preference_rows(cx);
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(24.))
             .child(self.settings_card("", "", checkout))
             .child(self.settings_card("Merging", "", merging))
             .child(self.source_writer_card(template_row, cx))
@@ -310,7 +309,7 @@ impl Workspace {
                 selector,
                 label,
                 description,
-                Some("Select the environment to change this setting.".into()),
+                None,
                 true,
                 div()
                     .text_size(px(13.))
@@ -332,6 +331,7 @@ impl Workspace {
                 let Ok(days) = value.parse::<u16>() else {
                     return;
                 };
+                self.maintenance.cleanup_status = None;
                 self.maintenance.prefs.retention_days = days;
                 self.schedule_log_cleanup(cx);
                 self.persist_and_notify(cx);
@@ -380,13 +380,13 @@ impl Workspace {
         let days = self.maintenance.prefs.retention_days;
         self.environment_maintenance_row(
             "desktop-settings-row-log-retention",
-            "Delete old rotated logs",
-            "Remove inactive desktop logs after the selected number of days.",
+            "Rotated log retention",
+            "",
             retention_label(days),
             settings_ui::control_column(
                 self.settings_options_dropdown(
                     "settings-log-retention",
-                    "Delete old rotated logs",
+                    "Rotated log retention",
                     &days.to_string(),
                     self.retention_options(days),
                     cx,
@@ -396,33 +396,49 @@ impl Workspace {
         )
     }
 
-    fn delete_now_row(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let nothing_to_delete = self.maintenance.prefs.retention_days == 0
-            && self.maintenance.captures.days.unwrap_or_default() == 0;
-        let description = match &self.maintenance.cleanup_status {
-            Some(status) => status.clone(),
-            None if nothing_to_delete => "Turn on a retention period to delete old files.".into(),
-            None => "Delete browser captures and rotated logs older than their retention periods."
-                .into(),
+    fn delete_now_row(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
+        let logs = self.maintenance.prefs.retention_days > 0;
+        let captures = self.maintenance.captures.days.unwrap_or_default() > 0;
+        if !self.settings_project_scope.is_empty() {
+            return None;
+        }
+        let label = match (logs, captures) {
+            (true, true) => "Expired captures and logs",
+            (true, false) => "Expired logs",
+            (false, true) => "Expired browser captures",
+            (false, false) => return None,
         };
-        self.environment_maintenance_row(
-            "desktop-settings-row-log-cleanup",
-            "Delete now",
-            description,
-            "Environment only",
-            on_press_view(
-                web_button(
-                    "settings-delete-expired-logs",
-                    WebButtonVariant::Outline,
-                    WebButtonSize::Default,
-                    ButtonState::disabled_if(nothing_to_delete || self.maintenance.cleanup_running),
+        let status = if self.maintenance.cleanup_running {
+            "Cleaning up…"
+        } else if self.maintenance.captures.busy {
+            "Checking browser capture settings…"
+        } else {
+            self.maintenance
+                .cleanup_status
+                .as_deref()
+                .unwrap_or_default()
+        };
+        Some(
+            self.settings_row(
+                "desktop-settings-row-log-cleanup",
+                label,
+                status.to_owned(),
+                on_press_view(
+                    web_button(
+                        "settings-delete-expired-logs",
+                        WebButtonVariant::Outline,
+                        WebButtonSize::Default,
+                        ButtonState::disabled_if(
+                            self.maintenance.cleanup_running || self.maintenance.captures.busy,
+                        ),
+                    )
+                    .aria_label(format!("Delete now — {label}"))
+                    .child("Delete now"),
+                    cx,
+                    |this, _, cx| this.run_maintenance_cleanup(true, cx),
                 )
-                .aria_label("Delete expired captures and logs")
-                .child("Delete now"),
-                cx,
-                |this, _, cx| this.run_maintenance_cleanup(true, cx),
-            )
-            .into_any_element(),
+                .into_any_element(),
+            ),
         )
     }
 
@@ -433,7 +449,7 @@ impl Workspace {
             self.maintenance
                 .sleep_error
                 .as_deref()
-                .unwrap_or("Prevent idle sleep during active turns.")
+                .unwrap_or_default()
                 .to_owned(),
             if self.maintenance.prefs.keep_awake {
                 "On"
@@ -456,35 +472,80 @@ impl Workspace {
     }
 
     pub(super) fn render_maintenance(&self, cx: &Context<'_, Self>) -> AnyElement {
+        let mut agent_rows = Vec::new();
+        if !self.settings_project_scope.is_empty() {
+            agent_rows.push(self.settings_row(
+                "desktop-settings-row-defaults-scope",
+                "Scope",
+                "Only restart behavior can change per project.",
+                self.defaults_scope_control(cx),
+            ));
+        } else {
+            agent_rows.extend(self.optional_project_scope_row("Scope", cx));
+        }
+        agent_rows.extend([self.restart_setting(cx), self.keep_awake_row(cx)]);
+        let mut cleanup_rows = vec![self.capture_retention_row(cx), self.log_retention_row(cx)];
+        cleanup_rows.extend(self.delete_now_row(cx));
         div()
             .flex()
             .flex_col()
             .gap(px(24.))
-            .child(self.settings_card(
-                "Agent work",
-                "",
-                vec![
-                    self.defaults_scope_row(cx),
-                    self.restart_setting(cx),
-                    self.keep_awake_row(cx),
-                ],
-            ))
+            .child(self.settings_card("Agent work", "", agent_rows))
             .child(self.settings_card("Background activity", "", self.background_rows(cx)))
-            .child(self.settings_card(
-                "Cleanup",
-                "",
-                vec![
-                    self.capture_retention_row(cx),
-                    self.log_retention_row(cx),
-                    self.delete_now_row(cx),
-                ],
-            ))
+            .child(self.settings_card("Cleanup", "", cleanup_rows))
             .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[gpui::test]
+    fn manual_cleanup_only_appears_for_an_enabled_environment_policy(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        workspace.update_in(cx, |ws, _, cx| {
+            ws.maintenance.prefs.retention_days = 0;
+            ws.maintenance.captures.days = Some(0);
+            assert!(ws.delete_now_row(cx).is_none());
+            ws.maintenance.captures.days = Some(7);
+            assert!(ws.delete_now_row(cx).is_some());
+            ws.maintenance.captures.days = Some(0);
+            ws.maintenance.prefs.retention_days = 14;
+            assert!(ws.delete_now_row(cx).is_some());
+            ws.settings_project_scope = "/tmp/alpha".into();
+            assert!(ws.delete_now_row(cx).is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn power_intervals_follow_pause_conditions_and_search(cx: &mut gpui::TestAppContext) {
+        use super::super::{OpenSettings, SettingsSection};
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        workspace.update_in(cx, |ws, window, cx| {
+            ws.maintenance.prefs.activity = Default::default();
+            ws.open_settings(&OpenSettings, window, cx);
+            ws.set_settings_section(SettingsSection::Maintenance, cx);
+            ws.expand_settings_row("background-idle");
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-row-background-pause").is_some());
+        assert!(cx.debug_bounds("background-idle").is_none());
+        workspace.update_in(cx, |ws, window, cx| {
+            ws.settings_advanced.remove("background-advanced");
+            ws.maintenance.prefs.activity.locked = true;
+            ws.settings_search.update(cx, |input, cx| {
+                input.set_value("Idle power check interval", window, cx)
+            });
+            ws.refresh_settings_search(cx);
+            ws.open_settings_hit(0, window, cx);
+            assert!(ws.settings_advanced.contains("background-advanced"));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("background-idle").is_some());
+        assert!(cx.debug_bounds("background-active").is_some());
+    }
+
     #[gpui::test]
     fn interval_choices_keep_unlisted_saved_values_and_fetch_makes_the_profile_custom(
         cx: &mut gpui::TestAppContext,

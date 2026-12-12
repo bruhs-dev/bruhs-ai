@@ -4,7 +4,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Retention {
     pub(super) days: Option<u16>,
-    busy: bool,
+    pub(super) busy: bool,
     message: Option<String>,
 }
 
@@ -31,7 +31,12 @@ impl Workspace {
                 let state = &mut this.maintenance.captures;
                 state.busy = false;
                 match result {
-                    Ok(days) => state.days = Some(days),
+                    Ok(days) => {
+                        if state.days != Some(days) {
+                            this.maintenance.cleanup_status = None;
+                        }
+                        state.days = Some(days);
+                    }
                     Err(error) => {
                         state.message = Some(settings_ui::friendly_server_error(&error));
                     }
@@ -51,15 +56,18 @@ impl Workspace {
 
     pub(super) fn capture_retention_row(&self, cx: &Context<'_, Self>) -> AnyElement {
         let state = &self.maintenance.captures;
-        let label = "Delete old browser captures";
-        let help = state.message.clone().unwrap_or_else(|| {
-            if state.days.is_some() {
-                "Remove saved browser captures after the selected number of days.".into()
-            } else {
-                "Loading capture policy…".into()
-            }
-        });
-        let control = if state.message.is_some() && state.days.is_none() {
+        let label = "Browser capture retention";
+        let help = if state.busy && state.days.is_some() {
+            "Updating…".to_owned()
+        } else {
+            state.message.clone().unwrap_or_default()
+        };
+        let control = if state.busy && state.days.is_none() {
+            div()
+                .text_color(theme::rambutan_400())
+                .child("Loading…")
+                .into_any_element()
+        } else if state.message.is_some() && state.days.is_none() {
             on_press_view(
                 web_button(
                     "settings-browser-capture-retry",
@@ -93,6 +101,7 @@ impl Workspace {
             help,
             match state.days {
                 Some(days) => retention_label(days),
+                None if state.busy => "Loading…".into(),
                 None => "Unavailable".into(),
             },
             control,

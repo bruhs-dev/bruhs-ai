@@ -186,7 +186,7 @@ impl Workspace {
         let style = if prefs.is_some() {
             settings_ui::control_column(self.choice_control(
                 "settings-writing-style",
-                "Commit and pull request writing",
+                "Writing style",
                 mode.key(),
                 &[
                     ("repository", "Repository conventions"),
@@ -207,7 +207,7 @@ impl Workspace {
         });
         let row = self.settings_row_with_reset(
             "settings-row-writing-style",
-            "Commit and pull request writing",
+            "Writing style",
             "",
             None,
             false,
@@ -215,7 +215,7 @@ impl Workspace {
             reset_style.then(|| {
                 self.writer_reset(
                     "reset-writing-style",
-                    "Reset commit and pull request writing",
+                    "Reset writing style",
                     "settings-writing-style",
                     cx,
                 )
@@ -303,7 +303,7 @@ impl Workspace {
             rows.push(self.settings_row_with_reset(
                 "settings-row-guide-model",
                 "Review guide model",
-                "Separate coding agent for PR guides.",
+                "Use a separate agent for review guides.",
                 None,
                 false,
                 Some(control),
@@ -370,7 +370,7 @@ impl Workspace {
                 self.source_model_control(
                     "settings-writer-model",
                     "settings-writer-model-switch",
-                    "Source control writer model",
+                    "Writer model",
                     model,
                     self.active_settings_writer_default(true),
                     "text_generation",
@@ -381,8 +381,8 @@ impl Workspace {
                 && prefs.is_some_and(|p| p.overrides.writer_model.is_some());
             rows.push(self.settings_row_with_reset(
                 "settings-row-writer-model",
-                "Source control writer model",
-                "Separate model for commits, PRs, and branch names.",
+                "Writer model",
+                "Use a separate model for commits, PRs, and branch names.",
                 None,
                 false,
                 Some(control),

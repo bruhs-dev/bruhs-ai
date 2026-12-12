@@ -297,7 +297,7 @@ impl Workspace {
                 self.settings_row_with_reset(
                     "worktree-naming-prefix",
                     "Prefix",
-                    "Leave blank for no prefix.",
+                    "",
                     None,
                     false,
                     Some(settings_ui::control_column(
@@ -312,7 +312,7 @@ impl Workspace {
                 let heading = self.settings_row_with_reset(
                     "worktree-naming-instructions",
                     "Branch naming instructions",
-                    "Custom instructions for generated branch names.",
+                    "",
                     None,
                     false,
                     None,

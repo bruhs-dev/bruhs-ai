@@ -730,7 +730,7 @@ impl Workspace {
                 );
         } else {
             controls = controls.child(on_press_view(
-                button("link-project-host", "Link projects", state.busy),
+                button("link-project-host", "Link", state.busy).aria_label("Link projects"),
                 cx,
                 |this, w, cx| this.open_project_link(None, w, cx),
             ));

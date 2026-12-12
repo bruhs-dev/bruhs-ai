@@ -42,8 +42,7 @@ impl Workspace {
                         state.notice = match (revoking, paths.is_empty()) {
                             (true, true) => "Trust revoked. No trusted folders.",
                             (true, false) => "Trust revoked.",
-                            (false, true) => "No trusted folders.",
-                            (false, false) => "",
+                            (false, _) => "",
                         };
                         state.paths = paths;
                         if revoking {
@@ -78,6 +77,7 @@ impl Workspace {
             WebButtonSize::Small,
             ButtonState::disabled_if(state.busy),
         )
+        .debug_selector(|| "settings-refresh-trusted-folders".into())
         .aria_label("Refresh trusted folders")
         .child("Refresh")
         .when(!state.busy, |button| {
@@ -87,8 +87,16 @@ impl Workspace {
         });
         let mut rows = vec![self.settings_row_opts(
             "desktop-settings-row-trusted-folders",
-            SETTINGS_TITLE,
-            SETTINGS_DESCRIPTION,
+            if state.paths.is_empty() && state.notice.is_empty() {
+                "No trusted folders"
+            } else {
+                SETTINGS_TITLE
+            },
+            if state.paths.is_empty() {
+                ""
+            } else {
+                SETTINGS_DESCRIPTION
+            },
             (!state.notice.is_empty()).then(|| state.notice.into()),
             false,
             refresh.into_any_element(),

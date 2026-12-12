@@ -1119,25 +1119,16 @@ impl ReactiveAutomations {
             return body.child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
+                    .when(stacked, |row| row.flex_col().items_start())
+                    .when(!stacked, |row| row.items_center().justify_between())
                     .gap_3()
                     .child(
                         div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .debug_selector(|| "scheduled-tasks-empty".into())
-                                    .text_size(px(TITLE_PX))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme::rambutan_100())
-                                    .child(title),
-                            )
-                            .child(muted(
-                                "Set a time for an agent to run a prompt automatically.",
-                            )),
+                            .debug_selector(|| "scheduled-tasks-empty".into())
+                            .text_size(px(TITLE_PX))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::rambutan_100())
+                            .child(title),
                     )
                     .child(new_task),
             );

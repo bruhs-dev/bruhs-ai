@@ -183,25 +183,32 @@ impl Workspace {
             .collect()
     }
 
-    pub(super) fn defaults_scope_row(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let (title, description) = if self.settings_section == SettingsSection::ScheduledTasks {
-            ("Scope", "Filter tasks by environment or project.")
-        } else {
-            (
-                "Scope",
-                "Edit defaults for this environment or settings for one project.",
+    pub(super) fn optional_project_scope_row(
+        &self,
+        label: &'static str,
+        cx: &Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let projects = self.settings_project_options(cx);
+        (!projects.is_empty()).then(|| {
+            self.settings_row(
+                "desktop-settings-row-defaults-scope",
+                label,
+                "",
+                self.project_scope_control(label, projects, cx),
             )
-        };
-        self.settings_row(
-            "desktop-settings-row-defaults-scope",
-            title,
-            description,
-            self.defaults_scope_control(cx),
-        )
+        })
     }
 
     pub(super) fn defaults_scope_control(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let mut options = self.settings_project_options(cx);
+        self.project_scope_control("Settings scope", self.settings_project_options(cx), cx)
+    }
+
+    fn project_scope_control(
+        &self,
+        label: &'static str,
+        mut options: Vec<DropdownOption>,
+        cx: &Context<'_, Self>,
+    ) -> AnyElement {
         options.insert(
             0,
             DropdownOption {
@@ -214,7 +221,7 @@ impl Workspace {
         let (toggle, select) = self.settings_dropdown_handlers(id, cx);
         settings_ui::control_column(dropdown(
             id,
-            "Settings scope",
+            label,
             &self.settings_project_scope,
             vec![DropdownGroup {
                 label: None,

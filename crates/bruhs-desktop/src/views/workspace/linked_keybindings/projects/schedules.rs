@@ -287,7 +287,12 @@ impl Workspace {
         cx: &Context<'_, Self>,
     ) -> Vec<AnyElement> {
         let links = &self.linked_projects;
-        let mut rows = vec![self.projects_scope_row(cx)];
+        let mut rows = Vec::new();
+        if links.hosts.is_empty() && links.scope.is_none() {
+            rows.extend(self.optional_project_scope_row("Show tasks for", cx));
+        } else {
+            rows.push(self.projects_scope_row(SettingsSection::ScheduledTasks, cx));
+        }
         if let Some(message) = &links.editor_error {
             rows.push(
                 div()
@@ -508,7 +513,7 @@ impl Workspace {
                                 );
                             }
                         }
-                        empty.then_some("No scheduled tasks match this selection.")
+                        empty.then_some("No scheduled tasks")
                     }
                 }
             } else if host.data.schedules_allowed != Some(false) {
@@ -537,22 +542,10 @@ impl Workspace {
                 );
             }
         }
-        rows.push(self.settings_row(
+        rows.push(self.hold_webhooks_row(
             "settings-scheduled-hold-webhooks",
-            "Hold webhooks while offline",
-            "Keep webhook requests for up to 24 hours while this environment is offline.",
-            settings_ui::switch(
-                "settings-scheduled-toggle-hold-webhooks",
-                self.access_preferences.hold_webhooks_while_offline,
-                false,
-                "Hold webhooks while offline",
-                cx,
-                |this, _, cx| {
-                    this.access_preferences.hold_webhooks_while_offline =
-                        !this.access_preferences.hold_webhooks_while_offline;
-                    this.persist_and_notify(cx);
-                },
-            ),
+            "settings-scheduled-toggle-hold-webhooks",
+            cx,
         ));
         rows
     }
