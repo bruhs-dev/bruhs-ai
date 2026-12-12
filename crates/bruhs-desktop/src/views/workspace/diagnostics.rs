@@ -637,7 +637,7 @@ impl Workspace {
             .child(self.settings_card("Resource usage", "", self.resource_rows(cx)))
             .child(self.settings_card(
                 "OpenTelemetry export",
-                "Send traces, metrics and logs to OTLP HTTP receivers. Leave empty to turn off.",
+                "Enter an OTLP/HTTP receiver URL for each signal you want to send. Clear it to stop.",
                 self.render_export_rows(cx),
             ))
             .into_any_element()
@@ -678,8 +678,8 @@ impl Workspace {
             )));
         let mut rows = vec![self.settings_row(
             "settings-diagnostic-resources",
-            "Timeline",
-            "This app and the processes it started.",
+            "Bruhs and child processes",
+            "",
             controls.into_any_element(),
         )];
         let Some(s) = &monitor.latest else {
@@ -687,19 +687,6 @@ impl Workspace {
             return rows;
         };
         rows.push(self.resource_chart(s).into_any_element());
-        rows.push(self.settings_row_with_reset(
-            "settings-diagnostic-processes",
-            "Processes",
-            format!(
-                "{}, {}",
-                process_count(s.rows.len()),
-                Metric::Memory.display(s.total)
-            ),
-            None,
-            false,
-            None,
-            None,
-        ));
         rows.push(process_table(s).into_any_element());
         rows
     }
@@ -724,30 +711,52 @@ impl Workspace {
         let peak = buckets.iter().flatten().copied().fold(0., f64::max);
         let ready = matches!(metric, Metric::Memory) || s.rates_ready;
         let now = if ready {
-            format!("{} now {}", metric.label(), metric.display(s.total))
+            format!("{} {}", metric.label(), metric.display(s.total))
         } else {
             "Measuring…".into()
         };
         let peak_label = buckets
             .iter()
             .any(Option::is_some)
-            .then(|| format!("peak {}", metric.value(peak)));
-        let scale = peak.max(f64::EPSILON);
+            .then(|| format!("Peak {}", metric.value(peak)));
+        // One core is 100%. A low first reading should not fill the chart.
+        let scale = if matches!(metric, Metric::Cpu) {
+            peak.max(100.)
+        } else {
+            peak.max(f64::EPSILON)
+        };
         let graph = div()
             .h(px(CHART_HEIGHT_PX))
             .w_full()
             .flex()
             .items_end()
             .gap(px(2.))
-            .children(buckets.map(|v| {
-                let bar = div().flex_1();
-                match v {
-                    // Data, so blueberry: persimmon stays the brand's.
-                    Some(n) => bar
-                        .h(px(((n / scale).to_f32_lossy() * CHART_HEIGHT_PX).max(2.)))
-                        .bg(theme::blueberry_400()),
-                    None => bar.h(px(1.)).bg(theme::longan_700()),
-                }
+            .children(buckets.iter().enumerate().map(|(index, value)| {
+                let slot = div().flex_1().h_full().flex().items_end();
+                let Some(n) = *value else {
+                    return slot
+                        .child(div().w_full().h(px(1.)).bg(theme::longan_700()))
+                        .into_any_element();
+                };
+                let seconds = window / buckets.len().to_f64_lossy();
+                let end = (buckets.len() - index - 1).to_f64_lossy() * seconds;
+                let tip = format!(
+                    "Peak {} {} · {:.0}–{:.0} s ago",
+                    metric.label(),
+                    metric.value(n),
+                    end,
+                    end + seconds
+                );
+                slot.id(("resource-sample", index))
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .hover(|el| el.bg(theme::fill_hover()))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(((n / scale).to_f32_lossy() * CHART_HEIGHT_PX).max(2.)))
+                            .bg(theme::blueberry_400()),
+                    )
+                    .into_any_element()
             }));
         let range = match monitor.range {
             Range::Hour => "1 hour ago".to_owned(),
@@ -779,7 +788,7 @@ impl Workspace {
                     .justify_between()
                     .text_color(theme::rambutan_400())
                     .child(range)
-                    .child("now"),
+                    .child("Now"),
             )
     }
 }
@@ -788,14 +797,6 @@ const CHART_HEIGHT_PX: f32 = 74.;
 const PID_COLUMN_PX: f32 = 72.;
 const CPU_COLUMN_PX: f32 = 64.;
 const MEMORY_COLUMN_PX: f32 = 88.;
-
-fn process_count(count: usize) -> String {
-    if count == 1 {
-        "1 process".into()
-    } else {
-        format!("{count} processes")
-    }
-}
 
 fn muted_block(text: &'static str) -> Div {
     div()
@@ -825,7 +826,13 @@ fn process_table(s: &Snapshot) -> Div {
             )
     };
     let heading = line(
-        div().child("Process").into_any_element(),
+        div()
+            .child(if s.rows.len() > 1 {
+                format!("Processes ({})", s.rows.len())
+            } else {
+                "Process".to_owned()
+            })
+            .into_any_element(),
         "PID".into(),
         "CPU".into(),
         "Memory".into(),
@@ -841,6 +848,21 @@ fn process_table(s: &Snapshot) -> Div {
         .text_size(px(theme::APP_UI_TEXT_SIZE_PX))
         .line_height(px(20.))
         .child(heading)
+        .when(s.rows.len() > 1, |el| {
+            el.child(
+                line(
+                    div().child("Total").into_any_element(),
+                    String::new(),
+                    if s.rates_ready {
+                        Metric::Cpu.display(s.total)
+                    } else {
+                        "…".into()
+                    },
+                    Metric::Memory.display(s.total),
+                )
+                .font_weight(FontWeight::MEDIUM),
+            )
+        })
         .children(s.rows.iter().map(|p| {
             let cpu = if s.rates_ready {
                 Metric::Cpu.display(p.usage)
@@ -849,8 +871,13 @@ fn process_table(s: &Snapshot) -> Div {
             };
             line(
                 div()
+                    .id(("diagnostic-process", p.pid.0 as usize))
                     .truncate()
-                    .pl(px((p.depth.min(8) * 12).to_f32_lossy()))
+                    .pl(px((p.depth.min(5) * 12).to_f32_lossy()))
+                    .tooltip({
+                        let name = p.name.clone();
+                        move |window, cx| Tooltip::new(name.clone()).build(window, cx)
+                    })
                     .child(p.name.clone())
                     .into_any_element(),
                 p.pid.to_string(),
