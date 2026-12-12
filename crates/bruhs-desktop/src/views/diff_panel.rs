@@ -3,6 +3,7 @@
 //! with "N unmodified lines" separators.
 
 use bruhs_ui::zoom::px;
+use std::cell::OnceCell;
 use std::collections::{hash_map::DefaultHasher, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -11,10 +12,11 @@ use bruhs_models::logic::diff::{self, lcs_diff, DiffLine, Hunk, LineKind};
 use bruhs_models::logic::find::{cycle, search_diff, DiffHit};
 use bruhs_models::logic::git::GitStatus;
 use bruhs_models::logic::review::{
-    classify_path, content_fingerprint, review_scope_key, set_viewed, viewed_count, viewed_state,
+    classify_path, content_fingerprint, review_scope_key, set_viewed, viewed_state,
     DiffReviewFilter, ViewedBook, ViewedState,
 };
 pub use bruhs_models::logic::tools::relative_path;
+use bruhs_models::Uuid;
 use bruhs_ui::scroll::ScrollableElement;
 use bruhs_ui::tooltip::Tooltip;
 use gpui::prelude::*;
@@ -320,10 +322,68 @@ pub enum DiffPanelEvent {
     OpenInEditor { path: String, line: Option<u32> },
 }
 
+/// The files and their derived data are replaced together on each successful load.
+/// A turn that is never opened needs no fingerprints or line counts.
+#[derive(Default)]
+struct LoadedDiff {
+    files: Vec<DesktopDiffFile>,
+    summaries: OnceCell<Vec<FileSummary>>,
+}
+
+struct LoadedTurn {
+    label: String,
+    prompt: String,
+    diff: LoadedDiff,
+}
+
+struct FileSummary {
+    fingerprint: String,
+    additions: usize,
+    deletions: usize,
+}
+
+struct ReviewRow<'a> {
+    file: &'a DesktopDiffFile,
+    summary: &'a FileSummary,
+    mark: ViewedState,
+}
+
+impl LoadedDiff {
+    fn new(files: Vec<DesktopDiffFile>) -> Self {
+        Self {
+            files,
+            summaries: OnceCell::new(),
+        }
+    }
+
+    fn rows(&self, filter: DiffReviewFilter, book: &ViewedBook, key: &str) -> Vec<ReviewRow<'_>> {
+        let summaries = self.summaries.get_or_init(|| {
+            self.files
+                .iter()
+                .map(|file| FileSummary {
+                    fingerprint: file_fingerprint(file),
+                    additions: file.additions(),
+                    deletions: file.deletions(),
+                })
+                .collect()
+        });
+        self.files
+            .iter()
+            .zip(summaries)
+            .filter(|(file, _)| file_matches_filter(&file.path, filter))
+            .map(|(file, summary)| ReviewRow {
+                file,
+                summary,
+                mark: viewed_state(book, key, &file.path, &summary.fingerprint),
+            })
+            .collect()
+    }
+}
+
 pub struct DiffPanelView {
     project_path: Option<String>,
     status: Option<GitStatus>,
-    files: Vec<DesktopDiffFile>,
+    working_tree: LoadedDiff,
     truncated: bool,
     pub(crate) prefs: DiffPreferences,
     fold_exceptions: HashSet<String>,
@@ -334,7 +394,7 @@ pub struct DiffPanelView {
     /// Bumped per refresh so late results from an older run are dropped.
     generation: u64,
     /// Per-turn file changes of the active thread (Edit/Write tool inputs).
-    turns: Vec<DesktopTurnFiles>,
+    turns: Vec<LoadedTurn>,
     /// What the user asked for; `effective_scope` resolves it against the
     /// turns the thread has (web `effective_scope`).
     requested_scope: Option<DiffScope>,
@@ -358,7 +418,7 @@ impl DiffPanelView {
         Self {
             project_path: None,
             status: None,
-            files: Vec::new(),
+            working_tree: LoadedDiff::default(),
             truncated: false,
             prefs: DiffPreferences::default(),
             fold_exceptions: HashSet::new(),
@@ -391,21 +451,10 @@ impl DiffPanelView {
     }
 
     fn step_find(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
-        let files = self.reviewed_files();
-        let len = find_in_diff_files(&self.find_query, &files).len();
+        let len = find_in_diff_files(&self.find_query, self.reviewed_files()).len();
         self.find_index = cycle(len, self.find_index, forward);
         self.find_pinned = None;
         cx.notify();
-    }
-
-    fn current_find(&self) -> Option<(usize, DiffHit)> {
-        let files = self.reviewed_files();
-        let hits = find_in_diff_files(&self.find_query, &files);
-        if hits.is_empty() {
-            return None;
-        }
-        let index = self.find_index % hits.len();
-        Some((index, hits[index].clone()))
     }
 
     fn on_find_key(
@@ -460,13 +509,22 @@ impl DiffPanelView {
         if self.prefs.hide_whitespace {
             preferences::ignore_turn_whitespace(&mut turns);
         }
-        self.turns = turns;
+        self.turns = turns
+            .into_iter()
+            .map(|turn| LoadedTurn {
+                label: turn.label,
+                prompt: turn.prompt,
+                diff: LoadedDiff::new(turn.files),
+            })
+            .collect();
+        self.find_pinned = None;
         cx.notify();
     }
 
     /// Web `on_open_diff`: scope the panel to one turn.
     pub fn select_turn(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         self.requested_scope = Some(DiffScope::Turn(index));
+        self.find_pinned = None;
         self.scope_open = false;
         cx.notify();
     }
@@ -489,20 +547,23 @@ impl DiffPanelView {
         self.effective_scope()
     }
 
-    fn visible_files(&self) -> &[DesktopDiffFile] {
+    fn visible_diff(&self) -> &LoadedDiff {
         match self.effective_scope() {
-            DiffScope::WorkingTree => &self.files,
-            DiffScope::Turn(i) => self.turns.get(i).map_or(&[], |t| t.files.as_slice()),
+            DiffScope::WorkingTree => &self.working_tree,
+            DiffScope::Turn(i) => &self.turns[i].diff,
         }
     }
 
-    /// Files the active All / Code / Tests / Docs filter still shows.
-    fn reviewed_files(&self) -> Vec<DesktopDiffFile> {
-        self.visible_files()
+    fn reviewed_files(&self) -> impl Iterator<Item = &DesktopDiffFile> {
+        self.visible_diff()
+            .files
             .iter()
             .filter(|file| file_matches_filter(&file.path, self.review_filter))
-            .cloned()
-            .collect()
+    }
+
+    fn review_rows(&self) -> Vec<ReviewRow<'_>> {
+        self.visible_diff()
+            .rows(self.review_filter, &self.viewed_book, &self.scope_key())
     }
 
     fn scope_key(&self) -> String {
@@ -548,7 +609,6 @@ impl DiffPanelView {
     fn toggle_reviewed_fold(&mut self, cx: &mut Context<'_, Self>) {
         let paths: Vec<String> = self
             .reviewed_files()
-            .iter()
             .map(|file| file.path.clone())
             .collect();
         if paths.is_empty() {
@@ -577,6 +637,7 @@ impl DiffPanelView {
 
     fn set_scope(&mut self, value: &str, cx: &mut Context<'_, Self>) {
         self.requested_scope = Some(DiffScope::parse(value));
+        self.find_pinned = None;
         self.scope_open = false;
         cx.notify();
     }
@@ -587,8 +648,12 @@ impl DiffPanelView {
             label: SCOPE_LABEL.to_string(),
             description: Some(format!(
                 "{} file{}",
-                self.files.len(),
-                if self.files.len() == 1 { "" } else { "s" }
+                self.working_tree.files.len(),
+                if self.working_tree.files.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                }
             )),
         }];
         for (i, turn) in self.turns.iter().enumerate() {
@@ -597,8 +662,8 @@ impl DiffPanelView {
                 label: turn.label.clone(),
                 description: Some(format!(
                     "{} file{}",
-                    turn.files.len(),
-                    if turn.files.len() == 1 { "" } else { "s" }
+                    turn.diff.files.len(),
+                    if turn.diff.files.len() == 1 { "" } else { "s" }
                 )),
             });
         }
@@ -632,7 +697,10 @@ impl DiffPanelView {
             return;
         }
         self.project_path = path;
-        self.files.clear();
+        self.generation += 1;
+        self.loading = false;
+        self.find_pinned = None;
+        self.working_tree = LoadedDiff::default();
         self.status = None;
         self.error = None;
         self.truncated = false;
@@ -643,7 +711,7 @@ impl DiffPanelView {
     /// Re-read status + diff on the desktop's tokio runtime.
     pub fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         let Some(path) = self.project_path.clone() else {
-            self.files.clear();
+            self.working_tree = LoadedDiff::default();
             self.status = None;
             self.loading = false;
             cx.notify();
@@ -701,7 +769,8 @@ impl DiffPanelView {
                 match result {
                     Ok((status, diff)) => {
                         panel.status = Some(status);
-                        panel.files = parse_unified(&diff.diff);
+                        panel.working_tree = LoadedDiff::new(parse_unified(&diff.diff));
+                        panel.find_pinned = None;
                         panel.truncated = diff.truncated;
                         panel.error = None;
                     }
@@ -717,7 +786,8 @@ impl DiffPanelView {
     pub(crate) fn set_diff_text_for_test(&mut self, text: &str, cx: &mut Context<'_, Self>) {
         // Invalidate any in-flight refresh so its result cannot overwrite this.
         self.generation += 1;
-        self.files = parse_unified(text);
+        self.working_tree = LoadedDiff::new(parse_unified(text));
+        self.find_pinned = None;
         self.loading = false;
         self.error = None;
         cx.notify();
@@ -725,7 +795,7 @@ impl DiffPanelView {
 
     #[cfg(test)]
     pub(crate) fn file_count_for_test(&self) -> usize {
-        self.files.len()
+        self.working_tree.files.len()
     }
 
     fn toggle_file(&mut self, path: &str, cx: &mut Context<'_, Self>) {
@@ -733,15 +803,12 @@ impl DiffPanelView {
         cx.notify();
     }
 
-    fn render_toolbar(&self, cx: &Context<'_, Self>) -> Div {
-        let scope_files = self.visible_files();
-        let scope_count = scope_files.len();
-        let reviewed: Vec<&DesktopDiffFile> = scope_files
-            .iter()
-            .filter(|file| file_matches_filter(&file.path, self.review_filter))
-            .collect();
+    fn render_toolbar(&self, reviewed: &[ReviewRow<'_>], cx: &Context<'_, Self>) -> Div {
+        let scope_count = self.visible_diff().files.len();
         let show_stats = !reviewed.is_empty();
-        let (additions, deletions) = diff_totals(reviewed);
+        let (additions, deletions) = reviewed.iter().fold((0, 0), |(add, del), row| {
+            (add + row.summary.additions, del + row.summary.deletions)
+        });
         let (scope_toggle, _) = self.scope_handlers(cx);
         let scope_label = match self.effective_scope() {
             DiffScope::WorkingTree => SCOPE_LABEL.to_string(),
@@ -902,20 +969,17 @@ impl DiffPanelView {
             .into_any_element()
     }
 
-    fn render_review_bar(&self, cx: &Context<'_, Self>) -> impl IntoElement {
-        let files = self.reviewed_files();
-        let key = self.scope_key();
-        let pairs: Vec<(String, String)> = files
+    fn render_review_bar(
+        &self,
+        rows: &[ReviewRow<'_>],
+        cx: &Context<'_, Self>,
+    ) -> impl IntoElement {
+        let viewed_n = rows
             .iter()
-            .map(|file| (file.path.clone(), file_fingerprint(file)))
-            .collect();
-        let refs: Vec<(&str, &str)> = pairs
-            .iter()
-            .map(|(path, fingerprint)| (path.as_str(), fingerprint.as_str()))
-            .collect();
-        let viewed_n = viewed_count(&self.viewed_book, &key, &refs);
-        let total = files.len();
-        let expand = !files.is_empty() && files.iter().all(|file| self.is_collapsed(&file.path));
+            .filter(|row| row.mark == ViewedState::Viewed)
+            .count();
+        let total = rows.len();
+        let expand = !rows.is_empty() && rows.iter().all(|row| self.is_collapsed(&row.file.path));
         let fold_label = if expand { "Expand all" } else { "Collapse all" };
         div()
             .id("desktop-diff-review")
@@ -1035,15 +1099,13 @@ impl DiffPanelView {
             .child(label)
     }
 
-    fn render_find_bar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let files = self.reviewed_files();
-        let hits = find_in_diff_files(&self.find_query, &files);
+    fn render_find_bar(&self, hit_count: usize, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let count_label = if self.find_query.is_empty() {
             String::new()
-        } else if hits.is_empty() {
+        } else if hit_count == 0 {
             "No matches".to_string()
         } else {
-            format!("{} of {}", self.find_index % hits.len() + 1, hits.len())
+            format!("{} of {}", self.find_index % hit_count + 1, hit_count)
         };
         div()
             .id("desktop-diff-find-bar")
@@ -1195,10 +1257,11 @@ impl DiffPanelView {
     /// for a hunk line. `None` means this file is not the current match.
     fn render_file(
         &self,
-        file: &DesktopDiffFile,
+        row: &ReviewRow<'_>,
         highlight: Option<Option<usize>>,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
+        let file = row.file;
         let key = element_key(&file.path);
         let expanded = !self.is_collapsed(&file.path);
         let (dir, name) = split_path(&file.path);
@@ -1209,22 +1272,15 @@ impl DiffPanelView {
         } else {
             ("M", theme::durian_400())
         };
-        let additions = file.additions();
-        let deletions = file.deletions();
+        let additions = row.summary.additions;
+        let deletions = row.summary.deletions;
         let path_for_toggle = file.path.clone();
         let path_for_open = file.path.clone();
         let open_line = first_new_line(file);
-        let fingerprint = file_fingerprint(file);
-        let mark = viewed_state(
-            &self.viewed_book,
-            &self.scope_key(),
-            &file.path,
-            &fingerprint,
-        );
-        let viewed = mark == ViewedState::Viewed;
-        let changed = mark == ViewedState::Changed;
+        let viewed = row.mark == ViewedState::Viewed;
+        let changed = row.mark == ViewedState::Changed;
         let path_for_mark = file.path.clone();
-        let fingerprint_for_mark = fingerprint;
+        let fingerprint_for_mark = row.summary.fingerprint.clone();
         let viewed_box = div()
             .id(("desktop-diff-viewed", key))
             .debug_selector(move || format!("desktop-diff-viewed-{key}"))
@@ -1580,20 +1636,25 @@ impl DiffPanelView {
 impl Render for DiffPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let turn_scope = matches!(self.effective_scope(), DiffScope::Turn(_));
-        let current = self.find_open.then(|| self.current_find()).flatten();
-        if let Some((_, hit)) = &current {
+        let hits = if self.find_open {
+            find_in_diff_files(&self.find_query, self.reviewed_files())
+        } else {
+            Vec::new()
+        };
+        let current = (!hits.is_empty()).then(|| self.find_index % hits.len());
+        if let Some(index) = current {
+            let hit = &hits[index];
             self.fold_file(&hit.path, false);
-        }
-        let scope_files = self.visible_files().to_vec();
-        let reviewed = self.reviewed_files();
-        if let Some((hit_index, hit)) = &current {
-            if self.find_pinned != Some(*hit_index) {
-                if let Some(index) = reviewed.iter().position(|file| file.path == hit.path) {
-                    self.find_pinned = Some(*hit_index);
-                    self.files_scroll.scroll_to_item(index);
+            if self.find_pinned != Some(index) {
+                let position = self.reviewed_files().position(|file| file.path == hit.path);
+                if let Some(position) = position {
+                    self.find_pinned = Some(index);
+                    self.files_scroll.scroll_to_item(position);
                 }
             }
         }
+        let scope_files = &self.visible_diff().files;
+        let reviewed = self.review_rows();
         let body: AnyElement = if self.project_path.is_none() && !turn_scope {
             self.render_empty(NO_PROJECT_LABEL, theme::rambutan_500())
                 .into_any_element()
@@ -1619,11 +1680,11 @@ impl Render for DiffPanelView {
         } else {
             let files: Vec<AnyElement> = reviewed
                 .iter()
-                .map(|file| {
+                .map(|row| {
                     let highlight = current
-                        .as_ref()
-                        .and_then(|(_, hit)| (hit.path == file.path).then_some(hit.line));
-                    self.render_file(file, highlight, cx)
+                        .map(|index| &hits[index])
+                        .and_then(|hit| (hit.path == row.file.path).then_some(hit.line));
+                    self.render_file(row, highlight, cx)
                 })
                 .collect();
             div()
@@ -1699,29 +1760,42 @@ impl Render for DiffPanelView {
             .font_family(crate::theme::FontFace::Interface.with_default(PANEL_BODY_FONT_FAMILY))
             .flex()
             .flex_col()
-            .child(self.render_toolbar(cx))
-            .when(!self.visible_files().is_empty(), |el| {
-                el.child(self.render_review_bar(cx))
+            .child(self.render_toolbar(&reviewed, cx))
+            .when(!scope_files.is_empty(), |el| {
+                el.child(self.render_review_bar(&reviewed, cx))
             })
-            .when(self.find_open, |el| el.child(self.render_find_bar(cx)))
+            .when(self.find_open, |el| {
+                el.child(self.render_find_bar(hits.len(), cx))
+            })
             .child(body)
             .children(scope_list)
     }
 }
 
 fn file_fingerprint(file: &DesktopDiffFile) -> String {
-    if file.is_binary {
-        return content_fingerprint(["binary".as_bytes()]);
+    // Git doesn't supply content for binary and metadata-only changes. Keep a
+    // mark usable in this snapshot, but never assume it survived a reload.
+    if file.is_binary || file.hunks.is_empty() {
+        return format!("snapshot:{}", Uuid::new_v4());
     }
-    content_fingerprint(
-        file.hunks
-            .iter()
-            .flat_map(|hunk| hunk.lines.iter().map(|line| line.text.as_bytes())),
-    )
+    let status = [u8::from(file.added), u8::from(file.deleted)];
+    let parts = file.hunks.iter().flat_map(|hunk| {
+        let header = [b"@".as_slice(), hunk.header.as_bytes()];
+        header.into_iter().chain(hunk.lines.iter().flat_map(|line| {
+            let kind = match line.kind {
+                LineKind::Context => b" ",
+                LineKind::Add => b"+",
+                LineKind::Remove => b"-",
+            };
+            [kind.as_slice(), line.text.as_bytes()]
+        }))
+    });
+    let hash = content_fingerprint(std::iter::once(status.as_slice()).chain(parts));
+    format!("v2:{hash}")
 }
 
 fn file_matches_filter(path: &str, filter: DiffReviewFilter) -> bool {
-    filter.includes(classify_path(path))
+    filter == DiffReviewFilter::All || filter.includes(classify_path(path))
 }
 
 /// Viewed marks stay out of the user's real file while tests run.
@@ -1766,12 +1840,15 @@ fn viewed_store_path() -> Option<std::path::PathBuf> {
     crate::paths::app_data_dir().map(|dir| dir.join("diff-viewed.json"))
 }
 
-fn find_in_diff_files(query: &str, files: &[DesktopDiffFile]) -> Vec<DiffHit> {
+fn find_in_diff_files<'a>(
+    query: &str,
+    files: impl IntoIterator<Item = &'a DesktopDiffFile>,
+) -> Vec<DiffHit> {
     if query.is_empty() {
         return Vec::new();
     }
     let borrowed: Vec<(&str, Vec<&str>)> = files
-        .iter()
+        .into_iter()
         .map(|file| {
             let lines = file
                 .hunks
@@ -1799,6 +1876,91 @@ mod tests {
     use crate::views::chat::{DesktopToolCall, Message, MessageRole, TurnState};
     use bruhs_models::logic::review::{review_scope_key, DiffReviewFilter};
     use serde_json::json;
+
+    #[test]
+    fn borrowed_review_preserves_file_order_counts_and_filtering() {
+        let loaded = super::LoadedDiff::new(parse_unified(RAW));
+        let book = super::ViewedBook::default();
+        let all = loaded.rows(DiffReviewFilter::All, &book, "scope");
+        assert_eq!(all.len(), loaded.files.len());
+        for (row, file) in all.iter().zip(&loaded.files) {
+            assert!(std::ptr::eq(row.file, file));
+            assert_eq!(row.summary.additions, file.additions());
+            assert_eq!(row.summary.deletions, file.deletions());
+        }
+        let filtered = loaded.rows(DiffReviewFilter::Code, &book, "scope");
+        assert!(std::ptr::eq(filtered[0].summary, all[0].summary));
+        assert!(loaded
+            .rows(DiffReviewFilter::Tests, &book, "scope")
+            .is_empty());
+    }
+
+    #[test]
+    fn viewed_identity_covers_direction_position_status_and_version() {
+        let mut file =
+            parse_unified("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-alpha\n+alpha\n")
+                .remove(0);
+        let original = super::file_fingerprint(&file);
+        file.hunks[0].lines.reverse();
+        assert_ne!(original, super::file_fingerprint(&file));
+        file.hunks[0].lines.reverse();
+        file.hunks[0].header = "@@ -3 +3 @@".into();
+        assert_ne!(original, super::file_fingerprint(&file));
+        file.hunks[0].header = "@@ -1 +1 @@".into();
+        assert_eq!(original, super::file_fingerprint(&file));
+        file.added = true;
+        assert_ne!(original, super::file_fingerprint(&file));
+        file.added = false;
+        file.deleted = true;
+        assert_ne!(original, super::file_fingerprint(&file));
+        assert!(original.starts_with("v2:"));
+    }
+
+    #[gpui::test]
+    fn refresh_keeps_only_marks_with_matching_diff_content(cx: &mut gpui::TestAppContext) {
+        use super::ViewedState::{Changed, Viewed};
+        use gpui::AppContext as _;
+        let panel = cx.new(super::DiffPanelView::new);
+        panel.update(cx, |panel, cx| {
+            let original = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0,0 +1 @@\n+alpha\n";
+            let binary = "diff --git a/f b/f\nBinary files a/f and b/f differ\n";
+            let mode_only = "diff --git a/f b/f\nold mode 100644\nnew mode 100755\n";
+            for (before, after, expected) in [
+                (original, original.to_string(), Viewed),
+                (
+                    original,
+                    original
+                        .replace("+alpha", "-alpha")
+                        .replace("-0,0 +1", "-1 +0,0"),
+                    Changed,
+                ),
+                (original, original.replace("-0,0 +1", "-9,0 +10"), Changed),
+                (binary, binary.to_string(), Changed),
+                (mode_only, mode_only.to_string(), Changed),
+            ] {
+                panel.set_diff_text_for_test(before, cx);
+                let fingerprint = panel.review_rows()[0].summary.fingerprint.clone();
+                panel.set_file_viewed("f", &fingerprint, true, cx);
+                assert_eq!(panel.review_rows()[0].mark, Viewed);
+                panel.set_diff_text_for_test(&after, cx);
+                assert_eq!(panel.review_rows()[0].mark, expected);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn switching_projects_invalidates_a_pending_refresh(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        let panel = cx.new(super::DiffPanelView::new);
+        panel.update(cx, |panel, cx| {
+            panel.set_project(Some("/first".into()), cx);
+            panel.loading = true;
+            let pending = panel.generation;
+            panel.set_project(Some("/second".into()), cx);
+            assert_ne!(panel.generation, pending);
+            assert!(!panel.loading);
+        });
+    }
 
     #[gpui::test]
     fn only_folding_all_files_changes_the_default(cx: &mut gpui::TestAppContext) {
@@ -1833,7 +1995,7 @@ mod tests {
         panel.update(cx, |panel, cx| {
             panel.project_path = Some("/synthetic/ui-audit".into());
             panel.wrap = false;
-            panel.files = vec![super::DesktopDiffFile {
+            panel.working_tree = super::LoadedDiff::new(vec![super::DesktopDiffFile {
                 path: "audit-long.rs".into(),
                 added: true,
                 deleted: false,
@@ -1847,7 +2009,7 @@ mod tests {
                         text: format!("{} THE_LINE_END", "long_value ".repeat(80)),
                     }],
                 }],
-            }];
+            }]);
             cx.notify();
         });
         cx.run_until_parked();
