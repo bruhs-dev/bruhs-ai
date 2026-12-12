@@ -48,6 +48,160 @@ async fn until(mut ready: impl FnMut() -> bool) {
     .unwrap();
 }
 
+fn caption(meeting_id: &str, id: &str) -> MeetingEvent {
+    MeetingEvent::Segment {
+        meeting_id: meeting_id.into(),
+        segment: bruhs_models::TranscriptSegment {
+            id: id.into(),
+            meeting_id: meeting_id.into(),
+            speaker_id: None,
+            start_ms: 0,
+            end_ms: 1,
+            text: "Synthetic caption".into(),
+            confidence: 1.0,
+            partial: true,
+            speaker_confidence: None,
+        },
+    }
+}
+
+async fn published(state: &Arc<AppState>, events: &[MeetingEvent]) -> Vec<MeetingEvent> {
+    let mut receiver = state.subscribe_meeting_events();
+    let upstream = futures_util::stream::iter(
+        events
+            .iter()
+            .map(|event| serde_json::to_string(event).unwrap()),
+    );
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        run(state.clone(), upstream, |_| async { Ok(()) }, || 0),
+    )
+    .await
+    .expect("linking and forwarding must both make progress");
+    let mut seen = Vec::new();
+    while let Ok(event) = receiver.try_recv() {
+        seen.push(event);
+    }
+    seen
+}
+
+#[tokio::test]
+async fn forwards_live_partials_but_never_removed_deleted_or_misdirected_captions() {
+    let state = Arc::new(AppState::new());
+    create(&state, "live").await;
+    create(&state, "deleted").await;
+    state
+        .meetings()
+        .remove_segment("live", "removed")
+        .await
+        .unwrap();
+    assert!(state
+        .meetings()
+        .delete_meeting(&"deleted".parse().unwrap())
+        .await
+        .unwrap());
+
+    let mut mismatched = caption("deleted", "secret");
+    if let MeetingEvent::Segment { meeting_id, .. } = &mut mismatched {
+        *meeting_id = "live".into();
+    }
+    let events = [
+        caption("live", "removed"),
+        caption("deleted", "late"),
+        mismatched,
+        caption("live", "partial"),
+    ];
+    assert_eq!(
+        published(&state, &events).await,
+        [MeetingEvent::StreamOpened, caption("live", "partial"),]
+    );
+}
+
+#[tokio::test]
+async fn caption_fanout_and_both_delete_routes_share_one_order() {
+    use crate::routes::meetings::{delete_meeting, remove_segment};
+    use axum::extract::{Path, State};
+    use futures_util::FutureExt;
+
+    let state = Arc::new(AppState::new());
+    create(&state, "live").await;
+    create(&state, "deleted").await;
+    let replay = caption("live", "chunk");
+    let events = [
+        replay.clone(),
+        replay.clone(),
+        caption("deleted", "late"),
+        caption("live", "next"),
+    ];
+
+    // Queue the first caption and both writes behind the same FIFO mutex.
+    // No sleeps or scheduler assumptions: the replay must follow both writes.
+    let guard = state.lock_transcript_events().await;
+    let mut pump = std::pin::pin!(published(&state, &events));
+    let mut remove = std::pin::pin!(remove_segment(
+        State(state.clone()),
+        Path(("live".parse().unwrap(), "chunk".into())),
+    ));
+    let mut delete = std::pin::pin!(delete_meeting(
+        State(state.clone()),
+        Path("deleted".parse().unwrap()),
+    ));
+    assert!(pump.as_mut().now_or_never().is_none());
+    assert!(remove.as_mut().now_or_never().is_none());
+    assert!(delete.as_mut().now_or_never().is_none());
+    drop(guard);
+
+    let (seen, removed, deleted) = tokio::join!(pump, remove, delete);
+    assert_eq!(removed.unwrap(), axum::http::StatusCode::NO_CONTENT);
+    assert_eq!(deleted.unwrap(), axum::http::StatusCode::NO_CONTENT);
+    assert_eq!(
+        seen,
+        [
+            replay,
+            MeetingEvent::SegmentRemoved {
+                meeting_id: "live".into(),
+                segment_id: "chunk".into(),
+            },
+            caption("live", "next"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn failed_removal_lookup_reconciles_without_publishing_text_and_recovers() {
+    let directory = bruhs_os::temp::tempdir().unwrap();
+    let path = directory.path().join("captions.sqlite3");
+    let state = Arc::new(
+        AppState::builder()
+            .meetings(Arc::new(
+                bruhs_core::SqliteMeetingStore::open(&path).await.unwrap(),
+            ))
+            .build(),
+    );
+    create(&state, "live").await;
+    state
+        .meetings()
+        .remove_segment("live", "removed")
+        .await
+        .unwrap();
+    let events = [caption("live", "removed"), MeetingEvent::PeopleUpdated];
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("ALTER TABLE segment_removals RENAME TO unavailable")
+        .unwrap();
+    assert_eq!(
+        published(&state, &events).await,
+        [MeetingEvent::StreamOpened, MeetingEvent::PeopleUpdated,]
+    );
+    db.execute_batch("ALTER TABLE unavailable RENAME TO segment_removals")
+        .unwrap();
+    assert_eq!(
+        published(&state, &events).await,
+        [MeetingEvent::PeopleUpdated]
+    );
+    let live = [caption("live", "fresh")];
+    assert_eq!(published(&state, &live).await, live);
+}
+
 #[tokio::test]
 async fn links_without_any_http_subscribers() {
     let state = Arc::new(AppState::new());

@@ -598,6 +598,148 @@ async fn sqlite_meeting_delete_counts_derived_observations() {
     meeting_delete_count_contract(&store).await;
 }
 
+/// PEOPLE-14 also applies to the frozen copies used by both kinds of undo.
+/// Keep a live merge and a merge inside a deleted contact, with links in both.
+async fn delete_with_undo_history(store: &dyn MeetingStore) {
+    for id in ["live", "survivor", "nested", "deleted"] {
+        contact(
+            store,
+            id,
+            id,
+            &[],
+            vec![
+                observation("m1", id),
+                observation("m2", id),
+                observation("other", id),
+            ],
+        )
+        .await;
+    }
+    for id in ["m1", "m2"] {
+        linked_meeting(
+            store,
+            id,
+            ("nested", "nested"),
+            &[("Notes", Some("live")), ("Review", Some("nested"))],
+        )
+        .await;
+    }
+    store
+        .merge_person_into(&pid("live"), &pid("survivor"))
+        .await
+        .unwrap();
+    store
+        .merge_person_into(&pid("nested"), &pid("deleted"))
+        .await
+        .unwrap();
+    store.delete_person(&pid("deleted")).await.unwrap();
+
+    // Copies in history must not inflate the live-contact count.
+    assert_eq!(
+        store
+            .delete_meeting_and_observations(&"m1".parse().unwrap())
+            .await
+            .unwrap(),
+        Some(2)
+    );
+    assert_eq!(
+        store
+            .delete_observations_for_meeting(&"m2".parse().unwrap())
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(!store
+        .delete_meeting(&"other".parse().unwrap())
+        .await
+        .unwrap());
+}
+
+async fn undo_after_meeting_delete(store: &dyn MeetingStore) {
+    // Reusing the meeting id must not let old undo records claim fresh links.
+    let mut replacement = Meeting::new("Replacement", 1.0);
+    replacement.id = "m1".into();
+    replacement.speakers = store.get_meeting("m2").await.unwrap().unwrap().speakers;
+    replacement.summary = Some(summary(&[("Notes", Some("survivor")), ("Review", None)]));
+    let replacement = store.create_meeting(replacement).await.unwrap();
+
+    let restored = store.restore_person(&pid("deleted")).await.unwrap();
+    assert_eq!(
+        restored.observations,
+        vec![
+            observation("other", "deleted"),
+            observation("other", "nested")
+        ]
+    );
+    for source in ["nested", "live"] {
+        let undo = store.unmerge_person(&pid(source)).await.unwrap();
+        for person in [undo.source, undo.target] {
+            assert_eq!(person.observations, vec![observation("other", &person.id)]);
+        }
+    }
+    assert_eq!(store.get_meeting("m1").await.unwrap(), Some(replacement));
+    let retained = store.get_meeting("m2").await.unwrap().unwrap();
+    assert_eq!(retained.speakers[0].person_id.as_deref(), Some("nested"));
+    assert_eq!(
+        retained.summary,
+        Some(summary(&[
+            ("Notes", Some("live")),
+            ("Review", Some("nested"))
+        ]))
+    );
+}
+
+#[tokio::test]
+async fn memory_contact_undo_cannot_revive_deleted_meeting_data() {
+    let store = InMemoryMeetingStore::new();
+    delete_with_undo_history(&store).await;
+    undo_after_meeting_delete(&store).await;
+}
+
+#[tokio::test]
+async fn sqlite_contact_undo_cannot_revive_deleted_meeting_data_after_reopen() {
+    let (directory, store) = sqlite_store().await;
+    delete_with_undo_history(&store).await;
+    drop(store);
+    let reopened = SqliteMeetingStore::open(directory.path().join("people.sqlite3"))
+        .await
+        .unwrap();
+    undo_after_meeting_delete(&reopened).await;
+}
+
+#[tokio::test]
+async fn sqlite_failed_meeting_delete_preserves_contact_undo_history() {
+    let (directory, store) = sqlite_store().await;
+    let note = observation("m1", "Still here");
+    for id in ["source", "target", "deleted"] {
+        contact(&store, id, id, &[], vec![note.clone()]).await;
+    }
+    linked_meeting(&store, "m1", ("source", "source"), &[]).await;
+    store
+        .merge_person_into(&pid("source"), &pid("target"))
+        .await
+        .unwrap();
+    store.delete_person(&pid("deleted")).await.unwrap();
+    let before = store.get_person("target").await.unwrap();
+    rusqlite::Connection::open(directory.path().join("people.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fail_late BEFORE DELETE ON meetings
+            BEGIN SELECT RAISE(ABORT, 'test rollback'); END;",
+        )
+        .unwrap();
+
+    assert!(store.delete_meeting(&"m1".parse().unwrap()).await.is_err());
+    assert_eq!(store.get_person("target").await.unwrap(), before);
+    let restored = store.restore_person(&pid("deleted")).await.unwrap();
+    assert_eq!(restored.observations, vec![note.clone()]);
+    let undo = store.unmerge_person(&pid("source")).await.unwrap();
+    assert_eq!(undo.source.observations, vec![note.clone()]);
+    assert_eq!(undo.target.observations, vec![note]);
+    let meeting = store.get_meeting("m1").await.unwrap().unwrap();
+    assert_eq!(meeting.speakers[0].person_id.as_deref(), Some("source"));
+}
+
 /// A version 5 database (no deleted_people table, no merge link record)
 /// upgrades in place. Its legacy merges still undo, restoring profiles only.
 #[tokio::test]

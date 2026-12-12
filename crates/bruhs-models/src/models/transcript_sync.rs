@@ -71,6 +71,11 @@ pub fn validate_transcript_records(
     transcript_identities(meeting_id, records.iter()).map(|_| ())
 }
 
+/// A chunk must be addressable by the same ID for saves, replay and removal.
+pub fn valid_transcript_chunk_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control)
+}
+
 fn transcript_identities<'a>(
     meeting_id: &str,
     incoming: impl ExactSizeIterator<Item = &'a TranscriptSegment>,
@@ -83,8 +88,7 @@ fn transcript_identities<'a>(
     for segment in incoming {
         text_bytes = text_bytes.saturating_add(segment.text.len());
         if segment.meeting_id != meeting_id
-            || segment.id.trim().is_empty()
-            || segment.id.len() > 1024
+            || !valid_transcript_chunk_id(&segment.id)
             || segment.meeting_id.len() > 1024
             || segment
                 .speaker_id
@@ -117,8 +121,9 @@ mod tests {
         let before = records.clone();
         assert_eq!(validate_transcript_records("m", &records), Ok(()));
         assert_eq!(records, before);
-        let corruptions: [fn(&mut TranscriptSegment); 11] = [
+        let corruptions: [fn(&mut TranscriptSegment); 12] = [
             |record| record.id.clear(),
+            |record| record.id = "bad\nid".into(),
             |record| record.id = "x".repeat(1025),
             |record| record.id = "s0".into(),
             |record| record.meeting_id = "foreign".into(),

@@ -120,17 +120,43 @@ async fn snapshot_contract(store: &dyn MeetingStore) {
 
 async fn removal_contract(store: &dyn MeetingStore) {
     meeting(store, "meeting").await;
+    // Live captions can arrive before the transcript cache has a row.
+    assert!(store
+        .can_publish_segment("meeting", "secret")
+        .await
+        .unwrap());
     let kept = segment("kept");
     let mut secret = segment("secret");
     secret.text = "password 1234".into();
     secret.start_ms = 2_000;
     secret.end_ms = 3_000;
+    let mut partial = kept.clone();
+    partial.partial = true;
+    store.append_segment(partial).await.unwrap();
     store.append_segment(kept.clone()).await.unwrap();
+    store.append_segment(kept.clone()).await.unwrap();
+    let mut conflicting = kept.clone();
+    conflicting.text = "Changed final words".into();
+    assert!(matches!(
+        store.append_segment(conflicting).await,
+        Err(MeetingStoreError::Conflict(_))
+    ));
+    let mut invalid = segment("invalid");
+    invalid.start_ms = 1001;
+    assert!(matches!(
+        store.append_segment(invalid).await,
+        Err(MeetingStoreError::InvalidInput(_))
+    ));
     store.append_segment(secret.clone()).await.unwrap();
     assert!(!store.segment_removed("meeting", "secret").await.unwrap());
     store.remove_segment("meeting", "secret").await.unwrap();
     store.remove_segment("meeting", "secret").await.unwrap();
     assert!(store.segment_removed("meeting", "secret").await.unwrap());
+    assert!(!store
+        .can_publish_segment("meeting", "secret")
+        .await
+        .unwrap());
+    assert!(store.can_publish_segment("meeting", "kept").await.unwrap());
     assert_eq!(
         store.removed_segment_ids("meeting").await.unwrap(),
         vec!["secret".to_string()]
@@ -166,6 +192,10 @@ async fn removal_contract(store: &dyn MeetingStore) {
     ));
     assert!(!store.segment_removed("missing", "secret").await.unwrap());
     for id in ["", " ", "bad\nid"] {
+        assert!(matches!(
+            store.append_segment(segment(id)).await,
+            Err(MeetingStoreError::InvalidInput(_))
+        ));
         assert!(
             matches!(
                 store.remove_segment("meeting", id).await,
@@ -174,6 +204,17 @@ async fn removal_contract(store: &dyn MeetingStore) {
             "{id:?} should be rejected"
         );
     }
+    assert!(store
+        .delete_meeting(&"meeting".parse().unwrap())
+        .await
+        .unwrap());
+    assert!(!store.can_publish_segment("meeting", "kept").await.unwrap());
+    assert!(matches!(
+        store.append_segment(secret).await,
+        Err(MeetingStoreError::MeetingNotFound { .. })
+    ));
+    meeting(store, "meeting").await;
+    assert!(store.list_segments("meeting").await.unwrap().is_empty());
 }
 
 #[tokio::test]

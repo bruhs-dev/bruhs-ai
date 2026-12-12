@@ -137,6 +137,7 @@ pub async fn remove_segment(
     State(state): State<Arc<AppState>>,
     Path((meeting_id, segment_id)): Path<(MeetingId, String)>,
 ) -> Result<StatusCode, AppError> {
+    let guard = state.lock_transcript_events().await;
     state
         .meetings()
         .remove_segment(meeting_id.as_str(), &segment_id)
@@ -145,6 +146,7 @@ pub async fn remove_segment(
         meeting_id: meeting_id.as_str().to_owned(),
         segment_id,
     });
+    drop(guard);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -237,6 +239,7 @@ pub async fn delete_meeting(
     State(state): State<Arc<AppState>>,
     Path(id): Path<MeetingId>,
 ) -> Result<StatusCode, AppError> {
+    let _guard = state.lock_transcript_events().await;
     match state
         .meetings()
         .delete_meeting_and_observations(&id)

@@ -136,6 +136,55 @@ pub(super) struct DeletionArchive {
     pub merges: Vec<ArchivedMerge>,
 }
 
+/// Undo must never bring deleted observations back. Only deleting the
+/// meeting itself also retires its speaker and action-item links.
+#[derive(Clone, Copy)]
+pub(super) enum MeetingCleanup<'a> {
+    DeleteMeeting(&'a str),
+    ObservationsOnly(&'a str),
+}
+
+impl<'a> MeetingCleanup<'a> {
+    pub(super) fn id(self) -> &'a str {
+        match self {
+            Self::DeleteMeeting(id) | Self::ObservationsOnly(id) => id,
+        }
+    }
+
+    fn clean_links<T>(self, links: &mut Vec<T>, meeting_id: impl Fn(&T) -> &str) -> bool {
+        let Self::DeleteMeeting(id) = self else {
+            return false;
+        };
+        let before = links.len();
+        links.retain(|link| meeting_id(link) != id);
+        before != links.len()
+    }
+
+    pub(super) fn clean_merge(self, merge: &mut ArchivedMerge) -> bool {
+        let mut changed = false;
+        for person in [&mut merge.source_original, &mut merge.target_original] {
+            changed |= bruhs_models::drop_meeting_observations(person, self.id()) > 0;
+        }
+        if let Some(links) = &mut merge.links {
+            changed |= self.clean_links(&mut links.speakers, |link| &link.meeting_id);
+            changed |= self.clean_links(&mut links.action_items, |link| &link.meeting_id);
+        }
+        changed
+    }
+
+    pub(super) fn clean_archive(self, archive: &mut DeletionArchive) -> bool {
+        let deletion = &mut archive.deletion;
+        let mut changed =
+            bruhs_models::drop_meeting_observations(&mut deletion.person, self.id()) > 0;
+        changed |= self.clean_links(&mut deletion.speakers, |link| &link.meeting_id);
+        changed |= self.clean_links(&mut deletion.action_items, |link| &link.meeting_id);
+        for merge in &mut archive.merges {
+            changed |= self.clean_merge(merge);
+        }
+        changed
+    }
+}
+
 /// Unlink `person_id` from one meeting: speakers keep their label, action
 /// items keep their text. Returns the refs that changed.
 pub(super) fn unlink_meeting(

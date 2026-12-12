@@ -1,8 +1,8 @@
 use super::*;
 use crate::meetings::person_changes::{
     aliases_to_save, merged_profile, next_version, now_ms, restored_source, unmerged_target,
-    validate_person, ArchivedMerge, DeletionArchive, RESTORE_LIVE, UNMERGE_SOURCE_LIVE,
-    UNMERGE_SOURCE_TARGETED, UNMERGE_TARGET_GONE,
+    validate_person, ArchivedMerge, DeletionArchive, MeetingCleanup, RESTORE_LIVE,
+    UNMERGE_SOURCE_LIVE, UNMERGE_SOURCE_TARGETED, UNMERGE_TARGET_GONE,
 };
 use bruhs_models::{person_name_key, PersonDeletion, PersonObservation, PersonProfile};
 use std::collections::HashMap;
@@ -380,12 +380,13 @@ pub(super) fn set_aliases(
     })
 }
 
-/// PEOPLE-14: drop every observation sourced from `meeting_id`, bumping each
-/// changed contact's version. Returns how many were deleted.
-pub(super) fn drop_meeting_observations(
+/// PEOPLE-14: the caller's transaction covers live profiles and undo history.
+/// Only live removals count towards the contact cache invalidation signal.
+pub(super) fn clean_contact_history(
     connection: &Connection,
-    meeting_id: &str,
+    cleanup: MeetingCleanup<'_>,
 ) -> MeetingStoreResult<usize> {
+    let meeting_id = cleanup.id();
     let mut deleted = 0;
     for mut person in list(connection)? {
         let removed = bruhs_models::drop_meeting_observations(&mut person, meeting_id);
@@ -394,6 +395,46 @@ pub(super) fn drop_meeting_observations(
             person.updated_at = next_version(person.updated_at)?;
             save(connection, &person)?;
         }
+    }
+
+    // Finish each scan before updating its table. Only stage changed records.
+    let mut merges = Vec::new();
+    let mut statement = connection.prepare(
+        "SELECT source_id,target_id,source_original,target_original,links FROM merged_people",
+    )?;
+    for row in statement.query_map([], merge_row)? {
+        let mut merge = archived_merge(row?)?;
+        if cleanup.clean_merge(&mut merge) {
+            merges.push(merge);
+        }
+    }
+    for merge in merges {
+        connection.execute(
+            "UPDATE merged_people SET source_original=?1,target_original=?2,links=?3 WHERE source_id=?4",
+            rusqlite::params![
+                encode(&merge.source_original)?,
+                encode(&merge.target_original)?,
+                merge.links.as_ref().map(encode).transpose()?,
+                merge.source_id
+            ],
+        )?;
+    }
+
+    let mut archives = Vec::new();
+    let mut statement = connection.prepare("SELECT id,payload FROM deleted_people")?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+    for row in rows {
+        let (id, payload) = row?;
+        let mut archive: DeletionArchive = decode(payload)?;
+        if cleanup.clean_archive(&mut archive) {
+            archives.push((id, archive));
+        }
+    }
+    for (id, archive) in archives {
+        connection.execute(
+            "UPDATE deleted_people SET payload=?1 WHERE id=?2",
+            [encode(&archive)?, id],
+        )?;
     }
     Ok(deleted)
 }

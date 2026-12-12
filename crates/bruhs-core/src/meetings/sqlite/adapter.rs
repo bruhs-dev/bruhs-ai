@@ -1,4 +1,5 @@
 use super::*;
+use crate::meetings::person_changes::MeetingCleanup;
 use crate::meetings::{MeetingRecords, PeopleStore, SpeakerLinkJobs, SummaryGenerationStore};
 use bruhs_models::{
     Meeting, MeetingSummary, PersonObservation, PersonProfile, Speaker, TranscriptSegment,
@@ -278,7 +279,8 @@ impl MeetingRecords for SqliteMeetingStore {
                     if records::meeting(tx, &id)?.is_none() {
                         return Ok(None);
                     }
-                    let dropped = contacts::drop_meeting_observations(tx, &id)?;
+                    let dropped =
+                        contacts::clean_contact_history(tx, MeetingCleanup::DeleteMeeting(&id))?;
                     let deleted = tx.execute("DELETE FROM meetings WHERE id=?1", [&id])? != 0;
                     Ok(deleted.then_some(dropped))
                 })
@@ -323,6 +325,22 @@ impl MeetingRecords for SqliteMeetingStore {
             let segment_id = segment_id.to_owned();
             self.call(move |connection| {
                 records::segment_removed(connection, &meeting_id, &segment_id)
+            })
+            .await
+        })
+    }
+
+    fn can_publish_segment<'a>(
+        &'a self,
+        meeting_id: &'a str,
+        segment_id: &'a str,
+    ) -> BoxFuture<'a, MeetingStoreResult<bool>> {
+        Box::pin(async move {
+            crate::meetings::valid_chunk_id(segment_id)?;
+            let meeting_id = meeting_id.to_owned();
+            let segment_id = segment_id.to_owned();
+            self.call(move |connection| {
+                records::can_publish_segment(connection, &meeting_id, &segment_id)
             })
             .await
         })
@@ -515,7 +533,7 @@ impl PeopleStore for SqliteMeetingStore {
             let id = meeting_id.to_owned();
             self.call(move |connection| {
                 write(connection, |tx| {
-                    contacts::drop_meeting_observations(tx, &id)
+                    contacts::clean_contact_history(tx, MeetingCleanup::ObservationsOnly(&id))
                 })
             })
             .await

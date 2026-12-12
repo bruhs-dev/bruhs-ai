@@ -10,7 +10,8 @@ use bruhs_models::{person_names_match, Meeting, PersonProfile, TranscriptSegment
 
 use super::error::{MeetingStoreError, MeetingStoreResult};
 use super::person_changes::{
-    self, merged_profile, next_version, validate_person, ArchivedMerge, DeletionArchive, MergeLinks,
+    self, merged_profile, next_version, validate_person, ArchivedMerge, DeletionArchive,
+    MeetingCleanup, MergeLinks,
 };
 use super::{MeetingRecords, PeopleStore, SpeakerLinkJobs, SummaryGenerationStore};
 
@@ -43,6 +44,43 @@ impl InMemoryMeetingStore {
             link_jobs: RwLock::new(HashMap::new()),
             local_focus: RwLock::new(HashMap::new()),
         }
+    }
+
+    async fn clean_contact_history(
+        &self,
+        merged: &mut HashMap<String, ArchivedMerge>,
+        cleanup: MeetingCleanup<'_>,
+    ) -> MeetingStoreResult<usize> {
+        let mut people = self.people.write().await;
+        let mut deleted = self.deleted_people.write().await;
+        // Validate every live version before changing profiles or undo records.
+        let versions = people
+            .values_mut()
+            .filter(|person| {
+                person
+                    .observations
+                    .iter()
+                    .any(|o| o.at_meeting_id == cleanup.id())
+            })
+            .map(|person| {
+                let version = next_version(person.updated_at)?;
+                Ok((person, version))
+            })
+            .collect::<MeetingStoreResult<Vec<_>>>()?;
+        let mut dropped = 0;
+        for (person, version) in versions {
+            dropped += bruhs_models::drop_meeting_observations(person, cleanup.id());
+            person.updated_at = version;
+        }
+        for merge in merged.values_mut() {
+            cleanup.clean_merge(merge);
+        }
+        for archive in deleted.values_mut() {
+            cleanup.clean_archive(archive);
+        }
+        drop(deleted);
+        drop(people);
+        Ok(dropped)
     }
 }
 
@@ -338,63 +376,78 @@ impl MeetingRecords for InMemoryMeetingStore {
         Box::pin(async move {
             let id = id.as_str();
             let mut generations = self.generations.write().await;
+            // Match contact undo's lock order, then acquire all remaining
+            // locks before publishing any change so cancellation is safe.
+            let mut merged = self.merged_people.write().await;
             let mut meetings = self.meetings.write().await;
-            // PEOPLE-14: observations derived from the meeting go with it.
-            // Validate every version before anything is removed.
-            let mut people = self.people.write().await;
-            let versions = if meetings.contains_key(id) {
-                people
-                    .values()
-                    .filter(|person| {
-                        person
-                            .observations
-                            .iter()
-                            .any(|observation| observation.at_meeting_id == id)
-                    })
-                    .map(|person| Ok((person.id.clone(), next_version(person.updated_at)?)))
-                    .collect::<MeetingStoreResult<Vec<_>>>()?
-            } else {
-                Vec::new()
-            };
-            let mut dropped = 0;
-            for (person_id, version) in versions {
-                if let Some(person) = people.get_mut(&person_id) {
-                    dropped += bruhs_models::drop_meeting_observations(person, id);
-                    person.updated_at = version;
-                }
+            if !meetings.contains_key(id) {
+                return Ok(None);
             }
-            let removed = meetings.remove(id).is_some();
-            // The meeting and its observations leave under the same locks.
-            drop(people);
-            self.link_jobs.write().await.remove(id);
-            self.segments.write().await.remove(id);
-            self.removals.write().await.remove(id);
-            self.local_focus.write().await.remove(id);
+            let mut jobs = self.link_jobs.write().await;
+            let mut removals = self.removals.write().await;
+            let mut segments = self.segments.write().await;
+            let mut focus = self.local_focus.write().await;
+            let dropped = self
+                .clean_contact_history(&mut merged, MeetingCleanup::DeleteMeeting(id))
+                .await?;
+            meetings.remove(id);
+            jobs.remove(id);
+            segments.remove(id);
+            removals.remove(id);
+            focus.remove(id);
+            drop(focus);
+            drop(segments);
+            drop(removals);
+            drop(jobs);
+            drop(merged);
             generations.retain(|_, receipt| receipt.request.meeting_id != id);
             // Both locks span every removal, so no reader sees a half-deleted meeting.
             drop(meetings);
             drop(generations);
-            Ok(removed.then_some(dropped))
+            Ok(Some(dropped))
         })
     }
 
     fn append_segment(&self, segment: TranscriptSegment) -> BoxFuture<'_, MeetingStoreResult<()>> {
         Box::pin(async move {
-            if self
-                .removals
-                .read()
-                .await
+            super::validate_segment(&segment)?;
+            // Keep the deletion and removal guards until the write completes.
+            let meetings = self.meetings.read().await;
+            if !meetings.contains_key(&segment.meeting_id) {
+                return Err(MeetingStoreError::MeetingNotFound {
+                    id: segment.meeting_id,
+                });
+            }
+            let removals = self.removals.read().await;
+            if removals
                 .get(&segment.meeting_id)
                 .is_some_and(|ids| ids.contains(&segment.id))
             {
                 return Ok(());
             }
-            self.segments
-                .write()
-                .await
-                .entry(segment.meeting_id.clone())
-                .or_default()
-                .push(segment);
+            let mut all = self.segments.write().await;
+            if let Some(current) = all
+                .values_mut()
+                .flatten()
+                .find(|item| item.id == segment.id)
+            {
+                if current == &segment {
+                    return Ok(());
+                }
+                if current.meeting_id != segment.meeting_id || !current.partial {
+                    return Err(MeetingStoreError::Conflict(
+                        "A completed transcript segment cannot be replaced by a replay.".into(),
+                    ));
+                }
+                *current = segment;
+            } else {
+                all.entry(segment.meeting_id.clone())
+                    .or_default()
+                    .push(segment);
+            }
+            drop(all);
+            drop(removals);
+            drop(meetings);
             Ok(())
         })
     }
@@ -406,20 +459,24 @@ impl MeetingRecords for InMemoryMeetingStore {
     ) -> BoxFuture<'a, MeetingStoreResult<()>> {
         Box::pin(async move {
             crate::meetings::valid_chunk_id(segment_id)?;
-            if !self.meetings.read().await.contains_key(meeting_id) {
+            let meetings = self.meetings.read().await;
+            if !meetings.contains_key(meeting_id) {
                 return Err(MeetingStoreError::MeetingNotFound {
                     id: meeting_id.into(),
                 });
             }
-            self.removals
-                .write()
-                .await
+            let mut removals = self.removals.write().await;
+            let mut segments = self.segments.write().await;
+            removals
                 .entry(meeting_id.to_owned())
                 .or_default()
                 .insert(segment_id.to_owned());
-            if let Some(segments) = self.segments.write().await.get_mut(meeting_id) {
+            if let Some(segments) = segments.get_mut(meeting_id) {
                 segments.retain(|segment| segment.id != segment_id);
             }
+            drop(segments);
+            drop(removals);
+            drop(meetings);
             Ok(())
         })
     }
@@ -436,6 +493,25 @@ impl MeetingRecords for InMemoryMeetingStore {
                 .await
                 .get(meeting_id)
                 .is_some_and(|ids| ids.contains(segment_id)))
+        })
+    }
+
+    fn can_publish_segment<'a>(
+        &'a self,
+        meeting_id: &'a str,
+        segment_id: &'a str,
+    ) -> BoxFuture<'a, MeetingStoreResult<bool>> {
+        Box::pin(async move {
+            super::valid_chunk_id(segment_id)?;
+            let meetings = self.meetings.read().await;
+            if !meetings.contains_key(meeting_id) {
+                return Ok(false);
+            }
+            // Hold the deletion guard through the removal lookup, in the
+            // same order as append_segment and remove_segment.
+            let removed = self.segment_removed(meeting_id, segment_id).await?;
+            drop(meetings);
+            Ok(!removed)
         })
     }
 
@@ -493,23 +569,18 @@ impl MeetingRecords for InMemoryMeetingStore {
         mut incoming: Vec<TranscriptSegment>,
     ) -> BoxFuture<'a, MeetingStoreResult<Vec<TranscriptSegment>>> {
         Box::pin(async move {
-            let removed = self
-                .removals
-                .read()
-                .await
-                .get(meeting_id)
-                .cloned()
-                .unwrap_or_default();
-            expected.retain(|segment| !removed.contains(&segment.id));
-            incoming.retain(|segment| !removed.contains(&segment.id));
-            bruhs_models::validate_transcript_snapshot(meeting_id, &expected, &mut incoming)
-                .map_err(|error| MeetingStoreError::Conflict(error.to_string()))?;
             let meetings = self.meetings.read().await;
             if !meetings.contains_key(meeting_id) {
                 return Err(MeetingStoreError::MeetingNotFound {
                     id: meeting_id.into(),
                 });
             }
+            let removals = self.removals.read().await;
+            let removed = removals.get(meeting_id).cloned().unwrap_or_default();
+            expected.retain(|segment| !removed.contains(&segment.id));
+            incoming.retain(|segment| !removed.contains(&segment.id));
+            bruhs_models::validate_transcript_snapshot(meeting_id, &expected, &mut incoming)
+                .map_err(|error| MeetingStoreError::Conflict(error.to_string()))?;
             let mut all = self.segments.write().await;
             let incoming_ids = incoming
                 .iter()
@@ -535,6 +606,7 @@ impl MeetingRecords for InMemoryMeetingStore {
             // The meeting read lock spans the write so a concurrent delete cannot
             // leave orphaned segments behind.
             drop(all);
+            drop(removals);
             drop(meetings);
             Ok(incoming)
         })
@@ -806,36 +878,15 @@ impl PeopleStore for InMemoryMeetingStore {
         meeting_id: &'a bruhs_models::ids::MeetingId,
     ) -> BoxFuture<'a, MeetingStoreResult<usize>> {
         Box::pin(async move {
-            let meeting_id = meeting_id.as_str();
-            let mut people = self.people.write().await;
-            // Validate every affected version before mutating any profile.
-            let versions = people
-                .values()
-                .filter(|profile| {
-                    profile
-                        .observations
-                        .iter()
-                        .any(|o| o.at_meeting_id == meeting_id)
-                })
-                .map(|profile| Ok((profile.id.clone(), next_version(profile.updated_at)?)))
-                .collect::<MeetingStoreResult<Vec<_>>>()?;
-            let mut total_deleted = 0usize;
-            for (id, version) in versions {
-                let profile = people
-                    .get_mut(&id)
-                    .expect("write lock keeps the validated profile present");
-                let before = profile.observations.len();
-                profile
-                    .observations
-                    .retain(|o| o.at_meeting_id != meeting_id);
-                let deleted = before - profile.observations.len();
-                if deleted > 0 {
-                    total_deleted += deleted;
-                    profile.updated_at = version;
-                }
-            }
-            drop(people);
-            Ok(total_deleted)
+            let mut merged = self.merged_people.write().await;
+            let dropped = self
+                .clean_contact_history(
+                    &mut merged,
+                    MeetingCleanup::ObservationsOnly(meeting_id.as_str()),
+                )
+                .await;
+            drop(merged);
+            dropped
         })
     }
 
@@ -993,7 +1044,8 @@ impl PeopleStore for InMemoryMeetingStore {
                 action_items,
                 deleted_at: person_changes::now_ms(),
             };
-            // Everything above was fallible; nothing is published until here.
+            let mut deleted = self.deleted_people.write().await;
+            // All locks are held. No await or fallible step can split this update.
             for meeting in unlinked {
                 meetings.insert(meeting.id.clone(), meeting);
             }
@@ -1001,13 +1053,14 @@ impl PeopleStore for InMemoryMeetingStore {
                 merged.remove(source);
             }
             people.remove(person_id);
-            self.deleted_people.write().await.insert(
+            deleted.insert(
                 person_id.into(),
                 DeletionArchive {
                     deletion: deletion.clone(),
                     merges,
                 },
             );
+            drop(deleted);
             drop(people);
             drop(meetings);
             drop(merged);

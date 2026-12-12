@@ -88,15 +88,7 @@ pub(super) fn append_segment(
     connection: &Connection,
     value: &TranscriptSegment,
 ) -> MeetingStoreResult<()> {
-    if value.id.is_empty()
-        || !value.confidence.is_finite()
-        || value.speaker_confidence.is_some_and(|v| !v.is_finite())
-        || value.end_ms < value.start_ms
-    {
-        return Err(MeetingStoreError::InvalidInput(
-            "Transcript identity, times and confidence must be valid.".into(),
-        ));
-    }
+    crate::meetings::validate_segment(value)?;
     if meeting(connection, &value.meeting_id)?.is_none() {
         return Err(MeetingStoreError::MeetingNotFound {
             id: value.meeting_id.clone(),
@@ -147,6 +139,21 @@ pub(super) fn segment_removed(
     segment_id: &str,
 ) -> MeetingStoreResult<bool> {
     chunk_removed(connection, meeting_id, segment_id)
+}
+
+pub(super) fn can_publish_segment(
+    connection: &Connection,
+    meeting_id: &str,
+    segment_id: &str,
+) -> MeetingStoreResult<bool> {
+    // Both primary-key lookups observe the same snapshot. No transcript
+    // or meeting payload needs to be decoded for each live caption.
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meetings WHERE id=?1)
+            AND NOT EXISTS(SELECT 1 FROM segment_removals WHERE meeting_id=?1 AND segment_id=?2)",
+        [meeting_id, segment_id],
+        |row| row.get(0),
+    )?)
 }
 
 pub(super) fn removed_segment_ids(

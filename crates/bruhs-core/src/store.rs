@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, Mutex, MutexGuard, RwLock};
 
 /// Why a meeting chat thread was not created.
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +118,7 @@ pub struct AppState {
     /// Broadcast channel shared by the process-owned capture pump and routes.
     /// HTTP SSE subscribers observe this channel without starting side effects.
     meeting_events_tx: broadcast::Sender<MeetingEvent>,
+    transcript_events: Mutex<()>,
     terminals: TerminalManager,
     orchestrator: AgentOrchestrator,
     reactive: OnceLock<crate::reactive::ReactiveRuntime>,
@@ -195,6 +196,7 @@ impl AppStateBuilder {
                 .google_calendar
                 .unwrap_or_else(|| Arc::new(GoogleCalendarHandle::from_env())),
             meeting_events_tx,
+            transcript_events: Mutex::new(()),
             terminals: TerminalManager::new(),
             orchestrator,
             reactive: OnceLock::new(),
@@ -274,6 +276,13 @@ impl AppState {
     /// Meetings, transcripts and people.
     pub fn meetings(&self) -> &Arc<dyn MeetingStore> {
         &self.meetings
+    }
+
+    /// Order a live caption's visibility check and broadcast with chunk
+    /// removal and meeting deletion. Hold through the local store operation
+    /// and event send only, never while waiting for the capture daemon.
+    pub async fn lock_transcript_events(&self) -> MutexGuard<'_, ()> {
+        self.transcript_events.lock().await
     }
 
     pub fn google_calendar(&self) -> &Arc<GoogleCalendarHandle> {

@@ -70,60 +70,84 @@ where
     C: Fn() -> i64,
 {
     let wake = Notify::new();
+    // Keep polling the worker while forwarding awaits I/O. Both futures can
+    // queue for the same SQLite mutex. Suspending the first waiter while
+    // awaiting the second would stall the entire stream.
+    tokio::select! {
+        () = work(&state, &wake, link, now_ms) => {},
+        () = forward(&state, upstream, &wake) => {},
+    }
+}
+
+async fn forward(state: &AppState, upstream: impl Stream<Item = String>, wake: &Notify) {
     let mut upstream = std::pin::pin!(upstream);
-    let mut worker = std::pin::pin!(work(&state, &wake, link, now_ms));
-    loop {
-        tokio::select! {
-            () = &mut worker => return,
-            payload = upstream.next() => {
-                let Some(payload) = payload else { return };
-                let event = match serde_json::from_str::<MeetingEvent>(&payload) {
-                    Ok(event) => event,
-                    Err(error) => {
-                        tracing::warn!("invalid capture event: {error}");
-                        state.emit_meeting_event(MeetingEvent::StreamOpened);
-                        continue;
-                    }
-                };
-                if let MeetingEvent::TranscriptionCompleted { meeting_id } = &event {
-                    if let Some(runtime) = state.reactive() {
-                        if let Err(error) = runtime.record_app_completion("meeting.transcribed", meeting_id).await {
-                            tracing::warn!("Transcription completion could not be saved for reactive agents: {error}");
-                            // Capture's recovery feed will retry the completion
-                            // receipt before acknowledging it, independent of SSE.
-                        }
-                    }
+    while let Some(payload) = upstream.next().await {
+        let event = match serde_json::from_str::<MeetingEvent>(&payload) {
+            Ok(event) => event,
+            Err(error) => {
+                tracing::warn!("invalid capture event: {error}");
+                state.emit_meeting_event(MeetingEvent::StreamOpened);
+                continue;
+            }
+        };
+        if let MeetingEvent::TranscriptionCompleted { meeting_id } = &event {
+            if let Some(runtime) = state.reactive() {
+                if let Err(error) = runtime
+                    .record_app_completion("meeting.transcribed", meeting_id)
+                    .await
+                {
+                    tracing::warn!(
+                        "Transcription completion could not be saved for reactive agents: {error}"
+                    );
+                    // Capture's recovery feed will retry the completion
+                    // receipt before acknowledging it, independent of SSE.
                 }
-                if let MeetingEvent::Segment { meeting_id, segment } = &event {
-                    match state
-                        .meetings()
-                        .segment_removed(meeting_id, &segment.id)
-                        .await
-                    {
-                        Ok(true) => continue,
-                        Ok(false) => {}
-                        Err(error) => {
-                            tracing::warn!("could not check a deleted transcript chunk: {error}")
-                        }
-                    }
-                }
-                if let MeetingEvent::SpeakersAssigned { meeting_id } = &event {
-                    // Persist before forwarding. Speech never waits for centroid
-                    // HTTP or linking, and the worker has no in-memory backlog.
-                    if let Err(error) = state.meetings().enqueue_speaker_link(meeting_id).await {
-                        tracing::warn!("speaker linking could not be queued: {error}");
-                        state.emit_meeting_event(MeetingEvent::CaptureWarning {
-                            meeting_id: meeting_id.clone(),
-                            message: "Speaker linking could not be saved for retry. Reload this recording to check its speakers.".into(),
-                        });
-                        state.emit_meeting_event(MeetingEvent::StreamOpened);
-                    } else {
-                        wake.notify_one();
-                    }
-                }
-                state.emit_meeting_event(event);
             }
         }
+        if let MeetingEvent::Segment {
+            meeting_id,
+            segment,
+        } = &event
+        {
+            if meeting_id != &segment.meeting_id {
+                tracing::warn!("capture segment has mismatched meeting ids");
+                state.emit_meeting_event(MeetingEvent::StreamOpened);
+                continue;
+            }
+            // A removal must not commit between the check and fanout.
+            let guard = state.lock_transcript_events().await;
+            match state
+                .meetings()
+                .can_publish_segment(meeting_id, &segment.id)
+                .await
+            {
+                Ok(true) => state.emit_meeting_event(event),
+                Ok(false) => {}
+                Err(error) => {
+                    // Reconcile from the store without relaying text
+                    // whose removal status could not be verified.
+                    tracing::warn!("could not verify transcript chunk visibility: {error}");
+                    state.emit_meeting_event(MeetingEvent::StreamOpened);
+                }
+            }
+            drop(guard);
+            continue;
+        }
+        if let MeetingEvent::SpeakersAssigned { meeting_id } = &event {
+            // Persist before forwarding. Speech never waits for centroid
+            // HTTP or linking, and the worker has no in-memory backlog.
+            if let Err(error) = state.meetings().enqueue_speaker_link(meeting_id).await {
+                tracing::warn!("speaker linking could not be queued: {error}");
+                state.emit_meeting_event(MeetingEvent::CaptureWarning {
+                    meeting_id: meeting_id.clone(),
+                    message: "Speaker linking could not be saved for retry. Reload this recording to check its speakers.".into(),
+                });
+                state.emit_meeting_event(MeetingEvent::StreamOpened);
+            } else {
+                wake.notify_one();
+            }
+        }
+        state.emit_meeting_event(event);
     }
 }
 

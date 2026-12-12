@@ -34,11 +34,21 @@ mod transcript_tests;
 
 pub use error::{MeetingStoreError, MeetingStoreResult};
 
-pub(crate) fn valid_chunk_id(segment_id: &str) -> MeetingStoreResult<()> {
-    if segment_id.trim().is_empty()
-        || segment_id.len() > 1024
-        || segment_id.chars().any(char::is_control)
+fn validate_segment(value: &TranscriptSegment) -> MeetingStoreResult<()> {
+    valid_chunk_id(&value.id)?;
+    if !value.confidence.is_finite()
+        || value.speaker_confidence.is_some_and(|v| !v.is_finite())
+        || value.end_ms < value.start_ms
     {
+        return Err(MeetingStoreError::InvalidInput(
+            "Transcript identity, times and confidence must be valid.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn valid_chunk_id(segment_id: &str) -> MeetingStoreResult<()> {
+    if !bruhs_models::valid_transcript_chunk_id(segment_id) {
         Err(MeetingStoreError::InvalidInput(
             "Transcript chunk identity must be valid.".into(),
         ))
@@ -187,8 +197,8 @@ pub trait MeetingRecords: Send + Sync {
     }
 
     /// [`Self::delete_meeting`], reporting how many derived observations left
-    /// with the meeting in the same commit. `None` when there was no such
-    /// meeting, and then nothing changes.
+    /// with the meeting in the same commit. Copies in contact undo history
+    /// are also removed but do not count. `None` leaves everything unchanged.
     fn delete_meeting_and_observations<'a>(
         &'a self,
         id: &'a bruhs_models::ids::MeetingId,
@@ -207,6 +217,15 @@ pub trait MeetingRecords: Send + Sync {
 
     /// Whether capture replays of this chunk must be ignored.
     fn segment_removed<'a>(
+        &'a self,
+        meeting_id: &'a str,
+        segment_id: &'a str,
+    ) -> BoxFuture<'a, MeetingStoreResult<bool>>;
+
+    /// Check meeting existence and chunk removal in one snapshot. A live
+    /// caption may precede its transcript cache entry. A missing meeting or
+    /// a removed chunk must never authorize publication.
+    fn can_publish_segment<'a>(
         &'a self,
         meeting_id: &'a str,
         segment_id: &'a str,
@@ -306,7 +325,8 @@ pub trait PeopleStore: Send + Sync {
 
     /// Delete all `PersonObservation` entries across all `PersonProfile`s where
     /// `at_meeting_id == meeting_id`. Updates `updated_at` for each modified
-    /// profile. Returns the total count of deleted observations.
+    /// live profile. Also clears copies in undo history, preserving meeting
+    /// links. Returns the number of observations removed from live profiles.
     fn delete_observations_for_meeting<'a>(
         &'a self,
         meeting_id: &'a bruhs_models::ids::MeetingId,
