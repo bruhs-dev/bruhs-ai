@@ -350,6 +350,8 @@ async fn inbox_reads_follow_the_inbox_grant_alone(cx: &mut TestAppContext) {
         let mut conversation =
             InboxConversation::new(InboxSource::Import, "Imported plan", vec![], 1);
         conversation.receive(InboxMessage::incoming("Ann", "imported-needle", 2));
+        conversation.upsert_draft("Local reply", 3);
+        assert!(conversation.send_draft(4));
         w.inbox_conversations = vec![conversation];
     });
     connect(&workspace, cx).await;
@@ -366,6 +368,19 @@ async fn inbox_reads_follow_the_inbox_grant_alone(cx: &mut TestAppContext) {
     assert!(serde_json::to_string(&records)
         .unwrap()
         .contains("imported-needle"));
+
+    assert_eq!(records[0]["messages"][1]["send_state"], "logged_locally");
+    for (query, count) in [("logged_locally", 1), ("\"send_state\":\"sent\"", 0)] {
+        let request = BridgeRequest::Read {
+            domain: AgentDomain::Inbox,
+            query: query.into(),
+            offset: 0,
+        };
+        let BridgeResponse::Ok(page) = call(&workspace, cx, request).await else {
+            panic!("the Inbox is readable")
+        };
+        assert_eq!(page["records"].as_array().unwrap().len(), count, "{query}");
+    }
 
     let set = |domain, allowed| {
         move |w: &mut Workspace, _: &mut gpui::Window, _: &mut gpui::Context<'_, Workspace>| {

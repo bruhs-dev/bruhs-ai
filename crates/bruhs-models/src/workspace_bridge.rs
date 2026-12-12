@@ -24,7 +24,7 @@ pub use chat::{
 pub use life::{authorize_life_read, read_finance, read_health};
 pub use meetings::{read_meeting, read_meetings};
 pub use notes::{read_meeting_note, read_meeting_notes};
-pub use page::{read_matching_page, read_page, read_records};
+pub use page::{read_inbox, read_matching_page, read_page, read_records};
 pub use people::{read_people, read_person};
 pub use proposal::{ProposalError, WorkflowProposal};
 pub use query::{LowercaseQuery, Matcher};

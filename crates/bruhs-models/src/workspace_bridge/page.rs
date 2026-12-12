@@ -90,12 +90,43 @@ fn encode_page<T: Serialize>(
 }
 
 /// Whole records of a generic domain read (Tasks, Calendar, Capture,
-/// Knowledge, Inbox). `query` matches the record's complete JSON encoding,
+/// Knowledge). `query` matches the record's complete JSON encoding,
 /// case-insensitively; `offset` counts matching records.
 pub fn read_records<T: Serialize>(
     records: &[T],
     query: &str,
     offset: usize,
+) -> Result<Value, String> {
+    read_projected_records(records, query, offset, |_, _| Ok(()))
+}
+
+/// The saved format predates the distinction between logging and sending.
+/// Project before matching so a search sees exactly what the agent reads.
+pub fn read_inbox(
+    records: &[crate::InboxConversation],
+    query: &str,
+    offset: usize,
+) -> Result<Value, String> {
+    read_projected_records(records, query, offset, |conversation, value| {
+        let messages = value
+            .get_mut("messages")
+            .and_then(Value::as_array_mut)
+            .filter(|messages| messages.len() == conversation.messages.len())
+            .ok_or("The Inbox message list could not be encoded.")?;
+        for (message, encoded) in conversation.messages.iter().zip(messages) {
+            if message.logged_locally() {
+                encoded["send_state"] = Value::from("logged_locally");
+            }
+        }
+        Ok(())
+    })
+}
+
+fn read_projected_records<T: Serialize>(
+    records: &[T],
+    query: &str,
+    offset: usize,
+    project: impl Fn(&T, &mut Value) -> Result<(), String>,
 ) -> Result<Value, String> {
     if query.len() > MAX_QUERY_BYTES || offset > MAX_OFFSET {
         return Err("Query or offset is too large.".into());
@@ -111,8 +142,9 @@ pub fn read_records<T: Serialize>(
             skipped += 1;
             continue;
         }
-        let value =
+        let mut value =
             serde_json::to_value(record).map_err(|_| "A workspace record could not be encoded.")?;
+        project(record, &mut value)?;
         if !query.is_empty() {
             encoded.clear();
             serde_json::to_writer(&mut encoded, &value)
@@ -150,6 +182,37 @@ pub fn read_records<T: Serialize>(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn inbox_projection_changes_only_local_replies_and_pages_the_visible_states() {
+        use crate::{InboxConversation, InboxMessage, InboxSource};
+        let mut local = InboxConversation::new(InboxSource::Import, "Local", vec![], 1);
+        local.receive(InboxMessage::incoming("Alex", "Hi", 2));
+        local.upsert_draft("Reply", 3);
+        assert!(local.send_draft(4));
+        local.upsert_draft("Draft", 5);
+        let mut sent = local.clone();
+        sent.messages[1].external_id = Some("provider-id".into());
+        let mut other = local.clone();
+        other.id = "other".into();
+        let records = [local, sent, other];
+        let stored = json!(records);
+        let page = read_inbox(&records, "", 0).unwrap();
+        let mut expected = stored.clone();
+        for index in [0, 2] {
+            expected[index]["messages"][1]["send_state"] = json!("logged_locally");
+        }
+        assert_eq!(page["records"], expected);
+        assert_eq!(
+            read_inbox(&records, "LOGGED_LOCALLY", 1).unwrap()["records"],
+            json!([expected[2]])
+        );
+        assert_eq!(
+            read_inbox(&records, r#""send_state":"sent""#, 0).unwrap()["records"],
+            json!([expected[1]])
+        );
+        assert_eq!(json!(records), stored);
+    }
 
     #[test]
     fn unfiltered_matching_pages_skip_predicates_and_prior_projections() {

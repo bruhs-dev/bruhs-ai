@@ -89,7 +89,7 @@ impl Workspace {
                         bridge::read_records(&self.knowledge_documents, &query, offset)
                     }
                     AgentDomain::Inbox => {
-                        bridge::read_records(&self.inbox_conversations, &query, offset)
+                        bridge::read_inbox(&self.inbox_conversations, &query, offset)
                     }
                 }
             }
