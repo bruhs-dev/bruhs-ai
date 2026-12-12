@@ -288,6 +288,13 @@ impl Workspace {
             .iter_mut()
             .find(|conversation| conversation.id == id)
         else {
+            self.inbox_mail_visible = false;
+            self.inbox_return_row = None;
+            self.inbox_reply_for = None;
+            self.open_inbox_view(window, cx);
+            self.meetings_hub.update(cx, |hub, cx| {
+                hub.show_notice("Conversation not found. Showing your Inbox.", true, cx);
+            });
             return;
         };
         let was_unread = conversation.unread;

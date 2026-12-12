@@ -54,15 +54,7 @@ impl Workspace {
                 }
             }
             AppView::ConversationDetail { conversation_id } => {
-                if self
-                    .inbox_conversations
-                    .iter()
-                    .any(|conversation| conversation.id == conversation_id)
-                {
-                    self.select_inbox_conversation(&conversation_id, window, cx);
-                } else {
-                    self.activate_sidebar_view(AppView::Inbox, window, cx);
-                }
+                self.select_inbox_conversation(&conversation_id, window, cx);
             }
             AppView::MeetingNoteDetail { note_id } => {
                 self.open_local_meeting_note(note_id, window, cx);
@@ -138,6 +130,28 @@ mod tests {
                 workspace.inbox_reply_input.read(cx).value().as_ref(),
                 "Friday works"
             );
+        });
+    }
+
+    #[gpui::test]
+    fn a_missing_conversation_opens_inbox_with_an_explanation(cx: &mut TestAppContext) {
+        let view = AppView::ConversationDetail {
+            conversation_id: "gone".into(),
+        };
+        let state =
+            serde_json::from_value(serde_json::json!({"active_view": view.route()})).unwrap();
+        let (workspace, cx) = restarted(cx, state);
+        assert!(cx.debug_bounds("desktop-hub-notice").is_some());
+        workspace.read_with(cx, |w, cx| {
+            assert_eq!(w.active_view, AppView::Inbox);
+            let notice = w
+                .meetings_hub
+                .read(cx)
+                .notice
+                .as_ref()
+                .expect("missing conversation notice");
+            assert!(notice.message.contains("Conversation not found"));
+            assert!(!notice.message.contains("gone"));
         });
     }
 
