@@ -22,12 +22,13 @@ async-channel = "2"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std","NSArray","NSData","NSDictionary","NSError","NSObject","NSEnumerator","NSSet","NSString","NSURL","NSLocale"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["block2","objc2-uniform-type-identifiers","UIApplication","UIDocumentPickerViewController","UIImagePickerController","UIImage","UINavigationController","UIResponder","UIScene","UIView","UIWindow","UIWindowScene","UIViewController","UIFontMetrics","UIFeedbackGenerator","UISelectionFeedbackGenerator","objc2-core-foundation"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["block2","objc2-uniform-type-identifiers","UIApplication","UIDocumentPickerViewController","UIImagePickerController","UIImage","UINavigationController","UIResponder","UIScene","UIView","UIWindow","UIWindowScene","UIViewController","UIFontMetrics","UIFeedbackGenerator","UISelectionFeedbackGenerator","UINotificationFeedbackGenerator","UIAccessibility","objc2-core-foundation"] }
 objc2-uniform-type-identifiers = {version="0.3", features=["UTCoreTypes","UTType"]}
 objc2-speech = { version="0.3", default-features=false, features=["std","block2","SFSpeechRecognizer","SFSpeechRecognitionRequest","SFSpeechRecognitionResult","SFSpeechRecognitionTask","SFTranscription","objc2-avf-audio"] }
 objc2-avf-audio = { version="0.3",default-features=false,features=["std","block2","AVAudioEngine","AVAudioSession","AVAudioSessionTypes","AVAudioFormat","AVAudioNode","AVAudioIONode","AVAudioBuffer","AVAudioTime","AVAudioTypes"]}
-image = { version = "0.25", default-features=false, features=["jpeg"] }
-rqrr = "0.10"
+
+[build-dependencies]
+cc = "1"
 
 [dependencies.bruhs-models]
 workspace = true

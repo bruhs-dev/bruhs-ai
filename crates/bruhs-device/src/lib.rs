@@ -29,7 +29,6 @@ mod unsupported {
 pub enum Picker {
     Document,
     Photo,
-    Camera,
 }
 pub struct PickedFile {
     pub name: String,
@@ -39,7 +38,7 @@ pub struct PickedFile {
 #[cfg(target_os = "ios")]
 mod picker;
 #[cfg(target_os = "ios")]
-pub use picker::{pick_file, scan_pairing_code, text_scale};
+pub use picker::{enter_pairing_link, pick_file, scan_pairing_code, text_scale};
 #[cfg(not(target_os = "ios"))]
 pub fn text_scale() -> f32 {
     1.0
@@ -94,4 +93,20 @@ pub fn selection_feedback() {
     if let Some(main) = objc2::MainThreadMarker::new() {
         objc2_ui_kit::UISelectionFeedbackGenerator::new(main).selectionChanged();
     }
+}
+
+pub fn pairing_feedback() {
+    #[cfg(target_os = "ios")]
+    if let Some(main) = objc2::MainThreadMarker::new() {
+        use objc2_ui_kit::{UINotificationFeedbackGenerator, UINotificationFeedbackType};
+        UINotificationFeedbackGenerator::new(main)
+            .notificationOccurred(UINotificationFeedbackType::Success);
+    }
+}
+
+pub fn reduce_motion() -> bool {
+    #[cfg(target_os = "ios")]
+    return objc2_ui_kit::UIAccessibilityIsReduceMotionEnabled();
+    #[cfg(not(target_os = "ios"))]
+    true
 }

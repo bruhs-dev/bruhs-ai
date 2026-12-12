@@ -119,9 +119,7 @@ fn read_document(url: &NSURL) -> ClientResult<PickedFile> {
     }
     result
 }
-pub async fn pick_file(kind: Picker) -> PickResult {
-    let mtm =
-        MainThreadMarker::new().ok_or_else(|| error("The picker requires the active window."))?;
+fn presenter(mtm: MainThreadMarker) -> ClientResult<Retained<UIViewController>> {
     let root = UIApplication::sharedApplication(mtm)
         .connectedScenes()
         .iter()
@@ -136,6 +134,13 @@ pub async fn pick_file(kind: Picker) -> PickResult {
     if root.presentedViewController().is_some() {
         return Err(error("Finish the open picker first."));
     }
+    Ok(root)
+}
+
+pub async fn pick_file(kind: Picker) -> PickResult {
+    let mtm =
+        MainThreadMarker::new().ok_or_else(|| error("The picker requires the active window."))?;
+    let root = presenter(mtm)?;
     let (tx, rx) = async_channel::bounded(1);
     let allocated = PickerDelegate::alloc(mtm).set_ivars(Selection { tx });
     // SAFETY: allocated is an initialized-ivars NSObject subclass.
@@ -152,18 +157,11 @@ pub async fn pick_file(kind: Picker) -> PickResult {
             picker.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             picker.into_super()
         }
-        Picker::Photo | Picker::Camera => {
-            #[expect(
-                deprecated,
-                reason = "The single-image picker shares its camera and photo callbacks on iOS 15"
-            )]
-            let source = if matches!(kind, Picker::Camera) {
-                UIImagePickerControllerSourceType::Camera
-            } else {
-                UIImagePickerControllerSourceType::PhotoLibrary
-            };
+        Picker::Photo => {
+            #[expect(deprecated, reason = "The attachment picker supports iOS 15")]
+            let source = UIImagePickerControllerSourceType::PhotoLibrary;
             if !UIImagePickerController::isSourceTypeAvailable(source, mtm) {
-                return Err(error("This camera or photo library is unavailable."));
+                return Err(error("The photo library is unavailable on this device."));
             }
             let picker = UIImagePickerController::new(mtm);
             picker.setSourceType(source);
@@ -183,33 +181,44 @@ pub async fn pick_file(kind: Picker) -> PickResult {
     drop(delegate);
     result
 }
-pub async fn scan_pairing_code() -> ClientResult<Option<String>> {
-    let Some(file) = pick_file(Picker::Camera).await? else {
-        return Ok(None);
-    };
-    let (send, receive) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let _ = send.send_blocking(decode_pairing_image(&file.bytes));
-    });
-    receive
-        .recv()
-        .await
-        .map_err(|_| error("The camera image could not be decoded."))?
+
+type ScanCompletion =
+    block2::DynBlock<dyn Fn(*const objc2_foundation::NSString, *const objc2_foundation::NSString)>;
+unsafe extern "C" {
+    fn bruhs_scan(root: &UIViewController, completion: &ScanCompletion);
+    fn bruhs_enter_link(root: &UIViewController, completion: &ScanCompletion);
 }
-fn decode_pairing_image(bytes: &[u8]) -> ClientResult<Option<String>> {
-    let image = image::load_from_memory(bytes)
-        .map_err(|_| error("Could not read the camera image."))?
-        .into_luma8();
-    let mut image = rqrr::PreparedImage::prepare(image);
-    let mut codes = image
-        .detect_grids()
-        .into_iter()
-        .filter_map(|grid| grid.decode().ok().map(|(_, text)| text));
-    let code = codes
-        .next()
-        .ok_or_else(|| error("No QR code found. Frame the pairing code and try again."))?;
-    if codes.next().is_some() {
-        return Err(error("Frame only one pairing code."));
-    }
-    Ok(Some(code))
+
+pub async fn scan_pairing_code() -> ClientResult<Option<String>> {
+    pairing_input(bruhs_scan).await
+}
+
+pub async fn enter_pairing_link() -> ClientResult<Option<String>> {
+    pairing_input(bruhs_enter_link).await
+}
+
+async fn pairing_input(
+    present: unsafe extern "C" fn(&UIViewController, &ScanCompletion),
+) -> ClientResult<Option<String>> {
+    use objc2_foundation::NSString;
+    let mtm = MainThreadMarker::new().ok_or_else(|| error("Open Bruhs to pair."))?;
+    let root = presenter(mtm)?;
+    let (tx, rx) = async_channel::bounded(1);
+    let completion =
+        block2::RcBlock::new(move |code: *const NSString, failure: *const NSString| {
+            // SAFETY: the input controller keeps both nullable strings alive through this callback.
+            let result = unsafe {
+                match failure.as_ref() {
+                    Some(message) => Err(error(&message.to_string())),
+                    None => Ok(code.as_ref().map(ToString::to_string)),
+                }
+            };
+            let _ = tx.try_send(result);
+        });
+    // SAFETY: presentation runs on the main thread. UIKit copies the block until dismissal.
+    unsafe { present(&root, &completion) };
+    drop(completion);
+    rx.recv()
+        .await
+        .map_err(|_| error("Pairing was interrupted. Try again."))?
 }
