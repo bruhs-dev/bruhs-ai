@@ -716,6 +716,19 @@ async fn pump(
         }
         let value = match serde_json::from_str::<Value>(&line) {
             Ok(value) => value,
+            Err(_)
+                if parser.provider == AgentProvider::Cursor
+                    && parser.session.is_empty()
+                    && parser.text.is_empty()
+                    && health::cursor_signed_out().await =>
+            {
+                return (
+                    process::Ending::Failed(
+                        "Cursor is signed out. Run `cursor-agent login` on this computer or choose another provider.".into()
+                    ),
+                    true,
+                );
+            }
             Err(error) => {
                 return (
                     process::Ending::Failed(format!(

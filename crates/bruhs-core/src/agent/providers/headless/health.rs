@@ -468,6 +468,19 @@ fn sign_in_status(success: bool, text: &str) -> Status {
     }
 }
 
+/// Older Cursor versions emit terminal artwork before the sign-in prompt,
+/// even with stream-json. Verify the account before classifying malformed output.
+pub(super) async fn cursor_signed_out() -> bool {
+    bounded(async {
+        let cwd = bruhs_os::temp::tempdir()?;
+        let program = executable(AgentProvider::Cursor)?;
+        let (success, text) = run(&program, &["status"], cwd.path()).await?;
+        Ok(sign_in_status(success, &text))
+    })
+    .await
+        == Status::SignedOut
+}
+
 async fn probe_cli(program: &Path, row: &mut ProviderHealth) -> io::Result<Status> {
     let cwd = bruhs_os::temp::tempdir()?;
     let (ok, version_output) = run(program, &["--version"], cwd.path()).await?;
