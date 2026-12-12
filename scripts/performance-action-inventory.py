@@ -10,7 +10,9 @@ import json
 from pathlib import Path
 from performance_evidence import PUBLIC_SUMMARY, load_ledger
 import re
-import subprocess
+
+if not __debug__:
+    raise SystemExit('Inventory checks require Python assertions. Disable optimized mode.')
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parent.parent)
@@ -195,8 +197,8 @@ if workbench is not None:
     assert normalized.count('.merge(routes::remote_hosts::router(hosts))') == 1
     assert not re.search(r'\.(?:route|nest|nest_service|route_service)\s*\(', helper), 'Resolve direct routes in workbench composition'
     expected = {
-        '(workbench_services(delivery,remote_hosts.clone(),config.access,))',
-        '(workbench_services(delivery,remote_hosts.clone(),config.access))',
+        '(workbench_services(delivery,remote_hosts.clone(),config.access.clone(),))',
+        '(workbench_services(delivery,remote_hosts.clone(),config.access.clone()))',
         '(routes::remote_hosts::router(hosts))',
     }
     calls = [(merge, re.sub(r'\s+', '', balanced(text, text.index('(', merge.start())))) for merge in merges if merge not in mail_merges]
@@ -282,7 +284,7 @@ body = balanced(text, start, "{", "}")
 for match in re.finditer(r'^[ \t]*"([^\"]+)"\s*=>', body, re.M):
     add("mcp_method", match[1], path, text, start + match.start(), transport="stdio")
 
-paths = subprocess.check_output(["rg", "--files", "crates/bruhs-desktop/src"], cwd=ROOT, text=True).splitlines()
+paths = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "crates/bruhs-desktop/src").rglob("*.rs"))
 for path in paths:
     if not path.endswith(".rs") or "/tests/" in path or path.endswith(("tests.rs", "performance_tests.rs")):
         continue

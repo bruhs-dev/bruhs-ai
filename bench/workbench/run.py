@@ -288,9 +288,13 @@ class Campaign:
 
 
 def main() -> int:
+    if not __debug__:
+        raise SystemExit("Workbench checks require Python assertions. Disable optimized mode.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--discard-successful-binary", action="store_true",
+                        help="Keep the report and digest but drop the private executable copy on success.")
     # Match the existing Workbench/capture request observation deadline.
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("--label", default="workbench-functional-acceptance")
@@ -329,7 +333,11 @@ def main() -> int:
                   "binary_source_binding": "The executable is copied and hashed. Source hashes describe the checkout observed during this run; retain the preceding build command/log to bind it to that executable."}
         (campaign.output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         print(f"Evidence: {campaign.output / 'report.json'}", flush=True)
-    return 0 if len(results) == len(planned) and all(result["passed"] for result in results) and not fatal_error and not cleanup_error and report["scoped_sources_unchanged"] else 1
+    passed = (len(results) == len(planned) and all(result["passed"] for result in results)
+              and not fatal_error and not cleanup_error and report["scoped_sources_unchanged"])
+    if passed and args.discard_successful_binary:
+        campaign.server.unlink()
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 //! against the unshipped candidate in `byte_search_candidate.rs`: results on random and real text, and
 //! timing on the sizes the apps search.
 
-use crate::common::{Rng, Tally};
 use crate::byte_search_candidate as ours;
+use crate::common::{Rng, Tally};
 use std::time::Instant;
 
 /// Real text: the repository's prose and the bruhs-models sources (what
@@ -11,12 +11,17 @@ use std::time::Instant;
 fn corpus() -> Vec<u8> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let mut text = Vec::new();
-    for name in ["README.md", "CHANGELOG.md", "PERSONAL-SUITE.md", "CONTRIBUTING.md"] {
-        text.extend(std::fs::read(format!("{root}/{name}")).unwrap_or_default());
+    for name in ["README.md", "CHANGELOG.md", "CONTRIBUTING.md"] {
+        text.extend(std::fs::read(format!("{root}/{name}")).unwrap());
     }
-    let mut stack = vec![std::path::PathBuf::from(format!("{root}/bruhs-models/src"))];
+    let mut stack = vec![std::path::PathBuf::from(format!(
+        "{root}/crates/bruhs-models/src"
+    ))];
     while let Some(dir) = stack.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         entries.sort();
         for path in entries {
             if path.is_dir() {
@@ -27,6 +32,17 @@ fn corpus() -> Vec<u8> {
         }
     }
     text
+}
+
+#[test]
+fn corpus_includes_model_sources() {
+    let text = corpus();
+    assert!(text.len() >= 3000);
+    assert!(memchr::memmem::find(
+        &text,
+        include_bytes!("../../../crates/bruhs-models/src/lib.rs")
+    )
+    .is_some());
 }
 
 pub fn run() -> Vec<Tally> {
@@ -42,7 +58,9 @@ pub fn run() -> Vec<Tally> {
         let hay: Vec<u8> = match gen.below(3) {
             0 => {
                 let len = gen.below(300);
-                (0..len).map(|_| b'a' + (gen.below(alphabet) as u8)).collect()
+                (0..len)
+                    .map(|_| b'a' + (gen.below(alphabet) as u8))
+                    .collect()
             }
             1 => {
                 let len = gen.below(3000);
@@ -62,8 +80,16 @@ pub fn run() -> Vec<Tally> {
             }
         };
         let (a, b) = (pick(&mut gen), pick(&mut gen));
-        bytes.eq((a, &hay.len()), memchr::memchr(a, &hay), ours::memchr(a, &hay));
-        bytes.eq((a, b, hay.len()), memchr::memchr2(a, b, &hay), ours::memchr2(a, b, &hay));
+        bytes.eq(
+            (a, &hay.len()),
+            memchr::memchr(a, &hay),
+            ours::memchr(a, &hay),
+        );
+        bytes.eq(
+            (a, b, hay.len()),
+            memchr::memchr2(a, b, &hay),
+            ours::memchr2(a, b, &hay),
+        );
         iter.eq(
             (a, b, hay.len()),
             memchr::memchr2_iter(a, b, &hay).collect::<Vec<_>>(),
@@ -81,7 +107,9 @@ pub fn run() -> Vec<Tally> {
                 needle
             } else {
                 let len = gen.below(6);
-                (0..len).map(|_| b'a' + (gen.below(alphabet) as u8)).collect()
+                (0..len)
+                    .map(|_| b'a' + (gen.below(alphabet) as u8))
+                    .collect()
             };
             finder.eq(
                 (String::from_utf8_lossy(&needle), hay.len()),
@@ -94,9 +122,17 @@ pub fn run() -> Vec<Tally> {
     for n in 1..200 {
         let hay = [vec![b'a'; 5_000], vec![b'b']].concat();
         let needle = [vec![b'a'; n], vec![b'b']].concat();
-        finder.eq(n, memchr::memmem::Finder::new(&needle).find(&hay), ours::Finder::new(&needle).find(&hay));
+        finder.eq(
+            n,
+            memchr::memmem::Finder::new(&needle).find(&hay),
+            ours::Finder::new(&needle).find(&hay),
+        );
         let needle = [vec![b'a'; n], vec![b'c']].concat();
-        finder.eq(n, memchr::memmem::Finder::new(&needle).find(&hay), ours::Finder::new(&needle).find(&hay));
+        finder.eq(
+            n,
+            memchr::memmem::Finder::new(&needle).find(&hay),
+            ours::Finder::new(&needle).find(&hay),
+        );
     }
     vec![bytes, iter, finder]
 }
@@ -141,23 +177,51 @@ pub fn bench() {
             ),
             (
                 "memchr2_iter İ/K tail bytes (query normalize)",
-                Box::new(move || memchr::memchr2_iter(dotted, kelvin, std::hint::black_box(hay)).count()),
-                Box::new(move || ours::memchr2_iter(dotted, kelvin, std::hint::black_box(hay)).count()),
+                Box::new(move || {
+                    memchr::memchr2_iter(dotted, kelvin, std::hint::black_box(hay)).count()
+                }),
+                Box::new(move || {
+                    ours::memchr2_iter(dotted, kelvin, std::hint::black_box(hay)).count()
+                }),
             ),
             (
                 "Finder \"the\" (common token)",
-                Box::new(|| memchr::memmem::Finder::new("the").find(std::hint::black_box(hay)).unwrap_or(0)),
-                Box::new(|| ours::Finder::new("the").find(std::hint::black_box(hay)).unwrap_or(0)),
+                Box::new(|| {
+                    memchr::memmem::Finder::new("the")
+                        .find(std::hint::black_box(hay))
+                        .unwrap_or(0)
+                }),
+                Box::new(|| {
+                    ours::Finder::new("the")
+                        .find(std::hint::black_box(hay))
+                        .unwrap_or(0)
+                }),
             ),
             (
                 "Finder \"meeting notes\" (absent phrase)",
-                Box::new(|| memchr::memmem::Finder::new("meeting notesx").find(std::hint::black_box(hay)).unwrap_or(0)),
-                Box::new(|| ours::Finder::new("meeting notesx").find(std::hint::black_box(hay)).unwrap_or(0)),
+                Box::new(|| {
+                    memchr::memmem::Finder::new("meeting notesx")
+                        .find(std::hint::black_box(hay))
+                        .unwrap_or(0)
+                }),
+                Box::new(|| {
+                    ours::Finder::new("meeting notesx")
+                        .find(std::hint::black_box(hay))
+                        .unwrap_or(0)
+                }),
             ),
             (
                 "Finder \"workspace\" (absent at small sizes)",
-                Box::new(|| memchr::memmem::Finder::new("workspace").find(std::hint::black_box(hay)).unwrap_or(0)),
-                Box::new(|| ours::Finder::new("workspace").find(std::hint::black_box(hay)).unwrap_or(0)),
+                Box::new(|| {
+                    memchr::memmem::Finder::new("workspace")
+                        .find(std::hint::black_box(hay))
+                        .unwrap_or(0)
+                }),
+                Box::new(|| {
+                    ours::Finder::new("workspace")
+                        .find(std::hint::black_box(hay))
+                        .unwrap_or(0)
+                }),
             ),
         ];
         for (name, theirs, ours_fn) in &cases {
