@@ -531,26 +531,29 @@ pub async fn tracked_files(dir: &Path) -> Result<Vec<String>, GitError> {
     if !out.success() {
         return Err(out.failure());
     }
-    Ok(out
-        .stdout
+    Ok(nul_paths(&out.stdout))
+}
+
+fn nul_paths(bytes: &[u8]) -> Vec<String> {
+    bytes
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
         .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect())
+        .collect()
 }
 
-/// The files changed by the last `commits` commits, newest first, one entry
-/// per change (`git log --name-only`). Empty for a repository without
-/// commits.
+/// Files under `dir` changed by the last `commits` commits, newest first,
+/// one entry per change. Use the same unquoted, relative paths as
+/// [`tracked_files`] even when the project is a subdirectory.
 pub async fn recently_changed_files(dir: &Path, commits: u32) -> Result<Vec<String>, GitError> {
     let count = commits.to_string();
     let out = git(
         dir,
         &[
-            "-c",
-            "core.quotePath=false",
             "log",
+            "--relative",
             "--name-only",
+            "-z",
             "--pretty=format:",
             "-n",
             &count,
@@ -563,12 +566,7 @@ pub async fn recently_changed_files(dir: &Path, commits: u32) -> Result<Vec<Stri
         }
         return Err(out.failure());
     }
-    Ok(out
-        .stdout_lossy()
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(String::from)
-        .collect())
+    Ok(nul_paths(&out.stdout))
 }
 
 pub(crate) async fn current_branch_matches(dir: &Path, branch: &str) -> Result<bool, GitError> {
@@ -1597,9 +1595,9 @@ fn add_reported_nothing(stderr: &str) -> bool {
         || stderr.contains("did not match any file")
 }
 
-/// Tree of `dir`'s worktree at this moment, including untracked files and
-/// omitting ignored ones. The repository's own index is left alone: the
-/// snapshot uses a private `GIT_INDEX_FILE`.
+/// Tree of `dir`'s worktree at this moment, including tracked files and
+/// non-ignored untracked files. The repository's own index is left alone:
+/// the snapshot uses a private `GIT_INDEX_FILE`.
 ///
 /// Callers that talk to a user worktree must confine `dir` with
 /// [`ensure_bruhs_worktree`] first. This function itself accepts any
@@ -1608,6 +1606,36 @@ pub async fn snapshot_worktree(dir: &Path) -> Result<String, GitError> {
     let index_dir =
         bruhs_os::temp::tempdir().map_err(|error| GitError::Failed(error.to_string()))?;
     let index_file = index_dir.path().join("index").into_os_string();
+    // An empty index makes `add -A` skip even tracked paths covered by
+    // ignore rules. Seed just those paths from this checkout's live index
+    // (including staged additions and intent-to-add, excluding staged
+    // deletions). Git resolves linked and split indexes in one read. Keep
+    // the stage records NUL-delimited so every filename survives intact.
+    let ignored = git(
+        dir,
+        &[
+            "ls-files",
+            "--cached",
+            "--ignored",
+            "--exclude-standard",
+            "--stage",
+            "-z",
+        ],
+    )
+    .await?;
+    if !ignored.success() {
+        return Err(ignored.failure());
+    }
+    if !ignored.stdout.is_empty() {
+        let seed = GitCommand::new(dir, &["update-index", "-z", "--index-info"])
+            .env("GIT_INDEX_FILE", index_file.clone())
+            .stdin(ignored.stdout)
+            .run()
+            .await?;
+        if !seed.success() {
+            return Err(seed.failure());
+        }
+    }
     let add = GitCommand::new(dir, &["add", "-A"])
         .env("GIT_INDEX_FILE", index_file.clone())
         .run()
@@ -1809,6 +1837,30 @@ mod tests {
         fn current_branch(&self) -> String {
             self.git(&["branch", "--show-current"]).trim().to_string()
         }
+    }
+
+    #[tokio::test]
+    async fn change_ranking_uses_the_same_paths_as_nested_file_search() {
+        let repo = Repo::new();
+        #[cfg(unix)]
+        let name = "with\nnewline.txt";
+        #[cfg(not(unix))]
+        let name = "with space.txt";
+        repo.write("nested/older.txt", "first");
+        repo.write(&format!("nested/{name}"), "first");
+        repo.write("sibling/older.txt", "unrelated");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "nested files"]);
+        repo.write(&format!("nested/{name}"), "second");
+        repo.write("older.txt", "unrelated");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "change a nested file"]);
+
+        let nested = repo.path().join("nested");
+        let tracked = tracked_files(&nested).await.unwrap();
+        assert_eq!(tracked, ["older.txt", name]);
+        let changes = recently_changed_files(&nested, 2).await.unwrap();
+        assert_eq!(changes, [name, "older.txt", name]);
     }
 
     /// `checkout(".")` used to run `git checkout .`, discarding every
@@ -2446,6 +2498,42 @@ mod tests {
             .await
             .is_err());
         assert_eq!(repo.read("README.md"), "edited\n");
+    }
+
+    #[tokio::test]
+    async fn snapshot_keeps_ignored_tracked_files_and_leaves_the_index_alone() {
+        let repo = Repo::new();
+        repo.write(".gitignore", "generated/\n");
+        repo.write("generated/tracked", "committed\n");
+        repo.write("generated/removed", "committed\n");
+        repo.git(&["add", "-f", ".gitignore", "generated"]);
+        repo.git(&["commit", "-q", "-m", "track generated files"]);
+        repo.git(&["rm", "--cached", "-q", "generated/removed"]);
+        repo.write("generated/staged", "staged\n");
+        repo.git(&["add", "-f", "generated/staged"]);
+        repo.write("generated/staged", "working copy\n");
+        repo.write("generated/intent", "intent\n");
+        repo.git(&["add", "-f", "-N", "generated/intent"]);
+        repo.write("generated/untracked", "local\n");
+        repo.write("generated/tracked", "before\n");
+
+        let original = repo.git(&["ls-files", "--stage", "--debug"]);
+        let tree = snapshot_worktree(repo.path()).await.unwrap();
+        assert_eq!(repo.git(&["ls-files", "--stage", "--debug"]), original);
+        assert_eq!(
+            repo.git(&["ls-tree", "-r", "--name-only", &tree, "generated"]),
+            "generated/intent\ngenerated/staged\ngenerated/tracked\n"
+        );
+
+        repo.write("generated/tracked", "after\n");
+        repo.write("generated/untracked", "still local\n");
+        std::fs::remove_file(repo.path().join("generated/intent")).unwrap();
+        restore_worktree(repo.path(), &tree).await.unwrap();
+        assert_eq!(repo.read("generated/tracked"), "before\n");
+        assert_eq!(repo.read("generated/staged"), "working copy\n");
+        assert_eq!(repo.read("generated/intent"), "intent\n");
+        assert_eq!(repo.read("generated/untracked"), "still local\n");
+        assert_eq!(repo.git(&["write-tree"]).trim(), tree);
     }
 
     #[tokio::test]
