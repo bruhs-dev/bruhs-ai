@@ -1,10 +1,16 @@
 //! Offline evaluation of the production WAV decoder and Whisper wrapper.
 
+#[expect(
+    dead_code,
+    reason = "the offline evaluator decodes complete files and never resumes a live stream"
+)]
 #[path = "../../../crates/bruhs-capture/src/transcribe/decode.rs"]
-pub mod decode;
+mod decode;
 #[path = "../../../crates/bruhs-capture/src/diarize.rs"]
 pub mod diarize;
 mod legacy_whisper;
+#[path = "../../../crates/bruhs-capture/src/resample.rs"]
+mod resample;
 #[path = "../../../crates/bruhs-capture/src/transcribe/whisper.rs"]
 pub mod whisper;
 

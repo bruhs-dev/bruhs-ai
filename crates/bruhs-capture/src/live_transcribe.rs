@@ -28,9 +28,11 @@ const TICK_INTERVAL: Duration = Duration::from_secs(5);
 /// compute re-processing already-emitted material.
 const WINDOW_SECS: f64 = 10.0;
 
-/// Backlap before the watermark on each tick so whisper sees ~1s of
-/// prior context. Output filtered against watermark.
-const WATERMARK_BACKLAP_MS: u32 = 1000;
+/// The decode window already includes a second of context. A partial with
+/// a fresh UUID must extend beyond the previous tick to be new to the UI.
+fn advances_transcript(end_ms: u32, previous_end_ms: u32) -> bool {
+    end_ms > previous_end_ms
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum LiveError {
@@ -248,7 +250,7 @@ fn run(
 
             // Drop anything fully behind the watermark (already emitted).
             // Backlap keeps ~1s of context for whisper without re-emitting.
-            if absolute_end + WATERMARK_BACKLAP_MS <= watermark_for_this_tick {
+            if !advances_transcript(absolute_end, watermark_for_this_tick) {
                 return;
             }
 
@@ -282,6 +284,15 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoding_overlap_does_not_repeat_prior_captions() {
+        for end in [4000, 4100, 4999, 5000] {
+            assert!(!advances_transcript(end, 5000));
+        }
+        assert!(advances_transcript(5001, 5000));
+        assert!(advances_transcript(u32::MAX, u32::MAX - 1));
+    }
 
     #[test]
     fn has_speech_silence_is_false() {

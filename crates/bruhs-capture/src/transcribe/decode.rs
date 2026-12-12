@@ -1,6 +1,6 @@
 //! Convert a recorded WAV file into Whisper's expected input: f32
-//! samples, mono, 16 kHz. We do all of: read i16 PCM via hound, mix to
-//! mono, resample to 16 kHz via rubato.
+//! samples, mono, 16 kHz. We do all of: read i16 PCM via the shared WAV decoder, mix to
+//! mono, resample to 16 kHz with the capture resampler.
 
 use crate::resample::{resample_mono, ResampleError};
 use bruhs_models::logic::wav::{self, WavError};
@@ -49,7 +49,7 @@ pub fn decode_wav_from_sample(
     // corresponds to `channels` raw interleaved PCM samples.
     let raw_sample_offset =
         mono_sample_offset.saturating_mul(u32::try_from(channels).unwrap_or(u32::MAX));
-    // Seek past already-processed samples. hound seek() takes a sample offset
+    // Seek past already-processed samples. WavReader::seek takes a sample offset
     // in units of single-channel samples (i.e. interleaved frames × channels).
     reader.seek(raw_sample_offset)?;
 
