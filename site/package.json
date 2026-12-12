@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "postal-mime": "4.2.1",
-    "resend": "6.38.0"
+    "resend": "6.43.1"
   },
   "overrides": {
     "svgo": {
