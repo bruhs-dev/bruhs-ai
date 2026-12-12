@@ -186,6 +186,7 @@ fn workspace_survives_restart_isolates_pairings_and_is_erased_on_forget() {
     vault.save_host(&first).unwrap();
     vault.save_host(&other).unwrap();
     let workspace = ThreadWorkspace {
+        saved_prompts: vec!["Review my changes".into()],
         pinned: ["a".to_owned()].into(),
         outbox: vec![QueuedPrompt {
             id: Uuid::new_v4(),

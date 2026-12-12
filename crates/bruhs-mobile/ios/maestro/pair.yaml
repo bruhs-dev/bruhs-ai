@@ -1,0 +1,39 @@
+# Fresh development simulator, with an unused loopback fixture link on its clipboard.
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- assertVisible: "Scan QR code"
+- scrollUntilVisible:
+    element: "Advanced"
+    direction: DOWN
+- tapOn: "Advanced"
+- tapOn: "Add task host"
+- assertVisible: "Connect to tasks"
+- tapOn: "Back"
+- tapOn: "Back"
+- tapOn: "Paste pairing link"
+- tapOn:
+    text: "Allow Paste"
+    optional: true
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: "Review"
+    commands:
+      - tapOn: "Paste"
+      - waitForAnimationToEnd
+      - tapOn: "Review"
+- assertVisible: "https://localhost:[0-9]+"
+- tapOn: "Pair"
+- assertVisible: ".*Review the companion.*"
+- assertVisible: ".*localhost:[0-9]+, Connected"
+- tapOn: "Connection details"
+- assertVisible: "Read threads, allowed"
+- tapOn: "Back"
+- tapOn: ".*Review the companion.*"
+- tapOn: "View diff"
+- assertVisible: ".*Verified the Rust companion.*"
+- tapOn: "Back"
+- stopApp
+- launchApp
+- assertVisible: ".*Review the companion.*"

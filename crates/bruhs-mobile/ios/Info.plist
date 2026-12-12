@@ -18,6 +18,9 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<!-- Matches builds 7 and 8. Reassess if encryption or distribution changes. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<key>UIApplicationSceneManifest</key>
@@ -63,7 +66,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to the Bruhs computer you pair with.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Photograph the pairing QR code shown on your computer.</string>
+	<string>Scan the QR code on your computer to pair with Bruhs.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a photo to attach to an answer.</string>
 	<key>NSMicrophoneUsageDescription</key>

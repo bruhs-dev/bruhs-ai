@@ -1,0 +1,23 @@
+# Paired simulator, fresh mobile_companion_host --pinned --conversation.
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- assertVisible: ".*Check phone access.*"
+- tapOn: "New thread"
+- tapOn: "Codex"
+- tapOn: "Create thread"
+- assertVisible: "Message Bruhs"
+- tapOn: "Message Bruhs"
+- inputText: "How is the connection?"
+- tapOn: "Send"
+- assertNotVisible: "Accepted by the computer."
+- extendedWaitUntil:
+    visible: ".*The conversation is up to date.*"
+    timeout: 16000
+- tapOn: "Message Bruhs"
+- inputText: "Fail"
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: ".*Sign in to Cursor.*"
+    timeout: 12000
+- assertNotVisible: "Accepted by the computer."

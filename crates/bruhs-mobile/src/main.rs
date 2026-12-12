@@ -7,12 +7,37 @@ use gpui::{prelude::*, *};
 struct MobileAssets;
 impl AssetSource for MobileAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(bruhs_ui::icons::load(path).map(Cow::Borrowed))
+        let mark: Option<&'static [u8]> = match path {
+            "logos/openai.svg" => Some(include_bytes!(
+                "../../bruhs-desktop/assets/logos/openai.svg"
+            )),
+            "logos/claude.svg" => Some(include_bytes!(
+                "../../bruhs-desktop/assets/logos/claude.svg"
+            )),
+            "logos/cursor.svg" => Some(include_bytes!(
+                "../../bruhs-desktop/assets/logos/cursor.svg"
+            )),
+            "logos/antigravity.svg" => Some(include_bytes!(
+                "../../bruhs-desktop/assets/logos/antigravity.svg"
+            )),
+            "logos/opencode.svg" => Some(include_bytes!(
+                "../../bruhs-desktop/assets/logos/opencode.svg"
+            )),
+            "logos/grok.svg" => Some(include_bytes!("../../bruhs-desktop/assets/logos/grok.svg")),
+            _ => bruhs_ui::icons::load(path),
+        };
+        Ok(mark.map(Cow::Borrowed))
     }
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         Ok(bruhs_ui::icons::ALL_PATHS
             .iter()
             .copied()
+            .chain(
+                bruhs_models::agent::AgentProvider::ALL
+                    .into_iter()
+                    .filter(|p| *p != bruhs_models::agent::AgentProvider::Acp)
+                    .map(bruhs_ui::composer::provider_logo_path),
+            )
             .filter(|p| p.starts_with(path))
             .map(Into::into)
             .collect())
@@ -56,6 +81,9 @@ fn main() {
             .add_fonts(vec![
                 Cow::Borrowed(include_bytes!(
                     "../../bruhs-desktop/assets/fonts/MonaspaceArgon-Regular.otf"
+                )),
+                Cow::Borrowed(include_bytes!(
+                    "../../bruhs-desktop/assets/fonts/MonaspaceArgon-SemiBold.otf"
                 )),
                 Cow::Borrowed(include_bytes!(
                     "../../bruhs-desktop/assets/fonts/MonaspaceArgonTracked-Medium.ttf"

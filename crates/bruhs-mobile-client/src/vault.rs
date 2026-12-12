@@ -26,6 +26,9 @@ pub struct UncertainTask {
 pub type Drafts = BTreeMap<String, String>;
 #[derive(Clone, Default, Deserialize, Serialize, Debug, PartialEq, Eq)]
 pub struct ThreadWorkspace {
+    /// Local to this pairing, independent of the desktop prompt stash.
+    #[serde(default)]
+    pub saved_prompts: Vec<String>,
     pub pinned: BTreeSet<String>,
     pub outbox: Vec<QueuedPrompt>,
 }

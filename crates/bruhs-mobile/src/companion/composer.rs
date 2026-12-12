@@ -1,7 +1,11 @@
-use super::render::{button, keyed_button, label};
+use super::render::{keyed_button, label};
 use super::*;
 
 impl Companion {
+    pub(super) fn can_send_now(&self) -> bool {
+        self.allowed(MobileScope::Prompt) && self.workspace.outbox.iter().all(|q| q.issue.is_some())
+    }
+
     pub(super) fn prompt_control(&self, cx: &Context<'_, Self>) -> impl IntoElement {
         let value = self.draft.value(cx);
         let text = value.trim();
@@ -15,8 +19,7 @@ impl Companion {
             .outbox
             .iter()
             .any(|q| Some(&q.thread_id) == id && q.text == text && q.issue.is_none());
-        let can_send = self.allowed(MobileScope::Prompt)
-            && self.workspace.outbox.iter().all(|q| q.issue.is_some());
+        let can_send = self.can_send_now();
         let enabled = self
             .prompt_access_until
             .is_some_and(|until| until > now_ms())
@@ -24,49 +27,69 @@ impl Companion {
             && !queued
             && !text.is_empty()
             && self.foreground;
-        button(
-            if sending {
-                "Sending"
-            } else if queued {
-                "Queued"
-            } else if can_send {
-                "Send"
-            } else {
-                "Queue reply"
-            },
-            true,
-            enabled,
-            cx,
-            move |s, _, cx| {
-                let Some(thread_id) = s.thread.as_ref().map(|t| t.thread.id.clone()) else {
-                    return;
-                };
-                let text = s.draft.value(cx).trim().to_string();
-                if text.is_empty() || text.len() > RESPONSE_BYTES || text.starts_with('/') {
-                    s.status = Some((
-                        BannerTone::Error,
-                        "Send plain text up to 32 KiB. Use the computer for slash commands.".into(),
-                    ));
-                    cx.notify();
-                    return;
-                }
-                if can_send {
-                    s.send(MobileAction::Prompt { thread_id, text }, cx);
-                } else {
-                    s.edit_workspace(
-                        |prefs| {
-                            prefs.outbox.push(QueuedPrompt {
-                                id: Uuid::new_v4(),
-                                thread_id,
-                                text,
-                                issue: None,
-                            })
-                        },
-                        cx,
-                    );
-                }
-            },
+        let (label, icon) = if sending {
+            ("Sending", bruhs_ui::icons::LOADER)
+        } else if queued {
+            ("Queued", bruhs_ui::icons::CHECK)
+        } else if can_send {
+            ("Send", bruhs_ui::icons::ARROW_UP)
+        } else {
+            ("Queue reply", bruhs_ui::icons::CLOCK)
+        };
+        let action = web_button(
+            "send",
+            WebButtonVariant::Ghost,
+            WebButtonSize::IconDefault,
+            ButtonState::disabled_if(!enabled),
         )
+        .aria_label(label)
+        .size(px(44.))
+        .flex_none()
+        .rounded_full()
+        .p_0()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .size(px(36.))
+                .bg(theme::persimmon_500())
+                .when(!enabled, |el| {
+                    el.opacity(bruhs_ui::composer::SEND_BUTTON_DISABLED_OPACITY)
+                })
+                .child(super::tools::glyph(icon, 19., theme::longan_950())),
+        );
+        let control = super::render::activate_control(action, enabled, cx, move |s, _, cx| {
+            let Some(thread_id) = s.thread.as_ref().map(|t| t.thread.id.clone()) else {
+                return;
+            };
+            let text = s.draft.value(cx).trim().to_string();
+            if text.is_empty() || text.len() > RESPONSE_BYTES || text.starts_with('/') {
+                s.status = Some((
+                    BannerTone::Error,
+                    "Send plain text up to 32 KiB. Use the computer for slash commands.".into(),
+                ));
+                cx.notify();
+                return;
+            }
+            if can_send {
+                s.send(MobileAction::Prompt { thread_id, text }, cx);
+            } else {
+                s.edit_workspace(
+                    |prefs| {
+                        prefs.outbox.push(QueuedPrompt {
+                            id: Uuid::new_v4(),
+                            thread_id,
+                            text,
+                            issue: None,
+                        })
+                    },
+                    cx,
+                );
+            }
+        });
+        div().flex_none().child(control)
     }
 
     pub(super) fn deliver_queued(&mut self, cx: &mut Context<'_, Self>) {
@@ -167,6 +190,11 @@ impl Companion {
             ));
         } else {
             self.draft.set_value(draft, w, cx);
+            // Multiline fields reset the caret to the start on set_value.
+            if let TextField::Area(field) = &self.draft {
+                let end = self.draft.value(cx).len();
+                field.update(cx, |state, cx| state.set_selected_range(end..end, cx));
+            }
             self.save_draft(cx);
         }
         cx.notify();

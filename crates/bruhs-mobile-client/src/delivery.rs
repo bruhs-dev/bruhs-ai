@@ -33,18 +33,18 @@ pub fn recover_delivery<'a>(
     }
     Recovery::Review
 }
-pub fn delivery_status(receipt: &MobileCommandReceipt) -> &str {
-    match &receipt.outcome {
+/// Accepted commands are reflected by the thread itself (including its queue).
+pub fn delivery_status(receipt: &MobileCommandReceipt) -> Option<&str> {
+    Some(match &receipt.outcome {
         MobileCommandOutcome::Pending => {
             "Reserved on the computer. Check this same command to avoid sending it twice."
         }
-        MobileCommandOutcome::Accepted { queued: true } => "Added to the computer’s queue.",
-        MobileCommandOutcome::Accepted { queued: false } => "Accepted by the computer.",
+        MobileCommandOutcome::Accepted { .. } => return None,
         MobileCommandOutcome::Rejected { reason } => reason,
         MobileCommandOutcome::Unconfirmed => {
             "Delivery is unconfirmed. This command will not be replayed. Check the computer."
         }
-    }
+    })
 }
 pub fn can_mutate(
     host: &Host,

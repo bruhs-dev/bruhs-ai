@@ -30,6 +30,21 @@ impl ChatView {
             .is_some_and(|request| request.can_answer)
     }
 
+    pub(crate) fn mobile_last_turn(&self) -> Option<MobileTurn> {
+        let message = self.messages.last()?;
+        if message.role != MessageRole::Assistant {
+            return None;
+        }
+        Some(match message.state {
+            TurnState::Streaming => MobileTurn::Running {
+                started_at_ms: message.started_at_ms?,
+            },
+            TurnState::Finished if !message.content.trim().is_empty() => MobileTurn::Finished,
+            TurnState::Finished | TurnState::Failed { .. } => MobileTurn::Failed,
+            TurnState::Stopped | TurnState::InterruptedByRestart => MobileTurn::Stopped,
+        })
+    }
+
     pub(crate) fn mobile_state(&self) -> MobileThreadState {
         if self.pending_secret.is_some() || self.mobile_needs_answer() {
             MobileThreadState::LaptopAction
@@ -206,6 +221,7 @@ impl ChatView {
             || (self.pending_permission.is_some() && permission.is_none());
         let mut snapshot = MobileThreadSnapshot {
             thread,
+            model: mobile_label(&self.model_id, 128),
             messages: Vec::new(),
             next_before: None,
             permission,
@@ -227,13 +243,23 @@ impl ChatView {
             if budget == 0 {
                 break;
             }
-            let (offset, text) = text_tail(&message.content, budget);
+            let notice = turn_notice(message);
+            // Earlier phones only display the text field. Never leave an empty failed reply.
+            let body = if message.content.trim().is_empty() {
+                notice.unwrap_or(&message.content)
+            } else {
+                &message.content
+            };
+            let (offset, text) = text_tail(body, budget);
             let row = MobileMessage {
+                at_ms: message.completed_at_ms.or(message.started_at_ms),
+                duration_ms: super::turn_duration_ms(message),
                 index,
                 role: message.role.as_str().to_owned(),
                 text: text.to_owned(),
                 byte_offset: offset,
-                full_bytes: message.content.len(),
+                full_bytes: body.len(),
+                notice: notice.map(str::to_owned),
                 streaming: message.state.is_streaming(),
                 reference: message_reference(message, index),
             };
@@ -340,6 +366,31 @@ impl ChatView {
                 Ok(MobileCommandOutcome::Accepted { queued: false })
             }
         }
+    }
+}
+
+fn turn_notice(message: &Message) -> Option<&'static str> {
+    if message.role != MessageRole::Assistant {
+        return None;
+    }
+    match &message.state {
+        TurnState::Failed { error } if error.contains("Cursor is signed out.") => {
+            Some("Sign in to Cursor on your computer or start a thread with another agent.")
+        }
+        TurnState::Failed { error } if error.contains("Cursor emitted invalid JSON") => Some(
+            "Cursor couldn’t reply. Check its sign-in on your computer or choose another agent.",
+        ),
+        TurnState::Failed { .. } => {
+            Some("The agent couldn’t finish. Check the error on your computer.")
+        }
+        TurnState::InterruptedByRestart => {
+            Some("The computer restarted before the agent finished.")
+        }
+        TurnState::Stopped => Some("Response stopped."),
+        TurnState::Finished if message.content.trim().is_empty() => {
+            Some("The agent finished without a text reply.")
+        }
+        TurnState::Finished | TurnState::Streaming => None,
     }
 }
 

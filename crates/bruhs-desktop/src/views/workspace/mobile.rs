@@ -505,6 +505,13 @@ impl Workspace {
     fn mobile_summary(thread: &DesktopThread, cx: &App) -> MobileThread {
         let chat = thread.chat.read(cx);
         MobileThread {
+            context: chat.latest_context_reading(),
+            last_turn: chat.mobile_last_turn(),
+            model: crate::views::chat::mobile_label(&thread.model_id, 128),
+            branch: crate::views::chat::mobile_label(
+                thread.branch.as_deref().unwrap_or_default(),
+                256,
+            ),
             id: thread.id.clone(),
             title: crate::views::chat::mobile_label(&chat.thread_title, 512),
             project: crate::views::chat::mobile_label(&thread.project_name, 512),

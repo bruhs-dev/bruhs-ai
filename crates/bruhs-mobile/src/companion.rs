@@ -12,6 +12,7 @@ use bruhs_ui::{
     banner::{banner, BannerTone},
     button::{web_button, ButtonState, WebButtonSize, WebButtonVariant},
     checkbox::{Checkbox, ChoiceKind},
+    copy_feedback::CopyFeedback,
     empty_state::EmptyState,
     input::InputEvent,
     page_header::page_title,
@@ -22,16 +23,23 @@ use bruhs_ui::{
 use gpui::{prelude::*, *};
 use std::{
     future::Future,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::runtime::Runtime;
 
 mod composer;
+mod connections;
+mod diff;
 mod directory;
+mod inbox;
 mod links;
 mod media;
+mod navigation;
 mod question;
 mod render;
+mod reply;
+mod tools;
 use question::QuestionForm;
 mod tasks;
 use bruhs_mobile_client::vault::UncertainTask;
@@ -50,12 +58,15 @@ struct Reader {
     previous: Vec<usize>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum ConnectionPage {
     Home,
     Pair,
+    ReadingCode,
+    Advanced,
+    Manual,
     Paste,
     Task,
+    Review(Arc<Pairing>),
 }
 
 pub struct Companion {
@@ -65,11 +76,13 @@ pub struct Companion {
     vault: Vault<DeviceStore>,
     hosts: Vec<Host>,
     selected: Option<Host>,
-    pairing: Option<Pairing>,
     linked: Option<links::Linked>,
     access: bool,
+    removal: Option<links::Removal>,
+    transcript: ScrollHandle,
+    directory_scroll: ScrollHandle,
     connection_page: ConnectionPage,
-    brand_mark: Option<std::sync::Arc<RenderImage>>,
+    pairing_art: Option<Arc<RenderImage>>,
     address: TextField,
     token: TextField,
     draft: TextField,
@@ -79,8 +92,14 @@ pub struct Companion {
     search: TextField,
     repository: TextField,
     creating: bool,
+    new_agent: Option<bruhs_models::agent::AgentProvider>,
+    collapsed: std::collections::BTreeSet<(u8, String)>,
+    message_actions: Option<usize>,
+    copied: CopyFeedback,
     thread_limit: usize,
-    active_only: bool,
+    filter: directory::Filter,
+    inbox: inbox::Inbox,
+    tray: Option<tools::Tray>,
     catalog_at: Option<std::time::Instant>,
     workspace: ThreadWorkspace,
     prompt_access_until: Option<i64>,
@@ -124,22 +143,25 @@ impl Companion {
             }
         });
         let search = TextField::new(false, window, cx);
-        search.set_placeholder("Search threads or projects", window, cx);
+        search.set_placeholder("Search threads", window, cx);
         let search_changed = search.subscribe(cx, |this: &mut Self, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.thread_limit = PAGE_SIZE;
+                this.directory_scroll.set_offset(Point::default());
                 cx.notify();
             }
         });
         let repository = TextField::new(false, window, cx);
-        repository.set_placeholder("owner/repository (optional)", window, cx);
+        repository.set_placeholder("owner/repository", window, cx);
         let token = TextField::new(false, window, cx);
         token.set_placeholder("Task host token", window, cx);
         if let TextField::Line(field) = &token {
             field.update(cx, |state, cx| state.set_masked(true, window, cx));
         }
-        let draft = TextField::new(true, window, cx);
-        draft.set_placeholder("Write a prompt", window, cx);
+        let draft = TextField::Area(
+            cx.new(|cx| bruhs_ui::input::TextareaState::new(window, cx).auto_grow(1, 5)),
+        );
+        draft.set_placeholder("Message Bruhs", window, cx);
         let changed = draft.subscribe(cx, |this: &mut Self, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.save_draft(cx);
@@ -169,12 +191,7 @@ impl Companion {
             }
         })
         .detach();
-        let icon_size = size(px(56.), px(56.)).to_device_pixels(window.scale_factor());
-        let renderer = cx.svg_renderer();
-        let brand_mark = renderer
-            .parse_svg(include_bytes!("../../bruhs-desktop/assets/bruhs.svg"))
-            .and_then(|svg| renderer.render_parsed(&svg, SvgSize::ExactSize(icon_size)))
-            .ok();
+        let pairing_art = connections::pairing_art(window, cx);
         let resume = hosts
             .iter()
             .find(|host| Some(host.id) == last_host)
@@ -190,11 +207,13 @@ impl Companion {
             vault,
             hosts,
             selected: None,
-            pairing: None,
             linked: None,
             access: false,
+            removal: None,
+            transcript: ScrollHandle::new(),
+            directory_scroll: ScrollHandle::new(),
             connection_page: ConnectionPage::Home,
-            brand_mark,
+            pairing_art,
             address,
             token,
             draft,
@@ -204,8 +223,14 @@ impl Companion {
             search,
             repository,
             creating: false,
+            new_agent: None,
+            collapsed: Default::default(),
+            message_actions: None,
+            copied: CopyFeedback::default(),
             thread_limit: PAGE_SIZE,
-            active_only: false,
+            filter: directory::Filter::Recent,
+            inbox: Default::default(),
+            tray: None,
             catalog_at: None,
             workspace: ThreadWorkspace::default(),
             prompt_access_until: None,
@@ -236,7 +261,7 @@ impl Companion {
             match parse_pairing(url, DEVELOPMENT) {
                 Ok(pairing) => {
                     self.select(None, w, cx);
-                    self.pairing = Some(pairing);
+                    self.connection_page = ConnectionPage::Review(Arc::new(pairing));
                 }
                 Err(error) => self.status = Some((BannerTone::Error, error.message)),
             }
@@ -342,7 +367,8 @@ impl Companion {
     fn review(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         match parse_pairing(&self.address.value(cx), DEVELOPMENT) {
             Ok(p) => {
-                self.pairing = Some(p);
+                self.connection_page = ConnectionPage::Review(Arc::new(p));
+                window.blur(cx);
                 self.status = None;
                 self.address.set_value("", window, cx);
             }
@@ -359,7 +385,11 @@ impl Companion {
             return;
         };
         let transport = transport.clone();
-        let Some(p) = self.pairing.take() else { return };
+        let ConnectionPage::Review(p) = &self.connection_page else {
+            return;
+        };
+        let p = Arc::clone(p);
+        self.status = None;
         self.run(
             cx,
             async move {
@@ -367,12 +397,12 @@ impl Companion {
                 Ok(Host {
                     id: r.device.id,
                     name: p.origin.clone(),
-                    origin: p.origin,
+                    origin: p.origin.clone(),
                     authority: Authority::Desktop,
                     token: r.token,
                     expires_at_ms: Some(r.device.expires_at_ms),
                     pin: p.pin.map(|pin| pin.to_string()),
-                    addresses: p.addresses,
+                    addresses: p.addresses.clone(),
                 })
             },
             Self::save_host,
@@ -419,7 +449,11 @@ impl Companion {
                 self.hosts.push(h.clone());
                 self.address.set_value("", w, cx);
                 self.token.set_value("", w, cx);
+                w.blur(cx);
                 self.select(Some(h), w, cx);
+                if self.selected.is_some() && self.status.is_none() {
+                    bruhs_device::pairing_feedback();
+                }
             }
             Err(e) => self.status = Some((BannerTone::Error, e.message)),
         }
@@ -430,6 +464,8 @@ impl Companion {
         self.selected = None;
         self.expired = false;
         self.access = false;
+        self.removal = None;
+        self.directory_scroll = ScrollHandle::new();
         if let Some(link) = &mut self.linked {
             link.reset_host();
         }
@@ -444,10 +480,15 @@ impl Companion {
         self.task_pending = None;
         self.task_checked = false;
         self.threads.clear();
-        self.active_only = false;
+        self.filter = directory::Filter::Recent;
+        self.inbox = Default::default();
+        self.tray = None;
         self.search.set_value("", w, cx);
         self.repository.set_value("", w, cx);
         self.creating = false;
+        self.new_agent = None;
+        self.collapsed.clear();
+        self.message_actions = None;
         self.thread_limit = PAGE_SIZE;
         self.catalog_at = None;
         self.workspace = ThreadWorkspace::default();
@@ -456,7 +497,6 @@ impl Companion {
         self.online = false;
         self.status = None;
         self.connection_page = ConnectionPage::Home;
-        self.pairing = None;
         self.draft.set_value("", w, cx);
         self.token.set_value("", w, cx);
         self.address.set_value("", w, cx);
@@ -607,7 +647,8 @@ impl Companion {
             },
         );
     }
-    fn open_thread(&mut self, id: String, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn open_thread(&mut self, id: String, window: &mut Window, cx: &mut Context<'_, Self>) {
+        window.blur(cx);
         self.cancel();
         let Some(c) = self.client() else { return };
         self.run(
@@ -619,6 +660,10 @@ impl Companion {
                     w,
                     cx,
                 );
+                this.message_actions = None;
+                this.tray = None;
+                this.transcript = ScrollHandle::new();
+                this.transcript.scroll_to_bottom();
                 this.thread = Some(s);
                 this.linked = None;
                 this.status = None;
@@ -685,6 +730,7 @@ impl Companion {
     }
     fn post(&mut self, cmd: MobileCommand, cx: &mut Context<'_, Self>) {
         let Some(c) = self.client() else { return };
+        // Only offer recovery after checking the sequence with the computer.
         self.session = None;
         self.run(
             cx,
@@ -702,15 +748,14 @@ impl Companion {
         if cmd.id != r.id || cmd.sequence != r.sequence {
             return;
         }
-        self.status = Some((
-            match &r.outcome {
+        self.status = delivery::delivery_status(&r).map(|message| {
+            let tone = match &r.outcome {
                 MobileCommandOutcome::Pending => BannerTone::Info,
-                MobileCommandOutcome::Accepted { .. } => BannerTone::Success,
                 MobileCommandOutcome::Unconfirmed => BannerTone::Warning,
-                MobileCommandOutcome::Rejected { .. } => BannerTone::Error,
-            },
-            delivery::delivery_status(&r).into(),
-        ));
+                _ => BannerTone::Error,
+            };
+            (tone, message.to_owned())
+        });
         if matches!(r.outcome, MobileCommandOutcome::Pending) {
             return;
         }
@@ -718,6 +763,15 @@ impl Companion {
             link.receipt(cmd, &r);
         }
         if let MobileAction::Prompt { thread_id, text } = &cmd.action {
+            if matches!(r.outcome, MobileCommandOutcome::Accepted { .. })
+                && self
+                    .thread
+                    .as_ref()
+                    .is_some_and(|s| &s.thread.id == thread_id)
+            {
+                self.message_actions = None;
+                self.transcript.scroll_to_bottom();
+            }
             if matches!(r.outcome, MobileCommandOutcome::Accepted { .. })
                 && self
                     .drafts
@@ -745,7 +799,7 @@ impl Companion {
             if matches!(r.outcome, MobileCommandOutcome::Accepted { .. }) {
                 workspace.outbox.retain(|q| q.id != cmd.id);
             } else if let Some(q) = workspace.outbox.iter_mut().find(|q| q.id == cmd.id) {
-                q.issue = Some(delivery::delivery_status(&r).into());
+                q.issue = delivery::delivery_status(&r).map(str::to_owned);
             }
             if let Err(e) = self.vault.save_workspace(h, &workspace) {
                 self.status = Some((BannerTone::Error, e.message));

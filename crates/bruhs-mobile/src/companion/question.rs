@@ -36,7 +36,11 @@ impl Companion {
             fields: q
                 .questions
                 .iter()
-                .map(|_| TextField::new(true, w, cx))
+                .map(|_| {
+                    let field = TextField::new(true, w, cx);
+                    field.set_placeholder("Your answer", w, cx);
+                    field
+                })
                 .collect(),
             choices: vec![vec![]; q.questions.len()],
             files: (0..q.questions.len()).map(|_| vec![]).collect(),
@@ -50,6 +54,10 @@ impl Companion {
         form: &QuestionForm,
         cx: &Context<'_, Self>,
     ) -> Div {
+        let can_answer = self
+            .session
+            .as_ref()
+            .is_none_or(|s| s.device.scopes.contains(&MobileScope::Prompt));
         let enabled = self.allowed(MobileScope::Prompt) && !q.responding;
         if let Some(error) = &q.error {
             pane = pane.child(super::render::feedback(
@@ -127,22 +135,38 @@ impl Companion {
                 }
             }
             pane = pane.child(options);
-            if question.allow_custom {
-                pane = pane.child(form.fields[index].element("Your answer", !enabled));
+            if can_answer && question.allow_custom {
+                pane = pane.child(
+                    form.fields[index]
+                        .element("Your answer", !enabled)
+                        .min_h(px(theme::TOUCH_TARGET_PT)),
+                );
             }
-            if q.can_attach {
+            if can_answer && q.can_attach {
+                let mut attachments = div().flex().flex_wrap().gap_2();
                 for (label, kind) in [
                     ("Attach file", bruhs_device::Picker::Document),
                     ("Attach photo", bruhs_device::Picker::Photo),
                 ] {
-                    pane = pane.child(button(
-                        format!("{label} for question {}", index + 1),
-                        false,
+                    let control = web_button(
+                        SharedString::from(format!("attach-{index}-{label}")),
+                        WebButtonVariant::Outline,
+                        WebButtonSize::Default,
+                        ButtonState::disabled_if(!enabled),
+                    )
+                    .min_h(px(theme::TOUCH_TARGET_PT))
+                    .max_w_full()
+                    .whitespace_normal()
+                    .aria_label(format!("{label} for question {}", index + 1))
+                    .child(label);
+                    attachments = attachments.child(super::render::activate_control(
+                        control,
                         enabled,
                         cx,
                         move |s, _, cx| s.pick_answer_file(index, kind, cx),
                     ));
                 }
+                pane = pane.child(attachments);
                 for file in &form.files[index] {
                     let id = file.id;
                     let state = if file.ready { "" } else { " (unconfirmed)" };
@@ -207,6 +231,13 @@ impl Companion {
                     }
                 }
             }
+        }
+        if !can_answer {
+            return pane.child(super::render::feedback(
+                "answer-on-computer",
+                BannerTone::Info,
+                "Answer this question on your computer.",
+            ));
         }
         for (label, skip) in [("Submit answers", false), ("Skip question", true)] {
             let id = snapshot.thread.id.clone();

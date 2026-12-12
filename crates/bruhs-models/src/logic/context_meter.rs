@@ -45,7 +45,7 @@ pub fn context_window_for(model: &str) -> u64 {
 
 /// One reading of the meter: the latest reply's context window use against
 /// the window of the model that wrote it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ContextReading {
     pub used: u64,
     pub window: u64,

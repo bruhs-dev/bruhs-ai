@@ -152,6 +152,7 @@ fn receipt_binding_gates_and_edited_drafts() {
         (false, None, MobileScope::Prompt, 0),
         (true, Some(&c), MobileScope::Prompt, 0),
         (true, None, MobileScope::Approve, 0),
+        (true, None, MobileScope::LinkedDrafts, 0),
         (true, None, MobileScope::Prompt, 100),
     ] {
         assert!(!can_mutate(&h, online, pending, Some(&s), scope, now))
@@ -172,6 +173,7 @@ fn receipt_binding_gates_and_edited_drafts() {
         sequence: c.sequence,
         outcome: MobileCommandOutcome::Accepted { queued: false },
     };
+    assert_eq!(delivery_status(&receipt), None);
     s.last_command = Some(receipt.clone());
     assert_eq!(recover_delivery(Some(&c), &s), Recovery::Receipt(&receipt));
     assert_eq!(acknowledge_draft(" Hello ", "Hello", &receipt), "");
@@ -500,6 +502,10 @@ async fn catalog_follows_pages_deduplicates_and_checks_progress() {
             let threads = ids
                 .into_iter()
                 .map(|id| MobileThread {
+                    context: None,
+                    last_turn: None,
+                    model: String::new(),
+                    branch: String::new(),
                     id: id.into(),
                     title: id.into(),
                     project: String::new(),
@@ -535,4 +541,37 @@ async fn catalog_follows_pages_deduplicates_and_checks_progress() {
             assert!(result.is_err());
         }
     }
+}
+
+#[test]
+fn thread_context_round_trips_the_reported_window() {
+    let thread: MobileThread = serde_json::from_value(json!({
+        "id":"a", "title":"Review", "project":"Docs", "updated_at_ms":1, "state":"idle",
+        "context":{"used":32000,"window":400000}
+    }))
+    .unwrap();
+    assert_eq!(thread.context.unwrap().used_label(), "8% used");
+    let encoded = serde_json::to_value(&thread).unwrap();
+    assert_eq!(encoded["context"], json!({"used":32000, "window":400000}));
+}
+
+#[test]
+fn pre_metadata_threads_and_pre_bookmark_workspaces_still_load() {
+    let snapshot: MobileThreadSnapshot = serde_json::from_value(json!({
+        "thread":{"id":"a","title":"Review","project":"Docs","updated_at_ms":1,"state":"idle"},
+        "model":"gpt-5.4","messages":[{"index":0,"role":"assistant","text":"Ready",
+            "byte_offset":0,"full_bytes":5,"streaming":false,"reference":"v1"}],
+        "queued_prompts":0,"laptop_action_required":false
+    }))
+    .unwrap();
+    assert!(snapshot.thread.branch.is_empty());
+    assert_eq!(snapshot.thread.context, None);
+    assert_eq!(snapshot.thread.last_turn, None);
+    assert!(snapshot.thread.model.is_empty());
+    assert_eq!(snapshot.messages[0].duration_ms, None);
+    assert_eq!(snapshot.messages[0].at_ms, None);
+    let workspace: bruhs_mobile_client::vault::ThreadWorkspace =
+        serde_json::from_value(json!({"pinned":["a"],"outbox":[]})).unwrap();
+    assert!(workspace.pinned.contains("a"));
+    assert!(workspace.saved_prompts.is_empty());
 }

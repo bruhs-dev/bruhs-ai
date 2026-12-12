@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="252" height="144" viewBox="0 0 252 144">
+  <!-- Desktop display and keyboard -->
+  <g stroke-linejoin="round" stroke-width="2">
+    <rect x="31" y="15" width="166" height="108" rx="10" fill="#302923" stroke="#ab998f"/>
+    <rect x="37" y="21" width="154" height="96" rx="5" fill="#1d1916" stroke="#141210"/>
+    <path d="M17 122h194v3c0 4-5 7-11 7H28c-6 0-11-3-11-7z" fill="#594a40" stroke="#ab998f"/>
+    <path d="M93 122h42l-3 3H96z" fill="#302923" stroke="#ab998f"/>
+  </g>
+  <circle cx="114" cy="18" r="1.2" fill="#141210"/>
+  <!-- The nested SVG viewport is centered on the display at (114, 69). -->
+  <!--brand-->
+  <!-- Phone viewfinder -->
+  <rect x="174" y="49" width="52" height="90" rx="11" fill="#302923" stroke="#c3afa1" stroke-width="2"/>
+  <rect x="178" y="53" width="44" height="82" rx="8" fill="#141210"/>
+  <rect x="193" y="55" width="14" height="4" rx="2" fill="#443a2c"/>
+  <path d="M191 77h-4q-3 0-3 3v4m25-7h4q3 0 3 3v4m-32 19v4q0 3 3 3h4m25-7v4q0 3-3 3h-4" stroke="#f68b3e" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <path d="M190 84h6v6h-6zm14 0h6v6h-6zm-14 14h6v6h-6z" stroke="#dfcfc3" stroke-width="2" fill="none"/>
+  <path d="M199 83h2v6h-2zm-10 10h5v2h-5zm8 0h5v4h-3v-2h-2zm7 0h3v3h-3zm5 1h2v5h-2zm-10 5h3v6h-3zm5-1h3v3h-3zm0 5h7v2h-7z" fill="#dfcfc3"/>
+  <path d="M193 131h14" stroke="#ab998f" stroke-linecap="round" stroke-width="2"/>
+  <g fill="none" stroke="#ee8033" stroke-width="2.5" stroke-linecap="round">
+    <path d="m212 32 7-10m0 17 12-4M16 61l-9-4m10 14-7 4"/>
+  </g>
+</svg>

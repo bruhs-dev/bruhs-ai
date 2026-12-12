@@ -39,9 +39,32 @@ impl Companion {
         } else {
             "Dictate"
         };
-        super::render::button(label, false, !self.speech.finishing, cx, |s, _, cx| {
-            s.dictate(cx)
-        })
+        let icon = if self.speech.session.is_some() {
+            bruhs_ui::icons::SQUARE
+        } else if self.speech.gate.starting() {
+            bruhs_ui::icons::CLOSE
+        } else if self.speech.finishing {
+            bruhs_ui::icons::LOADER
+        } else {
+            bruhs_ui::icons::MIC
+        };
+        let variant = if self.speech.session.is_some() {
+            WebButtonVariant::SoftDanger
+        } else {
+            WebButtonVariant::Ghost
+        };
+        super::render::activate_control(
+            super::navigation::icon_button(
+                "dictation",
+                label,
+                icon,
+                variant,
+                !self.speech.finishing,
+            ),
+            !self.speech.finishing,
+            cx,
+            |s, _, cx| s.dictate(cx),
+        )
     }
     fn dictate(&mut self, cx: &mut Context<'_, Self>) {
         if self.speech.gate.starting() {
@@ -105,19 +128,32 @@ impl Companion {
         }
         cx.notify();
     }
-    pub(super) fn scan_code(&mut self, cx: &mut Context<'_, Self>) {
-        let generation = self.generation;
+    pub(super) fn read_pairing_code(
+        &mut self,
+        input: impl Future<Output = ClientResult<Option<String>>> + 'static,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.status = None;
+        cx.notify();
+        // The iOS camera permission dialog can deactivate the window and cancel network work.
+        // Navigation away from this page, rather than that interruption, invalidates a scan.
+        self.connection_page = ConnectionPage::ReadingCode;
         cx.spawn(async move |view, cx| {
-            let result = bruhs_device::scan_pairing_code().await;
+            let result = input.await;
             let _ = view.update(cx, |s, cx| {
-                if s.generation != generation || s.selected.is_some() {
+                if !matches!(s.connection_page, ConnectionPage::ReadingCode) {
                     return;
                 }
+                s.connection_page = ConnectionPage::Pair;
                 match result.and_then(|code| {
                     code.map(|value| parse_pairing(&value, DEVELOPMENT))
                         .transpose()
                 }) {
-                    Ok(pairing) => s.pairing = pairing,
+                    Ok(Some(pairing)) => {
+                        bruhs_device::selection_feedback();
+                        s.connection_page = ConnectionPage::Review(Arc::new(pairing));
+                    }
+                    Ok(None) => {}
                     Err(e) => s.status = Some((BannerTone::Error, e.message)),
                 }
                 cx.notify();

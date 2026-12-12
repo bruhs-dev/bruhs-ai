@@ -6,7 +6,7 @@ use bruhs_core::mobile::{
     MobileError, MobileHost, MobileHostConfig, MobileIdentity, MobilePending, MobileResult,
     MobileTransport,
 };
-use bruhs_models::{mobile::*, Uuid};
+use bruhs_models::{logic::context_meter::ContextReading, mobile::*, Uuid};
 use sha2::{Digest as _, Sha256};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
 
@@ -14,6 +14,9 @@ const THREAD: &str = "96c949f3-499b-41df-980b-f17b7004505a";
 
 struct Desktop {
     snapshot: MobileThreadSnapshot,
+    inbox: Vec<MobileThread>,
+    conversation: bool,
+    sent_at: Option<std::time::Instant>,
     links: HashSet<Uuid>,
     attachments: HashSet<Uuid>,
 }
@@ -38,18 +41,148 @@ impl Desktop {
                 Sha256::digest(serde_json::to_vec(&question.questions)?)
             );
         }
+        let conversation = std::env::args().any(|arg| arg == "--conversation");
+        if conversation {
+            snapshot.thread.title = "Check phone access".into();
+            snapshot.thread.last_turn = Some(MobileTurn::Finished);
+            snapshot.thread.project = "bruhs-ai".into();
+            snapshot.thread.needs_answer = false;
+            snapshot.thread.state = MobileThreadState::Idle;
+            snapshot.model = "gpt-5.4".into();
+            snapshot.thread.context = Some(ContextReading::new(32_000, &snapshot.model));
+            snapshot.thread.model.clone_from(&snapshot.model);
+            snapshot.thread.branch = "feature/phone-access".into();
+            snapshot.thread.updated_at_ms = bruhs_models::EpochMs::now().as_millis() - 120000;
+            snapshot.question = None;
+            snapshot.permission = None;
+            for (role, text) in [
+                ("user", "Can I reply while my Mac is locked?"),
+                ("assistant", "Yes, as long as Bruhs is running and your Mac stays awake. Keep both devices on the same Wi-Fi."),
+                ("user", "Where do I change access?"),
+                ("assistant", "1. Open **Settings** on your Mac.\n2. Select `Sharing & access` and pair again.\n\nTo check your agent, run this on your Mac.\n\n```sh\ncodex login status\n```"),
+            ] {
+                let index = snapshot.messages.len();
+                snapshot.messages.push(MobileMessage {
+                    at_ms: Some(bruhs_models::EpochMs::now().as_millis()),
+                    duration_ms: (role=="assistant").then_some(8800),
+                    index,
+                    role: role.into(),
+                    text: text.into(),
+                    byte_offset: 0,
+                    full_bytes: text.len(),
+                    streaming: false,
+                    notice: None,
+                    reference: format!("message-{index}"),
+                });
+            }
+        }
+        let mut inbox = Vec::new();
+        if conversation && std::env::args().any(|arg| arg == "--inbox") {
+            for (id, title, project, branch, model, state, age) in [
+                (
+                    "build",
+                    "Verify the release archive",
+                    "bruhs-ai",
+                    "main",
+                    "claude-sonnet-4-6",
+                    MobileThreadState::Running,
+                    5,
+                ),
+                (
+                    "layout",
+                    "Review the navigation changes",
+                    "Website",
+                    "fix/sidebar",
+                    "cursor/default",
+                    MobileThreadState::Idle,
+                    36,
+                ),
+                (
+                    "tests",
+                    "Add coverage for offline replies",
+                    "bruhs-ai",
+                    "test/outbox",
+                    "gpt-5.4",
+                    MobileThreadState::Idle,
+                    82,
+                ),
+                (
+                    "docs",
+                    "Update the onboarding guide",
+                    "Website",
+                    "docs/quick-start",
+                    "gpt-5.4",
+                    MobileThreadState::Idle,
+                    180,
+                ),
+            ] {
+                let updated_at_ms = bruhs_models::EpochMs::now().as_millis() - age * 60000;
+                inbox.push(MobileThread {
+                    context: match id {
+                        "build" => Some(ContextReading::new(156_000, model)),
+                        "tests" => Some(ContextReading::new(92_000, model)),
+                        "docs" => Some(ContextReading::new(14_000, model)),
+                        _ => None,
+                    },
+                    last_turn: Some(if state == MobileThreadState::Running {
+                        MobileTurn::Running {
+                            started_at_ms: updated_at_ms,
+                        }
+                    } else {
+                        MobileTurn::Finished
+                    }),
+                    id: id.into(),
+                    title: title.into(),
+                    project: project.into(),
+                    branch: branch.into(),
+                    model: model.into(),
+                    state,
+                    updated_at_ms,
+                    needs_answer: false,
+                });
+            }
+            if std::env::args().any(|arg| arg == "--long-inbox") {
+                for index in 1..=24 {
+                    let mut sample = inbox[index % 4].clone();
+                    sample.id = format!("sample-{index}");
+                    sample.title = format!("{} #{index}", sample.title);
+                    sample.updated_at_ms -= index as i64 * 60000;
+                    inbox.push(sample);
+                }
+            }
+        }
         Ok(Self {
+            inbox,
+            conversation,
+            sent_at: None,
             snapshot,
             links: HashSet::new(),
             attachments: HashSet::new(),
         })
     }
 
-    fn read(&self, read: MobileRead) -> MobileResult<MobileReadReply> {
+    fn read(&mut self, read: MobileRead) -> MobileResult<MobileReadReply> {
+        if let Some(at) = self.sent_at {
+            let row = self.snapshot.messages.last_mut().unwrap();
+            let elapsed = at.elapsed().as_secs();
+            if elapsed >= 3 {
+                row.text = "Your reply reached the desktop. The conversation is up to date.".into();
+                row.streaming = false;
+                row.duration_ms = Some(3000);
+                self.snapshot.thread.state = MobileThreadState::Idle;
+                self.snapshot.thread.last_turn = Some(MobileTurn::Finished);
+                self.sent_at = None;
+            } else if elapsed >= 1 {
+                row.text = "Your reply reached the desktop.".into();
+            }
+            row.full_bytes = row.text.len();
+        }
         match read {
             MobileRead::Threads { offset } => Ok(MobileReadReply::Threads(MobileThreadPage {
                 threads: if offset == 0 {
-                    vec![self.snapshot.thread.clone()]
+                    std::iter::once(self.snapshot.thread.clone())
+                        .chain(self.inbox.iter().cloned())
+                        .collect()
                 } else {
                     vec![]
                 },
@@ -58,17 +191,35 @@ impl Desktop {
             MobileRead::Thread { thread_id, .. } if thread_id == THREAD => {
                 Ok(MobileReadReply::Thread(Box::new(self.snapshot.clone())))
             }
+            MobileRead::Thread { thread_id, .. } => {
+                let thread = self
+                    .inbox
+                    .iter()
+                    .find(|t| t.id == thread_id)
+                    .ok_or_else(|| MobileError::Invalid("Unknown fixture thread".into()))?;
+                let mut snapshot = self.snapshot.clone();
+                snapshot.thread = thread.clone();
+                snapshot.model.clone_from(&thread.model);
+                snapshot.messages.clear();
+                Ok(MobileReadReply::Thread(Box::new(snapshot)))
+            }
             MobileRead::Diff {
                 thread_id,
                 offset: 0,
                 ..
-            } if thread_id == THREAD => Ok(MobileReadReply::Text(MobileTextPage {
-                text: "+ Verified the Rust companion\n".into(),
-                offset: 0,
-                next_offset: None,
-                revision: "1".into(),
-                source_truncated: false,
-            })),
+            } if thread_id == THREAD || self.inbox.iter().any(|t| t.id == thread_id) => {
+                Ok(MobileReadReply::Text(MobileTextPage {
+                    text: if self.conversation {
+                        "diff --git a/src/phone.rs b/src/phone.rs\n--- a/src/phone.rs\n+++ b/src/phone.rs\n@@ -24,4 +24,5 @@\n fn connect() {\n-    start();\n+    pair_device();\n+    listen_for_replies();\n }\n".into()
+                    } else {
+                        "+ Verified the Rust companion\n".into()
+                    },
+                    offset: 0,
+                    next_offset: None,
+                    revision: "1".into(),
+                    source_truncated: false,
+                }))
+            }
             MobileRead::LinkedDraft { link_id } if self.links.contains(&link_id) => {
                 Ok(MobileReadReply::LinkedDraft(MobileLinkedDraft {
                     link_id,
@@ -89,14 +240,46 @@ impl Desktop {
             MobileAction::Prompt { thread_id, text } if thread_id == THREAD => {
                 let index = self.snapshot.messages.len();
                 self.snapshot.messages.push(MobileMessage {
+                    at_ms: Some(bruhs_models::EpochMs::now().as_millis()),
+                    duration_ms: None,
                     index,
                     role: "user".into(),
                     text: text.clone(),
                     byte_offset: 0,
                     full_bytes: text.len(),
                     streaming: false,
+                    notice: None,
                     reference: format!("message-{index}"),
                 });
+                if self.conversation {
+                    let failed = text.trim().eq_ignore_ascii_case("fail");
+                    let notice = failed.then(|| "Sign in to Cursor on your computer or start a thread with another agent.".to_string());
+                    self.snapshot.messages.push(MobileMessage {
+                        at_ms: Some(bruhs_models::EpochMs::now().as_millis()),
+                        duration_ms: None,
+                        index: index + 1,
+                        role: "assistant".into(),
+                        text: notice.clone().unwrap_or_default(),
+                        byte_offset: 0,
+                        full_bytes: notice.as_ref().map_or(0, String::len),
+                        streaming: !failed,
+                        notice,
+                        reference: format!("message-{}", index + 1),
+                    });
+                    self.sent_at = (!failed).then(std::time::Instant::now);
+                    self.snapshot.thread.last_turn = Some(if failed {
+                        MobileTurn::Failed
+                    } else {
+                        MobileTurn::Running {
+                            started_at_ms: bruhs_models::EpochMs::now().as_millis(),
+                        }
+                    });
+                    self.snapshot.thread.state = if failed {
+                        MobileThreadState::Idle
+                    } else {
+                        MobileThreadState::Running
+                    };
+                }
             }
             MobileAction::Permission {
                 thread_id,

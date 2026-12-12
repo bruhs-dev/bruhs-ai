@@ -1,5 +1,21 @@
 # Native companion acceptance
 
+## Connected screens, December 11, 2026
+
+An iPhone 17e simulator running iOS 27.2 rendered the connected screens using synthetic sessions in a separate debug build. The checks covered read-only and reply-enabled threads, the computer list, connection details, revoke confirmation, a new thread, offline composition and a diff. Large text in light and dark appearance exposed a clipped search placeholder and a transcript that could open above the last line. After the fixes, the dark capture at Accessibility Medium showed the full placeholder and the last reply above the read-only footer.
+
+A GPUI test paired a read-only device through an isolated desktop host. It verified the shorter paired panel, reopened pairing and canceled it. The regular simulator app also passed the Maestro pairing flow against a pinned loopback host. It opened connection details, verified read access, opened a thread and its diff, then reopened the thread list after relaunch. Physical keyboard behavior, dictation and delivery from an iPhone still need a device check.
+
+## iOS 27.2 pairing and screen checks, December 11, 2026
+
+The iPhone 17e and iPhone 18 Pro simulators ran the Rust companion. Captures covered dark and light appearance, accessibility text sizing, camera unavailable, manual pairing, task setup and desktop address review. In the 1170-pixel-wide dark capture, the center of the dotted face was within one pixel of the horizontal midpoint of the laptop bezel.
+
+The simulator denied programmatic clipboard access. The system Paste button above the keyboard inserted the fixture link and Review showed only the expected origin. The pinned loopback host accepted the pairing. The app displayed Connected, listed the phone’s permissions, opened a thread, showed its diff and returned to the same thread list after relaunch.
+
+The multi-select fixture accepted a single choice and a checkbox answer. A separate approval displayed its file name next to Allow and Deny. Deny cleared the request. The software keyboard left the send button visible and the submitted test prompt appeared in the transcript. The task host showed two separate Edit requests. Switching to Current folder revealed the shared-folder warning.
+
+The simulators cannot verify live QR recognition, camera focus or physical haptics. On an iPhone, check permission grant and denial, camera cancellation and rotation, a single valid code, multiple codes, address confirmation and the success haptic. Check that Reduce Motion keeps the Connected label visible without movement.
+
 ## Native design-system verification, December 11, 2026
 
 On an iPhone 17 simulator running iOS 26.5, the open app followed changes between the Bruhs light and dark palettes. The first-launch heading grew and wrapped when the system changed from its default text size to the largest accessibility size. The connect action and both thread filters each measured at least 44 points tall. UIKit accessibility activation moved the selected trait between the two thread filters. Entering an invalid link displayed the pairing error in the accessibility tree.

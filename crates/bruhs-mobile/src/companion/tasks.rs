@@ -45,10 +45,24 @@ impl TaskForm {
         form
     }
 }
+fn task_state(state: TaskState) -> &'static str {
+    match state {
+        TaskState::Ready => "Ready",
+        TaskState::Running => "Running",
+        TaskState::WaitingApproval => "Needs approval",
+        TaskState::WaitingChild => "Waiting for a subtask",
+        TaskState::Completed => "Completed",
+        TaskState::Failed => "Failed",
+        TaskState::Cancelled => "Cancelled",
+        TaskState::Interrupted => "Interrupted",
+        TaskState::Limited => "Limit reached",
+    }
+}
+
 impl Companion {
     pub(super) fn task_page(&self, mut pane: Div, cx: &Context<'_, Self>) -> Div {
         let Some(tasks) = &self.tasks else {
-            return pane.child(page_title("Tasks"));
+            return pane.child(label("tasks-loading", "Connecting to task host…"));
         };
         let enabled = self.online && self.task_pending.is_none() && self.foreground;
         if let Some(pending) = &self.task_pending {
@@ -90,11 +104,31 @@ impl Companion {
         }
         if let Some(form) = &self.task_form {
             pane = pane
-                .child(page_title("New task"))
-                .child(form.title.element("Title", false))
-                .child(form.path.element("Project path on host", false))
-                .child(form.model.element("Model", false))
-                .child(form.prompt.element("Task instructions", false));
+                .child(
+                    form.title
+                        .element("Title", false)
+                        .min_h(px(theme::TOUCH_TARGET_PT)),
+                )
+                .child(super::render::section(
+                    "project-location",
+                    "Project path on host",
+                ))
+                .child(
+                    form.path
+                        .element("Project path on host", false)
+                        .min_h(px(theme::TOUCH_TARGET_PT)),
+                )
+                .child(super::render::section("task-model", "Model"))
+                .child(
+                    form.model
+                        .element("Model", false)
+                        .min_h(px(theme::TOUCH_TARGET_PT)),
+                )
+                .child(
+                    form.prompt
+                        .element("Task instructions", false)
+                        .min_h(px(theme::TOUCH_TARGET_PT)),
+                );
             let mut permissions = div()
                 .id("permission-modes")
                 .role(Role::RadioGroup)
@@ -118,12 +152,18 @@ impl Companion {
                     move |s, _, cx| {
                         if let Some(f) = &mut s.task_form {
                             f.permission = mode;
+                            bruhs_device::selection_feedback();
                         }
                         cx.notify();
                     },
                 ));
             }
-            pane = pane.child(permissions);
+            pane = pane
+                .child(super::render::section(
+                    "task-permissions",
+                    "Permission mode",
+                ))
+                .child(permissions);
             let mut locations = div()
                 .id("task-locations")
                 .role(Role::RadioGroup)
@@ -142,16 +182,28 @@ impl Companion {
                     move |s, _, cx| {
                         if let Some(f) = &mut s.task_form {
                             f.isolated = isolated;
+                            bruhs_device::selection_feedback();
                         }
                         cx.notify();
                     },
                 ));
             }
-            pane = pane.child(locations);
+            pane = pane
+                .child(super::render::section("task-folder", "Task folder"))
+                .child(locations);
             if form.isolated {
-                pane = pane.child(form.base.element("Worktree base branch", false));
+                pane = pane
+                    .child(super::render::section("task-base", "Base branch"))
+                    .child(
+                        form.base
+                            .element("Worktree base branch", false)
+                            .min_h(px(theme::TOUCH_TARGET_PT)),
+                    );
             } else {
-                pane=pane.child(label("shared-folder","Edits share this folder with other work. Finish other writers before using it."));
+                pane = pane.child(label(
+                    "shared-folder",
+                    "Changes affect the current folder. Pause other edits before starting.",
+                ));
             }
             return pane.child(button(
                 "Start on host",
@@ -213,7 +265,6 @@ impl Companion {
             .as_ref()
             .and_then(|id| tasks.tasks.iter().find(|t| &t.id == id));
         let Some(task) = task else {
-            pane = pane.child(page_title("Tasks"));
             if tasks.can_control {
                 pane = pane.child(button("New task", true, enabled, cx, |s, w, cx| {
                     let form = TaskForm::new(w, cx);
@@ -234,10 +285,15 @@ impl Companion {
             }
             for t in &tasks.tasks {
                 let id = t.id.clone();
-                pane = pane.child(keyed_button(
+                let row = super::navigation::list_item(
                     SharedString::from(format!("task-{id}")),
-                    t.title.clone(),
-                    false,
+                    &t.title,
+                    task_state(t.state),
+                    bruhs_ui::icons::LIST_CHECKS,
+                    true,
+                );
+                pane = pane.child(super::render::activate_control(
+                    row,
                     true,
                     cx,
                     move |s, w, cx| {
@@ -257,12 +313,24 @@ impl Companion {
             return pane;
         };
         pane = pane
-            .child(page_title(task.title.clone()))
-            .child(format!("{:?}", task.state));
+            .child(page_title(task.title.clone()).text_size(bruhs_ui::zoom::px(22.)))
+            .child(label("task-status", task_state(task.state)));
         for (i, m) in task.messages.iter().enumerate() {
-            pane = pane
-                .child(label(("task-role", i), m.role.clone()))
-                .child(label(("task-message", i), m.text.clone()));
+            pane = pane.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .line_height(relative(1.5))
+                    .text_size(bruhs_ui::zoom::px(15.))
+                    .child(
+                        div()
+                            .text_color(theme::rambutan_400())
+                            .text_size(bruhs_ui::zoom::px(13.))
+                            .child(label(("task-role", i), m.role.clone())),
+                    )
+                    .child(label(("task-message", i), m.text.clone())),
+            );
         }
         if !task.live_output.is_empty() {
             pane = pane.child(label("live-output", task.live_output.clone()));
@@ -279,7 +347,8 @@ impl Companion {
         pane = pane
             .child(
                 self.draft
-                    .element(if owner { "Message" } else { "Proposal" }, false),
+                    .element(if owner { "Message" } else { "Proposal" }, false)
+                    .min_h(px(theme::TOUCH_TARGET_PT)),
             )
             .child(button(
                 if owner {
@@ -288,7 +357,7 @@ impl Companion {
                     "Submit proposal"
                 },
                 true,
-                enabled,
+                enabled && !self.draft.value(cx).trim().is_empty(),
                 cx,
                 move |s, _, cx| {
                     let prompt = s.draft.value(cx).trim().to_owned();

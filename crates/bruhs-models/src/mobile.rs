@@ -216,7 +216,25 @@ pub enum MobileThreadState {
     LaptopAction,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MobileTurn {
+    Running { started_at_ms: i64 },
+    Finished,
+    Failed,
+    Stopped,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MobileThread {
+    /// Latest context meter for this visible thread. No device or account usage data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<crate::logic::context_meter::ContextReading>,
+    /// Older desktops and threads without an assistant response have no turn metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_turn: Option<MobileTurn>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
     pub id: String,
     pub title: String,
     pub project: String,
@@ -232,12 +250,19 @@ pub struct MobileThreadPage {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MobileMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     pub index: usize,
     pub role: String,
     pub text: String,
     pub byte_offset: usize,
     pub full_bytes: usize,
     pub streaming: bool,
+    /// A safe, user-facing explanation for an interrupted turn, never raw CLI output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     pub reference: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,6 +326,8 @@ impl From<MobileQuestionReply> for QuestionReply {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MobileThreadSnapshot {
     pub thread: MobileThread,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
     pub messages: Vec<MobileMessage>,
     pub next_before: Option<usize>,
     pub permission: Option<MobilePermission>,
