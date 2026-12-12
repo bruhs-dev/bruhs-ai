@@ -232,6 +232,8 @@ pub enum DropdownTriggerVariant {
     Field,
     /// A borderless toolbar select with a down chevron.
     Toolbar,
+    /// The trailing trigger of a split button, flush against its divider.
+    SplitButton,
     /// A two-line settings row with a side submenu and a right chevron.
     Submenu,
 }
@@ -753,6 +755,9 @@ fn dropdown_trigger(props: TriggerProps, focus: &FocusHandle) -> Stateful<Div> {
         }))
         .px(px(theme::FIELD_PADDING_X_PX))
         .rounded(px(TRIGGER_RADIUS_PX))
+        .when(variant == DropdownTriggerVariant::SplitButton, |el| {
+            el.rounded_l_none()
+        })
         .border_1()
         .border_color(theme::ring_card())
         // The field fill and face match Input (the bruhs `.select`: `fill`, Neon).

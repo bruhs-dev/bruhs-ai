@@ -8088,6 +8088,23 @@ fn assert_hover_corners(
     top: f32,
     bottom: f32,
 ) {
+    assert_hover_radii(
+        cx,
+        selector,
+        gpui::Corners {
+            top_left: gpui::px(top),
+            top_right: gpui::px(top),
+            bottom_left: gpui::px(bottom),
+            bottom_right: gpui::px(bottom),
+        },
+    );
+}
+
+fn assert_hover_radii(
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+    expected: gpui::Corners<gpui::Pixels>,
+) {
     hover_debug_selector(cx, selector);
     cx.run_until_parked();
     let row = rendered_bounds(cx, selector);
@@ -8104,17 +8121,7 @@ fn assert_hover_corners(
                     && quad.background == theme::fill_hover().into()
             })
             .unwrap_or_else(|| panic!("{selector} should paint a hover background"));
-        let top = gpui::px(top).scale(scale);
-        let bottom = gpui::px(bottom).scale(scale);
-        assert_eq!(
-            hover.corner_radii,
-            gpui::Corners {
-                top_left: top,
-                top_right: top,
-                bottom_left: bottom,
-                bottom_right: bottom,
-            }
-        );
+        assert_eq!(hover.corner_radii, expected.scale(scale), "{selector}");
     });
 }
 

@@ -1130,6 +1130,7 @@ fn thread_details_editor_picker_only_offers_installed_apps(cx: &mut gpui::TestAp
     set_installed(cx, vec![zed]);
     assert_rendered_bounds(cx, "detail-open-editor");
     assert_no_rendered_bounds(cx, "detail-editor-picker");
+    assert_hover_corners(cx, "detail-open-editor", 8., 8.);
 
     set_installed(cx, vec![editor_by_id("cursor").unwrap(), zed, &TEST_EDITOR]);
     workspace.update_in(cx, |ws, window, cx| {
@@ -1148,6 +1149,21 @@ fn thread_details_editor_picker_only_offers_installed_apps(cx: &mut gpui::TestAp
     let primary = rendered_bounds(cx, "detail-open-editor");
     let picker = rendered_bounds(cx, "detail-editor-picker");
     assert!(primary.right() <= picker.left() + px(1.));
+    for (selector, left, right) in [
+        ("detail-open-editor", px(8.), px(0.)),
+        ("detail-editor-picker", px(0.), px(8.)),
+    ] {
+        assert_hover_radii(
+            cx,
+            selector,
+            gpui::Corners {
+                top_left: left,
+                bottom_left: left,
+                top_right: right,
+                bottom_right: right,
+            },
+        );
+    }
     click_debug_selector(cx, "detail-editor-picker");
     cx.run_until_parked();
     assert_rendered_bounds(cx, "detail-editor-picker-option-cursor");

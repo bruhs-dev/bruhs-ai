@@ -1,5 +1,5 @@
 use super::*;
-use bruhs_ui::dropdown::{Dropdown, Listbox, ToggleHandler};
+use bruhs_ui::dropdown::{Dropdown, DropdownTriggerVariant, Listbox, ToggleHandler};
 
 impl Workspace {
     pub(super) fn detail_picker_state(
@@ -42,6 +42,7 @@ pub(super) fn split_button(
     )
     .debug_selector(move || id.to_owned())
     .aria_label(label.clone())
+    .when(picker.is_some(), |el| el.rounded_r_none())
     .h(px(28.))
     .min_w_0()
     .flex_1()
@@ -63,7 +64,7 @@ pub(super) fn split_button(
                 div()
                     .border_l_1()
                     .border_color(theme::ring_floating())
-                    .child(picker),
+                    .child(picker.trigger_variant(DropdownTriggerVariant::SplitButton)),
             )
         })
         .into_any_element()
