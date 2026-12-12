@@ -2,7 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-sim}
-export IPHONEOS_DEPLOYMENT_TARGET=15.0
+IPHONEOS_DEPLOYMENT_TARGET=$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' crates/bruhs-mobile/ios/Info.plist)
+export IPHONEOS_DEPLOYMENT_TARGET
+if [[ "$mode" == archive || "$mode" == device ]]; then
+    python3 scripts/mobile_sdk.py check
+fi
 target=$(cargo metadata --no-deps --format-version=1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 case "$mode" in
     sim) triple=aarch64-apple-ios-sim; profile=debug; bundle="$target/mobile-ios/Bruhs.app"; flags=() ;;
@@ -25,6 +29,7 @@ for entry in '120 Icon-60@2x' '180 Icon-60@3x' '152 Icon-76@2x' '167 Icon-83.5@2
 done
 if [[ "$mode" != sim ]]; then
     /usr/libexec/PlistBuddy -c 'Set CFBundleIdentifier dev.bruhs.mobile' "$bundle/Info.plist"
+    python3 scripts/mobile_sdk.py stamp "$bundle"
     dsym="$target/$triple/$profile/bruhs-mobile.dSYM"
     mkdir -p "$archive/dSYMs"
     symbols="$archive/dSYMs/Bruhs.app.dSYM"

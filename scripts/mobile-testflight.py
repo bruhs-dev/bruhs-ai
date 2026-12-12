@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from mobile_sdk import verify_archive
+
 
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -29,7 +31,7 @@ def verify_symbols(archive, bundle, executable):
         raise ValueError("Crash symbols are missing source line information")
 
 
-def compile_icons(bundle, temp):
+def compile_icons(bundle, temp, minimum):
     catalog = temp / "Assets.xcassets"
     icon = catalog / "AppIcon.appiconset"
     icon.mkdir(parents=True)
@@ -38,12 +40,12 @@ def compile_icons(bundle, temp):
         "images": [{"filename": "Bruhs.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
         "info": {"version": 1, "author": "xcode"},
     }))
-    source = Path(__file__).resolve().parents[1] / "packaging/macos/AppIcon.svg"
-    subprocess.run(["magick", "-background", "#141210", "-size", "1024x1024", str(source),
-                    "-alpha", "remove", "-alpha", "off", "PNG24:" + str(icon / "Bruhs.png")], check=True)
+    source = Path(__file__).resolve().parents[1] / "packaging/icons/master.svg"
+    subprocess.run(["rsvg-convert", "-w", "1024", "-h", "1024", str(source),
+                    "-o", str(icon / "Bruhs.png")], check=True)
     partial = temp / "Assets.plist"
     subprocess.run(["xcrun", "actool", str(catalog), "--compile", str(bundle),
-                    "--platform", "iphoneos", "--minimum-deployment-target", "15.0",
+                    "--platform", "iphoneos", "--minimum-deployment-target", minimum,
                     "--target-device", "iphone", "--target-device", "ipad", "--app-icon", "AppIcon",
                     "--output-format", "human-readable-text",
                     "--output-partial-info-plist", str(partial)], check=True)
@@ -58,12 +60,13 @@ def prepare_archive(archive, temp, build):
     info = plistlib.loads(info_file.read_bytes())
     if info["CFBundleIdentifier"] != "dev.bruhs.mobile":
         raise ValueError("Expected the Bruhs device archive")
+    verify_archive(bundle, info)
     verify_symbols(archive, bundle, info["CFBundleExecutable"])
     profile_file = temp / "archive.mobileprovision"
     shutil.copy2(bundle / "embedded.mobileprovision", profile_file)
     profile = plistlib.loads(subprocess.check_output(["security", "cms", "-D", "-i", profile_file]))
     team, = profile["TeamIdentifier"]
-    info.update(compile_icons(bundle, temp))
+    info.update(compile_icons(bundle, temp, info["MinimumOSVersion"]))
     capabilities = info.setdefault("UIRequiredDeviceCapabilities", [])
     if "arm64" not in capabilities:
         capabilities.append("arm64")
@@ -75,14 +78,6 @@ def prepare_archive(archive, temp, build):
                              CFBundleVersion=info["CFBundleVersion"],
                              CFBundleShortVersionString=info["CFBundleShortVersionString"])
     symbol_info.write_bytes(plistlib.dumps(symbol_properties))
-    sdk = output("xcrun", "--sdk", "iphoneos", "--show-sdk-version")
-    sdk_build = output("xcrun", "--sdk", "iphoneos", "--show-sdk-build-version")
-    version, build_line = output("xcodebuild", "-version").splitlines()
-    major, minor, *patch = version.split()[-1].split(".")
-    info.update(CFBundleSupportedPlatforms=["iPhoneOS"], DTPlatformName="iphoneos",
-                DTPlatformBuild=sdk_build, DTPlatformVersion=sdk, DTSDKBuild=sdk_build,
-                DTSDKName="iphoneos" + sdk, DTXcode=major.zfill(2) + minor + (patch or ["0"])[0],
-                DTXcodeBuild=build_line.split()[-1], BuildMachineOSBuild=output("sw_vers", "-buildVersion"))
     info_file.write_bytes(plistlib.dumps(info))
     properties.update(Team=team, CFBundleVersion=info["CFBundleVersion"])
     (archive / "Info.plist").write_bytes(plistlib.dumps(archive_info))
@@ -103,7 +98,10 @@ def main():
         temp = Path(directory)
         archive = temp / "Bruhs.xcarchive"
         shutil.copytree(args.archive, archive, symlinks=True)
-        team = prepare_archive(archive, temp, args.build_number)
+        try:
+            team = prepare_archive(archive, temp, args.build_number)
+        except ValueError as error:
+            parser.error(str(error))
         options = temp / "ExportOptions.plist"
         options.write_bytes(plistlib.dumps(dict(method="app-store-connect", signingStyle="automatic",
             teamID=team, destination="upload" if args.upload else "export", testFlightInternalTestingOnly=True,

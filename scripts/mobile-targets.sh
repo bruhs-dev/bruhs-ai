@@ -15,7 +15,8 @@ if [[ "$installed" == *aarch64-linux-android* ]]; then
         compiler=$(find "$ndk" -name aarch64-linux-android24-clang 2>/dev/null | sort | tail -1) || true
         if [[ -n "$compiler" ]]; then
             export CC_aarch64_linux_android="$compiler"
-            export AR_aarch64_linux_android="$(dirname "$compiler")/llvm-ar"
+            AR_aarch64_linux_android="$(dirname "$compiler")/llvm-ar"
+            export AR_aarch64_linux_android
         fi
     fi
     cargo check --locked -p bruhs-mobile-client -p bruhs-device --target aarch64-linux-android
