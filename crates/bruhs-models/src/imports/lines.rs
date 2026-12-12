@@ -327,13 +327,18 @@ pub enum ImportCallFailure<'a> {
 /// The longest server sentence an import failure shows.
 const MAX_FAILURE_LEN: usize = 512;
 
-/// The line both apps show for a failed import call. The server's sentence
-/// shows for a 4xx or 503 answer, and for a 500 only when it is import
-/// copy; anything else is [`super::IMPORT_FAILED`].
+/// Older servers return a bare 404 for missing import routes. A missing
+/// batch or chat has its own 404 explanation, which takes precedence.
 pub fn import_failure_line(failure: ImportCallFailure<'_>) -> String {
     match failure {
         ImportCallFailure::Unreachable => super::IMPORT_UNREACHABLE.to_owned(),
         ImportCallFailure::Unreadable => crate::backup::UNREADABLE_REPLY.to_owned(),
+        ImportCallFailure::Answered {
+            status: 404,
+            detail,
+        } if detail.is_none_or(|line| line.trim().is_empty()) => {
+            super::IMPORT_UNAVAILABLE.to_owned()
+        }
         ImportCallFailure::Answered { status, detail } => detail
             .map(str::trim)
             .filter(|detail| {
@@ -612,6 +617,14 @@ mod tests {
         let long = "x".repeat(600);
         assert_eq!(answered(400, Some(&long)), IMPORT_FAILED);
         assert_eq!(answered(502, Some("Bad gateway")), IMPORT_FAILED);
-        assert_eq!(answered(404, None), IMPORT_FAILED);
+        for detail in [None, Some("  ")] {
+            assert!(answered(404, detail).contains("Update the Bruhs server"));
+        }
+        for gone in [
+            crate::imports::IMPORT_GONE,
+            crate::imports::IMPORT_CHAT_GONE,
+        ] {
+            assert_eq!(answered(404, Some(gone)), gone);
+        }
     }
 }

@@ -337,6 +337,30 @@ mod tests {
     }
 
     #[test]
+    fn missing_import_routes_and_expired_jobs_have_distinct_recovery() {
+        runtime().block_on(async {
+            let (base, server) = serve(vec![
+                ("404 Not Found", String::new()),
+                (
+                    "404 Not Found",
+                    serde_json::json!({"error": IMPORT_GONE}).to_string(),
+                ),
+            ])
+            .await;
+            let client = ServerClient::new(&base, &base).unwrap();
+            assert_eq!(
+                client
+                    .read_export_files(vec!["/tmp/test.zip".into()])
+                    .await
+                    .unwrap_err(),
+                bruhs_models::imports::IMPORT_UNAVAILABLE
+            );
+            assert_eq!(client.import_job(ID).await.unwrap_err(), IMPORT_GONE);
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
     fn an_unreachable_server_shows_the_shared_line() {
         use bruhs_models::imports::IMPORT_UNREACHABLE;
         let answer = runtime().block_on(async {
