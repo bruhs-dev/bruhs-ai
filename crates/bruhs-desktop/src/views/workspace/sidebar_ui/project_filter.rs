@@ -297,8 +297,8 @@ impl Workspace {
         cx: &Context<'_, Self>,
     ) -> Div {
         let scoped = self.scoped_sidebar_groups();
-        let label = if scoped.is_empty() {
-            SIDEBAR_NEW_PROJECT_LABEL.to_owned()
+        let description = if scoped.is_empty() {
+            "Filter threads by project".to_owned()
         } else {
             format!(
                 "Filter threads by project: {}",
@@ -336,11 +336,12 @@ impl Workspace {
         let trigger = self
             .sidebar_icon_button(
                 "desktop-sidebar-new-project",
-                label,
+                SIDEBAR_PROJECTS_LABEL,
                 mark,
                 Self::toggle_sidebar_project_filter,
                 cx,
             )
+            .aria_description(description)
             .track_focus(&self.sidebar_project_filter_focus)
             .aria_expanded(self.sidebar_project_menu.is_some())
             .when(!scoped.is_empty(), |el| el.bg(theme::selection()));
@@ -435,7 +436,7 @@ impl Workspace {
                 div()
                     .absolute()
                     .top(relative(1.0))
-                    .right_0()
+                    .left_0()
                     .mt(px(4.0))
                     .child(
                         deferred(anchored().snap_to_window_with_margin(px(8.0)).child(popup))

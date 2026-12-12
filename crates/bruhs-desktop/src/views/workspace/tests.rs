@@ -9041,6 +9041,10 @@ fn desktop_sidebar_project_filter_searches_extends_and_clears_without_switching_
     });
     cx.run_until_parked();
     click_debug_selector(cx, "desktop-sidebar-new-project");
+    assert_eq!(
+        rendered_bounds(cx, "desktop-sidebar-project-filter-menu").left(),
+        rendered_bounds(cx, "desktop-sidebar-new-project").left(),
+    );
     cx.simulate_input("Alpha");
     keys::press(cx, "enter");
     assert_no_rendered_bounds(cx, "desktop-sidebar-project-filter-menu");

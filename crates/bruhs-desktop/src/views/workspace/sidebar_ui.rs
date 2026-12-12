@@ -511,7 +511,7 @@ pub const SIDEBAR_EMPTY_LABEL: &str = "No threads yet.";
 pub const SIDEBAR_EMPTY_HINT: &str = "⌘⇧O to start one";
 pub const SIDEBAR_NO_MATCH_LABEL: &str = "No threads match.";
 pub const SIDEBAR_NEW_THREAD_LABEL: &str = "New thread (⌘⇧O)";
-const SIDEBAR_NEW_PROJECT_LABEL: &str = "Filter threads by project";
+const SIDEBAR_PROJECTS_LABEL: &str = "Projects";
 
 /// The list the sidebar shows: Chat's threads, the Crew's bruhs and rooms,
 /// Inbox's views and accounts, Calendar's month and calendars, Tasks'
