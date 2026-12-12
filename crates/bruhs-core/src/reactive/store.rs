@@ -107,6 +107,8 @@ pub(super) fn open(path: &Path) -> Result<(Connection, RuntimeLock), ReactiveErr
             BEGIN DELETE FROM task_webhook_addresses WHERE task=OLD.id; END;
         CREATE TABLE IF NOT EXISTS reactive_events(id TEXT PRIMARY KEY,source_id TEXT NOT NULL,event_key TEXT NOT NULL,payload TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(source_id,event_key));
         CREATE TABLE IF NOT EXISTS reactive_runs(id TEXT PRIMARY KEY,agent_id TEXT NOT NULL,subscription_id TEXT,event_id TEXT,status TEXT NOT NULL,created INTEGER NOT NULL,not_before INTEGER NOT NULL,payload TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS reactive_events_created ON reactive_events(created);
+        CREATE INDEX IF NOT EXISTS reactive_runs_created ON reactive_runs(created);
         CREATE INDEX IF NOT EXISTS reactive_runs_queue ON reactive_runs(status,not_before,created);
         CREATE INDEX IF NOT EXISTS reactive_runs_agent ON reactive_runs(agent_id,status);
         CREATE TABLE IF NOT EXISTS reactive_proposals(id TEXT PRIMARY KEY,payload TEXT NOT NULL,created INTEGER NOT NULL);
@@ -347,17 +349,22 @@ pub(super) fn set_linked_schedule_enabled(
     })
 }
 
+const RECENT_EVENTS: &str =
+    "SELECT payload FROM reactive_events ORDER BY created DESC,rowid DESC LIMIT ?1";
+const TERMINAL_RUNS: &str = "SELECT payload FROM reactive_runs WHERE status NOT IN ('awaiting_review','queued','running') ORDER BY created DESC,rowid DESC LIMIT ?1";
+
+#[cfg(test)]
+mod history_tests;
+
 pub(super) fn snapshot(connection: &mut Connection) -> Result<ReactiveSnapshot, ReactiveError> {
     let limit = i64::try_from(HISTORY_LIMIT)
         .map_err(|_| ReactiveError::Invalid("History page size is invalid.".into()))?;
     fn recent<T: DeserializeOwned>(
         connection: &Connection,
-        table: &str,
+        sql: &str,
         limit: i64,
     ) -> Result<Vec<T>, ReactiveError> {
-        let mut statement = connection.prepare(&format!(
-            "SELECT payload FROM {table} ORDER BY created DESC,rowid DESC LIMIT ?1"
-        ))?;
+        let mut statement = connection.prepare(sql)?;
         let rows = statement.query_map([limit], |row| row.get::<_, String>(0))?;
         rows.map(|row| decode(row?)).collect()
     }
@@ -367,11 +374,7 @@ pub(super) fn snapshot(connection: &mut Connection) -> Result<ReactiveSnapshot, 
         None,
     )?;
     runs.reverse();
-    let mut statement = connection.prepare("SELECT payload FROM reactive_runs WHERE status NOT IN ('awaiting_review','queued','running') ORDER BY created DESC,rowid DESC LIMIT ?1")?;
-    let terminal = statement.query_map([limit], |row| row.get::<_, String>(0))?;
-    for row in terminal {
-        runs.push(decode(row?)?);
-    }
+    runs.extend(recent::<ReactiveRun>(connection, TERMINAL_RUNS, limit)?);
     let mut statement = connection.prepare("SELECT payload FROM reactive_proposals WHERE json_extract(payload,'$.status')='pending' ORDER BY created DESC,rowid DESC")?;
     let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
     let mut proposals: Vec<ReactiveProposal> = rows
@@ -406,7 +409,7 @@ pub(super) fn snapshot(connection: &mut Connection) -> Result<ReactiveSnapshot, 
         can_delete_task_threads: true,
         can_address_task_webhooks: true,
         next_run_by_source: Some(next_run_by_source),
-        events: recent(connection, "reactive_events", limit)?,
+        events: recent(connection, RECENT_EVENTS, limit)?,
         runs,
         proposals,
         source_statuses: records(connection, "reactive_source_status")?,
