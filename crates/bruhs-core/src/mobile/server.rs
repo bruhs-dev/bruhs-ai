@@ -175,8 +175,10 @@ impl MobileHost {
         self.authority.disable();
         self.worker.abort();
     }
-    pub async fn shutdown(self) {
+    pub async fn shutdown(mut self) {
         self.stop_now();
+        // Aborting schedules cancellation. Wait for the listener to drop before a restart.
+        let _ = (&mut self.worker).await;
         self.authority.release().await;
     }
 }

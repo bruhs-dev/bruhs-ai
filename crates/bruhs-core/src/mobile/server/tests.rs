@@ -83,6 +83,15 @@ impl Fixture {
     }
 }
 #[tokio::test]
+async fn shutdown_releases_the_phone_listener_before_returning() {
+    let f = Fixture::new().await;
+    let address = f.host.address();
+    f.host.shutdown().await;
+    // Restart immediately, without giving the cancelled task another turn.
+    let _listener = std::net::TcpListener::bind(address).expect("phone port still in use");
+}
+
+#[tokio::test]
 async fn mobile_real_https_trust_pairing_headers_and_isolated_routes() {
     let f = Fixture::new().await;
     assert!(

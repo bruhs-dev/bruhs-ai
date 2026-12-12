@@ -29,6 +29,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Fixed
 
+- You can restart phone access immediately. Bruhs now releases the listening port before reporting that access has stopped.
 - Bruhs now recognizes a signed-out Cursor session and prompts you to sign in so you know why a reply is missing.
 - Mail sync picks up messages with matching timestamps across pages. Calendar stops repeating conflicts after you accept a remote change.
 - File search and large change reviews do less repeated work. Git snapshots preserve tracked files and handle nested paths correctly.
