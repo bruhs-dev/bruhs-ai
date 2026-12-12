@@ -3505,6 +3505,46 @@ fn new_project_settings_search_opens_projects(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn agent_notification_save_tracks_quiet_hours_and_reverted_switches(cx: &mut gpui::TestAppContext) {
+    use bruhs_models::reactive::{QuietHours, ReactiveCommand, ReactiveSnapshot};
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(1000.)));
+    let mut snapshot = ReactiveSnapshot::default();
+    snapshot.notification_settings.quiet_hours = Some(QuietHours {
+        start: "22:00".into(),
+        end: "07:00".into(),
+        time_zone: "UTC".into(),
+    });
+    let panel = workspace.update_in(cx, |ws, w, cx| {
+        ws.reactive_automations.update(cx, |panel, cx| {
+            panel.show_snapshot_for_test(snapshot.clone(), cx)
+        });
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.reactive_automations.clone()
+    });
+    cx.run_until_parked();
+    let save = "reactive-save-notifications";
+    click_debug_selector(cx, "reactive-Updates");
+    click_debug_selector(cx, "reactive-Updates");
+    click_debug_selector(cx, save);
+    panel.read_with(cx, |panel, _| assert!(panel.sent_for_test().is_empty()));
+    click_debug_selector(cx, "settings-agent-notifications-Start-control");
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("21:30");
+    cx.run_until_parked();
+    snapshot.notification_settings.system_ask = true;
+    panel.update(cx, |panel, cx| panel.show_snapshot_for_test(snapshot, cx));
+    cx.run_until_parked();
+    click_debug_selector(cx, save);
+    panel.read_with(cx, |panel, _| {
+        let [ReactiveCommand::SetNotificationSettings { settings }] = panel.sent_for_test() else {
+            panic!("Expected one notification change");
+        };
+        assert_eq!(settings.quiet_hours.as_ref().unwrap().start, "21:30");
+    });
+}
+
+#[gpui::test]
 fn notifications_open_from_settings_search(cx: &mut gpui::TestAppContext) {
     let (workspace, cx, _, _) = thread_menu_workspace(cx);
     workspace.update_in(cx, |ws, w, cx| {

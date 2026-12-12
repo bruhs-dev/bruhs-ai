@@ -806,7 +806,7 @@ impl ReactiveAutomations {
         if self
             .notify_form
             .as_ref()
-            .is_some_and(|form| !form.dirty && Some(&form.base) != settings)
+            .is_some_and(|form| Some(&form.base) != settings && !form.has_changes(cx))
         {
             self.notify_form = None;
         }

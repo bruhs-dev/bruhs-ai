@@ -63,14 +63,29 @@ impl RenderOnce for AgentNotificationSettings {
 pub(super) struct NotificationForm {
     /// The settings this form was opened from.
     pub(super) base: NotificationSettings,
-    /// A toggle changed; keep the form even if the server's settings move.
-    pub(super) dirty: bool,
     system_notify: bool,
     system_ask: bool,
     quiet: bool,
     start: Entity<InputState>,
     end: Entity<InputState>,
     time_zone: Entity<InputState>,
+}
+
+impl NotificationForm {
+    fn settings(&self, cx: &App) -> NotificationSettings {
+        settings_from_form(
+            self.system_notify,
+            self.system_ask,
+            self.quiet,
+            self.start.read(cx).text(),
+            self.end.read(cx).text(),
+            self.time_zone.read(cx).text(),
+        )
+    }
+
+    pub(super) fn has_changes(&self, cx: &App) -> bool {
+        self.settings(cx) != self.base
+    }
 }
 
 #[derive(Default)]
@@ -182,8 +197,7 @@ impl ReactiveAutomations {
                 )
             },
         );
-        self.notify_form = Some(NotificationForm {
-            dirty: false,
+        let form = NotificationForm {
             system_notify: base.system_notify,
             system_ask: base.system_ask,
             quiet: base.quiet_hours.is_some(),
@@ -191,7 +205,16 @@ impl ReactiveAutomations {
             end: edit_input(&end, window, cx),
             time_zone: edit_input(&time_zone, window, cx),
             base,
-        });
+        };
+        for field in [&form.start, &form.end, &form.time_zone] {
+            cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        self.notify_form = Some(form);
     }
 
     fn update_form(
@@ -201,7 +224,6 @@ impl ReactiveAutomations {
     ) {
         if let Some(form) = &mut self.notify_form {
             change(form);
-            form.dirty = true;
         }
         cx.notify();
     }
@@ -220,8 +242,8 @@ impl ReactiveAutomations {
     ) -> Option<[(&'static str, bool, bruhs_ui::press::Control); 3]> {
         let form = self.notify_form.as_ref()?;
         let busy = self.busy;
-        let updates = language.text("System notification for updates");
-        let questions = language.text("System notification for questions");
+        let updates = language.text("Updates");
+        let questions = language.text("Questions");
         let quiet = language.text("Quiet hours");
         Some([
             (
@@ -255,28 +277,30 @@ impl ReactiveAutomations {
         language: Language,
         cx: &Context<'_, Self>,
     ) -> bruhs_ui::press::Control {
-        control(
+        let changed = self
+            .notify_form
+            .as_ref()
+            .is_some_and(|form| form.has_changes(cx));
+        control_as(
             "reactive-save-notifications",
-            language.text("Save notification settings"),
-            self.busy,
+            language.text("Save"),
+            self.busy || !changed,
+            changed,
         )
-        .on_activate(cx, |this, _, cx| {
-            let Some(form) = &this.notify_form else {
-                return;
-            };
-            let settings = settings_from_form(
-                form.system_notify,
-                form.system_ask,
-                form.quiet,
-                &value(&form.start, cx),
-                &value(&form.end, cx),
-                &value(&form.time_zone, cx),
-            );
-            this.send_in(
-                ReactiveCommand::SetNotificationSettings { settings },
-                Scope::Notifications,
-                cx,
-            );
+        .aria_label(language.text("Save notification settings"))
+        .debug_selector(|| "reactive-save-notifications".into())
+        .when(changed && !self.busy, |button| {
+            button.on_activate(cx, |this, _, cx| {
+                let Some(form) = &this.notify_form else {
+                    return;
+                };
+                let settings = form.settings(cx);
+                this.send_in(
+                    ReactiveCommand::SetNotificationSettings { settings },
+                    Scope::Notifications,
+                    cx,
+                );
+            })
         })
     }
 

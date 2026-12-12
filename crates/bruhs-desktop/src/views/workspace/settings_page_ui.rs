@@ -1940,8 +1940,11 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(24.))
-            // No heading: the card's first row is already "Thread notifications".
-            .child(self.settings_card("", "", self.thread_notification_rows(cx)))
+            .child(self.settings_card(
+                "Thread notifications",
+                "When a thread finishes, fails, or needs input.",
+                self.thread_notification_rows(cx),
+            ))
             .child(
                 crate::views::reactive_automations::AgentNotificationSettings(
                     self.reactive_automations.clone(),

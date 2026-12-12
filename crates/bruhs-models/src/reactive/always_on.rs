@@ -318,7 +318,8 @@ impl QuietHours {
 }
 
 /// Under the notification switches on Agent workflows, on both apps.
-pub const NOTIFICATIONS_NOTE: &str = "Sent by the local server, so they arrive while the app is closed when the background service is on. Off by default.";
+pub const NOTIFICATIONS_NOTE: &str =
+    "Enable the background service to get system alerts after quitting.";
 
 /// How agent updates reach the owner outside the app.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

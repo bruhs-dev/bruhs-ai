@@ -110,11 +110,11 @@ impl Workspace {
         vec![
             self.settings_row(
                 "desktop-settings-row-thread-notifications",
-                "Thread notifications",
-                "Alert when a thread finishes, fails, or needs input.",
+                "Desktop alerts",
+                "",
                 settings_ui::control_column(dropdown(
                     MODE_ID,
-                    self.ui_language().text("Thread notifications"),
+                    self.ui_language().text("Desktop alerts"),
                     current,
                     vec![DropdownGroup {
                         label: None,
@@ -128,13 +128,13 @@ impl Workspace {
             ),
             self.settings_row(
                 "desktop-settings-row-in-app-notifications",
-                "In-app notifications",
-                "Show an in-app alert when another thread finishes.",
+                "In-app alerts",
+                "For other threads while the app is active.",
                 settings_ui::switch(
                     "settings-in-app-notifications",
                     self.thread_notifications.in_app,
                     false,
-                    self.ui_language().text("In-app notifications"),
+                    self.ui_language().text("In-app alerts"),
                     cx,
                     |this, _, cx| {
                         this.thread_notifications.in_app = !this.thread_notifications.in_app;
