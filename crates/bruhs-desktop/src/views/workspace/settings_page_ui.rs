@@ -1163,7 +1163,7 @@ impl Workspace {
 
     pub(super) fn settings_status_row(
         &self,
-        selector: &'static str,
+        selector: impl Into<SharedString>,
         title: &str,
         content: AnyElement,
     ) -> AnyElement {
@@ -1315,31 +1315,136 @@ impl Workspace {
                 self.settings_search_inventory.replace(Some(Vec::new()));
                 drop(self.render_settings_section(section, SETTINGS_PAGE_CONTENT_MAX_WIDTH_PX, cx));
                 let mut entries = self.settings_search_inventory.take().unwrap_or_default();
+                if matches!(
+                    section,
+                    SettingsSection::Browser
+                        | SettingsSection::Devices
+                        | SettingsSection::Updates
+                        | SettingsSection::Projects
+                        | SettingsSection::ScheduledTasks
+                        | SettingsSection::SourceControl
+                        | SettingsSection::Environments
+                        | SettingsSection::Worktrees
+                        | SettingsSection::Access
+                        | SettingsSection::Meetings
+                        | SettingsSection::Maintenance
+                        | SettingsSection::Labs
+                        | SettingsSection::Diagnostics
+                        | SettingsSection::About
+                ) {
+                    for hit in &mut entries {
+                        let aliases = match hit.selector.as_deref() {
+                            Some("desktop-settings-row-defaults-scope") => "scope environment project",
+                            Some("desktop-settings-row-trusted-folders") => "folder permissions revoke saved trust linked worktrees",
+                            Some("settings-diagnostic-resources") => "resource usage cpu memory ram disk read write process pid processes timeline time range",
+                            Some("settings-export-traces" | "settings-export-metrics" | "settings-export-logs") => "opentelemetry otlp http export telemetry receiver endpoint url",
+                            Some("labs-simlock-hosts") => "remote devices simulators emulators manage hosts",
+                            Some("settings-about-mobile") => "mobile app pair phone sharing access",
+                            Some("settings-about-welcome") => "setup overview onboarding",
+                            Some("settings-about-command") => "terminal install CLI shell PATH",
+                            Some("settings-about-report-bug") => "bug reports issue feedback",
+                            Some("desktop-settings-about-source") => "github repository",
+                            Some("desktop-settings-row-auto-record") => "auto record calendar meetings minimum attendees stop delay stop after the event ends grace period ask before recording prompt before starting microphone audio activity excluded events always skip",
+                            Some("desktop-settings-row-transcription-provider") => "transcription provider final transcript server transcription model whisper local",
+                            Some("desktop-settings-row-whisper-model") => "whisper transcription model",
+                            Some("desktop-settings-row-observations") => "person observations people meeting summary",
+                            Some("desktop-settings-row-subspeaker") => "distinguish multiple speakers max speakers",
+                            Some("desktop-settings-row-auto-link") => "linking threshold voice match",
+                            Some("settings-row-background-pause") => "active idle power check interval locked low power mode on battery",
+                            Some("settings-row-background-profile") => "background activity profile pause when power check interval active idle battery saver",
+                            Some("desktop-settings-row-log-retention") => "delete old rotated logs retention cleanup delete now expired files",
+                            Some("desktop-settings-row-browser-captures") => "delete old browser captures retention cleanup delete now expired files",
+                            Some("desktop-settings-row-log-cleanup") => "delete now expired logs browser captures cleanup",
+                            Some("settings-access-connect-reset") => "reset key same network phone access pair",
+                            Some("settings-remote-environments") => "add remote environment SSH connection host",
+                            Some("settings-linked-shortcuts") => "shared keybindings link keybindings",
+                            Some("settings-linked-projects") => "link projects",
+                            Some("settings-environment-local") => "sharing access local computer",
+                            Some("worktree-naming-mode") => "git worktree branch naming",
+                            Some("worktree-naming-instructions") => "custom instructions generated branch names",
+                            Some("settings-worktree-location") => "worktree location storage path copy folder",
+                            Some("settings-row-cleanup-deleted") => "delete worktrees with deleted threads",
+                            Some("settings-projects-empty") => "add project",
+                            Some("desktop-settings-row-project-start-folder") => "add project starting folder",
+                            Some("desktop-settings-row-clone-host-folders") => "clone into host folders",
+                            Some("settings-project-action-add") => "add action save a command checkout worktree",
+                            Some("settings-row-writing-style") => "commit and pull request writing conventional commits custom instructions",
+                            Some("settings-row-writer-model") => "source control writer model",
+                            Some("desktop-settings-row-pr-templates") => "repository PR template",
+                            Some("desktop-settings-row-browser-engine") => {
+                                "address bar custom search URL"
+                            }
+                            Some("desktop-settings-row-browser-link-target") => {
+                                "chat documents default browser"
+                            }
+                            Some("desktop-settings-row-browser-viewport") => {
+                                "responsive page size dimensions"
+                            }
+                            Some("desktop-settings-row-browser-zoom") => "page zoom",
+                            Some("settings-browser-profiles") => "cookies sign-ins site data",
+                            Some("desktop-settings-row-browser-recording-mouse-presses") => {
+                                "show mouse presses recording"
+                            }
+                            Some("desktop-settings-row-browser-recording-key-presses") => {
+                                "keyboard shortcuts recording"
+                            }
+                            Some("settings-local-simulators") => {
+                                "browse devices Android iOS emulators simulators"
+                            }
+                            Some("settings-row-device-policy") => {
+                                "device access policy sessions restarts"
+                            }
+                            Some("desktop-settings-row-roles") => "effort role presets",
+                            Some("settings-row-provider-health-interval") => {
+                                "provider background refresh"
+                            }
+                            _ => continue,
+                        };
+                        hit.keywords = format!("{aliases} {}", hit.keywords).into();
+                    }
+                }
                 if section == SettingsSection::Voice {
-                    if let Some(hit) = entries.iter_mut().find(|hit| {
-                        hit.selector.as_deref() == Some("desktop-settings-row-voice-mic")
-                    }) {
-                        hit.keywords = "test microphone input device playback".into();
+                    for hit in &mut entries {
+                        match hit.selector.as_deref() {
+                            Some("desktop-settings-row-voice-mic") => {
+                                hit.keywords = "test microphone input device playback".into()
+                            }
+                            Some("desktop-settings-row-voice-test-model") => {
+                                hit.keywords = "test model record sample".into()
+                            }
+                            Some("desktop-settings-row-dictation-shortcut-mode") => {
+                                hit.keywords = "auto hold to talk tap toggle".into()
+                            }
+                            Some("desktop-settings-row-voice-hardware") => {
+                                hit.keywords = format!("processor CPU GPU {}", hit.keywords).into()
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 if section == SettingsSection::Appearance {
                     for hit in &mut entries {
-                        if hit.selector.as_deref() == Some("desktop-settings-row-themes") {
-                            let names = theme::ThemeFamily::ALL
-                                .map(|family| family.label())
-                                .join(" ");
-                            hit.keywords = format!("color scheme system light dark appearance mode themes palette create add import edit duplicate export remove {names}").into();
-                        }
-                    }
-                }
-                if section == SettingsSection::Worktrees {
-                    for hit in &mut entries {
                         match hit.selector.as_deref() {
-                            Some("worktree-naming-mode") => {
-                                hit.keywords = "git worktree branch naming".into();
+                            Some("desktop-settings-row-themes") => {
+                                let names = theme::ThemeFamily::ALL
+                                    .map(|family| family.label())
+                                    .join(" ");
+                                hit.keywords = format!("color scheme system light dark appearance mode themes palette create add import edit copy customize duplicate export remove {names}").into();
                             }
-                            Some("settings-worktree-location") => {
-                                hit.keywords = "worktree location storage path".into();
+                            Some("desktop-settings-row-zoom") => {
+                                hit.keywords = "interface size scale".into()
+                            }
+                            Some("desktop-settings-row-word-wrap") => {
+                                hit.keywords = "code diffs previews".into()
+                            }
+                            Some("desktop-settings-font-code") => {
+                                hit.keywords = format!("monospace {}", hit.keywords).into();
+                            }
+                            Some("desktop-settings-font-interface") => {
+                                hit.keywords = "labels headings controls".into();
+                            }
+                            Some("desktop-settings-font-prompt") => {
+                                hit.keywords = "chat composer".into()
                             }
                             _ => {}
                         }
@@ -1393,8 +1498,9 @@ impl Workspace {
                     title: self.ui_language().text(section.label()).into(),
                     keywords: match section {
                         SettingsSection::Notifications => {
-                            "thread alerts sound in-app system notification for updates questions quiet hours agent notifications".into()
+                            "thread notifications alerts sound in-app system notifications updates questions quiet hours agent notifications".into()
                         }
+                        SettingsSection::ScheduledTasks => "new task schedule prompt automatically".into(),
                         SettingsSection::Meetings => {
                             "recording transcription speakers people whisper diarize".into()
                         }
@@ -1404,7 +1510,11 @@ impl Workspace {
                             bruhs_models::inbox_accounts::INBOX_DESCRIPTION
                         )
                         .into(),
-                        SettingsSection::Apps => bruhs_models::apps::APPS_DESCRIPTION.into(),
+                        SettingsSection::Labs => "experiments experimental features".into(),
+                        SettingsSection::Archived => "archived threads restore unarchive chats".into(),
+                        SettingsSection::Backup => format!("{} restore choose file password encrypted archive keychain saved logins keys app tokens meeting audio browser sign-ins bruhsbak", section.description()).into(),
+                        SettingsSection::Vault => format!("{} secret providers connected accounts password manager 1Password Bitwarden", section.description()).into(),
+                        SettingsSection::Apps => format!("{} connect plugin token {}", bruhs_models::apps::APPS_DESCRIPTION, bruhs_models::apps::CONNECTORS.iter().map(|app| app.name).collect::<Vec<_>>().join(" ")).into(),
                         _ => section.description().into(),
                     },
                     selector: None,
@@ -1491,7 +1601,11 @@ impl Workspace {
             "desktop-settings-row-pr-templates" | "settings-row-writer-model" => {
                 self.settings_advanced.insert("source-writer-advanced");
             }
-            "settings-access-phone-network"
+            "background-active" | "background-idle" => {
+                self.settings_advanced.insert("background-advanced");
+            }
+            "settings-access-connect-reset"
+            | "settings-access-phone-network"
             | "settings-access-hold-webhooks"
             | "settings-access-preview-tunnel"
             | "settings-access-managed-relay"
@@ -2228,7 +2342,7 @@ impl Workspace {
             changed.push("Chat width");
         }
         if !crate::zoom::is_default(self.zoom) {
-            changed.push("Interface size");
+            changed.push("Zoom");
         }
         if self.access_preferences != Default::default() {
             changed.push("Sharing & access");
@@ -2646,14 +2760,8 @@ impl Workspace {
                 return container.child(self.render_about(cx)).into_any_element();
             }
         };
-        let description = section.description();
-        let title = if description.is_empty() {
-            ""
-        } else {
-            section.label()
-        };
         container
-            .child(self.settings_card(title, description, rows))
+            .child(self.settings_card("", "", rows))
             .into_any_element()
     }
 
