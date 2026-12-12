@@ -9,6 +9,7 @@ use super::picker::ThemeChoice;
 use super::*;
 use bruhs_ui::press::on_press_view;
 use bruhs_ui::theme::ThemeMode;
+use std::collections::BTreeSet;
 use std::io::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,7 +36,7 @@ struct Draft {
     fields: Vec<ColorField>,
     picker: Option<Entity<color_picker::ColorPicker>>,
     advanced: bool,
-    regenerate: bool,
+    custom_palettes: BTreeSet<ThemeMode>,
     filter: Entity<InputState>,
     panel: Entity<panel::Panel>,
     css: Entity<stylesheet::Stylesheet>,
@@ -201,13 +202,20 @@ impl Workspace {
         cx: &Context<'_, Self>,
     ) -> bruhs_ui::press::Control {
         let (verb, icon) = match action {
-            ThemeAction::Duplicate => ("Duplicate", assets::COPY_ICON_PATH),
+            ThemeAction::Duplicate => (
+                "Duplicate",
+                match choice {
+                    ThemeChoice::BuiltIn(_) => assets::TOOL_PENCIL_ICON_PATH,
+                    ThemeChoice::Custom(_) => assets::TOOL_FILE_PLUS_ICON_PATH,
+                },
+            ),
             ThemeAction::Edit => ("Edit", assets::TOOL_PENCIL_ICON_PATH),
             ThemeAction::Export => ("Export", assets::DOWNLOAD_ICON_PATH),
             ThemeAction::Remove => ("Remove", assets::CLOSE_ICON_PATH),
         };
         let id = format!("theme-{}-{key}", verb.to_ascii_lowercase());
         let label = match (action, collection_label) {
+            (ThemeAction::Duplicate, _) => format!("Edit a copy of {}", choice.label()),
             (ThemeAction::Remove, Some(collection)) => format!("Remove themes from {collection}"),
             _ => format!("{verb} {}", choice.label()),
         };
@@ -218,12 +226,13 @@ impl Workspace {
             ButtonState::Enabled,
         )
         .debug_selector(move || id)
+        .block_mouse_except_scroll()
         .aria_label(label.clone())
         .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
         .child(
             svg()
                 .path(icon)
-                .size(px(14.))
+                .size(px(theme::ICON_PX))
                 .text_color(theme::rambutan_400()),
         );
         on_press_view(button, cx, move |ws, w, cx| match (action, &choice) {
@@ -276,6 +285,7 @@ impl Workspace {
     ) {
         self.create_theme(None, window, cx);
     }
+    #[cfg(debug_assertions)]
     pub(in crate::views::workspace) fn smoke_expand_theme_css(
         &self,
         w: &mut Window,
@@ -335,11 +345,18 @@ impl Workspace {
             });
             cx.subscribe_in(&name, window, |ws, field, event: &InputEvent, w, cx| {
                 if matches!(event, InputEvent::Change) {
-                    if matches!(&ws.overlay,
-                        Some(Overlay::ThemeEditor(ThemeEditor { draft: Some(d), .. }))
-                            if !d.edit && &d.name == field
-                    ) {
-                        ws.preview_theme_draft(w, cx);
+                    if let Some(Overlay::ThemeEditor(ThemeEditor {
+                        draft: Some(d),
+                        error,
+                        ..
+                    })) = &mut ws.overlay
+                    {
+                        if &d.name == field {
+                            *error = None;
+                            if !d.edit {
+                                ws.preview_theme_draft(w, cx);
+                            }
+                        }
                     }
                     cx.notify();
                 }
@@ -389,7 +406,11 @@ impl Workspace {
                 fields,
                 picker: None,
                 advanced,
-                regenerate: advanced,
+                custom_palettes: if advanced {
+                    BTreeSet::from([ThemeMode::Light, ThemeMode::Dark])
+                } else {
+                    BTreeSet::new()
+                },
                 filter,
                 panel,
                 css,
@@ -566,14 +587,18 @@ impl Workspace {
             .colors_for(draft.mode)
             .cloned()
             .unwrap_or_default();
+        // Once a variant has manual colors, editing its accent or background
+        // must not regenerate the whole palette when Advanced is collapsed.
+        if draft.advanced {
+            draft.custom_palettes.insert(draft.mode);
+        }
         color_families::edit(
             &mut colors,
             draft.mode,
             role,
             source.read(cx).value().trim(),
-            draft.advanced,
+            draft.custom_palettes.contains(&draft.mode),
         );
-        draft.regenerate |= draft.advanced;
         draft.file.set_colors(draft.mode, colors);
         draft.sync_fields(Some(source), window, cx);
         *error = None;
@@ -594,21 +619,9 @@ impl Workspace {
             cx.notify()
         });
         draft.advanced = !draft.advanced;
-        if !draft.advanced && draft.regenerate {
-            for mode in [ThemeMode::Light, ThemeMode::Dark] {
-                if !draft.edit && mode != draft.mode {
-                    continue;
-                }
-                if let Some(colors) = draft.file.colors_for(mode) {
-                    draft
-                        .file
-                        .set_colors(mode, color_families::guided(colors, mode));
-                }
-            }
-            draft.regenerate = false;
-        }
-        draft.sync_fields(None, window, cx);
-        self.preview_theme_draft(window, cx);
+        draft
+            .filter
+            .update(cx, |filter, cx| filter.set_value("", window, cx));
         cx.notify();
     }
 
@@ -969,7 +982,7 @@ impl Workspace {
                             div()
                                 .text_sm()
                                 .font_weight(FontWeight::MEDIUM)
-                                .child("Theme name"),
+                                .child("Name"),
                         )
                         .child(Input::new(&draft.name).aria_label("Theme name")),
                 );
@@ -977,6 +990,42 @@ impl Workspace {
                 (ThemeMode::Light, "Light", "theme-edit-light"),
                 (ThemeMode::Dark, "Dark", "theme-edit-dark"),
             ];
+            let active = usize::from(draft.mode == ThemeMode::Dark);
+            let (other, _, other_id) = modes[1 - active];
+            let (variant_label, variants) = if draft.file.colors_for(other).is_some() {
+                use bruhs_ui::tabs::{TabItem, TabStyle, Tabs};
+                let view = cx.weak_entity();
+                (
+                    "Variant",
+                    Tabs::new(
+                        "theme-variants",
+                        "Theme variant",
+                        TabStyle::Segmented,
+                        active,
+                    )
+                    .radio()
+                    .items(modes.map(|(_, label, id)| {
+                        TabItem::new(id, label).debug_selector(id).child(label)
+                    }))
+                    .on_select(move |index, w, cx| {
+                        let _ = view
+                            .update(cx, |ws, cx| ws.change_theme_variant(modes[index].0, w, cx));
+                    })
+                    .into_any_element(),
+                )
+            } else {
+                let (current, add) = match draft.mode {
+                    ThemeMode::Light => ("Light variant", "Add dark variant"),
+                    ThemeMode::Dark => ("Dark variant", "Add light variant"),
+                };
+                (
+                    current,
+                    on_press_view(theme_button(other_id, add, false), cx, move |ws, w, cx| {
+                        ws.change_theme_variant(other, w, cx)
+                    })
+                    .into_any_element(),
+                )
+            };
             content = content.child(
                 div()
                     .flex()
@@ -987,31 +1036,9 @@ impl Workspace {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
-                            .child("Editing variant"),
+                            .child(variant_label),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .children(modes.map(|(mode, label, id)| {
-                                let has = mode == draft.file.appearance
-                                    || draft.file.variants.contains_key(&mode);
-                                let name = if has {
-                                    label
-                                } else if mode == ThemeMode::Light {
-                                    "Add light variant"
-                                } else {
-                                    "Add dark variant"
-                                };
-                                on_press_view(
-                                    theme_button(id, name, mode == draft.mode),
-                                    cx,
-                                    move |ws, w, cx| ws.change_theme_variant(mode, w, cx),
-                                )
-                            }))
-                            .into_any_element(),
-                    ),
+                    .child(variants),
             );
             let query = draft.filter.read(cx).value().trim().to_ascii_lowercase();
             content = content.child(
@@ -1074,11 +1101,18 @@ impl Workspace {
                         .rounded_md()
                         .tab_index(0)
                         .role(Role::Button)
-                        .aria_label(name)
+                        .aria_label(name.clone())
+                        .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
                         .aria_toggled(selected.into())
                         .cursor_pointer()
-                        .focus_visible(|s| s.border_1().border_color(theme::persimmon_400()))
-                        .child(label);
+                        .min_h(px(theme::CONTROL_SM_PX))
+                        .flex()
+                        .items_center()
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .hover(|s| s.bg(theme::fill_hover()))
+                        .focus_visible(bruhs_ui::press::focus_ring)
+                        .child(div().min_w_0().truncate().child(label));
                     group = group.child(
                         div()
                             .flex()
@@ -1199,28 +1233,30 @@ impl Workspace {
                     form_textarea(Textarea::new(&editor.json), 210.).aria_label("Theme JSON"),
                 ));
         }
-        if let Some(error) = editor.error {
-            content = content.child(
-                div()
-                    .id("theme-editor-error")
-                    .role(Role::Alert)
-                    .debug_selector(|| "theme-editor-error".into())
-                    .text_color(theme::lychee_200())
-                    .child(error),
-            );
-        }
+        let error = editor.error.map(|error| {
+            div()
+                .id("theme-editor-error")
+                .role(Role::Alert)
+                .debug_selector(|| "theme-editor-error".into())
+                .text_sm()
+                .text_color(theme::lychee_200())
+                .child(error)
+        });
         let footer = div()
             .flex()
             .flex_wrap()
             .justify_end()
             .gap_2()
-            .when(editor.draft.as_ref().is_some_and(|d| !d.edit), |el| {
-                el.child(on_press_view(
-                    theme_button("settings-import-theme", "Import…", false).mr_auto(),
-                    cx,
-                    |ws, w, cx| ws.start_theme_editor(None, false, w, cx),
-                ))
-            })
+            .when(
+                editor.pending.is_empty() && editor.draft.as_ref().is_some_and(|d| !d.edit),
+                |el| {
+                    el.child(on_press_view(
+                        theme_button("settings-import-theme", "Import…", false).mr_auto(),
+                        cx,
+                        |ws, w, cx| ws.start_theme_editor(None, false, w, cx),
+                    ))
+                },
+            )
             .child(on_press_view(
                 theme_button("theme-editor-cancel", "Cancel", false),
                 cx,
@@ -1250,12 +1286,12 @@ impl Workspace {
             "Update existing"
         } else if let Some(draft) = &editor.draft {
             if draft.edit {
-                "Save changes"
+                "Save"
             } else {
-                "Create theme"
+                "Create and apply"
             }
         } else {
-            "Add theme"
+            "Import and apply"
         };
         let disabled = editor.reading
             || (!conflict
@@ -1286,8 +1322,14 @@ impl Workspace {
             })
         }));
         if let Some(draft) = &editor.draft {
+            let footer = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(error)
+                .child(footer);
             return panel::render(title, content, footer, draft, w, cx);
         }
-        self.render_modal_shell_sized(title, content, Some(footer), 768., w, cx)
+        self.render_modal_shell_sized(title, content.children(error), Some(footer), 768., w, cx)
     }
 }

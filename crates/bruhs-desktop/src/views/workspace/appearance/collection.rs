@@ -82,6 +82,17 @@ pub(super) fn color_disc(p: &Palette) -> Div {
         ))
 }
 
+pub(super) fn collection_defaults(
+    members: &[Arc<InstalledTheme>],
+) -> impl Iterator<Item = (ThemeMode, &InstalledTheme)> {
+    [ThemeMode::Light, ThemeMode::Dark]
+        .into_iter()
+        .filter_map(|mode| {
+            let theme = members.iter().find(|t| t.palette(mode).is_some())?;
+            Some((mode, theme.as_ref()))
+        })
+}
+
 type ThemeOption = (Arc<InstalledTheme>, String);
 
 #[derive(Clone)]
@@ -169,6 +180,7 @@ impl RenderOnce for ModeSwatches {
         let tooltip = format!("{} ({mode_name})", chosen.1);
         let primary = picker_button(format!("{key}-current"), label, active)
             .when(multiple, |el| el.aria_expanded(expanded))
+            .when(!multiple, |el| el.block_mouse_except_scroll())
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .track_focus(&handles.trigger)
             .size(px(56.))
@@ -181,6 +193,7 @@ impl RenderOnce for ModeSwatches {
             .id(SharedString::from(format!("{key}-area")))
             .role(Role::Group)
             .aria_label(format!("{mode_name} theme variants"))
+            .when(multiple, |el| el.block_mouse_except_scroll())
             .track_focus(&handles.group)
             .w(px(104.))
             .h(px(84.))
@@ -313,7 +326,7 @@ impl Workspace {
             return div();
         };
         let labels = variant_labels(members);
-        let mut row = div().flex().justify_center().items_center();
+        let mut row = div().flex().justify_center().items_center().gap_2();
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let options: Vec<_> = members
                 .iter()
@@ -370,10 +383,8 @@ impl Workspace {
                 .insert(collection.to_owned(), first.id.clone());
         }
         let lib = Arc::make_mut(&mut self.custom_themes);
-        for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            if let Some(t) = group.iter().find(|t| t.palette(mode).is_some()) {
-                lib.select(mode, Some(t.file.id.clone()));
-            }
+        for (mode, theme) in collection_defaults(group) {
+            lib.select(mode, Some(theme.file.id.clone()));
         }
         self.apply_picker_change(w, cx);
     }

@@ -73,9 +73,14 @@ impl Workspace {
         current: &str,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
+        let bundled = if id == "settings-font-interface" {
+            bruhs_ui::theme::UI_FONT_FAMILY
+        } else {
+            bruhs_ui::theme::CODE_FONT_FAMILY
+        };
         let mut options = vec![DropdownOption {
             value: "".into(),
-            label: "bruhs default".into(),
+            label: format!("Default ({bundled})"),
             description: None,
         }];
         // A closed control only needs the selected label. Build the system list on demand.
@@ -118,7 +123,7 @@ impl Workspace {
         self.settings_row(
             "desktop-settings-row-word-wrap",
             "Word wrap",
-            "Wrap long lines in code, diffs, and previews.",
+            "",
             settings_ui::control_column(self.choice_control(
                 "settings-word-wrap",
                 "Word wrap",
@@ -127,7 +132,11 @@ impl Workspace {
                     Some(true) => "on",
                     Some(false) => "off",
                 },
-                &[("default", "bruhs default"), ("on", "On"), ("off", "Off")],
+                &[
+                    ("default", "Diffs and previews (default)"),
+                    ("on", "Code, diffs, and previews"),
+                    ("off", "Off"),
+                ],
                 cx,
             )),
         )
@@ -140,14 +149,14 @@ impl Workspace {
                 "settings-font-interface",
                 "desktop-settings-font-interface",
                 "Interface font",
-                "Labels, headings and interface controls.",
+                "",
                 &fonts.interface,
                 cx,
             ),
             self.settings_row(
                 "desktop-settings-separate-fonts",
                 "Separate fonts",
-                "Pick separate fonts for prompts, code, and terminal.",
+                "",
                 settings_ui::switch(
                     "settings-separate-fonts",
                     fonts.separate,
@@ -176,7 +185,7 @@ impl Workspace {
                 "settings-font-prompt",
                 "desktop-settings-font-prompt",
                 "Prompt font",
-                "Text in the chat composer.",
+                "",
                 &fonts.prompt,
                 cx,
             ));
@@ -187,12 +196,12 @@ impl Workspace {
             if fonts.separate {
                 "Code font"
             } else {
-                "Monospace font"
+                "Shared font"
             },
             if fonts.separate {
-                "Code, tool output and diffs."
+                "Includes tool output and diffs."
             } else {
-                "Prompts, code, tool output and terminal sessions."
+                "Prompts, code, and the terminal."
             },
             &fonts.code,
             cx,
@@ -202,20 +211,20 @@ impl Workspace {
                 "settings-font-terminal",
                 "desktop-settings-font-terminal",
                 "Terminal font",
-                "Terminal output and its character grid.",
+                "",
                 &fonts.terminal,
                 cx,
             ));
         }
         rows.push(self.settings_row(
             "desktop-settings-row-font-smoothing",
-            "Font smoothing",
-            "Use grayscale font smoothing.",
+            "Grayscale font smoothing",
+            "",
             settings_ui::switch(
                 "settings-font-smoothing",
                 fonts.smoothing,
                 false,
-                "Font smoothing",
+                "Grayscale font smoothing",
                 cx,
                 |this, _, cx| {
                     this.fonts.smoothing = !this.fonts.smoothing;

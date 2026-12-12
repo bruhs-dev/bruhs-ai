@@ -58,10 +58,6 @@ pub(super) fn picker_button(id: String, label: String, selected: bool) -> bruhs_
     // Chosen is the theme's selection fill; the border stays neutral.
     .border_color(theme::rambutan_600().opacity(0.5))
     .when(selected, |el| el.bg(theme::selection()))
-    .focus_visible(|el| {
-        el.border_color(theme::rambutan_100())
-            .bg(theme::longan_700())
-    })
     .hover(|el| el.bg(theme::fill_hover()))
 }
 
@@ -318,30 +314,31 @@ impl Workspace {
                         let p = choice.palette(mode)?;
                         let active = self.choice_active(&choice, mode);
                         let id = format!("settings-theme-{key}-{name}");
-                        let tooltip = format!("{label} ({name})");
-                        let button =
-                            picker_button(id, format!("Use {label} for {name} mode"), active)
-                                .relative()
-                                .rounded_md()
-                                .px_2()
-                                .h(px(30.))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(tooltip.clone()).build(window, cx)
-                                })
-                                .child(div().size(px(16.)).child(super::collection::color_disc(p)))
-                                .child(name)
-                                .child(div().size(px(11.)).when(active, |el| {
-                                    el.child(
-                                        svg()
-                                            .path(assets::CHECK_ICON_PATH)
-                                            .size_full()
-                                            .text_color(theme::rambutan_100()),
-                                    )
-                                }));
+                        let tooltip = format!("Use {label} for {name} mode");
+                        let button = picker_button(id, tooltip.clone(), active)
+                            .block_mouse_except_scroll()
+                            .flex_1()
+                            .justify_center()
+                            .rounded_md()
+                            .px_2()
+                            .min_h(px(theme::CONTROL_SM_PX))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tooltip.clone()).build(window, cx)
+                            })
+                            .child(div().size(px(16.)).child(super::collection::color_disc(p)))
+                            .child(name)
+                            .child(div().size(px(theme::ICON_XS_PX)).when(active, |el| {
+                                el.child(
+                                    svg()
+                                        .path(assets::CHECK_ICON_PATH)
+                                        .size_full()
+                                        .text_color(theme::rambutan_100()),
+                                )
+                            }));
                         let selected = choice.clone();
                         let button = on_press_view(button, cx, move |ws, window, cx| {
                             ws.select_palette_choice(&selected, Some(mode), window, cx)
@@ -350,37 +347,37 @@ impl Workspace {
                     }),
             )
         };
-        let modes = [ThemeMode::Light, ThemeMode::Dark]
-            .into_iter()
-            .filter(|m| choice.palette(*m).is_some())
-            .collect::<Vec<_>>();
-        let both = collection.is_none() && modes.iter().all(|m| self.choice_active(&choice, *m));
-        let scope = if modes.len() == 2 {
-            "both light and dark"
-        } else if modes[0] == ThemeMode::Light {
-            "light"
+        let (selected, tooltip) = if collection.is_some() {
+            let selected = super::collection::collection_defaults(&group).all(|(mode, theme)| {
+                self.custom_themes.selection(mode) == Some(theme.file.id.as_str())
+            });
+            (
+                selected,
+                format!("Use the first available variants of {label}"),
+            )
         } else {
-            "dark"
+            let scope = match (
+                choice.palette(ThemeMode::Light),
+                choice.palette(ThemeMode::Dark),
+            ) {
+                (Some(_), Some(_)) => "light and dark modes",
+                (Some(_), None) => "light mode",
+                _ => "dark mode",
+            };
+            let selected = [ThemeMode::Light, ThemeMode::Dark]
+                .into_iter()
+                .all(|mode| choice.palette(mode).is_none() || self.choice_active(&choice, mode));
+            (selected, format!("Use {label} for {scope}"))
         };
-        let title = picker_button(
-            format!("settings-theme-{key}"),
-            if collection.is_some() {
-                format!("Use the first variants of {label} for light and dark")
-            } else {
-                format!("Use {label} for {scope}")
-            },
-            both,
-        )
-        .border_color(gpui::transparent_black())
-        // The card carries the selection fill; the title doesn't stack it.
-        .bg(gpui::transparent_black())
-        .rounded(px(5.))
-        .px_2()
-        .py_1()
-        .text_size(px(14.))
-        .min_w_0()
-        .flex_1()
-        .child(div().truncate().child(label));
+        // Keep the full-card target behind its independent controls, so each has
+        // its own hover, focus ring and accessible name.
+        let card = picker_button(format!("settings-theme-{key}"), tooltip.clone(), selected)
+            .absolute()
+            .inset_0()
+            .rounded_md()
+            .border_color(gpui::transparent_black())
+            .bg(gpui::transparent_black())
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
         let actions = [
             ThemeAction::Duplicate,
             ThemeAction::Edit,
@@ -408,20 +405,30 @@ impl Workspace {
             .border_color(theme::longan_800())
             .rounded_md()
             .bg(theme::longan_950())
-            .when(both, |el| el.bg(theme::selection()))
+            .when(selected, |el| el.bg(theme::selection()))
+            .relative()
             .p_2()
             .min_h(px(84.))
             .flex()
             .flex_col()
             .justify_between()
             .gap_2()
+            .child(on_press_view(card, cx, move |ws, w, cx| {
+                ws.select_theme_card(&choice, &group, w, cx)
+            }))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .child(on_press_view(title, cx, move |ws, w, cx| {
-                        ws.select_theme_card(&choice, &group, w, cx)
-                    }))
+                    .gap_1()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(14.))
+                            .child(label),
+                    )
                     .children(actions),
             )
             .child(swatches)

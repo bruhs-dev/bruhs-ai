@@ -1992,50 +1992,9 @@ impl Workspace {
                             .child(
                                 div()
                                     .text_color(cx.theme().foreground)
-                                    .child("The search field now keeps your recent queries."),
+                                    .child("Search now remembers recent queries."),
                             ),
                     ),
-            )
-            .child(
-                div().flex().flex_wrap().gap_3().children(
-                    [
-                        (
-                            "Background",
-                            cx.theme()
-                                .color_role("canvas")
-                                .unwrap_or(cx.theme().background),
-                        ),
-                        (
-                            "Text",
-                            cx.theme()
-                                .color_role("text")
-                                .unwrap_or(cx.theme().foreground),
-                        ),
-                        (
-                            "Accent",
-                            cx.theme()
-                                .color_role("accent")
-                                .unwrap_or_else(theme::persimmon_400),
-                        ),
-                    ]
-                    .map(|(name, color)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_xs()
-                            .text_color(theme::rambutan_400())
-                            .child(
-                                div()
-                                    .size(px(13.))
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(theme::rambutan_500())
-                                    .bg(color),
-                            )
-                            .child(name)
-                    }),
-                ),
             )
     }
 
@@ -2058,15 +2017,45 @@ impl Workspace {
                 ButtonState::disabled_if(level == self.zoom),
             )
             .aria_label(text)
+            .debug_selector(move || id.into())
             .child(if increase { "+" } else { "−" })
-            .on_click(cx.listener(move |this, _, window, cx| this.set_zoom(level, window, cx)))
+            .when(level != self.zoom, |button| {
+                on_press_view(button, cx, move |this, window, cx| {
+                    this.set_zoom(level, window, cx)
+                })
+            })
+        };
+        let percentage = |value: String| {
+            div()
+                .min_w(px(bruhs_ui::stepper::STEPPER_VALUE_WIDTH_PX))
+                .text_center()
+                .child(value)
+        };
+        let reset = |id: &'static str, label: &'static str| {
+            web_button(
+                id,
+                WebButtonVariant::Ghost,
+                WebButtonSize::IconSmall,
+                ButtonState::Enabled,
+            )
+            .debug_selector(move || id.into())
+            .aria_label(label)
+            .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+            .child(
+                svg()
+                    .path(assets::ROTATE_CCW_ICON_PATH)
+                    .size(px(14.))
+                    .text_color(theme::rambutan_400()),
+            )
         };
         let interface = vec![
-            self.settings_row(
+            self.settings_row_with_reset(
                 "desktop-settings-row-contrast",
                 "Contrast",
                 "",
-                settings_ui::control_column(
+                None,
+                false,
+                Some(settings_ui::control_column(
                     div()
                         .w_full()
                         .flex()
@@ -2075,22 +2064,48 @@ impl Workspace {
                         .child(div().flex_1().min_w_0().child(
                             self.render_settings_slider(settings_ui::SettingsSlider::Contrast, cx),
                         ))
-                        .child(format!("{}%", self.appearance.contrast))
+                        .child(percentage(format!("{}%", self.appearance.contrast)))
+                        .into_any_element(),
+                )),
+                (self.appearance.contrast != 100).then(|| {
+                    on_press_view(
+                        reset("settings-reset-contrast", "Reset contrast to 100%"),
+                        cx,
+                        |ws, _, cx| {
+                            ws.set_settings_slider_value(
+                                settings_ui::SettingsSlider::Contrast,
+                                100.,
+                                cx,
+                            )
+                        },
+                    )
+                    .into_any_element()
+                }),
+            ),
+            self.settings_row_with_reset(
+                "desktop-settings-row-zoom",
+                "Zoom",
+                "",
+                None,
+                false,
+                Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(step(false))
+                        .child(percentage(format!("{:.0}%", self.zoom * 100.)))
+                        .child(step(true))
                         .into_any_element(),
                 ),
-            ),
-            self.settings_row(
-                "desktop-settings-row-zoom",
-                "Interface size",
-                "",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(step(false))
-                    .child(format!("{:.0}%", self.zoom * 100.))
-                    .child(step(true))
-                    .into_any_element(),
+                (self.zoom != crate::zoom::DEFAULT).then(|| {
+                    on_press_view(
+                        reset("settings-reset-zoom", "Reset zoom to 100%"),
+                        cx,
+                        |ws, w, cx| ws.set_zoom(crate::zoom::DEFAULT, w, cx),
+                    )
+                    .into_any_element()
+                }),
             ),
             self.word_wrap_row(cx),
         ];
@@ -2102,12 +2117,7 @@ impl Workspace {
             .child(self.settings_card("Interface", "", interface))
             .child(self.settings_card_body({
                 let mut rows = vec![self
-                    .settings_disclosure_button(
-                        "appearance-advanced-fonts",
-                        "Advanced fonts",
-                        "Advanced fonts",
-                        cx,
-                    )
+                    .settings_disclosure_button("appearance-advanced-fonts", "Fonts", "Fonts", cx)
                     .into_any_element()];
                 if self.show_settings_advanced("appearance-advanced-fonts") {
                     rows.extend(self.render_font_rows(cx));

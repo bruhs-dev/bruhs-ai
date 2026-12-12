@@ -204,7 +204,8 @@ pub(super) fn render(
                 .min_h_0()
                 .flex_shrink(1.)
                 .overflow_y_scroll()
-                .child(content),
+                .child(content)
+                .vertical_scrollbar(&panel.scroll),
         )
         .child(
             footer

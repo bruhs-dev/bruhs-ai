@@ -1900,6 +1900,86 @@ fn scheduled_webhook_url_copies_and_rotates_after_confirmation(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn theme_card_hover_and_press_follow_the_target(cx: &mut gpui::TestAppContext) {
+    use super::launch::{init, launch};
+    use bruhs_ui::theme::ThemeFamily;
+    init(cx);
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let (workspace, cx) = launch(cx, &dir.path().join("state.json"));
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.set_settings_section(super::super::SettingsSection::Appearance, cx);
+    });
+    cx.run_until_parked();
+    let card = rendered_bounds(cx, "settings-theme-Grove");
+    let light = rendered_bounds(cx, "settings-theme-Grove-Light");
+    let edit = rendered_bounds(cx, "theme-duplicate-Grove");
+    assert!(card.contains(&light.center()) && card.contains(&edit.center()));
+    let edge = gpui::point(card.left() + px(4.), light.center().y);
+    for (position, target) in [(edge, card), (light.center(), light), (edit.center(), edit)] {
+        cx.simulate_mouse_move(position, None, gpui::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let fills: Vec<_> = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    quad.background == theme::fill_hover().into()
+                        && quad.bounds.contains(&position.scale(scale))
+                })
+                .map(|quad| quad.bounds)
+                .collect();
+            assert_eq!(fills, [target.scale(scale)]);
+        });
+    }
+    click_debug_selector(cx, "theme-duplicate-Grove");
+    click_debug_selector(cx, "theme-editor-cancel");
+    click_debug_selector(cx, "settings-theme-Grove-Light");
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.appearance.light_theme, ThemeFamily::Grove);
+        assert_eq!(ws.appearance.dark_theme, ThemeFamily::Bruhs);
+    });
+    cx.simulate_click(edge, gpui::Modifiers::default());
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.appearance.dark_theme, ThemeFamily::Grove);
+    });
+}
+
+#[gpui::test]
+fn appearance_zoom_steps_once_per_press(cx: &mut gpui::TestAppContext) {
+    use super::launch::{init, launch};
+    init(cx);
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let (workspace, cx) = launch(cx, &dir.path().join("state.json"));
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.set_settings_section(super::super::SettingsSection::Appearance, cx);
+    });
+    cx.run_until_parked();
+    click_debug_selector(cx, "settings-zoom-out");
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.zoom, crate::zoom::zoom_out(1.)));
+    super::keys::press(cx, "space");
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.zoom, crate::zoom::zoom_out(crate::zoom::zoom_out(1.)))
+    });
+    click_debug_selector(cx, "settings-zoom-in");
+    super::keys::press(cx, "enter");
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.zoom, 1.));
+    assert_no_rendered_bounds(cx, "settings-reset-zoom");
+    click_debug_selector(cx, "settings-zoom-out");
+    click_debug_selector(cx, "settings-reset-zoom");
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.zoom, 1.));
+    workspace.update(cx, |ws, cx| {
+        ws.set_settings_slider_value(super::super::settings_ui::SettingsSlider::Contrast, 75., cx);
+    });
+    cx.run_until_parked();
+    click_debug_selector(cx, "settings-reset-contrast");
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.appearance.contrast, 100));
+    assert_no_rendered_bounds(cx, "settings-reset-contrast");
+}
+
+#[gpui::test]
 async fn appearance_theme_halves_apply_independently_and_survive_restart(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -2226,6 +2306,16 @@ async fn theme_editor_previews_filters_and_restores_the_saved_palette(
             Some(gpui::rgb(0x241523).into())
         );
     });
+    click_debug_selector(cx, "theme-advanced-colors");
+    type_in(cx, "theme-role-accent", "#408080");
+    workspace.read_with(cx, |_, cx| {
+        assert_eq!(
+            cx.theme().color_role("terminalBackground"),
+            Some(gpui::rgb(0xfafafa).into())
+        );
+    });
+    click_debug_selector(cx, "theme-advanced-colors");
+    assert_rendered_bounds(cx, "theme-role-canvas");
     click_debug_selector(cx, "theme-editor-cancel");
     workspace.read_with(cx, |ws, cx| {
         assert!(ws.custom_themes.empty());

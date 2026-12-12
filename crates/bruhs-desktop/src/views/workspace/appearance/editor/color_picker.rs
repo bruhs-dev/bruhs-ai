@@ -11,7 +11,7 @@ pub(super) struct ColorPicker {
     trigger: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     original: super::super::library::Colors,
-    regenerate: bool,
+    was_custom: bool,
     alpha: Option<u8>,
     sliders: Sliders,
     hex: Entity<InputState>,
@@ -282,7 +282,9 @@ impl Workspace {
         };
         let p = p.read(cx);
         d.file.set_colors(d.mode, p.original.clone());
-        d.regenerate = p.regenerate;
+        if !p.was_custom {
+            d.custom_palettes.remove(&d.mode);
+        }
         p.trigger.clone().focus(w, cx);
         d.sync_fields(None, w, cx);
         self.preview_theme_draft(w, cx);
@@ -322,7 +324,7 @@ impl Workspace {
                 trigger: field.swatch.clone(),
                 bounds: Default::default(),
                 original: d.file.colors_for(d.mode).cloned().unwrap_or_default(),
-                regenerate: d.regenerate,
+                was_custom: d.custom_palettes.contains(&d.mode),
                 alpha: (a != 255 || literal.starts_with('#') && matches!(literal.len(), 5 | 9))
                     .then_some(a),
                 sliders: Sliders::new(color, cx),
@@ -384,6 +386,8 @@ impl Workspace {
             .debug_selector(move || format!("theme-picker-{role}"))
             .role(Role::Button)
             .aria_label(format!("Choose {label} color"))
+            .tooltip(move |w, cx| Tooltip::new(format!("Choose {label} color")).build(w, cx))
+            .hover(|s| s.border_color(theme::rambutan_100()))
             .aria_expanded(picker.is_some())
             .track_focus(&field.swatch)
             .tab_index(0)
