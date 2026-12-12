@@ -9,27 +9,32 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
 ### Added
 
-- Bruhs Connect: pair the iPhone app with your computer over the same Wi-Fi with nothing to set up. Settings → Sharing & access starts in Same network mode; Start phone access, then scan the QR. The phone trusts only your computer's own key, carried in the QR, so no certificate, proxy or tunnel is needed, and it still connects when the network blocks `.local` names. Phones paired this way stay paired across restarts while you use them; choose how long one may go unused (1 hour up to 30 days), and Reset same-network key under Advanced access settings signs them all out. HTTPS proxy (such as Tailscale Serve) and Direct TLS remain under Advanced access settings.
-- The desktop toolkit now follows the current Bruhs theme: one floating surface tone for menus, tooltips and notices (no more drop shadow on notices); menu rows at 32px with a visible hover and the persimmon selection tint on the chosen row; text-style tabs with a persimmon line; persimmon selection wherever something is chosen (blueberry now means information); soft and soft-danger buttons; inputs and checkboxes with an invalid state; theme-sized badges, keys, alerts and breadcrumbs; Xenon prose headings no smaller than body text, quieter code blocks, and spinners that slow down instead of stopping under reduced motion.
-- Hovers across the desktop app use the theme's hover fill, so they show on cards and dialogs too, and chosen rows, tabs and chips (the open thread, a selected task, the current Settings page, the active panel button) take the persimmon selection tint instead of grey. Dialogs and notices fade in (notices rise as they do) unless reduced motion is on. Command palette group names are no longer all caps, and Life's Exact amounts toggle shows when it is on.
-- A thread on a linked computer looks like a local one: its host, project, title and branch sit in the top bar with icon buttons for the guest link, SSH terminal and preview, and the composer puts Attach on the left and the model and Send on the right.
-- Settings → Inbox lists every Google and Microsoft account. Add as many Gmail and Outlook mailboxes and Google Calendar accounts as you like; each account has its own Mail switch, and each Google account a Calendar switch and the calendars it syncs. Each shows Gmail, Outlook and Google Calendar by their own marks, Disconnect account asks before it removes anything, and an empty page offers Add Google account and Add Microsoft account. Turning a Calendar switch off now pauses that account: it keeps its sign-in, its events hide until you turn it back on, and nothing needs a browser. Each calendar's checkbox takes the calendar's Google color, and unchecking a calendar hides its events too. Switches and checkboxes everywhere take the theme's sizes (a 36×20 toggle, a 16px checkbox) instead of touch sizes, and a plugin's or mailbox's bruhs line now reads "Bruhs with access".
-- Delete a meeting from its page (`More meeting actions → Delete meeting`) after a confirmation that explains linked notes, tasks, and capture audio files remain; deleting is disabled while the meeting is recording.
+- Pair your iPhone with Bruhs on the same Wi-Fi. In Settings → Sharing & access, choose Start phone access, then Show pairing QR. Scan the code in the iPhone app. You can grant permission to reply, review changes, handle tool requests or start threads. Read-only access is the default.
+- Choose when an inactive phone signs out, from one hour to 30 days. See each device’s permissions and revoke access from the same page. Advanced settings still support HTTPS proxies and direct TLS.
+- Search archived threads by title or project. Bruhs keeps your search when you open a result and return to the archive.
+- Connect multiple Google and Microsoft accounts in Settings → Inbox. Choose which mailboxes and Google calendars to sync. You can pause a calendar without signing out.
+- Review desktop actions requested through MCP and remember connections for individual workspaces.
+- Delete a meeting from More meeting actions after recording stops. Linked notes, tasks and audio files stay on disk.
 
 ### Changed
 
-- Mail and Google Calendar moved out of Plugins and Vault's Connected accounts into Settings → Inbox. Existing connections carry over with no new sign-in.
-- The Today app is gone; its parts moved to where the work lives. Plan my day (⌘⇧Y) sits on Calendar's top bar and opens today's Day view with the proposed blocks to review, apply and undo, and an applied plan now offers Keep beside Undo. Tasks gains Overdue and Waiting on views, Meetings gains Follow ups and Decisions, and you can ask the agent in chat for a morning overview. A window that was last on Today opens Calendar.
+- Linked threads now use the same layout as local threads. The header shows the computer, project and branch. The composer keeps attachments on the left and model selection and Send on the right.
+- The new Bruhs icon appears across desktop and mobile. Menus, tabs, switches and dialogs use consistent selection colors, hover states and reduced-motion behavior.
+- Settings search recognizes more terms. Mail and Google Calendar connections move to Inbox automatically. Backup, notification and shortcut settings make pending changes easier to review.
+- Calendar now opens in place of Today. Use Plan my day (⌘⇧Y) to review proposed blocks before applying them. Tasks adds Overdue and Waiting on views, and Meetings adds Follow ups and Decisions.
 
 ### Fixed
 
-- When a macOS update fails during restart, Bruhs explains what happened and offers a retry or a manual DMG installation. Automatic checks wait for a newer release before downloading again.
-- Editing, forgetting, consolidating, or proposing a bruh's memory now requires owner access, and non-Claude bruh runs are kept out of private folders (vault, backups, imports, and owner tokens).
-- The local server authenticates owner-only routes with a per-launch owner token, pins `Host` checks to literal loopback names on its bound port, and forbids third-party framing.
-- Undoing a deleted or merged profile in People now opens the restored profile and scrolls it into view, and delete or merge confirmations read cleanly for names ending in a period.
-- Calendar Month view day numbers and record pills now use 24px pointer targets without overlapping adjacent rows.
+- Bruhs now recognizes a signed-out Cursor session and prompts you to sign in so you know why a reply is missing.
+- Mail sync picks up messages with matching timestamps across pages. Calendar stops repeating conflicts after you accept a remote change.
+- File search and large change reviews do less repeated work. Git snapshots preserve tracked files and handle nested paths correctly.
+- Failed Mac updates offer a retry or a manual installation. Automatic checks wait for a newer release before downloading again.
+- The local server checks owner access for private operations, including memory changes, and restricts which hosts can access it.
+- Undoing a deleted or merged profile opens the restored profile in People. Calendar month view has larger click targets.
 
 ## [0.6.0] - 2026-12-02
 
@@ -641,7 +646,8 @@ signed Mac app and a web app that both run on your machine.
   when you choose Restart to update.
 - Editable keyboard shortcuts for every action, and a command bar (⌘K).
 
-[Unreleased]: https://github.com/bryantleft/bruhs-ai/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/bryantleft/bruhs-ai/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.3.0...v0.4.0
