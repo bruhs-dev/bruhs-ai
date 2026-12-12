@@ -14,7 +14,7 @@ use crate::server_client::ServerError;
 use bruhs_models::backup::{
     preview_facts, validate_password, ApplyAccepted, ApplyRestore, BackupOverview, OpenBackup,
     OpenSource, RestorePreview, RestoreSource, RestoreStatus, CANCEL, CHOOSE_FILE, INVALID_REQUEST,
-    OPEN_BACKUP, PASSWORD, REPLACE, REPLACE_WARNING, RESTORED, RESTORE_GROUP, RESTORE_PENDING,
+    PASSWORD, REPLACE, REPLACE_WARNING, RESTORED, RESTORE_GROUP, RESTORE_PENDING,
     RESTORE_ROLLED_BACK, STOPPING,
 };
 use bruhs_ui::input::InputContentType;
@@ -136,7 +136,10 @@ impl Restore {
     fn picking(&self) -> bool {
         !matches!(
             self.step,
-            Restoring::Preview(_) | Restoring::Applying | Restoring::Stopping
+            Restoring::Working { .. }
+                | Restoring::Preview(_)
+                | Restoring::Applying
+                | Restoring::Stopping
         )
     }
 }
@@ -174,15 +177,28 @@ impl BackupSettings {
         self.restore.prompt_task = Some(cx.spawn_in(window, async move |this, cx| {
             // A dialog that couldn't open counts as cancelled.
             let paths = paths.await.ok().and_then(Result::ok).flatten();
-            let _ = this.update(cx, |this, cx| this.chosen(paths, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.chosen(paths, window, cx));
         }));
     }
 
-    fn chosen(&mut self, paths: Option<Vec<PathBuf>>, cx: &mut Context<'_, Self>) {
+    fn chosen(
+        &mut self,
+        paths: Option<Vec<PathBuf>>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.restore.choosing = false;
         if let Some(path) = paths.and_then(|paths| paths.into_iter().next()) {
+            if self.restore.chosen.as_ref() != Some(&path) {
+                self.restore
+                    .password
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
             self.restore.chosen = Some(path);
             self.restore.error = None;
+            if self.page_focus.contains_focused(window, cx) {
+                self.restore.password.focus_handle(cx).focus(window, cx);
+            }
         }
         cx.notify();
     }
@@ -215,7 +231,9 @@ impl BackupSettings {
             line: None,
             job: None,
         };
-        self.hold_focus_on_page(window, cx);
+        if self.page_focus.contains_focused(window, cx) {
+            self.page_focus.focus(window, cx);
+        }
         let body = Wiped(OpenBackup {
             source: OpenSource::Path { path },
             password: std::mem::take(&mut *password),
@@ -391,7 +409,11 @@ impl BackupSettings {
         let mut choose = button(
             "desktop-backup-choose",
             "desktop-backup-choose".into(),
-            CHOOSE_FILE,
+            if restore.chosen.is_some() {
+                "Change file"
+            } else {
+                CHOOSE_FILE
+            },
             WebButtonVariant::Outline,
             self.busy,
         );
@@ -411,32 +433,13 @@ impl BackupSettings {
             button(
                 "desktop-backup-open",
                 "desktop-backup-open".into(),
-                OPEN_BACKUP,
+                "Preview backup",
                 WebButtonVariant::Primary,
                 open_disabled,
             ),
             cx,
             |this, window, cx| this.open(window, cx),
         );
-        let cancel = match &restore.step {
-            Restoring::Working { job: Some(id), .. } => {
-                let id = id.clone();
-                Some(on_press_view(
-                    button(
-                        "desktop-backup-open-cancel",
-                        "desktop-backup-open-cancel".into(),
-                        CANCEL,
-                        WebButtonVariant::Outline,
-                        false,
-                    ),
-                    cx,
-                    move |this, _, cx| this.cancel_job(Slot::Restore, id.clone(), cx),
-                ))
-            }
-            _ => None,
-        };
-        // The password and Open backup wait for a file to open.
-        let picked = restore.chosen.is_some();
         div()
             .min_w_0()
             .flex()
@@ -446,12 +449,13 @@ impl BackupSettings {
                 div()
                     .min_w_0()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(choose)
                     .children(chosen),
             )
-            .when(picked, |el| {
+            .when(restore.chosen.is_some(), |el| {
                 el.child(div().max_w(px(PASSWORD_WIDTH_PX)).min_w_0().child(labelled(
                     PASSWORD,
                     field(
@@ -462,15 +466,8 @@ impl BackupSettings {
                     ),
                 )))
             })
-            .when(picked || cancel.is_some(), |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .when(picked, |el| el.child(open))
-                        .children(cancel),
-                )
+            .when(restore.chosen.is_some(), |el| {
+                el.child(div().flex().child(open))
             })
             .into_any_element()
     }
@@ -570,28 +567,12 @@ impl BackupSettings {
 
     /// What the restore says in its live region: progress, the wait (from
     /// the press, M5), the outcome or a waiting restore.
-    fn render_restore_status(&self) -> Option<AnyElement> {
+    fn render_restore_status(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
         match &self.restore.step {
-            Restoring::Idle | Restoring::Preview(_) | Restoring::Working { line: None, .. } => None,
-            Restoring::Working {
-                line: Some(text), ..
-            } => Some(
-                div()
-                    .mt_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        bruhs_ui::spinner::Spinner::new()
-                            .size(px(14.))
-                            .color(theme::rambutan_400()),
-                    )
-                    .child(
-                        small(text.clone(), theme::rambutan_300())
-                            .debug_selector(|| "desktop-backup-restore-progress".into()),
-                    )
-                    .into_any_element(),
-            ),
+            Restoring::Idle | Restoring::Preview(_) => None,
+            Restoring::Working { line, job } => {
+                Some(self.job_progress(Slot::Restore, line.as_deref(), job.as_deref(), cx))
+            }
             Restoring::Applying | Restoring::Stopping => Some(
                 small(STOPPING, theme::rambutan_300())
                     .mt_2()
@@ -640,7 +621,7 @@ impl BackupSettings {
                 div()
                     .id("desktop-backup-restore-status")
                     .role(Role::Status)
-                    .children(self.render_restore_status()),
+                    .children(self.render_restore_status(cx)),
             )
             .when_some(self.restore.error.clone(), |el, message| {
                 let color = super::error_color(&message);
@@ -813,6 +794,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn changing_the_backup_file_clears_only_its_password(cx: &mut TestAppContext) {
+        let (view, cx) = page(cx, true);
+        click(cx, "desktop-backup-choose");
+        cx.simulate_path_prompt_response(|_| Some(vec!["/tmp/first.bruhsbak".into()]));
+        cx.run_until_parked();
+        let password = view.read_with(cx, |view, _| view.restore.password.clone());
+        cx.simulate_input(GOOD);
+        assert_eq!(value(cx, &password), GOOD);
+        click(cx, "desktop-backup-choose");
+        cx.simulate_path_prompt_response(|_| None);
+        cx.run_until_parked();
+        assert_eq!(value(cx, &password), GOOD);
+        click(cx, "desktop-backup-choose");
+        cx.simulate_path_prompt_response(|_| Some(vec!["/tmp/second.bruhsbak".into()]));
+        cx.run_until_parked();
+        assert!(value(cx, &password).is_empty());
+        assert!(server(&view, cx).last_open.borrow().is_none());
+    }
+
+    #[gpui::test]
     fn a_chosen_file_opens_with_its_password(cx: &mut TestAppContext) {
         let (view, cx) = page(cx, true);
         let fake = server(&view, cx);
@@ -863,6 +864,9 @@ mod tests {
         );
         assert!(!requests(&view, cx).concat().contains(GOOD));
         assert!(rendered(cx, "desktop-backup-restore-progress"));
+        assert!(!rendered(cx, "desktop-backup-open"));
+        assert!(!rendered(cx, "desktop-backup-choose"));
+        assert!(rendered(cx, "desktop-backup-open-cancel"));
         wait(cx, 500);
         assert!(rendered(cx, "desktop-backup-preview"));
         let cancel = view.read_with(cx, |view, _| view.restore.cancel_focus.clone());

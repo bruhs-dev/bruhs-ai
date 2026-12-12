@@ -31,8 +31,8 @@ use bruhs_models::backup::{
     OptionKind, PreRestoreInfo, RestoreSource, RestoreStatus, BACKUP_DESCRIPTION, BACKUP_LOADING,
     BACKUP_STOPPED, BACKUP_TITLE, CANCEL, DELETE, DELETE_AGAIN, DELETE_PRE_RESTORE_CONFIRM,
     DESTINATION_EXISTS, INVALID_REQUEST, KEEP, KEPT_GROUP, KEYCHAIN_SET_UNREADABLE, MAKE_BACKUP,
-    MAKE_GROUP, NOTHING_TO_PUT_BACK, PASSWORD, PASSWORD_AGAIN, PASSWORD_HINT, PUT_BACK,
-    PUT_BACK_CONFIRM, UNSUPPORTED_PLATFORM,
+    MAKE_GROUP, NOTHING_TO_PUT_BACK, PASSWORD, PASSWORD_HINT, PUT_BACK, PUT_BACK_CONFIRM,
+    UNSUPPORTED_PLATFORM,
 };
 use bruhs_models::crew::ServiceNotice;
 use bruhs_ui::input::InputContentType;
@@ -432,6 +432,11 @@ impl BackupSettings {
                     }
                     InputEvent::PressEnter {
                         secondary: false, ..
+                    } if is_first && !this.check.ready => {
+                        this.second.focus_handle(cx).focus(window, cx);
+                    }
+                    InputEvent::PressEnter {
+                        secondary: false, ..
                     } => this.make(window, cx),
                     _ => {}
                 },
@@ -803,7 +808,9 @@ impl BackupSettings {
             line: None,
             job: None,
         };
-        self.hold_focus_on_page(window, cx);
+        if self.page_focus.contains_focused(window, cx) {
+            self.page_focus.focus(window, cx);
+        }
         let body = Wiped(CreateBackup {
             password: std::mem::take(&mut *password),
             options: self.options,
@@ -1155,9 +1162,10 @@ impl BackupSettings {
         )
     }
 
-    /// Password and Password again: side by side from 640 px, stacked
+    /// Password and confirmation sit side by side from 640 px, stacked
     /// below it (web `grid gap-3 sm:grid-cols-2`).
     fn render_passwords(&self, narrow: bool) -> AnyElement {
+        const CONFIRM: &str = "Confirm password";
         let first_error = self.check.first.map(|text| {
             line(
                 "desktop-backup-first-error".into(),
@@ -1206,10 +1214,10 @@ impl BackupSettings {
                 column()
                     .debug_selector(|| "desktop-backup-second-field".into())
                     .child(labelled(
-                        PASSWORD_AGAIN,
+                        CONFIRM,
                         field(
                             &self.second,
-                            PASSWORD_AGAIN,
+                            CONFIRM,
                             false,
                             Some(InputContentType::NewPassword),
                         ),
@@ -1229,6 +1237,57 @@ impl BackupSettings {
             .into_any_element()
     }
 
+    fn job_progress(
+        &self,
+        slot: Slot,
+        line: Option<&str>,
+        job: Option<&str>,
+        cx: &Context<'_, Self>,
+    ) -> AnyElement {
+        let (selector, cancel_id, pending) = match slot {
+            Slot::Make => (
+                "desktop-backup-make-progress",
+                "desktop-backup-make-cancel",
+                "Preparing backup…",
+            ),
+            Slot::Restore => (
+                "desktop-backup-restore-progress",
+                "desktop-backup-open-cancel",
+                "Checking backup…",
+            ),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                bruhs_ui::spinner::Spinner::new()
+                    .size(px(14.))
+                    .color(theme::rambutan_400()),
+            )
+            .child(
+                small(line.unwrap_or(pending).to_owned(), theme::rambutan_300())
+                    .flex_1()
+                    .min_w_0()
+                    .debug_selector(move || selector.into()),
+            )
+            .when_some(job, |el, id| {
+                let id = id.to_owned();
+                el.child(on_press_view(
+                    button(
+                        cancel_id,
+                        cancel_id.into(),
+                        CANCEL,
+                        WebButtonVariant::Outline,
+                        false,
+                    ),
+                    cx,
+                    move |this, _, cx| this.cancel_job(slot, id.clone(), cx),
+                ))
+            })
+            .into_any_element()
+    }
+
     fn render_make(&self, narrow: bool, cx: &Context<'_, Self>) -> AnyElement {
         let disabled = self.busy || !self.check.ready;
         let mut make = button(
@@ -1245,42 +1304,11 @@ impl BackupSettings {
         let working = matches!(self.making, Making::Working { .. });
         let make =
             (!working).then(|| on_press_view(make, cx, |this, window, cx| this.make(window, cx)));
-        let cancel = match &self.making {
-            Making::Working { job: Some(id), .. } => {
-                let id = id.clone();
-                Some(on_press_view(
-                    button(
-                        "desktop-backup-make-cancel",
-                        "desktop-backup-make-cancel".into(),
-                        CANCEL,
-                        WebButtonVariant::Outline,
-                        false,
-                    ),
-                    cx,
-                    move |this, _, cx| this.cancel_job(Slot::Make, id.clone(), cx),
-                ))
-            }
-            _ => None,
-        };
         let status = match &self.making {
             Making::Idle | Making::Choosing => None,
-            Making::Working { line, .. } => Some(
-                div()
-                    .mt_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        bruhs_ui::spinner::Spinner::new()
-                            .size(px(14.))
-                            .color(theme::rambutan_400()),
-                    )
-                    .children(line.clone().map(|text| {
-                        small(text, theme::rambutan_300())
-                            .debug_selector(|| "desktop-backup-make-progress".into())
-                    }))
-                    .into_any_element(),
-            ),
+            Making::Working { line, job } => {
+                Some(self.job_progress(Slot::Make, line.as_deref(), job.as_deref(), cx))
+            }
             Making::Made { line, warnings } => Some(
                 div()
                     .flex()
@@ -1325,16 +1353,10 @@ impl BackupSettings {
             ),
         };
         let form = block()
-            .child(self.render_passwords(narrow))
-            .child(
-                div()
-                    .mt_4()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(make)
-                    .children(cancel),
-            )
+            .when_some(make, |el, make| {
+                el.child(self.render_passwords(narrow))
+                    .child(div().mt_4().flex().child(make))
+            })
             .child(
                 div()
                     .id("desktop-backup-make-status")
@@ -1354,17 +1376,23 @@ impl BackupSettings {
                 )
             });
         let mut rows: Vec<AnyElement> = self.render_intro().into_iter().collect();
-        rows.extend(
-            OPTIONS
-                .iter()
-                .enumerate()
-                .map(|(index, kind)| self.render_option(index, *kind, cx)),
-        );
+        if !working {
+            rows.extend(
+                OPTIONS
+                    .iter()
+                    .enumerate()
+                    .map(|(index, kind)| self.render_option(index, *kind, cx)),
+            );
+        }
         rows.push(form.into_any_element());
         card(
             "desktop-backup-make-group",
-            MAKE_GROUP,
-            Some(BACKUP_DESCRIPTION),
+            if working {
+                "Creating backup"
+            } else {
+                MAKE_GROUP
+            },
+            (!working).then_some(BACKUP_DESCRIPTION),
             rows,
         )
         .into_any_element()
@@ -1582,9 +1610,27 @@ impl Render for BackupSettings {
             vec![card(
                 "desktop-backup-status-group",
                 BACKUP_TITLE,
-                Some(BACKUP_DESCRIPTION),
+                None,
                 vec![block()
+                    .gap_2()
+                    .items_start()
                     .child(line("desktop-backup-status".into(), text, color, role))
+                    .when(matches!(self.load, Load::Failed(_)), |el| {
+                        el.child(on_press_view(
+                            button(
+                                "desktop-backup-retry",
+                                "desktop-backup-retry".into(),
+                                "Retry",
+                                WebButtonVariant::Outline,
+                                false,
+                            ),
+                            cx,
+                            |this, window, cx| {
+                                this.hold_focus_on_page(window, cx);
+                                this.reload(cx);
+                            },
+                        ))
+                    })
                     .into_any_element()],
             )
             .into_any_element()]

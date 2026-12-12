@@ -3133,6 +3133,62 @@ fn rich_composer_nested_list_keys_preserve_the_caret_and_undo(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn meeting_recording_search_never_enables_recording(cx: &mut gpui::TestAppContext) {
+    use super::super::SettingsSection;
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    workspace.update_in(cx, |ws, window, cx| {
+        ws.open_settings(&OpenSettings, window, cx);
+        ws.settings_search.update(cx, |input, cx| {
+            input.set_value("Minimum attendees", window, cx)
+        });
+        ws.refresh_settings_search(cx);
+        ws.open_settings_hit(0, window, cx);
+        assert_eq!(ws.settings_section, SettingsSection::Meetings);
+        assert!(!ws.meetings_hub.read(cx).prefs.auto_record.enabled);
+    });
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "desktop-settings-row-auto-record");
+    assert_no_rendered_bounds(cx, "desktop-settings-row-min-attendees");
+    assert_no_rendered_bounds(cx, "desktop-settings-row-always-skip");
+    workspace.update(cx, |ws, cx| {
+        ws.update_meeting_prefs(
+            |prefs| {
+                prefs.auto_record.enabled = true;
+                prefs.suppressed_events.push("private-event".into());
+            },
+            cx,
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "desktop-settings-row-min-attendees");
+    assert_rendered_bounds(cx, "desktop-settings-row-prompt-before-starting");
+    assert_rendered_bounds(cx, "desktop-settings-row-stop-delay");
+    assert_rendered_bounds(cx, "desktop-settings-row-audio-driven");
+    workspace.update(cx, |ws, cx| {
+        ws.update_meeting_prefs(|prefs| prefs.auto_record.enabled = false, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "desktop-settings-row-audio-driven");
+    assert_rendered_bounds(cx, "desktop-settings-skip-events");
+}
+
+#[gpui::test]
+fn backup_restore_is_searchable(cx: &mut gpui::TestAppContext) {
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    workspace.update_in(cx, |ws, window, cx| {
+        ws.open_settings(&OpenSettings, window, cx);
+        ws.settings_search.update(cx, |input, cx| {
+            input.set_value("restore backup", window, cx)
+        });
+        ws.refresh_settings_search(cx);
+        ws.open_settings_hit(0, window, cx);
+        assert_eq!(ws.settings_section, super::super::SettingsSection::Backup);
+    });
+}
+
+#[gpui::test]
 fn maintenance_restart_scope_resets_to_the_environment_and_is_searchable(
     cx: &mut gpui::TestAppContext,
 ) {

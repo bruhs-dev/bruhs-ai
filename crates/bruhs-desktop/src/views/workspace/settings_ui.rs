@@ -35,7 +35,6 @@ pub(super) const SETTINGS_LIVE_WHISPER_DROPDOWN_ID: &str = "desktop-live-whisper
 /// bruhs type scale: `text-label-sm` 12 (Argon 500).
 const LABEL_SM_PX: f32 = 12.0;
 const CODE_SM_PX: f32 = 12.0;
-const GRAPE_RADIUS_PX: f32 = 8.0;
 const SEED_RADIUS_PX: f32 = 4.0;
 
 /// Convert raw HTTP transport errors into a concise offline notice for Settings rows.
@@ -312,12 +311,7 @@ impl Workspace {
 
     /// Web `Stepper`: minus / value / plus on one input-toned pill; the
     /// value is a text field, ↑/↓ nudge it.
-    fn render_settings_stepper(
-        &self,
-        kind: SettingsStepper,
-        disabled: bool,
-        cx: &Context<'_, Self>,
-    ) -> AnyElement {
+    fn render_settings_stepper(&self, kind: SettingsStepper, cx: &Context<'_, Self>) -> AnyElement {
         let (min, max, step) = kind.spec();
         let value = self.settings_stepper_value(kind, cx);
         let input = self.settings_stepper_inputs[kind.index()].clone();
@@ -337,7 +331,6 @@ impl Workspace {
             }),
         )
         .suffix(kind.suffix())
-        .disabled(disabled)
         .into_any_element()
     }
 
@@ -518,112 +511,114 @@ impl Workspace {
     pub(super) fn render_settings_recording_rows(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
         let prefs = self.meetings_hub.read(cx).prefs.clone();
         let settings = prefs.auto_record;
-        let disabled = !settings.enabled;
-        let mut skipped = prefs.suppressed_events;
-        skipped.sort();
-
-        let mut rows = vec![
-            self.settings_row(
-                "desktop-settings-row-auto-record",
-                "Auto record calendar meetings",
-                "Start recording when a calendar event begins.",
-                switch(
-                    "desktop-settings-auto-record",
-                    settings.enabled,
-                    false,
-                    "Auto record calendar meetings",
-                    cx,
-                    move |this, _window, cx| {
-                        if settings.enabled {
-                            this.update_meeting_prefs(|p| p.auto_record.enabled = false, cx);
-                        } else {
-                            this.meetings_hub.update(cx, |hub, cx| {
-                                hub.begin_audio_action(
-                                    crate::views::meetings_hub::AudioAction::EnableAutoRecord,
-                                    cx,
-                                )
-                            });
-                        }
-                    },
-                ),
-            ),
-            self.settings_row_opts(
-                "desktop-settings-row-min-attendees",
-                "Minimum attendees",
-                "",
-                None,
-                disabled,
-                self.render_settings_stepper(SettingsStepper::MinAttendees, disabled, cx),
-            ),
-            self.settings_row_opts(
-                "desktop-settings-row-stop-delay",
-                "Stop after the event ends",
-                "Grace period before stopping.",
-                None,
-                disabled,
-                self.render_settings_stepper(SettingsStepper::StopDelay, disabled, cx),
-            ),
-            self.settings_row_opts(
-                "desktop-settings-row-prompt-before-starting",
-                "Prompt before starting",
-                "",
-                None,
-                disabled,
-                switch(
-                    "desktop-settings-prompt-before-starting",
-                    settings.prompt_before_starting,
-                    disabled,
-                    "Prompt before starting",
-                    cx,
-                    move |this, _window, cx| {
-                        this.update_meeting_prefs(
-                            |p| {
-                                p.auto_record.prompt_before_starting =
-                                    !settings.prompt_before_starting
-                            },
-                            cx,
-                        )
-                    },
-                ),
-            ),
-            self.settings_row_opts(
-                "desktop-settings-row-audio-driven",
-                "Also detect from audio activity",
-                bruhs_models::ACTIVITY_MONITOR_HELP,
-                Some(self.meetings_hub.read(cx).monitor_feedback.clone().into()),
-                disabled,
-                switch(
-                    "desktop-settings-audio-driven",
-                    settings.audio_driven_enabled,
-                    disabled,
-                    "Detect meetings from audio activity",
-                    cx,
-                    move |this, _window, cx| {
-                        this.update_meeting_prefs(
-                            |p| p.auto_record.audio_driven_enabled = !settings.audio_driven_enabled,
-                            cx,
-                        )
-                    },
-                ),
-            ),
-            self.settings_row(
-                "desktop-settings-row-always-skip",
-                "Always skip events",
-                "Events excluded from auto-recording.",
-                label_text(
-                    if skipped.is_empty() {
-                        "None".to_string()
+        let feedback = &self.meetings_hub.read(cx).monitor_feedback;
+        let mut rows = vec![self.settings_row_opts(
+            "desktop-settings-row-auto-record",
+            "Auto-record calendar meetings",
+            if settings.enabled && !settings.prompt_before_starting {
+                "Recording starts without asking when an event begins."
+            } else {
+                ""
+            },
+            (!settings.enabled && !feedback.is_empty()).then(|| feedback.clone().into()),
+            false,
+            switch(
+                "desktop-settings-auto-record",
+                settings.enabled,
+                false,
+                "Auto-record calendar meetings",
+                cx,
+                move |this, _, cx| {
+                    if settings.enabled {
+                        this.update_meeting_prefs(|p| p.auto_record.enabled = false, cx);
                     } else {
-                        skipped.len().to_string()
-                    },
-                    LABEL_SM_PX,
-                    theme::rambutan_500(),
-                )
-                .into_any_element(),
+                        this.meetings_hub.update(cx, |hub, cx| {
+                            hub.begin_audio_action(
+                                crate::views::meetings_hub::AudioAction::EnableAutoRecord,
+                                cx,
+                            )
+                        });
+                    }
+                },
             ),
-        ];
+        )];
+        if settings.enabled {
+            rows.extend([
+                self.settings_row(
+                    "desktop-settings-row-min-attendees",
+                    "Minimum attendees",
+                    "",
+                    self.render_settings_stepper(SettingsStepper::MinAttendees, cx),
+                ),
+                self.settings_row(
+                    "desktop-settings-row-stop-delay",
+                    "Stop after the event ends",
+                    "",
+                    self.render_settings_stepper(SettingsStepper::StopDelay, cx),
+                ),
+                self.settings_row(
+                    "desktop-settings-row-prompt-before-starting",
+                    "Ask before recording",
+                    "",
+                    switch(
+                        "desktop-settings-prompt-before-starting",
+                        settings.prompt_before_starting,
+                        false,
+                        "Ask before recording",
+                        cx,
+                        move |this, _, cx| {
+                            this.update_meeting_prefs(
+                                |p| {
+                                    p.auto_record.prompt_before_starting =
+                                        !settings.prompt_before_starting
+                                },
+                                cx,
+                            )
+                        },
+                    ),
+                ),
+                self.settings_row_opts(
+                    "desktop-settings-row-audio-driven",
+                    "Detect meetings from audio activity",
+                    "Uses your microphone locally to suggest recordings for this session.",
+                    (!feedback.is_empty()).then(|| feedback.clone().into()),
+                    false,
+                    switch(
+                        "desktop-settings-audio-driven",
+                        settings.audio_driven_enabled,
+                        false,
+                        "Detect meetings from audio activity",
+                        cx,
+                        move |this, _, cx| {
+                            this.update_meeting_prefs(
+                                |p| {
+                                    p.auto_record.audio_driven_enabled =
+                                        !settings.audio_driven_enabled
+                                },
+                                cx,
+                            )
+                        },
+                    ),
+                ),
+            ]);
+        }
 
+        let mut skipped = prefs.suppressed_events;
         if !skipped.is_empty() {
+            skipped.sort();
+            rows.push(
+                self.settings_row(
+                    "desktop-settings-row-always-skip",
+                    "Excluded from auto-recording",
+                    "",
+                    label_text(
+                        skipped.len().to_string(),
+                        LABEL_SM_PX,
+                        theme::rambutan_400(),
+                    )
+                    .into_any_element(),
+                ),
+            );
             let mut list = div().flex().flex_col().gap(px(1.0));
             for (ix, key) in skipped.into_iter().enumerate() {
                 let remove_key = key.clone();
@@ -634,10 +629,8 @@ impl Workspace {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .rounded(px(GRAPE_RADIUS_PX))
                         .px_2()
                         .py_1()
-                        .hover(|el| el.bg(theme::fill_hover()))
                         .child(
                             code_text(key, CODE_SM_PX, theme::rambutan_300())
                                 .min_w_0()
@@ -653,13 +646,17 @@ impl Workspace {
                                 .border_1()
                                 .border_color(gpui::transparent_black())
                                 .role(Role::Button)
-                                .aria_label("Remove")
+                                .aria_label(format!("Remove {remove_key} from excluded events"))
                                 .tab_index(0)
                                 .focus_visible(focus_ring)
                                 .cursor_pointer()
                                 .text_color(theme::rambutan_400())
-                                .hover(|el| el.text_color(theme::lychee_300()))
-                                .child(label_text("Remove", LABEL_SM_PX, theme::rambutan_400())),
+                                .py_1()
+                                .text_size(px(LABEL_SM_PX))
+                                .hover(|el| {
+                                    el.bg(theme::fill_hover()).text_color(theme::rambutan_100())
+                                })
+                                .child("Remove"),
                             cx,
                             move |this, _window, cx| {
                                 let key = remove_key.clone();
@@ -717,7 +714,12 @@ impl Workspace {
         let mut rows = vec![self.settings_row(
             "desktop-settings-row-transcription-provider",
             "Transcription provider",
-            "Used for the final transcript. Whisper runs locally.",
+            if prefs.transcription.provider == bruhs_models::TranscriptionProvider::OpenAiCompatible
+            {
+                "Sends meeting audio to your server for the final transcript."
+            } else {
+                ""
+            },
             provider_control,
         )];
         if prefs.transcription.provider == bruhs_models::TranscriptionProvider::OpenAiCompatible {
@@ -725,7 +727,7 @@ impl Workspace {
                 self.settings_row(
                     "desktop-settings-row-transcription-server-model",
                     "Server transcription model",
-                    "Model ID returning verbose_json segments.",
+                    "Requires a model that returns verbose_json segments.",
                     control_column(
                         Input::new(&self.settings_transcription_model_input)
                             .aria_label("Server transcription model")
@@ -752,7 +754,7 @@ impl Workspace {
         let final_control = control_column(
             Dropdown::new(
                 SETTINGS_WHISPER_DROPDOWN_ID,
-                "Transcription model",
+                "Final transcript model",
                 prefs.whisper_model.key(),
                 whisper_options(),
                 self.settings_listbox(SETTINGS_WHISPER_DROPDOWN_ID),
@@ -780,7 +782,7 @@ impl Workspace {
         if prefs.transcription.provider == bruhs_models::TranscriptionProvider::LocalWhisper {
             rows.push(self.settings_row(
                 "desktop-settings-row-whisper-model",
-                "Transcription model",
+                "Final transcript model",
                 "Downloaded on first use.",
                 final_control,
             ));
@@ -788,7 +790,7 @@ impl Workspace {
         rows.push(self.settings_row(
             "desktop-settings-row-live-whisper-model",
             "Live preview model",
-            "Local model for live transcripts while recording.",
+            "Runs on this device during recording.",
             live_control,
         ));
         rows
@@ -801,13 +803,13 @@ impl Workspace {
         let diarize = self.meetings_hub.read(cx).prefs.diarize;
         let mut rows = vec![self.settings_row(
             "desktop-settings-row-subspeaker",
-            "Distinguish multiple speakers",
-            "Separate remote speakers (~30 MB download).",
+            "Separate remote speakers",
+            "Downloads about 30 MB on first use.",
             switch(
                 "desktop-settings-subspeaker",
                 diarize.subspeaker_enabled,
                 false,
-                "Distinguish multiple speakers",
+                "Separate remote speakers",
                 cx,
                 {
                     let enabled = diarize.subspeaker_enabled;
@@ -821,7 +823,7 @@ impl Workspace {
             let row = self.settings_row(
                 "desktop-settings-row-max-speakers",
                 "Max speakers",
-                "Higher finds more people on large calls.",
+                "",
                 code_text(
                     diarize.max_speakers.to_string(),
                     CODE_SM_PX,
@@ -833,14 +835,14 @@ impl Workspace {
                 row,
                 SettingsSlider::MaxSpeakers,
                 "2, faster",
-                "20, more resolution",
+                "20, larger calls",
                 cx,
             ));
         }
         rows.push(self.settings_row(
             "desktop-settings-row-video-ocr",
             "Read participant names from video",
-            "Read on-screen names locally. Requires Screen Recording.",
+            "Runs locally and requires Screen Recording permission.",
             switch(
                 "desktop-settings-video-ocr",
                 diarize.video_ocr_enabled,
@@ -858,7 +860,7 @@ impl Workspace {
         rows.push(self.settings_row(
             "desktop-settings-row-auto-link",
             "Link voices across meetings",
-            "Match speakers across meetings by voice.",
+            "",
             switch(
                 "desktop-settings-auto-link",
                 diarize.cross_meeting_linking_auto,
@@ -896,34 +898,28 @@ impl Workspace {
                 cx,
             ));
         }
-        rows
-    }
-
-    // ── People ──────────────────────────────────────────────────────────
-
-    /// Web `PersonalitySettings`.
-    pub(super) fn render_settings_people_rows(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
         let extract = self
             .meetings_hub
             .read(cx)
             .prefs
             .personality
             .extract_observations;
-        vec![self.settings_row(
+        rows.push(self.settings_row(
             "desktop-settings-row-observations",
-            "Person observations",
-            "Capture topics, decisions, and quotes per speaker.",
+            "Save notes by speaker",
+            "Include topics, decisions, and quotes from meeting summaries.",
             switch(
                 "desktop-settings-observations",
                 extract,
                 false,
-                "Extract observations about each person during summaries",
+                "Save notes by speaker",
                 cx,
                 move |this, _window, cx| {
                     this.update_meeting_prefs(|p| p.personality.extract_observations = !extract, cx)
                 },
             ),
-        )]
+        ));
+        rows
     }
 }
 

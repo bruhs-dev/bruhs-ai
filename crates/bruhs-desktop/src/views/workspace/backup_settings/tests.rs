@@ -376,6 +376,12 @@ fn make_needs_matching_passwords(cx: &mut TestAppContext) {
     assert!(!cx.did_prompt_for_new_path());
     // Different passwords: the mismatch shows under the second field.
     type_into(cx, &first, GOOD);
+    press(cx, "enter");
+    assert_eq!(
+        focused(cx),
+        Some(cx.update(|_, cx| second.focus_handle(cx)))
+    );
+    assert!(!cx.did_prompt_for_new_path());
     type_into(cx, &second, "correct horse 2");
     assert!(rendered(cx, "desktop-backup-second-error"));
     assert_eq!(
@@ -559,6 +565,9 @@ fn a_made_backup_is_followed_to_the_saved_file(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(rendered(cx, "desktop-backup-make-progress"));
     assert!(rendered(cx, "desktop-backup-make-cancel"));
+    assert!(!rendered(cx, "desktop-backup-first-field"));
+    assert!(!rendered(cx, "desktop-backup-password-hint"));
+    assert!(!rendered(cx, "desktop-backup-option-keychain-row"));
     // Cancel asks the server to stop the job; its poll answers the stop.
     click(cx, "desktop-backup-make-cancel");
     let job = format!("GET /api/backup/jobs/{ID}");
@@ -575,6 +584,7 @@ fn a_made_backup_is_followed_to_the_saved_file(cx: &mut TestAppContext) {
     wait(cx, 500);
     assert_eq!(requests(&view, cx).iter().filter(|r| **r == job).count(), 2);
     assert!(rendered(cx, "desktop-backup-made"));
+    assert!(rendered(cx, "desktop-backup-first-field"));
     view.read_with(cx, |view, _| {
         assert!(!view.busy);
         assert_eq!(
@@ -850,6 +860,28 @@ fn elsewhere_the_page_says_backup_does_not_run(cx: &mut TestAppContext) {
     assert!(rendered(cx, "desktop-backup-status"));
     assert!(!rendered(cx, "desktop-backup-make-group"));
     assert!(!rendered(cx, "desktop-backup-restore-group"));
+}
+
+#[gpui::test]
+fn retry_reads_the_overview_after_a_failed_load(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx, false);
+    view.update(cx, |view, cx| {
+        view.loaded(
+            view.load_serial,
+            Err(ServerError::Status {
+                request: "GET /api/backup".into(),
+                code: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                body: String::new(),
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(rendered(cx, "desktop-backup-retry"));
+    *server(&view, cx).overview.borrow_mut() = Some(overview());
+    click(cx, "desktop-backup-retry");
+    assert!(rendered(cx, "desktop-backup-make-group"));
+    assert!(!rendered(cx, "desktop-backup-retry"));
 }
 
 #[gpui::test]

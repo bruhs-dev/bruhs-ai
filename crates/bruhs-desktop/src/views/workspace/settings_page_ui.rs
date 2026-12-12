@@ -2741,11 +2741,6 @@ impl Workspace {
                                 "Speakers",
                                 "",
                                 self.render_settings_speakers_rows(cx),
-                            ))
-                            .child(self.settings_card(
-                                "People",
-                                "",
-                                self.render_settings_people_rows(cx),
                             )),
                     )
                     .into_any_element()
