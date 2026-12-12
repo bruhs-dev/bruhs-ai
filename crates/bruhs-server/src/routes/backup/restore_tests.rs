@@ -658,30 +658,29 @@ async fn apply_refuses_unsafe_moments() {
         assert_eq!(fixture.pages.closes(BRUH), 0, "{copy}");
     };
 
-    // A job runs: an open whose key takes a while to derive.
-    let slow = Header::new(
-        Kind::Full,
-        Kdf::Argon2id(KdfParams {
-            passes: 10,
-            ..KdfParams::NATIVE
-        }),
-        [3; 23],
-    );
-    let mut file = slow.to_bytes().to_vec();
-    file.extend_from_slice(&[0; 64]);
-    let file = fixture.place(&file);
-    let (status, text) = fixture
-        .post(
-            "/api/backup/restore",
-            &json!({ "source": { "type": "path", "path": file }, "password": PASSWORD }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let job: BackupJob = serde_json::from_str(&text).unwrap();
+    // Reserve the same slot apply must acquire. Never race a deliberately
+    // expensive password derivation against a request or the polling limit.
+    let hold = fixture.host.hold_jobs().unwrap();
     refused(
         fixture.apply(staged(&preview.id), true, false).await,
         BACKUP_BUSY,
     );
+    drop(hold);
+
+    // A real open excludes that reservation too. This current-thread test
+    // cannot run the spawned job before its first await.
+    let header = Header::new(Kind::Full, Kdf::Argon2id(KdfParams::FLOOR), [3; 23]);
+    let mut bytes = header.to_bytes().to_vec();
+    bytes.extend_from_slice(&[0; 64]);
+    let job = fixture
+        .host
+        .start_open(fixture.place(&bytes), Zeroizing::new(PASSWORD.into()))
+        .unwrap();
+    assert!(fixture.host.running());
+    assert!(matches!(
+        fixture.host.hold_jobs(),
+        Err(bruhs_core::backup::BackupError::Busy(BACKUP_BUSY))
+    ));
     assert_eq!(
         fixture.finished(&job.id).await,
         JobState::Failed {

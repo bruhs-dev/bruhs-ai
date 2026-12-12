@@ -1,6 +1,15 @@
 use super::*;
 use std::path::PathBuf;
 
+// Exercise HomePath even when the checkout or Cargo target is outside HOME.
+// Only the private temporary child is used as a fixture.
+fn confined_fixture() -> bruhs_os::temp::TempDir {
+    bruhs_os::temp::Builder::new()
+        .prefix(".bruhs-http-read-")
+        .tempdir_in(std::env::home_dir().expect("real home"))
+        .expect("private confined filesystem fixture")
+}
+
 pub(super) async fn run(
     result: &mut Vec<Measurement>,
     records: usize,
@@ -8,15 +17,7 @@ pub(super) async fn run(
     warmups: usize,
     samples: usize,
 ) {
-    // Keep the actual HomePath boundary; never substitute HOME or browse it.
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace")
-        .join("target");
-    let directory = bruhs_os::temp::Builder::new()
-        .prefix("http-read-")
-        .tempdir_in(target)
-        .expect("private confined filesystem fixture");
+    let directory = confined_fixture();
     let base = directory.path().canonicalize().expect("fixture path");
     assert!(base.starts_with(
         std::env::home_dir()
@@ -142,14 +143,7 @@ fn canonical_paths(value: &Value, base: &Path) -> Value {
 
 #[tokio::test]
 async fn branch_listing_preserves_the_real_home_boundary() {
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace")
-        .join("target");
-    let directory = bruhs_os::temp::Builder::new()
-        .prefix("http-boundary-")
-        .tempdir_in(target)
-        .expect("private boundary fixture");
+    let directory = confined_fixture();
     let host = Host::new(directory.path(), None).await;
     let case = ReadCase::post(
         "outside-branches",
