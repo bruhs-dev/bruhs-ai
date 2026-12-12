@@ -61,13 +61,15 @@ struct GithubCursor {
     newest: u64,
 }
 
-/// Where a mail poll stands: the newest `message_at_ms` it has emitted, or
-/// its baseline.
+/// The last emitted row in cache order. Baselines and legacy cursors
+/// skip the entire millisecond so upgrading never backfills old mail.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MailCursor {
     definition: String,
     after_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_id: Option<String>,
 }
 
 /// Which GitHub list a poll reads.
@@ -300,6 +302,7 @@ impl AppsHost {
                 &MailCursor {
                     definition,
                     after_ms,
+                    after_id: None,
                 },
                 status,
             );
@@ -307,23 +310,18 @@ impl AppsHost {
         if limit == 0 {
             return outcome(Vec::new(), &cursor, status);
         }
-        let mut threads = mail
-            .unread_since(mailbox_id, cursor.after_ms, limit)
+        let threads = mail
+            .unread_since(
+                mailbox_id,
+                cursor.after_ms,
+                cursor.after_id.as_deref(),
+                limit,
+            )
             .await
             .map_err(unreadable)?;
-        // A full page may stop partway through threads that share its last
-        // time; leave those for the next poll, which reads past the cursor.
-        if threads.len() == limit {
-            let last = threads.last().map(|thread| thread.message_at_ms);
-            if let Some(keep) = threads
-                .iter()
-                .rposition(|thread| Some(thread.message_at_ms) != last)
-            {
-                threads.truncate(keep + 1);
-            }
-        }
         if let Some(thread) = threads.last() {
             cursor.after_ms = thread.message_at_ms;
+            cursor.after_id = Some(thread.thread_id.clone());
         }
         let events = threads
             .into_iter()

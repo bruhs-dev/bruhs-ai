@@ -15,6 +15,8 @@ const PREVIEW_CHARS: usize = 300;
 /// One unread thread whose newest message came in after a poll's cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMailThread {
+    /// Canonical cache id used to order threads within a millisecond.
+    pub thread_id: String,
     pub external_thread_id: String,
     /// The newest incoming message's id, as a reply names it.
     pub message_id: String,
@@ -31,18 +33,24 @@ pub struct NewMailThread {
 }
 
 impl MailCache {
-    /// Up to `limit` unread, unarchived threads of `mailbox` whose
-    /// `message_at_ms` is past `after_ms`, oldest first.
+    /// Up to `limit` unread, unarchived threads past the cursor, oldest first.
     pub(in crate::mail) fn unread_since(
         &self,
         mailbox: &str,
         after_ms: i64,
+        after_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<NewMailThread>, CacheError> {
+        // Scan mail_threads_browse in reverse so SQLite can stream tied
+        // threads without sorting all their payloads. A NULL id excludes
+        // the entire baseline millisecond.
         let mut statement = self.connection.prepare(
-            "SELECT external_id,payload,message_at_ms FROM threads WHERE mailbox=?1 AND unread=1 AND archived=0 AND message_at_ms>?2 ORDER BY message_at_ms ASC, id ASC",
+            "SELECT external_id,payload,message_at_ms FROM threads
+             WHERE mailbox=?1 AND unread=1 AND archived=0
+               AND message_at_ms>=?2 AND (message_at_ms>?2 OR id<?3)
+             ORDER BY message_at_ms ASC, id DESC",
         )?;
-        let mut rows = statement.query(params![mailbox, after_ms])?;
+        let mut rows = statement.query(params![mailbox, after_ms, after_id])?;
         let mut threads = Vec::new();
         while threads.len() < limit {
             let Some(row) = rows.next()? else {
@@ -110,6 +118,7 @@ fn new_mail(
         .filter(|subject| !subject.is_empty())
         .unwrap_or_else(|| conversation.subject.clone());
     Some(NewMailThread {
+        thread_id: conversation.id.clone(),
         external_thread_id,
         message_id: message.id.clone(),
         sender,

@@ -649,6 +649,94 @@ async fn new_mail_syncs_then_emits_unread_threads() {
     assert!(matches!(gone, AppsError::Refused(APP_POLL_ACCOUNT_GONE)));
 }
 
+#[tokio::test]
+async fn new_mail_resumes_tied_pages_after_restart() {
+    use crate::mail::{SyncBatch, ThreadWrite};
+    use bruhs_models::{InboxConversation, InboxMessage, InboxSource};
+
+    let mail = ConnectedMail::gmail().await;
+    let mailbox = mail.mailbox.as_str();
+    let mut expected = Vec::new();
+    let mut upserts = Vec::new();
+    // Two threads at the legacy baseline, more than a full page at the
+    // next millisecond, then one newer thread.
+    for (at, count) in [(100, 2), (101, APP_POLL_MAX_ITEMS + 2), (102, 1)] {
+        for index in 0..count {
+            let external = format!("thread-{at}-{index}");
+            let reference = mail.mailbox.thread(&external).unwrap();
+            let mut thread = InboxConversation::new(InboxSource::Email, "Test", vec![], at);
+            thread.id = reference.canonical_id.clone();
+            thread.external_id = Some(external.clone());
+            thread.receive(InboxMessage::incoming("Sender", "Hello", at));
+            if at > 100 {
+                expected.push((
+                    at,
+                    std::cmp::Reverse(reference.canonical_id.clone()),
+                    format!("mail:{mailbox}:{external}:{at}"),
+                ));
+            }
+            upserts.push(ThreadWrite {
+                reference,
+                payload: serde_json::to_string(&thread).unwrap(),
+            });
+        }
+    }
+    expected.sort();
+    let session = mail.session().await;
+    let batch = SyncBatch {
+        upserts,
+        confirmed_deleted: vec![],
+        cursor: None,
+    };
+    session
+        .apply_sync(session.revision().await.unwrap(), batch)
+        .await
+        .unwrap();
+    drop(session);
+    drop(mail.runtime);
+
+    // The mock provider stays offline. Each poll reads the same durable
+    // cache in a fresh runtime, with only the persisted cursor to resume.
+    let server = MockServer::start().await;
+    let mut cursor = json!({"definition": digest("mail"), "after_ms": 100});
+    let mut offset = 0;
+    for limit in [1, 0, APP_POLL_MAX_ITEMS, APP_POLL_MAX_ITEMS, 1] {
+        let runtime = MailRuntime::open(mail.folder.path().join("mail.sqlite3"))
+            .await
+            .unwrap();
+        let host = host_at(
+            &server,
+            SecretManager::new(SecretStore::in_memory()).with_connections(mail.connections.clone()),
+            Some(runtime),
+        );
+        let page = host
+            .poll(
+                "mail",
+                mailbox,
+                &AppQuery::NewMail,
+                Some(cursor.clone()),
+                "mail",
+                limit,
+            )
+            .await
+            .unwrap();
+        let end = (offset + limit).min(expected.len());
+        assert_eq!(
+            keys(&page),
+            expected[offset..end]
+                .iter()
+                .map(|(_, _, key)| key.as_str())
+                .collect::<Vec<_>>()
+        );
+        if offset == end {
+            assert_eq!(page.cursor, cursor);
+        }
+        offset = end;
+        cursor = page.cursor;
+    }
+    assert_eq!(offset, expected.len());
+}
+
 #[test]
 fn another_sync_saving_first_is_no_problem() {
     assert_eq!(

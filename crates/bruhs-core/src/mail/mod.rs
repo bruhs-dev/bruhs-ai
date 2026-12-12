@@ -189,16 +189,19 @@ impl MailRuntime {
     }
 
     /// Up to `limit` of `mailbox`'s unread, unarchived threads whose newest
-    /// message came in after `after_ms`, oldest first (D20, ruling F28).
+    /// message came in after the cursor, oldest first (D20, ruling F28).
+    /// Without a thread id, the whole cursor millisecond is excluded.
     pub async fn unread_since(
         &self,
         mailbox: &str,
         after_ms: i64,
+        after_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<NewMailThread>, MailError> {
         let mailbox = mailbox.to_owned();
+        let after_id = after_id.map(str::to_owned);
         self.call(false, move |cache| {
-            Ok(cache.unread_since(&mailbox, after_ms, limit)?)
+            Ok(cache.unread_since(&mailbox, after_ms, after_id.as_deref(), limit)?)
         })
         .await
     }
