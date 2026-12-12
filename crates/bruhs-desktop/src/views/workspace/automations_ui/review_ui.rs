@@ -92,7 +92,7 @@ pub(in crate::views::workspace) fn caps_label(text: &'static str) -> Stateful<Di
 
 /// A payload instant as both apps print it: ISO 8601 in UTC and the raw
 /// milliseconds.
-fn review_instant(millis: f64) -> String {
+pub(in crate::views::workspace) fn review_instant(millis: f64) -> String {
     if !millis.is_finite() || millis.fract() != 0.0 {
         return format!("Invalid timestamp ({millis})");
     }

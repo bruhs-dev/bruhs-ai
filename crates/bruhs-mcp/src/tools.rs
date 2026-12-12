@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, OnceLock};
 mod audit;
+mod desktop;
 mod life_schema;
 mod workflow_schema;
 
@@ -51,6 +52,9 @@ impl Availability {
 /// Every tool this server can dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    DesktopRead,
+    DesktopReview,
+    DesktopStatus,
     ReadDomain(AgentDomain),
     WriteDomain(AgentDomain),
     ReadMeetingNotes,
@@ -94,7 +98,15 @@ pub fn lookup(mode: Mode, name: &str) -> Option<Tool> {
         .map(|spec| spec.tool)
 }
 
-fn spec(tool: Tool, availability: Availability, info: ToolInfo) -> ToolSpec {
+fn spec(tool: Tool, availability: Availability, mut info: ToolInfo) -> ToolSpec {
+    let read_only = !matches!(
+        tool,
+        Tool::WriteDomain(_)
+            | Tool::ProposeWorkflow
+            | Tool::RequestWorkflowRollback
+            | Tool::DesktopReview
+    );
+    info.annotations = json!({"readOnlyHint":read_only,"destructiveHint":matches!(tool,Tool::DesktopReview|Tool::RequestWorkflowRollback),"openWorldHint":matches!(tool,Tool::DesktopRead|Tool::DesktopReview)});
     ToolSpec {
         tool,
         availability,
@@ -105,6 +117,7 @@ fn spec(tool: Tool, availability: Availability, info: ToolInfo) -> ToolSpec {
 fn info(name: &str, description: &str, input_schema: Value) -> ToolInfo {
     ToolInfo {
         name: name.into(),
+        annotations: Value::Null,
         description: description.into(),
         input_schema,
     }
@@ -192,6 +205,7 @@ fn build_registry() -> Vec<ToolSpec> {
             json!({ "type": "object", "properties": {} }),
         )),
     ];
+    specs.extend(desktop::specifications());
     specs.extend(agent_tool_definitions().into_iter().map(|definition| {
         let (tool, availability) = match definition.access {
             // Only Chat has a store in this process; the other domains' data
@@ -253,6 +267,7 @@ fn build_registry() -> Vec<ToolSpec> {
             availability,
             ToolInfo {
                 name: definition.name,
+                annotations:Value::Null,
                 description,
                 input_schema,
             },
@@ -301,7 +316,10 @@ pub async fn call_standalone(
         Tool::AgentAudit => agent_audit(std::mem::take(text_buffer)),
         // The registry never offers these in standalone mode; answer rather
         // than panic if a future edit lets one through.
-        Tool::ReadMeetingNotes
+        Tool::DesktopRead
+        | Tool::DesktopReview
+        | Tool::DesktopStatus
+        | Tool::ReadMeetingNotes
         | Tool::ReadMeetingNote
         | Tool::ReadMeeting
         | Tool::ReadPerson

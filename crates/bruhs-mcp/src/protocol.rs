@@ -21,6 +21,7 @@ pub const JSONRPC_VERSION: &str = "2.0";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum ErrorCode {
+    UnsupportedProtocolVersion = -32022,
     ParseError = -32700,
     InvalidRequest = -32600,
     MethodNotFound = -32601,
@@ -50,6 +51,10 @@ pub enum RequestError {
     Parse(#[source] serde_json::Error),
     #[error("Invalid request: {0}")]
     Shape(#[source] serde_json::Error),
+    #[error("Invalid request: expected a request object")]
+    NotObject,
+    #[error("Invalid request: id must be a string or integer")]
+    InvalidId,
     #[error("Invalid request: jsonrpc must be \"2.0\", not {0:?}")]
     Version(String),
 }
@@ -60,10 +65,16 @@ impl JsonRpcRequest {
     pub fn parse(frame: &[u8]) -> Result<Self, (Option<Value>, RequestError)> {
         let value: Value =
             serde_json::from_slice(frame).map_err(|error| (None, RequestError::Parse(error)))?;
-        let id = value
-            .get("id")
-            .filter(|id| id.is_string() || id.is_number())
-            .cloned();
+        // Serde also accepts positional arrays for structs. Check the wire
+        // shape first, including explicit null before Option erases it.
+        let Some(object) = value.as_object() else {
+            return Err((None, RequestError::NotObject));
+        };
+        let id = object.get("id");
+        if id.is_some_and(|id| !id.is_string() && !id.is_i64() && !id.is_u64()) {
+            return Err((None, RequestError::InvalidId));
+        }
+        let id = id.cloned();
         let request: Self = serde_json::from_value(value)
             .map_err(|error| (id.clone(), RequestError::Shape(error)))?;
         if request.jsonrpc != JSONRPC_VERSION {
@@ -77,7 +88,9 @@ impl RequestError {
     pub fn into_response(self, id: Option<Value>) -> JsonRpcResponse {
         let code = match self {
             Self::Parse(_) => ErrorCode::ParseError,
-            Self::Shape(_) | Self::Version(_) => ErrorCode::InvalidRequest,
+            Self::Shape(_) | Self::NotObject | Self::InvalidId | Self::Version(_) => {
+                ErrorCode::InvalidRequest
+            }
         };
         JsonRpcResponse::error(id, code, self.to_string())
     }
@@ -86,6 +99,7 @@ impl RequestError {
 #[derive(Debug, Serialize)]
 pub struct JsonRpcResponse {
     pub jsonrpc: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
@@ -97,6 +111,8 @@ pub struct JsonRpcResponse {
 pub struct JsonRpcError {
     pub code: i32,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
 }
 
 impl JsonRpcResponse {
@@ -116,6 +132,7 @@ impl JsonRpcResponse {
             result: None,
             error: Some(JsonRpcError {
                 code: code.code(),
+                data: None,
                 message,
             }),
         }
@@ -128,6 +145,7 @@ pub struct ToolInfo {
     pub description: String,
     #[serde(rename = "inputSchema")]
     pub input_schema: Value,
+    pub annotations: Value,
 }
 
 #[derive(Debug, Serialize)]

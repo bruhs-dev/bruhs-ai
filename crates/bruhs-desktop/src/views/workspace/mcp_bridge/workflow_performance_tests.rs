@@ -496,10 +496,7 @@ async fn workflow_native_action_cost(cx: &mut TestAppContext) {
     let smoke = std::env::var_os("BRUHS_PERF_WORKFLOW_SMOKE").is_some();
     let (warmups, samples) = if smoke { (1, 2) } else { (5, 30) };
     let histories = if smoke { vec![3] } else { vec![1, 10_001] };
-    let harness = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("scripts/performance-mcp-native-workflows.py");
+    let harness = super::performance_harness("performance-mcp-native-workflows.py");
     let directory = bruhs_os::temp::Builder::new()
         .prefix("bruhs-workflow-cost-")
         .tempdir()

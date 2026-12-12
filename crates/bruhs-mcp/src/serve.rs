@@ -1,5 +1,6 @@
 //! The stdio request loop. A read or write failure on the transport ends the
 //! loop with an error (and a non-zero exit), never a silent drop.
+mod version;
 use crate::protocol::{ErrorCode, JsonRpcRequest, JsonRpcResponse, ToolInfo};
 use crate::stdio_input::{Frame, StdioInput};
 use crate::tools::{self, Mode};
@@ -47,9 +48,51 @@ where
 {
     let mut buffer = Vec::new();
     let mut text_buffer = Vec::new();
-    while let Some(frame) = input.next().await.map_err(ServeError::Read)? {
-        let Some(response) = respond(frame, backend, &mut text_buffer).await else {
-            continue;
+    let mut queued = std::collections::VecDeque::new();
+    let mut eof = false;
+    loop {
+        let message = if let Some(next) = queued.pop_front() {
+            next
+        } else if eof {
+            break;
+        } else if let Some(frame) = input.next().await.map_err(ServeError::Read)? {
+            decode(frame)
+        } else {
+            break;
+        };
+        let response = match message {
+            Incoming::Error(response) => response,
+            Incoming::Ignore | Incoming::Cancel(_) => continue,
+            Incoming::Request(request) => {
+                let id = request.id.clone();
+                let response = version::dispatch(request, backend, &mut text_buffer);
+                tokio::pin!(response);
+                // Preserve request order and backpressure. Bound lookahead by
+                // the same byte budget as one full workspace response.
+                const LOOKAHEAD: usize = bruhs_models::workspace_bridge::MAX_RESPONSE_BYTES
+                    / crate::stdio_input::MAX_REQUEST_BYTES;
+                let result = loop {
+                    tokio::select! {
+                        biased;
+                        response=&mut response=>break Some(response),
+                        frame=input.next(), if !eof && queued.len()<LOOKAHEAD=>{
+                            let Some(frame)=frame.map_err(ServeError::Read)? else{eof=true;continue;};
+                            match decode(frame){
+                                Incoming::Ignore=>{},
+                                Incoming::Cancel(target)=>{
+                                    if id.as_ref()==Some(&target){break None;}
+                                    queued.retain(|item|!matches!(item,Incoming::Request(r) if r.id.as_ref()==Some(&target)));
+                                }
+                                other=>queued.push_back(other)
+                            }
+                        }
+                    }
+                };
+                let Some(response) = result else {
+                    continue;
+                };
+                response
+            }
         };
         write_frame(output, &response, &mut buffer)
             .await
@@ -59,17 +102,18 @@ where
     Ok(())
 }
 
-/// The response to one frame, or `None` when none is owed (blank lines and
-/// notifications).
-async fn respond(
-    frame: Frame<'_>,
-    backend: &Backend,
-    text_buffer: &mut Vec<u8>,
-) -> Option<JsonRpcResponse> {
+enum Incoming {
+    Request(JsonRpcRequest),
+    Error(JsonRpcResponse),
+    Cancel(Value),
+    Ignore,
+}
+
+fn decode(frame: Frame<'_>) -> Incoming {
     let line = match frame {
         Frame::Message(line) => line,
         Frame::Oversized => {
-            return Some(JsonRpcResponse::error(
+            return Incoming::Error(JsonRpcResponse::error(
                 None,
                 ErrorCode::InvalidRequest,
                 "Request exceeds the 64 KiB stdio frame limit. Nothing was executed.".into(),
@@ -77,17 +121,16 @@ async fn respond(
         }
     };
     if line.iter().all(u8::is_ascii_whitespace) {
-        return None;
+        return Incoming::Ignore;
     }
-    let request = match JsonRpcRequest::parse(line) {
-        Ok(request) => request,
-        Err((id, error)) => return Some(error.into_response(id)),
-    };
-    // JSON-RPC notifications (no id) don't get responses.
-    if request.id.is_none() && request.method.starts_with("notifications/") {
-        return None;
+    match JsonRpcRequest::parse(line) {
+        Err((id, error)) => Incoming::Error(error.into_response(id)),
+        Ok(r) if r.id.is_some() => Incoming::Request(r),
+        Ok(r) if r.method == "notifications/cancelled" => {
+            Incoming::Cancel(r.params["requestId"].clone())
+        }
+        Ok(_) => Incoming::Ignore,
     }
-    Some(handle_request(request, backend, text_buffer).await)
 }
 
 /// Retain one consumed tool text allocation after its frame has been flushed.
@@ -157,17 +200,8 @@ async fn handle_request(
 ) -> JsonRpcResponse {
     let id = request.id;
     match request.method.as_str() {
-        "initialize" => JsonRpcResponse::success(
-            id,
-            json!({
-                "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
-                "serverInfo": {
-                    "name": "bruhs-ai",
-                    "version": env!("CARGO_PKG_VERSION")
-                }
-            }),
-        ),
+        "initialize" => version::initialize(id, &request.params, backend.mode()),
+        "server/discover" => JsonRpcResponse::success(id, version::discover(backend.mode())),
         "tools/list" => encoded(
             id,
             &ToolsList {
@@ -208,7 +242,13 @@ async fn call_tool(
     backend: &Backend,
     text_buffer: &mut Vec<u8>,
 ) -> JsonRpcResponse {
-    let params = if params.is_null() { json!({}) } else { params };
+    if !params.is_object() {
+        return JsonRpcResponse::error(
+            id,
+            ErrorCode::InvalidParams,
+            "Invalid params: tools/call requires an object".into(),
+        );
+    }
     let params: CallParams = match serde_json::from_value(params) {
         Ok(params) => params,
         Err(error) => {
@@ -226,6 +266,11 @@ async fn call_tool(
             format!("Unknown tool: {}", params.name),
         );
     };
+    // Omitted and null arguments retain their documented empty-object default.
+    if !params.arguments.is_null() && !params.arguments.is_object() {
+        let error = crate::protocol::ToolResult::err("Tool arguments must be an object.");
+        return JsonRpcResponse::success(id, error.into_value());
+    }
     let result = match backend {
         Backend::Standalone(state) => {
             tools::call_standalone(tool, &params.arguments, state, text_buffer).await

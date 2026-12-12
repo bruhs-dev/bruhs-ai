@@ -108,6 +108,42 @@ async fn notifications_and_blank_lines_get_no_reply_and_unknown_methods_are_not_
 }
 
 #[tokio::test]
+async fn malformed_frames_and_notifications_cannot_dispatch_a_tool_or_swallow_the_next_ping() {
+    let replies = exchange(&[
+        // Serde can deserialize a struct from a sequence in field order.
+        r#"["2.0",1,"tools/call",{"name":"bruhs_agent_audit"}]"#,
+        r#"{"jsonrpc":"2.0","id":null,"method":"tools/call","params":{"name":"bruhs_agent_audit"}}"#,
+        r#"{"jsonrpc":"2.0","id":[],"method":"tools/call","params":{"name":"bruhs_agent_audit"}}"#,
+        r#"{"jsonrpc":"2.0","id":{},"method":"tools/call","params":{"name":"bruhs_agent_audit"}}"#,
+        r#"{"jsonrpc":"2.0","id":false,"method":"tools/call","params":{"name":"bruhs_agent_audit"}}"#,
+        r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"bruhs_agent_audit"}}"#,
+        r#"{"jsonrpc":"2.0","method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":"next","method":"ping"}"#,
+    ]).await;
+    assert_eq!(replies.len(), 6);
+    for reply in &replies[..5] {
+        assert_eq!(reply["error"]["code"], -32600);
+        assert_eq!(reply["id"], Value::Null);
+        assert!(reply.get("result").is_none());
+    }
+    assert_eq!(replies[5], json!({"jsonrpc":"2.0","id":"next","result":{}}));
+}
+
+#[tokio::test]
+async fn positional_tool_params_and_arguments_cannot_bypass_object_schemas() {
+    let replies = exchange(&[
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":["bruhs_agent_audit",{}]}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bruhs_agent_audit","arguments":[]}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+    ]).await;
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[0]["error"]["code"], -32602);
+    assert_eq!(replies[1]["result"]["isError"], true);
+    assert_eq!(replies[2], json!({"jsonrpc":"2.0","id":3,"result":{}}));
+}
+
+#[tokio::test]
 async fn standalone_tools_list_is_the_standalone_catalog() {
     let reply = one(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
     let names: Vec<&str> = reply["result"]["tools"]
@@ -402,4 +438,56 @@ fn large_response_frame_encoding_cost() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn modern_requests_are_independent_and_legacy_versions_negotiate() {
+    let meta = json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}});
+    let request = |method: &str, meta: &Value| {
+        json!({"jsonrpc":"2.0","id":1,"method":method,"params":{"_meta":meta}}).to_string()
+    };
+    let mut future = meta.clone();
+    future["io.modelcontextprotocol/protocolVersion"] = json!("2099-01-01");
+    let replies=exchange(&[
+        &request("tools/list",&meta),
+        &request("tools/call",&future),
+        &request("server/discover",&meta),
+        &request("server/discover",&json!({})),
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+    ]).await;
+    assert_eq!(replies[0]["result"]["resultType"], "complete");
+    assert_eq!(replies[0]["result"]["cacheScope"], "private");
+    assert_eq!(replies[1]["error"]["code"], -32022);
+    assert_eq!(replies[1]["error"]["data"]["requested"], "2099-01-01");
+    assert_eq!(
+        replies[2]["result"]["supportedVersions"],
+        replies[1]["error"]["data"]["supported"]
+    );
+    assert_eq!(replies[3]["error"]["code"], -32602);
+    assert_eq!(replies[4]["result"]["protocolVersion"], "2025-06-18");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_suppresses_the_in_flight_result_and_preserves_the_next_request() {
+    use bruhs_core::workspace_bridge::{BridgeClient, BridgeSession};
+    let (session, mut app) = BridgeSession::start().unwrap();
+    let backend = Backend::Bridge(BridgeClient::from_file(session.connection_path()).unwrap());
+    let (mut tx, rx) = tokio::io::duplex(1024);
+    let mut out = Vec::new();
+    let server = serve(StdioInput::new(BufReader::new(rx)), &mut out, &backend);
+    let client = async move {
+        tx.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"bruhs_read_chat\"}}\n").await.unwrap();
+        let pending = app.recv().await.unwrap();
+        tx.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}\n").await.unwrap();
+        drop(tx);
+        pending.respond
+    };
+    let (result, _pending) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(server, client)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&out).unwrap()["id"], 2);
 }

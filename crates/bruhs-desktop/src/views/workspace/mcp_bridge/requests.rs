@@ -27,6 +27,13 @@ impl Workspace {
     ) -> Result<Value, String> {
         let permissions = &self.automation_state.permissions;
         match request {
+            BridgeRequest::DesktopRead { .. } => Err("Use the desktop read worker.".into()),
+            BridgeRequest::DesktopReview {
+                action,
+                request_id,
+                dry_run,
+            } => self.review_action(action, request_id, dry_run, cx),
+            BridgeRequest::DesktopStatus { request_id } => self.action_status(&request_id),
             BridgeRequest::ReadFinance {
                 section,
                 query,

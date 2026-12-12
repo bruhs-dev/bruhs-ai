@@ -1497,3 +1497,65 @@ fn mail_error(error: &ServerError) -> String {
         ServerError::Decode { .. } | ServerError::Invalid(_) => "The mail server sent a reply this app could not read. Refresh and retry.",
     }.into()
 }
+
+#[cfg(unix)]
+impl ConnectedInbox {
+    pub(super) fn bridge_client(&self) -> ServerClient {
+        self.client.clone()
+    }
+
+    pub(super) fn reviewed_mailbox(&self, mailbox: &str) -> Result<&str, String> {
+        if self.accounts_loading
+            || self.removing_mailbox
+            || self.mailbox.as_deref() != Some(mailbox)
+        {
+            return Err("Select the requested account in Connected Inbox first.".into());
+        }
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.mailboxes.iter().find(|a| a.mailbox_id == mailbox))
+            .map(|a| a.account_label.as_str())
+            .ok_or_else(|| "Mailbox unavailable. Refresh Connected Inbox.".into())
+    }
+
+    pub(super) fn open_reviewed_mail(
+        &mut self,
+        mailbox: &str,
+        content: MailComposeContent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        self.reviewed_mailbox(mailbox)?;
+        if self.compose_visible || self.compose_pending(cx) {
+            return Err("Finish the current mail draft first.".into());
+        }
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .ok_or("Open Connected Inbox to load mailboxes first.")?;
+        let account = snapshot
+            .mailboxes
+            .iter()
+            .find(|row| row.mailbox_id == mailbox)
+            .ok_or("Mailbox unavailable. Refresh Connected Inbox.")?;
+        let scope = bruhs_core::mail::device::DeviceDraftScope {
+            origin: self.client.mail_compose_origin().into(),
+            host_id: snapshot.host_id.clone(),
+            mailbox_id: mailbox.to_string(),
+        };
+        self.composer.update(cx, |view, cx| {
+            view.start(scope, account.provider, None, content, window, cx)
+        });
+        self.compose_visible = true;
+        cx.notify();
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(super) fn bridge_mail_fixture(
+    runtime: &tokio::runtime::Runtime,
+    provider: ServiceProvider,
+) -> (ServerClient, impl Drop) {
+    tests::bridge_server(runtime, provider)
+}

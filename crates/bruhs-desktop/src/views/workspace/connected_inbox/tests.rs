@@ -844,3 +844,13 @@ async fn remove_saved_mail_asks_first_and_takes_only_that_mailbox_s_drafts(
         .count();
     assert_eq!(deletes, 2, "the refused try and the one that removed it");
 }
+
+#[cfg(unix)]
+pub(super) fn bridge_server(
+    runtime: &tokio::runtime::Runtime,
+    provider: ServiceProvider,
+) -> (ServerClient, impl Drop) {
+    let server = Server::for_provider(runtime, provider);
+    let client = ServerClient::new(&server.base, &server.base).unwrap();
+    (client, server)
+}

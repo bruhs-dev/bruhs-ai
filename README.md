@@ -66,7 +66,7 @@ configuration. OpenCode connects additional API providers and local models.
   `BRUHS_WEBSITE_READER_COMMAND` in the app host environment to the absolute
   path of a compatible stdio MCP executable exposing `read_url`.
 - **MCP.** `bruhs-mcp` exposes the workspace to MCP clients as typed tools
-  that propose changes for you to approve.
+  that propose changes for you to approve. [Connect a client and choose permissions](crates/bruhs-mcp/README.md).
 - **Pith storage.** Claude and Codex can use Pith for scoped storage scans,
   cleanup recommendations and reclaimable-space estimates.
 

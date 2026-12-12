@@ -295,10 +295,7 @@ async fn projected_native_read_action_cost(cx: &mut TestAppContext) {
     let output = std::path::PathBuf::from(
         std::env::var_os("BRUHS_PERF_PROJECTED_OUTPUT").expect("output prefix"),
     );
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace root");
-    let harness = root.join("scripts/performance-mcp-projected-reads.py");
+    let harness = super::performance_harness("performance-mcp-projected-reads.py");
     let smoke = std::env::var_os("BRUHS_PERF_PROJECTED_SMOKE").is_some();
     let (warmups, sample_count) = if smoke { (1, 2) } else { (5, 30) };
     let (workspace, cx) = fixture(cx);

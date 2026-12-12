@@ -242,10 +242,7 @@ async fn context_native_read_action_cost(cx: &mut TestAppContext) {
     let output = std::path::PathBuf::from(
         std::env::var_os("BRUHS_PERF_CONTEXT_OUTPUT").expect("output prefix"),
     );
-    let harness = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("scripts/performance-mcp-context-reads.py");
+    let harness = super::performance_harness("performance-mcp-context-reads.py");
     let smoke = std::env::var_os("BRUHS_PERF_CONTEXT_SMOKE").is_some();
     let (warmups, samples) = if smoke { (1, 2) } else { (5, 30) };
     let records = if smoke { 123 } else { HISTORY };

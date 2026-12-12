@@ -2,6 +2,34 @@
 use super::*;
 
 #[cfg(all(test, unix))]
+fn performance_harness(name: &str) -> std::path::PathBuf {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("crate under workspace/crates");
+    workspace.join("scripts").join(name)
+}
+
+#[cfg(all(test, unix))]
+mod harness_tests {
+    use super::performance_harness;
+
+    #[test]
+    fn manual_mcp_harnesses_exist() {
+        for name in [
+            "performance-mcp-context-reads.py",
+            "performance-mcp-native-workflows.py",
+            "performance-mcp-projected-reads.py",
+            "performance-mcp-record-reads.py",
+            "performance-mcp-stdio.py",
+        ] {
+            let path = performance_harness(name);
+            assert!(path.is_file(), "missing MCP harness {}", path.display());
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
 mod batch_tests;
 #[cfg(all(test, unix))]
 mod chat_read_tests;
@@ -11,6 +39,8 @@ mod chat_tests;
 mod contact_tests;
 #[cfg(all(test, unix))]
 mod context_read_tests;
+#[cfg(unix)]
+mod control;
 #[cfg(all(test, unix))]
 mod domain_tests;
 #[cfg(all(test, unix))]
@@ -60,8 +90,7 @@ mod tests;
 #[cfg(unix)]
 use bruhs_models::workspace_bridge::{
     mcp_client_config, CONNECTION_FAILED_NOTE as MCP_CONNECTION_FAILED_NOTE,
-    COPIED_NOTE as MCP_COPIED_NOTE, SESSION_ACTIVE_NOTE as MCP_SESSION_ACTIVE_NOTE,
-    SESSION_OFF_NOTE as MCP_OFF_NOTE,
+    COPIED_NOTE as MCP_COPIED_NOTE,
 };
 
 /// Web `McpConnectionPanel`'s card and title.
@@ -80,12 +109,16 @@ pub(super) struct WorkspaceBridge {
     /// This session's proposals and undo requests (shared with the web).
     reviews: bruhs_models::workspace_bridge::BridgeReviews,
     #[cfg(unix)]
+    control: control::Control,
+    #[cfg(unix)]
     state: ConnectionState,
     #[cfg(unix)]
     worker: Option<gpui::Task<()>>,
     /// Copy MCP config was pressed in this session: show what it copied.
     #[cfg(unix)]
     copied: bool,
+    #[cfg(unix)]
+    revoke_failed: bool,
 }
 
 #[cfg(unix)]
@@ -124,6 +157,10 @@ impl WorkspaceBridge {
     }
 
     pub(super) fn pending_review(&self, state: &AutomationState) -> bool {
+        #[cfg(unix)]
+        if self.control.pending() {
+            return true;
+        }
         self.reviews.pending_review(state)
     }
 }
@@ -131,6 +168,32 @@ impl WorkspaceBridge {
 impl Workspace {
     #[cfg(unix)]
     pub(super) fn enable_mcp_bridge(&mut self, cx: &mut Context<'_, Self>) {
+        self.start_bridge(None, cx);
+    }
+
+    #[cfg(unix)]
+    fn mcp_profile() -> Option<std::path::PathBuf> {
+        if std::env::var_os("BRUHS_DESKTOP_STATE_FILE").is_some() {
+            return None;
+        }
+        bruhs_core::workspace_bridge::BridgeSession::remembered_directory()
+    }
+
+    #[cfg(all(unix, not(test)))]
+    pub(super) fn restore_bridge(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(dir) = Self::mcp_profile()
+            .filter(|d| bruhs_core::workspace_bridge::BridgeSession::remembered(d))
+        {
+            self.start_bridge(Some((dir, true)), cx);
+        }
+    }
+
+    #[cfg(unix)]
+    fn start_bridge(
+        &mut self,
+        remember: Option<(std::path::PathBuf, bool)>,
+        cx: &mut Context<'_, Self>,
+    ) {
         if matches!(
             self.mcp_bridge.state,
             ConnectionState::Starting(_) | ConnectionState::Connected { .. }
@@ -141,7 +204,11 @@ impl Workspace {
         self.mcp_bridge.state = ConnectionState::Starting(id.clone());
         let (sender, receiver) = tokio::sync::oneshot::channel();
         cx.global::<DesktopState>().runtime.spawn(async move {
-            let _ = sender.send(bruhs_core::workspace_bridge::BridgeSession::start());
+            use bruhs_core::workspace_bridge::BridgeSession;
+            let _ = sender.send(match remember {
+                Some((dir, restore)) => BridgeSession::start_remembered(&dir, restore),
+                None => BridgeSession::start(),
+            });
         });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
@@ -155,6 +222,10 @@ impl Workspace {
                                 if pending.respond.is_closed() { continue; }
                                 let result = this.update(cx, |this, cx| {
                                     if !matches!(&this.mcp_bridge.state, ConnectionState::Connected { id: current, .. } if current == &id) { return; }
+                                    if let bruhs_core::workspace_bridge::BridgeRequest::DesktopRead{read}=pending.request {
+                                        this.desktop_read(read,pending.respond,cx);
+                                        return;
+                                    }
                                     let reply = this.handle_bridge_request(pending.request, cx);
                                     let _ = pending.respond.send(reply);
                                 });
@@ -164,6 +235,7 @@ impl Workspace {
                                 if matches!(&this.mcp_bridge.state, ConnectionState::Connected { id: current, .. } if current == &id) {
                                     this.mcp_bridge.state = ConnectionState::Failed;
                                     this.mcp_bridge.reviews = Default::default();
+                                    this.mcp_bridge.control=Default::default();
                                     cx.notify();
                                 }
                             });
@@ -236,18 +308,35 @@ impl Workspace {
         let connected = matches!(self.mcp_bridge.state, ConnectionState::Connected { .. });
         let starting = matches!(self.mcp_bridge.state, ConnectionState::Starting(_));
         let busy = connected || starting;
+        let remembered = matches!(&self.mcp_bridge.state,ConnectionState::Connected{session,..} if session.is_remembered());
+        let saved_access = !busy
+            && (self.mcp_bridge.revoke_failed
+                || matches!(self.mcp_bridge.state, ConnectionState::Failed)
+                    && Self::mcp_profile().is_some_and(|dir| {
+                        bruhs_core::workspace_bridge::BridgeSession::remembered(&dir)
+                    }));
         mcp_bridge_panel()
             .child(
                 super::automations_ui::body_sm(
-                    if connected {
-                        MCP_SESSION_ACTIVE_NOTE
+                    if remembered {
+                        "Reconnect on launch is on. Each launch rotates credentials. Disable to revoke this configuration. Extra desktop permissions reset on disconnect."
+                    } else if connected {
+                        "Connected for this session. Disable to disconnect all clients and clear desktop undo."
                     } else {
-                        MCP_OFF_NOTE
+                        "Connect only a trusted local client. Reconnecting on launch reuses your domain permissions."
                     },
                     theme::rambutan_500(),
                 )
                 .mt_1(),
             )
+            .child(super::automations_ui::body_sm("Read shares records immediately, including local Inbox drafts. Chat drafts stay private. Life needs separate consent. You review changes, deletions, model prompts and provider tests before they run. Mail drafts never send automatically.",theme::rambutan_400()).mt_1())
+            .when(saved_access,|panel|panel.child(web_button("mcp-forget",WebButtonVariant::SoftDanger,WebButtonSize::Small,ButtonState::Enabled)
+                .child("Remove saved connection").on_click(cx.listener(|w,_,_,cx|{
+                    w.mcp_bridge.revoke_failed=Self::mcp_profile().is_none_or(|dir|bruhs_core::workspace_bridge::BridgeSession::forget_remembered(&dir).is_err());
+                    if !w.mcp_bridge.revoke_failed{w.mcp_bridge.state=ConnectionState::Disabled;}
+                    cx.notify();
+                }))))
+            .when(self.mcp_bridge.revoke_failed,|panel|panel.child(super::automations_ui::body_sm("Disconnected. Could not remove the saved connection. Fix local file permissions and try removal again before restarting.",theme::lychee_300()).id("mcp-revoke-failure").role(Role::Alert)))
             .when(
                 matches!(self.mcp_bridge.state, ConnectionState::Failed),
                 |panel| {
@@ -281,14 +370,16 @@ impl Workspace {
                         } else {
                             "Enable MCP connection for this session"
                         })
-                        .child(if busy {
+                        .child(if saved_access {"Remove saved access first"} else if starting {"Connecting…"} else if busy {
                             "Disable connection"
                         } else {
                             "Enable for this session"
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            if starting || saved_access {return;}
                             if busy {
-                                this.mcp_bridge = WorkspaceBridge::default();
+                                let revoke_failed=matches!(&this.mcp_bridge.state,ConnectionState::Connected{session,..} if session.forget().is_err());
+                                this.mcp_bridge = WorkspaceBridge{revoke_failed,..Default::default()};
                                 cx.notify();
                             } else {
                                 this.mcp_bridge.copied = false;
@@ -296,6 +387,13 @@ impl Workspace {
                             }
                         })),
                     )
+                    .when(!saved_access && !busy && Self::mcp_profile().is_some(), |row|row.child(
+                        web_button("mcp-remember", WebButtonVariant::Outline, WebButtonSize::Small, ButtonState::Enabled)
+                            .child("Enable and reconnect on launch")
+                            .on_click(cx.listener(|this,_,_,cx| {
+                                if let Some(dir)=Self::mcp_profile(){this.start_bridge(Some((dir,false)),cx);}
+                            }))
+                    ))
                     .when(connected, |row| {
                         row.child(
                             web_button(
@@ -311,9 +409,12 @@ impl Workspace {
                                 if let ConnectionState::Connected { session, .. } =
                                     &this.mcp_bridge.state
                                 {
-                                    let config = mcp_client_config(
+                                    let mut config = mcp_client_config(
                                         &session.connection_path().to_string_lossy(),
                                     );
+                                    if let Some(bin)=std::env::current_exe().ok().map(|p|p.with_file_name("bruhs-mcp")).filter(|p|p.is_file()){
+                                        config["mcpServers"]["bruhs"]["command"]=bin.to_string_lossy().into_owned().into();
+                                    }
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         config.to_string(),
                                     ));
@@ -324,6 +425,7 @@ impl Workspace {
                         )
                     }),
             )
+            .when(connected,|p|p.child(self.control_panel(cx)))
             .when(connected && self.mcp_bridge.copied, |panel| {
                 panel.child(
                     super::automations_ui::label_sm(MCP_COPIED_NOTE, theme::pandan_300())

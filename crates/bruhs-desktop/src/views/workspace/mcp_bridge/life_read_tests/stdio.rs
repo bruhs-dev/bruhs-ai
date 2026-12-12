@@ -9,10 +9,7 @@ use gpui::TestAppContext;
 async fn life_read_native_stdio_cost(cx: &mut TestAppContext) {
     let binary = std::env::var_os("BRUHS_PERF_MCP_BIN").expect("optimized MCP executable");
     let output = std::env::var_os("BRUHS_PERF_STDIO_OUTPUT").expect("measurement output path");
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap();
-    let harness = root.join("scripts/performance-mcp-stdio.py");
+    let harness = super::super::performance_harness("performance-mcp-stdio.py");
     let (workspace, cx) = fixture(cx);
     workspace.update_in(cx, |w, _, _| {
         w.life_context = large_ledger();

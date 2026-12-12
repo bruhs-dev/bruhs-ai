@@ -4,6 +4,7 @@
 //! The native app listens on a private Unix socket ([`BridgeSession`]);
 //! [`BridgeClient`] reads the session's private connection file.
 
+mod remember;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -61,6 +62,7 @@ pub struct BridgeSession {
     directory: PathBuf,
     connection_path: PathBuf,
     task: JoinHandle<()>,
+    publication: Option<remember::Publication>,
 }
 
 impl BridgeSession {
@@ -95,6 +97,7 @@ impl BridgeSession {
                 directory: directory.to_owned(),
                 connection_path,
                 task,
+                publication: None,
             },
             receiver,
         ))
@@ -168,6 +171,7 @@ async fn serve_connection(
 #[derive(Clone)]
 pub struct BridgeClient {
     connection: Connection,
+    refresh: Option<PathBuf>,
 }
 
 impl BridgeClient {
@@ -178,10 +182,22 @@ impl BridgeClient {
         if connection.token.len() != 64 || !connection.socket.is_absolute() {
             return Err(wire::invalid_connection());
         }
-        Ok(Self { connection })
+        let refresh = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|name| name.starts_with("grant-"))
+            .map(|_| path.to_owned());
+        Ok(Self {
+            connection,
+            refresh,
+        })
     }
 
     pub async fn call(&self, request: BridgeRequest) -> io::Result<BridgeResponse> {
+        if let Some(path) = &self.refresh {
+            let current = Self::from_file(path)?;
+            return call_socket(&current.connection, request).await;
+        }
         call_socket(&self.connection, request).await
     }
 }

@@ -1345,13 +1345,7 @@ impl Workspace {
                     .iter_mut()
                     .find(|thread| thread.id == previous.id)
                 {
-                    thread.pinned = previous.pinned;
-                    thread.settled = previous.settled;
-                    thread.settled_at_ms = previous.settled_at_ms;
-                    thread.idle_settle_resumed_at = previous.idle_settle_resumed_at;
-                    thread.pin_rank = previous.pin_rank;
-                    thread.active_rank = previous.active_rank;
-                    thread.snoozed_until_ms = previous.snoozed_until_ms;
+                    previous.restore(thread);
                 }
                 self.persist_and_notify(cx);
                 return;
@@ -1689,7 +1683,7 @@ impl Workspace {
         )
     }
 
-    fn shelf_snapshot(&self, id: &str) -> Option<ShelfSnapshot> {
+    pub(super) fn shelf_snapshot(&self, id: &str) -> Option<ShelfSnapshot> {
         let thread = self.threads.iter().find(|thread| thread.id == id)?;
         Some(ShelfSnapshot {
             id: thread.id.clone(),
@@ -1728,6 +1722,18 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+}
+
+impl ShelfSnapshot {
+    pub(super) fn restore(&self, thread: &mut DesktopThread) {
+        thread.pinned = self.pinned;
+        thread.settled = self.settled;
+        thread.settled_at_ms = self.settled_at_ms;
+        thread.idle_settle_resumed_at = self.idle_settle_resumed_at;
+        thread.pin_rank = self.pin_rank;
+        thread.active_rank = self.active_rank;
+        thread.snoozed_until_ms = self.snoozed_until_ms;
     }
 }
 

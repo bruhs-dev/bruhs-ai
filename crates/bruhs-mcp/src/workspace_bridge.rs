@@ -29,6 +29,51 @@ pub async fn call(tool: Tool, arguments: &Value, client: &BridgeClient) -> ToolR
 
 fn translate(tool: Tool, args: &Value) -> Result<BridgeRequest, ArgumentError> {
     match tool {
+        Tool::DesktopRead => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Input {
+                read: bruhs_models::workspace_bridge::DesktopRead,
+            }
+            let Input { read } = args::parse("bruhs_read_desktop", args)?;
+            read.validate().map_err(ArgumentError::Rule)?;
+            Ok(BridgeRequest::DesktopRead { read })
+        }
+        Tool::DesktopReview => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Input {
+                action: bruhs_models::workspace_bridge::DesktopAction,
+                request_id: Option<ToolId>,
+                #[serde(default = "args::preview_by_default")]
+                dry_run: bool,
+            }
+            let Input {
+                action,
+                request_id,
+                dry_run,
+            } = args::parse("bruhs_propose_action", args)?;
+            action.validate().map_err(ArgumentError::Rule)?;
+            if !dry_run && request_id.is_none() {
+                return Err(ArgumentError::MissingRequestId);
+            }
+            Ok(BridgeRequest::DesktopReview {
+                action,
+                request_id: request_id.map(ToolId::into_string),
+                dry_run,
+            })
+        }
+        Tool::DesktopStatus => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Input {
+                request_id: ToolId,
+            }
+            let Input { request_id } = args::parse("bruhs_action_status", args)?;
+            Ok(BridgeRequest::DesktopStatus {
+                request_id: request_id.into_string(),
+            })
+        }
         Tool::ReadDomain(domain) => translate_read(domain, args),
         Tool::WriteDomain(domain) => translate_write(domain, args),
         Tool::ReadMeetingNotes => {

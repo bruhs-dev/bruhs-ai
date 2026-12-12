@@ -170,10 +170,7 @@ async fn generic_native_read_action_cost(cx: &mut TestAppContext) {
     let binary = std::env::var_os("BRUHS_PERF_MCP_BIN").expect("optimized MCP executable");
     let output = std::env::var_os("BRUHS_PERF_GENERIC_OUTPUT").expect("output prefix");
     let output = std::path::PathBuf::from(output);
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap();
-    let harness = root.join("scripts/performance-mcp-record-reads.py");
+    let harness = super::performance_harness("performance-mcp-record-reads.py");
     let (workspace, cx) = fixture(cx);
     workspace.update_in(cx, |w, _, _| populate(w, RECORDS));
     connect(&workspace, cx).await;

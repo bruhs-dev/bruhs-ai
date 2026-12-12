@@ -14,6 +14,7 @@ pub struct StdioInput<R> {
     reader: R,
     buffer: Vec<u8>,
     discarding: bool,
+    yielded: bool,
 }
 
 impl<R: AsyncBufRead + Unpin> StdioInput<R> {
@@ -22,14 +23,21 @@ impl<R: AsyncBufRead + Unpin> StdioInput<R> {
             reader,
             buffer: Vec::with_capacity(MAX_REQUEST_BYTES),
             discarding: false,
+            yielded: false,
         }
     }
 
     pub async fn next(&mut self) -> io::Result<Option<Frame<'_>>> {
-        self.buffer.clear();
+        // A pending read may lose a select race with a workspace response.
+        // Keep partial bytes until we actually return the complete frame.
+        if self.yielded {
+            self.buffer.clear();
+            self.yielded = false;
+        }
         loop {
             let chunk = self.reader.fill_buf().await?;
             if chunk.is_empty() {
+                self.yielded = true;
                 return Ok((!self.buffer.is_empty()).then_some(Frame::Message(&self.buffer)));
             }
             let newline = chunk.iter().position(|byte| *byte == b'\n');
@@ -50,6 +58,7 @@ impl<R: AsyncBufRead + Unpin> StdioInput<R> {
             self.buffer.extend_from_slice(&chunk[..consumed]);
             self.reader.consume(consumed);
             if newline.is_some() {
+                self.yielded = true;
                 return Ok(Some(Frame::Message(&self.buffer)));
             }
         }

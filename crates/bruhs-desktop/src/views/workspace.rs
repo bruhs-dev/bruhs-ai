@@ -410,7 +410,7 @@ struct DesktopProjectLocation {
     name: String,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 struct DesktopWorkItem {
     id: String,
     project_id: Option<String>,
@@ -453,7 +453,7 @@ struct DesktopTaskDrag {
 /// A calendar event on the desktop grid. `start_at` and `end_at` are the
 /// wall-clock view of the stored instants in the machine zone, as the web
 /// shows `Date`s; the state file stores the instants (CAL-13).
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, PartialEq, Serialize)]
 struct DesktopCalendarEvent {
     id: String,
     title: String,
@@ -1301,7 +1301,7 @@ fn skip_false(value: &bool) -> bool {
 }
 
 /// Shelf fields a five-second Undo can put back. The transcript stays.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct ShelfSnapshot {
     id: String,
     pinned: bool,
@@ -3642,6 +3642,10 @@ impl Workspace {
             }
         })
         .detach();
+        #[cfg(all(unix, not(test)))]
+        if !untrusted_workspace_state {
+            workspace.restore_bridge(cx);
+        }
         workspace.show_update_receipt(cx);
         workspace
     }

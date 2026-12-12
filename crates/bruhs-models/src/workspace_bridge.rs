@@ -7,6 +7,8 @@
 //! records with the functions here. The transport never grants, approves or
 //! executes anything.
 
+mod desktop;
+pub use desktop::{DesktopAction, DesktopRead};
 mod chat;
 mod life;
 mod meetings;
@@ -139,6 +141,17 @@ pub enum HealthReadSection {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BridgeRequest {
+    DesktopRead {
+        read: DesktopRead,
+    },
+    DesktopReview {
+        action: DesktopAction,
+        request_id: Option<String>,
+        dry_run: bool,
+    },
+    DesktopStatus {
+        request_id: String,
+    },
     ReadFinance {
         #[serde(default)]
         section: FinanceReadSection,

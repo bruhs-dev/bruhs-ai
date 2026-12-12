@@ -7,7 +7,7 @@ mod draft_outcomes;
 mod history_ui;
 mod review_ui;
 pub(in crate::views::workspace) use review_ui::{
-    body_sm, card_title, label_sm, neutral_ring, web_card,
+    body_sm, card_title, label_sm, neutral_ring, review_instant, web_card,
 };
 mod people;
 #[cfg(test)]

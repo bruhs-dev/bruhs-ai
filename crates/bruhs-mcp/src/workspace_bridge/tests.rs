@@ -432,3 +432,23 @@ fn standalone_only_tools_are_unknown_to_the_bridge() {
         assert!(lookup(Mode::Bridge, name).is_none(), "{name}");
     }
 }
+
+#[test]
+fn desktop_defaults_to_preview_and_rejects_privileged_or_ambiguous_input() {
+    use serde_json::json;
+    let action = json!({"type":"complete","domain":"tasks","target_id":"id","completed":true});
+    assert!(matches!(
+        translate("bruhs_propose_action", &json!({"action":action})).unwrap(),
+        BridgeRequest::DesktopReview { dry_run: true, .. }
+    ));
+    for value in [
+        json!({"action":action,"approved":true}),
+        json!({"action":action,"dry_run":false}),
+        json!({"action":{"type":"delete_record","domain":"chat","target_id":"id"}}),
+        json!({"action":{"type":"start_chat","title":"A","prompt":" /clear"}}),
+        json!({"action":{"type":"set_notifications","in_app":false,"permission_mode":"bypass"}}),
+    ] {
+        assert!(translate("bruhs_propose_action", &value).is_err());
+    }
+    assert!(translate("bruhs_read_desktop",&json!({"read":{"section":"mail_messages","mailbox_id":"m","thread_id":"t","include_bcc":true}})).is_err());
+}
