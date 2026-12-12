@@ -260,7 +260,7 @@ impl Workspace {
         let mut general = vec![self.settings_row(
             "desktop-settings-row-browser-engine",
             "Search engine",
-            "Used for searches in the address bar.",
+            "",
             settings_ui::control_column(
                 self.settings_choice_dropdown(
                     "settings-browser-search-engine",
@@ -281,7 +281,7 @@ impl Workspace {
                     if prefs.custom_url_valid() {
                         "Use %s where the search terms go."
                     } else {
-                        "Enter an HTTP or HTTPS URL containing %s."
+                        "Include %s in an HTTP or HTTPS URL. Until then, searches use DuckDuckGo."
                     },
                     settings_ui::control_column(
                         Input::new(&self.browser_search_url_input)
@@ -296,7 +296,7 @@ impl Workspace {
             general.push(self.settings_row(
                 "desktop-settings-row-browser-link-target",
                 "Open links in",
-                "Where links in chat and documents open.",
+                "",
                 settings_ui::control_column(self.choice_control(
                     "settings-browser-link-target",
                     "Open links in",
@@ -305,7 +305,7 @@ impl Workspace {
                     } else {
                         "system"
                     },
-                    &[("system", "Your default browser"), ("app", "bruhs")],
+                    &[("system", "Default browser"), ("app", "bruhs")],
                     cx,
                 )),
             ));
@@ -313,7 +313,7 @@ impl Workspace {
             preview.push(self.settings_row(
                 "desktop-settings-row-browser-appearance",
                 "Color scheme",
-                "Color scheme for embedded browser pages.",
+                "",
                 settings_ui::control_column(self.choice_control(
                     "settings-browser-appearance",
                     "Color scheme",
@@ -324,11 +324,11 @@ impl Workspace {
             ));
             preview.push(self.settings_row(
                 "desktop-settings-row-browser-zoom",
-                "Page zoom",
-                "Zoom for new pages.",
+                "Zoom for new pages",
+                "",
                 settings_ui::control_column(self.choice_control(
                     "settings-browser-zoom",
-                    "Page zoom",
+                    "Zoom for new pages",
                     &prefs.zoom_percent.to_string(),
                     BrowserPreferences::ZOOM,
                     cx,
@@ -339,13 +339,13 @@ impl Workspace {
         let recording = prefs.recording_preferences();
         preview.push(self.settings_row(
             "desktop-settings-row-browser-auto-show-floating-preview",
-            "Auto-show floating preview",
-            "Show the preview when an agent opens a browser or device, unless it requests a hidden preview.",
+            "Show floating preview",
+            "Opens with agent browsers and devices unless the agent requests a hidden preview.",
             settings_ui::switch(
                 "settings-browser-auto-show-floating-preview",
                 recording.auto_show_floating_preview,
                 false,
-                "Auto-show floating preview",
+                "Show floating preview",
                 cx,
                 |this, _, cx| {
                     let prefs = cx.default_global::<BrowserPreferences>();
@@ -358,7 +358,7 @@ impl Workspace {
             self.settings_row(
                 "desktop-settings-row-browser-recording-frame-rate",
                 "Frame rate",
-                "30 fps uses less CPU and storage. 60 fps is smoother.",
+                "30 fps saves storage. 60 fps is smoother.",
                 settings_ui::control_column(self.choice_control(
                     "settings-browser-recording-frame-rate",
                     "Frame rate",
@@ -370,7 +370,7 @@ impl Workspace {
             self.settings_row(
                 "desktop-settings-row-browser-recording-key-presses",
                 "Show key presses",
-                "Show keys and shortcuts. Password fields are excluded.",
+                "Excludes password fields.",
                 settings_ui::switch(
                     "settings-browser-recording-key-presses",
                     recording.show_key_presses,
@@ -386,13 +386,13 @@ impl Workspace {
             ),
             self.settings_row(
                 "desktop-settings-row-browser-recording-mouse-presses",
-                "Show mouse presses",
-                "Highlight mouse clicks and held buttons.",
+                "Highlight clicks and holds",
+                "",
                 settings_ui::switch(
                     "settings-browser-recording-mouse-presses",
                     recording.show_mouse_presses,
                     false,
-                    "Show mouse presses",
+                    "Highlight clicks and holds",
                     cx,
                     |this, _, cx| {
                         let prefs = cx.default_global::<BrowserPreferences>();
@@ -425,9 +425,23 @@ pub(super) struct ProfileEditor {
 
 #[cfg(target_os = "macos")]
 impl ProfileEditor {
-    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<'_, Workspace>) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Profile name"));
+        cx.subscribe_in(
+            &name,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    this.browser_profile_editor.error = None;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.add_browser_profile(window, cx),
+                _ => {}
+            },
+        )
+        .detach();
         Self {
-            name: cx.new(|cx| InputState::new(window, cx).placeholder("Profile name")),
+            name,
             error: None,
             removing: None,
         }
@@ -443,6 +457,9 @@ impl Workspace {
             .read(cx)
             .value()
             .to_string();
+        if name.trim().is_empty() {
+            return;
+        }
         match cx.default_global::<BrowserPreferences>().add_profile(&name) {
             Ok(_) => {
                 self.browser_profile_editor
@@ -557,6 +574,7 @@ impl Workspace {
                     .iter()
                     .map(|profile| (Some(profile.id), profile.name.as_str())),
             )
+            .filter(|_| !prefs.profiles.is_empty())
             .enumerate()
             .map(|(index, (id, name))| {
                 let row = div()
@@ -564,8 +582,9 @@ impl Workspace {
                     .items_center()
                     .gap_2()
                     .min_h(px(36.))
-                    .border_t_1()
-                    .border_color(theme::ring_card())
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(theme::ring_card())
+                    })
                     .child(
                         div()
                             .min_w_0()
@@ -622,8 +641,16 @@ impl Workspace {
             WebButtonVariant::Outline,
             // Default, so it matches the 32px name field beside it.
             WebButtonSize::Default,
-            ButtonState::Enabled,
+            ButtonState::disabled_if(
+                self.browser_profile_editor
+                    .name
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .is_empty(),
+            ),
         )
+        .debug_selector(|| "browser-add-profile".into())
         .flex_none()
         .child("Add profile");
         let manager = div()
@@ -636,12 +663,19 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .border_t_1()
-                    .border_color(theme::ring_card())
-                    .pt_3()
-                    .child(div().flex_1().min_w_0().child(
-                        Input::new(&self.browser_profile_editor.name).aria_label("Profile name"),
-                    ))
+                    .when(!prefs.profiles.is_empty(), |row| {
+                        row.border_t_1().border_color(theme::ring_card()).pt_3()
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "browser-profile-name".into())
+                            .child(
+                                Input::new(&self.browser_profile_editor.name)
+                                    .aria_label("Profile name"),
+                            ),
+                    )
                     .child(on_press_view(add, cx, |this, window, cx| {
                         this.add_browser_profile(window, cx)
                     })),
@@ -652,6 +686,7 @@ impl Workspace {
                     manager.child(
                         div()
                             .id("browser-profile-error")
+                            .debug_selector(|| "browser-profile-error".into())
                             .role(Role::Alert)
                             .mt_2()
                             .text_size(px(12.))
@@ -661,17 +696,13 @@ impl Workspace {
                 },
             );
         Some(self.settings_card(
-            "",
-            "",
-            vec![self.stacked_settings_row(
-            "settings-browser-profiles",
-            "Browser profiles",
-            svg().path(bruhs_ui::icons::USERS).size(px(14.))
-                .text_color(theme::rambutan_400())
-                .into_any_element(),
-            "Each profile keeps its own sign-ins, cookies, and site data.".into(),
-            manager.into_any_element(),
-        )],
+            "Profiles",
+            "Profiles keep sign-ins and site data separate.",
+            vec![self.settings_status_row(
+                "settings-browser-profiles",
+                "Browser profiles",
+                manager.into_any_element(),
+            )],
         ))
     }
 }
@@ -749,7 +780,7 @@ impl Workspace {
             DropdownGroup {
                 label: None,
                 mark: None,
-                options: [("fill", "Fill panel"), ("responsive", "Responsive")]
+                options: [("fill", "Fill panel"), ("responsive", "Custom size")]
                     .into_iter()
                     .map(|(value, label)| DropdownOption {
                         value: value.into(),
@@ -812,7 +843,7 @@ impl Workspace {
         vec![self.settings_row(
             "desktop-settings-row-browser-viewport",
             "Viewport size",
-            "Page size for the preview browser.",
+            "",
             settings_ui::control_column(controls.into_any_element()),
         )]
     }

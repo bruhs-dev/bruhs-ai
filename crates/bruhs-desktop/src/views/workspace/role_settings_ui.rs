@@ -492,6 +492,10 @@ impl Workspace {
         if let Some(id) = self.roles.add("New role") {
             self.roles_changed(cx);
             self.select_role(Some(id), window, cx);
+            self.role_inputs.name.update(cx, |name, cx| {
+                name.focus(window, cx);
+                name.set_selected_range(0..name.value().len(), cx);
+            });
         }
     }
 
@@ -710,18 +714,22 @@ impl Workspace {
         let mut rows = vec![self.settings_row(
             "desktop-settings-row-roles",
             "Roles",
-            "Named model, effort, access, and instruction presets.",
+            "Presets for models, access, and instructions.",
             div()
                 .flex()
+                .max_w_full()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(settings_ui::control_column(self.role_dropdown(
-                    SETTINGS_ROLE_DROPDOWN_ID,
-                    "Role to edit",
-                    selected_slot,
-                    role_groups,
-                    cx,
-                )))
+                .when(!self.roles.roles.is_empty(), |controls| {
+                    controls.child(settings_ui::control_column(self.role_dropdown(
+                        SETTINGS_ROLE_DROPDOWN_ID,
+                        "Role to edit",
+                        selected_slot,
+                        role_groups,
+                        cx,
+                    )))
+                })
                 .child(settings_button(
                     "desktop-settings-role-new",
                     "New role",
@@ -757,7 +765,7 @@ impl Workspace {
             ))
             .child(field_row(
                 1,
-                "Use for (shown to agents)",
+                "Purpose shown to agents",
                 text_field(&self.role_inputs.use_for, "What to use this role for"),
             ))
             .child(field_row(
@@ -800,7 +808,7 @@ impl Workspace {
             ))
             .child(text_area_row(
                 5,
-                "Instructions (added to every turn of the thread)",
+                "Instructions for every turn",
                 "Role instructions",
                 &self.role_inputs.instructions,
             ))

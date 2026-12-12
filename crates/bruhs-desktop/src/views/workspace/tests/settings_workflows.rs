@@ -4158,3 +4158,99 @@ fn settings_providers_card_offers_inline_install_and_sign_in_actions(
         );
     });
 }
+
+#[gpui::test]
+fn compact_providers_keep_the_selected_settings_in_view(cx: &mut gpui::TestAppContext) {
+    use super::super::SettingsSection;
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    cx.simulate_resize(gpui::size(px(640.), px(480.)));
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.set_settings_section(SettingsSection::Updates, cx);
+    });
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "provider-select-claude");
+    assert_no_rendered_bounds(cx, "desktop-role");
+    click_debug_selector(cx, "settings-provider-picker");
+    cx.run_until_parked();
+    click_debug_selector(cx, "settings-provider-picker-option-codex");
+    cx.run_until_parked();
+    assert!(rendered_bounds(cx, "settings-health-codex").bottom() < px(440.));
+    assert_no_rendered_bounds(cx, "settings-health-claude");
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "settings-provider-picker");
+    assert_rendered_bounds(cx, "provider-select-codex");
+    assert_rendered_bounds(cx, "settings-health-codex");
+    click_debug_selector(cx, "desktop-settings-role-new");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "desktop-role");
+    cx.simulate_input("Writer");
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.roles.roles[0].name, "Writer"));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn browser_profile_name_submits_on_enter_and_clears_stale_errors(cx: &mut gpui::TestAppContext) {
+    use crate::views::browser_preferences::BrowserPreferences;
+    if !objc2::available!(macos = 14.0) {
+        return;
+    }
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.set_settings_section(super::super::SettingsSection::Browser, cx);
+    });
+    cx.run_until_parked();
+    click_debug_selector(cx, "browser-add-profile");
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "browser-profile-error");
+    click_debug_selector(cx, "browser-profile-name");
+    cx.simulate_input("Work");
+    press_key(cx, "enter");
+    cx.run_until_parked();
+    workspace.read_with(cx, |_, cx| {
+        let prefs = BrowserPreferences::get(cx);
+        assert_eq!(prefs.profiles.len(), 1);
+        assert_eq!(prefs.profiles[0].name, "Work");
+    });
+    cx.simulate_input("work");
+    press_key(cx, "enter");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "browser-profile-error");
+    cx.simulate_input(" 2");
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "browser-profile-error");
+    click_debug_selector(cx, "browser-add-profile");
+    cx.run_until_parked();
+    workspace.read_with(cx, |_, cx| {
+        assert_eq!(BrowserPreferences::get(cx).profiles.len(), 2)
+    });
+}
+
+#[gpui::test]
+fn devices_separate_local_access_from_simlock_settings(cx: &mut gpui::TestAppContext) {
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    workspace.update_in(cx, |ws, w, cx| {
+        ws.open_settings(&OpenSettings, w, cx);
+        ws.settings_search
+            .update(cx, |field, cx| field.set_value("Android emulator", w, cx));
+        ws.refresh_settings_search(cx);
+        ws.open_settings_hit(0, w, cx);
+        assert_eq!(ws.settings_section, super::super::SettingsSection::Devices);
+    });
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "settings-agent-device-access");
+    assert_rendered_bounds(cx, "device-settings-scan");
+    assert_no_rendered_bounds(cx, "settings-device-sources");
+    assert_no_rendered_bounds(cx, "settings-row-device-policy");
+    workspace.update(cx, |ws, cx| {
+        ws.labs_flags.simlock_hosts = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "settings-row-device-policy");
+    assert_rendered_bounds(cx, "device-add-simlock");
+}

@@ -97,44 +97,11 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A switch, led by "Set up" when the feature it turned on is set up
-    /// on another Settings page.
-    fn with_set_up(
-        &self,
-        id: &'static str,
-        page: Option<SettingsSection>,
-        switch: AnyElement,
-        cx: &Context<'_, Self>,
-    ) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .children(page.map(|page| {
-                div()
-                    .debug_selector(move || id.to_owned())
-                    .child(on_press_view(
-                        web_button(
-                            id,
-                            WebButtonVariant::Ghost,
-                            WebButtonSize::Default,
-                            ButtonState::Enabled,
-                        )
-                        .aria_label(format!("Set up in {}", page.label()))
-                        .child("Set up"),
-                        cx,
-                        move |this, _, cx| this.set_settings_section(page, cx),
-                    ))
-            }))
-            .child(switch)
-            .into_any_element()
-    }
-
     pub(super) fn labs_rows(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
         let mut rows = vec![self.settings_row(
             "labs-guest-links",
             "Guest links",
-            "Let a guest watch a thread in a browser and send messages you approve.",
+            "Guests can follow a thread in their browser. You approve their messages.",
             settings_ui::switch(
                 "labs-enable-guest-links",
                 self.labs_flags.guest_links,
@@ -151,7 +118,7 @@ impl Workspace {
         rows.push(self.settings_row(
             "labs-suggest-next",
             "Suggest next prompt",
-            bruhs_models::logic::prompt_suggestion::SUGGESTION_HELP,
+            "Press Tab to accept a suggested follow-up.",
             settings_ui::switch(
                 "labs-enable-suggestions",
                 self.task_models.prompt_suggestions,
@@ -170,12 +137,39 @@ impl Workspace {
                 "labs-simlock-hosts",
                 "Simlock device hosts",
                 "Lease simulators and emulators from your Simlock pool.",
-                self.with_set_up(
-                    "labs-set-up-simlock-hosts",
-                    self.labs_flags
-                        .simlock_hosts
-                        .then_some(SettingsSection::Devices),
-                    settings_ui::switch(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(self.labs_flags.simlock_hosts, |row| {
+                        let label = if self.device_preferences.simlock_hosts.is_empty() {
+                            "Set up hosts"
+                        } else {
+                            "Manage hosts"
+                        };
+                        row.child(on_press_view(
+                            web_button(
+                                "labs-set-up-simlock-hosts",
+                                WebButtonVariant::Ghost,
+                                WebButtonSize::Default,
+                                ButtonState::Enabled,
+                            )
+                            .debug_selector(|| "labs-set-up-simlock-hosts".into())
+                            .aria_label(format!("{label} in Devices"))
+                            .child(label)
+                            .child(
+                                svg()
+                                    .path(bruhs_ui::icons::CHEVRON_RIGHT)
+                                    .size(px(theme::ICON_XS_PX)),
+                            ),
+                            cx,
+                            |this, _, cx| {
+                                this.set_settings_section(SettingsSection::Devices, cx);
+                                this.reveal_settings_row("settings-simlock-hosts".into(), cx);
+                            },
+                        ))
+                    })
+                    .child(settings_ui::switch(
                         "labs-enable-simlock-hosts",
                         self.labs_flags.simlock_hosts,
                         false,
@@ -185,9 +179,8 @@ impl Workspace {
                             this.labs_flags.simlock_hosts = !this.labs_flags.simlock_hosts;
                             this.persist_and_notify(cx);
                         },
-                    ),
-                    cx,
-                ),
+                    ))
+                    .into_any_element(),
             ),
         );
         #[cfg(target_os = "macos")]
@@ -306,6 +299,7 @@ mod tests {
         cx.run_until_parked();
         workspace.update(cx, |w, _| {
             assert_eq!(w.settings_section, SettingsSection::Devices);
+            assert!(w.settings_search_anchor.is_some());
         });
     }
 }

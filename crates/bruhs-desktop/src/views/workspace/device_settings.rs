@@ -201,7 +201,7 @@ impl Workspace {
         let label = if browser {
             "Agent browser access"
         } else {
-            "Agents can use devices"
+            "Agent device access"
         };
         let id = if browser {
             "settings-agent-browser-access"
@@ -214,11 +214,7 @@ impl Workspace {
             || "Open a thread to manage its access.".into(),
             |t| {
                 let title = &t.chat.read(cx).thread_title;
-                if browser {
-                    format!("Applies to “{title}” until revoked or the host restarts.")
-                } else {
-                    format!("{title}. Lasts until revoked or host restart.")
-                }
+                format!("For “{title}” until you revoke access or the host restarts.")
             },
         );
         let state = &self.local_tools;
@@ -324,20 +320,12 @@ impl Workspace {
         .detach();
     }
 
-    pub(super) fn device_rows(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
-        let mut rows = self.tool_access_rows(ToolScope::Devices, cx);
-        rows.push(self.settings_row(
-            "settings-row-device-policy",
-            "Use devices",
-            "Control how agent sessions request and retain access to simulators and emulators across restarts.",
-            settings_ui::control_column(self.choice_control(
-                "settings-device-policy",
-                "Use devices",
-                self.device_preferences.policy.key(),
-                DeviceAccessPolicy::CHOICES,
-                cx,
-            )),
-        ));
+    pub(super) fn render_device_settings(&self, cx: &Context<'_, Self>) -> AnyElement {
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(self.settings_card("", "", self.local_device_rows(cx)));
         let linked_sources = self.linked_projects.host_summaries();
         let source_row = |name: String, status: &'static str, connected: bool| {
             div()
@@ -345,8 +333,6 @@ impl Workspace {
                 .items_center()
                 .gap_2()
                 .min_h(px(34.))
-                .border_t_1()
-                .border_color(theme::ring_card())
                 .child(
                     svg()
                         .path(bruhs_ui::icons::MONITOR)
@@ -374,8 +360,58 @@ impl Workspace {
                         .child(status),
                 )
         };
-        let mut source_controls = div().flex().flex_wrap().items_center().gap_2();
+        if !linked_sources.is_empty() {
+            let sources = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(source_row("This computer".into(), "Local", true))
+                .children(linked_sources.into_iter().map(|(_, name, connected)| {
+                    source_row(
+                        name,
+                        if connected { "Connected" } else { "Offline" },
+                        connected,
+                    )
+                }));
+            page = page.child(self.settings_card(
+                "Device sources",
+                "",
+                vec![self.settings_status_row(
+                    "settings-device-sources",
+                    "Device sources",
+                    sources.into_any_element(),
+                )],
+            ));
+        }
+        // The pool policy is separate from the current thread's local grant.
+        if self.labs_flags.simlock_hosts || self.device_preferences != DevicePreferences::default()
+        {
+            page = page.child(self.settings_card("Remote devices", "", self.simlock_rows(cx)));
+        }
+        page.into_any_element()
+    }
+
+    fn simlock_rows(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        rows.push(self.settings_row(
+            "settings-row-device-policy",
+            "Simlock access",
+            "Turning this off releases active leases.",
+            settings_ui::control_column(self.choice_control(
+                "settings-device-policy",
+                "Simlock access",
+                self.device_preferences.policy.key(),
+                DeviceAccessPolicy::CHOICES,
+                cx,
+            )),
+        ));
         if self.labs_flags.simlock_hosts {
+            let label = if self.local_tools.adding_simlock {
+                "Cancel"
+            } else {
+                "Add host"
+            };
             let add = web_button(
                 "device-add-simlock",
                 WebButtonVariant::Outline,
@@ -383,53 +419,29 @@ impl Workspace {
                 ButtonState::Enabled,
             )
             .debug_selector(|| "device-add-simlock".into())
-            .aria_label("Add Simlock host")
-            .child(if self.local_tools.adding_simlock {
-                "Close"
+            .aria_label(if self.local_tools.adding_simlock {
+                "Cancel adding Simlock host"
             } else {
                 "Add Simlock host"
-            });
-            source_controls = source_controls.child(on_press_view(add, cx, |this, _, cx| {
-                this.local_tools.adding_simlock = !this.local_tools.adding_simlock;
-                this.local_tools.simlock_error = None;
-                cx.notify();
-            }));
-        }
-        rows.push(
-            div()
-                .id("settings-device-sources")
-                .px_4()
-                .py_3()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme::rambutan_100())
-                                .child("Device sources"),
-                        )
-                        .child(source_controls),
-                )
-                .child(source_row("This computer".into(), "Local", true))
-                .children(linked_sources.into_iter().map(|(_id, name, connected)| {
-                    source_row(
-                        name,
-                        if connected { "Connected" } else { "Offline" },
-                        connected,
-                    )
-                }))
-                .into_any_element(),
-        );
-        if self.labs_flags.simlock_hosts {
+            })
+            .child(label);
+            rows.push(
+                self.settings_row(
+                    "settings-simlock-hosts",
+                    "Simlock hosts",
+                    "",
+                    on_press_view(add, cx, |this, window, cx| {
+                        this.local_tools.adding_simlock = !this.local_tools.adding_simlock;
+                        this.local_tools.simlock_error = None;
+                        if this.local_tools.adding_simlock {
+                            this.simlock_label_input
+                                .update(cx, |field, cx| field.focus(window, cx));
+                        }
+                        cx.notify();
+                    })
+                    .into_any_element(),
+                ),
+            );
             for host in &self.device_preferences.simlock_hosts {
                 let host_id = host.id;
                 let probe_note = self.local_tools.simlock_probes.get(&host_id).cloned();
@@ -735,22 +747,31 @@ impl Workspace {
                 ));
             }
         }
+        rows
+    }
+
+    fn local_device_rows(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
+        let mut rows = self.tool_access_rows(ToolScope::Devices, cx);
         let grant = self.thread_tool_grant(ToolScope::Devices).map(|g| &g.id);
         let state = &self.local_tools;
         let inventory = state.inventory.as_ref().filter(|(id, _)| Some(id) == grant);
         let browse_label = if inventory.is_some() {
             "Scan again"
         } else {
-            "Browse devices"
+            "Scan"
         };
         let description = if state.busy {
-            "Checking local devices and access…"
+            "Checking devices…"
+        } else if self.active_thread().is_none() || state.snapshot.is_none() {
+            ""
         } else if grant.is_none() {
-            "Enable device access for this thread to look for local simulators and Android devices."
+            "Enable agent device access to scan."
         } else if inventory.is_some_and(|(_, inventory)| inventory.devices.is_empty()) {
-            "No local devices found. Connect an Android device or install a simulator, then scan again."
+            "No devices found. Connect an Android device or install a simulator."
+        } else if inventory.is_some() {
+            ""
         } else {
-            "Find Apple simulators and Android devices on this computer."
+            "Find Apple simulators and Android devices."
         };
         let scan = web_button(
             "device-settings-scan",
@@ -758,7 +779,8 @@ impl Workspace {
             WebButtonSize::Small,
             ButtonState::disabled_if(state.busy || grant.is_none()),
         )
-        .aria_label(browse_label)
+        .debug_selector(|| "device-settings-scan".into())
+        .aria_label("Scan for local devices")
         .child(browse_label);
         rows.push(self.settings_row(
             "settings-local-simulators",
@@ -805,8 +827,15 @@ impl Workspace {
             } else {
                 "Apple simulator"
             };
-            let is_booted =
-                d.state.eq_ignore_ascii_case("booted") || d.state.eq_ignore_ascii_case("running");
+            let status = match (d.platform, d.state.as_str()) {
+                (DevicePlatform::Android, "device") => "Connected",
+                (DevicePlatform::Android, "offline") => "Offline",
+                (DevicePlatform::Android, "unauthorized") => "Unauthorized",
+                (DevicePlatform::Ios, "Booted") => "Running",
+                (DevicePlatform::Ios, "Shutdown") => "Stopped",
+                _ => d.state.as_str(),
+            };
+            let is_booted = status == "Connected" || status.eq_ignore_ascii_case("running");
             rows.push(
                 div()
                     .p_3()
@@ -855,7 +884,7 @@ impl Workspace {
                                             } else {
                                                 theme::rambutan_400()
                                             })
-                                            .child(d.state.clone()),
+                                            .child(status.to_owned()),
                                     ),
                             ),
                     )

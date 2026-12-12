@@ -776,6 +776,7 @@ impl Workspace {
             return;
         }
         match id {
+            "settings-provider-picker" => self.selected_provider_id = value.to_owned(),
             "usage-hub-key-source" => self.select_hub_key_source(value),
             "settings-project-defaults-scope" => {
                 if matches!(
@@ -2690,14 +2691,14 @@ impl Workspace {
                     .child(self.render_environments(cx))
                     .into_any_element();
             }
-            SettingsSection::Devices => self.device_rows(cx),
+            SettingsSection::Devices => {
+                return container
+                    .child(self.render_device_settings(cx))
+                    .into_any_element()
+            }
             SettingsSection::Labs => {
                 return container
-                    .child(self.settings_card(
-                        "Experiments",
-                        "Still being built. They may change.",
-                        self.labs_rows(cx),
-                    ))
+                    .child(self.settings_card("Experimental features", "", self.labs_rows(cx)))
                     .into_any_element();
             }
             SettingsSection::Access => {

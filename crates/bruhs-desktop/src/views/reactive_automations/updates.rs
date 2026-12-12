@@ -525,7 +525,7 @@ mod tests {
             "reactive-Edit",
             "reactive-Forget",
             "reactive-Cancel follow-up",
-            "reactive-Save notification settings",
+            "reactive-save-notifications",
         ] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector}");
         }
@@ -549,17 +549,11 @@ mod tests {
             assert!(panel.reply.is_some(), "the empty reply stays open");
         });
         // Notification switches show their state, not just their role.
-        assert!(cx
-            .debug_bounds("reactive-System notification for updates-checked")
-            .is_none());
-        let switch = cx
-            .debug_bounds("reactive-System notification for updates")
-            .expect("updates switch");
+        assert!(cx.debug_bounds("reactive-Updates-checked").is_none());
+        let switch = cx.debug_bounds("reactive-Updates").expect("updates switch");
         cx.simulate_click(switch.center(), gpui::Modifiers::default());
         cx.run_until_parked();
-        assert!(cx
-            .debug_bounds("reactive-System notification for updates-checked")
-            .is_some());
+        assert!(cx.debug_bounds("reactive-Updates-checked").is_some());
         panel.update_in(cx, |panel, _, _| {
             let snapshot = panel.snapshot.as_ref().unwrap();
             let setup =

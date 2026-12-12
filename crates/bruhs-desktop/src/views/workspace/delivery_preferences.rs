@@ -443,7 +443,7 @@ impl Workspace {
         let template_row = self.settings_row_with_reset(
             "desktop-settings-row-pr-templates",
             "Follow pull request templates",
-            "Use the repository’s PR template.",
+            "",
             None,
             false,
             Some(templates),

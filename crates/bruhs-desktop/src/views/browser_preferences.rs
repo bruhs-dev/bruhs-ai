@@ -203,6 +203,7 @@ impl BrowserPreferences {
             .iter()
             .any(|profile| profile.name.eq_ignore_ascii_case(name))
             || name.eq_ignore_ascii_case("Default")
+            || name.eq_ignore_ascii_case("Built-in profile")
         {
             return Err("A browser profile already has this name.");
         }
