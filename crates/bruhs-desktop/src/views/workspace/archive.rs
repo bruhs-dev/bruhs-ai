@@ -217,23 +217,35 @@ impl Workspace {
         self.persist_and_notify(cx);
     }
     pub(super) fn render_archived_threads(&self, cx: &Context<'_, Self>) -> AnyElement {
+        let notice = |selector: &'static str, text: &'static str| {
+            div()
+                .id(selector)
+                .debug_selector(move || selector.into())
+                .role(Role::Status)
+                .px_4()
+                .py_4()
+                .text_size(px(theme::APP_UI_TEXT_SIZE_PX))
+                .text_color(theme::rambutan_300())
+                .child(text)
+                .into_any_element()
+        };
         if self.archived_threads.is_empty() {
-            // The theme's empty state, shorter than a page's inside the
-            // settings card.
             return self.settings_card(
                 "",
                 "",
-                vec![bruhs_ui::empty_state::EmptyState::new()
-                    .py(px(32.))
-                    .heading(bruhs_models::logic::sidebar::ARCHIVED_THREADS_EMPTY)
-                    .description("Archived threads appear here.")
-                    .into_any_element()],
+                vec![notice(
+                    "settings-archive-empty",
+                    bruhs_models::logic::sidebar::ARCHIVED_THREADS_EMPTY,
+                )],
             );
         }
-        let rows = self
+        let filter = self.archive_filter.read(cx).value();
+        let query = settings_page_ui::normalize_search(&filter);
+        let now = EpochMs::now();
+        let mut rows: Vec<_> = self
             .archived_threads
             .iter()
-            .map(|thread| {
+            .filter_map(|thread| {
                 let (title, project, archived_at, updated_at) = match thread {
                     ArchivedThread::Live(thread, at) => (
                         &thread.chat.read(cx).thread_title,
@@ -248,15 +260,23 @@ impl Workspace {
                         record.thread.updated_at_ms,
                     ),
                 };
+                if !query.is_empty() {
+                    let terms = settings_page_ui::normalize_search(&format!("{project} {title}"));
+                    if !query.split_whitespace().all(|word| terms.contains(word)) {
+                        return None;
+                    }
+                }
                 let id = thread.id().to_owned();
                 let selector = format!("settings-restore-thread-{id}");
                 let deleting = id.clone();
+                let delete_selector = format!("archive-delete-{id}");
                 let delete = web_button(
-                    SharedString::from(format!("archive-delete-{id}")),
+                    SharedString::from(delete_selector.clone()),
                     WebButtonVariant::Ghost,
                     WebButtonSize::IconDefault,
                     ButtonState::Enabled,
                 )
+                .debug_selector(move || delete_selector)
                 .flex_none()
                 .aria_label(format!("Delete archived thread {title}"))
                 .tooltip(|window, cx| {
@@ -284,15 +304,15 @@ impl Workspace {
                 let restore = on_press_view(restore, cx, move |this, window, cx| {
                     this.restore_archived_thread(&id, window, cx)
                 });
-                let age = relative_age(archived_at.unwrap_or(updated_at), EpochMs::now());
+                let age = relative_age(archived_at.unwrap_or(updated_at), now);
                 let timing =
                     bruhs_models::logic::sidebar::archived_timing(archived_at.is_some(), &age);
                 let line = if project.is_empty() {
                     timing
                 } else {
-                    format!("{project}, {timing}")
+                    format!("{project} · {timing}")
                 };
-                plain_settings_row(
+                Some(plain_settings_row(
                     format!("settings-archived-thread-{}", thread.id()),
                     title.clone(),
                     line,
@@ -305,22 +325,97 @@ impl Workspace {
                             .child(delete)
                             .into_any_element(),
                     ),
-                )
+                ))
             })
             .collect();
-        self.settings_card_with_heading(
-            settings_heading_label(
-                bruhs_models::logic::sidebar::archived_count(self.archived_threads.len()).into(),
-                None,
-            )
-            .into_any_element(),
-            rows,
-        )
+        let matching = rows.len();
+        if rows.is_empty() {
+            rows.push(notice("settings-archive-no-match", "No matching threads"));
+        }
+        let total = bruhs_models::logic::sidebar::archived_count(self.archived_threads.len());
+        let count = if query.is_empty() {
+            total
+        } else {
+            format!("{matching} of {total}")
+        };
+        let label = settings_heading_label(count.into(), None);
+        // Keep the field available if restoring a match brings the list below the threshold.
+        let heading = if self.archived_threads.len() > 5 || !filter.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .debug_selector(|| "settings-archive-filter".into())
+                        .child(
+                            Input::new(&self.archive_filter)
+                                .aria_label("Filter archived threads")
+                                .cleanable(true),
+                        ),
+                )
+                .child(label)
+                .into_any_element()
+        } else {
+            label.into_any_element()
+        };
+        self.settings_card_with_heading(heading, rows)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[gpui::test]
+    fn filter_matches_project_and_title_and_survives_a_restore(cx: &mut gpui::TestAppContext) {
+        use super::super::{OpenSettings, SettingsSection, Workspace};
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        let id = workspace.update_in(cx, |ws, window, cx| {
+            let mut last = String::new();
+            for title in ["One", "Two", "Three", "Four", "Five", "Café layout"] {
+                let thread = Workspace::create_thread_with_title(
+                    "Atlas".into(),
+                    "/tmp/atlas".into(),
+                    ws.current_model.clone(),
+                    ws.permission_mode,
+                    title,
+                    window,
+                    cx,
+                );
+                last = thread.id.clone();
+                ws.threads.push(thread);
+                ws.archive_thread(&last, cx);
+            }
+            ws.open_settings(&OpenSettings, window, cx);
+            ws.set_settings_section(SettingsSection::Archived, cx);
+            last
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-archive-filter").is_some());
+        workspace.update_in(cx, |ws, window, cx| {
+            ws.archive_filter
+                .update(cx, |input, cx| input.focus(window, cx));
+        });
+        cx.simulate_input("CAFE atlas");
+        cx.run_until_parked();
+        let selector = Box::leak(format!("settings-restore-thread-{id}").into_boxed_str());
+        let restore = cx.debug_bounds(selector).expect("matching thread").center();
+        cx.simulate_click(restore, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-archive-no-match").is_some());
+        assert!(cx.debug_bounds("settings-archive-filter").is_some());
+        workspace.update_in(cx, |ws, window, cx| {
+            assert_eq!(ws.archived_threads.len(), 5);
+            assert!(ws.threads.iter().any(|t| t.id == id));
+            ws.archive_filter
+                .update(cx, |input, cx| input.focus(window, cx));
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-archive-filter").is_none());
+        assert!(cx.debug_bounds("settings-archive-no-match").is_none());
+        assert!(workspace.read_with(cx, |ws, _| ws.settings_visible()));
+    }
+
     #[gpui::test]
     fn deleting_one_archive_honors_confirmation_and_preserves_restored_threads(
         cx: &mut gpui::TestAppContext,

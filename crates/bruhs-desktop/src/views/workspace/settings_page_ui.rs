@@ -285,7 +285,7 @@ pub(super) struct SettingsHit {
     selector: Option<SharedString>,
 }
 
-fn normalize_search(text: &str) -> String {
+pub(super) fn normalize_search(text: &str) -> String {
     use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
     text.nfkd()
         .filter(|c| !is_combining_mark(*c))
@@ -586,6 +586,10 @@ impl Workspace {
             }
             self.settings_search
                 .update(cx, |input, cx| input.set_value("", window, cx));
+            if !self.archive_filter.read(cx).is_empty() {
+                self.archive_filter
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
             self.settings_search_open = false;
             self.palette_return_focus = window
                 .focused(cx)
@@ -1287,6 +1291,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> bool {
+        if self.settings_visible()
+            && self.settings_section == SettingsSection::Archived
+            && self.archive_filter.focus_handle(cx).is_focused(window)
+            && !self.archive_filter.read(cx).is_empty()
+        {
+            self.archive_filter
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            cx.notify();
+            return true;
+        }
         if !self.settings_visible()
             || !self.settings_search.focus_handle(cx).is_focused(window)
             || self.settings_search.read(cx).value().is_empty()

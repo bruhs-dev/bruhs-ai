@@ -1762,6 +1762,7 @@ pub struct Workspace {
     sidebar_undo: Option<SidebarUndo>,
     sidebar_undo_generation: u32,
     threads: Vec<DesktopThread>,
+    archive_filter: Entity<InputState>,
     archived_threads: Vec<archive::ArchivedThread>,
     workflow_window: gpui::AnyWindowHandle,
     automation_pending: bool,
@@ -2470,6 +2471,9 @@ impl Workspace {
                 .as_ref()
                 .map_or(0, |state| state.keybinding_schema),
         );
+        let archive_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter by thread or project"));
+        subscriptions.push(redraw_on_edit(&archive_filter, window, cx));
         let keybinding_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
         subscriptions.push(redraw_on_edit(&keybinding_filter, window, cx));
@@ -3117,6 +3121,7 @@ impl Workspace {
             booking: booking_ui::BookingUi::new(window, cx),
             sidebar_undo: None,
             sidebar_undo_generation: 0,
+            archive_filter,
             archived_threads: persisted
                 .as_mut()
                 .map(|state| std::mem::take(&mut state.archived_threads))
