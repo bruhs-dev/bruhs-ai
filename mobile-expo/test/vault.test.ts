@@ -9,15 +9,24 @@ class MemorySecrets implements SecretDriver {
   readonly data = new Map<string, string>();
   readonly writes: { key: string; value: string }[] = [];
   fail?: (key: string, value: string) => boolean;
+  reads = 0;
+  mutations = 0;
+  interruptAt = Infinity;
+  private mutate() {
+    if (++this.mutations >= this.interruptAt) throw new Error('interrupted');
+  }
   async get(key: string): Promise<string | null> {
+    this.reads++;
     return this.data.get(key) ?? null;
   }
   async set(key: string, value: string): Promise<void> {
+    this.mutate();
     if (this.fail?.(key, value)) throw new Error('keychain unavailable');
     this.data.set(key, value);
     this.writes.push({ key, value });
   }
   async remove(key: string): Promise<void> {
+    this.mutate();
     this.data.delete(key);
   }
 }
@@ -170,4 +179,131 @@ test('serialized writes cannot resurrect an earlier pending command after acknow
   assert.equal((await second).ok, true);
   assert.deepEqual(await vault.pending(desktop), { ok: true, value: null });
   assert.equal(driver.data.size, 0);
+});
+
+test('concurrent catalog edits preserve distinct pairings and observe removal order', async () => {
+  const driver = new MemorySecrets();
+  const vault = new Vault(driver, randomUUID, false);
+  const results = await Promise.all([vault.saveHost(desktop), vault.saveHost(tasks)]);
+  assert.ok(results.every((result) => result.ok));
+  assert.deepEqual(await new Vault(driver, randomUUID, false).hosts(), {
+    ok: true,
+    value: [desktop, tasks],
+  });
+  const other = { ...tasks, id: randomUUID() };
+  const edits = await Promise.all([vault.removeHost(desktop.id), vault.saveHost(other)]);
+  assert.ok(edits.every((result) => result.ok));
+  assert.deepEqual(await vault.hosts(), { ok: true, value: [tasks, other] });
+});
+
+// Every committed record must have exactly its declared parts. No previous
+// generation, uncommitted part, or recovery metadata may survive a clean launch.
+function checkKeys(driver: MemorySecrets, records: string[]) {
+  const expected = new Set(records);
+  for (const key of records) {
+    const { generation, count } = JSON.parse(driver.data.get(key)!);
+    for (let i = 0; i < count; i++) expected.add(`${key}.${generation}.${i}`);
+  }
+  assert.deepEqual(new Set(driver.data.keys()), expected);
+}
+
+test('restart finishes interrupted host removal at every mutation boundary', async () => {
+  const initial = new MemorySecrets();
+  const vault = new Vault(initial, randomUUID, false);
+  await vault.saveHost(desktop);
+  await vault.saveHost(tasks);
+  await vault.savePending(desktop, command);
+  await vault.saveDrafts(desktop, { thread: 'private '.repeat(100) });
+  await vault.saveTaskPending(tasks, { id: command.id, description: 'Stop', at: 2 });
+  // Count the actual mutations, then cut power before each one in turn.
+  const snapshot = new Map(initial.data);
+  initial.mutations = 0;
+  assert.ok((await vault.removeHost(desktop.id)).ok);
+  for (let cut = 1; cut <= initial.mutations; cut++) {
+    const driver = new MemorySecrets();
+    for (const [key, value] of snapshot) driver.data.set(key, value);
+    driver.interruptAt = cut;
+    const result = await new Vault(driver, randomUUID, false).removeHost(desktop.id);
+    assert.equal(result.ok, false, `cut ${cut}`);
+    driver.interruptAt = Infinity;
+    const reopened = new Vault(driver, randomUUID, false);
+    if (cut === 1) {
+      // No intent persisted, so the original pairing must be intact.
+      assert.deepEqual(await reopened.hosts(), { ok: true, value: [desktop, tasks] });
+      assert.deepEqual(driver.data, snapshot);
+      continue;
+    }
+    assert.deepEqual(await reopened.hosts(), { ok: true, value: [tasks] }, `cut ${cut}`);
+    checkKeys(driver, ['bruhs.catalog', `bruhs.host.${tasks.id}`, `bruhs.task-pending.${tasks.id}`]);
+    assert.ok([...driver.data.values()].every((value) => !value.includes(desktop.token)));
+  }
+});
+
+test('interrupted pairing never leaves a revoked credential or orphaned shards', async () => {
+  const initial = new MemorySecrets();
+  const vault = new Vault(initial, randomUUID, false);
+  await vault.saveHost(tasks);
+  const snapshot = new Map(initial.data);
+  initial.mutations = 0;
+  assert.ok((await vault.saveHost(desktop)).ok);
+  for (let cut = 1; cut <= initial.mutations; cut++) {
+    const driver = new MemorySecrets();
+    for (const [key, value] of snapshot) driver.data.set(key, value);
+    driver.interruptAt = cut;
+    const result = await new Vault(driver, randomUUID, false).saveHost(desktop);
+    assert.equal(result.ok, false, `cut ${cut}`);
+    driver.interruptAt = Infinity;
+    const reopened = new Vault(driver, randomUUID, false);
+    assert.deepEqual(await reopened.hosts(), { ok: true, value: [tasks] }, `cut ${cut}`);
+    checkKeys(driver, ['bruhs.catalog', `bruhs.host.${tasks.id}`]);
+  }
+});
+
+test('a queued draft save cannot recreate data for a forgotten host', async () => {
+  const driver = new MemorySecrets();
+  const vault = new Vault(driver, randomUUID, false);
+  await vault.saveHost(desktop);
+  const removed = vault.removeHost(desktop.id);
+  const late = vault.saveDrafts(desktop, { thread: 'delayed save' });
+  assert.ok((await removed).ok);
+  assert.equal((await late).ok, false);
+  checkKeys(driver, ['bruhs.catalog']);
+});
+
+test('autosaves reuse catalog ids until another vault edits the same driver', async () => {
+  const driver = new MemorySecrets();
+  const vault = new Vault(driver, randomUUID, false);
+  await vault.saveHost(tasks);
+  driver.reads = 0;
+  assert.ok((await vault.saveDrafts(tasks, { thread: 'draft' })).ok);
+  assert.equal(driver.reads, 1, 'only the old draft pointer is needed');
+  const other = new Vault(driver, randomUUID, false);
+  assert.ok((await other.removeHost(tasks.id)).ok);
+  assert.equal((await vault.saveDrafts(tasks, { thread: 'late' })).ok, false);
+  checkKeys(driver, ['bruhs.catalog']);
+});
+
+test('a committed pending command survives deferred journal cleanup and can be cleared', async () => {
+  const driver = new MemorySecrets();
+  const vault = new Vault(driver, randomUUID, false);
+  assert.ok((await vault.saveHost(tasks)).ok);
+  const marker = { id: command.id, description: 'Stop', at: 1 };
+  const remove = driver.remove.bind(driver);
+  let shouldFail = true;
+  driver.remove = async (key) => {
+    if (key === 'bruhs.write' && shouldFail) {
+      shouldFail = false;
+      throw new Error('cleanup interrupted');
+    }
+    await remove(key);
+  };
+  assert.ok((await vault.saveTaskPending(tasks, marker)).ok);
+  assert.ok(driver.data.has('bruhs.write'));
+  assert.deepEqual(await vault.taskPending(tasks), { ok: true, value: marker });
+  checkKeys(driver, ['bruhs.catalog', `bruhs.host.${tasks.id}`, `bruhs.task-pending.${tasks.id}`]);
+  shouldFail = true;
+  assert.ok((await vault.saveTaskPending(tasks, null)).ok);
+  const reopened = new Vault(driver, randomUUID, false);
+  assert.deepEqual(await reopened.taskPending(tasks), { ok: true, value: null });
+  checkKeys(driver, ['bruhs.catalog', `bruhs.host.${tasks.id}`]);
 });
