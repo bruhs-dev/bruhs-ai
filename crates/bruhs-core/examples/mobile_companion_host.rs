@@ -3,7 +3,8 @@
 mod tasks;
 use bruhs_core::mobile::{
     authority::{MobileAuthority, MobileLaunch},
-    MobileError, MobileHost, MobileHostConfig, MobilePending, MobileResult, MobileTransport,
+    MobileError, MobileHost, MobileHostConfig, MobileIdentity, MobilePending, MobileResult,
+    MobileTransport,
 };
 use bruhs_models::{mobile::*, Uuid};
 use sha2::{Digest as _, Sha256};
@@ -165,7 +166,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mobile"),
         PathBuf::from,
     );
-    let (host, mut requests) = MobileHost::start(
+    // `--pinned`: Bruhs Connect on loopback, no CA. `--same-network`: Bruhs Connect on
+    // this computer's networks at its `.local` name, for a real phone on the same Wi-Fi.
+    let same_network = std::env::args().any(|arg| arg == "--same-network");
+    let pinned = same_network || std::env::args().any(|arg| arg == "--pinned");
+    let config = if pinned {
+        let identity = MobileIdentity::load_or_create(&tmp.path().join("identity.json"))?;
+        let (bind, origin) = if same_network {
+            (
+                std::net::SocketAddr::from((
+                    std::net::Ipv6Addr::UNSPECIFIED,
+                    bruhs_core::mobile::CONNECT_PORT,
+                )),
+                bruhs_core::mobile::same_network_origin(bruhs_core::mobile::CONNECT_PORT)?,
+            )
+        } else {
+            ("127.0.0.1:0".parse()?, "https://localhost:0".parse()?)
+        };
+        MobileHostConfig {
+            bind,
+            origin,
+            transport: MobileTransport::Pinned(identity),
+        }
+    } else {
         MobileHostConfig {
             bind: "127.0.0.1:0".parse()?,
             origin: "https://localhost:0".parse()?,
@@ -173,12 +196,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 certificate: certs.join("localhost.pem"),
                 private_key: certs.join("localhost-test-key.pem"),
             },
-        },
-        authority.clone(),
-    )
-    .await?;
-    let offer = authority.begin_pairing(
-        host.origin(),
+        }
+    };
+    let (host, mut requests) = MobileHost::start(config, authority.clone()).await?;
+    let offer = host.begin_pairing(
         [
             MobileScope::Read,
             MobileScope::Diff,

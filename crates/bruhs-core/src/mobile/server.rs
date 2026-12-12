@@ -41,6 +41,9 @@ pub enum MobileTransport {
         certificate: PathBuf,
         private_key: PathBuf,
     },
+    /// Bruhs Connect: TLS 1.3 with the desktop's raw public key (RFC 7250).
+    /// Phones pin its hash from the pairing link, so no certificate authority is involved.
+    Pinned(super::MobileIdentity),
 }
 pub struct MobileHostConfig {
     pub bind: SocketAddr,
@@ -50,6 +53,7 @@ pub struct MobileHostConfig {
 pub struct MobileHost {
     authority: MobileAuthority,
     origin: Url,
+    pin: Option<HostPin>,
     address: SocketAddr,
     worker: JoinHandle<()>,
 }
@@ -83,8 +87,22 @@ impl MobileHost {
                         .map_err(|_| config_error())??,
                 )
             }
+            MobileTransport::Pinned(identity) => {
+                Some(TlsAcceptor::from(Arc::new(identity.server_config()?)))
+            }
         };
-        let listener = TcpListener::bind(config.bind).await.map_err(|_| {
+        let pin = match &config.transport {
+            MobileTransport::Pinned(identity) => Some(identity.pin()),
+            _ => None,
+        };
+        let listener = match TcpListener::bind(config.bind).await {
+            // A dual-stack `[::]` bind needs IPv6; without it, listen on IPv4 alone.
+            Err(_) if config.bind.ip() == std::net::Ipv6Addr::UNSPECIFIED => {
+                TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, config.bind.port())).await
+            }
+            result => result,
+        }
+        .map_err(|_| {
             MobileError::Invalid(
                 "The mobile address cannot be opened. Check its interface and port.".into(),
             )
@@ -114,6 +132,7 @@ impl MobileHost {
             Self {
                 authority,
                 origin,
+                pin,
                 address,
                 worker,
             },
@@ -125,6 +144,29 @@ impl MobileHost {
     }
     pub fn origin(&self) -> &Url {
         &self.origin
+    }
+    /// The key phones pin, when this host serves Bruhs Connect.
+    pub fn pin(&self) -> Option<HostPin> {
+        self.pin
+    }
+    /// Starts a one-use pairing whose link carries this host's pin, if it has one.
+    pub fn begin_pairing(
+        &self,
+        scopes: MobileScopes,
+        lifetime: Duration,
+    ) -> MobileResult<MobilePairingOffer> {
+        let addresses = if self.pin.is_some() && self.address.ip().is_unspecified() {
+            super::identity::network_addresses()
+        } else {
+            Vec::new()
+        };
+        self.authority.begin_pairing_with(
+            &self.origin,
+            scopes,
+            lifetime,
+            self.pin.as_ref(),
+            &addresses,
+        )
     }
     pub fn address(&self) -> SocketAddr {
         self.address

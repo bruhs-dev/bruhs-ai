@@ -53,6 +53,8 @@ fn host(authority: Authority) -> Host {
         name: "Computer".into(),
         token: "device".into(),
         expires_at_ms: None,
+        pin: None,
+        addresses: Vec::new(),
     }
 }
 #[test]

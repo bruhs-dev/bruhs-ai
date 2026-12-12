@@ -204,7 +204,7 @@ impl Workspace {
             tailscale_configured || !matches!(self.mobile.connection, Connection::Off),
         )
         .activate(cx, |this, window, cx| {
-            this.mobile.proxy = true;
+            this.mobile.mode = PhoneMode::HttpsProxy;
             this.mobile.origin.update(cx, |input, cx| {
                 input.set_value(TAILSCALE_TEMPLATE, window, cx);
                 input.set_selected_range("https://".len()..input.value().len(), cx);
@@ -286,6 +286,21 @@ impl Workspace {
                     ),
             );
         let mut rows = Vec::new();
+        rows.push(
+            self.settings_row(
+                "settings-access-connect-reset",
+                "Reset same-network key",
+                "Make a new key for same-network phone access. Every phone paired that way must pair again.",
+                control(
+                    "access-connect-reset",
+                    "Reset key",
+                    !matches!(self.mobile.connection, Connection::Off),
+                )
+                .debug_selector(|| "access-connect-reset".into())
+                .activate(cx, |this, _, cx| this.reset_connect_key(cx))
+                .into_any_element(),
+            ),
+        );
         if matches!(self.mobile.connection, Connection::Off) {
             rows.push(
                 self.stacked_settings_row(
@@ -371,16 +386,24 @@ impl Workspace {
             .gap_1()
             .child(note("Transport"))
             .child({
-                const MODES: [(&str, &str, bool); 2] = [
-                    ("mobile-https-proxy", "HTTPS proxy", true),
-                    ("mobile-direct-tls", "Direct TLS", false),
+                const MODES: [(&str, &str, PhoneMode); 3] = [
+                    (
+                        "mobile-same-network",
+                        "Same network",
+                        PhoneMode::SameNetwork,
+                    ),
+                    ("mobile-https-proxy", "HTTPS proxy", PhoneMode::HttpsProxy),
+                    ("mobile-direct-tls", "Direct TLS", PhoneMode::DirectTls),
                 ];
                 let view = cx.entity().downgrade();
                 bruhs_ui::tabs::Tabs::new(
                     "mobile-mode",
                     "Phone network transport",
                     bruhs_ui::tabs::TabStyle::Segmented,
-                    usize::from(!self.mobile.proxy),
+                    MODES
+                        .iter()
+                        .position(|(_, _, mode)| *mode == self.mobile.mode)
+                        .unwrap_or(0),
                 )
                 .radio()
                 .fill()
@@ -390,15 +413,16 @@ impl Workspace {
                         .child(label)
                 }))
                 .on_select(move |index, _, cx| {
-                    if let Some(&(_, _, proxy)) = MODES.get(index) {
+                    if let Some(&(_, _, mode)) = MODES.get(index) {
                         view.update(cx, |this, cx| {
-                            this.mobile.proxy = proxy;
+                            this.mobile.mode = mode;
                             cx.notify();
                         })
                         .ok();
                     }
                 })
             });
+        let same_network = self.mobile.mode == PhoneMode::SameNetwork;
         div()
             .w_full()
             .flex()
@@ -410,17 +434,25 @@ impl Workspace {
                     .flex_wrap()
                     .items_end()
                     .gap_4()
-                    .child(
-                        field("Listen address", &self.mobile.bind, false)
-                            .w(px(270.))
-                            .max_w_full(),
-                    )
-                    .child(mode.w(px(200.)).max_w_full()),
+                    .when(!same_network, |row| {
+                        row.child(
+                            field("Listen address", &self.mobile.bind, false)
+                                .w(px(270.))
+                                .max_w_full(),
+                        )
+                    })
+                    .child(mode.w(px(320.)).max_w_full()),
             )
-            .when(self.mobile.proxy, |el| {
+            .when(same_network, |el| {
+                el.child(note(format!(
+                    "Listens on port {} on this computer's networks. The phone trusts only this computer's key, carried in the pairing QR.",
+                    bruhs_core::mobile::CONNECT_PORT
+                )))
+            })
+            .when(self.mobile.mode == PhoneMode::HttpsProxy, |el| {
                 el.child(note("HTTPS proxy mode listens on loopback only."))
             })
-            .when(!self.mobile.proxy, |el| {
+            .when(self.mobile.mode == PhoneMode::DirectTls, |el| {
                 el.child(
                     div()
                         .flex()
@@ -463,6 +495,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_3();
+        let same_network = self.mobile.mode == PhoneMode::SameNetwork;
         if off {
             body = body
                 .child(
@@ -471,11 +504,13 @@ impl Workspace {
                         .flex_wrap()
                         .items_end()
                         .gap_2()
-                        .child(
-                            field("HTTPS address", &self.mobile.origin, false)
-                                .w(px(360.))
-                                .max_w_full(),
-                        )
+                        .when(!same_network, |row| {
+                            row.child(
+                                field("HTTPS address", &self.mobile.origin, false)
+                                    .w(px(360.))
+                                    .max_w_full(),
+                            )
+                        })
                         .child(
                             web_button(
                                 "mobile-start",
@@ -489,9 +524,11 @@ impl Workspace {
                         ),
                 )
                 .when(self.mobile.error.is_none(), |body| {
-                    body.child(note(
-                        "Use an HTTPS address your phone trusts, then pair with a QR code.",
-                    ))
+                    body.child(note(if same_network {
+                        "Pair a phone on the same Wi-Fi with a QR code. No certificate or tunnel needed."
+                    } else {
+                        "Use an HTTPS address your phone trusts, then pair with a QR code."
+                    }))
                 })
                 .when(!self.settings_visible(), |body| {
                     body.child(self.phone_network_fields(cx))
@@ -507,7 +544,11 @@ impl Workspace {
                     .child(
                         div()
                             .min_w_0()
-                            .child(div().child("Phone access is on"))
+                            .child(div().child(if host.pin().is_some() {
+                                "Phone access is on for this network"
+                            } else {
+                                "Phone access is on"
+                            }))
                             .child(note(host.origin().to_string()))
                             .child(note(format!("Listening on {}", host.address()))),
                     )
@@ -568,49 +609,31 @@ impl Workspace {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .id("mobile-pair-lifetime")
-                                .relative()
-                                .w(px(112.))
-                                .max_w_full()
-                                .tooltip(|window, cx| {
-                                    bruhs_ui::tooltip::Tooltip::new("Device lifetime (1–24 hours)")
-                                        .build(window, cx)
+                        .child(note("Signs out after"))
+                        .child({
+                            let view = cx.entity().downgrade();
+                            bruhs_ui::tabs::Tabs::new(
+                                "mobile-pair-lifetime",
+                                "Sign the device out after this long unused",
+                                bruhs_ui::tabs::TabStyle::Segmented,
+                                self.mobile.lifetime,
+                            )
+                            .radio()
+                            .items(LIFETIMES.map(|(id, label, _)| {
+                                bruhs_ui::tabs::TabItem::new(id, label)
+                                    .debug_selector(id)
+                                    .child(label)
+                            }))
+                            .on_select(move |index, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    if this.mobile.offer.is_none() && index < LIFETIMES.len() {
+                                        this.mobile.lifetime = index;
+                                        cx.notify();
+                                    }
                                 })
-                                .child(
-                                    Input::new(&self.mobile.hours)
-                                        .aria_label("Device lifetime (1–24 hours)")
-                                        .disabled(offering)
-                                        .pl(px(30.))
-                                        .pr(px(48.)),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .left(px(9.))
-                                        .flex()
-                                        .items_center()
-                                        .child(
-                                            svg()
-                                                .path(bruhs_ui::icons::CLOCK)
-                                                .size(px(14.))
-                                                .text_color(theme::rambutan_400()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .right(px(9.))
-                                        .flex()
-                                        .items_center()
-                                        .child(note("hours")),
-                                ),
-                        )
+                                .ok();
+                            })
+                        })
                         .child(
                             web_button(
                                 "mobile-pair",
@@ -626,7 +649,11 @@ impl Workspace {
             if let Some((_, qr)) = &self.mobile.offer {
                 let qr = qr.clone();
                 let side = (qr.size + 8).to_f32_lossy() * 4.0;
-                body=body.child(note("Scan now. This one-use QR expires in five minutes. Tokens expire at the selected lifetime or when the desktop restarts."))
+                body=body.child(note(if host.pin().is_some() {
+                    "Scan with the Bruhs app on a phone on this Wi-Fi. This one-use QR expires in five minutes. The phone stays paired while it is used."
+                } else {
+                    "Scan now. This one-use QR expires in five minutes. The phone stays paired while it is used."
+                }))
                     .child(canvas(|_,_,_|{},move|bounds,(),window,_|{
                         window.paint_quad(fill(bounds,rgb(0xffffff)));
                         for y in 0..qr.size {for x in 0..qr.size {if qr.modules[y*qr.size+x] {
@@ -640,7 +667,11 @@ impl Workspace {
             }
             match host.authority().devices() {
                 Ok(devices) => {
-                    body = body.child(note("Paired devices (restart requires pairing again)"));
+                    body = body.child(note(if host.pin().is_some() {
+                        "Paired devices"
+                    } else {
+                        "Paired devices (restart requires pairing again)"
+                    }));
                     if devices.is_empty() {
                         body = body.child(note("No devices paired."));
                     }

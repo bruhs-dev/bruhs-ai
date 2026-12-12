@@ -94,6 +94,10 @@ pub async fn pair_desktop(
             content_type: Some("application/json"),
             deadline: REQUEST_TIMEOUT,
             max_bytes: RESPONSE_BYTES,
+            pin: pairing.pin.map(|pin| PinnedHost {
+                pin,
+                addresses: pairing.addresses.clone(),
+            }),
         },
     )
     .await?;
@@ -131,6 +135,7 @@ impl<T: Transport> HostClient<T> {
                 Authority::Tasks => TASK_RESPONSE_BYTES,
             },
             deadline: REQUEST_TIMEOUT,
+            pin: self.host.pinned(),
         })
     }
     async fn get<R: DeserializeOwned>(&self, path: &str) -> ClientResult<R> {

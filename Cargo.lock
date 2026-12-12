@@ -979,6 +979,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "bruhs-backup",
+ "bruhs-mobile-client",
  "bruhs-mock-http",
  "bruhs-models",
  "bruhs-os",
@@ -1003,6 +1004,7 @@ dependencies = [
  "proptest",
  "reqwest",
  "resvg",
+ "ring",
  "rusqlite",
  "rustix 1.1.6",
  "serde",

@@ -75,6 +75,9 @@ fn secret(offer: &MobilePairingOffer) -> String {
         .unwrap()
         .strip_prefix("pair=")
         .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
         .to_string()
 }
 fn command(sequence: u64) -> MobileCommand {
@@ -514,4 +517,93 @@ async fn mobile_listener_release_unlocks_an_inherited_open_file_description() {
     let reopened = f.reopen().await;
     assert!(reopened.authenticate(&issued.token).is_ok());
     drop(inherited);
+}
+
+/// Bruhs Connect: a device stays paired while it is used, renewing to its full
+/// lifetime, survives a restart under the same persistent owner, and is signed
+/// out once it goes a full lifetime unused.
+#[tokio::test]
+async fn used_devices_renew_persist_and_lapse_after_a_full_lifetime_unused() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("private/devices.json");
+    let clock = Arc::new(Clock(AtomicI64::new(1_000_000)));
+    let owner = Uuid::new_v4();
+    let open = || {
+        MobileAuthority::open_with_clock(
+            path.clone(),
+            MobileLaunch::persistent(owner),
+            clock.clone(),
+        )
+    };
+    let authority = open().await.unwrap();
+    assert!(authority
+        .begin_pairing(
+            &url::Url::parse("https://localhost/").unwrap(),
+            [MobileScope::Read].into(),
+            MAX_DEVICE_LIFETIME + Duration::from_secs(1),
+        )
+        .is_err());
+    let offer = authority
+        .begin_pairing_with(
+            &url::Url::parse("https://localhost/").unwrap(),
+            [MobileScope::Read].into(),
+            Duration::from_secs(2 * 24 * 60 * 60),
+            Some(&bruhs_models::mobile::HostPin::of_public_key(b"key")),
+            &["192.168.1.20".parse().unwrap()],
+        )
+        .unwrap();
+    let fragment = url::Url::parse(&offer.url)
+        .unwrap()
+        .fragment()
+        .unwrap()
+        .to_owned();
+    assert!(fragment.starts_with("pair="));
+    assert!(fragment.ends_with(&format!(
+        "&pin={}&addr=192.168.1.20",
+        bruhs_models::mobile::HostPin::of_public_key(b"key")
+    )));
+    let issued = authority
+        .pair(MobilePairInput {
+            secret: secret(&offer),
+            name: "Phone".into(),
+        })
+        .await
+        .unwrap();
+    let first_expiry = issued.device.expires_at_ms;
+    // Used every 1.5 days for 6 days: never lapses, each use renews.
+    for _ in 0..4 {
+        clock.0.fetch_add(DAY * 3 / 2, Ordering::AcqRel);
+        authority.authenticate(&issued.token).unwrap();
+    }
+    let renewed = authority.devices().unwrap()[0].expires_at_ms;
+    assert_eq!(renewed, clock.now_ms() + 2 * DAY);
+    assert!(renewed > first_expiry);
+    // The renewal is written in the background; wait for it, then restart.
+    let mut written = false;
+    for _ in 0..100 {
+        let bytes = std::fs::read(&path).unwrap();
+        let catalog: Catalog = serde_json::from_slice(&bytes).unwrap();
+        if catalog
+            .devices
+            .values()
+            .next()
+            .unwrap()
+            .device
+            .expires_at_ms
+            == renewed
+        {
+            written = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(written, "the renewed expiry must reach disk");
+    authority.release().await;
+    let authority = open().await.unwrap();
+    authority.authenticate(&issued.token).unwrap();
+    // A full lifetime unused signs it out.
+    clock.0.fetch_add(2 * DAY + 1, Ordering::AcqRel);
+    assert!(authority.authenticate(&issued.token).is_err());
+    authority.release().await;
 }

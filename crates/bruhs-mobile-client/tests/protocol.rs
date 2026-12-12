@@ -15,6 +15,8 @@ fn host(origin: String, authority: Authority) -> Host {
         authority,
         token: "private-token".into(),
         expires_at_ms: None,
+        pin: None,
+        addresses: Vec::new(),
     }
 }
 fn command() -> MobileCommand {
@@ -81,6 +83,37 @@ fn roots_links_and_scoped_routes() {
     ] {
         assert!(parse_pairing(&invalid, false).is_err())
     }
+    let pin = "ab".repeat(32);
+    let pinned = format!("{link}&pin={pin}");
+    let deep = url::Url::parse_with_params("bruhs://pair", [("url", &pinned)]).unwrap();
+    for valid in [&pinned, deep.as_str()] {
+        let p = parse_pairing(valid, false).unwrap();
+        assert_eq!(p.secret, secret);
+        assert_eq!(p.pin.map(|pin| pin.to_string()), Some(pin.clone()));
+    }
+    assert!(parse_pairing(&link, false).unwrap().pin.is_none());
+    for invalid in [
+        format!("{link}&pin={}", "AB".repeat(32)),
+        format!("{link}&pin={}", "ab".repeat(31)),
+        format!("{pinned}&pin={pin}"),
+        format!("{pinned}&other=x"),
+        format!("{}/#pin={pin}&pair={secret}", host.origin),
+        format!("http://localhost/#pair={secret}&pin={pin}"),
+    ] {
+        assert!(parse_pairing(&invalid, true).is_err(), "{invalid}")
+    }
+    let saved = Host {
+        pin: Some(pin.clone()),
+        ..host.clone()
+    };
+    assert!(saved.validate(false).is_ok());
+    assert_eq!(saved.host_pin().map(|p| p.to_string()), Some(pin));
+    assert!(Host {
+        pin: Some("not-a-pin".into()),
+        ..host.clone()
+    }
+    .validate(false)
+    .is_err());
     assert!(!format!("{host:?}").contains(&host.token));
     for path in [
         "//example.com",
@@ -204,6 +237,8 @@ async fn host_reads_pairing_and_exact_retries_over_http() {
     let pairing = Pairing {
         origin: server.uri(),
         secret: "s".repeat(43),
+        pin: None,
+        addresses: Vec::new(),
     };
     assert_eq!(
         pair_desktop(&transport, &pairing, "Phone", true)
@@ -278,6 +313,7 @@ async fn transport_enforces_deadline_redirect_and_inclusive_byte_cap() {
             content_type: None,
             max_bytes: cap,
             deadline,
+            pin: None,
         })
     };
     for (route, reply) in [

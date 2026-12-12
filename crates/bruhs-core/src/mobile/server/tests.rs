@@ -321,3 +321,172 @@ fn mobile_plain_proxy_cannot_listen_on_the_network() {
     };
     assert!(validate_config(&config).is_err());
 }
+
+/// Bruhs Connect end to end over real TLS: the phone's own transport pins the
+/// desktop's raw public key from the pairing link, a wrong pin or an ordinary
+/// trust store cannot connect, and the device survives a desktop restart.
+#[tokio::test]
+async fn bruhs_connect_pins_the_raw_key_and_keeps_devices_across_restarts() {
+    use bruhs_mobile_client::{
+        client::{pair_desktop, HostClient},
+        host::{parse_pairing, Authority, Host},
+        transport::HttpsTransport,
+        FailureKind,
+    };
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let identity_path = root.path().join("private/identity.json");
+    let devices = root.path().join("private/devices.json");
+    let start = |identity: super::super::MobileIdentity, port: u16| {
+        let devices = devices.clone();
+        async move {
+            let authority =
+                MobileAuthority::open(devices, MobileLaunch::persistent(identity.owner()))
+                    .await
+                    .unwrap();
+            let (host, requests) = MobileHost::start(
+                MobileHostConfig {
+                    bind: SocketAddr::from(([127, 0, 0, 1], port)),
+                    origin: Url::parse(&format!("https://localhost:{port}/")).unwrap(),
+                    transport: MobileTransport::Pinned(identity),
+                },
+                authority,
+            )
+            .await
+            .unwrap();
+            (host, requests)
+        }
+    };
+    let identity = super::super::MobileIdentity::load_or_create(&identity_path).unwrap();
+    let (host, _requests) = start(identity.clone(), 0).await;
+    assert_eq!(host.pin(), Some(identity.pin()));
+    let port = host.address().port();
+    let offer = host
+        .begin_pairing([MobileScope::Read].into(), Duration::from_secs(60 * 60))
+        .unwrap();
+    let pairing = parse_pairing(&offer.url, false).unwrap();
+    assert_eq!(pairing.pin, Some(identity.pin()));
+
+    let phone = HttpsTransport::new().unwrap();
+    // A phone that trusts only its system store cannot reach the raw-key listener.
+    let unpinned = bruhs_mobile_client::host::Pairing {
+        origin: pairing.origin.clone(),
+        secret: pairing.secret.clone(),
+        pin: None,
+        addresses: Vec::new(),
+    };
+    let refused = pair_desktop(&phone, &unpinned, "Phone", false)
+        .await
+        .err()
+        .expect("the listener must refuse this phone");
+    assert_eq!(refused.kind, FailureKind::Network);
+    // Nor can one holding a different desktop's pin.
+    let stranger =
+        super::super::MobileIdentity::load_or_create(&root.path().join("other/identity.json"))
+            .unwrap();
+    let wrong = bruhs_mobile_client::host::Pairing {
+        origin: pairing.origin.clone(),
+        secret: pairing.secret.clone(),
+        pin: Some(stranger.pin()),
+        addresses: Vec::new(),
+    };
+    let refused = pair_desktop(&phone, &wrong, "Phone", false)
+        .await
+        .err()
+        .expect("the listener must refuse this phone");
+    assert_eq!(refused.kind, FailureKind::Network);
+    // Neither attempt reached the desktop, so the one-use offer is still open.
+    assert!(host.authority().pairing_pending(offer.id));
+
+    let paired = pair_desktop(&phone, &pairing, "Phone", false)
+        .await
+        .unwrap();
+    let saved = Host {
+        id: paired.device.id,
+        name: "Laptop".into(),
+        origin: pairing.origin.clone(),
+        authority: Authority::Desktop,
+        token: paired.token.clone(),
+        expires_at_ms: Some(paired.device.expires_at_ms),
+        pin: Some(identity.pin().to_string()),
+        addresses: pairing.addresses.clone(),
+    };
+    let client = HostClient::new(saved.clone(), phone.clone(), false).unwrap();
+    assert_eq!(client.session().await.unwrap().device.id, paired.device.id);
+
+    // Restart the desktop: same key from disk, same port, same device.
+    host.shutdown().await;
+    let reloaded = super::super::MobileIdentity::load_or_create(&identity_path).unwrap();
+    assert_eq!(reloaded.pin(), identity.pin());
+    let (host, _requests) = start(reloaded, port).await;
+    let client = HostClient::new(saved, HttpsTransport::new().unwrap(), false).unwrap();
+    assert_eq!(client.session().await.unwrap().device.id, paired.device.id);
+    host.shutdown().await;
+
+    // A new identity (Reset Bruhs Connect) signs the device out.
+    super::super::MobileIdentity::reset(&identity_path).unwrap();
+    let fresh = super::super::MobileIdentity::load_or_create(&identity_path).unwrap();
+    let authority = MobileAuthority::open(devices.clone(), MobileLaunch::persistent(fresh.owner()))
+        .await
+        .unwrap();
+    assert!(authority.authenticate(&paired.token).is_err());
+    authority.release().await;
+}
+
+/// When the host's name does not resolve (multicast DNS blocked), the phone falls back
+/// to the pairing link's address hints, keeps the name for the Host check, and the
+/// pinned key still decides trust.
+#[tokio::test]
+async fn bruhs_connect_falls_back_to_address_hints_when_the_name_does_not_resolve() {
+    use bruhs_mobile_client::{
+        client::pair_desktop, host::parse_pairing, transport::HttpsTransport,
+    };
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let identity =
+        super::super::MobileIdentity::load_or_create(&root.path().join("private/identity.json"))
+            .unwrap();
+    let authority = MobileAuthority::open(
+        root.path().join("private/devices.json"),
+        MobileLaunch::persistent(identity.owner()),
+    )
+    .await
+    .unwrap();
+    let (host, _requests) = MobileHost::start(
+        MobileHostConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            // `.invalid` never resolves (RFC 6761), like a `.local` name on a network
+            // that blocks multicast.
+            origin: Url::parse("https://bruhs-connect.invalid:0/").unwrap(),
+            transport: MobileTransport::Pinned(identity.clone()),
+        },
+        authority,
+    )
+    .await
+    .unwrap();
+    let offer = host
+        .authority()
+        .begin_pairing_with(
+            host.origin(),
+            [MobileScope::Read].into(),
+            Duration::from_secs(60),
+            Some(&identity.pin()),
+            &["127.0.0.1".parse().unwrap()],
+        )
+        .unwrap();
+    assert!(
+        parse_pairing(&offer.url, false).is_err(),
+        "loopback hints are for development"
+    );
+    let pairing = parse_pairing(&offer.url, true).unwrap();
+    assert_eq!(
+        pairing.addresses,
+        vec!["127.0.0.1".parse::<std::net::IpAddr>().unwrap()]
+    );
+    let started = std::time::Instant::now();
+    let Ok(paired) = pair_desktop(&HttpsTransport::new().unwrap(), &pairing, "Phone", true).await
+    else {
+        panic!("the address hint must reach the host");
+    };
+    assert!(!paired.token.is_empty());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    host.shutdown().await;
+}

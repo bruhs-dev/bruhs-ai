@@ -2,9 +2,11 @@
 pub mod authority;
 mod broker;
 pub mod diff;
+mod identity;
 pub mod question_link;
 mod server;
 pub use broker::{MobileBroker, MobilePending, MobileQuestionFile, MobileResponder};
+pub use identity::{same_network_origin, MobileIdentity, CONNECT_PORT};
 pub use server::{MobileHost, MobileHostConfig, MobileTransport};
 use std::time::Duration;
 
@@ -13,8 +15,8 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const BROKER_CAPACITY: usize = 16;
 /// Same one-use interaction window as service OAuth login.
 pub const PAIRING_LIFETIME: Duration = Duration::from_secs(5 * 60);
-/// Explicit device interaction ceiling, matching private credential interactions.
-pub const MAX_DEVICE_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+/// Longest a paired device may go unused. Each use renews it for its full lifetime.
+pub const MAX_DEVICE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum MobileError {

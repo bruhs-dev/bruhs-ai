@@ -1,7 +1,10 @@
 use super::{ClientResult, Failure};
-use bruhs_models::Uuid;
+use bruhs_models::{
+    mobile::{HostPin, ADDR_PARAM, MAX_ADDRESS_HINTS, PAIR_PARAM, PIN_PARAM},
+    Uuid,
+};
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{fmt, net::IpAddr};
 use url::{form_urlencoded, Url};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -19,6 +22,12 @@ pub struct Host {
     pub authority: Authority,
     pub token: String,
     pub expires_at_ms: Option<i64>,
+    /// Bruhs Connect pin (64 lowercase hex); absent for hosts the device's trust store vouches for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
+    /// Bruhs Connect address hints, used when the host's `.local` name does not resolve.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<IpAddr>,
 }
 impl fmt::Debug for Host {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -33,6 +42,8 @@ impl fmt::Debug for Host {
 pub struct Pairing {
     pub origin: String,
     pub secret: String,
+    pub pin: Option<HostPin>,
+    pub addresses: Vec<IpAddr>,
 }
 impl fmt::Debug for Pairing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -87,25 +98,49 @@ pub fn parse_pairing(value: &str, development: bool) -> ClientResult<Pairing> {
             })?;
         url = parse(&target.1)?;
     }
+    let incomplete =
+        || Failure::invalid("Use the complete one-use pairing link shown on your computer.");
     let mut params = form_urlencoded::parse(url.fragment().unwrap_or_default().as_bytes());
     let secret = params
         .next()
         .filter(|(k, v)| {
-            k == "pair"
+            k == PAIR_PARAM
                 && (32..=512).contains(&v.len())
                 && v.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         })
-        .filter(|_| params.next().is_none())
-        .ok_or_else(|| {
-            Failure::invalid("Use the complete one-use pairing link shown on your computer.")
-        })?
+        .ok_or_else(incomplete)?
         .1
         .into_owned();
+    let pin = match params.next() {
+        None => None,
+        Some((k, v)) if k == PIN_PARAM => Some(HostPin::parse(&v).ok_or_else(incomplete)?),
+        Some(_) => return Err(incomplete()),
+    };
+    let mut addresses = Vec::new();
+    for (k, v) in params {
+        if pin.is_none() || k != ADDR_PARAM || addresses.len() == MAX_ADDRESS_HINTS {
+            return Err(incomplete());
+        }
+        let address: IpAddr = v.parse().map_err(|_| incomplete())?;
+        if (address.is_loopback() && !development)
+            || address.is_unspecified()
+            || address.is_multicast()
+        {
+            return Err(incomplete());
+        }
+        addresses.push(address);
+    }
     url.set_fragment(None);
+    let origin = origin_of(url.as_str(), development)?;
+    if pin.is_some() && !origin.starts_with("https://") {
+        return Err(incomplete());
+    }
     Ok(Pairing {
-        origin: origin_of(url.as_str(), development)?,
+        origin,
         secret,
+        pin,
+        addresses,
     })
 }
 
@@ -129,7 +164,23 @@ impl Host {
         if self.name.is_empty() {
             return Err(Failure::invalid("Enter a host name."));
         }
+        if self.pin.is_some() && self.host_pin().is_none() {
+            return Err(Failure::invalid(
+                "This saved host has a damaged key pin. Remove it and pair again.",
+            ));
+        }
         Ok(())
+    }
+    /// The parsed Bruhs Connect pin, if this host has a valid one.
+    pub fn host_pin(&self) -> Option<HostPin> {
+        self.pin.as_deref().and_then(HostPin::parse)
+    }
+    /// How to reach and trust a Bruhs Connect host, if this is one.
+    pub fn pinned(&self) -> Option<crate::transport::PinnedHost> {
+        self.host_pin().map(|pin| crate::transport::PinnedHost {
+            pin,
+            addresses: self.addresses.clone(),
+        })
     }
     pub fn request_url(&self, path: &str) -> ClientResult<Url> {
         let url = Url::parse(&self.origin)
@@ -167,5 +218,7 @@ impl Host {
             && self.origin == other.origin
             && self.authority == other.authority
             && self.token == other.token
+            && self.pin == other.pin
+            && self.addresses == other.addresses
     }
 }

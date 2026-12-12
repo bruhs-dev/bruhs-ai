@@ -65,6 +65,14 @@ impl MobileLaunch {
             failure: Self::process().0.failure.clone(),
         }))
     }
+    /// Bruhs Connect: a fixed owner id from the desktop's lasting identity, so paired
+    /// devices survive restarts. Shares the process failure boundary.
+    pub fn persistent(owner: Uuid) -> Self {
+        Self(Arc::new(LaunchState {
+            id: owner,
+            failure: Self::process().0.failure.clone(),
+        }))
+    }
     fn require(&self) -> MobileResult<()> {
         if self.0.failure.poisoned.load(Ordering::Acquire) {
             Err(MobileError::Storage)
@@ -87,6 +95,9 @@ struct DeviceRow {
     token_digest: [u8; 32],
     launch_id: Uuid,
     last: Option<CommandRow>,
+    /// Each use extends the device to now plus this lifetime. Older rows never renew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    renew_ms: Option<i64>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -344,6 +355,18 @@ impl MobileAuthority {
         scopes: MobileScopes,
         lifetime: Duration,
     ) -> MobileResult<MobilePairingOffer> {
+        self.begin_pairing_with(origin, scopes, lifetime, None, &[])
+    }
+    /// Like [`Self::begin_pairing`]; a `pin` is added to the link so the phone trusts
+    /// only this desktop's key (Bruhs Connect), with `addresses` as fallbacks for its name.
+    pub fn begin_pairing_with(
+        &self,
+        origin: &url::Url,
+        scopes: MobileScopes,
+        lifetime: Duration,
+        pin: Option<&HostPin>,
+        addresses: &[std::net::IpAddr],
+    ) -> MobileResult<MobilePairingOffer> {
         self.require_active()?;
         if !scopes.contains(&MobileScope::Read)
             || lifetime.is_zero()
@@ -351,7 +374,7 @@ impl MobileAuthority {
             || lifetime > MAX_DEVICE_LIFETIME
         {
             return Err(MobileError::Invalid(
-                "Choose Read chats and a positive device lifetime of at most one day.".into(),
+                "Choose Read chats and a positive device lifetime of at most 30 days.".into(),
             ));
         }
         if origin.scheme() != "https"
@@ -380,7 +403,14 @@ impl MobileAuthority {
             scopes,
         });
         let mut link = origin.clone();
-        link.set_fragment(Some(&format!("pair={}", secret.as_str())));
+        let mut fragment = format!("{PAIR_PARAM}={}", secret.as_str());
+        if let Some(pin) = pin {
+            fragment.push_str(&format!("&{PIN_PARAM}={pin}"));
+            for address in addresses.iter().take(MAX_ADDRESS_HINTS) {
+                fragment.push_str(&format!("&{ADDR_PARAM}={address}"));
+            }
+        }
+        link.set_fragment(Some(&fragment));
         self.changed();
         Ok(MobilePairingOffer {
             id,
@@ -419,6 +449,7 @@ impl MobileAuthority {
                 .filter(|pair| pair.expires > now && same_hash(&pair.digest, &digest))
                 .ok_or(MobileError::Unauthorized)?;
             let scopes = pair.scopes.clone();
+            let lifetime = pair.device_lifetime_ms;
             let expires = now
                 .checked_add(pair.device_lifetime_ms)
                 .ok_or(MobileError::Unauthorized)?;
@@ -455,6 +486,7 @@ impl MobileAuthority {
                     token_digest: hash(raw.as_bytes()),
                     launch_id: self.0.launch.0.id,
                     last: None,
+                    renew_ms: Some(lifetime),
                 },
             );
             device
@@ -481,8 +513,17 @@ impl MobileAuthority {
             .ok_or(MobileError::Unauthorized)?;
         require_row(row, self.0.launch.0.id, now)?;
         row.device.last_seen_ms = Some(now);
+        let renewed = renew(row, now);
         let device_id = row.device.id;
         drop(state);
+        if renewed {
+            self.changed();
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                let authority = self.clone();
+                // A failed write poisons the launch, as every other catalog write does.
+                runtime.spawn(async move { authority.persist().await });
+            }
+        }
         Ok(MobileLease {
             authority: self.clone(),
             device_id,
@@ -799,6 +840,22 @@ impl MobileLease {
             u64::try_from(remaining).map_err(|_| MobileError::Unauthorized)?,
         ))
     }
+}
+/// Slides the expiry to `now + lifetime`, at most once per 1/24 of the lifetime
+/// (and at least hourly), so steady use does not write the catalog on every request.
+fn renew(row: &mut DeviceRow, now: i64) -> bool {
+    let Some(lifetime) = row.renew_ms.filter(|lifetime| *lifetime > 0) else {
+        return false;
+    };
+    let Some(next) = now.checked_add(lifetime) else {
+        return false;
+    };
+    let step = (lifetime / 24).clamp(1, 60 * 60 * 1000);
+    if next.saturating_sub(row.device.expires_at_ms) < step {
+        return false;
+    }
+    row.device.expires_at_ms = next;
+    true
 }
 fn require_row(row: &DeviceRow, launch: Uuid, now: i64) -> MobileResult<()> {
     if row.launch_id != launch || row.device.revoked || row.device.expires_at_ms <= now {

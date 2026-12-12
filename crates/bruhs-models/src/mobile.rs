@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod markdown;
+mod pin;
 pub use markdown::*;
+pub use pin::*;
 
 /// Matches the local workspace bridge's input frame.
 pub const REQUEST_BYTES: usize = 64 * 1024;

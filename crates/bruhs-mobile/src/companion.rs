@@ -371,6 +371,8 @@ impl Companion {
                     authority: Authority::Desktop,
                     token: r.token,
                     expires_at_ms: Some(r.device.expires_at_ms),
+                    pin: p.pin.map(|pin| pin.to_string()),
+                    addresses: p.addresses,
                 })
             },
             Self::save_host,
@@ -385,6 +387,8 @@ impl Companion {
                 authority: Authority::Tasks,
                 token: self.token.value(cx).to_string(),
                 expires_at_ms: None,
+                pin: None,
+                addresses: Vec::new(),
             };
             let t = self
                 .transport

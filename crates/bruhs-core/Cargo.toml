@@ -55,6 +55,8 @@ rustix = { version = "1", features = ["fs"] }
 rusqlite = { workspace = true, features = ["backup"] }
 tokio-postgres = "=0.7.18"
 sqlparser = { version = "=0.64.0", features = ["visitor"] }
+# Bruhs Connect generates its lasting ECDSA P-256 key with ring (already in the tree via rustls).
+ring = "0.17"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 hyper = { version = "1", features = ["server", "client", "http1"] }
 # The network guard streams forwarded bodies and answers its own refusals.
@@ -84,6 +86,8 @@ portable-pty = "0.9"
 [dev-dependencies]
 axum = { workspace = true, features = ["ws"] }
 bruhs-mock-http = { workspace = true }
+# Bruhs Connect tests pair the real phone transport against the pinned listener.
+bruhs-mobile-client = { workspace = true }
 # `poll!` in tests; wiremock used to switch this on for every test build.
 futures-util = { workspace = true, features = ["async-await-macro"] }
 proptest = { workspace = true }

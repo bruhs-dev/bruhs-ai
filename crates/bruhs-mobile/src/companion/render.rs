@@ -148,6 +148,12 @@ impl Companion {
             return pane
                 .child(page_title("Pair with this computer?"))
                 .child(label("pair-origin", p.origin.clone()))
+                .when(p.pin.is_some(), |pane| {
+                    pane.child(label(
+                        "pair-pin",
+                        "Bruhs Connect: this phone will trust only this computer's key. Keep both on the same Wi-Fi.",
+                    ))
+                })
                 .child(button("Pair", true, idle, cx, |s, _, cx| s.pair(cx)))
                 .child(button("Back", false, idle, cx, back));
         }

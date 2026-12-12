@@ -6,8 +6,8 @@ mod tests;
 use super::*;
 use bruhs_core::mobile::{
     authority::{MobileAuthority, MobileLaunch, MobilePairingOffer},
-    MobileError, MobileHost, MobileHostConfig, MobilePending, MobileQr, MobileResult,
-    MobileTransport,
+    MobileError, MobileHost, MobileHostConfig, MobileIdentity, MobilePending, MobileQr,
+    MobileResult, MobileTransport,
 };
 use bruhs_models::{mobile::*, num::ToFloatLossy};
 use std::time::Duration;
@@ -84,18 +84,42 @@ enum Connection {
     },
     Stopping(bruhs_models::Uuid),
 }
+/// How phones reach this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhoneMode {
+    /// Bruhs Connect: the phone pins this computer's key. No certificate or tunnel.
+    SameNetwork,
+    /// A trusted HTTPS proxy (such as Tailscale Serve) forwards to a loopback listener.
+    HttpsProxy,
+    /// This computer serves a certificate the phone already trusts.
+    DirectTls,
+}
+/// Device lifetimes offered when pairing. Each use renews the device for its lifetime.
+const LIFETIMES: [(&str, &str, u64); 4] = [
+    ("mobile-lifetime-hour", "1 hour", 60 * 60),
+    ("mobile-lifetime-day", "1 day", 24 * 60 * 60),
+    ("mobile-lifetime-week", "7 days", 7 * 24 * 60 * 60),
+    ("mobile-lifetime-month", "30 days", 30 * 24 * 60 * 60),
+];
+/// Bruhs Connect keeps its own key and device list beside the other modes' list,
+/// so trying another mode never signs out same-network phones.
+fn connect_dir() -> MobileResult<PathBuf> {
+    crate::paths::desktop_state_file()
+        .and_then(|p| p.parent().map(|p| p.join("mobile/connect")))
+        .ok_or_else(|| MobileError::Invalid("The private app data folder is unavailable.".into()))
+}
 pub(super) struct MobileUi {
     launch: MobileLaunch,
+    mode: PhoneMode,
+    lifetime: usize,
     connection: Connection,
     origin: Entity<InputState>,
     bind: Entity<InputState>,
     certificate: Entity<InputState>,
     key: Entity<InputState>,
-    hours: Entity<InputState>,
     relay_url_input: Entity<InputState>,
     relay_notice: Option<String>,
     held_webhooks: usize,
-    proxy: bool,
     scopes: MobileScopes,
     offer: Option<(MobilePairingOffer, Arc<MobileQr>)>,
     error: Option<String>,
@@ -122,12 +146,12 @@ impl MobileUi {
             bind: field("127.0.0.1:7411", window, cx),
             certificate: field("", window, cx),
             key: field("", window, cx),
-            hours: field("8", window, cx),
             relay_url_input: cx
                 .new(|cx| InputState::new(window, cx).placeholder("https://relay.example.com")),
             relay_notice: None,
             held_webhooks: 0,
-            proxy: true,
+            mode: PhoneMode::SameNetwork,
+            lifetime: LIFETIMES.len() - 1,
             scopes: [MobileScope::Read].into(),
             offer: None,
             error: None,
@@ -179,7 +203,15 @@ impl Workspace {
         if !matches!(self.mobile.connection, Connection::Off) {
             return;
         }
+        /// What to start; Bruhs Connect's key and address are resolved off the UI thread.
+        enum Plan {
+            Configured(MobileHostConfig, PathBuf, MobileLaunch),
+            SameNetwork(PathBuf),
+        }
         let result = (|| {
+            if self.mobile.mode == PhoneMode::SameNetwork {
+                return Ok(Plan::SameNetwork(connect_dir()?));
+            }
             let bind = self.mobile.bind.read(cx).value().parse().map_err(|_| {
                 MobileError::Invalid(
                     "Enter an IP address and port, for example 127.0.0.1:7411.".into(),
@@ -188,7 +220,7 @@ impl Workspace {
             let origin = self.mobile.origin.read(cx).value().parse().map_err(|_| {
                 MobileError::Invalid("Enter an HTTPS address your phone trusts.".into())
             })?;
-            let transport = if self.mobile.proxy {
+            let transport = if self.mobile.mode == PhoneMode::HttpsProxy {
                 MobileTransport::HttpsProxy
             } else {
                 MobileTransport::DirectTls {
@@ -201,16 +233,17 @@ impl Workspace {
                 .ok_or_else(|| {
                     MobileError::Invalid("The private app data folder is unavailable.".into())
                 })?;
-            Ok::<_, MobileError>((
+            Ok::<_, MobileError>(Plan::Configured(
                 MobileHostConfig {
                     bind,
                     origin,
                     transport,
                 },
                 path,
+                self.mobile.launch.clone(),
             ))
         })();
-        let (config, path) = match result {
+        let plan = match result {
             Ok(config) => config,
             Err(error) => {
                 self.mobile.error = Some(error.to_string());
@@ -222,9 +255,36 @@ impl Workspace {
         self.mobile.connection = Connection::Starting(id);
         self.mobile.error = None;
         let (send, receive) = tokio::sync::oneshot::channel();
-        let launch = self.mobile.launch.clone();
         cx.global::<DesktopState>().runtime.spawn(async move {
             let result = async {
+                let (config, path, launch) = match plan {
+                    Plan::Configured(config, path, launch) => (config, path, launch),
+                    Plan::SameNetwork(dir) => {
+                        let (identity, origin, dir) = tokio::task::spawn_blocking(move || {
+                            let identity =
+                                MobileIdentity::load_or_create(&dir.join("identity.json"))?;
+                            let origin = bruhs_core::mobile::same_network_origin(
+                                bruhs_core::mobile::CONNECT_PORT,
+                            )?;
+                            Ok::<_, MobileError>((identity, origin, dir))
+                        })
+                        .await
+                        .map_err(|_| MobileError::Storage)??;
+                        let launch = MobileLaunch::persistent(identity.owner());
+                        (
+                            MobileHostConfig {
+                                bind: std::net::SocketAddr::from((
+                                    std::net::Ipv6Addr::UNSPECIFIED,
+                                    bruhs_core::mobile::CONNECT_PORT,
+                                )),
+                                origin,
+                                transport: MobileTransport::Pinned(identity),
+                            },
+                            dir.join("devices.json"),
+                            launch,
+                        )
+                    }
+                };
                 let authority = MobileAuthority::open(path, launch).await?;
                 match MobileHost::start(config, authority.clone()).await {
                     Ok(host) => Ok(host),
@@ -334,19 +394,12 @@ impl Workspace {
         self.close_mobile_offer();
         let result = (|| {
             let host = self.mobile.host().ok_or(MobileError::Disabled)?;
-            let hours: u64 = self.mobile.hours.read(cx).value().parse().map_err(|_| {
-                MobileError::Invalid("Choose a device lifetime from 1 to 24 hours.".into())
-            })?;
-            if !(1..=24).contains(&hours) {
-                return Err(MobileError::Invalid(
-                    "Choose a device lifetime from 1 to 24 hours.".into(),
-                ));
-            }
-            let offer = host.authority().begin_pairing(
-                host.origin(),
-                self.mobile.scopes.clone(),
-                Duration::from_secs(hours * 60 * 60),
-            )?;
+            let (_, _, seconds) = LIFETIMES
+                .get(self.mobile.lifetime)
+                .copied()
+                .ok_or_else(|| MobileError::Invalid("Choose a device lifetime.".into()))?;
+            let offer =
+                host.begin_pairing(self.mobile.scopes.clone(), Duration::from_secs(seconds))?;
             match MobileQr::encode(&offer) {
                 Ok(qr) => Ok((offer, Arc::new(qr))),
                 Err(error) => {
@@ -379,6 +432,24 @@ impl Workspace {
             }
             Err(error) => self.mobile.error = Some(error.to_string()),
         }
+        cx.notify();
+    }
+    pub(super) fn smoke_mobile_start(&mut self, cx: &mut Context<'_, Self>) {
+        self.start_mobile(cx);
+    }
+    pub(super) fn smoke_mobile_pair(&mut self, cx: &mut Context<'_, Self>) {
+        self.offer_mobile(cx);
+    }
+    /// Deletes the Bruhs Connect key; the next same-network start makes a new one,
+    /// and its new owner id signs out every phone paired with the old key.
+    fn reset_connect_key(&mut self, cx: &mut Context<'_, Self>) {
+        if !matches!(self.mobile.connection, Connection::Off) {
+            return;
+        }
+        self.mobile.error = connect_dir()
+            .and_then(|dir| MobileIdentity::reset(&dir.join("identity.json")))
+            .err()
+            .map(|error| error.to_string());
         cx.notify();
     }
     fn revoke_mobile(&mut self, id: bruhs_models::Uuid, cx: &mut Context<'_, Self>) {

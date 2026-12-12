@@ -1405,6 +1405,9 @@ impl Workspace {
             }
             "linked-thread-hero" => self.smoke_seed_linked_thread(false, window, cx),
             "linked-thread-conversation" => self.smoke_seed_linked_thread(true, window, cx),
+            // Phone access (Bruhs Connect): start the listener, then show the QR.
+            "mobile-start" => self.smoke_mobile_start(cx),
+            "mobile-pair" => self.smoke_mobile_pair(cx),
             "sidebar-apps-menu" => {
                 self.sidebar_visible = true;
                 self.sidebar_apps_open = true;
