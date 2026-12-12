@@ -20,6 +20,13 @@ updates:
       # unification with `aes-gcm = "0.10.3"`; keep aligned until aes-gcm upgrades.
       - dependency-name: aes
         versions: [">= 0.9.0"]
-      # bruhs-core uses `markup5ever_rcdom = "0.3"` which requires `html5ever 0.27`.
-      - dependency-name: html5ever
-        versions: [">= 0.28.0"]
+
+  - package-ecosystem: npm
+    directories:
+      - /site
+      - /mobile-expo
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-patch:
+        update-types: ["minor", "patch"]
