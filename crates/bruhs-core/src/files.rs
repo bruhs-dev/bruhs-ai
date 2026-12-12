@@ -198,6 +198,16 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+// Partition first so that a broad query sorts only the visible page.
+// Both callers break ties by name or path, independent of input order.
+fn keep_best<T>(items: &mut Vec<T>, count: usize, compare: impl Fn(&T, &T) -> std::cmp::Ordering) {
+    if items.len() > count {
+        items.select_nth_unstable_by(count, &compare);
+        items.truncate(count);
+    }
+    items.sort_unstable_by(compare);
+}
+
 fn rank(index: &RepoIndex, query: &str) -> Vec<FileEntry> {
     struct Match<'a> {
         path: &'a str,
@@ -239,19 +249,15 @@ fn rank(index: &RepoIndex, query: &str) -> Vec<FileEntry> {
                 - file.len().to_f64_lossy() * 0.1,
         })
         .collect();
-    dirs.sort_by(by_score);
-    files.sort_by(by_score);
-
-    let dir_slots = (MAX_RESULTS / 3).min(dirs.len());
-    let file_slots = MAX_RESULTS - dir_slots;
+    keep_best(&mut dirs, MAX_RESULTS / 3, by_score);
+    keep_best(&mut files, MAX_RESULTS - dirs.len(), by_score);
     dirs.into_iter()
-        .take(dir_slots)
         .map(|m| FileEntry {
             path: format!("{}/", m.path),
             name: format!("{}/", file_name(m.path)),
             is_directory: true,
         })
-        .chain(files.into_iter().take(file_slots).map(|m| FileEntry {
+        .chain(files.into_iter().map(|m| FileEntry {
             path: m.path.to_string(),
             name: file_name(m.path).to_string(),
             is_directory: false,
@@ -317,12 +323,11 @@ async fn list_directory(root: &Path, query: &str) -> Result<Vec<FileEntry>, File
             }
         });
     }
-    results.sort_by(|a, b| {
+    keep_best(&mut results, MAX_RESULTS, |a, b| {
         b.is_directory
             .cmp(&a.is_directory)
             .then_with(|| a.name.cmp(&b.name))
     });
-    results.truncate(MAX_RESULTS);
     Ok(results)
 }
 
@@ -516,6 +521,20 @@ mod tests {
             paths(&fresh.search(repo.path(), "").await.unwrap()),
             ["first.rs", "second.rs"]
         );
+    }
+
+    #[test]
+    fn partial_ranking_matches_a_full_sort_on_tied_and_overfull_pages() {
+        for size in [0, 1, 10, 29, 30, 31, 1000] {
+            for limit in [0, 1, 10, MAX_RESULTS] {
+                let mut values: Vec<_> = (0..size).rev().map(|i| (i % 7, i)).collect();
+                let mut expected = values.clone();
+                expected.sort();
+                expected.truncate(limit);
+                keep_best(&mut values, limit, Ord::cmp);
+                assert_eq!(values, expected);
+            }
+        }
     }
 
     #[test]
