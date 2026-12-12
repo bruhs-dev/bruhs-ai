@@ -2630,6 +2630,32 @@ fn selecting_a_generator_secret_source_accepts_typing_and_validates_on_blur(
 }
 
 #[gpui::test]
+fn settings_search_reveals_the_pairing_key_and_cancel_leaves_phone_access_off(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::SettingsSection;
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(880.)));
+    workspace.update_in(cx, |ws, window, cx| {
+        ws.open_settings(&OpenSettings, window, cx);
+        ws.settings_search.update(cx, |input, cx| {
+            input.set_value("Reset same-network key", window, cx)
+        });
+        ws.refresh_settings_search(cx);
+        ws.open_settings_hit(0, window, cx);
+        assert_eq!(ws.settings_section, SettingsSection::Access);
+    });
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "settings-access-phone-network");
+    click_debug_selector(cx, "access-connect-reset");
+    cx.run_until_parked();
+    click_prompt_button(cx, 0);
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "mobile-start");
+    assert_rendered_bounds(cx, "access-connect-reset");
+}
+
+#[gpui::test]
 fn secret_provider_dialog_validates_fields_traps_focus_and_restores_the_trigger(
     cx: &mut gpui::TestAppContext,
 ) {

@@ -108,7 +108,17 @@ fn connect_dir() -> MobileResult<PathBuf> {
         .and_then(|p| p.parent().map(|p| p.join("mobile/connect")))
         .ok_or_else(|| MobileError::Invalid("The private app data folder is unavailable.".into()))
 }
+#[derive(Default, PartialEq, Eq)]
+enum DeviceAction {
+    #[default]
+    List,
+    Pair,
+    Revoke(bruhs_models::Uuid),
+}
+
 pub(super) struct MobileUi {
+    device_action: DeviceAction,
+    show_address: bool,
     launch: MobileLaunch,
     mode: PhoneMode,
     lifetime: usize,
@@ -140,6 +150,8 @@ impl MobileUi {
         }
         Self {
             launch: MobileLaunch::process_owner(),
+            device_action: DeviceAction::List,
+            show_address: false,
             connection: Connection::Off,
             origin: cx
                 .new(|cx| InputState::new(window, cx).placeholder("https://phone.example.com")),
@@ -160,6 +172,11 @@ impl MobileUi {
             expiry: None,
             linked_drafts: BTreeMap::new(),
             scratch_owners: BTreeMap::new(),
+        }
+    }
+    fn reset_permissions(&mut self) {
+        if self.scopes.len() > 1 {
+            self.scopes.retain(|scope| *scope == MobileScope::Read);
         }
     }
     fn host(&self) -> Option<&MobileHost> {
@@ -187,7 +204,10 @@ impl Workspace {
                     .host()
                     .is_some_and(|host| host.authority().pairing_pending(offer.id))
         });
-        if expired {
+        if !pairing_visible || expired {
+            // Optional grants belong to this pairing, never the next phone.
+            self.mobile.reset_permissions();
+            self.mobile.device_action = DeviceAction::List;
             self.close_mobile_offer();
         }
     }
@@ -365,6 +385,9 @@ impl Workspace {
     }
     fn stop_mobile(&mut self, cx: &mut Context<'_, Self>) {
         self.close_mobile_offer();
+        self.mobile.reset_permissions();
+        self.mobile.device_action = DeviceAction::List;
+        self.mobile.show_address = false;
         self.mobile.worker = None;
         self.mobile.watcher = None;
         let old = std::mem::replace(&mut self.mobile.connection, Connection::Off);

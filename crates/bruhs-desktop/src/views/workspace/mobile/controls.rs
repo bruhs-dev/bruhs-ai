@@ -2,6 +2,16 @@ use super::*;
 use bruhs_ui::field::Field;
 use bruhs_ui::press::Pressable;
 use bruhs_ui::zoom::px;
+use bruhs_ui::{
+    badge::{badge, BadgeTone},
+    icons,
+    phone::{access_summary, permission, OPTIONAL_SCOPES},
+};
+
+const PAIR_TIMEOUT: &str = "mobile-pair-lifetime";
+const PREVIOUS_DEVICES: &str = "mobile-previous-devices";
+const INACTIVITY_LABEL: &str = "Sign out after inactivity";
+
 fn note(text: impl Into<SharedString>) -> Div {
     div()
         .min_w_0()
@@ -36,6 +46,15 @@ impl Workspace {
         value: &str,
         cx: &mut Context<'_, Self>,
     ) -> bool {
+        if id == PAIR_TIMEOUT {
+            if self.mobile.offer.is_none() {
+                if let Some(index) = LIFETIMES.iter().position(|entry| entry.0 == value) {
+                    self.mobile.lifetime = index;
+                    cx.notify();
+                }
+            }
+            return true;
+        }
         if id != "settings-environment-icon" {
             return false;
         }
@@ -178,12 +197,58 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(24.))
             .child(self.render_mobile(cx))
             .child(self.settings_card("Device permissions", "", device_rows))
             .child(self.render_trusted_folders(cx))
             .child(self.settings_card("", "", advanced))
             .into_any_element()
+    }
+
+    pub(in crate::views::workspace) fn hold_webhooks_row(
+        &self,
+        row: &'static str,
+        id: &'static str,
+        cx: &Context<'_, Self>,
+    ) -> AnyElement {
+        let label = "Hold webhooks while offline";
+        self.settings_row(
+            row,
+            label,
+            "Queue this environment’s requests for up to 24 hours.",
+            settings_ui::switch(
+                id,
+                self.access_preferences.hold_webhooks_while_offline,
+                false,
+                label,
+                cx,
+                |this, _, cx| {
+                    this.access_preferences.hold_webhooks_while_offline =
+                        !this.access_preferences.hold_webhooks_while_offline;
+                    this.sync_relay_to_server(cx);
+                    this.persist_and_notify(cx);
+                },
+            ),
+        )
+    }
+
+    fn confirm_connect_key_reset(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Reset the same-network key?",
+            Some("Every phone paired over the same network will need to pair again."),
+            &[
+                gpui::PromptButton::Cancel("Cancel".into()),
+                gpui::PromptButton::Ok("Reset key".into()),
+            ],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(1) {
+                let _ = this.update(cx, |this, cx| this.reset_connect_key(cx));
+            }
+        })
+        .detach();
     }
 
     fn advanced_access_rows(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
@@ -290,14 +355,20 @@ impl Workspace {
             self.settings_row(
                 "settings-access-connect-reset",
                 "Reset same-network key",
-                "Make a new key for same-network phone access. Every phone paired that way must pair again.",
+                if matches!(self.mobile.connection, Connection::Off) {
+                    "Phones paired this way must pair again."
+                } else {
+                    "Stop phone access before resetting the key."
+                },
                 control(
                     "access-connect-reset",
                     "Reset key",
                     !matches!(self.mobile.connection, Connection::Off),
                 )
                 .debug_selector(|| "access-connect-reset".into())
-                .activate(cx, |this, _, cx| this.reset_connect_key(cx))
+                .activate(cx, |this, window, cx| {
+                    this.confirm_connect_key_reset(window, cx)
+                })
                 .into_any_element(),
             ),
         );
@@ -317,23 +388,10 @@ impl Workspace {
             );
         }
         rows.extend([
-            self.settings_row(
+            self.hold_webhooks_row(
                 "settings-access-hold-webhooks",
-                "Hold webhooks while offline",
-                "Keep webhook requests for up to 24 hours while this environment is offline.",
-                settings_ui::switch(
-                    "settings-toggle-hold-webhooks-offline",
-                    self.access_preferences.hold_webhooks_while_offline,
-                    false,
-                    "Hold webhooks while offline",
-                    cx,
-                    |this, _, cx| {
-                        this.access_preferences.hold_webhooks_while_offline =
-                            !this.access_preferences.hold_webhooks_while_offline;
-                        this.sync_relay_to_server(cx);
-                        this.persist_and_notify(cx);
-                    },
-                ),
+                "settings-toggle-hold-webhooks-offline",
+                cx,
             ),
             self.settings_row(
                 "settings-access-preview-tunnel",
@@ -361,7 +419,7 @@ impl Workspace {
                     .size(px(14.))
                     .text_color(theme::rambutan_400())
                     .into_any_element(),
-                "Use an HTTPS relay to reach this computer remotely and hold webhooks while it’s offline.".into(),
+                "Reach this computer remotely over HTTPS.".into(),
                 relay_controls.into_any_element(),
             ),
             self.settings_row(
@@ -370,8 +428,7 @@ impl Workspace {
                 if tailscale_configured {
                     format!("Configured with {tailscale_origin} over loopback proxy.")
                 } else {
-                    "Use a Tailscale Serve address for phone access."
-                        .into()
+                    "Use a Tailscale Serve address for phone access.".into()
                 },
                 tailscale_action.into_any_element(),
             ),
@@ -380,48 +437,43 @@ impl Workspace {
     }
 
     fn phone_network_fields(&self, cx: &Context<'_, Self>) -> Div {
-        let mode = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(note("Transport"))
-            .child({
-                const MODES: [(&str, &str, PhoneMode); 3] = [
-                    (
-                        "mobile-same-network",
-                        "Same network",
-                        PhoneMode::SameNetwork,
-                    ),
-                    ("mobile-https-proxy", "HTTPS proxy", PhoneMode::HttpsProxy),
-                    ("mobile-direct-tls", "Direct TLS", PhoneMode::DirectTls),
-                ];
-                let view = cx.entity().downgrade();
-                bruhs_ui::tabs::Tabs::new(
-                    "mobile-mode",
-                    "Phone network transport",
-                    bruhs_ui::tabs::TabStyle::Segmented,
-                    MODES
-                        .iter()
-                        .position(|(_, _, mode)| *mode == self.mobile.mode)
-                        .unwrap_or(0),
-                )
-                .radio()
-                .fill()
-                .items(MODES.map(|(id, label, _)| {
-                    bruhs_ui::tabs::TabItem::new(id, label)
-                        .debug_selector(id)
-                        .child(label)
-                }))
-                .on_select(move |index, _, cx| {
-                    if let Some(&(_, _, mode)) = MODES.get(index) {
-                        view.update(cx, |this, cx| {
-                            this.mobile.mode = mode;
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                })
-            });
+        let mode = div().flex().flex_col().gap_1().child({
+            const MODES: [(&str, &str, PhoneMode); 3] = [
+                (
+                    "mobile-same-network",
+                    "Same network",
+                    PhoneMode::SameNetwork,
+                ),
+                ("mobile-https-proxy", "HTTPS proxy", PhoneMode::HttpsProxy),
+                ("mobile-direct-tls", "Direct TLS", PhoneMode::DirectTls),
+            ];
+            let view = cx.entity().downgrade();
+            bruhs_ui::tabs::Tabs::new(
+                "mobile-mode",
+                "Phone network transport",
+                bruhs_ui::tabs::TabStyle::Segmented,
+                MODES
+                    .iter()
+                    .position(|(_, _, mode)| *mode == self.mobile.mode)
+                    .unwrap_or(0),
+            )
+            .radio()
+            .fill()
+            .items(MODES.map(|(id, label, _)| {
+                bruhs_ui::tabs::TabItem::new(id, label)
+                    .debug_selector(id)
+                    .child(label)
+            }))
+            .on_select(move |index, _, cx| {
+                if let Some(&(_, _, mode)) = MODES.get(index) {
+                    view.update(cx, |this, cx| {
+                        this.mobile.mode = mode;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            })
+        });
         let same_network = self.mobile.mode == PhoneMode::SameNetwork;
         div()
             .w_full()
@@ -477,7 +529,6 @@ impl Workspace {
         cx: &Context<'_, Self>,
     ) -> Stateful<Div> {
         let off = matches!(self.mobile.connection, Connection::Off);
-        let offering = self.mobile.offer.is_some();
         let panel = div()
             .id("desktop-mobile-access")
             .debug_selector(|| "desktop-mobile-access".into())
@@ -494,7 +545,8 @@ impl Workspace {
             .bg(theme::longan_900())
             .flex()
             .flex_col()
-            .gap_3();
+            .gap_3()
+            .text_size(px(theme::APP_UI_TEXT_SIZE_PX));
         let same_network = self.mobile.mode == PhoneMode::SameNetwork;
         if off {
             body = body
@@ -525,205 +577,68 @@ impl Workspace {
                 )
                 .when(self.mobile.error.is_none(), |body| {
                     body.child(note(if same_network {
-                        "Pair a phone on the same Wi-Fi with a QR code. No certificate or tunnel needed."
+                        "Use the same Wi-Fi on both devices."
                     } else {
-                        "Use an HTTPS address your phone trusts, then pair with a QR code."
+                        "Use an HTTPS address your phone trusts."
                     }))
                 })
                 .when(!self.settings_visible(), |body| {
                     body.child(self.phone_network_fields(cx))
                 });
         } else if let Some(host) = self.mobile.host() {
-            body = body.child(
-                div()
+            body = body.child(self.phone_status(host, cx));
+            let now = Timestamp::now().as_millis();
+            let (mut current, mut previous): (Vec<_>, Vec<_>) = match host.authority().devices() {
+                Ok(devices) => devices
+                    .into_iter()
+                    .partition(|d| !d.revoked && d.expires_at_ms > now),
+                Err(error) => {
+                    body = body.child(note(error.to_string()).text_color(theme::lychee_300()));
+                    (Vec::new(), Vec::new())
+                }
+            };
+            let pairing = current.is_empty() || self.mobile.device_action == DeviceAction::Pair;
+            if let Some((_, qr)) = &self.mobile.offer {
+                body = body.child(self.pairing_code(qr.clone(), host, cx));
+            } else if pairing {
+                body = body.child(self.pairing_options(!current.is_empty(), cx));
+            }
+            if !current.is_empty() {
+                let header = div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(div().child(if host.pin().is_some() {
-                                "Phone access is on for this network"
-                            } else {
-                                "Phone access is on"
-                            }))
-                            .child(note(host.origin().to_string()))
-                            .child(note(format!("Listening on {}", host.address()))),
+                    .flex_wrap()
+                    .child(title("Paired devices"))
+                    .when(!pairing && self.mobile.offer.is_none(), |row| {
+                        row.child(
+                            control("mobile-add", "Pair another device", false)
+                                .debug_selector(|| "mobile-add".into())
+                                .activate(cx, |this, _, cx| {
+                                    this.mobile.device_action = DeviceAction::Pair;
+                                    cx.notify();
+                                }),
+                        )
+                    });
+                body = body.child(self.device_list(divider().child(header), &mut current, now, cx));
+            }
+            if !previous.is_empty() {
+                let disclosure = self
+                    .settings_disclosure_button(
+                        PREVIOUS_DEVICES,
+                        "Previous devices",
+                        "Show revoked and expired devices",
+                        cx,
                     )
-                    .child(
-                        control("mobile-stop", "Stop phone access", false)
-                            .debug_selector(|| "mobile-stop".into())
-                            .activate(cx, |this, _, cx| this.stop_mobile(cx)),
-                    ),
-            );
-            let mut scopes = div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .border_t_1()
-                .border_color(theme::longan_800())
-                .pt_3()
-                .child(div().child("Pair a device"))
-                .child(note("Paired devices can read chats."));
-            for (scope, label) in [
-                (MobileScope::Prompt, "Send prompts"),
-                (MobileScope::Approve, "Approve tools"),
-                (MobileScope::Diff, "Review diffs and linked project files"),
-                (MobileScope::LinkedDrafts, "Open linked drafts"),
-            ] {
-                scopes = scopes.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(note(label))
-                        .child(settings_ui::switch(
-                            format!("mobile-scope-{scope:?}"),
-                            self.mobile.scopes.contains(&scope),
-                            offering,
-                            label,
-                            cx,
-                            move |this, _, cx| {
-                                if this.mobile.offer.is_some() {
-                                    return;
-                                }
-                                if !this.mobile.scopes.remove(&scope) {
-                                    this.mobile.scopes.insert(scope);
-                                }
-                                cx.notify();
-                            },
-                        )),
-                );
-            }
-            body = body
-                .child(scopes)
-                .when(self.mobile.scopes.contains(&MobileScope::LinkedDrafts), |body| {
-                    body.child(note("Linked draft access can confirm repository clones and pull request checkouts that run saved project setup."))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(note("Signs out after"))
-                        .child({
-                            let view = cx.entity().downgrade();
-                            bruhs_ui::tabs::Tabs::new(
-                                "mobile-pair-lifetime",
-                                "Sign the device out after this long unused",
-                                bruhs_ui::tabs::TabStyle::Segmented,
-                                self.mobile.lifetime,
-                            )
-                            .radio()
-                            .items(LIFETIMES.map(|(id, label, _)| {
-                                bruhs_ui::tabs::TabItem::new(id, label)
-                                    .debug_selector(id)
-                                    .child(label)
-                            }))
-                            .on_select(move |index, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    if this.mobile.offer.is_none() && index < LIFETIMES.len() {
-                                        this.mobile.lifetime = index;
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
-                            })
-                        })
-                        .child(
-                            web_button(
-                                "mobile-pair",
-                                WebButtonVariant::Primary,
-                                WebButtonSize::Default,
-                                ButtonState::Enabled,
-                            )
-                            .debug_selector(|| "mobile-pair".into())
-                            .child("Show pairing QR")
-                            .activate(cx, |this, _, cx| this.offer_mobile(cx)),
-                        ),
-                );
-            if let Some((_, qr)) = &self.mobile.offer {
-                let qr = qr.clone();
-                let side = (qr.size + 8).to_f32_lossy() * 4.0;
-                body=body.child(note(if host.pin().is_some() {
-                    "Scan with the Bruhs app on a phone on this Wi-Fi. This one-use QR expires in five minutes. The phone stays paired while it is used."
+                    .px_0()
+                    .child(badge(previous.len().to_string(), BadgeTone::Neutral));
+                let history = divider().pt_1().child(disclosure);
+                body = body.child(if self.show_settings_advanced(PREVIOUS_DEVICES) {
+                    self.device_list(history, &mut previous, now, cx)
                 } else {
-                    "Scan now. This one-use QR expires in five minutes. The phone stays paired while it is used."
-                }))
-                    .child(canvas(|_,_,_|{},move|bounds,(),window,_|{
-                        window.paint_quad(fill(bounds,rgb(0xffffff)));
-                        for y in 0..qr.size {for x in 0..qr.size {if qr.modules[y*qr.size+x] {
-                            let origin=point(bounds.origin.x+px((x+4).to_f32_lossy()*4.0),bounds.origin.y+px((y+4).to_f32_lossy()*4.0));
-                            window.paint_quad(fill(Bounds::new(origin,size(px(4.0),px(4.0))),rgb(0x000000)));
-                        }}}
-                    }).size(px(side)).flex_none())
-                    .child(div().flex().flex_wrap().gap_2()
-                        .child(control("mobile-copy","Copy pairing link",false).activate(cx,|this,_,cx|{if let Some((offer,_))=&this.mobile.offer{cx.write_to_clipboard(ClipboardItem::new_string(offer.url.to_string()));}}))
-                        .child(control("mobile-close-qr","Close QR",false).activate(cx,|this,_,cx|{this.close_mobile_offer();cx.notify();})));
-            }
-            match host.authority().devices() {
-                Ok(devices) => {
-                    body = body.child(note(if host.pin().is_some() {
-                        "Paired devices"
-                    } else {
-                        "Paired devices (restart requires pairing again)"
-                    }));
-                    if devices.is_empty() {
-                        body = body.child(note("No devices paired."));
-                    }
-                    for device in devices {
-                        let expired =
-                            device.expires_at_ms <= bruhs_time::Timestamp::now().as_millis();
-                        let last = device
-                            .last_seen_ms
-                            .and_then(bruhs_time::Timestamp::from_millis)
-                            .map_or_else(
-                                || "never".into(),
-                                |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
-                            );
-                        let expiry = bruhs_time::Timestamp::from_millis(device.expires_at_ms)
-                            .map_or_else(
-                                || "unknown".into(),
-                                |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
-                            );
-                        let state = if device.revoked {
-                            "revoked"
-                        } else if expired {
-                            "expired"
-                        } else {
-                            "active"
-                        };
-                        body = body.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .border_t_1()
-                                .border_color(theme::longan_800())
-                                .pt_2()
-                                .child(note(format!(
-                                    "{}, {state}, {:?}",
-                                    device.name, device.scopes
-                                )))
-                                .child(note(format!("Last seen {last}, expires {expiry}")))
-                                .child(
-                                    control(
-                                        SharedString::from(format!("mobile-revoke-{}", device.id)),
-                                        "Revoke device",
-                                        device.revoked,
-                                    )
-                                    .activate(cx, move |this, _, cx| {
-                                        this.revoke_mobile(device.id, cx)
-                                    }),
-                                ),
-                        );
-                    }
-                }
-                Err(error) => body = body.child(note(error.to_string())),
+                    history
+                });
             }
         } else {
             body = body.child(note(
@@ -739,4 +654,514 @@ impl Workspace {
         }
         panel.child(body)
     }
+
+    fn phone_status(&self, host: &MobileHost, cx: &Context<'_, Self>) -> Div {
+        let address = self.mobile.show_address;
+        let local = host.pin().is_some();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                svg()
+                                    .path(icons::SMARTPHONE)
+                                    .size(px(theme::ICON_PX))
+                                    .text_color(theme::pandan_300()),
+                            )
+                            .child(title(if local {
+                                "On for this network"
+                            } else {
+                                "Phone access is on"
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                web_button(
+                                    "mobile-address",
+                                    WebButtonVariant::Ghost,
+                                    WebButtonSize::Small,
+                                    ButtonState::Enabled,
+                                )
+                                .child(if address { "Hide details" } else { "Details" })
+                                .activate(cx, |this, _, cx| {
+                                    this.mobile.show_address = !this.mobile.show_address;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                control("mobile-stop", "Stop phone access", false)
+                                    .debug_selector(|| "mobile-stop".into())
+                                    .activate(cx, |this, _, cx| this.stop_mobile(cx)),
+                            ),
+                    ),
+            )
+            .when(address, |d| {
+                d.child(note(host.origin().to_string()))
+                    .child(note(format!("Listening on {}", host.address())))
+            })
+            .when(!local, |d| {
+                d.child(note("After restarting Bruhs, pair your devices again."))
+            })
+    }
+
+    fn pairing_permission(&self, scope: MobileScope, cx: &Context<'_, Self>) -> impl IntoElement {
+        let label = permission(scope);
+        let enabled = self.mobile.scopes.contains(&scope);
+        let icon = match scope {
+            MobileScope::Prompt => icons::SEND,
+            MobileScope::Approve => icons::SHIELD_CHECK,
+            MobileScope::Diff => icons::FILE_DIFF,
+            MobileScope::LinkedDrafts => icons::FILE_PLUS,
+            MobileScope::Read => icons::EYE,
+        };
+        let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<'_, Self>| {
+            if this.mobile.offer.is_some() || scope == MobileScope::Read {
+                return;
+            }
+            if !this.mobile.scopes.remove(&scope) {
+                this.mobile.scopes.insert(scope);
+            }
+            cx.notify();
+        };
+        div()
+            .id(SharedString::from(format!("mobile-permission-{scope:?}")))
+            .debug_selector(|| format!("mobile-permission-{scope:?}"))
+            .flex()
+            .items_center()
+            .min_h(px(theme::CONTROL_PX))
+            .py_1()
+            .gap_3()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|row| row.bg(theme::fill_hover()))
+            .on_click(cx.listener(move |this, _, window, cx| toggle(this, window, cx)))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(theme::ICON_PX))
+                    .flex_none()
+                    .text_color(if enabled {
+                        theme::persimmon_400()
+                    } else {
+                        theme::rambutan_400()
+                    }),
+            )
+            .child(div().flex_1().min_w_0().child(label))
+            .child(settings_ui::switch(
+                format!("mobile-scope-{scope:?}"),
+                enabled,
+                false,
+                label,
+                cx,
+                toggle,
+            ))
+    }
+
+    fn pairing_timeout(&self, cx: &Context<'_, Self>) -> AnyElement {
+        if self.settings_visible() {
+            let picker = self
+                .settings_choice_dropdown(
+                    PAIR_TIMEOUT,
+                    INACTIVITY_LABEL,
+                    LIFETIMES[self.mobile.lifetime].0,
+                    &LIFETIMES.map(|(id, text, _)| (id, text)),
+                    cx,
+                )
+                .end_aligned_popover(px(148.));
+            return div()
+                .w(px(112.))
+                .flex_none()
+                .child(picker)
+                .into_any_element();
+        }
+        // Automations has no Settings overlay to host a dropdown.
+        let view = cx.entity().downgrade();
+        bruhs_ui::tabs::Tabs::new(
+            PAIR_TIMEOUT,
+            INACTIVITY_LABEL,
+            bruhs_ui::tabs::TabStyle::Segmented,
+            self.mobile.lifetime,
+        )
+        .radio()
+        .items(LIFETIMES.map(|(id, label, _)| {
+            bruhs_ui::tabs::TabItem::new(id, label)
+                .debug_selector(id)
+                .child(label)
+        }))
+        .on_select(move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                if this.mobile.offer.is_none() && index < LIFETIMES.len() {
+                    this.mobile.lifetime = index;
+                    cx.notify();
+                }
+            });
+        })
+        .into_any_element()
+    }
+
+    fn pairing_options(&self, has_devices: bool, cx: &Context<'_, Self>) -> Div {
+        let read_only = self.mobile.scopes.len() == 1;
+        let heading = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .min_h(px(theme::CONTROL_SM_PX))
+            .child(title("Pair a device"))
+            .when(read_only, |row| {
+                row.child(
+                    badge("Read only", BadgeTone::Neutral)
+                        .debug_selector(|| "mobile-read-only".into()),
+                )
+            })
+            .when(!read_only, |row| {
+                row.justify_between().child(
+                    web_button(
+                        "mobile-reset-scopes",
+                        WebButtonVariant::Ghost,
+                        WebButtonSize::Small,
+                        ButtonState::Enabled,
+                    )
+                    .debug_selector(|| "mobile-reset-scopes".into())
+                    .child("Reset to read only")
+                    .activate(cx, |this, _, cx| {
+                        if this.mobile.offer.is_none() {
+                            this.mobile.reset_permissions();
+                            cx.notify();
+                        }
+                    }),
+                )
+            });
+        let permissions = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(OPTIONAL_SCOPES.map(|scope| self.pairing_permission(scope, cx)))
+            .when(self.mobile.scopes.contains(&MobileScope::LinkedDrafts), |list| {
+                let warning = "Linked drafts can run saved project setup when you confirm a clone or pull request checkout.";
+                list.child(note(warning)
+                    .debug_selector(|| "mobile-drafts-warning".into())
+                    .text_color(theme::durian_300()))
+            });
+        let timeout = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        svg()
+                            .path(icons::CLOCK)
+                            .size(px(theme::ICON_PX))
+                            .flex_none()
+                            .text_color(theme::rambutan_400()),
+                    )
+                    .child(INACTIVITY_LABEL),
+            )
+            .child(self.pairing_timeout(cx));
+        let pair = web_button(
+            "mobile-pair",
+            WebButtonVariant::Primary,
+            WebButtonSize::Default,
+            ButtonState::Enabled,
+        )
+        .debug_selector(|| "mobile-pair".into())
+        .child("Show pairing QR")
+        .activate(cx, |this, _, cx| this.offer_mobile(cx));
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .justify_end()
+            .when(has_devices, |row| {
+                row.child(
+                    control("mobile-cancel-pair", "Cancel", false)
+                        .debug_selector(|| "mobile-cancel-pair".into())
+                        .activate(cx, |this, _, cx| {
+                            this.mobile.reset_permissions();
+                            this.mobile.device_action = DeviceAction::List;
+                            cx.notify();
+                        }),
+                )
+            })
+            .child(pair);
+        divider()
+            .child(div().flex().flex_col().gap_1().child(heading).child(note(
+                "This phone can read your threads. Choose what else it can do.",
+            )))
+            .child(permissions)
+            .child(divider().child(timeout).child(actions))
+    }
+
+    fn pairing_code(&self, qr: Arc<MobileQr>, host: &MobileHost, cx: &Context<'_, Self>) -> Div {
+        let modules = (qr.size + 8).to_f32_lossy();
+        // Small local URLs can encode to very few modules. Keep the scan target
+        // large enough without introducing fractional module sizes.
+        let side = modules * (220.0 / modules).ceil().max(4.0);
+        divider()
+            .items_center()
+            .child(title("Scan with Bruhs on your phone"))
+            .child(note(host.origin().to_string()))
+            .child(
+                div()
+                    .debug_selector(|| "mobile-qr".into())
+                    .w(px(side))
+                    .max_w_full()
+                    .aspect_square()
+                    .flex_none()
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, (), window, _| {
+                                // Keep modules on physical pixels and leave a four-module quiet zone.
+                                let scale = window.scale_factor();
+                                let step = (bounds.size.width.min(bounds.size.height) * scale
+                                    / modules)
+                                    .floor()
+                                    / scale;
+                                let start = bounds.center()
+                                    - point(step, step) * (qr.size.to_f32_lossy() / 2.);
+                                let start = point(
+                                    (start.x * scale).round() / scale,
+                                    (start.y * scale).round() / scale,
+                                );
+                                window.paint_quad(fill(bounds, rgb(0xffffff)));
+                                for y in 0..qr.size {
+                                    for x in 0..qr.size {
+                                        if qr.modules[y * qr.size + x] {
+                                            let origin = point(
+                                                start.x + step * x.to_f32_lossy(),
+                                                start.y + step * y.to_f32_lossy(),
+                                            );
+                                            window.paint_quad(fill(
+                                                Bounds::new(origin, size(step, step)),
+                                                rgb(0x000000),
+                                            ));
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+            .child(note("This code works once and expires in 5 minutes."))
+            .child(note(access_summary(&self.mobile.scopes)))
+            .child(note(format!(
+                "Signs out after {} of inactivity",
+                LIFETIMES[self.mobile.lifetime].1
+            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(control("mobile-copy", "Copy pairing link", false).activate(
+                        cx,
+                        |this, _, cx| {
+                            if let Some((offer, _)) = &this.mobile.offer {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    offer.url.to_string(),
+                                ));
+                            }
+                        },
+                    ))
+                    .child(
+                        control("mobile-close-qr", "Close QR", false)
+                            .debug_selector(|| "mobile-close-qr".into())
+                            .activate(cx, |this, _, cx| {
+                                this.close_mobile_offer();
+                                cx.notify();
+                            }),
+                    ),
+            )
+    }
+
+    fn device_list(
+        &self,
+        mut section: Div,
+        devices: &mut [MobileDevice],
+        now: i64,
+        cx: &Context<'_, Self>,
+    ) -> Div {
+        devices.sort_by_key(|d| std::cmp::Reverse(d.last_seen_ms));
+        for (index, device) in devices.iter().enumerate() {
+            let row = self.device_row(device, now, cx);
+            section = section.child(row.when(index > 0, |row| {
+                row.border_t_1().border_color(theme::longan_800()).pt_3()
+            }));
+        }
+        section
+    }
+
+    fn device_row(&self, device: &MobileDevice, now: i64, cx: &Context<'_, Self>) -> Div {
+        let id = device.id;
+        let active = !device.revoked && device.expires_at_ms > now;
+        let confirming = active && self.mobile.device_action == DeviceAction::Revoke(id);
+        let read_only = device.scopes.len() == 1 && device.scopes.contains(&MobileScope::Read);
+        let revoke_label = SharedString::from(format!("Revoke access for {}", device.name));
+        let mut identity = div()
+            .flex()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(title(device.name.clone()).min_w_0().max_w_full());
+        if device.revoked {
+            identity = identity.child(badge("Revoked", BadgeTone::Neutral));
+        } else if !active {
+            identity = identity.child(badge("Expired", BadgeTone::Warning));
+        } else if read_only {
+            identity = identity.child(badge(access_summary(&device.scopes), BadgeTone::Neutral));
+        }
+
+        let mut row = div()
+            .debug_selector(|| "mobile-device".into())
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .min_w_0()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(identity)
+                    .when(active && !confirming, |header| {
+                        header.child(
+                            control(
+                                SharedString::from(format!("mobile-revoke-{id}")),
+                                "Revoke",
+                                false,
+                            )
+                            .debug_selector(|| "mobile-revoke".into())
+                            .aria_label(revoke_label.clone())
+                            .flex_shrink_0()
+                            .activate(cx, move |this, _, cx| {
+                                this.mobile.device_action = DeviceAction::Revoke(id);
+                                cx.notify();
+                            }),
+                        )
+                    }),
+            );
+        if device.revoked {
+            return row;
+        }
+        if !active {
+            return row.child(note(format!(
+                "Access ended {}",
+                local_time(device.expires_at_ms)
+            )));
+        }
+        if !read_only {
+            row = row.child(note(access_summary(&device.scopes)));
+        }
+
+        // Keep the actions below the explanation, out of the original button's hit area.
+        if confirming {
+            return row
+                .child(
+                    note("This device will lose access until you pair it again.")
+                        .debug_selector(|| "mobile-revoke-warning".into())
+                        .text_color(theme::rambutan_300()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_2()
+                        .mt_1()
+                        .child(
+                            control("mobile-keep", "Cancel", false)
+                                .debug_selector(|| "mobile-keep".into())
+                                .flex_shrink_0()
+                                .activate(cx, |this, _, cx| {
+                                    this.mobile.device_action = DeviceAction::List;
+                                    cx.notify();
+                                }),
+                        )
+                        .child(
+                            web_button(
+                                "mobile-confirm-revoke",
+                                WebButtonVariant::SoftDanger,
+                                WebButtonSize::Small,
+                                ButtonState::Enabled,
+                            )
+                            .debug_selector(|| "mobile-confirm-revoke".into())
+                            .aria_label(revoke_label)
+                            .flex_shrink_0()
+                            .child("Revoke access")
+                            .activate(cx, move |this, _, cx| {
+                                this.mobile.device_action = DeviceAction::List;
+                                this.revoke_mobile(id, cx);
+                            }),
+                        ),
+                );
+        }
+
+        let last = match device.last_seen_ms {
+            None => "Not used yet".to_owned(),
+            Some(t) if now.saturating_sub(t) < 60_000 => "Last seen just now".to_owned(),
+            Some(t) => format!("Last seen {}", local_time(t)),
+        };
+        row.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x_4()
+                .gap_y_1()
+                .child(note(last).flex_shrink_0().max_w_full())
+                .child(
+                    note(format!("Expires {}", local_time(device.expires_at_ms)))
+                        .debug_selector(|| "mobile-expiry".into())
+                        .flex_shrink_0()
+                        .max_w_full(),
+                ),
+        )
+    }
+}
+fn divider() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .border_t_1()
+        .border_color(theme::longan_800())
+        .pt_3()
+}
+fn title(text: impl Into<SharedString>) -> Div {
+    div().font_weight(FontWeight::SEMIBOLD).child(text.into())
+}
+fn local_time(ms: i64) -> String {
+    Timestamp::from_millis(ms).map_or_else(
+        || "unknown".into(),
+        |t| t.to_local().format("%b %-d, %H:%M").to_string(),
+    )
 }

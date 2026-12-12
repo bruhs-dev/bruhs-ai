@@ -73,6 +73,10 @@ fn seed(
                 let projected = chat
                     .mobile_snapshot(
                         MobileThread {
+                            context: None,
+                            last_turn: None,
+                            model: String::new(),
+                            branch: String::new(),
                             id: thread.id.clone(),
                             title: name.into(),
                             project: "Mobile fixture".into(),
@@ -435,6 +439,24 @@ fn mobile_native_projection_pages_live_text_and_rejects_local_racing_or_incomple
                 Ok(MobileCommandOutcome::Accepted { .. })
             ));
             assert!(!chat.has_pending_permission());
+            let mut failed = message("", false);
+            failed.state = TurnState::Failed {
+                error: "Cursor is signed out. PRIVATE_CLI_OUTPUT".into(),
+            };
+            chat.messages.push(failed);
+            let failed = chat.mobile_snapshot(summary.clone(), None).unwrap();
+            let reply = failed.messages.last().unwrap();
+            assert_eq!(reply.notice.as_deref(), Some(reply.text.as_str()));
+            assert!(reply.text.contains("Sign in to Cursor"));
+            assert!(!serde_json::to_string(&failed)
+                .unwrap()
+                .contains("PRIVATE_CLI_OUTPUT"));
+            chat.messages.last_mut().unwrap().content = "Partial reply".into();
+            let partial = chat.mobile_snapshot(summary.clone(), None).unwrap();
+            let reply = partial.messages.last().unwrap();
+            assert_eq!(reply.text, "Partial reply");
+            assert!(reply.notice.is_some());
+            chat.messages.pop();
             let content = format!("{}TAIL_MARKER", "東京\n".repeat(TEXT_BYTES));
             chat.messages.last_mut().unwrap().content = content.clone();
             let snapshot = chat.mobile_snapshot(summary, None).unwrap();
@@ -1145,4 +1167,236 @@ async fn paired_link_resolves_project_reuses_pull_and_limits_scratch_to_its_devi
     });
     std::fs::remove_dir_all(path).unwrap();
     workspace.update_in(cx, |w, _, cx| w.stop_mobile(cx));
+}
+
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    let bounds = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("Missing {id}"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+}
+
+async fn pair_current_code(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    authority: &MobileAuthority,
+) -> MobilePairResult {
+    let secret = workspace.update_in(cx, |w, _, _| {
+        let (offer, _) = w.mobile.offer.as_ref().unwrap();
+        reqwest::Url::parse(&offer.url)
+            .unwrap()
+            .fragment()
+            .unwrap()
+            .strip_prefix("pair=")
+            .unwrap()
+            .to_owned()
+    });
+    let authority = authority.clone();
+    let issued = runtime(workspace, cx, async move {
+        authority
+            .pair(MobilePairInput {
+                secret,
+                name: "Bruhs mobile".into(),
+            })
+            .await
+            .unwrap()
+    })
+    .await;
+    cx.condition(workspace, |w, _| w.mobile.offer.is_none())
+        .await;
+    cx.run_until_parked();
+    issued
+}
+
+#[gpui::test]
+async fn pairing_permissions_timeout_and_qr_fit_settings(cx: &mut TestAppContext) {
+    let (workspace, cx) = super::super::performance_tests::fixture(cx);
+    cx.executor().allow_parking();
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let (_, authority, _) = connect(&workspace, cx, root.path()).await;
+    workspace.update_in(cx, |w, window, cx| {
+        w.open_settings(&super::OpenSettings, window, cx);
+        w.set_settings_section(super::SettingsSection::Access, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-read-only").is_some());
+    for width in [1100., 820., 680., 462.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1100.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("desktop-mobile-access").unwrap();
+        let mut previous = panel.top();
+        let right = cx.debug_bounds("mobile-scope-Prompt").unwrap().right();
+        for id in [
+            "mobile-scope-Prompt",
+            "mobile-scope-Approve",
+            "mobile-scope-Diff",
+            "mobile-scope-LinkedDrafts",
+            "mobile-pair-lifetime",
+            "mobile-pair",
+        ] {
+            let bounds = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("Missing {id}"));
+            assert!(
+                bounds.left() >= panel.left() && bounds.right() <= panel.right(),
+                "{id} at {width}: {bounds:?}"
+            );
+            assert!(
+                bounds.top() > previous && bounds.bottom() <= panel.bottom(),
+                "{id} at {width}: {bounds:?}"
+            );
+            if id.starts_with("mobile-scope-") {
+                assert_eq!(bounds.right(), right);
+            }
+            previous = bounds.bottom();
+        }
+    }
+    click(cx, "mobile-permission-Prompt");
+    click(cx, "mobile-scope-Approve");
+    click(cx, "mobile-scope-Diff");
+    click(cx, "mobile-scope-LinkedDrafts");
+    assert_eq!(workspace.read_with(cx, |w, _| w.mobile.scopes.len()), 5);
+    assert!(cx.debug_bounds("mobile-drafts-warning").is_some());
+    click(cx, "mobile-reset-scopes");
+    assert!(cx.debug_bounds("mobile-drafts-warning").is_none());
+    assert!(cx.debug_bounds("mobile-read-only").is_some());
+    click(cx, "mobile-pair-lifetime");
+    click(cx, "mobile-pair-lifetime-option-mobile-lifetime-day");
+    assert_eq!(workspace.read_with(cx, |w, _| w.mobile.lifetime), 1);
+    click(cx, "mobile-scope-Prompt");
+    click(cx, "mobile-pair");
+    let offer_id = workspace.read_with(cx, |w, _| w.mobile.offer.as_ref().unwrap().0.id);
+    assert!(authority.pairing_pending(offer_id));
+    let panel = cx.debug_bounds("desktop-mobile-access").unwrap();
+    let qr = cx.debug_bounds("mobile-qr").unwrap();
+    assert!(
+        qr.left() >= panel.left() && qr.right() <= panel.right(),
+        "{qr:?} {panel:?}"
+    );
+    assert!(qr.size.width >= gpui::px(220.), "QR {qr:?} in {panel:?}");
+    assert_eq!(qr.size.width, qr.size.height);
+    click(cx, "mobile-close-qr");
+    assert!(!authority.pairing_pending(offer_id));
+    assert_eq!(
+        workspace.read_with(cx, |w, _| w.mobile.scopes.clone()),
+        [MobileScope::Read, MobileScope::Prompt].into()
+    );
+    click(cx, "mobile-pair");
+    let issued = pair_current_code(&workspace, cx, &authority).await;
+    assert_eq!(
+        issued.device.scopes,
+        [MobileScope::Read, MobileScope::Prompt].into()
+    );
+    click(cx, "mobile-add");
+    assert!(cx.debug_bounds("mobile-read-only").is_some());
+    assert_eq!(authority.devices().unwrap()[0].scopes, issued.device.scopes);
+    workspace.update_in(cx, |w, _, cx| w.stop_mobile(cx));
+    cx.condition(&workspace, |w, _| {
+        matches!(w.mobile.connection, Connection::Off)
+    })
+    .await;
+}
+
+#[gpui::test]
+async fn paired_device_supports_pairing_and_two_step_revocation_at_varied_widths(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, cx) = super::super::performance_tests::fixture(cx);
+    cx.executor().allow_parking();
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let (_, authority, _) = connect(&workspace, cx, root.path()).await;
+    workspace.update_in(cx, |w, window, cx| {
+        w.open_settings(&super::OpenSettings, window, cx);
+        w.set_settings_section(super::SettingsSection::Access, cx);
+    });
+    cx.run_until_parked();
+    let expanded = cx
+        .debug_bounds("desktop-mobile-access")
+        .unwrap()
+        .size
+        .height;
+    click(cx, "mobile-pair");
+    assert!(cx.debug_bounds("mobile-pair").is_none());
+    let issued = pair_current_code(&workspace, cx, &authority).await;
+    assert_eq!(
+        issued.device.scopes,
+        MobileScopes::from([MobileScope::Read])
+    );
+    assert!(
+        cx.debug_bounds("desktop-mobile-access")
+            .unwrap()
+            .size
+            .height
+            < expanded
+    );
+    assert!(cx.debug_bounds("mobile-pair").is_none());
+    click(cx, "mobile-add");
+    assert!(cx.debug_bounds("mobile-pair").is_some());
+    click(cx, "mobile-scope-Prompt");
+    click(cx, "mobile-cancel-pair");
+    click(cx, "mobile-add");
+    assert!(cx.debug_bounds("mobile-read-only").is_some());
+    click(cx, "mobile-cancel-pair");
+    assert!(cx.debug_bounds("mobile-pair").is_none());
+
+    let revoked = || {
+        authority
+            .devices()
+            .unwrap()
+            .iter()
+            .find(|d| d.id == issued.device.id)
+            .unwrap()
+            .revoked
+    };
+    // Cover the expanded and compact Settings sidebars, including a row
+    // narrow enough to move the entire expiry to the next line.
+    for width in [1100., 820., 680., 462.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1000.)));
+        cx.run_until_parked();
+        let expiry = cx.debug_bounds("mobile-expiry").unwrap();
+        let trigger = cx.debug_bounds("mobile-revoke").unwrap();
+        let row = cx.debug_bounds("mobile-device").unwrap();
+        assert!(expiry.left() >= row.left() && expiry.right() <= row.right());
+        assert!(
+            expiry.size.height < trigger.size.height,
+            "Expiry wrapped at {width}"
+        );
+        click(cx, "mobile-revoke");
+        let panel = cx.debug_bounds("desktop-mobile-access").unwrap();
+        let row = cx.debug_bounds("mobile-device").unwrap();
+        let warning = cx.debug_bounds("mobile-revoke-warning").unwrap();
+        let cancel = cx.debug_bounds("mobile-keep").unwrap();
+        let confirm = cx.debug_bounds("mobile-confirm-revoke").unwrap();
+        assert!(cx.debug_bounds("mobile-expiry").is_none());
+        assert!(warning.left() >= row.left() && warning.right() <= row.right());
+        assert!(row.left() >= panel.left() && row.right() <= panel.right());
+        for button in [cancel, confirm] {
+            assert!(button.left() >= row.left() && button.right() <= row.right());
+            assert!(button.top() >= warning.bottom() && button.bottom() <= row.bottom());
+        }
+        assert_eq!(cancel.top(), confirm.top());
+        assert!(cancel.right() < confirm.left());
+        assert!(!confirm.intersects(&trigger));
+        assert!(!revoked());
+        click(cx, "mobile-keep");
+        assert!(cx.debug_bounds("mobile-confirm-revoke").is_none());
+        assert!(cx.debug_bounds("mobile-expiry").is_some());
+        assert!(!revoked());
+    }
+    click(cx, "mobile-revoke");
+    click(cx, "mobile-confirm-revoke");
+    assert!(revoked());
+    assert!(cx.debug_bounds("mobile-revoke").is_none());
+    assert!(cx.debug_bounds("mobile-device").is_none());
+    click(cx, "mobile-previous-devices");
+    assert!(cx.debug_bounds("mobile-device").is_some());
+    assert!(cx.debug_bounds("mobile-revoke").is_none());
+    click(cx, "mobile-previous-devices");
+    assert!(cx.debug_bounds("mobile-device").is_none());
+    workspace.update_in(cx, |w, _, cx| w.stop_mobile(cx));
+    cx.condition(&workspace, |w, _| {
+        matches!(w.mobile.connection, Connection::Off)
+    })
+    .await;
 }
