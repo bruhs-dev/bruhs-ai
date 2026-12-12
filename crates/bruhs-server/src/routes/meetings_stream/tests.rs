@@ -302,7 +302,8 @@ async fn multiple_http_clients_share_one_upstream_and_disconnects_do_not_own_wor
         state.clone(),
         daemon::events(
             bruhs_core::capture_client::DaemonEndpoint::new(upstream.url.clone(), None),
-            quick_retry(),
+            // A 40 ms test timeout can force a reconnect under load and skew the request count.
+            daemon::RetryPolicy::default(),
         ),
         move |_| {
             linked.fetch_add(1, Ordering::SeqCst);

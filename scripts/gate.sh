@@ -36,7 +36,9 @@ step() {
 
 step fmt cargo fmt --all --check
 step clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-step test cargo test --workspace --locked --no-fail-fast
+# Keep the desktop fixtures independent of a running Bruhs server or capture daemon.
+step test env BRUHS_SERVER_URL=http://127.0.0.1:0 BRUHS_CAPTURE_URL=http://127.0.0.1:0 \
+  cargo test --workspace --locked --no-fail-fast
 # The shared types stay buildable for the browser.
 step wasm-check cargo check -p bruhs-models -p bruhs-backup --target wasm32-unknown-unknown --locked
 
