@@ -7,6 +7,7 @@ version=${1:?release version}
 run=${2:?release-native.yml workflow run ID}
 repo=bryantleft/bruhs-ai
 commit=$(git rev-parse HEAD)
+[[ $commit == "${BRUHS_RELEASE_COMMIT:-$commit}" ]] || { echo "Release checkout changed" >&2; exit 1; }
 run_info=$(gh run view "$run" --repo "$repo" --json headSha,workflowName,conclusion --jq '[.headSha,.workflowName,.conclusion] | join("|")')
 [[ $run_info == "$commit|Release desktop binaries|success" ]] || { echo "Expected a successful native build of $commit, got $run_info" >&2; exit 1; }
 work=$(mktemp -d)
@@ -22,6 +23,7 @@ for platform in Linux Windows; do
   if [[ $platform == Windows ]]; then ext=".exe"; dest="$work/windows/Bruhs"; fi
   mkdir -p "$dest"
   for name in bruhs-desktop bruhs-server bruhs-capture; do install -m755 "$bin/$name$ext" "$dest/"; done
+  if [[ $platform == Linux ]]; then install -m755 "$bin/bruhs-mcp" "$dest/"; fi
   cp "$resources/THIRD_PARTY_LICENSES" "$resources/THIRD_PARTY_LICENSES.zip" LICENSE "$dest/"
 done
 windows="$work/windows/Bruhs"

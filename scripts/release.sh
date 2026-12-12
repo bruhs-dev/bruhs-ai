@@ -35,9 +35,20 @@ if [[ $version == *-nightly.* ]]; then
 fi
 repo=bryantleft/bruhs-ai
 
-[[ -z $(git status --porcelain --untracked-files=no) ]] || { echo "commit or stash changes first" >&2; exit 1; }
+# Keep a single release identity across builds, signing and workflow waits.
+BRUHS_RELEASE_COMMIT=$(git rev-parse HEAD)
+export BRUHS_RELEASE_COMMIT
+check_checkout() {
+  local changes
+  changes=$(git status --porcelain --untracked-files=no)
+  [[ -z $changes && $(git rev-parse HEAD) == "$BRUHS_RELEASE_COMMIT" ]] || {
+    echo "Release requires a clean checkout of $BRUHS_RELEASE_COMMIT" >&2
+    exit 1
+  }
+}
+check_checkout
 git fetch -q origin main
-[[ $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] || { echo "release origin/main: push it first, or check it out (HEAD differs)" >&2; exit 1; }
+[[ $BRUHS_RELEASE_COMMIT == $(git rev-parse origin/main) ]] || { echo "release origin/main: push it first, or check it out (HEAD differs)" >&2; exit 1; }
 
 # The release notes: CHANGELOG.md's section for this version, without its heading.
 notes=$(awk -v v="$version" '
@@ -59,16 +70,32 @@ if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git ls-remote --exit
 fi
 gh auth status >/dev/null || { echo "gh is not signed in" >&2; exit 1; }
 
+check_checkout
 scripts/bundle-macos.sh "$version" --sign --notarize
 
+# A second bundle at the same HEAD can replace dist/ and its own manifest
+# while the native workflow is running. Keep our signed asset hashes outside it.
+arch=$(uname -m)
+mac_assets=("Bruhs-macOS-$arch.dmg" "Bruhs-macOS-$arch.zip")
+mac_hashes=$(cd dist && shasum -a 256 "${mac_assets[@]}")
+check_mac_assets() {
+  (cd dist && shasum -c - <<<"$mac_hashes") || {
+    echo "Signed macOS assets changed during release" >&2
+    exit 1
+  }
+}
+
 gh run watch "$native_run" --repo "$repo" --exit-status
+check_checkout
+check_mac_assets
 scripts/package-native.sh "$version" "$native_run"
 
-arch=$(uname -m)
+check_checkout
+check_mac_assets
 gh release create "$tag" \
   --repo "$repo" \
   --draft \
-  --target "$(git rev-parse HEAD)" \
+  --target "$BRUHS_RELEASE_COMMIT" \
   --title "Bruhs $tag" \
   --notes "$notes
 
@@ -77,6 +104,8 @@ gh release create "$tag" \
   "dist/Bruhs-macOS-$arch.zip" \
   dist/Bruhs-Windows-x64-Setup.exe dist/Bruhs-Linux-x64.deb \
   dist/SHA256SUMS
+check_checkout
+check_mac_assets
 gh release edit "$tag" --repo "$repo" --draft=false "${release_flags[@]}"
 git fetch -q origin "refs/tags/$tag:refs/tags/$tag"
 echo "released https://github.com/$repo/releases/tag/$tag"

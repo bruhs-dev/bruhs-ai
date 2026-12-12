@@ -78,7 +78,19 @@ fi
 export BRUHS_RELEASE_VERSION=$version
 
 step "binaries (cargo build --release)"
-cargo build --release --locked -p bruhs-desktop -p bruhs-server -p bruhs-capture
+commit=$(git rev-parse HEAD)
+[[ $commit == "${BRUHS_RELEASE_COMMIT:-$commit}" ]] || { echo "Release checkout changed" >&2; exit 1; }
+artifacts=$(mktemp)
+trap 'rm -f "$artifacts"' EXIT
+cargo build --release --locked -p bruhs-desktop -p bruhs-server -p bruhs-mcp -p bruhs-capture \
+  --message-format=json-render-diagnostics >"$artifacts"
+binary() {
+  python3 scripts/cargo_artifact.py "$artifacts" "$1" --release "$version" --commit "$commit"
+}
+desktop=$(binary bruhs-desktop)
+server=$(binary bruhs-server)
+mcp=$(binary bruhs-mcp)
+capture=$(binary bruhs-capture)
 
 step "assemble $app"
 rm -rf "$dist"
@@ -87,15 +99,31 @@ build=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 sed -e "s/@MARKETING_VERSION@/${version%%-*}/g" -e "s/@VERSION@/$version/g" -e "s/@BUILD@/$build/g" packaging/macos/Info.plist.in >"$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 cp packaging/macos/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+cp "$desktop" "$app/Contents/MacOS/bruhs-desktop"
+cp "$server" "$app/Contents/MacOS/bruhs-server"
+cp "$mcp" "$app/Contents/MacOS/bruhs-mcp"
+cp "$capture" "$app/Contents/MacOS/bruhs-capture"
+[[ $("$app/Contents/MacOS/bruhs-desktop" --version) == "bruhs $version" ]] || {
+  echo "Staged desktop version differs from $version" >&2
+  exit 1
+}
+# Libraries must come from the same Cargo target directory as the daemon.
+libs=$(otool -L "$app/Contents/MacOS/bruhs-capture" | awk '$1 ~ /^@rpath\// { sub(/^@rpath\//, "", $1); print $1 }')
+while IFS= read -r lib; do
+  [[ -n $lib ]] || continue
+  cp -L "$(dirname "$capture")/$lib" "$app/Contents/Frameworks/$lib"
+done <<< "$libs"
+# A translated binary can run successfully under Rosetta despite being the
+# wrong architecture for the release asset name.
+for artifact in "$app"/Contents/MacOS/* "$app"/Contents/Frameworks/*.dylib; do
+  [[ -f $artifact ]] || continue
+  lipo "$artifact" -verify_arch "$arch" || {
+    echo "Missing $arch slice in $artifact" >&2
+    exit 1
+  }
+done
 scripts/third-party-licenses.sh "$app/Contents/Resources/THIRD_PARTY_LICENSES"
-for bin in bruhs-desktop bruhs-server bruhs-capture; do
-  cp "target/release/$bin" "$app/Contents/MacOS/$bin"
-done
-# The capture daemon loads ONNX Runtime and sherpa-onnx by @rpath; ship the
-# real files (not their symlinks) in Frameworks and point the rpath there.
-for lib in $(otool -L target/release/bruhs-capture | awk '/@rpath\//{print $1}' | sed 's|@rpath/||'); do
-  cp -L "target/release/$lib" "$app/Contents/Frameworks/$lib"
-done
+[[ $(git rev-parse HEAD) == "$commit" ]] || { echo "HEAD changed during packaging" >&2; exit 1; }
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$app/Contents/MacOS/bruhs-capture"
 for lib in "$app"/Contents/Frameworks/*.dylib; do
   # Libraries that load each other by @rpath find their siblings too.
@@ -106,7 +134,7 @@ if (( sign )); then
   step "sign with: $identity"
   sign_one() { codesign --force --timestamp --options runtime --sign "$identity" "$@"; }
   for lib in "$app"/Contents/Frameworks/*.dylib; do sign_one "$lib"; done
-  for bin in bruhs-server bruhs-capture; do
+  for bin in bruhs-server bruhs-mcp bruhs-capture; do
     sign_one --entitlements "$entitlements" "$app/Contents/MacOS/$bin"
   done
   sign_one --entitlements "$entitlements" "$app"

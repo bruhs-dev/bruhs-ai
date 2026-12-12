@@ -79,6 +79,8 @@ jobs:
           if ($cli.ExitCode -ne 0 -or (Get-Content $output -Raw).Trim() -ne "bruhs $env:BRUHS_RELEASE_VERSION") {
             throw 'Bruhs desktop version command failed'
           }
+      - if: runner.os == 'Linux'
+        run: cargo build --release --locked -p bruhs-mcp
       - name: Stage binaries and record build identity
         shell: bash
         run: |
@@ -87,6 +89,7 @@ jobs:
           ext=""
           if [[ $RUNNER_OS == Windows ]]; then ext=".exe"; fi
           for bin in bruhs-desktop bruhs-capture bruhs-server; do cp "target/release/$bin$ext" native/; done
+          if [[ $RUNNER_OS == Linux ]]; then cp target/release/bruhs-mcp native/; fi
           git rev-parse HEAD > native/commit
           echo "$BRUHS_RELEASE_VERSION" > native/version
       - name: Resolve Ubuntu runtime dependencies
