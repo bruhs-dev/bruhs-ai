@@ -8,7 +8,7 @@
 //! SHA-256 match, so a native parser never loads a truncated or tampered file.
 //! Concurrent requests for the same file download it once.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -88,6 +88,78 @@ impl ModelArtifact {
 }
 
 type SharedClient = OnceLock<Result<reqwest::Client, Arc<reqwest::Error>>>;
+type ModelSlot = Arc<tokio::sync::Mutex<Option<VerifiedFile>>>;
+type ModelGuard = tokio::sync::OwnedMutexGuard<Option<VerifiedFile>>;
+
+/// Once scheduled, a blocking filesystem mutation can outlive a cancelled
+/// request. Transfer the destination lock to the worker until it is done.
+async fn update_model(
+    mut guard: ModelGuard,
+    update: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+) -> Result<ModelGuard, ModelError> {
+    tokio::task::spawn_blocking(move || {
+        *guard = None;
+        update()?;
+        Ok(guard)
+    })
+    .await?
+}
+
+// Keep the pin and the file version together under the per-destination lock.
+// A path alone can outlive both an artifact revision and its installed bytes.
+struct VerifiedFile {
+    sha256: String,
+    stamp: FileStamp,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(windows)]
+    created: u64,
+}
+
+impl FileStamp {
+    fn read(meta: &std::fs::Metadata) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
+        #[cfg(windows)]
+        use std::os::windows::fs::MetadataExt as _;
+
+        if !meta.is_file() {
+            return Err(std::io::Error::other(
+                "Expected a regular cached model file",
+            ));
+        }
+        Ok(Self {
+            len: meta.len(),
+            modified: meta.modified()?,
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino()),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            #[cfg(windows)]
+            created: meta.creation_time(),
+        })
+    }
+
+    fn check_unchanged(self, file: &std::fs::File, path: &Path) -> std::io::Result<()> {
+        // Catch both writes to the open file and replacement of its directory entry.
+        if self != Self::read(&file.metadata()?)?
+            || self != Self::read(&std::fs::symlink_metadata(path)?)?
+        {
+            return Err(std::io::Error::other(
+                "Model changed during verification. Retry the operation.",
+            ));
+        }
+        Ok(())
+    }
+}
 
 /// The model cache. One per daemon (it lives in `CaptureState`).
 pub struct ModelStore {
@@ -96,10 +168,7 @@ pub struct ModelStore {
     client: SharedClient,
     /// One async lock per destination: concurrent `ensure` calls for the same
     /// file wait for a single download instead of racing.
-    locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
-    /// Files hashed (or downloaded) by this process. Re-hashing a 1.6 GB model
-    /// on every recording would delay its start by seconds.
-    verified: Mutex<HashSet<PathBuf>>,
+    locks: Mutex<HashMap<PathBuf, ModelSlot>>,
 }
 
 impl ModelStore {
@@ -109,7 +178,6 @@ impl ModelStore {
             meeting_inference: Default::default(),
             client: OnceLock::new(),
             locks: Mutex::new(HashMap::new()),
-            verified: Mutex::new(HashSet::new()),
         }
     }
 
@@ -138,26 +206,12 @@ impl ModelStore {
             .map_err(|error| ModelError::Client(Arc::clone(error)))
     }
 
-    fn lock_for(&self, path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    fn lock_for(&self, path: &Path) -> ModelSlot {
         let mut locks = self
             .locks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::clone(locks.entry(path.to_path_buf()).or_default())
-    }
-
-    fn is_verified(&self, path: &Path) -> bool {
-        self.verified
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(path)
-    }
-
-    fn mark_verified(&self, path: PathBuf) {
-        self.verified
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(path);
     }
 
     /// The Whisper model, downloading and verifying it first if needed.
@@ -178,12 +232,12 @@ impl ModelStore {
         source: PathBuf,
     ) -> Result<(), ModelError> {
         let artifact = ModelArtifact::whisper(model);
-        let path = self.path(&artifact);
-        let lock = self.lock_for(&path);
-        let _guard = lock.lock().await;
-        let dest = path.clone();
+        let dest = self.path(&artifact);
+        let mut verified = self.lock_for(&dest).lock_owned().await;
         tokio::task::spawn_blocking(move || -> Result<(), ModelError> {
             use std::io::{self, Read};
+            // A blocking import can outlive its caller. Keep the lock through persist.
+            *verified = None;
             if !source.is_absolute() {
                 return Err(io::Error::other("Enter an absolute path on the capture host.").into());
             }
@@ -233,27 +287,27 @@ impl ModelStore {
             }
             staged.as_file().sync_all()?;
             staged.persist(&dest).map_err(|e| e.error)?;
+            drop(verified);
             Ok(())
         })
         .await??;
-        self.mark_verified(path);
         Ok(())
     }
 
     /// Remove only a catalog file, serialized with all downloads and verification.
     pub async fn remove_whisper(&self, model: WhisperModel) -> Result<(), ModelError> {
         let path = self.path(&ModelArtifact::whisper(model));
-        let lock = self.lock_for(&path);
-        let _guard = lock.lock().await;
-        match tokio::fs::remove_file(&path).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        self.verified
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&path);
+        let slot = self.lock_for(&path);
+        drop(
+            update_model(
+                slot.lock_owned().await,
+                move || match std::fs::remove_file(path) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    other => other,
+                },
+            )
+            .await?,
+        );
         Ok(())
     }
 
@@ -274,14 +328,10 @@ impl ModelStore {
         progress: impl Fn(u64, Option<u64>) + Send,
     ) -> Result<PathBuf, ModelError> {
         let path = self.path(artifact);
-        let lock = self.lock_for(&path);
-        let _download = lock.lock().await;
-        if self.is_verified(&path) && tokio::fs::try_exists(&path).await? {
-            return Ok(path);
-        }
-        match file_matches(&path, &artifact.sha256, artifact.len).await? {
-            Cached::Valid => {
-                self.mark_verified(path.clone());
+        let mut verified = self.lock_for(&path).lock_owned().await;
+        match file_matches(&path, &artifact.sha256, artifact.len, verified.take()).await? {
+            Cached::Valid(version) => {
+                *verified = Some(version);
                 return Ok(path);
             }
             Cached::Corrupt => {
@@ -289,14 +339,15 @@ impl ModelStore {
                     "cached model {} failed verification; downloading it again",
                     path.display()
                 );
-                tokio::fs::remove_file(&path).await?;
+                let invalid = path.clone();
+                verified = update_model(verified, move || std::fs::remove_file(invalid)).await?;
             }
             Cached::Missing => {}
         }
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        download_verified(
+        let staged = download_verified(
             self.client()?,
             &artifact.url,
             &path,
@@ -305,7 +356,18 @@ impl ModelStore {
             progress,
         )
         .await?;
-        self.mark_verified(path.clone());
+        let dest = path.clone();
+        verified =
+            update_model(verified, move || staged.persist(dest).map_err(|e| e.error)).await?;
+        // Verify the installed file before caching its version. Stamping whatever
+        // happens to be at the path after a rename could bless unrelated bytes.
+        let Cached::Valid(version) =
+            file_matches(&path, &artifact.sha256, artifact.len, None).await?
+        else {
+            return Err(std::io::Error::other("Installed model failed verification").into());
+        };
+        *verified = Some(version);
+        drop(verified);
         Ok(path)
     }
 }
@@ -313,37 +375,56 @@ impl ModelStore {
 enum Cached {
     Missing,
     Corrupt,
-    Valid,
+    Valid(VerifiedFile),
 }
 
 /// Compare a cached file against its expected length and SHA-256.
-async fn file_matches(path: &Path, sha256: &str, len: u64) -> Result<Cached, ModelError> {
+async fn file_matches(
+    path: &Path,
+    sha256: &str,
+    len: u64,
+    previous: Option<VerifiedFile>,
+) -> Result<Cached, ModelError> {
     let path = path.to_path_buf();
     let expected = sha256.to_owned();
     Ok(
         tokio::task::spawn_blocking(move || -> std::io::Result<Cached> {
             use std::io::Read;
-            let mut file = match std::fs::File::open(&path) {
-                Ok(file) => file,
+            let metadata = match std::fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     return Ok(Cached::Missing)
                 }
                 Err(error) => return Err(error),
             };
-            if file.metadata()?.len() != len {
+            let stamp = FileStamp::read(&metadata)?;
+            if stamp.len != len {
                 return Ok(Cached::Corrupt);
             }
+            // Only reuse the digest where we can check a stable file identity and
+            // change time. Other platforms still verify the bytes on every load.
+            if let Some(version) =
+                previous.filter(|v| cfg!(unix) && v.sha256 == expected && v.stamp == stamp)
+            {
+                return Ok(Cached::Valid(version));
+            }
+            let file = std::fs::File::open(&path)?;
+            let mut input = (&file).take(len.saturating_add(1));
             let mut hasher = Sha256::new();
             let mut buffer = vec![0; HASH_BUFFER_BYTES];
             loop {
-                let read = file.read(&mut buffer)?;
+                let read = input.read(&mut buffer)?;
                 if read == 0 {
                     break;
                 }
                 hasher.update(&buffer[..read]);
             }
+            stamp.check_unchanged(&file, &path)?;
             Ok(if hex(&hasher.finalize()) == expected {
-                Cached::Valid
+                Cached::Valid(VerifiedFile {
+                    sha256: expected,
+                    stamp,
+                })
             } else {
                 Cached::Corrupt
             })
@@ -352,18 +433,15 @@ async fn file_matches(path: &Path, sha256: &str, len: u64) -> Result<Cached, Mod
     )
 }
 
-/// Download `url` to `dest`. The body streams into a uniquely named temporary
-/// file next to `dest`; only if its length and SHA-256 match is it renamed
-/// over `dest`. On any failure the temporary file is removed and `dest` is
-/// left untouched.
-pub async fn download_verified(
+/// Stage a verified file beside its destination. The caller owns the rename.
+async fn download_verified(
     client: &reqwest::Client,
     url: &str,
     dest: &Path,
     expected_sha256: &str,
     expected_len: u64,
     progress: impl Fn(u64, Option<u64>) + Send,
-) -> Result<(), ModelError> {
+) -> Result<bruhs_os::temp::TempPath, ModelError> {
     let response = client.get(url).send().await?;
     if !response.status().is_success() {
         return Err(ModelError::Status(response.status().as_u16()));
@@ -422,17 +500,8 @@ pub async fn download_verified(
     }
     .await;
     drop(file);
-    let dest = dest.to_path_buf();
-    tokio::task::spawn_blocking(move || match written {
-        Ok(()) => temp_path.persist(dest).map_err(|error| error.error.into()),
-        Err(error) => {
-            // Dropping the TempPath deletes the partial download; report the
-            // download error rather than a secondary cleanup failure.
-            drop(temp_path);
-            Err(error)
-        }
-    })
-    .await?
+    written?;
+    Ok(temp_path)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -481,9 +550,9 @@ mod tests {
         let mut samples = Vec::new();
         for iteration in 0..9 {
             let started = std::time::Instant::now();
-            let cached = file_matches(&path, expected, len).await.unwrap();
+            let cached = file_matches(&path, expected, len, None).await.unwrap();
             let elapsed = started.elapsed().as_secs_f64() * 1000.0;
-            assert!(matches!(cached, Cached::Valid));
+            assert!(matches!(cached, Cached::Valid(_)));
             if iteration >= 2 {
                 samples.push(elapsed);
             }
@@ -493,7 +562,7 @@ mod tests {
         file.write_all(b"B").unwrap();
         drop(file);
         assert!(matches!(
-            file_matches(&path, expected, len).await.unwrap(),
+            file_matches(&path, expected, len, None).await.unwrap(),
             Cached::Corrupt
         ));
         println!(
@@ -659,6 +728,77 @@ mod tests {
         store.ensure(&artifact, |_, _| {}).await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), body);
         assert_eq!(host.hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_replacement_during_verification_cannot_inherit_the_digest() {
+        let root = bruhs_os::temp::tempdir().unwrap();
+        let path = root.path().join("model.bin");
+        std::fs::write(&path, b"original").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let stamp = FileStamp::read(&file.metadata().unwrap()).unwrap();
+        stamp.check_unchanged(&file, &path).unwrap();
+        let replacement = root.path().join("replacement");
+        std::fs::write(&replacement, b"changed").unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        assert!(stamp.check_unchanged(&file, &path).is_err());
+    }
+
+    #[tokio::test]
+    async fn warm_cache_rechecks_replacements_truncation_and_the_expected_digest() {
+        let bytes = b"good weights";
+        let server = host(bytes.to_vec(), usize::MAX >> 4).await;
+        let root = bruhs_os::temp::tempdir().unwrap();
+        let store = ModelStore::with_client(root.path().to_owned(), client());
+        let mut model = artifact(&server.url, bytes);
+        let path = store.path(&model);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        store.ensure(&model, |_, _| {}).await.unwrap();
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+
+        let replacement = path.with_extension("new");
+        std::fs::write(&replacement, b"bad! weights").unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        store.ensure(&model, |_, _| {}).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(server.hits.load(Ordering::SeqCst), 1);
+
+        std::fs::write(&path, b"short").unwrap();
+        store.ensure(&model, |_, _| {}).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(server.hits.load(Ordering::SeqCst), 2);
+
+        model.sha256 = sha256_hex(b"next weights");
+        assert!(matches!(
+            store.ensure(&model, |_, _| {}).await,
+            Err(ModelError::Checksum { .. })
+        ));
+        assert_eq!(server.hits.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn cancelled_install_keeps_destination_locked_until_worker_exits() {
+        let slot: ModelSlot = Arc::default();
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (resume, paused) = std::sync::mpsc::channel();
+        let install = update_model(slot.clone().lock_owned().await, move || {
+            started.send(()).unwrap();
+            paused.recv_timeout(Duration::from_secs(10)).unwrap();
+            Ok(())
+        });
+        // Drop the request future as soon as its blocking worker starts.
+        tokio::select! {
+            result = running => result.unwrap(),
+            _ = install => panic!("install finished before the worker was released"),
+        }
+        assert!(slot.try_lock().is_err());
+        resume.send(()).unwrap();
+        drop(
+            tokio::time::timeout(Duration::from_secs(5), slot.lock())
+                .await
+                .unwrap(),
+        );
     }
 
     #[tokio::test]
