@@ -14,8 +14,18 @@ describe("built pages", () => {
     assert.deepEqual([...pages].sort(), ["changelog.html", "download.html", "index.html", "privacy.html", "prompt.html"]);
   });
 
+  it("ships the full 640-dot B Clean favicon", () => {
+    const favicon = readFileSync(new URL("favicon.svg", DIST), "utf8");
+    assert.equal(favicon.match(/<circle\b/g)?.length, 640);
+  });
+
   for (const page of pages) {
     const html = readFileSync(new URL(page, DIST), "utf8");
+
+    it(`${page} links the SVG favicon and Apple touch icon`, () => {
+      assert.match(html, /<link rel="icon" href="\/favicon\.svg\?v=\d+" sizes="any" type="image\/svg\+xml"/);
+      assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/apple-touch-icon\.png\?v=\d+"/);
+    });
 
     it(`${page} uses the shared top bar without a footer`, () => {
       const header = html.match(/<header class="nav"[^>]*>([\s\S]*?)<\/header>/)?.[1] ?? "";

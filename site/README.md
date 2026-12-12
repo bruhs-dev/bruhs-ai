@@ -16,15 +16,15 @@ The hero mascot is drawn in dithered braille dots by `src/scripts/braille.js`.
 
 ## Brand assets
 
-The bruhs.ai mark is the hero's dot Bruh, 1:1: the same `bruhDots` halftone,
-looking straight ahead. Each file is generated at the radius it is shown at, so
-it has the grid the site would draw there. The app uses it too: sidebar, web
-favicon and Mac icon.
+The site logo and app sidebar use the same front-facing SVG mark as the hero.
+The favicon and Apple touch icon both use the 640-dot B Clean launcher
+artwork from `packaging/icons/master.svg`.
+See the repository's contributing guide for native exports.
 
 ```
-node brand/logo.mjs             # site logo/favicon, desktop bruhs.svg, Mac AppIcon{,-small}.svg
-brand/render.sh                 # public/og.png, apple-touch-icon.png and the Mac disk image background, via Chrome
-packaging/macos/make-icon.sh    # (repo root) AppIcon.icns, plus the server's tasks icon and the mobile icon
+node brand/logo.mjs             # site logo and desktop bruhs.svg
+brand/render.sh --icons-only    # favicon.svg and apple-touch-icon.png, requires librsvg
+brand/render.sh                 # also render og.png and the Mac disk image background with Chrome
 ```
 
 ## Deploys

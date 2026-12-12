@@ -30,7 +30,7 @@ const config: ExpoConfig = {
   android: {
     package: development ? 'dev.bruhs.mobile.development' : 'dev.bruhs.mobile',
     allowBackup: false,
-    adaptiveIcon: { foregroundImage: './assets/icon.png', backgroundColor: '#171310' },
+    adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#15110d' },
   },
   web: { name: 'Bruhs mobile preview', favicon: './assets/icon.png', bundler: 'metro' },
   plugins: [

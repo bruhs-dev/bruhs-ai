@@ -4,16 +4,7 @@
 //
 //   node brand/logo.mjs
 //
-// bruhDots picks its grid from the Bruh's radius in pixels: 9 dots per radius
-// up to r 90, 15 from r 150. An SVG scales, so each file is generated at the
-// radius it is shown at, which makes it the same dots the site would draw
-// there:
-// - small (r 80, 9 per radius): logo.svg / bruhs.svg / favicon.svg, shown at
-//   16 to 52px (site nav, app sidebars, browser tabs), and AppIcon-small.svg
-//   for Mac icon sizes up to 256px, where the art's radius stays under 90px.
-// - large (r 200, 15 per radius): AppIcon.svg for the 512 and 1024px sizes.
-// packaging/macos/make-icon.sh builds AppIcon.icns from the two AppIcon SVGs,
-// whose longan-950 tile a Mac icon needs as its own background.
+// Launcher artwork lives separately in packaging/icons.
 
 import { writeFileSync } from "node:fs";
 import { bruhDots, EYE_RX, gridFor, LEFT_EYE, pitchFor, RIGHT_EYE } from "../src/scripts/braille.js";
@@ -22,9 +13,7 @@ import { bruhDots, EYE_RX, gridFor, LEFT_EYE, pitchFor, RIGHT_EYE } from "../src
 const FACE = "#fada5e";
 const MOUTH = "#fc4141";
 const EYE = "#302720"; // Bruhs light rambutan-200
-const TILE = "#141210"; // longan-950
 const SMALL = 80;
-const LARGE = 200;
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -72,27 +61,12 @@ function eyes(r, box) {
   }).join("");
 }
 
-/**
- * Transparent: the Bruh fills the box like bruhs.svg, with half a dot pitch
- * spare on each side so the rim's dots stay whole. On the tile it spans 84%
- * of it, the share the earlier mark had.
- * @param {number} r @param {boolean} tile
- */
-function svg(r, tile) {
-  const box = round(tile ? (2 * r) / 0.84 : 2 * r + pitchFor(r));
-  const bg = tile ? `<rect width="${box}" height="${box}" rx="${round((box * 14) / 64)}" fill="${TILE}"/>` : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}">${bg}${tile ? "" : eyes(r, box)}${bruh(r, box)}</svg>\n`;
-}
+// Leave half a dot pitch around the rim to keep the edge dots whole.
+const box = round(2 * SMALL + pitchFor(SMALL));
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}">${eyes(SMALL, box)}${bruh(SMALL, box)}</svg>\n`;
 
 const site = new URL("../public/", import.meta.url);
 const app = new URL("../../crates/bruhs-desktop/assets/", import.meta.url);
-const mac = new URL("../../packaging/macos/", import.meta.url);
-const files = [
-  [new URL("logo.svg", site), svg(SMALL, false)],
-  [new URL("favicon.svg", site), svg(SMALL, false)],
-  [new URL("bruhs.svg", app), svg(SMALL, false)],
-  [new URL("AppIcon-small.svg", mac), svg(SMALL, true)],
-  [new URL("AppIcon.svg", mac), svg(LARGE, true)],
-];
-for (const [url, text] of files) writeFileSync(url, text);
-console.log(`wrote ${files.map(([url]) => url.pathname.split("/").slice(-2).join("/")).join(", ")}`);
+const files = [new URL("logo.svg", site), new URL("bruhs.svg", app)];
+for (const url of files) writeFileSync(url, svg);
+console.log(`wrote ${files.map((url) => url.pathname.split("/").slice(-2).join("/")).join(", ")}`);

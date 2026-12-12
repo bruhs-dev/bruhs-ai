@@ -171,7 +171,7 @@ a.chip{position:relative;z-index:1;text-decoration:none;border-radius:var(--radi
 <script>
 (()=>{'use strict';
 const $=id=>document.getElementById(id),local=location.pathname.startsWith('/api/coordination/'),prefix=local?'/api/coordination':'/api';
-if(!local){for(const [rel,href]of [['manifest','/manifest.webmanifest'],['apple-touch-icon','/icon-512.png']]){const link=document.createElement('link');link.rel=rel;link.href=href;document.head.append(link)}}
+if(!local){for(const [rel,href]of [['manifest','/manifest.webmanifest'],['icon','/icon.svg'],['apple-touch-icon','/icon-512.png']]){const link=document.createElement('link');link.rel=rel;link.href=href;document.head.append(link)}}
 const LANES=[['building','Building'],['validating','Validating'],['in_review','In review'],['ready','Ready']];
 const LANE_LABEL={building:'Building',validating:'Validating',in_review:'In review',ready:'Ready',done:'Done'};
 const RELATION={delegate:'Delegated',fork:'Fork',side_chat:'Side chat',verify:'Verification'};

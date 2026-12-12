@@ -33,7 +33,7 @@ deb="$work/deb"
 mkdir -p "$deb/DEBIAN" "$deb/usr/share/applications" "$deb/usr/share/icons/hicolor/scalable/apps" "$deb/usr/bin"
 ln -s /opt/bruhs/bruhs-desktop "$deb/usr/bin/bruhs"
 icons="$deb/usr/share/icons/hicolor"
-cp packaging/macos/AppIcon.svg "$icons/scalable/apps/bruhs.svg"
+bash packaging/icons/desktop.sh > "$icons/scalable/apps/bruhs.svg"
 bash packaging/render-icon-frames.sh "$icons"
 cat >"$deb/usr/share/applications/bruhs.desktop" <<DESKTOP
 [Desktop Entry]

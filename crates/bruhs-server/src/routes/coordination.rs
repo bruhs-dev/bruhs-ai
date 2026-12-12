@@ -291,7 +291,10 @@ fn remote_router_with_state(
     Router::new().route("/", get(|| async { Html(include_str!("coordination/remote.html")) }))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .route("/manifest.webmanifest", get(|| async {
-            ([(header::CONTENT_TYPE, "application/manifest+json")], r##"{"id":"/","name":"Bruhs tasks","short_name":"Bruhs","start_url":"/","scope":"/","display":"standalone","background_color":"#141210","theme_color":"#141210","icons":[{"src":"/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"}]}"##)
+            ([(header::CONTENT_TYPE, "application/manifest+json")], r##"{"id":"/","name":"Bruhs tasks","short_name":"Bruhs","start_url":"/","scope":"/","display":"standalone","background_color":"#141210","theme_color":"#141210","icons":[{"src":"/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}"##)
+        }))
+        .route("/icon.svg", get(|| async {
+            ([(header::CONTENT_TYPE, "image/svg+xml")], include_str!("../../../../packaging/icons/master.svg"))
         }))
         .route("/icon-512.png", get(|| async {
             ([(header::CONTENT_TYPE, "image/png")], include_bytes!("coordination/icon-512.png").as_slice())
@@ -1987,10 +1990,14 @@ mod tests {
             manifest.headers().get(header::CONTENT_TYPE).unwrap(),
             "application/manifest+json"
         );
-        assert_eq!(
-            manifest.json::<serde_json::Value>().await.unwrap()["display"],
-            "standalone"
-        );
+        let manifest = manifest.json::<serde_json::Value>().await.unwrap();
+        assert_eq!(manifest["display"], "standalone");
+        assert_eq!(manifest["icons"][0]["src"], "/icon-512.png");
+        assert_eq!(manifest["icons"][1]["src"], "/icon.svg");
+        assert_eq!(manifest["icons"][1]["sizes"], "any");
+        let svg = client.get(format!("{base}/icon.svg")).send().await.unwrap();
+        assert_eq!(svg.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        assert!(svg.text().await.unwrap().starts_with("<svg "));
         let icon = client
             .get(format!("{base}/icon-512.png"))
             .send()
