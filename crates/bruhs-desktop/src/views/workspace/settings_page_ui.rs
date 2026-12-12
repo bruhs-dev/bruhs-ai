@@ -2611,9 +2611,7 @@ impl Workspace {
             .w(px(width))
             .flex_shrink_0();
         let rows = match section {
-            SettingsSection::Vault => {
-                vec![div().child(self.vault_settings.clone()).into_any_element()]
-            }
+            SettingsSection::Vault => vec![self.vault_settings.clone().into_any_element()],
             // Its rows sit on the page itself, with no card around them.
             SettingsSection::Apps => {
                 return container

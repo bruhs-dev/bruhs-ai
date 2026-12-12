@@ -38,7 +38,9 @@ fn top(cx: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Pixels
 fn the_inbox_tab_lists_each_account_with_its_mail_and_calendars(cx: &mut gpui::TestAppContext) {
     let (_, cx) = inbox_page(cx);
     rendered_bounds(cx, "desktop-settings-nav-inbox");
-    rendered_bounds(cx, "desktop-inbox-add");
+    let add = rendered_bounds(cx, "desktop-inbox-add");
+    let first = rendered_bounds(cx, selector(format!("desktop-inbox-account-{GMAIL}")));
+    assert!(add.bottom() <= first.top());
     // Google first, then Microsoft, each by address.
     let rows =
         [GMAIL, WORK, OUTLOOK].map(|key| top(cx, selector(format!("desktop-inbox-account-{key}"))));
@@ -295,10 +297,20 @@ fn tab_reaches_add_account_every_switch_and_menu(cx: &mut gpui::TestAppContext) 
     rendered_bounds(cx, "desktop-inbox-add-option-microsoft");
     press_key(cx, "down");
     press_key(cx, "enter");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "desktop-inbox-signing-in");
+    click_debug_selector(cx, "desktop-inbox-add");
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "desktop-inbox-add-option-microsoft");
     assert_eq!(
         inbox_requests(&workspace, cx).last().map(String::as_str),
         Some("ADD outlook")
     );
+    click_debug_selector(cx, "desktop-inbox-cancel");
+    cx.run_until_parked();
+    click_debug_selector(cx, "desktop-inbox-add");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "desktop-inbox-add-option-microsoft");
 }
 
 #[gpui::test]
@@ -313,6 +325,7 @@ fn an_empty_inbox_offers_each_family_by_its_mark(cx: &mut gpui::TestAppContext) 
     });
     cx.run_until_parked();
     rendered_bounds(cx, "desktop-inbox-empty");
+    assert_no_rendered_bounds(cx, "desktop-inbox-add");
     rendered_bounds(cx, "desktop-inbox-add-google");
     click_debug_selector(cx, "desktop-inbox-add-microsoft");
     cx.run_until_parked();

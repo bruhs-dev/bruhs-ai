@@ -240,12 +240,28 @@ fn the_apps_page_lists_apps_and_accounts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_open_connection_has_one_submit_and_only_available_owners(cx: &mut TestAppContext) {
+    let mut data = listing();
+    data.bruhs.clear();
+    let (view, cx) = page(cx, Some(data));
+    click(cx, "desktop-apps-connect-notion");
+    assert!(rendered(cx, "desktop-apps-submit"));
+    assert!(!rendered(cx, "desktop-apps-connect-notion"));
+    assert!(!rendered(cx, "desktop-apps-used-by"));
+    click(cx, "desktop-apps-cancel");
+    assert!(rendered(cx, "desktop-apps-connect-notion"));
+    let connect = view.read_with(cx, |view, _| view.connect_focus["notion"].clone());
+    assert_eq!(focused(cx), Some(connect));
+}
+
+#[gpui::test]
 fn connect_by_keyboard_sends_one_request_and_clears_the_token(cx: &mut TestAppContext) {
     let (view, cx) = page(cx, Some(listing()));
     let connect = view.read_with(cx, |view, _| view.connect_focus["jira"].clone());
     cx.update(|window, cx| connect.focus(window, cx));
     press(cx, "enter");
     assert!(rendered(cx, "desktop-apps-form"));
+    assert!(rendered(cx, "desktop-apps-used-by"));
     let name = view.read_with(cx, |view, _| {
         view.form
             .as_ref()

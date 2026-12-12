@@ -16,9 +16,8 @@ use bruhs_models::connections::{ConnectionState, ServiceConnection, ServiceProvi
 use bruhs_models::inbox_accounts::{
     add_provider_account, disconnect_account_confirm, inbox_accounts, mail_needs_attention,
     InboxAccount, InboxProvider, CALENDAR_PAUSED, DISCONNECT_ACCOUNT, INBOX_ACCOUNTS,
-    INBOX_ADD_ACCOUNT, INBOX_CALENDAR, INBOX_DESCRIPTION, INBOX_LOADING, INBOX_MAIL, MAIL_KEYCHAIN,
-    MAIL_NEEDS_SIGN_IN, MAIL_SIGNING_IN, NO_INBOX_ACCOUNTS, NO_INBOX_ACCOUNTS_HINT,
-    PRIMARY_CALENDAR, RECONNECT_MAIL, SYNC_CALENDAR,
+    INBOX_ADD_ACCOUNT, INBOX_CALENDAR, INBOX_LOADING, INBOX_MAIL, MAIL_KEYCHAIN,
+    MAIL_NEEDS_SIGN_IN, MAIL_SIGNING_IN, PRIMARY_CALENDAR, RECONNECT_MAIL, SYNC_CALENDAR,
 };
 
 const ADD_MENU: &str = "desktop-inbox-add";
@@ -535,6 +534,10 @@ impl AppsSettings {
             on_toggle,
             on_select,
         )
+        .disabled(matches!(
+            self.inbox.work,
+            Some(MailWork::SignIn(_) | MailWork::Disconnect(_))
+        ))
         .roving_focus(self.inbox.add_focus.clone(), true)
         .compact()
         .leading_icon(bruhs_ui::icons::PLUS)
@@ -966,20 +969,19 @@ impl AppsSettings {
             .collect();
         let empty =
             (accounts.is_empty() && !loading).then(|| {
-                div()
-                    .mt_5()
-                    .debug_selector(|| "desktop-inbox-empty".into())
-                    .child(
-                        bruhs_ui::empty_state::EmptyState::new()
-                            .py(px(32.))
-                            .heading(NO_INBOX_ACCOUNTS)
-                            .description(NO_INBOX_ACCOUNTS_HINT)
-                            .child(div().flex().flex_wrap().justify_center().gap_2().children(
+                div().debug_selector(|| "desktop-inbox-empty".into()).child(
+                    bruhs_ui::empty_state::EmptyState::new()
+                        .py(px(32.))
+                        .heading("Connect Gmail or Outlook")
+                        .description("Google accounts can also sync calendars.")
+                        .child(
+                            div().flex().flex_wrap().justify_center().gap_2().children(
                                 InboxProvider::ALL.map(|provider| {
                                     self.render_add_provider(provider, signing_in, cx)
                                 }),
-                            )),
-                    )
+                            ),
+                        ),
+                )
             });
         let leftover = leftover.then(|| {
             let hub = self.hub().cloned();
@@ -1017,19 +1019,6 @@ impl AppsSettings {
             .text_color(theme::rambutan_200())
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(small(INBOX_DESCRIPTION, theme::rambutan_400()).flex_1())
-                    // An empty page offers each family below instead.
-                    .when(empty.is_none(), |el| {
-                        el.child(div().flex_none().child(self.render_add_account(cx)))
-                    }),
-            )
             .children(waiting)
             .children(errors)
             .when(loading, |el| {
@@ -1044,7 +1033,20 @@ impl AppsSettings {
                 )
             })
             .when(!accounts.is_empty(), |el| {
-                el.child(group("desktop-inbox-accounts", INBOX_ACCOUNTS, accounts))
+                let heading = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(settings_heading_label(INBOX_ACCOUNTS.into(), None))
+                    .child(self.render_add_account(cx));
+                el.child(group_with_heading(
+                    "desktop-inbox-accounts",
+                    INBOX_ACCOUNTS,
+                    heading,
+                    accounts,
+                ))
             })
             .children(empty)
             .children(leftover)

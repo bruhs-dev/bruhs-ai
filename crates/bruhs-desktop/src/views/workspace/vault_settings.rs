@@ -16,13 +16,12 @@ use bruhs_models::vault::{
     form_update, kind_label, matches_search, open_from_own_address, option_for, option_key,
     row_label, vault_row, wait_reason, FormField, FormKind, FormScope, FormSource, LoginFields,
     LoginMeta, VaultBusy, VaultCreate, VaultEntry, VaultForm, VaultKind, VaultListing, VaultNotice,
-    VaultUpdate, CANCEL, CHECK, CHOOSE_BRUH, DELETE, EDIT, EMPTY, EMPTY_HINT, FIELD_BRUH,
-    FIELD_KIND, FIELD_NAME, FIELD_PASSWORD, FIELD_PASSWORD_REF, FIELD_PROJECT, FIELD_REFERENCE,
+    VaultUpdate, CANCEL, CHECK, CHOOSE_BRUH, DELETE, EDIT, EMPTY, FIELD_BRUH, FIELD_KIND,
+    FIELD_NAME, FIELD_PASSWORD, FIELD_PASSWORD_REF, FIELD_PROJECT, FIELD_REFERENCE,
     FIELD_REMOVE_TOTP, FIELD_SIGN_IN, FIELD_STORED_IN, FIELD_TOTP, FIELD_TOTP_REF, FIELD_USED_BY,
     FIELD_USERNAME, FIELD_USERNAME_REF, FIELD_VALUE, FIXED_HINT, KEEP, KIND_OPTIONS, LOADING,
-    LOAD_RETRY, NEW_ENTRY, NO_BRUHS, NO_MATCH, OP_MISSING_HINT, REFERENCE_HINT, REFRESH,
-    SAVE_ENTRY, SCOPE_OPTIONS, SEARCH_PLACEHOLDER, SOURCE_OPTIONS, STATE_NEEDS_ATTENTION,
-    TOTP_HINT,
+    LOAD_RETRY, NEW_ENTRY, NO_MATCH, OP_MISSING_HINT, REFERENCE_HINT, REFRESH, SAVE_ENTRY,
+    SCOPE_OPTIONS, SEARCH_PLACEHOLDER, SOURCE_OPTIONS, STATE_NEEDS_ATTENTION, TOTP_HINT,
 };
 use bruhs_ui::badge::{Badge, BadgeTone};
 use bruhs_ui::checkbox::Checkbox;
@@ -137,6 +136,16 @@ impl VaultFormState {
                 ..
             })
         )
+    }
+
+    // Only Login uses the Stored in dropdown. Keep its choice when switching kinds.
+    fn storage(&self) -> FormSource {
+        match self.kind {
+            FormKind::Login => self.source,
+            FormKind::Value => FormSource::Saved,
+            FormKind::OnePassword => FormSource::OnePassword,
+            FormKind::Bitwarden => FormSource::Bitwarden,
+        }
     }
 
     fn fields(&self) -> Vec<FormField> {
@@ -290,6 +299,10 @@ impl VaultSettings {
     /// the next visit starts with every row, as the web's page does.
     pub(super) fn left(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.clear_editor(window, cx);
+        self.clear_search(window, cx);
+    }
+
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if !self.search.read(cx).value().is_empty() {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
@@ -380,7 +393,7 @@ impl VaultSettings {
 
     /// New entry also waits for a listing it can add to.
     fn new_blocked(&self) -> bool {
-        self.wait().is_some() || self.load != Load::Ready
+        self.wait().is_some() || self.load != Load::Ready || self.form.is_some()
     }
 
     /// Each entry's row, as Task 1 reads it.
@@ -952,6 +965,9 @@ impl VaultSettings {
             self.asking = None;
         }
         self.listing.entries.retain(|entry| entry.id != id);
+        if self.listing.entries.is_empty() {
+            self.clear_search(window, cx);
+        }
         self.checked.remove(id);
         self.row_errors.remove(id);
         self.rows_focus.remove(id);
@@ -1230,12 +1246,11 @@ impl VaultSettings {
         cx: &Context<'_, Self>,
     ) -> AnyElement {
         let editing = form.editing();
-        let reference_hint =
-            if form.kind == FormKind::Bitwarden || form.source == FormSource::Bitwarden {
-                bruhs_models::vault::BITWARDEN_REFERENCE_HINT
-            } else {
-                REFERENCE_HINT
-            };
+        let reference_hint = if form.storage() == FormSource::Bitwarden {
+            bruhs_models::vault::BITWARDEN_REFERENCE_HINT
+        } else {
+            REFERENCE_HINT
+        };
         match which {
             FormField::Kind if editing => {
                 labelled(FIELD_KIND, field(&form.kind_text, FIELD_KIND, true, None))
@@ -1258,11 +1273,11 @@ impl VaultSettings {
                 let no_bruhs = self.listing.bruhs.is_empty();
                 let scopes = SCOPE_OPTIONS
                     .iter()
-                    .map(|(scope, key, text)| DropdownOption {
+                    .filter(|(scope, _, _)| *scope != FormScope::Bruh || !no_bruhs)
+                    .map(|(_, key, text)| DropdownOption {
                         value: (*key).into(),
                         label: (*text).to_owned(),
-                        description: (*scope == FormScope::Bruh && no_bruhs)
-                            .then(|| NO_BRUHS.to_owned()),
+                        description: None,
                     })
                     .collect();
                 let bruhs = std::iter::once(DropdownOption {
@@ -1286,9 +1301,6 @@ impl VaultSettings {
                         scopes,
                         cx,
                     ))
-                    .when(no_bruhs, |el| {
-                        el.child(small(NO_BRUHS, theme::rambutan_500()))
-                    })
                     .when(form.scope == FormScope::Project, |el| {
                         el.child(labelled(
                             FIELD_PROJECT,
@@ -1428,6 +1440,7 @@ impl VaultSettings {
 
     fn render_form(&self, form: &VaultFormState, cx: &Context<'_, Self>) -> AnyElement {
         let waiting = self.wait().is_some();
+        let needs_one_password = form.storage() == FormSource::OnePassword;
         panel()
             .id("desktop-vault-form")
             .debug_selector(|| "desktop-vault-form".into())
@@ -1436,6 +1449,12 @@ impl VaultSettings {
             .on_action(cx.listener(|this, _: &CloseOverlays, window, cx| {
                 this.cancel(window, cx);
             }))
+            .when(needs_one_password && !self.listing.one_password, |el| {
+                el.child(
+                    small(OP_MISSING_HINT, theme::rambutan_400())
+                        .debug_selector(|| "desktop-vault-1password-hint".into()),
+                )
+            })
             .children({
                 let fields = form.fields();
                 let hint_after = fixed_hint_after(&fields).filter(|_| form.editing());
@@ -1476,7 +1495,7 @@ impl VaultSettings {
                             "desktop-vault-save",
                             "desktop-vault-save".into(),
                             SAVE_ENTRY,
-                            WebButtonVariant::Outline,
+                            WebButtonVariant::Primary,
                             waiting,
                         ),
                         cx,
@@ -1487,7 +1506,7 @@ impl VaultSettings {
                             "desktop-vault-cancel",
                             "desktop-vault-cancel".into(),
                             CANCEL,
-                            WebButtonVariant::Outline,
+                            WebButtonVariant::Ghost,
                             waiting,
                         ),
                         cx,
@@ -1877,9 +1896,26 @@ impl Render for VaultSettings {
             .map(|entry| self.render_row(entry, cx))
             .collect();
         let no_match = rows.is_empty() && !self.listing.entries.is_empty();
-        // The New entry button above is the next step; an open form takes
-        // the empty state's place.
-        let vault_empty = self.load == Load::Ready && self.listing.entries.is_empty() && !new_open;
+        let show_search =
+            !self.listing.entries.is_empty() || !self.search.read(cx).value().is_empty();
+        let toolbar_content = div()
+            .flex_1()
+            .min_w(px(120.))
+            .when(show_search, |el| {
+                el.debug_selector(|| "desktop-vault-search".into())
+                    .child(field(&self.search, SEARCH_PLACEHOLDER, false, None).cleanable(true))
+            })
+            .when(!show_search && self.load == Load::Ready, |el| {
+                el.child(
+                    div()
+                        .id("desktop-vault-empty")
+                        .debug_selector(|| "desktop-vault-empty".into())
+                        .role(Role::Status)
+                        .text_size(px(theme::APP_UI_TEXT_SIZE_PX))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(EMPTY),
+                )
+            });
         let status = self.status_line().map(|line| {
             let color = match &self.load {
                 Load::Failed(_) => theme::lychee_300(),
@@ -1906,8 +1942,7 @@ impl Render for VaultSettings {
                 WebButtonVariant::Primary,
                 new_blocked,
             )
-            .track_focus(&self.new_focus)
-            .aria_expanded(new_open),
+            .track_focus(&self.new_focus),
             cx,
             |this, window, cx| this.open_new(window, cx),
         );
@@ -1916,7 +1951,7 @@ impl Render for VaultSettings {
                 "desktop-vault-refresh",
                 WebButtonVariant::Ghost,
                 WebButtonSize::IconDefault,
-                ButtonState::disabled_if(wait.is_some()),
+                ButtonState::disabled_if(wait.is_some() || self.form.is_some()),
             )
             .debug_selector(|| "desktop-vault-refresh".into())
             .aria_label(REFRESH)
@@ -1941,21 +1976,18 @@ impl Render for VaultSettings {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w(px(120.)).child(field(
-                        &self.search,
-                        SEARCH_PLACEHOLDER,
-                        false,
-                        None,
-                    )))
-                    .child(refresh)
-                    .child(new_entry),
-            )
+            .when(!new_open, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(toolbar_content)
+                        .child(refresh)
+                        .child(new_entry),
+                )
+            })
             .children(status)
             // A load says so in the status line above.
             .when_some(wait.filter(|_| self.load != Load::Loading), |el, reason| {
@@ -1979,39 +2011,24 @@ impl Render for VaultSettings {
                 )
             })
             .when(new_open, |el| {
-                el.when(!self.listing.one_password, |el| {
-                    el.child(small(OP_MISSING_HINT, theme::rambutan_400()))
-                })
+                el.child(
+                    div()
+                        .text_size(px(theme::APP_UI_TEXT_SIZE_PX))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(NEW_ENTRY),
+                )
                 .children(
                     self.form
                         .as_ref()
                         .map(|(_, form)| self.render_form(form, cx)),
                 )
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .children(rows)
-                    .when(no_match, |el| {
-                        el.child(small(NO_MATCH, theme::rambutan_400()).py_3())
-                    })
-                    .when(vault_empty, |el| {
-                        el.child(
-                            div()
-                                .id("desktop-vault-empty")
-                                .debug_selector(|| "desktop-vault-empty".into())
-                                .role(Role::Status)
-                                .child(
-                                    bruhs_ui::empty_state::EmptyState::new()
-                                        .py(px(32.))
-                                        .heading(EMPTY)
-                                        .description(EMPTY_HINT),
-                                ),
-                        )
-                    }),
-            )
+            .when(!rows.is_empty(), |el| {
+                el.child(div().min_w_0().flex().flex_col().children(rows))
+            })
+            .when(no_match, |el| {
+                el.child(small(NO_MATCH, theme::rambutan_400()).py_3())
+            })
             .child(
                 div()
                     .mt_3()
@@ -2240,6 +2257,45 @@ mod tests {
         assert!(!rendered(cx, "desktop-vault-attention-v1-deploy"));
         assert!(!rendered(cx, "desktop-vault-attention-v1-token"));
         assert!(!rendered(cx, "desktop-vault-form"));
+    }
+
+    #[gpui::test]
+    fn empty_vault_only_offers_applicable_fields_and_keeps_drafts(cx: &mut TestAppContext) {
+        let (view, cx) = page(cx, Some(VaultListing::default()));
+        assert!(rendered(cx, "desktop-vault-empty"));
+        assert!(!rendered(cx, "desktop-vault-search"));
+        click(cx, "desktop-vault-new");
+        assert!(!rendered(cx, "desktop-vault-new"));
+        assert!(!rendered(cx, "desktop-vault-refresh"));
+        assert!(!rendered(cx, "desktop-vault-1password-hint"));
+        cx.simulate_input("Test login");
+        view.update_in(cx, |view, window, cx| view.open_new(window, cx));
+        let name = form_input(&view, cx, |form| &form.name);
+        assert_eq!(
+            name.read_with(cx, |input, _| input.value().to_string()),
+            "Test login"
+        );
+        click(cx, "desktop-vault-used-by");
+        assert!(rendered(cx, "desktop-vault-used-by-option-project"));
+        assert!(!rendered(cx, "desktop-vault-used-by-option-bruh"));
+        click(cx, "desktop-vault-used-by-option-global");
+        click(cx, "desktop-vault-stored-in");
+        click(cx, "desktop-vault-stored-in-option-one_password");
+        assert!(rendered(cx, "desktop-vault-1password-hint"));
+        click(cx, "desktop-vault-kind");
+        click(cx, "desktop-vault-kind-option-value");
+        assert!(!rendered(cx, "desktop-vault-1password-hint"));
+        click(cx, "desktop-vault-kind");
+        click(cx, "desktop-vault-kind-option-login");
+        click(cx, "desktop-vault-stored-in");
+        click(cx, "desktop-vault-stored-in-option-bitwarden");
+        assert!(!rendered(cx, "desktop-vault-1password-hint"));
+        click(cx, "desktop-vault-kind");
+        click(cx, "desktop-vault-kind-option-one_password");
+        assert!(rendered(cx, "desktop-vault-1password-hint"));
+        click(cx, "desktop-vault-cancel");
+        assert!(rendered(cx, "desktop-vault-new"));
+        assert!(rendered(cx, "desktop-vault-empty"));
     }
 
     #[gpui::test]
@@ -2785,6 +2841,25 @@ mod tests {
         assert!(search.read_with(cx, |search, _| search.value().is_empty()));
         assert!(rendered(cx, "desktop-vault-row-v1-deploy"));
         assert!(!view.read_with(cx, |view, cx| view.holds_visit(cx)));
+    }
+
+    #[gpui::test]
+    fn deleting_the_last_entry_clears_the_filter(cx: &mut TestAppContext) {
+        let mut entries = listing();
+        entries.entries.truncate(1);
+        let (view, cx) = page(cx, Some(entries));
+        let search = view.read_with(cx, |view, _| view.search.clone());
+        cx.update(|window, cx| {
+            search.update(cx, |search, cx| search.set_value("shop", window, cx));
+        });
+        cx.run_until_parked();
+        assert!(rendered(cx, "desktop-vault-search"));
+        entry_action(cx, "v1-shop", "delete");
+        click(cx, "desktop-vault-confirm");
+        deleted_answer(&view, cx, "v1-shop", Ok(()));
+        assert!(search.read_with(cx, |search, _| search.value().is_empty()));
+        assert!(rendered(cx, "desktop-vault-empty"));
+        assert!(!rendered(cx, "desktop-vault-search"));
     }
 
     #[gpui::test]

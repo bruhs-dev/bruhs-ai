@@ -10,11 +10,10 @@ use super::super::vault_settings::{button, field, labelled, panel, small};
 use super::*;
 use bruhs_models::apps::{
     connect_request, form_fields, replace_fields, replace_request, AppConnect, AppParam,
-    AppReplace, ConnectForm, APP_NAME_HINT, APP_SCOPE_OPTIONS, GET_TOKEN, KEEP_KEY_HINT,
-    TEST_AND_CONNECT,
+    AppReplace, ConnectForm, APP_SCOPE_OPTIONS, GET_TOKEN, KEEP_KEY_HINT, TEST_AND_CONNECT,
 };
 use bruhs_models::vault::{
-    option_for, option_key, FormScope, CANCEL, CHOOSE_BRUH, FIELD_BRUH, FIELD_NAME, FIELD_USED_BY,
+    option_for, option_key, FormScope, CANCEL, CHOOSE_BRUH, FIELD_BRUH, FIELD_USED_BY,
 };
 use bruhs_ui::input::InputContentType;
 use std::collections::BTreeMap;
@@ -465,14 +464,24 @@ impl AppsSettings {
         name: &Entity<InputState>,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
-        let no_bruhs = self.listing.bruhs.is_empty();
+        let fields = div().flex().flex_col().gap_3().child(labelled(
+            "Name (optional)",
+            field(name, "Name (optional)", false, None),
+        ));
+        if self.listing.bruhs.is_empty() {
+            return fields
+                .child(small(
+                    "Grant access to individual bruhs after connecting.",
+                    theme::rambutan_400(),
+                ))
+                .into_any_element();
+        }
         let scopes = APP_SCOPE_OPTIONS
             .iter()
-            .map(|(scope, key, text)| DropdownOption {
+            .map(|(_, key, text)| DropdownOption {
                 value: (*key).into(),
                 label: (*text).to_owned(),
-                description: (*scope == FormScope::Bruh && no_bruhs)
-                    .then(|| NO_BRUHS_FOR_APPS.to_owned()),
+                description: None,
             })
             .collect();
         let bruhs = std::iter::once(DropdownOption {
@@ -486,27 +495,13 @@ impl AppsSettings {
             description: None,
         }))
         .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(labelled(FIELD_NAME, field(name, FIELD_NAME, false, None)))
-                    .child(small(APP_NAME_HINT, theme::rambutan_500())),
-            )
+        fields
             .child(self.render_dropdown(
                 FormDropdown::UsedBy,
                 option_key(&APP_SCOPE_OPTIONS, form.scope),
                 scopes,
                 cx,
             ))
-            .when(no_bruhs, |el| {
-                el.child(small(NO_BRUHS_FOR_APPS, theme::rambutan_500()))
-            })
             .when(form.scope == FormScope::Bruh, |el| {
                 el.child(self.render_dropdown(FormDropdown::Bruh, &form.bruh, bruhs, cx))
             })
@@ -597,7 +592,7 @@ impl AppsSettings {
                             } else {
                                 TEST_AND_CONNECT
                             },
-                            WebButtonVariant::Outline,
+                            WebButtonVariant::Primary,
                             waiting,
                         ),
                         cx,
@@ -612,6 +607,13 @@ impl AppsSettings {
                             false,
                         )
                         .role(Role::Link)
+                        .gap_1p5()
+                        .child(
+                            svg()
+                                .path(bruhs_ui::icons::EXTERNAL_LINK)
+                                .size(px(theme::ICON_XS_PX))
+                                .text_color(theme::blueberry_300()),
+                        )
                         .text_color(theme::blueberry_300()),
                         cx,
                         move |_, _, cx| cx.open_url(url),
@@ -621,7 +623,7 @@ impl AppsSettings {
                             "desktop-apps-cancel",
                             "desktop-apps-cancel".into(),
                             CANCEL,
-                            WebButtonVariant::Outline,
+                            WebButtonVariant::Ghost,
                             waiting,
                         ),
                         cx,

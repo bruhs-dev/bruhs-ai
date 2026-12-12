@@ -143,8 +143,19 @@ fn bruh_tag(key: &str, bruh: &AppsBruh, color: Hsla) -> Div {
 /// A group: the shared settings heading over a settings card, its rows
 /// inset to the settings rows' text edge with a hairline between each.
 fn group(id: &'static str, label: &'static str, rows: Vec<AnyElement>) -> AnyElement {
+    group_with_heading(id, label, settings_heading_label(label.into(), None), rows)
+        .mt_5()
+        .into_any_element()
+}
+
+fn group_with_heading(
+    id: &'static str,
+    label: &'static str,
+    heading: Div,
+    rows: Vec<AnyElement>,
+) -> Stateful<Div> {
     settings_titled_card(
-        settings_heading_label(label.into(), None),
+        heading,
         rows.into_iter()
             .map(|row| {
                 div()
@@ -160,9 +171,7 @@ fn group(id: &'static str, label: &'static str, rows: Vec<AnyElement>) -> AnyEle
     .debug_selector(move || id.into())
     .role(Role::Group)
     .aria_label(label)
-    .mt_5()
     .min_w_0()
-    .into_any_element()
 }
 
 /// A switch's id (`crate::views::kept_selector`).
@@ -1215,8 +1224,7 @@ impl AppsSettings {
             WebButtonVariant::Outline,
             self.blocked(),
         )
-        .aria_label(format!("{CONNECT}: {}", app.name))
-        .aria_expanded(connecting);
+        .aria_label(format!("{CONNECT} {}", app.name));
         if let Some(handle) = self.connect_focus.get(app.id) {
             connect = connect.track_focus(handle);
         }
@@ -1236,7 +1244,11 @@ impl AppsSettings {
                 app_logo(app.id),
                 app.name,
                 None,
-                vec![connect.into_any_element()],
+                if connecting {
+                    Vec::new()
+                } else {
+                    vec![connect.into_any_element()]
+                },
             ))
             .when(connecting, |el| {
                 el.child(
@@ -1658,7 +1670,11 @@ impl Render for AppsSettings {
                 div()
                     .debug_selector(|| "desktop-apps-search".into())
                     .relative()
-                    .child(field(&self.search, APPS_SEARCH, false, None).pl(px(SEARCH_TEXT_X_PX)))
+                    .child(
+                        field(&self.search, APPS_SEARCH, false, None)
+                            .cleanable(true)
+                            .pl(px(SEARCH_TEXT_X_PX)),
+                    )
                     .child(
                         div()
                             .absolute()
