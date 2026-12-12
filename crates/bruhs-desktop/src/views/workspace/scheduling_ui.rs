@@ -134,16 +134,8 @@ impl Workspace {
             resolution,
             ConflictResolution::AcceptRemote | ConflictResolution::DuplicateLocal
         ) {
-            self.meetings_hub.update(cx, |hub, cx| {
-                if let Some(event) = hub
-                    .google_events
-                    .iter_mut()
-                    .find(|event| event.id == conflict.event_id)
-                {
-                    conflict.apply_remote(event, EpochMs::now().as_millis());
-                }
-                cx.notify();
-            });
+            self.meetings_hub
+                .update(cx, |hub, cx| hub.accept_remote_event(&conflict, cx));
         }
         if let Some(item) = self
             .scheduling_preferences
@@ -325,6 +317,7 @@ impl Workspace {
                         div()
                             .mt_2()
                             .flex()
+                            .flex_wrap()
                             .gap_1()
                             .child(
                                 web_button(
@@ -333,6 +326,7 @@ impl Workspace {
                                     WebButtonSize::Small,
                                     ButtonState::Enabled,
                                 )
+                                .debug_selector(move || format!("calendar-conflict-local-{index}"))
                                 .aria_label("Keep local")
                                 .child("Keep local")
                                 .on_click(cx.listener(
@@ -352,6 +346,7 @@ impl Workspace {
                                     WebButtonSize::Small,
                                     ButtonState::Enabled,
                                 )
+                                .debug_selector(move || format!("calendar-conflict-remote-{index}"))
                                 .aria_label("Accept remote")
                                 .child("Accept remote")
                                 .on_click(cx.listener(
@@ -371,6 +366,7 @@ impl Workspace {
                                     WebButtonSize::Small,
                                     ButtonState::Enabled,
                                 )
+                                .debug_selector(move || format!("calendar-conflict-both-{index}"))
                                 .aria_label("Keep both")
                                 .child("Keep both")
                                 .on_click(cx.listener(

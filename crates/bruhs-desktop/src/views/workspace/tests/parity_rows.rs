@@ -1022,3 +1022,67 @@ async fn one_calendar_accounts_disconnect_keeps_the_others_events(cx: &mut gpui:
             .any(|event| event.id == "home-invite"));
     });
 }
+
+#[gpui::test]
+fn accepting_remote_allows_the_next_calendar_update(cx: &mut gpui::TestAppContext) {
+    use bruhs_models::{CalendarSyncEvent, GoogleCalendarSyncState};
+    let (workspace, cx) = parity_workspace(cx);
+    cx.simulate_resize(gpui::size(px(1440.0), px(1400.0)));
+    show_view(&workspace, cx, AppView::Calendar);
+    let event = |title: &str, stamp| bruhs_models::CalendarEvent {
+        updated_at: stamp,
+        ..google_event("invite", title, 1_800_000)
+    };
+    let upsert = |title: &str, stamp| CalendarSyncEvent::EventUpserted {
+        event: Box::new(event(title, stamp)),
+    };
+    workspace.update_in(cx, |w, _, cx| {
+        w.meetings_hub.update(cx, |hub, cx| {
+            let mut account = GoogleCalendarSyncState::connected(Some("me@example.com".into()));
+            account.last_synced_at = Some(100);
+            hub.google_accounts = vec![account];
+            hub.restore_google_events(vec![event("Local", 110)]);
+            hub.apply_calendar_event(upsert("Remote", 120), cx);
+            hub.apply_calendar_event(
+                CalendarSyncEvent::SyncCompleted {
+                    at_ms: 120.0,
+                    upserted: 1,
+                    deleted: 0,
+                    account: None,
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let rail = cx.debug_bounds("desktop-scheduling-scroll").unwrap();
+    for button in [
+        "calendar-conflict-local-0",
+        "calendar-conflict-remote-0",
+        "calendar-conflict-both-0",
+    ] {
+        let bounds = cx.debug_bounds(button).unwrap();
+        assert!(
+            bounds.left() >= rail.left() && bounds.right() <= rail.right(),
+            "{button}: {bounds:?} outside {rail:?}"
+        );
+    }
+    let accept = cx.debug_bounds("calendar-conflict-remote-0").unwrap();
+    cx.simulate_click(accept.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("calendar-conflict-remote-0").is_none());
+    workspace.update_in(cx, |w, _, cx| {
+        w.meetings_hub.update(cx, |hub, cx| {
+            assert_eq!(hub.google_events[0].title, "Remote");
+            hub.apply_calendar_event(upsert("Next change", 130), cx);
+        });
+    });
+    cx.run_until_parked();
+    workspace.read_with(cx, |w, cx| {
+        assert_eq!(
+            w.meetings_hub.read(cx).google_events[0].title,
+            "Next change"
+        );
+        assert_eq!(w.scheduling_preferences.conflicts.len(), 1);
+    });
+}

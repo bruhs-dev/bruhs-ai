@@ -141,12 +141,15 @@ pub struct SchedulingConflict {
     pub remote: Option<RemoteEventDetail>,
 }
 
-/// The provider's text fields at the time a conflict was detected.
+/// Provider data captured when the conflict was detected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteEventDetail {
     pub title: String,
     #[serde(default)]
     pub notes: Option<String>,
+    /// The provider sync tick. Older saved conflicts only carried text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
 }
 
 impl SchedulingConflict {
@@ -166,19 +169,27 @@ impl SchedulingConflict {
             remote: Some(RemoteEventDetail {
                 title: remote.title.clone(),
                 notes: remote.notes.clone(),
+                updated_at: Some(remote.updated_at),
             }),
         }
     }
 
-    /// Replaces `event`'s times, title and notes with the provider's.
-    pub fn apply_remote(&self, event: &mut CalendarEvent, now_ms: i64) {
+    /// Accepting a provider version isn't a local edit. A sync still in
+    /// progress cannot advance the account's last completed sync.
+    pub fn apply_remote(&self, event: &mut CalendarEvent, last_synced_at: Option<i64>) {
         event.start_at_ms = self.remote_start_at_ms;
         event.end_at_ms = self.remote_end_at_ms;
         if let Some(remote) = &self.remote {
             event.title.clone_from(&remote.title);
             event.notes.clone_from(&remote.notes);
         }
-        event.updated_at = now_ms;
+        let stamp = self.remote.as_ref().and_then(|remote| remote.updated_at);
+        event.updated_at = match (stamp, last_synced_at) {
+            (Some(stamp), Some(synced)) => stamp.min(synced),
+            (Some(stamp), None) => stamp,
+            (None, Some(synced)) => synced,
+            (None, None) => event.created_at,
+        };
     }
 }
 
@@ -247,7 +258,7 @@ impl SchedulingPreferences {
         match resolution {
             ConflictResolution::KeepLocal => {}
             ConflictResolution::AcceptRemote => {
-                conflict.apply_remote(&mut events[index], now_ms);
+                conflict.apply_remote(&mut events[index], None);
             }
             ConflictResolution::DuplicateLocal => {
                 let mut copy = events[index].clone();
@@ -262,7 +273,7 @@ impl SchedulingPreferences {
                 copy.title = format!("{} (local copy)", copy.title);
                 copy.updated_at = now_ms;
                 events.push(copy);
-                conflict.apply_remote(&mut events[index], now_ms);
+                conflict.apply_remote(&mut events[index], None);
             }
         }
         conflict.resolution = Some(resolution);
@@ -558,7 +569,8 @@ mod tests {
         assert_eq!(legacy.remote, None);
         let mut target = event("event", 10, 20);
         target.title = "Kept".into();
-        legacy.apply_remote(&mut target, 50);
+        legacy.apply_remote(&mut target, Some(20));
+        assert_eq!(target.updated_at, 20);
         assert_eq!(target.title, "Kept");
         assert_eq!(target.start_at_ms, 30.0);
     }
@@ -613,6 +625,50 @@ mod tests {
         preferences.add_link(SchedulingLink::new("Review", 30), 2);
         assert_eq!(preferences.links[0].slug, "review-2");
         assert_eq!(preferences.links[1].slug, "review");
+    }
+
+    #[test]
+    fn accepting_during_an_unfinished_sync_respects_the_previous_sync() {
+        let mut local = event("invite", 10, 20);
+        local.updated_at = 110;
+        let mut remote = event("invite", 30, 40);
+        remote.updated_at = 120;
+        let conflict = SchedulingConflict::detected(&local, &remote, 125);
+        conflict.apply_remote(&mut local, Some(100));
+        assert_eq!(local.updated_at, 100);
+        assert!(!should_defer_remote_event(
+            &local,
+            &event("invite", 50, 60),
+            Some(100)
+        ));
+    }
+
+    #[test]
+    fn remote_resolution_survives_restart_and_does_not_look_like_a_local_edit() {
+        let mut local = event("invite", 10, 20);
+        local.updated_at = 110;
+        let mut remote = event("invite", 30, 40);
+        remote.updated_at = 120;
+        let conflict = SchedulingConflict::detected(&local, &remote, 125);
+        let saved = serde_json::to_string(&conflict).unwrap();
+        for choice in [
+            ConflictResolution::AcceptRemote,
+            ConflictResolution::DuplicateLocal,
+        ] {
+            let mut prefs = SchedulingPreferences::default();
+            prefs.conflicts.push(serde_json::from_str(&saved).unwrap());
+            let mut events = vec![local.clone()];
+            assert!(prefs.resolve_conflict(&conflict.id, choice, &mut events, 150));
+            assert_eq!(prefs.updated_at_ms, 150);
+            assert_eq!(events[0].updated_at, 120);
+            if choice == ConflictResolution::DuplicateLocal {
+                assert_eq!(events[1].updated_at, 150);
+            }
+            let next = event("invite", 50, 60);
+            assert!(!should_defer_remote_event(&events[0], &next, Some(120)));
+            events[0].updated_at = 160;
+            assert!(should_defer_remote_event(&events[0], &next, Some(120)));
+        }
     }
 
     #[test]

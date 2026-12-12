@@ -1091,6 +1091,24 @@ impl MeetingsHub {
         cx.notify();
     }
 
+    pub(super) fn accept_remote_event(
+        &mut self,
+        conflict: &bruhs_models::SchedulingConflict,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(index) = self
+            .google_events
+            .iter()
+            .position(|event| event.id == conflict.event_id)
+        else {
+            return;
+        };
+        let synced = self.google_last_synced_at(self.google_events[index].calendar_id.as_deref());
+        conflict.apply_remote(&mut self.google_events[index], synced);
+        self.bump_search_revision();
+        cx.notify();
+    }
+
     /// The last completed sync of the account that reads `calendar_id`.
     fn google_last_synced_at(&self, calendar_id: Option<&str>) -> Option<i64> {
         let account = google_account_of_calendar(&self.calendars, calendar_id);
