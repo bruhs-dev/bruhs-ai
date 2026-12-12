@@ -3823,6 +3823,21 @@ fn desktop_thread_menu_should_open_under_its_trigger_like_web(cx: &mut gpui::Tes
     }
 }
 
+#[gpui::test]
+fn sidebar_new_thread_shows_a_tooltip_on_hover(cx: &mut gpui::TestAppContext) {
+    let (_workspace, cx, _, _) = thread_menu_workspace(cx);
+    hover_debug_selector(cx, "desktop-sidebar-new-thread");
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "tooltip-bubble");
+
+    hover_debug_selector(cx, "desktop-sidebar-search");
+    cx.run_until_parked();
+    assert_no_rendered_bounds(cx, "tooltip-bubble");
+}
+
 /// The sidebar follows the shared size scale (docs/ui-standards.md):
 /// 32px controls and menu rows, 24px card actions.
 #[gpui::test]

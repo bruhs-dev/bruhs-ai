@@ -1118,7 +1118,7 @@ impl Workspace {
             );
         self.sidebar_icon_button(
             "desktop-sidebar-command-palette",
-            label.clone(),
+            label,
             icon(
                 bruhs_ui::icons::COMMAND,
                 SIDEBAR_ICON_PX,
@@ -1128,7 +1128,6 @@ impl Workspace {
             cx,
         )
         .aria_expanded(self.command_bar_visible())
-        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
     }
 
     fn sidebar_icon_button(
@@ -1139,6 +1138,7 @@ impl Workspace {
         on_activate: impl Fn(&mut Self, &mut Window, &mut Context<'_, Self>) + 'static,
         cx: &Context<'_, Self>,
     ) -> Stateful<Div> {
+        let label = label.into();
         div()
             .id(id)
             .debug_selector(move || id.to_string())
@@ -1152,7 +1152,8 @@ impl Workspace {
             .hover(|el| el.bg(theme::fill_hover()).text_color(theme::rambutan_100()))
             .tab_index(0)
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .border_1()
             .border_color(gpui::transparent_black())
             .focus_visible(|el| el.border_color(theme::persimmon_400()))

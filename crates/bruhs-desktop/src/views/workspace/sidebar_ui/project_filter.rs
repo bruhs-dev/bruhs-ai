@@ -336,15 +336,14 @@ impl Workspace {
         let trigger = self
             .sidebar_icon_button(
                 "desktop-sidebar-new-project",
-                label.clone(),
+                label,
                 mark,
                 Self::toggle_sidebar_project_filter,
                 cx,
             )
             .track_focus(&self.sidebar_project_filter_focus)
             .aria_expanded(self.sidebar_project_menu.is_some())
-            .when(!scoped.is_empty(), |el| el.bg(theme::selection()))
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
+            .when(!scoped.is_empty(), |el| el.bg(theme::selection()));
         let Some(menu) = &self.sidebar_project_menu else {
             return div().child(trigger);
         };
