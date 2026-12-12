@@ -268,8 +268,30 @@ fn cycles_and_huge_trees_stay_bounded() {
     assert_eq!(parsed.candidate.title, "message 0");
 }
 
+#[test]
+fn a_full_chat_only_counts_as_cut_if_an_older_prompt_has_text() {
+    let mut mapping = Map::new();
+    let mut parent: Option<String> = None;
+    for i in 0..MAX_MESSAGES + 2 {
+        let id = format!("n{i}");
+        let text = if i < 2 { "" } else { "prompt" };
+        mapping.insert(id.clone(), node(parent.as_deref(), "user", text));
+        parent = Some(id);
+    }
+    let mut chat = json!({"id": "chat", "current_node": parent, "mapping": mapping});
+    let full = conversation(&chat).unwrap();
+    assert_eq!(full.messages.len(), MAX_MESSAGES);
+    assert!(!full.cut_short);
+
+    chat["mapping"]["n0"] = node(None, "user", "older");
+    let cut = conversation(&chat).unwrap();
+    assert!(cut.cut_short);
+    assert_eq!(cut.messages.len(), MAX_MESSAGES);
+    assert_eq!(cut.messages[0].text(), "prompt");
+}
+
 /// Empty prompts make fewer messages than prompts, so the newest
-/// `MAX_MESSAGES` prompts aren't always enough to read.
+/// prompts aren't always enough to read.
 #[test]
 fn a_long_branch_of_empty_prompts_still_keeps_its_messages() {
     let pairs = 100 + MAX_MESSAGES;

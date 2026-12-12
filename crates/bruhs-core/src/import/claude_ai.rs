@@ -20,13 +20,11 @@ use super::text::{
 use super::{output_text, ParsedConversation, Transcript};
 use bruhs_models::imports::{
     conversation_key, MemorySuggestion, AUDIO_NOT_IMPORTED, DOCUMENT_NOT_IMPORTED,
-    IMAGE_NOT_IMPORTED, MAX_ATTACHMENT_TEXT_CHARS, MAX_MESSAGES, MAX_NODES, MAX_PART_CHARS,
-    PROJECT_MEMORY,
+    IMAGE_NOT_IMPORTED, MAX_ATTACHMENT_TEXT_CHARS, MAX_NODES, MAX_PART_CHARS, PROJECT_MEMORY,
 };
 use bruhs_models::logic::portable::{
     title_from_prompt, ImportCandidate, ImportSource, PortablePart, PortableToolCall,
 };
-use bruhs_models::num::{ToFloatLossy as _, ToIntSaturating as _};
 use bruhs_models::EpochMs;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -146,13 +144,13 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
     })?;
-    let nodes: Vec<&Value> = ["chat_messages", "messages"]
-        .iter()
-        .find_map(|key| v.get(*key).and_then(Value::as_array))?
-        .iter()
-        .filter(|message| message.is_object())
-        .take(MAX_NODES)
-        .collect();
+    let (nodes, nodes_cut) = super::capped_nodes(
+        ["chat_messages", "messages"]
+            .iter()
+            .find_map(|key| v.get(*key).and_then(Value::as_array))?
+            .iter()
+            .filter(|message| message.is_object()),
+    );
     let (branch, dropped) = newest_branch(&nodes);
     let model = v.get("model").and_then(Value::as_str);
 
@@ -163,12 +161,9 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
             newest = newest.max(Some(time));
         }
     }
-    let mut messages = transcript.finish();
+    let messages = transcript.finish();
     if messages.is_empty() {
         return None;
-    }
-    if messages.len() > MAX_MESSAGES {
-        messages.drain(..messages.len() - MAX_MESSAGES);
     }
 
     let title = non_empty(v.get("name"))
@@ -192,8 +187,8 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
         .or_else(|| v.get("created_at").and_then(export_time))
         .max(newest)
         .unwrap_or(0);
-    Some(ParsedConversation {
-        candidate: ImportCandidate {
+    Some(ParsedConversation::new(
+        ImportCandidate {
             source: ImportSource::ClaudeAi,
             id: conversation_key(raw_id),
             title,
@@ -204,8 +199,9 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
             model: None,
         },
         messages,
-        dropped_branches: dropped.to_f64_lossy().to_u32_saturating(),
-    })
+        dropped,
+        nodes_cut,
+    ))
 }
 
 /// The nodes from the root down to the newest leaf, and how many other

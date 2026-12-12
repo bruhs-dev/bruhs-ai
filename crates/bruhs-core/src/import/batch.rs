@@ -33,8 +33,7 @@ use bruhs_models::imports::{
     cut_short_line, import_key, valid_batch_id, AgentScan, BatchCounts, ImportBatch, ImportJob,
     ImportJobState, MemorySuggestion, BATCH_TTL_MS, CLAUDE_MANIFEST, DAMAGED_EXPORT,
     EXPORT_TOO_LARGE, FILE_PRIVATE, FOLDER_MISSING, FOLDER_PRIVATE, GROK_BEST_EFFORT, IMPORT_BUSY,
-    IMPORT_FAILED, IMPORT_GONE, MAX_BATCHES, MAX_MESSAGES, MAX_NODES, MAX_PART_CHARS,
-    NOT_AN_EXPORT, TOO_MANY_FILES,
+    IMPORT_FAILED, IMPORT_GONE, MAX_BATCHES, MAX_PART_CHARS, NOT_AN_EXPORT, TOO_MANY_FILES,
 };
 use bruhs_models::logic::portable::{
     title_from_prompt, ImportCandidate, ImportSource, ImportedThread, PortableMessage,
@@ -1015,7 +1014,7 @@ impl BatchReader<'_> {
         }
         if kind == EntryKind::GrokBackend {
             return if grok::is_conversation(&value) {
-                self.conversation(&value, grok::conversation(&value))
+                self.conversation(grok::conversation(&value))
             } else {
                 self.unknown();
                 Ok(())
@@ -1047,11 +1046,11 @@ impl BatchReader<'_> {
     /// memory, a manifest. `false` when it is none of them.
     fn classify(&mut self, v: &Value) -> Result<bool, ImportError> {
         if chatgpt::is_conversation(v) {
-            self.conversation(v, chatgpt::conversation(v))?;
+            self.conversation(chatgpt::conversation(v))?;
         } else if claude_ai::is_conversation(v) {
-            self.conversation(v, claude_ai::conversation(v))?;
+            self.conversation(claude_ai::conversation(v))?;
         } else if grok::is_conversation(v) {
-            self.conversation(v, grok::conversation(v))?;
+            self.conversation(grok::conversation(v))?;
         } else if claude_ai::is_memory(v) {
             // Memory keys with no text offer nothing.
             // The same file in two parts of a split export comes once.
@@ -1072,11 +1071,7 @@ impl BatchReader<'_> {
 
     /// Stores one parsed conversation, unless it is empty, came before or
     /// is past the read's limit.
-    fn conversation(
-        &mut self,
-        raw: &Value,
-        parsed: Option<ParsedConversation>,
-    ) -> Result<(), ImportError> {
+    fn conversation(&mut self, parsed: Option<ParsedConversation>) -> Result<(), ImportError> {
         let counts = &mut self.counts;
         let Some(parsed) = parsed else {
             counts.skipped_empty = counts.skipped_empty.saturating_add(1);
@@ -1092,8 +1087,6 @@ impl BatchReader<'_> {
             counts.over_limit = counts.over_limit.saturating_add(1);
             return Ok(());
         }
-        let mut cut =
-            nodes(candidate.source, raw) > MAX_NODES || parsed.messages.len() >= MAX_MESSAGES;
         candidate.title = row_title(&candidate.title, &parsed.messages);
         let Some((bytes, fitted)) =
             thread_bytes(candidate.clone(), parsed.messages, self.host.limits.record)?
@@ -1101,7 +1094,6 @@ impl BatchReader<'_> {
             counts.cut_short = counts.cut_short.saturating_add(1);
             return Ok(());
         };
-        cut |= fitted;
         let size = to_u64(bytes.len());
         if self.stored.saturating_add(size) > self.host.limits.stored {
             return Err(ImportError::Refused(EXPORT_TOO_LARGE));
@@ -1116,7 +1108,7 @@ impl BatchReader<'_> {
         counts.dropped_branches = counts
             .dropped_branches
             .saturating_add(parsed.dropped_branches);
-        if cut {
+        if parsed.cut_short || fitted {
             counts.cut_short = counts.cut_short.saturating_add(1);
         }
         if self.candidates.len().is_multiple_of(PROGRESS_EVERY) {
@@ -1401,22 +1393,6 @@ impl MemoryTexts {
             source: ImportSource::ClaudeAi,
             text,
         })
-    }
-}
-
-/// The nodes a conversation record holds before a walk caps them at
-/// `MAX_NODES`: ChatGPT's mapping, Claude's messages, Grok's responses.
-fn nodes(source: ImportSource, raw: &Value) -> usize {
-    let len = |key: &str| match raw.get(key) {
-        Some(Value::Object(map)) => map.len(),
-        Some(Value::Array(items)) => items.len(),
-        _ => 0,
-    };
-    match source {
-        ImportSource::ChatGpt => len("mapping"),
-        ImportSource::ClaudeAi => len("chat_messages").max(len("messages")),
-        ImportSource::Grok => len("responses"),
-        _ => 0,
     }
 }
 

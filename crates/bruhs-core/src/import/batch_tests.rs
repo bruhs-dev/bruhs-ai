@@ -849,6 +849,34 @@ fn a_hundred_thousand_node_chat_fits_the_shipped_caps() {
     assert!(host.thread(&batch.id, ImportSource::ChatGpt, "big").is_ok());
 }
 
+#[test]
+fn only_chats_that_lose_messages_count_as_cut_short() {
+    use bruhs_models::imports::{MAX_MESSAGES, MAX_NODES};
+
+    let place = Place::new();
+    let host = ImportHost::new(place.root());
+    #[cfg(unix)]
+    let host = host.with_free_space(Arc::new(|_: &Path| Ok(u64::MAX)));
+    let prompt = json!({"sender": "human", "text": "hi"});
+    let mut messages = vec![prompt.clone(); MAX_MESSAGES];
+    for (id, expected) in [("exact", 0), ("over", 1)] {
+        let raw = json_bytes(&json!([{"uuid": id, "chat_messages": messages}]));
+        let batch = read(&host, &[&raw]);
+        assert_eq!(batch.counts.cut_short, expected, "{id}");
+        let thread = host.thread(&batch.id, ImportSource::ClaudeAi, id).unwrap();
+        assert_eq!(thread.messages.len(), MAX_MESSAGES);
+        messages.push(prompt.clone());
+    }
+
+    // Non-message entries are filtered before the node cap applies.
+    let mut sparse = vec![Value::Null; MAX_NODES];
+    sparse.push(prompt);
+    let raw = json_bytes(&json!([{"uuid": "sparse", "chat_messages": sparse}]));
+    let batch = read(&host, &[&raw]);
+    assert_eq!(batch.counts.conversations, 1);
+    assert_eq!(batch.counts.cut_short, 0);
+}
+
 /// Memory is held only up to the part cut, and the cut counts what was
 /// left out exactly as cutting the whole join would (final review C2).
 #[test]

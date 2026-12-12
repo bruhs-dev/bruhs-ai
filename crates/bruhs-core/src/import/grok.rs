@@ -17,13 +17,10 @@
 
 use super::text::{attachment_line, clip_part, export_time, shows_as_title, strip_grok_markup};
 use super::{ParsedConversation, Transcript};
-use bruhs_models::imports::{
-    conversation_key, IMAGE_NOT_IMPORTED, MAX_MESSAGES, MAX_NODES, MAX_PART_CHARS,
-};
+use bruhs_models::imports::{conversation_key, IMAGE_NOT_IMPORTED, MAX_PART_CHARS};
 use bruhs_models::logic::portable::{
     title_from_prompt, ImportCandidate, ImportSource, PortablePart,
 };
-use bruhs_models::num::{ToFloatLossy as _, ToIntSaturating as _};
 use bruhs_models::EpochMs;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -47,13 +44,12 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
     })?;
-    let responses: Vec<Response<'_>> = v
-        .get("responses")?
-        .as_array()?
-        .iter()
-        .filter_map(Response::new)
-        .take(MAX_NODES)
-        .collect();
+    let (responses, nodes_cut) = super::capped_nodes(
+        v.get("responses")?
+            .as_array()?
+            .iter()
+            .filter_map(Response::new),
+    );
     let by_time = time_order(&responses);
     let (order, dropped) = leaf_chain(meta, &responses, &by_time).unwrap_or((by_time, 0));
 
@@ -69,12 +65,9 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
             newest = newest.max(response.time);
         }
     }
-    let mut messages = transcript.finish();
+    let messages = transcript.finish();
     if messages.is_empty() {
         return None;
-    }
-    if messages.len() > MAX_MESSAGES {
-        messages.drain(..messages.len() - MAX_MESSAGES);
     }
 
     let title = non_empty(meta.get("title"))
@@ -90,8 +83,8 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
         .or_else(|| meta.get("create_time").and_then(export_time))
         .max(newest)
         .unwrap_or(0);
-    Some(ParsedConversation {
-        candidate: ImportCandidate {
+    Some(ParsedConversation::new(
+        ImportCandidate {
             source: ImportSource::Grok,
             id: conversation_key(raw_id),
             title,
@@ -102,8 +95,9 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
             model: None,
         },
         messages,
-        dropped_branches: dropped.to_f64_lossy().to_u32_saturating(),
-    })
+        dropped,
+        nodes_cut,
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

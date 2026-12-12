@@ -21,7 +21,6 @@ use bruhs_models::imports::{
 use bruhs_models::logic::portable::{
     title_from_prompt, ImportCandidate, ImportSource, PortableMessage, PortablePart,
 };
-use bruhs_models::num::{ToFloatLossy as _, ToIntSaturating as _};
 use bruhs_models::EpochMs;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -66,6 +65,7 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
             .filter(|id| !id.is_empty())
     })?;
     let mapping = v.get("mapping").and_then(Value::as_object)?;
+    let nodes_cut = mapping.len() > MAX_NODES;
     let tree = Tree::new(mapping);
     let leaf = v
         .get("current_node")
@@ -74,21 +74,16 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
         .or_else(|| tree.newest_leaf())?;
     let dropped = tree.dropped_branches(leaf);
 
-    // Only the newest MAX_MESSAGES messages are kept, so read from the
-    // MAX_MESSAGES-th visible prompt from the end, which starts that many
-    // messages at least. Prompts that turn out empty make fewer: then read
-    // the whole branch.
+    // Read one extra prompt to distinguish a full chat from a cut one.
+    // Empty prompts can leave too few messages to tell, so retry in full.
     let branch = tree.branch(leaf);
     let start = newest_start(&tree, &branch);
     let (mut messages, mut newest) = read(&tree, &branch[start..]);
-    if start > 0 && messages.len() < MAX_MESSAGES {
+    if start > 0 && messages.len() <= MAX_MESSAGES {
         (messages, newest) = read(&tree, &branch);
     }
     if messages.is_empty() {
         return None;
-    }
-    if messages.len() > MAX_MESSAGES {
-        messages.drain(..messages.len() - MAX_MESSAGES);
     }
 
     let title = v
@@ -105,8 +100,8 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
         .or_else(|| v.get("create_time").and_then(export_time))
         .max(newest)
         .unwrap_or(0);
-    Some(ParsedConversation {
-        candidate: ImportCandidate {
+    Some(ParsedConversation::new(
+        ImportCandidate {
             source: ImportSource::ChatGpt,
             id: conversation_key(raw_id),
             title,
@@ -117,8 +112,9 @@ pub(crate) fn conversation(v: &Value) -> Option<ParsedConversation> {
             model: None,
         },
         messages,
-        dropped_branches: dropped.to_f64_lossy().to_u32_saturating(),
-    })
+        dropped,
+        nodes_cut,
+    ))
 }
 
 /// The messages the owner saw along `branch`, and the newest one's time.
@@ -147,7 +143,7 @@ fn first_prompt(tree: &Tree<'_>, branch: &[usize]) -> Option<String> {
     })
 }
 
-/// Where along `branch` the `MAX_MESSAGES`-th visible prompt from the end
+/// Where along `branch` the `MAX_MESSAGES + 1`-th visible prompt from the end
 /// sits (0 when there are fewer).
 fn newest_start(tree: &Tree<'_>, branch: &[usize]) -> usize {
     let mut prompts = 0;
@@ -158,7 +154,7 @@ fn newest_start(tree: &Tree<'_>, branch: &[usize]) -> usize {
             .is_some_and(|(role, _)| role == "user")
         {
             prompts += 1;
-            if prompts == MAX_MESSAGES {
+            if prompts > MAX_MESSAGES {
                 return step;
             }
         }

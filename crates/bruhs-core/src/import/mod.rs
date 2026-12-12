@@ -29,7 +29,10 @@ pub use archive::Limits;
 
 pub use batch::{ImportHost, ImportUpload};
 
-use bruhs_models::logic::portable::{ImportCandidate, ImportSource, ImportedThread};
+use bruhs_models::imports::{MAX_MESSAGES, MAX_NODES};
+use bruhs_models::logic::portable::{
+    ImportCandidate, ImportSource, ImportedThread, PortableMessage,
+};
 use bruhs_models::EpochMs;
 use std::path::{Path, PathBuf};
 
@@ -132,8 +135,35 @@ impl ImportError {
 /// branch's messages, and how many other branches stayed behind.
 pub(crate) struct ParsedConversation {
     pub candidate: ImportCandidate,
-    pub messages: Vec<bruhs_models::logic::portable::PortableMessage>,
+    pub messages: Vec<PortableMessage>,
     pub dropped_branches: u32,
+    pub cut_short: bool,
+}
+
+impl ParsedConversation {
+    fn new(
+        candidate: ImportCandidate,
+        mut messages: Vec<PortableMessage>,
+        dropped_branches: usize,
+        nodes_cut: bool,
+    ) -> Self {
+        let excess = messages.len().saturating_sub(MAX_MESSAGES);
+        if excess > 0 {
+            messages.drain(..excess);
+        }
+        Self {
+            candidate,
+            messages,
+            dropped_branches: u32::try_from(dropped_branches).unwrap_or(u32::MAX),
+            cut_short: nodes_cut || excess > 0,
+        }
+    }
+}
+
+/// Check for one more node after filtering malformed entries.
+fn capped_nodes<T>(mut nodes: impl Iterator<Item = T>) -> (Vec<T>, bool) {
+    let kept = nodes.by_ref().take(MAX_NODES).collect();
+    (kept, nodes.next().is_some())
 }
 
 /// Default and largest number of candidates a listing returns.
