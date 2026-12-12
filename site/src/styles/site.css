@@ -69,7 +69,10 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-padding-top: calc(var(--nav-height, 64px) + 24px); }
+html {
+  scrollbar-gutter: stable;
+  scroll-padding-top: calc(var(--nav-height, 64px) + 24px);
+}
 
 /* Match the Bruhs app's scrollbar palette on the page viewport. */
 @media (forced-colors: none) {

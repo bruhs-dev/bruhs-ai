@@ -40,7 +40,7 @@ const here = (href: string) => (href === path ? "page" : undefined);
 </script>
 
 <style>
-  .nav { position: sticky; top: 0; z-index: 10; background: var(--longan-950); box-shadow: inset 0 -1px 0 var(--ring-5); }
+  .nav { container-type: inline-size; position: sticky; top: 0; z-index: 10; background: var(--longan-950); box-shadow: inset 0 -1px 0 var(--ring-5); }
   .nav .wrap { display: flex; align-items: center; gap: 8px; min-height: 64px; padding-block: 8px; }
   .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font: 600 1.0625rem/1 var(--xenon); text-decoration: none; }
   .nav-actions, .nav-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -76,7 +76,7 @@ const here = (href: string) => (href === path ? "page" : undefined);
       .nav-links:popover-open ~ .nav-toggle .menu-close { display: block; }
     }
   }
-  @media (max-width: 19.5rem) {
+  @container (max-width: 19.5rem) {
     .brand-name { display: none; }
     .brand { min-width: 44px; }
   }
