@@ -1409,7 +1409,9 @@ impl Workspace {
                             Some("settings-row-device-policy") => {
                                 "device access policy sessions restarts"
                             }
-                            Some("desktop-settings-row-roles") => "effort role presets",
+                            Some("desktop-settings-row-roles") => {
+                                "effort role presets models access instructions"
+                            }
                             Some("settings-row-provider-health-interval") => {
                                 "provider background refresh"
                             }

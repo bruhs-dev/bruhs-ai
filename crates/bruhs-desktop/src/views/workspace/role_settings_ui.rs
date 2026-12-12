@@ -714,7 +714,7 @@ impl Workspace {
         let mut rows = vec![self.settings_row(
             "desktop-settings-row-roles",
             "Roles",
-            "Presets for models, access, and instructions.",
+            "",
             div()
                 .flex()
                 .max_w_full()
