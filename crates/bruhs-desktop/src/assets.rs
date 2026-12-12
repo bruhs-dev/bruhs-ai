@@ -1,3 +1,4 @@
+#[cfg(test)]
 use bruhs_models::agent::AgentProvider;
 use bruhs_ui::icons;
 use gpui::{AssetSource, SharedString};
@@ -238,17 +239,7 @@ pub fn app_logo_path(id: &str) -> String {
     format!("app-logos/{id}.svg")
 }
 
-pub fn provider_logo_path(provider: AgentProvider) -> &'static str {
-    match provider {
-        AgentProvider::Claude => "logos/claude.svg",
-        AgentProvider::Codex => "logos/openai.svg",
-        AgentProvider::Cursor => "logos/cursor.svg",
-        AgentProvider::Antigravity => "logos/antigravity.svg",
-        AgentProvider::Grok => "logos/grok.svg",
-        AgentProvider::OpenCode => "logos/opencode.svg",
-        AgentProvider::Acp => BOT_ICON_PATH,
-    }
-}
+pub use bruhs_ui::composer::provider_logo_path;
 
 #[cfg(test)]
 mod tests {
