@@ -45,6 +45,13 @@ pub(super) const IMPORT_FOOTER_BORDER_OPACITY: f32 = 0.50;
 pub(super) mod export_tab;
 pub(super) mod live_line;
 
+/// The server accepts text paths. Lossy conversion could select a different file.
+pub(super) fn picked_import_path(path: std::path::PathBuf) -> Result<String, &'static str> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| bruhs_models::imports::IMPORT_PATH_UNREADABLE)
+}
+
 /// The dialog's tab: a local tool, or the Export file tab (F24). Only a
 /// local tab searches the tool's own store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

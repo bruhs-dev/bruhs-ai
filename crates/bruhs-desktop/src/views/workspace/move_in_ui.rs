@@ -547,13 +547,24 @@ impl Workspace {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let path = path.to_string_lossy().into_owned();
             let _closed = this.update_in(cx, |this, window, cx| {
                 if this.top_layer != Some(TopLayer::MoveIn) {
                     return;
                 }
-                let Some(open) = &this.move_in.open else {
+                let Some(open) = &mut this.move_in.open else {
                     return;
+                };
+                if tab_source(open.tab) != Some(source) {
+                    return;
+                }
+                let path = match super::import_ui::picked_import_path(path) {
+                    Ok(path) => path,
+                    Err(message) => {
+                        open.pane_mut(source).error = Some(message.to_owned());
+                        open.choose.focus(window, cx);
+                        cx.notify();
+                        return;
+                    }
                 };
                 let folder = open.pane(source).folder.clone();
                 folder.update(cx, |input, cx| input.set_value(&path, window, cx));

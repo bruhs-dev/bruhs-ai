@@ -56,6 +56,8 @@ pub const IMPORT_UNAVAILABLE: &str =
 pub const IMPORT_UNREACHABLE: &str =
     "Bruhs couldn't reach its server. Check that it's running, then try again.";
 pub const FOLDER_MISSING: &str = "That folder doesn't exist.";
+pub const IMPORT_PATH_UNREADABLE: &str =
+    "Bruhs can't read a name in this path. Rename the file or folder and choose it again.";
 pub const FOLDER_PRIVATE: &str =
     "Bruhs doesn't open folders named for secrets, such as credentials.";
 
@@ -199,6 +201,7 @@ pub const ALL_COPY: &[&str] = &[
     IMPORT_UNAVAILABLE,
     IMPORT_UNREACHABLE,
     FOLDER_MISSING,
+    IMPORT_PATH_UNREADABLE,
     FOLDER_PRIVATE,
     MOVE_IN_TITLE,
     MOVE_IN_COMMAND,

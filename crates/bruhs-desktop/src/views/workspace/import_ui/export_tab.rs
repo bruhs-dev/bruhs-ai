@@ -483,19 +483,30 @@ impl Workspace {
         if paths.is_empty() || self.export_busy() || self.import_picker.export.reading() {
             return;
         }
-        if paths.len() > MAX_UPLOAD_FILES {
-            // Refused before anything is sent; focus goes to the button
-            // that is drawn.
-            let target = if self.import_picker.export.batch().is_some() {
-                ExportFocus::Another
-            } else {
-                ExportFocus::Choose
-            };
-            self.import_picker.export.error = Some(TOO_MANY_FILES.to_owned());
-            self.focus_export_control(target, window, cx);
-            cx.notify();
-            return;
-        }
+        let paths = if paths.len() > MAX_UPLOAD_FILES {
+            Err(TOO_MANY_FILES)
+        } else {
+            paths
+                .into_iter()
+                .map(picked_import_path)
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let paths = match paths {
+            Ok(paths) => paths,
+            Err(message) => {
+                // Refused before anything is sent; focus goes to the button
+                // that is drawn.
+                let target = if self.import_picker.export.batch().is_some() {
+                    ExportFocus::Another
+                } else {
+                    ExportFocus::Choose
+                };
+                self.import_picker.export.error = Some(message.to_owned());
+                self.focus_export_control(target, window, cx);
+                cx.notify();
+                return;
+            }
+        };
         self.discard_import_batch();
         let export = &mut self.import_picker.export;
         let Some(calls) = export.calls.clone() else {
@@ -506,10 +517,6 @@ impl Workspace {
         export.sending = true;
         export.shown = Some((0, count));
         export.status = Some(reading_line(0, count, 0));
-        let paths = paths
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
         let answer = (calls.read)(paths, cx);
         // **Choose another file** goes with the batch; the start view's
         // **Choose export file** holds focus while the read runs.

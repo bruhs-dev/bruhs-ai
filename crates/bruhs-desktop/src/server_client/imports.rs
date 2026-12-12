@@ -39,7 +39,7 @@ pub(crate) fn thread_path(source: ImportSource, upload: &str, id: &str) -> Optio
 /// An agent scan, of `path` when one was given.
 pub(crate) fn agents_path(source: ImportSource, path: Option<&str>) -> String {
     let mut route = format!("/api/import/agents?source={}", source.as_str());
-    if let Some(path) = path.map(str::trim).filter(|path| !path.is_empty()) {
+    if let Some(path) = path.filter(|path| !path.trim().is_empty()) {
         route.push_str("&path=");
         route.push_str(&url_component(path));
     }
@@ -280,7 +280,7 @@ mod tests {
                 .unwrap();
             assert_eq!(imported.candidate.title, "Trip plan");
             client
-                .scan_agents(ImportSource::OpenClaw, Some(" ~/my agent "))
+                .scan_agents(ImportSource::OpenClaw, Some("/tmp/my agent "))
                 .await
                 .unwrap();
             client
@@ -319,7 +319,7 @@ mod tests {
                 &format!("GET /api/import/uploads/{ID} HTTP/1.1"),
                 &format!("DELETE /api/import/uploads/{ID} HTTP/1.1"),
                 &format!("GET /api/import/thread?source=chatgpt&id=a%20b%2Fc&upload={ID} HTTP/1.1"),
-                "GET /api/import/agents?source=openclaw&path=~%2Fmy%20agent HTTP/1.1",
+                "GET /api/import/agents?source=openclaw&path=%2Ftmp%2Fmy%20agent%20 HTTP/1.1",
                 "GET /api/import/agents?source=hermes HTTP/1.1",
                 &format!("POST {FILES_PATH} HTTP/1.1"),
                 &format!("GET /api/import/uploads/{ID} HTTP/1.1"),

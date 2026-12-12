@@ -1104,3 +1104,28 @@ fn import_all_stops_when_the_dialog_closes(cx: &mut gpui::TestAppContext) {
         assert!(!workspace.import_picker.export.importing);
     });
 }
+
+#[cfg(unix)]
+#[gpui::test]
+fn an_unreadable_path_preserves_the_export_batch(cx: &mut gpui::TestAppContext) {
+    use std::os::unix::ffi::OsStringExt as _;
+    let fake = Rc::new(FakeImports::default());
+    let (workspace, cx) = export_tab(cx, &fake);
+    read_export(&workspace, cx, &fake, ready(export_batch()));
+    let before = fake.calls();
+    workspace.update_in(cx, |w, window, cx| w.choose_export_files(window, cx));
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| {
+        Some(vec![
+            PathBuf::from("/tmp/good.zip"),
+            PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/bad\xff.zip".to_vec())),
+        ])
+    });
+    cx.run_until_parked();
+    assert_eq!(fake.calls(), before, "no partial read or discard");
+    let [_, _, _, another, _] = export_handles(&workspace, cx);
+    assert!(focused(cx).as_ref() == Some(&another));
+    let error = workspace.read_with(cx, |w, _| w.import_picker.export.error.clone().unwrap());
+    assert!(error.contains("Rename"), "{error}");
+    assert!(drawn(cx, format!("desktop-import-export-error:{error}")));
+}

@@ -1068,3 +1068,34 @@ fn the_status_and_error_lines_are_live_while_empty(cx: &mut gpui::TestAppContext
         format!("desktop-move-in-status:{}", memory_proposed_line("Pinch"))
     ));
 }
+
+#[cfg(unix)]
+#[gpui::test]
+fn an_unreadable_path_preserves_the_move_in_folder(cx: &mut gpui::TestAppContext) {
+    use std::os::unix::ffi::OsStringExt as _;
+    let fake = Rc::new(FakeScans::default());
+    let (workspace, cx) = move_in(cx, &fake, start(MoveInTab::OpenClaw));
+    let before = fake.calls.borrow().clone();
+    click(cx, format!("desktop-move-in-button:{CHOOSE_FOLDER}"));
+    cx.simulate_path_prompt_response(|_| {
+        Some(vec![PathBuf::from(std::ffi::OsString::from_vec(
+            b"/tmp/bad\xff".to_vec(),
+        ))])
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *fake.calls.borrow(),
+        before,
+        "no scan of a different folder"
+    );
+    let (choose, error) = workspace.read_with(cx, |w, cx| {
+        let open = w.move_in.open.as_ref().unwrap();
+        assert!(open.openclaw.folder.read(cx).value().is_empty());
+        (open.choose.clone(), open.openclaw.error.clone().unwrap())
+    });
+    assert!(error.contains("Rename"), "{error}");
+    assert!(drawn(cx, format!("desktop-move-in-error:{error}")));
+    assert!(focused(cx).as_ref() == Some(&choose));
+    click(cx, format!("desktop-move-in-button:{LOOK_HERE}"));
+    assert!(!drawn(cx, format!("desktop-move-in-error:{error}")));
+}
