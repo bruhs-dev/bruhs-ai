@@ -766,6 +766,10 @@ function WorkDetail({ model, promptReview }: Readonly<{ model: Companion; prompt
               ) : null}
             </View>
           </>
+        ) : model.textFailed ? (
+          <Button onPress={() => model.showText({ ...selectedText, offset: 0, revision: undefined })}>
+            Reload first page
+          </Button>
         ) : (
           <ActivityIndicator color={color.accent} accessibilityLabel="Loading text page" />
         )}

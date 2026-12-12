@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { z } from 'zod';
-import { HostClient, pairDesktop, type Transport } from '../src/client.ts';
+import { HostClient, InvalidResponse, pairDesktop, shouldReadText, type Transport } from '../src/client.ts';
 import {
   acknowledgeDraft,
   commandSchema,
@@ -435,4 +435,48 @@ test('linked draft routing requires its own grant and validates the exact respon
     return { status: 200, text: JSON.stringify({ kind: 'linked_draft', value: { link_id: otherUuid, status: 'preparing' } }) };
   });
   assert.equal((await client.linkedDraft(uuid)).ok, false);
+});
+
+test('text refresh retries network failures, pins successful pages and allows a new revision', async () => {
+  const page = {
+    text: 'Preview',
+    offset: 0,
+    next_offset: null,
+    revision: 'r1',
+    source_truncated: false,
+  };
+  let attempts = 0;
+  const client = new HostClient(desktop, async () => {
+    attempts++;
+    if (attempts === 1) throw new Error('offline');
+    if (attempts === 2) return { status: 200, text: JSON.stringify({ kind: 'text', value: page }) };
+    return { status: 409, text: JSON.stringify({ error: 'Changed revision' }) };
+  });
+  const read = (generation: number) =>
+    client.text(uuid, { kind: 'diff', offset: 0 }).then((result) => ({ generation, result }));
+  assert.equal(shouldReadText(null, 1), true);
+  const interrupted = await read(1);
+  assert.equal(shouldReadText(interrupted, 1), true);
+  const loaded = await read(1);
+  assert.ok(loaded.result.ok);
+  assert.equal(shouldReadText(loaded, 1), false);
+  assert.equal(shouldReadText(loaded, 2), true);
+  const stale = await read(2);
+  assert.equal(shouldReadText(stale, 2), false);
+  assert.equal(shouldReadText(stale, 3), true);
+});
+
+test('text budget violations wait for manual reload even on frequent refreshes', async () => {
+  let attempts = 0;
+  const client = new HostClient(desktop, async () => {
+    attempts++;
+    throw new InvalidResponse('Preview too large');
+  });
+  const result = await client.text(uuid, { kind: 'diff', offset: 0 });
+  assert.ok(!result.ok && result.error.kind === 'invalid');
+  for (let tick = 0; tick < 5; tick++) {
+    assert.equal(shouldReadText({ result, generation: 1 }, 1), false);
+  }
+  assert.equal(attempts, 1);
+  assert.equal(shouldReadText({ result, generation: 1 }, 2), true);
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import * as Crypto from 'expo-crypto';
-import { HostClient, pairDesktop, type TextPageRequest } from './client';
+import { HostClient, pairDesktop, shouldReadText, type TextPageRequest, type TextRead } from './client';
 import { transport } from './transport';
 import { vault } from './storage';
 import {
@@ -18,7 +18,6 @@ import {
   type Receipt,
   type Session,
   type TaskSnapshot,
-  type TextPage,
   type Thread,
   type ThreadSnapshot,
   acknowledgeDraft,
@@ -52,7 +51,7 @@ export function useCompanion() {
   const [thread, setThread] = useState<ThreadSnapshot | null>(null);
   const [tasks, setTasks] = useState<TaskSnapshot | null>(null);
   const [textSelection, setTextSelection] = useState<TextPageRequest | null>(null);
-  const [textPage, setTextPage] = useState<TextPage | null>(null);
+  const [textRead, setTextRead] = useState<TextRead | null>(null);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const draftsRef = useRef(drafts),
     draftHosts = useRef(new Set<string>());
@@ -60,8 +59,8 @@ export function useCompanion() {
   const [pending, setPending] = useState<NativeCommand | null>(null);
   const [taskPending, setTaskPending] = useState<UncertainTask | null>(null);
   const [delivery, setDelivery] = useState('');
-  const current = useRef({ host, selection, threadOffset, textSelection, phase });
-  current.current = { host, selection, threadOffset, textSelection, phase };
+  const current = useRef({ host, selection, threadOffset, textSelection, textRead, phase });
+  current.current = { host, selection, threadOffset, textSelection, textRead, phase };
   const pendingRef = useRef<NativeCommand | null>(null);
   const loaded = useRef<string | null>(null);
   const epoch = useRef(0);
@@ -71,7 +70,6 @@ export function useCompanion() {
   const sessionRef = useRef<Session | null>(null);
   const readAbort = useRef<AbortController | null>(null);
   const problemKind = useRef<Failure['kind'] | null>(null);
-  const loadedText = useRef<number | null>(null);
 
   const updateDrafts = (
     update: (previous: Readonly<Record<string, string>>) => Readonly<Record<string, string>>,
@@ -109,7 +107,7 @@ export function useCompanion() {
       setThread(null);
       setTasks(null);
       setThreads([]);
-      setTextPage(null);
+      setTextRead(null);
       const active = current.current.host;
       if (active) {
         updateDrafts((previous) =>
@@ -229,7 +227,7 @@ export function useCompanion() {
         if ((page?.kind === 'diff' || page?.kind === 'question-link') && !info.value.device.scopes.includes('diff')) {
           current.current.textSelection = null;
           setTextSelection(null);
-          setTextPage(null);
+          setTextRead(null);
           report({ kind: 'forbidden', message: 'Project preview access ended on the computer.' });
           setPhase('online');
           return;
@@ -253,16 +251,15 @@ export function useCompanion() {
           setDelivery(
             'A saved command needs a delivery check. Retrying sends its exact original UUID, sequence and payload.',
           );
-        if (item && page && loadedText.current !== generation) {
+        if (item && page && shouldReadText(current.current.textRead, generation)) {
           const result = await client.text(item.id, page);
           if (!belongs(active, generation)) return;
-          loadedText.current = generation;
+          setTextRead({ generation, result });
           if (!result.ok) {
             report(result.error);
             if (result.error.kind !== 'unauthorized') setPhase('online');
             return;
           }
-          setTextPage(result.value.value);
         } else if (item && page) {
           // A paged diff/message is pinned until the user reloads it. Stream
           // invalidations still refresh session expiry and command receipts.
@@ -371,6 +368,7 @@ export function useCompanion() {
         selection: null,
         threadOffset: 0,
         textSelection: null,
+        textRead: null,
         phase: next ? 'connecting' : 'none',
       };
       setHost(next);
@@ -378,7 +376,7 @@ export function useCompanion() {
       setThread(null);
       setTasks(null);
       setThreads([]);
-      setTextPage(null);
+      setTextRead(null);
       setTextSelection(null);
       setThreadOffset(0);
       setNextOffset(null);
@@ -400,7 +398,7 @@ export function useCompanion() {
     setSelection(next);
     setThread(null);
     setTextSelection(null);
-    setTextPage(null);
+    setTextRead(null);
     setProblem('');
     void refresh();
   }, [refresh]);
@@ -409,7 +407,7 @@ export function useCompanion() {
     readAbort.current?.abort();
     current.current.textSelection = next;
     setTextSelection(next);
-    setTextPage(null);
+    setTextRead(null);
     setProblem('');
     void refresh();
   }, [refresh]);
@@ -823,7 +821,8 @@ export function useCompanion() {
     thread,
     tasks,
     textSelection,
-    textPage,
+    textPage: textRead?.result.ok ? textRead.result.value.value : null,
+    textFailed: textRead?.result.ok === false,
     showText,
     draft,
     setDraft,

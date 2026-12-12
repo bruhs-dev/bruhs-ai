@@ -34,6 +34,23 @@ export type TextPageRequest = Readonly<{ offset: number; revision?: string }> & 
     id: string; requestId: string; reviewHash: string; turnGeneration: number;
   } }>
 );
+export type TextRead = Readonly<{
+  generation: number;
+  result: Result<z.infer<typeof textPageSchema>>;
+}>;
+
+// Pin a successful page until the selection changes. A network interruption
+// retries on the next refresh. Permanent errors need an explicit reload.
+export function shouldReadText(last: TextRead | null, generation: number): boolean {
+  return (
+    last?.generation !== generation ||
+    (!last.result.ok && last.result.error.kind === 'network')
+  );
+}
+
+// A readable response that violates the transport contract needs user action.
+export class InvalidResponse extends Error {}
+
 export type Transport = (
   url: string,
   init: Readonly<{
@@ -242,6 +259,9 @@ async function request<T>(
     const parsed = parse(schema, value);
     return parsed.ok ? parsed : failure(parsed.error.kind, parsed.error.message, delivery);
   } catch (error) {
+    if (error instanceof InvalidResponse) {
+      return failure('invalid', error.message, method === 'GET' ? undefined : 'uncertain');
+    }
     return failure(
       'network',
       controller.signal.aborted
