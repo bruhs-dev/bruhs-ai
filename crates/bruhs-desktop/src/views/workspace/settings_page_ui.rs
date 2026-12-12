@@ -2469,16 +2469,6 @@ impl Workspace {
 
     fn render_about(&self, cx: &Context<'_, Self>) -> AnyElement {
         let version = self.installed_app_version(cx);
-        let action = |id: &'static str, label: SharedString| {
-            web_button(
-                id,
-                WebButtonVariant::Outline,
-                WebButtonSize::Default,
-                ButtonState::Enabled,
-            )
-            .aria_label(label.clone())
-            .child(label)
-        };
         let packaged = !env!("BRUHS_RELEASE_VERSION").is_empty()
             || self
                 .updates
@@ -2502,105 +2492,133 @@ impl Workspace {
                 )),
             ));
         }
+        // Every navigation row is one target, including the destination icon.
+        let destination = |selector: &'static str,
+                           id: &'static str,
+                           title: &'static str,
+                           site: Option<&'static str>| {
+            let mut row = self.searchable_settings_row(selector, title.into(), "".into());
+            let label = row.title.clone();
+            let icon = if site.is_some() {
+                bruhs_ui::icons::EXTERNAL_LINK
+            } else {
+                bruhs_ui::icons::CHEVRON_RIGHT
+            };
+            row.custom_label = Some(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(label.clone()))
+                    .when_some(site, |el, site| {
+                        el.child(div().text_color(theme::rambutan_400()).child(site))
+                    })
+                    .child(
+                        svg()
+                            .path(icon)
+                            .size(px(theme::ICON_PX))
+                            .flex_shrink_0()
+                            .text_color(theme::rambutan_400()),
+                    )
+                    .into_any_element(),
+            );
+            web_button(
+                id,
+                WebButtonVariant::Ghost,
+                WebButtonSize::Default,
+                ButtonState::Enabled,
+            )
+            .debug_selector(move || id.into())
+            .aria_label(label)
+            .when(site.is_some(), |el| el.role(Role::Link))
+            .w_full()
+            .p_0()
+            .text_size(px(SETTINGS_ROW_TITLE_TEXT_SIZE_PX))
+            .child(div().min_w_0().flex_1().child(row))
+        };
         let app = vec![
             self.launcher_row(cx),
-            self.settings_row(
-                "settings-about-mobile",
-                "Mobile app",
-                "Pair a phone with this host.",
-                on_press_view(
-                    action("about-open-mobile", "Pair".into()).aria_label("Pair a phone"),
-                    cx,
-                    |this, _, cx| this.set_settings_section(SettingsSection::Access, cx),
-                )
-                .into_any_element(),
-            ),
-            self.settings_row(
-                "settings-about-welcome",
-                "Welcome page",
-                "Reopen the setup overview.",
-                on_press_view(
-                    action("about-open-welcome", "Open".into()).aria_label("Open the welcome page"),
-                    cx,
-                    |this, window, cx| {
-                        this.open_overlay(Overlay::Welcome);
-                        this.focus_first_modal_tab_stop(window, cx);
-                        cx.notify();
-                    },
-                )
-                .into_any_element(),
-            ),
-        ];
-        let link = |id: &'static str, label: &'static str, aria: &'static str, url: String| {
             on_press_view(
-                action(id, label.into()).aria_label(aria),
+                destination(
+                    "settings-about-mobile",
+                    "about-open-mobile",
+                    "Phone access",
+                    None,
+                ),
+                cx,
+                |this, _, cx| this.set_settings_section(SettingsSection::Access, cx),
+            )
+            .into_any_element(),
+            on_press_view(
+                destination(
+                    "settings-about-welcome",
+                    "about-open-welcome",
+                    "Welcome page",
+                    None,
+                ),
+                cx,
+                |this, window, cx| {
+                    this.open_overlay(Overlay::Welcome);
+                    this.focus_first_modal_tab_stop(window, cx);
+                    cx.notify();
+                },
+            )
+            .into_any_element(),
+        ];
+        let link = |selector, id, title, site, url: String| {
+            on_press_view(
+                destination(selector, id, title, Some(site)),
                 cx,
                 move |_, _, cx| cx.open_url(&url),
             )
             .into_any_element()
         };
         let more = vec![
-            self.settings_row(
-                "settings-about-report-bug",
-                "Bug reports",
-                "",
-                on_press_view(
-                    action("about-report-bug", "Report".into()).aria_label("Report a bug"),
-                    cx,
-                    |this, _, cx| this.open_bug_report(cx),
-                )
-                .into_any_element(),
-            ),
-            self.settings_row(
+            on_press_view(
+                destination(
+                    "settings-about-report-bug",
+                    "about-report-bug",
+                    "Report a bug",
+                    Some("report.bruhs.dev"),
+                ),
+                cx,
+                |this, _, cx| this.open_bug_report(cx),
+            )
+            .into_any_element(),
+            link(
                 "settings-about-privacy",
+                "about-open-privacy",
                 "Privacy policy",
-                "",
-                link(
-                    "about-open-privacy",
-                    "Read",
-                    "Read the privacy policy",
-                    "https://bruhs.ai/privacy".into(),
-                ),
+                "bruhs.ai",
+                "https://bruhs.ai/privacy".into(),
             ),
-            self.settings_row(
-                "settings-about-licenses",
-                "Open source licenses",
-                "",
-                on_press_view(
-                    action(
-                        "about-open-licenses",
-                        self.ui_language().text("View licenses").into(),
-                    )
-                    .track_focus(&self.license_trigger)
-                    .debug_selector(|| "about-open-licenses".into()),
-                    cx,
-                    |this, window, cx| {
-                        this.open_license_browser(window, cx);
-                    },
+            on_press_view(
+                destination(
+                    "settings-about-licenses",
+                    "about-open-licenses",
+                    "Open source licenses",
+                    None,
                 )
-                .into_any_element(),
-            ),
-            self.settings_row(
+                .track_focus(&self.license_trigger),
+                cx,
+                |this, window, cx| this.open_license_browser(window, cx),
+            )
+            .into_any_element(),
+            link(
                 "desktop-settings-about-source",
+                "desktop-settings-github-repo",
                 "Source code",
-                "",
-                link(
-                    "desktop-settings-github-repo",
-                    "GitHub",
-                    "Open the Bruhs repository on GitHub",
-                    format!("https://github.com/{}", bruhs_models::updates::RELEASE_REPO),
-                ),
+                "GitHub",
+                format!("https://github.com/{}", bruhs_models::updates::RELEASE_REPO),
             ),
-            self.settings_row(
+            link(
                 "desktop-settings-about-design",
+                "desktop-settings-about-design-link",
                 "Design system",
-                "",
-                link(
-                    "desktop-settings-about-design-link",
-                    "design.bruhs.dev",
-                    "Open the Bruhs design system",
-                    SETTINGS_DESIGN_SYSTEM_URL.into(),
-                ),
+                "design.bruhs.dev",
+                SETTINGS_DESIGN_SYSTEM_URL.into(),
             ),
         ];
         div()
@@ -2609,7 +2627,7 @@ impl Workspace {
             .gap(px(24.))
             .child(self.settings_card("Updates", "", updates))
             .child(self.settings_card("App", "", app))
-            .child(self.settings_card("More", "", more))
+            .child(self.settings_card("Resources", "", more))
             .into_any_element()
     }
 
@@ -3153,6 +3171,42 @@ mod ui_audit_tests {
     use ::core::prelude::v1::test;
     use gpui::{px, size, AppContext, TestAppContext};
     use std::{cell::RefCell, rc::Rc};
+
+    #[gpui::test]
+    fn about_rows_navigate_across_the_whole_width(cx: &mut TestAppContext) {
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        cx.simulate_resize(size(px(1280.), px(960.)));
+        workspace.update_in(cx, |ws, window, cx| {
+            ws.open_settings(&super::OpenSettings, window, cx);
+            ws.set_settings_section(SettingsSection::About, cx);
+        });
+        cx.run_until_parked();
+        let button = cx.debug_bounds("about-open-licenses").expect("licenses");
+        assert!(button.size.width > px(600.));
+        cx.simulate_click(
+            gpui::point(button.left() + px(24.), button.center().y),
+            gpui::Modifiers::default(),
+        );
+        cx.run_until_parked();
+        workspace.update_in(cx, |ws, window, cx| {
+            assert!(ws.license_browser.is_some());
+            ws.return_to_about(window, cx);
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |ws, window, _| {
+            assert!(ws.license_trigger.is_focused(window))
+        });
+        let phone = cx.debug_bounds("about-open-mobile").expect("phone access");
+        cx.simulate_click(
+            gpui::point(phone.right() - px(12.), phone.center().y),
+            gpui::Modifiers::default(),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            workspace.read_with(cx, |ws, _| ws.settings_section),
+            SettingsSection::Access
+        );
+    }
 
     #[test]
     fn settings_rows_stack_when_labels_and_controls_cannot_fit() {

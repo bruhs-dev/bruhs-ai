@@ -122,18 +122,15 @@ impl Workspace {
         let (message, label, action) = match self.command_launcher.as_ref() {
             Some(Ok(Status::Available(path))) => (
                 format!(
-                    "Run bruhs from your terminal. Install to {}.",
+                    "Install the terminal command at {}.",
                     display_command_path(path)
                 ),
                 "Install",
                 Some(true),
             ),
             Some(Ok(Status::Installed(path, true))) => (
-                format!(
-                    "Run bruhs from your terminal using {}.",
-                    display_command_path(path)
-                ),
-                "Installed",
+                format!("Installed at {}.", display_command_path(path)),
+                "",
                 None,
             ),
             Some(Ok(Status::Installed(path, false))) => (
@@ -153,28 +150,31 @@ impl Workspace {
                 Some(false),
             ),
             Some(Err(e)) => (e.clone(), "Retry", Some(false)),
-            None => (
-                "Checking the terminal command…".to_owned(),
-                "Checking",
-                None,
-            ),
+            None => ("Checking…".to_owned(), "", None),
         };
-        let button = web_button(
-            "about-cli-install",
-            WebButtonVariant::Outline,
-            WebButtonSize::Small,
-            ButtonState::disabled_if(self.command_launcher_busy || action.is_none()),
-        )
-        .aria_label(format!("{label} bruhs command"))
-        .child(label);
-        let control = if let Some(install) = action {
+        let control = action.map(|install| {
+            let button = web_button(
+                "about-cli-install",
+                WebButtonVariant::Outline,
+                WebButtonSize::Default,
+                ButtonState::disabled_if(self.command_launcher_busy),
+            )
+            .debug_selector(|| "about-cli-install".into())
+            .aria_label(format!("{label} bruhs command"))
+            .child(label);
             on_press_view(button, cx, move |this, _, cx| {
                 this.refresh_launcher(install, cx)
             })
             .into_any_element()
-        } else {
-            button.into_any_element()
-        };
-        self.settings_row("settings-about-command", "bruhs command", message, control)
+        });
+        self.settings_row_with_reset(
+            "settings-about-command",
+            "bruhs command",
+            message,
+            None,
+            false,
+            control,
+            None,
+        )
     }
 }
