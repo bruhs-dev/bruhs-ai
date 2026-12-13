@@ -102,7 +102,9 @@ async fn dropping_receiver_kills_and_reaps_a_silent_owned_provider_process() {
     fixture(directory.path(), "echo $$ > owned_pid\nexec /bin/sleep 30");
     let stream = query(options(directory.path(), "hi")).unwrap();
     let pid_path = directory.path().join("owned_pid");
-    let pid = tokio::time::timeout(Duration::from_secs(3), async {
+    // Use the normal fixture launch budget. The shorter cancellation
+    // deadline starts only once the child has published its PID.
+    let pid = tokio::time::timeout(STREAM_END_LIMIT, async {
         loop {
             if let Ok(text) = std::fs::read_to_string(&pid_path) {
                 if let Ok(pid) = text.trim().parse::<u32>() {
@@ -113,7 +115,7 @@ async fn dropping_receiver_kills_and_reaps_a_silent_owned_provider_process() {
         }
     })
     .await
-    .unwrap();
+    .expect("fixture CLI must publish its PID before cancellation");
     drop(stream);
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
