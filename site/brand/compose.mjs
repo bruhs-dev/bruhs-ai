@@ -9,13 +9,15 @@ const scripts = ["scenery", "mascot"].map((name) =>
   stripTypeScriptTypes(read(`../src/scripts/${name}.ts`)),
 );
 
-writeFileSync(join(process.argv[2], "wide.html"), `<!doctype html>
+for (const name of ["wide", "vertical"]) {
+  writeFileSync(join(process.argv[2], `${name}.html`), `<!doctype html>
 <body style="margin:0">
 <script type="module">
 ${read("panorama.js")}
-document.body.append(panorama());
+document.body.append(panorama(${name === "vertical"}));
 document.title = "ready";
 </script>`);
+}
 
 for (const name of ["og", "dmg", "windows"]) {
   const template = read(`${name}.html`).replace("<!-- mark -->", mark);

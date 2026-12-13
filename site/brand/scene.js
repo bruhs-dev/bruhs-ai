@@ -8,7 +8,7 @@ face.className = "mascot";
 land.append(weather, face);
 
 const ctx = weather.getContext("2d");
-const { W, H, X, headY, paint } = scenery(ctx, !land.classList.contains("wide"));
+const { W, H, X, headY, paint } = scenery(ctx, land.classList.contains("wide") ? "wide" : "installer");
 weather.width = land.clientWidth * devicePixelRatio;
 weather.height = land.clientHeight * devicePixelRatio;
 ctx.setTransform(weather.width / W, 0, 0, weather.height / H, 0, 0);

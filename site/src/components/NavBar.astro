@@ -51,12 +51,18 @@ const here = (href: string) => (href === path ? "page" : undefined);
     pointer-events: none;
     background: url("/sundown/sky.webp") center top / auto 100% repeat-x;
   }
+  @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
+    :global(.single-screen) .nav::before { content: none; }
+  }
   /* Safari tabs tint the status bar from the sticky header's solid color.
      Fade that same color into the sky at the edge of the page. */
   @media (display-mode: browser) and (pointer: coarse) and (orientation: portrait) {
     .nav {
       background-color: var(--sundown-tint);
       background-image: linear-gradient(var(--sundown-edge));
+    }
+    :global(.single-screen) .nav {
+      background: linear-gradient(var(--sundown-tint), transparent 75%);
     }
     .nav::before {
       background-size: auto max(96px, 100%);

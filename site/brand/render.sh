@@ -25,6 +25,8 @@ render() {
 # The card uses the same full-width, double-density print as the site.
 render wide 1 2560,1512
 magick "$WORK/wide-1.png" -define webp:lossless=true -define webp:method=6 public/sundown/wide.webp
+render vertical 1 1440,2880
+magick "$WORK/vertical-1.png" -define webp:lossless=true -define webp:method=6 public/sundown/vertical.webp
 render og 1 1200,630
 render dmg 1 640,420
 render dmg 2 640,420

@@ -36,11 +36,11 @@ brand/render.sh                 # both icons and artwork
 
 The artwork uses Node, Chrome and ImageMagick. Set `CHROME` to the browser
 executable outside the default macOS install. `brand/panorama.js` paints
-the ridge, shore and reflections into one full-width `public/sundown/wide.webp`.
-The templates in `brand/` render a still frame with the site's scenery and
-mascot scripts. Regenerate
-`public/og.png`, the Finder background and the NSIS sidebar together when
-the scene changes.
+the sky, ridges, shore and reflections into two full-screen prints in
+`public/sundown/`. Home and Download use `wide.webp` or `vertical.webp`.
+The installer templates keep their separate crop in `portrait.webp`.
+Regenerate the prints, `public/og.png`, the Finder background and the NSIS
+sidebar together when the scene changes.
 
 ## Deploys
 

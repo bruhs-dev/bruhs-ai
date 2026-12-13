@@ -54,6 +54,19 @@ describe("built pages", () => {
     }
   });
 
+  it("uses one vertical print for the whole mobile sky and lake", () => {
+    for (const page of ["index.html", "download.html"]) {
+      const html = readFileSync(new URL(page, DIST), "utf8");
+      assert.ok(html.includes('srcset="/sundown/vertical.webp"'), page);
+      const styles = [...html.matchAll(/<link rel="stylesheet" href="\/([^"]+\.css)"/g)]
+        .map((match) => readFileSync(new URL(match[1] ?? "", DIST), "utf8"))
+        .join("\n");
+      assert.ok(!styles.includes("foothills.webp"));
+    }
+    const print = readFileSync(new URL("sundown/vertical.webp", DIST));
+    assert.equal(print.toString("ascii", 8, 12), "WEBP");
+  });
+
   it("ships the desktop and mobile shoreline artwork referenced by the footer", () => {
     const css = readdirSync(new URL("_astro/", DIST))
       .filter((file) => file.endsWith(".css"))

@@ -1,10 +1,12 @@
 // Draw the static half of Sundown at export time. Match scenery.ts coordinates
 // so that the moving trees, sun and glints land on the same shore.
-function panorama() {
-  const W = 1280,
-    H = 756,
-    X = 938,
-    horizon = 543;
+function panorama(vertical) {
+  // Extend the sky by 620 units and the foreground water by 64 for phones.
+  const W = vertical ? 720 : 1280,
+    H = vertical ? 1440 : 756,
+    X = vertical ? 360 : 938,
+    sky = vertical ? 620 : 0,
+    horizon = sky + 543;
   const { sin, PI, abs, floor, sqrt, max, min, exp, hypot } = Math;
   const light = new Float32Array(W * H);
   const inks = [
@@ -65,8 +67,8 @@ function panorama() {
   for (let y = 0; y < horizon; y++) {
     for (let x = 0; x < W; x++) {
       const d = x - X;
-      const halo = max(0, 1 - hypot(d * 0.81, y - 409) / 354);
-      const dusk = clamp((y - 67) / 385);
+      const halo = max(0, 1 - hypot(d * 0.81, y - sky - 409) / 354);
+      const dusk = vertical ? clamp((y - 164) / 922) : clamp((y - 67) / 385);
       const haze = 3.85 + 3.65 * exp(-abs(d) / 485) + 0.85 * exp(-x / 115);
       const bank = rough(d / 193 + 33, (y - 18 * sin(x / 145)) / 36 + 12);
       const vapor = rough(d / 113 + 27, y / 10 + 13);
@@ -78,7 +80,9 @@ function panorama() {
         4.9 * halo ** 1.9 +
         haze * dusk ** 1.46 +
         opacity * (shadow + (vapor > 0.68 ? 0.82 : 0) + 0.64 * (bank - 0.48));
-      pixel(x, y, max(0, value));
+      // A last trace of warm cloud above the title, strongest at the edges.
+      const glow = vertical ? (0.7 + bank * 3.4) * clamp(1 - y / 215) * (0.4 + abs(d) / X) : 0;
+      pixel(x, y, max(0, value + glow));
     }
   }
   seed = 411;
@@ -94,7 +98,7 @@ function panorama() {
         [u, v] = points[segment];
       const peak = mix(b, v, clamp((d - a) / (u - a)));
       const faults = (rough(x / 29, layer * 73) - 0.5) * 37 + (noise(x / 3, layer * 8) - 0.5) * 6;
-      shape[x] = floor(peak + faults);
+      shape[x] = sky + floor(peak + faults);
     }
     for (let x = 0; x < W; x++) {
       const d = x - X,
@@ -118,75 +122,127 @@ function panorama() {
     }
   }
 
-  ridge(
-    [
-      [-970, 294],
-      [-908, 280],
-      [-878, 325],
-      [-850, 314],
-      [-796, 376],
-      [-747, 337],
-      [-719, 362],
-      [-676, 348],
-      [-614, 396],
-      [-568, 358],
-      [-531, 371],
-      [-471, 319],
-      [-440, 351],
-      [-406, 329],
-      [-371, 375],
-      [-351, 362],
-      [-312, 393],
-      [-257, 354],
-      [-194, 411],
-      [-134, 390],
-      [-65, 446],
-      [-36, 443],
-      [5, 467],
-      [79, 421],
-      [112, 425],
-      [203, 341],
-      [222, 372],
-      [292, 299],
-      [400, 384],
-    ],
-    1,
-    2.45,
-    3.5,
-  );
-  ridge(
-    [
-      [-970, 319],
-      [-911, 363],
-      [-893, 356],
-      [-838, 412],
-      [-805, 406],
-      [-746, 451],
-      [-662, 383],
-      [-605, 428],
-      [-544, 386],
-      [-504, 412],
-      [-460, 377],
-      [-390, 438],
-      [-313, 393],
-      [-272, 421],
-      [-215, 346],
-      [-191, 375],
-      [-175, 369],
-      [-125, 449],
-      [-97, 439],
-      [-31, 488],
-      [33, 509],
-      [131, 447],
-      [177, 454],
-      [258, 383],
-      [302, 398],
-      [390, 354],
-    ],
-    2,
-    1.46,
-    3.1,
-  );
+  if (vertical) {
+    // Steep outer slopes frame the centered copy and fall away toward the sun.
+    ridge(
+      [
+        [-380, 40],
+        [-331, 125],
+        [-307, 99],
+        [-258, 209],
+        [-226, 195],
+        [-178, 293],
+        [-146, 268],
+        [-88, 378],
+        [-53, 365],
+        [20, 451],
+        [99, 358],
+        [121, 369],
+        [175, 244],
+        [199, 262],
+        [252, 159],
+        [271, 176],
+        [323, 56],
+        [368, 106],
+      ],
+      1,
+      2.7,
+      3.15,
+    );
+    ridge(
+      [
+        [-388, 203],
+        [-341, 248],
+        [-305, 222],
+        [-251, 321],
+        [-220, 293],
+        [-151, 406],
+        [-110, 376],
+        [-22, 470],
+        [27, 481],
+        [106, 393],
+        [137, 406],
+        [216, 301],
+        [254, 344],
+        [291, 253],
+        [302, 263],
+        [370, 179],
+      ],
+      2,
+      1.7,
+      3.25,
+    );
+  } else {
+    ridge(
+      [
+        [-970, 294],
+        [-908, 280],
+        [-878, 325],
+        [-850, 314],
+        [-796, 376],
+        [-747, 337],
+        [-719, 362],
+        [-676, 348],
+        [-614, 396],
+        [-568, 358],
+        [-531, 371],
+        [-471, 319],
+        [-440, 351],
+        [-406, 329],
+        [-371, 375],
+        [-351, 362],
+        [-312, 393],
+        [-257, 354],
+        [-194, 411],
+        [-134, 390],
+        [-65, 446],
+        [-36, 443],
+        [5, 467],
+        [79, 421],
+        [112, 425],
+        [203, 341],
+        [222, 372],
+        [292, 299],
+        [400, 384],
+      ],
+      1,
+      2.45,
+      3.5,
+    );
+    ridge(
+      [
+        [-970, 319],
+        [-911, 363],
+        [-893, 356],
+        [-838, 412],
+        [-805, 406],
+        [-746, 451],
+        [-662, 383],
+        [-605, 428],
+        [-544, 386],
+        [-504, 412],
+        [-460, 377],
+        [-390, 438],
+        [-313, 393],
+        [-272, 421],
+        [-215, 346],
+        [-191, 375],
+        [-175, 369],
+        [-125, 449],
+        [-97, 439],
+        [-31, 488],
+        [33, 509],
+        [131, 447],
+        [177, 454],
+        [258, 383],
+        [302, 398],
+        [390, 354],
+      ],
+      2,
+      1.46,
+      3.1,
+    );
+  }
   function pine(x, y, size, tone, lit = 0) {
     const lean = (random() - 0.5) * size * 0.07;
     const trunk = max(1, floor(size * 0.014));
@@ -216,8 +272,8 @@ function panorama() {
   function forest(baseline, angle, height, tone, phase) {
     for (let x = 0; x < W; x++) {
       const d = x - X;
-      const slope = d < 0 ? -d * 0.53 + sin(x / 83 + phase) * 69 : d;
-      const top = floor(baseline - slope * angle + 40 * (rough(x / 118, phase) - 0.5));
+      const slope = vertical ? abs(d) * 1.35 : d < 0 ? -d * 0.53 + sin(x / 83 + phase) * 69 : d;
+      const top = sky + floor(baseline - slope * angle + 40 * (rough(x / 118, phase) - 0.5));
       if (top > horizon) continue;
       const value = tone + exp(-abs(d) / 117) * 0.93;
       for (let y = top; y < horizon; y++) pixel(x, y, value + (1.92 * (y - top)) / (horizon - top));
@@ -272,11 +328,17 @@ function panorama() {
       for (let j = 0; j < height * 0.84 * u; j++) if (random() > 0.15 + j / height) pixel(x, edge + j, 0.24);
     }
   }
-  headland(572, 564, 122, 7);
-  headland(321, 621, 99, 42);
+  if (vertical) {
+    headland(230, horizon + 34, 113, 7);
+  } else {
+    headland(572, 564, 122, 7);
+    headland(321, 621, 99, 42);
+  }
   for (let x = 0; x < W; x++) {
     const d = x - X;
-    const coast = min(666 + x * 0.317, d > 0 ? 771 - (d - 59) * 0.57 : 831 + (d + 304) * 0.076);
+    const coast = vertical
+      ? H + 65 - abs(d) * 0.78
+      : min(666 + x * 0.317, d > 0 ? 771 - (d - 59) * 0.57 : 831 + (d + 304) * 0.076);
     const y = floor(coast + (rough(x / 73, 93) - 0.5) * 54 + (noise(x / 6) - 0.5) * 6);
     if (y >= H) continue;
     for (let j = y; j < H; j++) pixel(x, j, 0);
@@ -284,7 +346,7 @@ function panorama() {
   }
   // The tips of spindly trees break up the band of light along the far bank.
   for (let x = 0; x < W; x++) {
-    const slope = max(0, 1 - abs(x - 530) / 285);
+    const slope = vertical ? clamp((abs(x - X) - 86) / 154) : max(0, 1 - abs(x - 530) / 285);
     const base = horizon;
     const rise = slope * (20 + 47 * rough(x / 123, 0) + 8 * sin(x / 34));
     if (rise < 2) continue;
@@ -293,7 +355,7 @@ function panorama() {
   }
   // Sample the whole drawing onto one staggered screen. Average the ink
   // inside each cell, retaining highlights along the ridges and water.
-  const spacing = 4.6,
+  const spacing = vertical ? 5.15 : 4.6,
     rowStep = (spacing * Math.sqrt(3)) / 2;
   const print = document.createElement("canvas");
   const scale = 2;
@@ -339,7 +401,9 @@ function panorama() {
   });
 
   // Leave room for the title without cutting across the lake.
-  const shadow = ink.createRadialGradient(243, 364, 52, 243, 364, 572);
+  const shadow = vertical
+    ? ink.createRadialGradient(X, 442, 125, X, 442, 447)
+    : ink.createRadialGradient(243, 364, 52, 243, 364, 572);
   shadow.addColorStop(0, "#151310b0");
   shadow.addColorStop(0.44, "#15131091");
   shadow.addColorStop(0.75, "#15131047");

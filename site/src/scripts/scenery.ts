@@ -1,12 +1,15 @@
 type Light = { x: number; y: number; r: number; phase: number; speed: number };
 
 // The sky, lake and trees use the same coordinates as the two landscape prints.
-export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
+export function scenery(ctx: CanvasRenderingContext2D, format: "wide" | "vertical" | "installer") {
   const { sin, cos, PI, min, max, floor, hypot } = Math;
+  const narrow = format !== "wide";
+  const vertical = format === "vertical";
+  const extraSky = vertical ? 620 : 0;
   const W = narrow ? 720 : 1280,
-    H = 756,
+    H = vertical ? 1440 : 756,
     X = narrow ? 360 : 938;
-  const headY = 296,
+  const headY = extraSky + 296,
     headR = 142;
   let seed = 1325;
   function random() {
@@ -15,8 +18,9 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
   }
   const ripples: Light[] = [];
   for (let i = 0; i < 280; i++) {
-    const y = 547 + floor(random() * 50) * 4;
-    const dx = (random() - 0.5) * (80 + (y - 547) * 0.6);
+    const depth = floor(random() * (vertical ? 62 : 50)) * 4;
+    const y = extraSky + 547 + depth;
+    const dx = (random() - 0.5) * (80 + depth * 0.6);
     ripples.push({
       x: X + dx,
       y,
@@ -29,7 +33,7 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
   const stars: Light[] = [];
   for (let i = 0; i < (narrow ? 230 : 435); i++) {
     const x = random() * W;
-    const y = 21 + random() * 321;
+    const y = 21 + random() * 321 + extraSky;
     if (!narrow && y < 100 && (x < 245 || x > 770)) continue;
     const overCopy = !narrow && x < 660 && y > 164;
     if (hypot(x - X, y - headY) < headR + 23) continue;
@@ -41,8 +45,8 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
       speed: 0.75 + random() * 2.1,
     });
   }
-  // Let the dimmer stars taper into the space over the headline.
-  if (narrow) {
+  // Keep the installer print and its seeded trees independent of the page sky.
+  if (format === "installer") {
     for (let i = 0; i < 80; i++) {
       const x = random() * W;
       const y = 20 - (random() * H) / 4;
@@ -56,16 +60,45 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
       });
     }
   }
-  const sparks: [number, number][] = [
-    [-248, 135],
-    [-165, 202],
-    [185, 166],
-    [276, 243],
-    [-210, 293],
-    [-39, 124],
-    [92, 116],
-    [235, 320],
-  ];
+  // Light the margins and leave the center quieter behind the mobile copy.
+  if (vertical) {
+    for (let i = 0; i < 380; i++) {
+      const x = random() * W;
+      const y = 53 + random() * (extraSky - 32);
+      const edge = Math.abs(x - X) / X;
+      const intensity = y < 100 ? 0.4 : 0.48 + edge * edge * 0.82;
+      stars.push({
+        x,
+        y,
+        r: intensity * (0.72 + random() ** 2 * 1.4),
+        phase: random() * 2 * PI,
+        speed: 0.75 + random() * 2.1,
+      });
+    }
+  }
+  const sparks: [number, number][] = vertical
+    ? [
+        [-318, 153],
+        [322, 224],
+        [-338, 321],
+        [340, 405],
+        [-331, 543],
+        [295, 590],
+        [-269, 693],
+        [103, 762],
+        [254, 816],
+        [-213, 862],
+      ]
+    : [
+        [-248, 135],
+        [-165, 202],
+        [185, 166],
+        [276, 243],
+        [-210, 293],
+        [-39, 124],
+        [92, 116],
+        [235, 320],
+      ];
   if (!narrow) {
     sparks.push([-880, 156], [-758, 128], [-636, 61], [-518, 151], [-374, 109], [-300, 42]);
   }
@@ -106,7 +139,7 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
     ctx.fillStyle = "#fff3c9";
     sparkle(head, height, 5);
   }
-  function sky(time: number) {
+  function sky(time: number, titleGap: number) {
     ctx.fillStyle = "#ffd69a";
     for (const star of stars) {
       const pulse = 0.5 + 0.5 * sin(star.phase + time * star.speed);
@@ -121,7 +154,14 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
       ctx.globalAlpha = 0.48 + 0.52 * pulse;
       sparkle(X + dx, y, 3.5 + 4.2 * pulse);
     });
-    if (narrow) {
+    if (vertical) {
+      // Sweep the gap above the title, then the open edges beside the copy.
+      comet(426, titleGap - 18, 206, 0.18, ((time + 1.08) % 11.4) / 1.94);
+      comet(94, 327, 111, 1.52, ((time + 6.7) % 12.6) / 1.9);
+      comet(759, 237, 110, 1.54, ((time + 8.8) % 10.8) / 1.72);
+      comet(239, 710, 182, 0.77, ((time + 0.98) % 8.4) / 1.72);
+      comet(689, 723, 155, 0.62, ((time + 4.8) % 8.4) / 1.5);
+    } else if (narrow) {
       comet(X - 102, 103, 166, 0.76, ((time + 0.98) % 8.4) / 1.52);
       comet(X + 342, 133, 165, 0.62, ((time + 4.8) % 8.4) / 1.34);
       comet(X + 83, 104, 172, 0.24, ((time + 7.8) % 12.6) / 1.65);
@@ -189,12 +229,26 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
   ] as const;
   // Frame the panorama at the banks. Leave the center of the lake open.
   const widePines = [
-    [-939, 425, 772], [-883, 289, 781], [-810, 139, 769], [-663, 94, 775],
-    [-586, 161, 781], [-551, 109, 786], [-485, 75, 779],
-    [244, 274, 670], [194, 153, 607], [211, 173, 698], [165, 124, 732],
-    [324, 197, 597], [304, 442, 781], [263, 281, 755], [126, 141, 778],
+    [-939, 425, 772],
+    [-883, 289, 781],
+    [-810, 139, 769],
+    [-663, 94, 775],
+    [-586, 161, 781],
+    [-551, 109, 786],
+    [-485, 75, 779],
+    [244, 274, 670],
+    [194, 153, 607],
+    [211, 173, 698],
+    [165, 124, 732],
+    [324, 197, 597],
+    [304, 442, 781],
+    [263, 281, 755],
+    [126, 141, 778],
   ] as const;
-  const pines = (narrow ? portraitPines : widePines).map(([dx, height, base]) => spruce(dx, height, base));
+  const pines = (narrow ? portraitPines : widePines).map(([dx, height, base]) => {
+    const foreground = vertical && base > 750 ? 64 : 0;
+    return spruce(dx, height + foreground, base + extraSky + foreground);
+  });
   function drawPines(time: number) {
     for (const { x, base, height, boughs } of pines) {
       const gust = time * 1.27 - x * 0.012;
@@ -221,9 +275,9 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
     }
   }
 
-  function paint(time: number) {
-    ctx.clearRect(0, -H, W, 2 * H);
-    sky(time);
+  function paint(time: number, titleGap = 120) {
+    ctx.clearRect(0, 0, W, H);
+    sky(time, titleGap);
     ctx.fillStyle = "#fff1ae";
     ctx.beginPath();
     for (const { x, y, r, phase, speed } of ripples) {

@@ -6,7 +6,7 @@ const { compact = false } = Astro.props;
     {!compact && (
       <source
         media="(max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px)"
-        srcset="/sundown/portrait.webp"
+        srcset="/sundown/vertical.webp"
       />
     )}
     <img src="/sundown/wide.webp" alt="" fetchpriority="high" />
@@ -28,23 +28,16 @@ const { compact = false } = Astro.props;
   }
   .mascot { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; width: 0; }
   @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
-    .landscape { position: relative; align-self: stretch; height: auto; min-height: min(145px, 24svh); --overlap: clamp(60px, 10svh, 112px); margin-top: calc(-1 * var(--overlap)); overflow: visible; }
+    /* Keep the whole sky above the title and crop a little foreground water
+       on short screens. The canvas follows the same scale as the print. */
+    .landscape { --copy-space: 310px; }
+    .landscape img, .weather {
+      height: clamp(100%, 60% + var(--copy-space) + env(safe-area-inset-top), 115%);
+      mask-image: none;
+    }
     @media (min-width: 480px) {
-      .landscape { --overlap: min(92px, 8svh); }
+      .landscape { --copy-space: 364px; }
     }
-    @media (max-height: 600px) {
-      .landscape { --overlap: 8svh; }
-    }
-    .landscape::before {
-      content: "";
-      position: absolute;
-      inset: auto 0 calc(100% - var(--overlap));
-      height: 22rem;
-      background: url("/sundown/foothills.webp") center / 100% 100% no-repeat;
-      mask-image: linear-gradient(transparent, black 54%, #000c 75%, transparent);
-    }
-    .landscape img { mask-image: linear-gradient(transparent, #0002 var(--overlap), black calc(var(--overlap) + 40px)); }
-    .weather { top: auto; height: 125%; mask-image: linear-gradient(transparent, #0002 calc(20% + var(--overlap)), black calc(20% + var(--overlap) + 44px)); }
   }
   @media (orientation: landscape) and (min-width: 480px) and (max-height: 500px) {
     .landscape img, .weather { mask-image: radial-gradient(ellipse 44% 55% at 27% 52%, #0008 54%, black 92%); }
@@ -59,7 +52,6 @@ const { compact = false } = Astro.props;
     overflow: hidden;
     mask-image: linear-gradient(black 55%, transparent 95%);
   }
-  .landscape[data-compact]::before { content: none; }
   .landscape[data-compact] img, .landscape[data-compact] .weather {
     height: 100%;
     mask-image: linear-gradient(90deg, transparent, #0006 38%, black 64%);

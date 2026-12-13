@@ -14,16 +14,8 @@ import Landscape from "./Landscape.astro";
   .copy :global(.btn-primary) { text-shadow: none; }
   .copy :global(h1) { margin-top: 0; font-weight: 650; letter-spacing: -.061em; line-height: 1.06; }
   @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
-    .sundown { grid-template-rows: auto 1fr; }
-    /* Share one baseline across routes. The sky overlaps the copy, while
-       longer text can still expand the first row at larger font sizes. */
-    .copy { min-height: clamp(21rem, 42svh, 24rem); width: auto; margin-inline: var(--inset); text-align: center; padding-block: clamp(6px, 2svh, 28px) 0; }
-    @media (min-width: 480px) {
-      .copy { min-height: clamp(22rem, 46svh, 25rem); }
-    }
-    @media (max-height: 600px) {
-      .copy { min-height: min(18rem, 58svh); }
-    }
+    .sundown { align-items: start; }
+    .copy { width: auto; margin-inline: var(--inset); text-align: center; padding-block: clamp(6px, 2svh, 28px) 0; }
   }
   @media (orientation: landscape) and (min-width: 480px) and (max-height: 500px) {
     .copy { width: 48%; }
