@@ -19,6 +19,18 @@ describe("built pages", () => {
     assert.equal(favicon.match(/<circle\b/g)?.length, 640);
   });
 
+  it("ships the desktop and mobile shoreline artwork referenced by the footer", () => {
+    const css = readdirSync(new URL("_astro/", DIST))
+      .filter((file) => file.endsWith(".css"))
+      .map((file) => readFileSync(new URL(`_astro/${file}`, DIST), "utf8"))
+      .join("\n");
+    for (const name of ["shore.webp", "shore-small.webp"]) {
+      assert.ok(css.includes(`/sundown/${name}`), `missing stylesheet reference to ${name}`);
+      const image = readFileSync(new URL(`sundown/${name}`, DIST));
+      assert.equal(image.toString("ascii", 8, 12), "WEBP");
+    }
+  });
+
   for (const page of pages) {
     const html = readFileSync(new URL(page, DIST), "utf8");
 
