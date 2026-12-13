@@ -38,17 +38,209 @@ The default gives advice. Add `--strict` to reject malformed headers and
 unknown types locally. Length stays advisory. Git-generated merge, revert,
 and autosquash subjects are accepted.
 
+## Focused Rust checks
+
+With Python 3.11+ and cached Cargo dependencies, run these from the project root.
+
+```sh
+scripts/check.sh --changed                       # edits since HEAD, including untracked files
+scripts/check.sh --affected --base origin/main --plan
+scripts/check.sh -p bruhs-models --test coordination::board --json
+```
+
+The default checks dependency boundaries, formatting, strict Clippy and tests in the changed workspace
+crates. Use `--affected` to include transitive dependents, including development
+and platform-specific dependencies. Shared toolchain, manifest, lockfile or
+vendored changes select all crates. `--base` compares the named revision directly
+with the working tree. Repeat `-p` to select packages explicitly. `--test` filters
+the whole selection by substring. A run with no passing tests fails.
+
+`--plan` only lists commands. `--json` keeps progress on stderr. Each execution
+saves logs and a report under `target/checks-*/`. Fix the first failed step and
+rerun if the checkout changed. These offline Cargo checks leave site, Expo,
+standalone benchmarks, tooling and platform validation to the merge gate.
+
+## Rust regression checks
+
+Keep the shared models free of native I/O. The architecture check reads Cargo
+metadata for all platforms and features, including renamed dependencies.
+Classify new crates in `scripts/architecture.py`. Development dependencies can
+use test fixtures. Models also use Clippy to flag direct uses of File, TcpStream
+and Command. Pass a stream to the WAV codec and use the capture file adapters
+for native paths.
+
+For changed-line coverage install `rustup component add llvm-tools-preview`.
+The optional command below instruments the package's library and binary unit
+tests in a separate target directory. It reports lines missed and lines LLVM
+could not map separately, including edits in tests. Choose a package with Rust
+edits. Use `--test SUBSTRING` for focused feedback or `--require-covered` to
+fail on missed mapped lines. An empty test or measurement fails.
+
+```sh
+python3 scripts/changed_coverage.py -p bruhs-models --base HEAD
+python3 scripts/rust_regressions.py
+```
+
+The second command copies workspace sources into a temporary directory and
+introduces one bug at a time. Each designated regression test must pass on
+the original and fail on the corresponding fault. Stale fault sites, compiler
+errors, timeouts and unrelated failures earn no credit. See
+`target/regressions-*/report.json` and `target/coverage-*/report.json`.
+
+Use the same cases for a local repair exercise. Choose `calendar`, `workspace`,
+`request`, `specification` or `wav`. The calendar exercise is based on the
+conflict fixed in 3d6f9ffe. The other cases exercise review and audio invariants.
+
+```sh
+python3 scripts/rust_regressions.py --prepare calendar target/calendar-task
+# Follow target/calendar-task/TASK.md in the new directory.
+python3 scripts/rust_regressions.py --grade calendar target/calendar-task
+```
+
+The prepared copy omits that module's tests. Grading takes only the requested
+source file, restores the original tests and runs the module in a fresh copy.
+Only grade trusted changes. Compiling and running a submission executes local
+code. These commands use cached dependencies and never call an AI provider.
+
+The workspace tests kill disposable child processes at checkpoints in mail
+dispatch, backup file placement (Unix), capture and mobile command reservation.
+The parent checks recovery using synthetic data. The Workbench fixture also
+kills an isolated server mid-turn. These checks cover process loss, not power
+loss or real provider delivery.
+
+## Local engineering history
+
+Use a trusted checkout with Python 3.11+ and the existing Cargo cache. These
+opt-in tools execute repository code. Run from the repository root.
+
+```sh
+python3 scripts/engineering.py check -p bruhs-models --test coordination::board
+python3 scripts/engineering.py check --affected --watch
+python3 scripts/engineering.py repeat -p bruhs-models --test logic::wav::tests::malformed_stream_reports_one_error_then_ends_until_seek --runs 10
+python3 scripts/engineering.py mutate -p bruhs-models --base HEAD --limit 10
+python3 scripts/engineering.py dependencies
+```
+
+The watcher selects packages from Git-visible edits, including agent edits,
+after a quiet second. Stop it with Ctrl-C. Shared inputs can select the
+whole workspace. For an unfiltered check it retries up to five previously
+failing names from single-package runs before running the selected suite.
+A mixed pass and failure is reported as flaky. An empty filter result or
+infrastructure failure cannot establish flakiness. Changes during a run
+invalidate its result.
+
+Mutation checks flip supported operators on changed Rust lines in an
+isolated copy. Inspect each diff. The scanner uses line patterns, skips
+test files and stops at the first inline test section. A passing baseline
+is mandatory. A surviving edit or unusable test run exits nonzero. Increase
+the limit to sample more sites. The dependency report lists duplicate
+versions, requested features and possible unused dependencies. Review
+macros, conditional builds and feature-only dependencies by hand.
+
+Start the development stack with `scripts/dev.sh` and open **Workbench →
+Tasks → Checks**. Refresh to see the last 30 local summaries. Only a server
+launched with `BRUHS_ENGINEERING_DB` exposes this read-only view. The sharing
+listener has no history route. Full logs, file snapshots and JSON evidence
+stay in the ignored target directory. Keep them private. The SQLite index
+is at `target/engineering/history.sqlite3`. The two short hashes identify the
+commit and pending state. A historical pass applies only to its recorded
+source. The merge gate remains authoritative.
+
+Before a risky edit run **python3 scripts/engineering.py checkpoint**.
+Use **python3 scripts/engineering.py restore checkpoint-ID** with the printed
+ID. Recovery creates a verified, separate copy in `target/engineering/restore-*/files`
+and preserves any newer working edits. Compare and recover the needed files
+manually. These copies include Git-visible regular files, including untracked
+ones. Ignored files, Git metadata and staging state are excluded. Symlinks
+are refused. Cargo clean removes local history and checkpoints.
+
+### Optional Rust diagnostics
+
+```sh
+rustup toolchain install nightly --profile minimal --component miri,rust-src
+cargo +nightly miri setup
+cargo fetch --locked --manifest-path tools/stream-loom/Cargo.toml
+python3 scripts/engineering.py deep
+```
+
+The offline run checks a review serialization snapshot, runs 4,096 generated
+WAV truncation and header cases, explores the production stream slot under
+Loom and runs two focused tests under Miri. Loom lives in an isolated test
+workspace. The product toolchain stays pinned. On macOS changed-line coverage
+uses continuously written LLVM profiles so killed crash fixtures count.
+Add the --workbench flag for bruhs-core or bruhs-server to also exercise
+the real review API, temporary Git checkout and simulated provider.
+
+To include the actual live worker on a machine with Whisper Base English,
+set BRUHS_TEST_WHISPER_BASE_EN to the absolute path of the local model and
+BRUHS_TEST_SPEECH_WAV to an absolute path to a synthetic 48 kHz mono 16-bit
+WAV longer than 12 seconds, with English speech in its last ten seconds.
+The worker test runs without a microphone or model download.
+
+```sh
+python3 scripts/changed_coverage.py -p bruhs-capture --base HEAD~1 \
+  --also-ignored live_transcribe::tests::live_worker_emits_a_partial_from_the_tail_of_a_real_wav
+```
+
+Choose a base revision that precedes the capture changes. The additional
+test must run exactly once and pass.
+
+### Local AI repair campaigns
+
+```sh
+python3 scripts/rust_campaign.py --model LOCAL_TAG --repeats 2 --seed 104
+```
+
+Choose an installed local Ollama tag. Repeat `--model` for a paired comparison.
+The driver contacts loopback only and sends a Rust excerpt plus a shuffled
+menu of single-line edits. Run only with a trusted local model server.
+Each fault must first fail its designated test and the original must pass.
+The model never sees the tests. An edit must pass the module tests. The
+runner reuses results for identical candidate bytes within the same case,
+restores the temporary source after grading and never applies model output
+to the checkout.
+
+Each task uses the same menu and author seed across four workflows. Basic
+gets the task alone. Guided adds boundary and preservation instructions.
+Verified adds at most one retry after a rejection. Reviewed adds a fresh
+context using the same model and retains an already passing proposal if
+the reviewer regresses it. This measures constrained repair choices. It
+cannot establish general coding ability or independent human approval.
+
+Inspect `report.json` and `trials.jsonl` for model digests, per-task and
+workflow results, chosen edits, grades, false claims, tokens and inference
+time. Local inference has no provider fee. Record hardware and energy costs
+separately if needed. Use held-out tasks before changing a default model.
+
+### Performance checks
+
+```sh
+python3 scripts/engineering_perf.py hotpaths
+python3 scripts/engineering_perf.py desktop
+python3 scripts/engineering_perf.py server --samples 5
+python3 scripts/engineering_perf.py server --samples 5 --baseline perf-ID --max-slowdown 20
+```
+
+Use the ID printed by an earlier run for that suite on the same quiet
+machine. Each run keeps raw samples and medians. The release workloads
+measure model algorithms, headless GPUI actions, and elapsed time from
+launch to a successful local Workbench API response with resident memory
+at readiness. Server measurements include polling and startup I/O.
+A regression must exceed both the percentage budget and an absolute
+noise floor of 0.05 ms for actions, 5 ms for startup or 1 MiB for memory.
+Treat a failure as a signal to repeat under comparable load.
+
 ## The gate
 
 Run `scripts/gate.sh` before merging to `main`. Logs go to
-`target/gate/<step>.log`. Install the pinned Rust toolchain and its targets,
+`target/gate/run.*/<step>.log`. Install the pinned Rust toolchain and its targets,
 Python 3.11+, Node 22.23.4+ and npm. Run `npm ci` in both `site` and
 `mobile-expo`. The full run also needs ShellCheck, actionlint and cargo-deny.
 Missing required checks fail the gate.
 
 | Both modes | Coverage |
 |---|---|
-| `fmt`, `clippy`, `test` | Workspace formatting, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
+| `architecture`, `fmt`, `clippy`, `test` | Dependency boundaries, workspace formatting, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
 | `wasm-check` | Models and backup on wasm32-unknown-unknown |
 | `node-install`, `site-test`, `site-types`, `mobile` | Installed versions against both lockfiles, site build and tests, Expo reference tests, TypeScript checks for both |
 | `mobile-targets` | iOS simulator lint and Android checks when the corresponding Rust targets are installed. Check this log for skips. Android requires the NDK. |
@@ -57,12 +249,16 @@ Missing required checks fail the gate.
 | Full run only (omitted by `--quick`) | Coverage |
 |---|---|
 | `shellcheck`, `actionlint`, `inventory` | Tracked shell scripts at warning severity, workflow lint, performance action discovery |
+| `regressions` | Offline Rust fault injection with named failing tests |
 | `bench-projects`, `workbench-flow` | Locked metadata for standalone crates, unit tests for SSE, transcription and native parity, isolated server acceptance with a synthetic provider |
 | `desktop-release`, `rustdoc`, `deny` | Release check, workspace docs with warnings denied, dependency policy |
 | `npm-audit` | Registry checks for both npm lockfiles. High or critical reports fail the gate. |
 
-The workbench gate keeps reports, hashes and failed binaries. Standalone
-campaigns retain the executable by default. For low disk usage, set
+Each gate prints its report path. The JSON records the Git revision, pending
+changes digest, tools, step results and durations, Rust test count and optional
+mobile skips. The full gate also checks review freshness on a temporary Git
+project using a synthetic provider. The workbench gate keeps reports, hashes
+and failed binaries. Standalone campaigns retain the executable by default. For low disk usage, set
 `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`
 before building. Switching profiles can cause a rebuild.
 
@@ -138,7 +334,12 @@ To cut a release:
 
 1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [<version>] - <date>`,
    add a fresh empty `## [Unreleased]`, and update the links at the bottom.
-2. Commit and push `main`.
+2. Commit and push `main`. On the signing Mac, run `scripts/gate.sh` on the
+   clean release commit, then `python3 scripts/gate_evidence.py verify`. The latest
+   full run must pass on that exact clean commit with the same tool versions.
+   A new full run supersedes the old result immediately. Quick runs stay separate.
+   This local check catches mistakes. Anyone who controls the checkout can edit
+   its evidence.
 3. Run `gh workflow run release-native.yml --ref main -f version=<version>`. Wait for the Windows and Ubuntu jobs and note the workflow run ID.
 4. From a clean checkout of the same commit on the signing Mac, run `scripts/release.sh <version> <run-id>`. The packaging step needs `dpkg-deb` (Homebrew package `dpkg`).
 

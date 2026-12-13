@@ -27,6 +27,7 @@ node_modules/
 .claude/
 CLAUDE.md
 AGENTS.md
+!/AGENTS.md
 
 # Release bundles (scripts/bundle-macos.sh)
 /dist/

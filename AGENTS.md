@@ -1,0 +1,21 @@
+# Working on Bruhs
+
+Read the [crate map](README.md#architecture) and [contribution guide](CONTRIBUTING.md).
+Keep machine-specific settings, credentials and private project notes out of Git.
+
+- For a bug, reproduce the failure first and keep a regression test that fails on the old behavior.
+- Run `scripts/check.sh -p <crate> --test <substring>` while iterating.
+  Check the number of tests that actually ran. For shared changes, inspect
+  `scripts/check.sh --affected --plan` and run the affected checks.
+  Use `--base <revision>` to include committed changes.
+- Use [Rust regression checks](CONTRIBUTING.md#rust-regression-checks) to
+  inspect missed changed lines or prove a test catches a seeded bug.
+- Use [local engineering history](CONTRIBUTING.md#local-engineering-history)
+  for opt-in verification after edits, mutation checks and recovery copies.
+- Run `scripts/gate.sh` before merging. A focused run or `--quick` covers a subset.
+  Report failures, skipped targets and live checks that still need accounts or devices.
+- Keep provider tests isolated. The [Workbench fixture](bench/workbench/README.md)
+  runs a real server with a synthetic CLI. Use dedicated test data and explicit
+  authorization for live sends or publication.
+- Treat an agent report as a review to inspect. Verify the resulting behavior
+  independently and repeat checks after changing the source.
