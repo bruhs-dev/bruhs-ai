@@ -26,7 +26,7 @@ const {
 } = Astro.props;
 const reading = path !== "/" && path !== "/download";
 const canonical = new URL(path, "https://bruhs.ai").href;
-const socialImage = "https://bruhs.ai/og.png?v=sundown";
+const socialImage = "https://bruhs.ai/og.png?v=sundown-2";
 const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floats over a dithered mountain lake at sunset.";
 ---
 
@@ -99,7 +99,7 @@ const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floa
     inset: auto 0 0;
     height: min(18vw, 29svh, 360px);
     background: url("/sundown/shore.webp") center bottom / 100% 100% no-repeat;
-    mask-image: linear-gradient(90deg, black 39%, transparent 54%),
+    mask-image: linear-gradient(90deg, black 36%, #0009 48%, transparent 60%),
       linear-gradient(to top, #0004 clamp(32px, 5svh, 60px), black max(54px, 34%), black 67%, transparent);
     mask-composite: intersect;
   }

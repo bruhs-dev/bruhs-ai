@@ -27,7 +27,7 @@ describe("built pages", () => {
       const html = readFileSync(new URL(page, DIST), "utf8");
       const meta = (key: string) =>
         html.match(new RegExp(`<meta (?:property|name)="${key}" content="([^"]+)"`))?.[1];
-      assert.equal(meta("og:image"), "https://bruhs.ai/og.png?v=sundown", page);
+      assert.equal(meta("og:image"), "https://bruhs.ai/og.png?v=sundown-2", page);
       assert.equal(meta("og:image:type"), "image/png");
       assert.equal(meta("og:image:width"), "1200");
       assert.equal(meta("og:image:height"), "630");

@@ -18,4 +18,13 @@ face.style.top = land.dataset.y || (headY / H) * 100 + "%";
 mascot(face.getContext("2d"))(Number(land.dataset.size), false);
 
 await document.fonts.ready;
+// Chrome can clip a full-bleed circle when it snaps a fractional SVG
+// viewport to the pixel grid. Reject the export before replacing the art.
+const mark = document.querySelector(".brand svg");
+if (mark) {
+  const { x, y, width, height } = mark.getBoundingClientRect();
+  if (width !== height || ![x, y, width].every((n) => Number.isInteger(n * devicePixelRatio))) {
+    throw new Error("The brand mark must fit a whole-pixel square");
+  }
+}
 if (document.fonts.check("750 20px Neon")) document.title = "ready";
