@@ -1,5 +1,8 @@
 # Task bench
 
+For a local Rust repair exercise with installed models, see
+[local AI repair campaigns](../CONTRIBUTING.md#local-ai-repair-campaigns).
+
 A small, repeatable benchmark that runs the same tasks through several agent
 harnesses and records, per (tool, task, repeat): whether the task's own
 hidden check passes, tokens spent, peak context, model requests, tool calls
