@@ -367,8 +367,8 @@ async fn existing_work_folders_get_their_marker() {
     };
     let worker = start(&runtime);
     let marker = home.join("bruhs/a").join(OWNED_MARKER);
-    eventually(|| async { marker.is_file() }).await;
-    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "a");
+    // create_new makes the path visible before the worker writes the owner.
+    eventually(|| async { std::fs::read_to_string(&marker).is_ok_and(|owner| owner == "a") }).await;
     assert!(
         !home.join("bruhs/b").exists(),
         "a custom folder gets no tree"

@@ -775,7 +775,7 @@ async fn a_failed_calendar_sync_stays_visible_in_settings(cx: &mut gpui::TestApp
     workspace.update_in(cx, |ws, window, cx| {
         ws.open_settings(&OpenSettings, window, cx);
         ws.set_settings_section(super::super::SettingsSection::Inbox, cx);
-        assert!(ws.smoke_scene("inbox-fixture", window, cx));
+        ws.smoke_inbox_fixture(cx);
     });
     cx.run_until_parked();
     let hub = workspace.read_with(cx, |ws, _| ws.meetings_hub.clone());

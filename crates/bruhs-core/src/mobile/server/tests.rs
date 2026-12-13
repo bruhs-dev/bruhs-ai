@@ -82,13 +82,39 @@ impl Fixture {
             .unwrap()
     }
 }
-#[tokio::test]
-async fn shutdown_releases_the_phone_listener_before_returning() {
+async fn rebind_after_shutdown(contend: bool) -> std::io::Result<std::net::TcpListener> {
     let f = Fixture::new().await;
     let address = f.host.address();
+    let worker = f.host.worker.abort_handle();
     f.host.shutdown().await;
-    // Restart immediately, without giving the cancelled task another turn.
-    let _listener = std::net::TcpListener::bind(address).expect("phone port still in use");
+    // Check the actual task before another turn of the executor. Port
+    // availability alone cannot tell us whether this worker has exited.
+    assert!(worker.is_finished(), "the listener task is still live");
+    let _competitor = contend
+        .then(|| std::net::TcpListener::bind(address))
+        .transpose()?;
+    std::net::TcpListener::bind(address)
+}
+
+#[tokio::test]
+async fn shutdown_releases_the_phone_listener_before_returning() {
+    // Also exercise the case where another process claims the released port.
+    // An address collision gets one fresh fixture. Never wait on the old port.
+    for contend in [false, true] {
+        let result = rebind_after_shutdown(contend).await;
+        if contend {
+            assert_eq!(
+                result.as_ref().unwrap_err().kind(),
+                std::io::ErrorKind::AddrInUse
+            );
+        }
+        if let Err(error) = result {
+            assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+            rebind_after_shutdown(false)
+                .await
+                .expect("fresh phone listener failed to restart");
+        }
+    }
 }
 
 #[tokio::test]
