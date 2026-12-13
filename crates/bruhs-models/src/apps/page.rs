@@ -60,8 +60,6 @@ pub const REMOVE_IMPORTED: &str = "Remove all";
 pub const APPS_LOADING: &str = "Loading plugins.";
 /// Under a connect form's Name.
 pub const APP_NAME_HINT: &str = "Leave it empty to name it after the plugin and account.";
-/// Under a Replace token form's API key.
-pub const KEEP_KEY_HINT: &str = "Leave the API key empty to keep it.";
 /// A replacement token whose test call names another account (ruling F24).
 pub const ANOTHER_ACCOUNT: &str =
     "That token belongs to another account. Connect it as a new account.";
@@ -333,7 +331,7 @@ pub struct AppsListing {
 }
 
 /// `POST /api/apps/accounts`. Write-only: deliberately no `Debug` or
-/// `Clone`. `params` are the app's non-secret values; `key` is Trello's.
+/// `Clone`. Older clients may include extra account fields.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppConnect {
@@ -349,7 +347,7 @@ pub struct AppConnect {
 }
 
 /// `PUT /api/apps/accounts/{id}`. Write-only: deliberately no `Debug` or
-/// `Clone`. A missing `key` keeps the stored one.
+/// `Clone`. A legacy secondary key is rejected.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppReplace {
@@ -500,28 +498,20 @@ pub fn account_label(raw: &str) -> Option<String> {
 }
 
 /// The account a test call named, as stored: its label with the tenant the
-/// connector names (ruling A Task 8 I2). Jira is "{label} on {site}",
-/// Shopify the shop, and Slack, Linear and Notion "{label} in {workspace}"
+/// connector names. Slack and Linear use "{label} in {workspace}"
 /// when the reply names one. A long label is cut to fit
 /// [`MAX_APP_ACCOUNT_CHARS`], never the tenant; only a tenant too long to
 /// leave room for any label stands alone, cut. `None` when the label is
 /// empty, or when it or the tenant holds a scrubbed secret (an app that
 /// echoes the token as the account).
 #[must_use]
-pub fn account_for(
-    connector: &AppConnector,
-    params: &BTreeMap<String, String>,
-    label: &str,
-    reply: &Value,
-) -> Option<String> {
+pub fn account_for(connector: &AppConnector, label: &str, reply: &Value) -> Option<String> {
     let label = shown(label);
     if label.is_empty() || label.contains(REDACTED) {
         return None;
     }
     let (separator, tenant) = match connector.test.tenant {
         AccountTenant::None => return account_label(&label),
-        AccountTenant::Param(id) => return params.get(id).and_then(|shop| account_label(shop)),
-        AccountTenant::Site(id) => (" on ", params.get(id).map(|site| shown(site))?),
         AccountTenant::Workspace(pointer) => match reply.pointer(pointer) {
             Some(Value::String(name)) if !shown(name).is_empty() => (" in ", shown(name)),
             _ => return account_label(&label),
@@ -548,7 +538,6 @@ pub fn account_for(
 /// `Unexpected`.
 pub fn test_account(
     connector: &AppConnector,
-    params: &BTreeMap<String, String>,
     status: u16,
     body: &Value,
 ) -> Result<String, TestFailure> {
@@ -574,7 +563,7 @@ pub fn test_account(
             _ => None,
         })
         .ok_or(TestFailure::Unexpected)?;
-    account_for(connector, params, &label, body).ok_or(TestFailure::Unexpected)
+    account_for(connector, &label, body).ok_or(TestFailure::Unexpected)
 }
 
 /// Text as [`review_text`] shows it, trimmed.
@@ -594,141 +583,82 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn none() -> BTreeMap<String, String> {
-        BTreeMap::new()
-    }
-
-    fn params(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs
-            .iter()
-            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-            .collect()
-    }
-
-    fn named(
-        app: &str,
-        params: &BTreeMap<String, String>,
-        body: Value,
-    ) -> Result<String, TestFailure> {
-        test_account(connector(app).unwrap(), params, 200, &body)
+    fn named(app: &str, body: Value) -> Result<String, TestFailure> {
+        test_account(connector(app).unwrap(), 200, &body)
     }
 
     #[test]
     fn test_calls_name_the_account_or_say_why_not() {
         let github = connector("github").unwrap();
-        let none = none();
+        assert_eq!(named("github", json!({"login": "octo"})), Ok("octo".into()));
         assert_eq!(
-            named("github", &none, json!({"login": "octo"})),
-            Ok("octo".into())
-        );
-        assert_eq!(
-            test_account(github, &none, 401, &json!({})),
+            test_account(github, 401, &json!({})),
             Err(TestFailure::Refused)
         );
         assert_eq!(
-            test_account(github, &none, 403, &json!({"login": "octo"})),
+            test_account(github, 403, &json!({"login": "octo"})),
             Err(TestFailure::Refused)
         );
         assert_eq!(
-            test_account(github, &none, 500, &json!({"login": "octo"})),
+            test_account(github, 500, &json!({"login": "octo"})),
             Err(TestFailure::Unexpected)
         );
         assert_eq!(
-            named("github", &none, json!({"login": ""})),
+            named("github", json!({"login": ""})),
             Err(TestFailure::Unexpected)
         );
         assert_eq!(
-            named("github", &none, json!("not json")),
+            named("github", json!("not json")),
             Err(TestFailure::Unexpected)
         );
         // An app that echoes the token names a scrubbed account: unexpected.
         assert_eq!(
-            named("github", &none, json!({"login": "[redacted]"})),
+            named("github", json!({"login": "[redacted]"})),
             Err(TestFailure::Unexpected)
         );
         assert_eq!(
-            named("github", &none, json!({"login": "x [redacted] y"})),
+            named("github", json!({"login": "x [redacted] y"})),
             Err(TestFailure::Unexpected)
         );
         // Slack answers 200 with ok false on a bad token.
         assert_eq!(
-            named("slack", &none, json!({"ok": false, "user": "me"})),
+            named("slack", json!({"ok": false, "user": "me"})),
             Err(TestFailure::Refused)
         );
         assert_eq!(
-            named("slack", &none, json!({"user": "me"})),
+            named("slack", json!({"user": "me"})),
             Err(TestFailure::Unexpected)
         );
         assert_eq!(
-            named("slack", &none, json!({"ok": true, "user": "me"})),
+            named("slack", json!({"ok": true, "user": "me"})),
             Ok("me".into())
         );
         // The first pointer that holds a value wins; a number counts.
         assert_eq!(
-            named("airtable", &none, json!({"email": " ", "id": "usr1"})),
+            named("stripe", json!({"email": " ", "id": "usr1"})),
             Ok("usr1".into())
         );
-        assert_eq!(
-            named("hubspot", &none, json!({"portalId": 42})),
-            Ok("42".into())
-        );
+        assert_eq!(named("stripe", json!({"id": 42})), Ok("42".into()));
     }
 
     #[test]
-    fn labels_name_their_site_shop_or_workspace() {
-        let none = none();
-        // Jira: one Atlassian email on two sites is two accounts.
-        let acme = params(&[("site", "acme"), ("email", "me@x.test")]);
-        let beta = params(&[("site", "beta"), ("email", "me@x.test")]);
-        let me = json!({"emailAddress": "me@x.test"});
-        assert_eq!(
-            named("jira", &acme, me.clone()),
-            Ok("me@x.test on acme".into())
-        );
-        assert_eq!(named("jira", &beta, me), Ok("me@x.test on beta".into()));
-        // Shopify: the shop's DNS label, not its display name.
-        assert_eq!(
-            named(
-                "shopify",
-                &params(&[("shop", "acme-store")]),
-                json!({"shop": {"name": "My Store"}})
-            ),
-            Ok("acme-store".into())
-        );
+    fn labels_name_their_workspace() {
         // Workspaces, where the reply names one.
         assert_eq!(
-            named(
-                "slack",
-                &none,
-                json!({"ok": true, "user": "ann", "team": "Acme"})
-            ),
+            named("slack", json!({"ok": true, "user": "ann", "team": "Acme"})),
             Ok("ann in Acme".into())
         );
         assert_eq!(
             named(
                 "linear",
-                &none,
                 json!({"data": {"viewer": {"email": "a@x.test", "organization": {"urlKey": "acme"}}}})
             ),
             Ok("a@x.test in acme".into())
-        );
-        assert_eq!(
-            named(
-                "notion",
-                &none,
-                json!({"name": "Bruhs", "bot": {"workspace_name": "Ann's Notion"}})
-            ),
-            Ok("Bruhs in Ann's Notion".into())
-        );
-        assert_eq!(
-            named("notion", &none, json!({"name": "Bruhs"})),
-            Ok("Bruhs".into())
         );
         // A workspace is shown as stored, and a scrubbed one is refused.
         assert_eq!(
             named(
                 "slack",
-                &none,
                 json!({"ok": true, "user": "ann", "team": "A\u{202e}cme"})
             ),
             Ok("ann in A\\u{202e}cme".into())
@@ -736,7 +666,6 @@ mod tests {
         assert_eq!(
             named(
                 "slack",
-                &none,
                 json!({"ok": true, "user": "ann", "team": "A\u{202e}"})
             ),
             Ok("ann in A\\u{202e}".into())
@@ -744,7 +673,6 @@ mod tests {
         assert_eq!(
             named(
                 "slack",
-                &none,
                 json!({"ok": true, "user": "ann", "team": "[redacted]"})
             ),
             Err(TestFailure::Unexpected)
@@ -753,35 +681,24 @@ mod tests {
 
     #[test]
     fn a_long_label_is_cut_and_its_tenant_kept() {
-        let site = "s".repeat(40);
-        let jira = params(&[("site", &site), ("email", "me@x.test")]);
+        let workspace = "s".repeat(40);
         let long = "e".repeat(100);
-        let account = named("jira", &jira, json!({"emailAddress": long})).unwrap();
+        let account = named("slack", json!({"ok":true,"user":long, "team": workspace})).unwrap();
         assert_eq!(account.chars().count(), MAX_APP_ACCOUNT_CHARS);
-        assert!(account.ends_with(&format!(" on {site}")), "{account}");
+        assert!(account.ends_with(&format!(" in {workspace}")), "{account}");
         assert!(account.starts_with("eee"));
         // A tenant that leaves no room for any label stands alone.
-        let site = "s".repeat(63);
-        let jira = params(&[("site", &site), ("email", "me@x.test")]);
-        assert_eq!(
-            named("jira", &jira, json!({"emailAddress": "me@x.test"})),
-            Ok(site)
-        );
         let team = "t".repeat(100);
         assert_eq!(
-            named(
-                "slack",
-                &none(),
-                json!({"ok": true, "user": "ann", "team": team})
-            ),
+            named("slack", json!({"ok": true, "user": "ann", "team": team})),
             Ok("t".repeat(MAX_APP_ACCOUNT_CHARS))
         );
         // Every account fits the stored cap and shows as stored.
         for body in [
-            json!({"emailAddress": "e".repeat(300)}),
-            json!({"emailAddress": "a\u{7}\u{2028}b"}),
+            json!({"login": "e".repeat(300)}),
+            json!({"login": "a\u{7}\u{2028}b"}),
         ] {
-            let account = named("jira", &jira, body).unwrap();
+            let account = named("github", body).unwrap();
             assert!(account.chars().count() <= MAX_APP_ACCOUNT_CHARS);
             assert_eq!(review_text(&account), account);
         }
@@ -822,8 +739,8 @@ mod tests {
             "Bruhs couldn't reach Slack. Check your connection and try again."
         );
         assert_eq!(
-            test_failure_message("Jira", TestFailure::Unexpected),
-            "Jira answered in a way Bruhs didn't expect. Check the token's account and try again."
+            test_failure_message("GitHub", TestFailure::Unexpected),
+            "GitHub answered in a way Bruhs didn't expect. Check the token's account and try again."
         );
         assert_eq!(connected_as("octo"), "Connected as octo.");
         assert_eq!(
@@ -839,7 +756,6 @@ mod tests {
         for copy in [
             APPS_DESCRIPTION,
             APP_NAME_HINT,
-            KEEP_KEY_HINT,
             OPEN_APPS_FROM_OWN_ADDRESS,
             ANOTHER_ACCOUNT,
             ACCOUNT_CONNECTED,
@@ -870,9 +786,8 @@ mod tests {
             serde_json::from_value(json!({"agent_id": "a", "name": "Ann"})).unwrap();
         assert!(bruh.apps.is_empty() && bruh.mail.is_empty() && bruh.unavailable.is_none());
         let connect: AppConnect = serde_json::from_value(json!({
-            "app": "jira",
+            "app": "github",
             "scope": {"type": "global"},
-            "params": {"site": "acme", "email": "me@acme.test"},
             "token": "tok12345678",
         }))
         .unwrap();
@@ -1036,7 +951,7 @@ mod tests {
             }]
         );
         assert_eq!(inactive.len(), CONNECTORS.len() - 2);
-        assert_eq!(inactive.first(), Some(&PluginRow::App("airtable")));
+        assert_eq!(inactive.first(), Some(&PluginRow::App("cloudflare")));
 
         // Mailboxes and calendars live in Settings, Inbox: a mailbox adds
         // no row, and a search for them finds no plugin.

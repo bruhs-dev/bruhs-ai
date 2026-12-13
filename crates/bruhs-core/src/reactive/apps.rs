@@ -28,8 +28,7 @@ struct Usable {
     entry_id: String,
     /// The vault entry's name, as the owner named it.
     name: String,
-    /// The label its token's test call named (with its Jira site or
-    /// Shopify shop).
+    /// The account label returned by the token test.
     label: String,
     /// The bruh's own token, not a granted Global one.
     own: bool,

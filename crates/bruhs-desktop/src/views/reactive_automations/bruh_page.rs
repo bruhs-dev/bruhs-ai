@@ -3008,7 +3008,7 @@ mod tests {
         };
         bruhs_models::apps::AppsListing {
             accounts: vec![
-                account("v1-n", "notion", "Notion ws", CredentialScope::Global),
+                account("v1-n", "figma", "Figma ws", CredentialScope::Global),
                 AppAccount {
                     state: SavedCredentialState::NeedsAttention,
                     ..account("v1-l", "linear", "Ops", CredentialScope::Global)

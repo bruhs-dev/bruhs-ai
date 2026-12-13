@@ -1282,7 +1282,7 @@ async fn app_tokens_round_trip_without_values() {
         directory.path().into(),
         MemoryKeys::default(),
     ));
-    let (github_token, trello_token, trello_key) = (canary("ghp"), canary("trello"), canary("key"));
+    let (github_token, figma_token) = (canary("ghp"), canary("figma"));
     let github = store
         .vault_create(app_token(
             "GitHub",
@@ -1294,66 +1294,60 @@ async fn app_tokens_round_trip_without_values() {
         ))
         .await
         .unwrap();
-    let trello = store
+    let figma = store
         .vault_create(app_token(
-            "Trello",
+            "Figma",
             bruh("a"),
-            "trello",
+            "figma",
             &[],
-            &trello_token,
-            Some(&format!(" {trello_key} ")),
+            &figma_token,
+            None,
         ))
         .await
         .unwrap();
-    for entry in [&github, &trello] {
+    for entry in [&github, &figma] {
         assert!(entry.id.starts_with("v1-"), "{}", entry.id);
         assert_eq!(entry.state, SavedCredentialState::Saved);
     }
     assert_eq!(
-        trello.kind,
+        figma.kind,
         VaultKind::AppToken(bruhs_models::vault::AppTokenMeta {
-            app: "trello".into(),
+            app: "figma".into(),
             account: "me@acme.test".into(),
             params: std::collections::BTreeMap::new(),
         })
     );
     let mut expected = vec![
         format!("vault:global:{}", github.id),
-        format!("vault:bruh:a:{}", trello.id),
+        format!("vault:bruh:a:{}", figma.id),
     ];
     expected.sort();
     assert_eq!(accounts(&store), expected);
 
     let listed = serde_json::to_string(&store.vault_list().await.unwrap()).unwrap();
     let file = fs::read_to_string(directory.path().join("vault.json")).unwrap();
-    for hidden in [&github_token, &trello_token, &trello_key] {
+    for hidden in [&github_token, &figma_token] {
         assert!(
             !listed.contains(hidden.as_str()),
             "the listing holds a value"
         );
         assert!(!file.contains(hidden.as_str()), "vault.json holds a value");
     }
-    // One blob each, trimmed; the key only for Trello.
+    // One trimmed token per blob.
     let blob: serde_json::Value =
         serde_json::from_str(&item(&store, &format!("vault:global:{}", github.id)).unwrap())
             .unwrap();
     assert_eq!(blob, serde_json::json!({"token": github_token}));
     let blob: serde_json::Value =
-        serde_json::from_str(&item(&store, &format!("vault:bruh:a:{}", trello.id)).unwrap())
+        serde_json::from_str(&item(&store, &format!("vault:bruh:a:{}", figma.id)).unwrap())
             .unwrap();
-    assert_eq!(
-        blob,
-        serde_json::json!({"token": trello_token, "key": trello_key})
-    );
+    assert_eq!(blob, serde_json::json!({"token": figma_token}));
 
     assert_eq!(app_values(&store, &github.id).await, (github_token, None));
-    assert_eq!(
-        app_values(&store, &trello.id).await,
-        (trello_token, Some(trello_key))
-    );
+    assert_eq!(app_values(&store, &figma.id).await, (figma_token, None));
     // The key and login path never reads one, and the app path reads
     // nothing else.
-    for id in [&github.id, &trello.id] {
+    for id in [&github.id, &figma.id] {
         assert!(matches!(
             store.vault_secret(id).await,
             Err(SecretError::NotSaved)
@@ -1369,22 +1363,19 @@ async fn app_tokens_round_trip_without_values() {
             Err(SecretError::NotSaved)
         ));
     }
-    // A damaged blob is never used: not JSON, a short token, or a Trello
-    // blob without its key.
     for damaged in [
         "not json".to_owned(),
         serde_json::json!({"token": "short"}).to_string(),
-        serde_json::json!({"token": canary("trello")}).to_string(),
     ] {
         memory_keys(&store)
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(
-                format!("vault:bruh:a:{}", trello.id),
+                format!("vault:bruh:a:{}", figma.id),
                 Zeroizing::new(damaged),
             );
         assert!(matches!(
-            store.app_secret(&trello.id).await,
+            store.app_secret(&figma.id).await,
             Err(SecretError::NotSaved)
         ));
     }
@@ -1433,25 +1424,25 @@ async fn app_tokens_refuse_long_accounts_and_projects() {
 #[tokio::test]
 async fn replacing_a_token_keeps_the_account_and_params() {
     let store = SecretStore::in_memory();
-    let (token, key) = (canary("trello"), canary("key"));
-    let trello = store
+    let token = canary("figma");
+    let figma = store
         .vault_create(app_token(
-            "Trello",
+            "Figma",
             CredentialScope::Global,
-            "trello",
+            "figma",
             &[],
             &token,
-            Some(&key),
+            None,
         ))
         .await
         .unwrap();
-    // A new token only: the key stays, and so does the metadata.
-    let replaced = canary("trello");
+    // Replacing a token keeps the metadata.
+    let replaced = canary("figma");
     let updated = store
         .vault_update(
-            &trello.id,
+            &figma.id,
             app_update(
-                "trello",
+                "figma",
                 "me@acme.test",
                 &[],
                 Some(&format!(" {replaced} ")),
@@ -1460,107 +1451,40 @@ async fn replacing_a_token_keeps_the_account_and_params() {
         )
         .await
         .unwrap();
-    assert_eq!(updated.kind, trello.kind);
+    assert_eq!(updated.kind, figma.kind);
     assert_eq!(updated.state, SavedCredentialState::Saved);
     assert_eq!(
-        app_values(&store, &trello.id).await,
-        (replaced.clone(), Some(key.clone()))
+        app_values(&store, &figma.id).await,
+        (replaced.clone(), None)
     );
-    // A new key only keeps the token.
-    let new_key = canary("key");
+    // No new value keeps the token.
     store
         .vault_update(
-            &trello.id,
-            app_update("trello", "me@acme.test", &[], None, Some(&new_key)),
+            &figma.id,
+            app_update("figma", "me@acme.test", &[], None, None),
         )
         .await
         .unwrap();
     assert_eq!(
-        app_values(&store, &trello.id).await,
-        (replaced.clone(), Some(new_key.clone()))
-    );
-    // Neither changes nothing.
-    store
-        .vault_update(
-            &trello.id,
-            app_update("trello", "me@acme.test", &[], None, None),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        app_values(&store, &trello.id).await,
-        (replaced.clone(), Some(new_key.clone()))
+        app_values(&store, &figma.id).await,
+        (replaced.clone(), None)
     );
 
-    // Jira's params are compared as stored: normalized, they must match.
-    let jira = store
-        .vault_create(app_token(
-            "Jira",
-            CredentialScope::Global,
-            "jira",
-            &[("email", " me@acme.test "), ("site", "Acme")],
-            &canary("jira"),
-            None,
-        ))
-        .await
-        .unwrap();
-    let VaultKind::AppToken(meta) = &jira.kind else {
-        panic!("an app token");
-    };
-    assert_eq!(meta.params["site"], "acme");
-    assert_eq!(meta.params["email"], "me@acme.test");
-    let jira_token = canary("jira");
-    let updated = store
-        .vault_update(
-            &jira.id,
-            app_update(
-                "jira",
-                "me@acme.test",
-                &[("email", "me@acme.test"), ("site", " ACME ")],
-                Some(&jira_token),
-                None,
-            ),
-        )
-        .await
-        .unwrap();
-    assert_eq!(updated.kind, jira.kind);
-    assert_eq!(
-        app_values(&store, &jira.id).await,
-        (jira_token.clone(), None)
-    );
-
-    // Another app, account or site is refused, and so is a param that
-    // isn't the app's.
+    // Refuse a changed app, account or unexpected metadata.
     let refused = [
         (
             app_update("github", "me@acme.test", &[], Some(&canary("x")), None),
             KIND_FIXED,
         ),
         (
-            app_update(
-                "jira",
-                "other@acme.test",
-                &[("email", "me@acme.test"), ("site", "acme")],
-                Some(&canary("x")),
-                None,
-            ),
+            app_update("figma", "other@acme.test", &[], Some(&canary("x")), None),
             KIND_FIXED,
         ),
         (
             app_update(
-                "jira",
+                "figma",
                 "me@acme.test",
-                &[("email", "me@acme.test"), ("site", "other")],
-                Some(&canary("x")),
-                None,
-            ),
-            KIND_FIXED,
-        ),
-        (
-            app_update(
-                "jira",
-                "me@acme.test",
-                &[("email", "me@acme.test"), ("site", "acme"), ("key", "x")],
+                &[("key", "x")],
                 Some(&canary("x")),
                 None,
             ),
@@ -1568,26 +1492,15 @@ async fn replacing_a_token_keeps_the_account_and_params() {
         ),
     ];
     for (update, expected) in refused {
-        let result = store.vault_update(&jira.id, update).await;
+        let result = store.vault_update(&figma.id, update).await;
         assert!(
             matches!(result, Err(SecretError::Invalid(message)) if message == expected),
             "{result:?}"
         );
     }
-    assert_eq!(app_values(&store, &jira.id).await, (jira_token, None));
-    assert_eq!(store.vault_entry(&jira.id).await.unwrap(), Some(jira));
-    // A Trello token with no stored blob can't keep its key.
-    memory_keys(&store)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&format!("vault:global:{}", trello.id));
-    assert!(matches!(
-        store
-            .vault_update(
-                &trello.id,
-                app_update("trello", "me@acme.test", &[], Some(&canary("t")), None),
-            )
-            .await,
-        Err(SecretError::NotSaved)
-    ));
+    assert_eq!(app_values(&store, &figma.id).await, (replaced, None));
+    assert_eq!(
+        store.vault_entry(&figma.id).await.unwrap().unwrap().kind,
+        figma.kind
+    );
 }

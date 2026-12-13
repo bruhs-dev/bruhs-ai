@@ -350,7 +350,7 @@ impl AppsSettings {
     }
 
     /// `BRUHS_DESKTOP_SMOKE_SCENE=apps-fixture`: a loaded listing with
-    /// GitHub and Linear connected, Notion locked and two mailboxes (for
+    /// GitHub and Linear connected, Figma locked and two mailboxes (for
     /// `inbox-fixture`'s bruh switches), for captures without a service or
     /// real tokens.
     #[cfg(any(test, debug_assertions))]
@@ -365,7 +365,7 @@ impl AppsSettings {
             attention: None,
         };
         self.task = None;
-        let mut locked = account("notion", "Notion", "Sample workspace");
+        let mut locked = account("figma", "Figma", "Sample workspace");
         locked.attention = Some(bruhs_models::vault::VaultAttention::KeychainNeedsYou);
         self.listing_answered(
             Ok(AppsListing {

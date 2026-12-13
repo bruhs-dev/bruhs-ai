@@ -12,15 +12,7 @@ macro_rules! logo {
 pub fn app_logo_svg(id: &str) -> Option<&'static str> {
     Some(match id {
         "github" => logo!("github"),
-        "notion" => logo!("notion"),
         "linear" => logo!("linear"),
-        "airtable" => logo!("airtable"),
-        "todoist" => logo!("todoist"),
-        "trello" => logo!("trello"),
-        "clickup" => logo!("clickup"),
-        "hubspot" => logo!("hubspot"),
-        "jira" => logo!("jira"),
-        "shopify" => logo!("shopify"),
         "stripe" => logo!("stripe"),
         "cloudflare" => logo!("cloudflare"),
         "slack" => logo!("slack"),
@@ -35,12 +27,6 @@ pub fn app_logo_svg(id: &str) -> Option<&'static str> {
 pub fn app_logo_rgb(id: &str) -> Option<u32> {
     Some(match id {
         "linear" => 0x005E_6AD2,
-        "airtable" => 0x0018_BFFF,
-        "todoist" => 0x00E4_4332,
-        "trello" | "jira" => 0x0026_84FF,
-        "clickup" => 0x007B_68EE,
-        "hubspot" => 0x00FF_7A59,
-        "shopify" => 0x007A_B55C,
         "stripe" => 0x0063_5BFF,
         "cloudflare" => 0x00F3_8020,
         "figma" => 0x00F2_4E1E,

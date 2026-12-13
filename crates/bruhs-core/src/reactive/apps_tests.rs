@@ -323,7 +323,7 @@ async fn usable_apps_are_the_granted_names_and_live_mailboxes() {
         .token("GitHub work", bruh("a"), "github", "work", &[])
         .await;
     fixture
-        .token("Notion", CredentialScope::Global, "notion", "me", &[])
+        .token("Stripe", CredentialScope::Global, "stripe", "me", &[])
         .await;
     fixture
         .token("Linear", bruh("b"), "linear", "me in x", &[])
@@ -432,8 +432,8 @@ async fn lookups_pick_one_account_and_refuse_the_rest() {
     let work = fixture
         .token("GitHub work", bruh("a"), "github", "work", &[])
         .await;
-    let notion = fixture
-        .token("Notion", CredentialScope::Global, "notion", "me", &[])
+    let stripe = fixture
+        .token("Stripe", CredentialScope::Global, "stripe", "me", &[])
         .await;
     fixture
         .token("Linear", bruh("b"), "linear", "me in x", &[])
@@ -467,7 +467,7 @@ async fn lookups_pick_one_account_and_refuse_the_rest() {
         AppLookup::Missing(APP_ACCOUNT_UNKNOWN)
     );
     // An ungranted Global account, another bruh's own, or no such app.
-    for app in ["notion", "linear", "slack", "nope"] {
+    for app in ["stripe", "linear", "slack", "nope"] {
         assert_eq!(
             lookup(json!({"app": app})).await,
             AppLookup::Missing(APP_NOT_GRANTED),
@@ -487,16 +487,16 @@ async fn lookups_pick_one_account_and_refuse_the_rest() {
         AppLookup::Missing(APP_NOT_GRANTED)
     );
 
-    // Granted, the Notion account is the only one, so it needs no name.
-    fixture.grant_token("a", &notion).await;
+    // Granted, the Stripe account is the only one, so it needs no name.
+    fixture.grant_token("a", &stripe).await;
     assert_eq!(
         fixture
             .runtime
-            .app_lookup("a", &json!({"app": "notion"}))
+            .app_lookup("a", &json!({"app": "stripe"}))
             .await,
         AppLookup::Found(AppTarget {
-            entry_id: notion.clone(),
-            app: "notion".into(),
+            entry_id: stripe.clone(),
+            app: "stripe".into(),
             account: "me".into(),
         })
     );
@@ -533,29 +533,29 @@ async fn lookups_pick_one_account_and_refuse_the_rest() {
 
     // One entry's name is another's label: that value picks neither, and
     // the name is never preferred (ruling A Task 11 I2).
-    let team = fixture.token("me", bruh("a"), "notion", "team", &[]).await;
+    let team = fixture.token("me", bruh("a"), "stripe", "team", &[]).await;
     let runtime = &fixture.runtime;
-    let notion_lookup = |account: &str| {
-        let input = json!({"app": "notion", "account": account});
+    let stripe_lookup = |account: &str| {
+        let input = json!({"app": "stripe", "account": account});
         async move { runtime.app_lookup("a", &input).await }
     };
     assert_eq!(
-        notion_lookup("me").await,
+        stripe_lookup("me").await,
         AppLookup::Missing(APP_ACCOUNT_NEEDED)
     );
-    let notion_found = |entry_id: &str, account: &str| {
+    let stripe_found = |entry_id: &str, account: &str| {
         AppLookup::Found(AppTarget {
             entry_id: entry_id.into(),
-            app: "notion".into(),
+            app: "stripe".into(),
             account: account.into(),
         })
     };
     // The shared account whose label is taken shows its scope.
     assert_eq!(
-        notion_lookup("me (shared)").await,
-        notion_found(&notion, "me (shared)")
+        stripe_lookup("me (shared)").await,
+        stripe_found(&stripe, "me (shared)")
     );
-    assert_eq!(notion_lookup("team").await, notion_found(&team, "team"));
+    assert_eq!(stripe_lookup("team").await, stripe_found(&team, "team"));
 
     // Revoked, the shared account is gone at once, and the bruh's own
     // takes the plain label back.
@@ -755,16 +755,10 @@ async fn list_apps_names_accounts_and_guides_without_tokens() {
         )
         .await;
     fixture
-        .token(
-            "Jira acme",
-            bruh("a"),
-            "jira",
-            "me@x.test on acme",
-            &[("site", "acme"), ("email", "me@x.test")],
-        )
+        .token("Linear acme", bruh("a"), "linear", "me@x.test in acme", &[])
         .await;
     fixture
-        .token("Notion", CredentialScope::Global, "notion", "me", &[])
+        .token("Stripe", CredentialScope::Global, "stripe", "me", &[])
         .await;
     fixture.grant_token("a", &octo).await;
     fixture.grant_mailbox("a").await;
@@ -778,8 +772,8 @@ async fn list_apps_names_accounts_and_guides_without_tokens() {
                 {"app": "github", "name": "GitHub", "accounts": [
                     {"name": "GitHub octo", "account": "octo", "base_url": "https://api.github.com"}
                 ]},
-                {"app": "jira", "name": "Jira", "accounts": [
-                    {"name": "Jira acme", "account": "me@x.test on acme", "base_url": "https://acme.atlassian.net"}
+                {"app": "linear", "name": "Linear", "accounts": [
+                    {"name": "Linear acme", "account": "me@x.test in acme", "base_url": "https://api.linear.app"}
                 ]}
             ],
             "mail": [label]
@@ -797,7 +791,7 @@ async fn list_apps_names_accounts_and_guides_without_tokens() {
     assert_eq!(github["guide"], connector.guide);
     assert_eq!(github["accounts"], all["apps"][0]["accounts"]);
     // An app it may not use, or no such app, says so.
-    for app in ["notion", "nope"] {
+    for app in ["stripe", "nope"] {
         let refused = fixture.runtime.list_apps("a", Some(app)).await.unwrap_err();
         assert_eq!(refused.to_string(), APP_NOT_GRANTED, "{app}");
     }
@@ -965,17 +959,17 @@ async fn reads_run_at_ask_and_leave_one_allowance() {
 #[tokio::test]
 async fn writes_and_sends_ask_with_whole_cards() {
     let mut fixture = Fixture::new().await;
-    let notion = fixture
-        .token("Notion", CredentialScope::Global, "notion", "ws", &[])
+    let stripe = fixture
+        .token("Stripe", CredentialScope::Global, "stripe", "ws", &[])
         .await;
     let slack = fixture
         .token("Slack", CredentialScope::Global, "slack", "me", &[])
         .await;
-    fixture.grant_token("a", &notion).await;
+    fixture.grant_token("a", &stripe).await;
     fixture.grant_token("a", &slack).await;
     let ask = access(AccessLevel::Ask, false, false);
     let run = claimed_at(&fixture, &ask).await;
-    let patch = json!({"app": "notion", "method": "PATCH", "path": "/v1/pages/p", "body": {"archived": true}});
+    let patch = json!({"app": "stripe", "method": "POST", "path": "/v1/products/p", "query": {"active": false}});
 
     // Approved: the call goes once.
     let task = spawn_gate(
@@ -989,10 +983,10 @@ async fn writes_and_sends_ask_with_whole_cards() {
     let item = waiting_approval(&fixture.runtime, "a").await;
     let request = item.approval.clone().unwrap();
     assert_eq!(request.tool, APP_REQUEST_TOOL);
-    assert_eq!(request.summary, "Notion: PATCH /v1/pages/p");
+    assert_eq!(request.summary, "Stripe: POST /v1/products/p");
     let detail = request.detail.unwrap();
     assert!(detail.starts_with("Account: "), "{detail}");
-    assert!(detail.contains("\"archived\":true"), "{detail}");
+    assert!(detail.contains("\"active\":false"), "{detail}");
     assert_eq!(consume(&fixture, APP_REQUEST_TOOL, &patch).await, None);
     decide_approval(&fixture.runtime, &item.id, true).await;
     assert_eq!(decided(task).await, allow());
@@ -1000,14 +994,14 @@ async fn writes_and_sends_ask_with_whole_cards() {
     let card = app_card_input(
         &patch,
         &AppTarget {
-            entry_id: notion.clone(),
-            app: "notion".into(),
+            entry_id: stripe.clone(),
+            app: "stripe".into(),
             account: "ws".into(),
         },
     );
     assert_eq!(consume(&fixture, APP_REQUEST_TOOL, &card).await, None);
     let allowance = consume(&fixture, APP_REQUEST_TOOL, &patch).await.unwrap();
-    assert_eq!(allowance.target.as_deref(), Some(notion.as_str()));
+    assert_eq!(allowance.target.as_deref(), Some(stripe.as_str()));
     assert_eq!(consume(&fixture, APP_REQUEST_TOOL, &patch).await, None);
 
     // Denied: p3's copy, and nothing to send.
@@ -1248,13 +1242,13 @@ async fn a_revoked_grant_stops_the_next_call() {
 #[tokio::test]
 async fn a_late_approval_runs_once_in_the_resumed_run() {
     let mut fixture = Fixture::new().await;
-    let notion = fixture
-        .token("Notion", CredentialScope::Global, "notion", "ws", &[])
+    let stripe = fixture
+        .token("Stripe", CredentialScope::Global, "stripe", "ws", &[])
         .await;
-    fixture.grant_token("a", &notion).await;
+    fixture.grant_token("a", &stripe).await;
     let ask = access(AccessLevel::Ask, false, false);
     let run = claimed_at(&fixture, &ask).await;
-    let patch = json!({"app": "notion", "method": "PATCH", "path": "/v1/pages/p", "body": {"archived": true}});
+    let patch = json!({"app": "stripe", "method": "POST", "path": "/v1/products/p", "query": {"active": false}});
     assert_eq!(
         decided(spawn_gate(
             &fixture,
@@ -1294,7 +1288,7 @@ async fn a_late_approval_runs_once_in_the_resumed_run() {
     let allowance = consume(&fixture, APP_REQUEST_TOOL, &patch).await.unwrap();
     assert_eq!(allowance.run_id, resumed.id);
     assert_eq!(allowance.command, patch);
-    assert_eq!(allowance.target.as_deref(), Some(notion.as_str()));
+    assert_eq!(allowance.target.as_deref(), Some(stripe.as_str()));
     assert_eq!(consume(&fixture, APP_REQUEST_TOOL, &patch).await, None);
     // The grant is used up: the same call asks again.
     assert_eq!(
@@ -1403,7 +1397,7 @@ async fn pages_can_not_grant_apps_approve_sends_or_save_app_polls() {
     let run = claimed_at(&fixture, &access(AccessLevel::Ask, false, false)).await;
     let target = AppTarget {
         entry_id: "e".into(),
-        app: "notion".into(),
+        app: "stripe".into(),
         account: "ws".into(),
     };
     let app = runtime
@@ -1411,7 +1405,7 @@ async fn pages_can_not_grant_apps_approve_sends_or_save_app_polls() {
             &run,
             APP_REQUEST_TOOL,
             &app_card_input(
-                &json!({"app": "notion", "method": "PATCH", "path": "/v1/pages/p"}),
+                &json!({"app": "stripe", "method": "POST", "path": "/v1/products/p"}),
                 &target,
             ),
         )

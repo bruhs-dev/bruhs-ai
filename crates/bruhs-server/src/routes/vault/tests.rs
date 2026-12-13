@@ -498,13 +498,13 @@ async fn the_vault_routes_refuse_app_tokens() {
             (StatusCode::BAD_REQUEST, error(MANAGE_IN_APPS).as_str())
         );
     }
-    let trello = json!({
-        "name": "Trello",
+    let legacy = json!({
+        "name": "Legacy",
         "scope": {"type": "global"},
-        "secret": {"kind": "app_token", "app": "trello", "account": "me",
+        "secret": {"kind": "app_token", "app": "legacy", "account": "me",
             "token": token, "key": key},
     });
-    let (status, text) = fixture.create(trello).await;
+    let (status, text) = fixture.create(legacy).await;
     assert_eq!(
         (status, text),
         (StatusCode::BAD_REQUEST, error(MANAGE_IN_APPS))

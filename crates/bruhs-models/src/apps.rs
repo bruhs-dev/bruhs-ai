@@ -1,6 +1,6 @@
 //! Apps: the services a bruh may call with the owner's own token (spec §7).
 //!
-//! - The catalog ([`CONNECTORS`]): the fourteen connectors, their hosts, auth
+//! - The catalog ([`CONNECTORS`]): the connectors, their hosts, auth
 //!   forms, per-account values, test calls and guides (D3, D4).
 //! - The rules ([`classify`]): the call a bruh writes ([`AppCall`]), its limits,
 //!   path normalizing, and the allowlist that refuses every endpoint an app
@@ -148,17 +148,9 @@ pub const APP_HOST_REFUSED: &str =
 
 // App copy for an account's values (D4, D21).
 pub const PARAM_TOKEN: &str = "Token";
-pub const PARAM_KEY: &str = "API key";
-pub const PARAM_EMAIL: &str = "Email";
-pub const PARAM_SITE: &str = "Site";
-pub const PARAM_SHOP: &str = "Shop";
-pub const SITE_HINT: &str = "The name before .atlassian.net.";
-pub const SHOP_HINT: &str = "The name before .myshopify.com.";
 pub const ENTER_TOKEN: &str = "Paste the token.";
 pub const TOKEN_SHAPE: &str =
     "Tokens are one line of 8 characters to 4 KB, with no spaces or quotes.";
-pub const SITE_SHAPE: &str = "Use one name of letters, digits and hyphens.";
-pub const EMAIL_SHAPE: &str = "Enter the account's email address.";
 
 #[cfg(test)]
 mod tests {

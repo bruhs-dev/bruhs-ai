@@ -2,7 +2,7 @@
 //! choices its Settings offer and protocol 5 (D9, D10, D23); the app and
 //! mail tools, their gate and their input (D2, D7, D12); and the copy both
 //! apps and the bruh see. The app tokens themselves are vault entries of
-//! kind [`VaultKind::AppToken`]; the connectors live in [`crate::apps`].
+//! kind [`crate::vault::VaultKind::AppToken`]; the connectors live in [`crate::apps`].
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +20,7 @@ use crate::apps::{
 };
 use crate::mail::{MailComposeContent, MailComposeError, MailReplyTarget};
 use crate::secrets::review_text;
-use crate::vault::{CredentialScope, VaultEntry, VaultKind};
+use crate::vault::{CredentialScope, VaultEntry};
 
 /// The app and mail tools of a bruh run, on the `bruhs_workbench` helper
 /// (D1).
@@ -260,7 +260,7 @@ pub fn set_listing_grant(listing: &mut AppsListing, agent_id: &str, grant: &AppG
 /// kind, a Project entry or another bruh's token.
 #[must_use]
 pub fn usable_app_token(entry: &VaultEntry, agent_id: &str, apps: &[String]) -> bool {
-    if !matches!(entry.kind, VaultKind::AppToken(_)) {
+    if !entry.kind.supported_app_token() {
         return false;
     }
     match &entry.scope {
@@ -285,7 +285,7 @@ pub fn app_choices(entries: &[VaultEntry], agent_id: &str) -> AppChoices {
     let mut choices = AppChoices::default();
     for entry in entries
         .iter()
-        .filter(|entry| matches!(entry.kind, VaultKind::AppToken(_)))
+        .filter(|entry| entry.kind.supported_app_token())
     {
         match &entry.scope {
             CredentialScope::Bruh { agent_id: owner } if owner == agent_id => {
@@ -346,7 +346,7 @@ pub fn app_grant_rows(listing: &AppsListing, agent_id: &str) -> Vec<AppGrantRow>
         let mut accounts: Vec<&AppAccount> = listing
             .accounts
             .iter()
-            .filter(|account| &account.scope == scope)
+            .filter(|account| &account.scope == scope && connector(&account.app).is_some())
             .collect();
         accounts.sort_by(|a, b| account_order(a, b));
         accounts
@@ -818,7 +818,7 @@ mod tests {
         approval_detail, approval_fingerprint, approval_summary, BRUH_BROWSER_TOOL, DELIVERY_DENIAL,
     };
     use crate::secrets::SavedCredentialState;
-    use crate::vault::AppTokenMeta;
+    use crate::vault::{AppTokenMeta, VaultKind};
     use serde_json::json;
     use std::collections::BTreeMap;
 
@@ -879,7 +879,7 @@ mod tests {
     fn app_grant_rows_read_the_listing_for_one_bruh() {
         let listing = AppsListing {
             accounts: vec![
-                account("v1-z", "notion", "zed", CredentialScope::Global),
+                account("v1-z", "stripe", "zed", CredentialScope::Global),
                 account("v1-o", "github", "GitHub octo", own("a")),
                 account("v1-b", "github", "Theirs", own("b")),
                 account(
@@ -892,7 +892,7 @@ mod tests {
                     state: SavedCredentialState::NeedsAttention,
                     ..account("v1-n", "linear", "Ops\u{202e}", CredentialScope::Global)
                 },
-                account("v1-u", "newer", "Later", CredentialScope::Global),
+                account("v1-u", "gone", "Unsupported", CredentialScope::Global),
             ],
             mailboxes: vec![AppMailbox {
                 mailbox_id: "m1".into(),
@@ -914,18 +914,13 @@ mod tests {
             vec![
                 AppGrantRow::Own("GitHub octo: its own".into()),
                 AppGrantRow::Account {
-                    id: "v1-u".into(),
-                    label: "Later, newer".into(),
-                    on: false,
-                },
-                AppGrantRow::Account {
                     id: "v1-n".into(),
                     label: "Ops\\u{202e}, Linear (needs attention)".into(),
                     on: false,
                 },
                 AppGrantRow::Account {
                     id: "v1-z".into(),
-                    label: "zed, Notion".into(),
+                    label: "zed, Stripe".into(),
                     on: true,
                 },
                 AppGrantRow::Mailbox {
@@ -1068,6 +1063,13 @@ mod tests {
                 agent_id: "a".into(),
             },
         );
+        let mut retired = token("retired", CredentialScope::Global);
+        let VaultKind::AppToken(meta) = &mut retired.kind else {
+            unreachable!()
+        };
+        meta.app = "gone".into();
+        assert!(!usable_app_token(&retired, "a", &["retired".into()]));
+        assert_eq!(app_choices(&[retired], "a"), AppChoices::default());
         let shared = token("v1-g", CredentialScope::Global);
         assert!(usable_app_token(&own, "a", &[]) && !usable_app_token(&shared, "a", &[]));
         assert!(
@@ -1229,13 +1231,13 @@ mod tests {
             app_gate(&deliverer, claude, &graphql_comment, &found("github")),
             Gate::Deny(crate::apps::APP_GITHUB_GRAPHQL_WRITES)
         );
-        let patch = json!({"app": "notion", "method": "PATCH", "path": "/v1/pages/p", "body": {}});
+        let patch = json!({"app": "stripe", "method": "POST", "path": "/v1/products/p", "query": {"active":false}});
         assert_eq!(
             app_gate(
                 &at(AccessLevel::Full, false, false),
                 claude,
                 &patch,
-                &found("notion")
+                &found("stripe")
             ),
             Gate::Allow
         );
@@ -1244,7 +1246,7 @@ mod tests {
                 &at(AccessLevel::Ask, false, false),
                 claude,
                 &patch,
-                &found("notion")
+                &found("stripe")
             ),
             Gate::Approve
         );
@@ -1263,8 +1265,8 @@ mod tests {
             app_gate(
                 &at(AccessLevel::Full, true, true),
                 claude,
-                &json!({"app": "notion", "method": "GET", "path": "x"}),
-                &found("notion")
+                &json!({"app": "stripe", "method": "GET", "path": "x"}),
+                &found("stripe")
             ),
             Gate::Deny(APP_PATH)
         );

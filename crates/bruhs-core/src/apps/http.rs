@@ -19,12 +19,12 @@
 use super::AppsError;
 use crate::secrets::AppSecret;
 use bruhs_models::apps::{
-    app_host, host_declared, normalize_path, validate_call, AppAuth, AppCall, AppConnector,
-    AppResponse, APP_BODY_MAX_BYTES, APP_BODY_TOO_LARGE, APP_BUSY, APP_CALL_TIMEOUT_MS,
-    APP_CUT_NOTE, APP_GET_BODY, APP_HOST_REFUSED, APP_MAY_HAVE_LANDED, APP_METHOD, APP_METHODS,
-    APP_NOT_TEXT, APP_PATH, APP_QUERY_VALUES, APP_READ_MAX_BYTES, APP_RESPONSE_MAX_BYTES,
-    APP_TIMED_OUT, APP_TOO_LARGE, APP_UNREACHABLE, EMAIL_SHAPE, MAX_APP_CALLS, RESPONSE_HEADERS,
-    TOKEN_SHAPE, UNKNOWN_APP, USER_AGENT,
+    host_declared, normalize_path, validate_call, AppAuth, AppCall, AppConnector, AppResponse,
+    APP_BODY_MAX_BYTES, APP_BODY_TOO_LARGE, APP_BUSY, APP_CALL_TIMEOUT_MS, APP_CUT_NOTE,
+    APP_GET_BODY, APP_HOST_REFUSED, APP_MAY_HAVE_LANDED, APP_METHOD, APP_METHODS, APP_NOT_TEXT,
+    APP_PATH, APP_QUERY_VALUES, APP_READ_MAX_BYTES, APP_RESPONSE_MAX_BYTES, APP_TIMED_OUT,
+    APP_TOO_LARGE, APP_UNREACHABLE, MAX_APP_CALLS, RESPONSE_HEADERS, TOKEN_SHAPE, UNKNOWN_APP,
+    USER_AGENT,
 };
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -266,8 +266,8 @@ impl AppHttp {
             None => None,
         };
         let url = app_url(connector, params, outgoing.path, outgoing.query)?;
-        let headers = request_headers(connector, params, secret)?;
-        let secrets = secret_strings(connector, params, secret);
+        let headers = request_headers(connector, secret)?;
+        let secrets = secret_strings(connector, secret);
         let secrets: Vec<&str> = secrets.iter().map(|text| text.as_str()).collect();
         let mut request = match self.route {
             Route::Apps => self.client.request(method, url),
@@ -332,7 +332,10 @@ fn app_url(
     path: &str,
     query: &BTreeMap<String, Value>,
 ) -> Result<Url, AppsError> {
-    let host = app_host(connector, params).map_err(|_| AppsError::Refused(APP_HOST_REFUSED))?;
+    let host = connector.host;
+    if !params.is_empty() {
+        return Err(AppsError::Refused(APP_HOST_REFUSED));
+    }
     let path = normalize_path(path).map_err(AppsError::Invalid)?;
     let mut url =
         Url::parse(&format!("https://{host}")).map_err(|_| AppsError::Refused(APP_HOST_REFUSED))?;
@@ -354,7 +357,7 @@ fn app_url(
             pairs.append_pair(key, &text);
         }
     }
-    checked_url(url, &host)
+    checked_url(url, host)
 }
 
 /// The last check before a request is built: https, exactly the declared
@@ -410,11 +413,7 @@ fn upstream_from(value: Option<&str>, debug: bool) -> Option<SocketAddr> {
 
 /// The connector's headers, [`USER_AGENT`] and the auth header, marked
 /// sensitive so no `Debug` of the request prints it.
-fn request_headers(
-    connector: &AppConnector,
-    params: &BTreeMap<String, String>,
-    secret: &AppSecret,
-) -> Result<HeaderMap, AppsError> {
+fn request_headers(connector: &AppConnector, secret: &AppSecret) -> Result<HeaderMap, AppsError> {
     let mut headers = HeaderMap::new();
     headers.insert(
         reqwest::header::USER_AGENT,
@@ -425,7 +424,7 @@ fn request_headers(
             .map_err(|_| AppsError::Unavailable(APP_UNREACHABLE))?;
         headers.insert(name, HeaderValue::from_static(value));
     }
-    let (name, value) = auth_header(connector, params, secret)?;
+    let (name, value) = auth_header(connector, secret)?;
     let mut value =
         HeaderValue::from_str(value.as_str()).map_err(|_| AppsError::Invalid(TOKEN_SHAPE))?;
     value.set_sensitive(true);
@@ -436,52 +435,22 @@ fn request_headers(
 /// The auth header's name and whole value (D4).
 fn auth_header(
     connector: &AppConnector,
-    params: &BTreeMap<String, String>,
     secret: &AppSecret,
 ) -> Result<(HeaderName, Zeroizing<String>), AppsError> {
     let token = secret.token.as_str();
     Ok(match connector.auth {
         AppAuth::Bearer => (AUTHORIZATION, Zeroizing::new(format!("Bearer {token}"))),
-        AppAuth::Basic => {
-            let credentials = basic_credentials(params, secret)?;
-            (
-                AUTHORIZATION,
-                Zeroizing::new(format!("Basic {}", credentials.as_str())),
-            )
-        }
         AppAuth::Header(name) => (
             HeaderName::from_bytes(name.as_bytes())
                 .map_err(|_| AppsError::Unavailable(APP_UNREACHABLE))?,
             Zeroizing::new(token.to_owned()),
         ),
-        AppAuth::Trello => {
-            let key = secret.key.as_ref().ok_or(AppsError::Invalid(TOKEN_SHAPE))?;
-            (
-                AUTHORIZATION,
-                Zeroizing::new(format!(
-                    r#"OAuth oauth_consumer_key="{}", oauth_token="{token}""#,
-                    key.as_str()
-                )),
-            )
-        }
     })
-}
-
-/// `base64(<email>:<token>)`.
-fn basic_credentials(
-    params: &BTreeMap<String, String>,
-    secret: &AppSecret,
-) -> Result<Zeroizing<String>, AppsError> {
-    let email = params.get("email").ok_or(AppsError::Invalid(EMAIL_SHAPE))?;
-    let plain = Zeroizing::new(format!("{email}:{}", secret.token.as_str()));
-    Ok(Zeroizing::new(
-        bruhs_models::base64::STANDARD.encode(plain.as_bytes()),
-    ))
 }
 
 /// Every string a reply could echo a secret in, at least
 /// [`MIN_SECRET_BYTES`] long: the token, the key, the whole auth value,
-/// Basic's `email:token`, and the base64 of the token and of `email:token`
+/// and the base64 of the token and any legacy key
 /// (standard and URL-safe, padded and not), each also JSON-escaped (`/` as
 /// `\/`) and percent-encoded (upper- and lower-case hex, and form encoding)
 /// (F8). Base64 of a secret inside a larger encoded blob, at another
@@ -489,23 +458,15 @@ fn basic_credentials(
 /// forms it can decode.
 pub(crate) fn secret_strings(
     connector: &AppConnector,
-    params: &BTreeMap<String, String>,
     secret: &AppSecret,
 ) -> Vec<Zeroizing<String>> {
     let mut plain = vec![secret.token.clone()];
     plain.extend(secret.key.clone());
-    if let Ok((_, value)) = auth_header(connector, params, secret) {
+    if let Ok((_, value)) = auth_header(connector, secret) {
         plain.push(value);
     }
     let mut encoded = vec![secret.token.clone()];
     encoded.extend(secret.key.clone());
-    if connector.auth == AppAuth::Basic {
-        if let Some(email) = params.get("email") {
-            let credentials = Zeroizing::new(format!("{email}:{}", secret.token.as_str()));
-            encoded.push(credentials.clone());
-            plain.push(credentials);
-        }
-    }
     for text in encoded {
         plain.extend(base64_forms(text.as_bytes()));
     }

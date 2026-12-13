@@ -78,7 +78,7 @@ fn page(
         bruhs_ui::Root::new(view, window, cx)
     });
     let view = capture.borrow().clone().unwrap();
-    // Fourteen apps and the Mail group: room for every one, so clicks
+    // Leave room for every plugin so clicks
     // land on screen.
     cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(3200.0)));
     cx.run_until_parked();
@@ -177,8 +177,8 @@ fn tab_to(cx: &mut VisualTestContext, target: &Entity<bruhs_ui::input::InputStat
 fn the_apps_page_lists_apps_and_accounts(cx: &mut TestAppContext) {
     let (view, cx) = page(cx, Some(listing()));
     assert_eq!(requests(&view, cx), ["GET /api/apps"]);
-    assert_eq!(CONNECTORS.len(), 14);
-    // The thirteen apps without an account sit under Not active by name,
+    assert_eq!(CONNECTORS.len(), 6);
+    // The apps without an account sit under Not active by name,
     // each with Connect.
     let mut names: Vec<_> = CONNECTORS
         .iter()
@@ -244,20 +244,20 @@ fn an_open_connection_has_one_submit_and_only_available_owners(cx: &mut TestAppC
     let mut data = listing();
     data.bruhs.clear();
     let (view, cx) = page(cx, Some(data));
-    click(cx, "desktop-apps-connect-notion");
+    click(cx, "desktop-apps-connect-stripe");
     assert!(rendered(cx, "desktop-apps-submit"));
-    assert!(!rendered(cx, "desktop-apps-connect-notion"));
+    assert!(!rendered(cx, "desktop-apps-connect-stripe"));
     assert!(!rendered(cx, "desktop-apps-used-by"));
     click(cx, "desktop-apps-cancel");
-    assert!(rendered(cx, "desktop-apps-connect-notion"));
-    let connect = view.read_with(cx, |view, _| view.connect_focus["notion"].clone());
+    assert!(rendered(cx, "desktop-apps-connect-stripe"));
+    let connect = view.read_with(cx, |view, _| view.connect_focus["stripe"].clone());
     assert_eq!(focused(cx), Some(connect));
 }
 
 #[gpui::test]
 fn connect_by_keyboard_sends_one_request_and_clears_the_token(cx: &mut TestAppContext) {
     let (view, cx) = page(cx, Some(listing()));
-    let connect = view.read_with(cx, |view, _| view.connect_focus["jira"].clone());
+    let connect = view.read_with(cx, |view, _| view.connect_focus["figma"].clone());
     cx.update(|window, cx| connect.focus(window, cx));
     press(cx, "enter");
     assert!(rendered(cx, "desktop-apps-form"));
@@ -270,7 +270,6 @@ fn connect_by_keyboard_sends_one_request_and_clears_the_token(cx: &mut TestAppCo
     });
     let name_focus = cx.update(|_, cx| name.focus_handle(cx));
     assert_eq!(focused(cx), Some(name_focus), "the form starts on Name");
-    // Jira asks for Site, Email and Token, in that order.
     let ids = view.read_with(cx, |view, _| {
         let form = view.form.as_ref().unwrap();
         form.params
@@ -278,14 +277,8 @@ fn connect_by_keyboard_sends_one_request_and_clears_the_token(cx: &mut TestAppCo
             .map(|(param, _)| param.id)
             .collect::<Vec<_>>()
     });
-    assert_eq!(ids, ["site", "email", "token"]);
-    let canary = format!("jira-canary-{}", bruhs_models::Uuid::new_v4());
-    let site = param(&view, cx, "site");
-    tab_to(cx, &site);
-    cx.simulate_input("acme");
-    let email = param(&view, cx, "email");
-    tab_to(cx, &email);
-    cx.simulate_input("me@acme.test");
+    assert_eq!(ids, ["token"]);
+    let canary = format!("figma-canary-{}", bruhs_models::Uuid::new_v4());
     let token = param(&view, cx, "token");
     tab_to(cx, &token);
     cx.simulate_input(&canary);
@@ -298,14 +291,12 @@ fn connect_by_keyboard_sends_one_request_and_clears_the_token(cx: &mut TestAppCo
         value(cx, &token).is_empty(),
         "the token is cleared on submit"
     );
-    // The site and email stay for a failed test; the server answers.
-    assert_eq!(value(cx, &site), "acme");
     let serial = view.read_with(cx, |view, _| view.form.as_ref().unwrap().serial);
     let account = AppAccount {
-        id: "v1-jira".into(),
-        app: "jira".into(),
-        name: "Jira me".into(),
-        account: "me on acme".into(),
+        id: "v1-figma".into(),
+        app: "figma".into(),
+        name: "Figma me".into(),
+        account: "me@acme.test".into(),
         scope: CredentialScope::Global,
         state: SavedCredentialState::Saved,
         attention: None,
@@ -317,15 +308,18 @@ fn connect_by_keyboard_sends_one_request_and_clears_the_token(cx: &mut TestAppCo
     });
     cx.run_until_parked();
     assert!(!rendered(cx, "desktop-apps-form"));
-    assert!(rendered(cx, "desktop-apps-account-v1-jira"));
-    // Jira's Connect row became the account's, so focus is on its menu.
-    assert!(!rendered(cx, "desktop-apps-connect-jira"));
-    let menu = view.read_with(cx, |view, _| view.rows_focus["v1-jira"].menu.clone());
+    assert!(rendered(cx, "desktop-apps-account-v1-figma"));
+    // Figma's Connect row became the account's, so focus is on its menu.
+    assert!(!rendered(cx, "desktop-apps-connect-figma"));
+    let menu = view.read_with(cx, |view, _| view.rows_focus["v1-figma"].menu.clone());
     assert_eq!(focused(cx), Some(menu), "focus lands on the new account");
     press(cx, "enter");
-    assert!(rendered(cx, "desktop-apps-actions-v1-jira-option-test"));
+    assert!(rendered(cx, "desktop-apps-actions-v1-figma-option-test"));
     view.read_with(cx, |view, _| {
-        assert_eq!(view.notice, Some(Notice::Done(connected_as("me on acme"))));
+        assert_eq!(
+            view.notice,
+            Some(Notice::Done(connected_as("me@acme.test")))
+        );
         assert_eq!(view.busy, VaultBusy::Idle);
     });
 }
@@ -615,7 +609,7 @@ fn the_connect_scene_opens_that_apps_form(cx: &mut TestAppContext) {
     assert!(!unknown);
     assert!(!rendered(cx, "desktop-apps-form"));
     let opened = view.update_in(cx, |view, window, cx| {
-        view.smoke_open_connect("jira", window, cx)
+        view.smoke_open_connect("figma", window, cx)
     });
     cx.run_until_parked();
     assert!(opened);
@@ -623,7 +617,7 @@ fn the_connect_scene_opens_that_apps_form(cx: &mut TestAppContext) {
     view.read_with(cx, |view, _| {
         assert!(matches!(
             view.form.as_ref().map(|form| &form.open),
-            Some(Open::Connect("jira"))
+            Some(Open::Connect("figma"))
         ));
     });
 }
@@ -632,10 +626,10 @@ fn the_connect_scene_opens_that_apps_form(cx: &mut TestAppContext) {
 /// there is only Not active. Mailboxes never show here.
 #[gpui::test]
 fn the_groups_follow_what_is_connected(cx: &mut TestAppContext) {
-    let mut jira = listing();
-    jira.accounts[0].app = "jira".into();
-    jira.accounts[0].attention = None;
-    let (view, cx) = page(cx, Some(jira));
+    let mut figma = listing();
+    figma.accounts[0].app = "figma".into();
+    figma.accounts[0].attention = None;
+    let (view, cx) = page(cx, Some(figma));
     assert!(!rendered(cx, "desktop-apps-needs-attention"));
     let inactive = top(cx, "desktop-apps-inactive");
     let account = top(cx, "desktop-apps-account-v1-gh");
@@ -650,7 +644,7 @@ fn the_groups_follow_what_is_connected(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!rendered(cx, "desktop-apps-active"));
     assert!(!rendered(cx, "desktop-apps-mail"));
-    assert!(top(cx, "desktop-apps-app-linear") < top(cx, "desktop-apps-app-notion"));
+    assert!(top(cx, "desktop-apps-app-linear") < top(cx, "desktop-apps-app-stripe"));
 }
 
 /// A stored attention offers Check again, which tests; a failed Test
@@ -696,7 +690,7 @@ fn a_failing_account_offers_its_fix(cx: &mut TestAppContext) {
 fn token_instructions_wait_for_the_form(cx: &mut TestAppContext) {
     let (_, cx) = page(cx, Some(listing()));
     assert!(!rendered(cx, "desktop-apps-hint"));
-    click(cx, "desktop-apps-connect-jira");
+    click(cx, "desktop-apps-connect-figma");
     assert!(rendered(cx, "desktop-apps-hint"));
     click(cx, "desktop-apps-cancel");
     account_action(cx, "v1-gh", "replace");
@@ -708,7 +702,7 @@ fn token_instructions_wait_for_the_form(cx: &mut TestAppContext) {
 #[gpui::test]
 fn search_narrows_the_apps(cx: &mut TestAppContext) {
     let (view, cx) = page(cx, Some(listing()));
-    click(cx, "desktop-apps-connect-notion");
+    click(cx, "desktop-apps-connect-stripe");
     let token = param(&view, cx, "token");
     cx.update(|window, cx| token.update(cx, |input, cx| input.focus(window, cx)));
     cx.simulate_input("search-canary-123");
@@ -717,7 +711,7 @@ fn search_narrows_the_apps(cx: &mut TestAppContext) {
     cx.simulate_input("git");
     cx.run_until_parked();
     assert!(rendered(cx, "desktop-apps-account-v1-gh"));
-    assert!(!rendered(cx, "desktop-apps-app-notion"));
+    assert!(!rendered(cx, "desktop-apps-app-stripe"));
     assert!(!rendered(cx, "desktop-apps-mailbox-m1"));
     assert!(!rendered(cx, "desktop-apps-form"));
     assert!(value(cx, &token).is_empty());
@@ -727,7 +721,7 @@ fn search_narrows_the_apps(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, cx| view.holds_visit(cx)));
     cx.update(|window, cx| view.update(cx, |view, cx| view.left(window, cx)));
     cx.run_until_parked();
-    assert!(rendered(cx, "desktop-apps-app-notion"));
+    assert!(rendered(cx, "desktop-apps-app-stripe"));
 }
 
 /// Opening the page already reads the listing, so Refresh only shows when

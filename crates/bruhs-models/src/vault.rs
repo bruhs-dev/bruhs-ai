@@ -429,8 +429,7 @@ impl LoginMeta {
 }
 
 /// An app token's metadata (D8): the connector id, the account its test
-/// call named, and the app's non-secret per-account values (a Jira site
-/// and email, a Shopify shop). The token and any key live in the keychain.
+/// call named, and any legacy account metadata. Secrets live in the keychain.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AppTokenMeta {
     pub app: String,
@@ -460,6 +459,12 @@ pub enum VaultKind {
 }
 
 impl VaultKind {
+    /// Old plugin credentials can still be deleted from the vault, but cannot be used.
+    #[must_use]
+    pub fn supported_app_token(&self) -> bool {
+        matches!(self, Self::AppToken(meta) if crate::apps::connector(&meta.app).is_some())
+    }
+
     /// Whether the Vault page's form can change it: an app token is the
     /// Apps page's, and a newer Bruhs' kind isn't understood here.
     #[must_use]
@@ -591,7 +596,7 @@ pub enum VaultSecretInput {
         reference: String,
     },
     /// An app token (D8). Only the Apps routes send it; `params` are the
-    /// app's non-secret values, `key` Trello's API key.
+    /// account metadata and optional legacy key.
     AppToken {
         app: String,
         account: String,
@@ -903,9 +908,8 @@ fn app_params(
 }
 
 /// An app token's checks (D8, F24): a known app, its params, an account
-/// label that shows as stored, and its secrets. A create needs the token
-/// (and Trello's key); an update keeps a missing one. Only an app with a
-/// secret `key` param takes a key.
+/// label that shows as stored, and its secrets. Creation requires a token.
+/// An update may keep the stored token.
 fn validate_app_token(
     app: &str,
     account: &str,
@@ -1461,18 +1465,18 @@ mod tests {
         // The wire shape round-trips, params included.
         let mut params = BTreeMap::new();
         params.insert("site".to_owned(), "acme".to_owned());
-        let jira = VaultKind::AppToken(AppTokenMeta {
-            app: "jira".into(),
+        let legacy = VaultKind::AppToken(AppTokenMeta {
+            app: "legacy".into(),
             account: "me@acme.test".into(),
             params,
         });
-        let wire = json!(jira);
+        let wire = json!(legacy);
         assert_eq!(
             wire,
-            json!({"kind": "app_token", "app": "jira", "account": "me@acme.test",
+            json!({"kind": "app_token", "app": "legacy", "account": "me@acme.test",
                 "params": {"site": "acme"}})
         );
-        assert_eq!(serde_json::from_value::<VaultKind>(wire).unwrap(), jira);
+        assert_eq!(serde_json::from_value::<VaultKind>(wire).unwrap(), legacy);
     }
 
     #[test]
@@ -1551,44 +1555,13 @@ mod tests {
             app_create(global(), "github", &[], Some("short"), None).validate(),
             Err(crate::apps::TOKEN_SHAPE)
         );
-        // Trello needs its key too; nothing else takes one (F24).
-        assert_eq!(
-            app_create(global(), "trello", &[], Some(token), Some("key0123456")).validate(),
-            Ok(())
-        );
-        assert_eq!(
-            app_create(global(), "trello", &[], Some(token), None).validate(),
-            Err(crate::apps::ENTER_TOKEN)
-        );
         assert_eq!(
             app_create(global(), "github", &[], Some(token), Some("key0123456")).validate(),
             Err(INVALID_ENTRY)
         );
-        // Params are exactly the app's metadata, each checked and stored
-        // normalized.
-        let jira =
-            |params: &[(&str, &str)]| app_create(global(), "jira", params, Some(token), None);
-        let mut ok = jira(&[("site", " Acme "), ("email", "me@acme.test")]);
-        assert_eq!(ok.validate(), Ok(()));
-        let VaultSecretInput::AppToken { params, .. } = &ok.secret else {
-            panic!()
-        };
-        assert_eq!(params.get("site").map(String::as_str), Some("acme"));
-        assert_eq!(
-            jira(&[("site", "acme.evil"), ("email", "me@acme.test")]).validate(),
-            Err(crate::apps::SITE_SHAPE)
-        );
-        assert_eq!(
-            jira(&[("email", "me@acme.test")]).validate(),
-            Err(crate::apps::SITE_SHAPE)
-        );
-        assert_eq!(
-            jira(&[("site", "acme"), ("email", "nope")]).validate(),
-            Err(crate::apps::EMAIL_SHAPE)
-        );
         for stray in ["key", "token", "region"] {
             assert_eq!(
-                jira(&[("site", "acme"), ("email", "me@acme.test"), (stray, "x")]).validate(),
+                app_create(global(), "github", &[(stray, "x")], Some(token), None).validate(),
                 Err(INVALID_ENTRY),
                 "{stray}"
             );
@@ -1644,7 +1617,7 @@ mod tests {
             update("github", Some("ghp_0123456789")).validate(&existing),
             Ok(())
         );
-        assert_eq!(update("notion", None).validate(&existing), Err(KIND_FIXED));
+        assert_eq!(update("linear", None).validate(&existing), Err(KIND_FIXED));
         assert_eq!(
             VaultUpdate {
                 secret: VaultSecretInput::Value {
@@ -2222,7 +2195,7 @@ mod tests {
         let (token, key) = (canary(), canary());
         let mut app = app_create(
             CredentialScope::Project { path: "/w".into() },
-            "trello",
+            "stripe",
             &[],
             Some(&token),
             Some(&key),

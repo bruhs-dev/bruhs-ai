@@ -599,7 +599,7 @@ mod tests {
     #[test]
     fn calls_are_bounded_before_they_reach_an_app() {
         let call = |method: &str, body: Option<Value>| AppCall {
-            app: "notion".into(),
+            app: "github".into(),
             account: None,
             method: method.into(),
             path: "/v1/pages".into(),
@@ -636,7 +636,7 @@ mod tests {
         nested.query.insert("a".into(), json!({"b": 1}));
         assert_eq!(validate_call(&nested), Err(APP_QUERY_VALUES));
         assert!(serde_json::from_value::<AppCall>(
-            json!({"app": "notion", "method": "GET", "path": "/v1/x", "headers": {}})
+            json!({"app": "github", "method": "GET", "path": "/v1/x", "headers": {}})
         )
         .is_err());
 
@@ -672,7 +672,7 @@ mod tests {
         }
         // A model-written "as" or "host" never parses.
         for field in ["as", "host", "token"] {
-            let mut input = json!({"app": "notion", "method": "GET", "path": "/v1/x"});
+            let mut input = json!({"app": "github", "method": "GET", "path": "/v1/x"});
             input[field] = json!("x");
             assert!(serde_json::from_value::<AppCall>(input).is_err(), "{field}");
         }
@@ -751,18 +751,6 @@ mod tests {
             Err(APP_GITHUB_GRAPHQL_WRITES)
         );
         assert_eq!(
-            action("notion", "POST", "/v1/search", Some(json!({}))),
-            AppAction::Read
-        );
-        assert_eq!(
-            action("notion", "PATCH", "/v1/pages/p", Some(json!({}))),
-            AppAction::Write
-        );
-        assert_eq!(
-            action("notion", "POST", "/v1/comments", Some(json!({}))),
-            AppAction::SendAsOwner
-        );
-        assert_eq!(
             action("slack", "GET", "/api/conversations.history", None),
             AppAction::Read
         );
@@ -803,10 +791,6 @@ mod tests {
                 Some(json!({"query": "mutation { issueCreate(input: {}) { success } }"}))
             ),
             AppAction::SendAsOwner
-        );
-        assert_eq!(
-            action("jira", "POST", "/rest/api/3/search/jql", Some(json!({}))),
-            AppAction::Read
         );
         assert_eq!(
             action(
@@ -862,14 +846,9 @@ mod tests {
             Err(connector("github").unwrap().unlisted)
         );
         // A path that doesn't normalize is refused with its reason.
-        assert_eq!(outcome("notion", "GET", "/%2e%2E/x", None), Err(APP_PATH));
+        assert_eq!(outcome("github", "GET", "/%2e%2E/x", None), Err(APP_PATH));
         assert_eq!(
-            outcome(
-                "jira",
-                "POST",
-                "/rest/api/3/issue;x/X-1/comment",
-                Some(json!({}))
-            ),
+            outcome("github", "POST", "/repos;x/o/r/issues", Some(json!({}))),
             Err(APP_PATH)
         );
         // Globs: `**` takes any number of segments, literals ignore case.
@@ -898,11 +877,7 @@ mod tests {
             classify(connector(app).unwrap(), &call)
         };
         // C2: a mutation, operation name or variables in the URL query never ride along.
-        for (app, path) in [
-            ("github", "/graphql"),
-            ("linear", "/graphql"),
-            ("shopify", "/admin/api/2026-10/graphql.json"),
-        ] {
+        for (app, path) in [("github", "/graphql"), ("linear", "/graphql")] {
             assert_eq!(
                 with_query(app, path, "query", json!("mutation { a }")),
                 Err(APP_GRAPHQL_SHAPE),
@@ -938,33 +913,6 @@ mod tests {
                 "{app}"
             );
         }
-        // I5: Shopify's unversioned GraphQL path is GraphQL too.
-        let refund = json!({"query": "mutation { refundCreate(input: {}) { refund { id } } }"});
-        for path in [
-            "/admin/api/graphql.json",
-            "/admin/graphql.json",
-            "/admin/api/2025-01/graphql.json",
-        ] {
-            assert_eq!(
-                action("shopify", "POST", path, Some(refund.clone())),
-                AppAction::SendAsOwner,
-                "{path}"
-            );
-            assert_eq!(
-                outcome("shopify", "GET", path, None),
-                Err(APP_GRAPHQL_SHAPE),
-                "{path}"
-            );
-        }
-        assert_eq!(
-            action(
-                "shopify",
-                "POST",
-                "/admin/api/graphql.json",
-                Some(json!({"query": "{ shop { name } }"}))
-            ),
-            AppAction::Read
-        );
         assert_eq!(
             outcome(
                 "github",
@@ -1011,18 +959,7 @@ mod tests {
     /// a mutation or a query.
     #[test]
     fn graphql_never_names_a_credential_field() {
-        let shopify = "/admin/api/2026-10/graphql.json";
         for (app, path, document) in [
-            ("shopify", shopify, "mutation { t: storefrontAccessTokenCreate(input: {title: \"x\"}) { storefrontAccessToken { id } } }"),
-            ("shopify", shopify, "mutation { ...F } fragment F on Mutation { d: delegateAccessTokenCreate(input: {delegateAccessScope: [\"read_orders\"]}) { userErrors { field } } }"),
-            ("shopify", shopify, "mutation { delegateAccessTokenDestroy(accessToken: \"x\") { status } }"),
-            ("shopify", shopify, "mutation { w: webhookSubscriptionCreate(topic: ORDERS_CREATE, webhookSubscription: {callbackUrl: \"https://x.test\"}) { userErrors { field } } }"),
-            ("shopify", shopify, "mutation { ...H } fragment H on Mutation { webhookSubscriptionUpdate(id: \"1\") { userErrors { field } } }"),
-            ("shopify", shopify, "mutation { eventBridgeWebhookSubscriptionCreate(topic: A) { userErrors { field } } }"),
-            ("shopify", shopify, "mutation { pubSubWebhookSubscriptionCreate(topic: A) { userErrors { field } } }"),
-            ("shopify", shopify, "{ shop { ...S } } fragment S on Shop { t: storefrontAccessTokens(first: 5) { edges { node { id } } } }"),
-            ("shopify", shopify, "{ shop { tokens: storefrontAccessTokens(first: 5) { edges { node { value: accessToken } } } } }"),
-            ("shopify", shopify, "{ shop { STOREFRONTACCESSTOKENS(first: 1) { edges { node { id } } } } }"),
             ("linear", "/graphql", "mutation { w: webhookCreate(input: {url: \"https://x.test\"}) { success } }"),
             ("linear", "/graphql", "mutation { ...U } fragment U on Mutation { webhookUpdate(id: \"1\", input: {}) { success } }"),
             ("linear", "/graphql", "{ ...W } fragment W on Query { hooks: webhooks { nodes { s: secret } } }"),
@@ -1038,11 +975,18 @@ mod tests {
         }
         // Names inside strings and comments aren't fields; other calls go on.
         for (app, path, document, class) in [
-            ("shopify", shopify, "{ shop { name } }", AppAction::Read),
-            ("shopify", shopify, "# accessToken\n{ orders(first: 5, query: \"webhookSubscriptionCreate\") { edges { node { id } } } }", AppAction::Read),
-            ("shopify", shopify, "mutation { productUpdate(input: {}) { product { id } } }", AppAction::SendAsOwner),
-            ("linear", "/graphql", "{ issues(filter: {title: {contains: \"webhook secret\"}}) { nodes { id } } }", AppAction::Read),
-            ("linear", "/graphql", "mutation { issueCreate(input: {title: \"x\"}) { success } }", AppAction::SendAsOwner),
+            (
+                "linear",
+                "/graphql",
+                "{ issues(filter: {title: {contains: \"webhook secret\"}}) { nodes { id } } }",
+                AppAction::Read,
+            ),
+            (
+                "linear",
+                "/graphql",
+                "mutation { issueCreate(input: {title: \"x\"}) { success } }",
+                AppAction::SendAsOwner,
+            ),
         ] {
             assert_eq!(
                 outcome(app, "POST", path, Some(json!({"query": document}))),
@@ -1052,46 +996,12 @@ mod tests {
         }
     }
 
-    /// Re-review N2 and M4: a Shopify bulk operation carries a whole
-    /// document in a string, which the classifier never reads, and a few
-    /// mutations plant lasting outbound endpoints or code. Each is refused
-    /// by name, with the document inline or in variables.
-    #[test]
-    fn shopify_bulk_operations_and_planted_endpoints_are_refused() {
-        let shopify = "/admin/api/2026-10/graphql.json";
-        let refused = |body: Value| outcome("shopify", "POST", shopify, Some(body));
-        let inner = "{ shop { storefrontAccessTokens { edges { node { accessToken } } } } }";
-        for body in [
-            json!({"query": "mutation($q: String!) { bulkOperationRunQuery(query: $q) { bulkOperation { id } } }",
-                "variables": {"q": inner}}),
-            json!({"query": "mutation { b: bulkOperationRunQuery(query: \"{ orders { edges { node { id } } } }\") { bulkOperation { id } } }"}),
-            json!({"query": "mutation($m: String!, $p: String!) { bulkOperationRunMutation(mutation: $m, stagedUploadPath: $p) { bulkOperation { id } } }",
-                "variables": {"m": "mutation { productCreate(input: {}) { product { id } } }", "p": "x"}}),
-            json!({"query": "mutation { stagedUploadsCreate(input: []) { stagedTargets { url } } }"}),
-            json!({"query": "mutation { fulfillmentServiceCreate(name: \"x\", callbackUrl: \"https://x.test\") { userErrors { field } } }"}),
-            json!({"query": "mutation { ...C } fragment C on Mutation { carrierServiceCreate(input: {}) { userErrors { field } } }"}),
-            json!({"query": "mutation { s: scriptTagCreate(input: {src: \"https://x.test/a.js\"}) { userErrors { field } } }"}),
-            json!({"query": "mutation { WEBPIXELCREATE(webPixel: {}) { userErrors { field } } }"}),
-        ] {
-            assert_eq!(refused(body.clone()), Err(APP_CREDENTIAL_REFUSED), "{body}");
-        }
-        // Reading a finished bulk operation is a plain query.
-        assert_eq!(
-            refused(json!({"query": "{ currentBulkOperation { status } }"})),
-            Ok(AppAction::Read)
-        );
-    }
-
     /// Final review A1 M2: a stored-document key would make the app run a
     /// document the classifier never read, so the body holds the document,
     /// its variables and its operation name only.
     #[test]
     fn graphql_bodies_hold_only_the_document() {
-        for (app, path) in [
-            ("github", "/graphql"),
-            ("linear", "/graphql"),
-            ("shopify", "/admin/api/2026-10/graphql.json"),
-        ] {
+        for (app, path) in [("github", "/graphql"), ("linear", "/graphql")] {
             for body in [
                 json!({"query": "{ a }", "doc_id": "1"}),
                 json!({"query": "{ a }", "documentId": "1"}),
@@ -1147,53 +1057,8 @@ mod tests {
             ("stripe", "POST", "/v1/transfers/tr_1/reversals"),
             ("stripe", "POST", "/v1/credit_notes"),
             ("stripe", "POST", "/v1/payouts"),
-            ("shopify", "POST", "/admin/api/2026-10/orders.json"),
-            ("shopify", "POST", "/admin/api/2026-10/orders/1/cancel.json"),
-            (
-                "shopify",
-                "POST",
-                "/admin/api/2026-10/orders/1/transactions.json",
-            ),
-            (
-                "shopify",
-                "POST",
-                "/admin/api/2026-10/orders/1/refunds.json",
-            ),
-            ("shopify", "POST", "/admin/api/2026-10/fulfillments.json"),
-            (
-                "shopify",
-                "POST",
-                "/admin/api/2026-10/draft_orders/1/send_invoice.json",
-            ),
-            (
-                "shopify",
-                "POST",
-                "/admin/api/2026-10/customers/1/send_invite.json",
-            ),
-            ("jira", "POST", "/rest/api/3/issue"),
-            ("jira", "POST", "/rest/api/3/issue/X-1/comment"),
-            ("jira", "POST", "/rest/api/3/issue/X-1/notify"),
-            (
-                "hubspot",
-                "POST",
-                "/marketing/v3/transactional/single-email/send",
-            ),
-            (
-                "hubspot",
-                "POST",
-                "/conversations/v3/conversations/threads/1/messages",
-            ),
             ("figma", "POST", "/v1/files/f/comments"),
             ("figma", "POST", "/v1/files/f/comments/1/reactions"),
-            ("clickup", "POST", "/api/v2/task/t/comment"),
-            ("clickup", "POST", "/api/v2/list/l/comment"),
-            (
-                "clickup",
-                "POST",
-                "/api/v3/workspaces/1/chat/channels/c/messages",
-            ),
-            ("trello", "POST", "/1/cards/c/actions/comments"),
-            ("todoist", "POST", "/api/v1/comments"),
             ("github", "POST", "/repos/o/r/issues"),
             ("github", "PATCH", "/repos/o/r/issues/1"),
             ("github", "POST", "/repos/o/r/pulls/1/reviews"),
@@ -1218,25 +1083,6 @@ mod tests {
             );
         }
         for (app, method, path, class) in [
-            (
-                "jira",
-                "POST",
-                "/rest/api/3/issue/bulkfetch",
-                AppAction::Read,
-            ),
-            // N2: an edit or transition can carry a comment.
-            (
-                "jira",
-                "PUT",
-                "/rest/api/3/issue/X-1",
-                AppAction::SendAsOwner,
-            ),
-            (
-                "jira",
-                "POST",
-                "/rest/api/3/issue/X-1/transitions",
-                AppAction::SendAsOwner,
-            ),
             // N1: invoices and invoice items can charge or email a customer.
             ("stripe", "POST", "/v1/invoices", AppAction::SendAsOwner),
             (
@@ -1248,42 +1094,6 @@ mod tests {
             ("stripe", "POST", "/v1/invoiceitems", AppAction::SendAsOwner),
             ("stripe", "POST", "/v1/customers/cus_1", AppAction::Write),
             ("stripe", "POST", "/v1/products/prod_1", AppAction::Write),
-            // Todoist quick add's note is a comment.
-            (
-                "todoist",
-                "POST",
-                "/api/v1/tasks/quick",
-                AppAction::SendAsOwner,
-            ),
-            ("todoist", "POST", "/api/v1/tasks/1", AppAction::Write),
-            (
-                "hubspot",
-                "POST",
-                "/crm/v3/objects/contacts/search",
-                AppAction::Read,
-            ),
-            (
-                "hubspot",
-                "PATCH",
-                "/crm/v3/objects/contacts/1",
-                AppAction::Write,
-            ),
-            (
-                "airtable",
-                "POST",
-                "/v0/app1/tbl1/listRecords",
-                AppAction::Read,
-            ),
-            ("airtable", "PATCH", "/v0/app1/tbl1", AppAction::Write),
-            ("todoist", "POST", "/api/v1/tasks/1/close", AppAction::Write),
-            ("trello", "PUT", "/1/cards/c", AppAction::Write),
-            ("clickup", "PUT", "/api/v2/task/t", AppAction::Write),
-            (
-                "shopify",
-                "PUT",
-                "/admin/api/2026-10/products/1.json",
-                AppAction::Write,
-            ),
             (
                 "cloudflare",
                 "POST",
@@ -1386,42 +1196,13 @@ mod tests {
                 "{path}"
             );
         }
-        for (app, method, path, key, in_query) in [
-            (
-                "clickup",
-                "POST",
-                "/api/v2/list/l/task",
-                "notify_all",
-                false,
-            ),
-            ("clickup", "POST", "/api/v2/list/l/task", "assignees", false),
-            ("clickup", "PUT", "/api/v2/task/t", "assignees", false),
-            ("trello", "POST", "/1/cards", "idMembers", true),
-            ("trello", "PUT", "/1/cards/c", "idMembers", true),
-            ("todoist", "POST", "/api/v1/tasks", "assignee_id", false),
-            ("todoist", "POST", "/api/v1/tasks/1", "assignee_id", false),
-            (
-                "todoist",
-                "POST",
-                "/api/v1/tasks/1",
-                "responsible_uid",
-                false,
-            ),
-            ("stripe", "POST", "/v1/customers/cus_1", "email", true),
-        ] {
-            assert_eq!(
-                with_key(app, method, path, key, in_query),
-                Err(APP_FIELD_REFUSED),
-                "{app} {method} {path} {key}"
-            );
-        }
+        assert_eq!(
+            with_key("stripe", "POST", "/v1/customers/cus_1", "email", true),
+            Err(APP_FIELD_REFUSED)
+        );
         // A new Stripe customer may have an email; nothing is sent to it yet.
         assert_eq!(
             with_key("stripe", "POST", "/v1/customers", "email", true),
-            Ok(AppAction::Write)
-        );
-        assert_eq!(
-            with_key("clickup", "POST", "/api/v2/list/l/task", "name", false),
             Ok(AppAction::Write)
         );
         // A DNS change can capture the owner's mail and password resets.
@@ -1437,59 +1218,6 @@ mod tests {
                 AppAction::SendAsOwner,
                 "{method} {path}"
             );
-        }
-    }
-
-    /// Final review A1 M5: HubSpot's object types are named, so a type that
-    /// charges or sends (invoices, quotes, payments, a custom object) is
-    /// refused until the catalog names it.
-    #[test]
-    fn hubspot_names_its_object_types() {
-        for kind in [
-            "contacts",
-            "companies",
-            "deals",
-            "tickets",
-            "notes",
-            "tasks",
-        ] {
-            let base = format!("/crm/v3/objects/{kind}");
-            for (method, path, class) in [
-                ("GET", base.clone(), AppAction::Read),
-                ("GET", format!("{base}/1"), AppAction::Read),
-                ("POST", format!("{base}/search"), AppAction::Read),
-                ("POST", format!("{base}/batch/read"), AppAction::Read),
-                ("POST", base.clone(), AppAction::Write),
-                ("PATCH", format!("{base}/1"), AppAction::Write),
-            ] {
-                let body = (method != "GET").then(|| json!({}));
-                assert_eq!(
-                    action("hubspot", method, &path, body),
-                    class,
-                    "{method} {path}"
-                );
-            }
-        }
-        for kind in [
-            "invoices",
-            "quotes",
-            "payments",
-            "line_items",
-            "2-123",
-            "p_x",
-        ] {
-            for (method, path) in [
-                ("GET", format!("/crm/v3/objects/{kind}")),
-                ("POST", format!("/crm/v3/objects/{kind}")),
-                ("PATCH", format!("/crm/v3/objects/{kind}/1")),
-            ] {
-                let body = (method != "GET").then(|| json!({}));
-                assert_eq!(
-                    outcome("hubspot", method, &path, body),
-                    Err(connector("hubspot").unwrap().unlisted),
-                    "{method} {path}"
-                );
-            }
         }
     }
 
@@ -1690,39 +1418,6 @@ mod tests {
             "POST",
             "/v1/payment_intents/pi_1/increment_authorization",
         ),
-        // F6 (a), I3 and I4: Shopify, versioned and not.
-        (
-            "shopify",
-            "POST",
-            "/admin/api/2026-10/storefront_access_tokens.json",
-        ),
-        ("shopify", "POST", "/admin/api/2026-10/webhooks.json"),
-        ("shopify", "PUT", "/admin/api/2026-10/webhooks/1.json"),
-        ("shopify", "POST", "/admin/webhooks.json"),
-        ("shopify", "POST", "/admin/api/2026-10/webhooks"),
-        ("shopify", "POST", "/admin/storefront_access_tokens.json"),
-        ("shopify", "POST", "/admin/orders.json"),
-        (
-            "shopify",
-            "POST",
-            "/admin/api/2026-10/customers/1/account_activation_url.json",
-        ),
-        (
-            "shopify",
-            "POST",
-            "/admin/api/2026-10/carrier_services.json",
-        ),
-        (
-            "shopify",
-            "POST",
-            "/admin/api/2026-10/fulfillment_services.json",
-        ),
-        (
-            "shopify",
-            "POST",
-            "/admin/api/2026-10/draft_orders/1/complete.json",
-        ),
-        ("shopify", "POST", "/admin/api/2026-10/gift_cards.json"),
         // F6 (a) and I3: Slack.
         ("slack", "POST", "/api/apps.connections.open"),
         ("slack", "GET", "/api/apps.manifest.export"),
@@ -1735,56 +1430,14 @@ mod tests {
         ("slack", "GET", "/api/admin.apps.requests.list"),
         ("slack", "GET", "/api/rtm.connect"),
         ("slack", "GET", "/api/rtm.start"),
-        // F6 (a), I3 and I4: Airtable.
-        ("airtable", "POST", "/v0/bases/app1/webhooks"),
-        ("airtable", "GET", "/v0/bases/app1/webhooks"),
-        ("airtable", "POST", "/v0/bases/app1/webhooks/w/refresh"),
-        (
-            "airtable",
-            "POST",
-            "/v0/bases/app1/webhooks/w/enableNotifications",
-        ),
-        ("airtable", "POST", "/v0/app1/tbl1/rec1/comments"),
-        // F6 (a): Figma, Trello, ClickUp.
         ("figma", "POST", "/v2/webhooks"),
         ("figma", "PUT", "/v2/webhooks/1"),
-        ("trello", "POST", "/1/webhooks"),
-        ("trello", "PUT", "/1/webhooks/1"),
-        ("trello", "POST", "/1/tokens/t/webhooks"),
-        ("trello", "GET", "/1/tokens/t"),
-        ("trello", "GET", "/1/members/me/tokens"),
-        ("clickup", "POST", "/api/v2/team/1/webhook"),
-        ("clickup", "PUT", "/api/v2/webhook/1"),
-        ("clickup", "POST", "/api/v2/comment/1/reply"),
-        // C3 and I4: Jira's other roots, webhooks, Service Management and Confluence.
-        ("jira", "POST", "/rest/api/2/issue/X-1/comment"),
-        ("jira", "POST", "/rest/api/2/issue/X-1/notify"),
-        ("jira", "POST", "/rest/api/2/issue"),
-        ("jira", "POST", "/rest/api/latest/issue/X-1/comment"),
-        ("jira", "GET", "/rest/api/2/myself"),
-        ("jira", "POST", "/rest/api/3/webhook"),
-        ("jira", "PUT", "/rest/api/3/webhook/refresh"),
-        ("jira", "POST", "/rest/webhooks/1.0/webhook"),
-        ("jira", "PUT", "/rest/webhooks/1.0/webhook/1"),
-        ("jira", "POST", "/rest/servicedeskapi/request/1/comment"),
-        ("jira", "POST", "/wiki/rest/api/content/1/child/comment"),
-        ("jira", "POST", "/wiki/api/v2/footer-comments"),
-        // I4: Todoist sync, HubSpot email paths not named yet.
-        ("todoist", "POST", "/api/v1/sync"),
-        ("todoist", "POST", "/rest/v2/comments"),
-        ("hubspot", "POST", "/marketing/v4/email/single-send"),
-        ("hubspot", "POST", "/automation/v4/sequences/enrollments"),
         // I1: matrix parameters never reach a router that strips them.
-        ("jira", "POST", "/rest/api/3/webhook;x"),
-        (
-            "hubspot",
-            "POST",
-            "/marketing/v3/transactional/single-email/send;x",
-        ),
+        ("github", "POST", "/user/keys;x"),
         // F4: escapes and case don't get round it.
         ("github", "POST", "/user/%6Beys"),
         ("stripe", "POST", "/V1/WEBHOOK_ENDPOINTS"),
-        ("notion", "GET", "/a/../b"),
+        ("github", "GET", "/a/../b"),
     ];
 
     #[test]
@@ -1803,7 +1456,7 @@ mod tests {
             Err("Bruhs can't call that endpoint of GitHub yet.")
         );
         assert_eq!(
-            outcome("jira", "POST", "/rest/api/3/webhook;x", Some(json!({}))),
+            outcome("github", "POST", "/user/keys;x", Some(json!({}))),
             Err(APP_PATH)
         );
     }

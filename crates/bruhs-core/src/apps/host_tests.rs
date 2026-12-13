@@ -293,29 +293,20 @@ async fn replace_keeps_the_account_and_tests_the_new_token() {
 }
 
 #[tokio::test]
-async fn a_trello_replace_keeps_its_key() {
+async fn removed_plugins_cannot_connect_or_make_a_test_request() {
     let Fixture { server, host } = fixture().await;
-    let (key, old, new) = (canary(), canary(), canary());
-    Mock::given(method("GET"))
-        .and(path("/1/members/me"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"username": "ann"})))
-        .mount(&server)
-        .await;
-    let mut connect = github(&old);
-    connect.app = "trello".into();
-    connect.key = Some(key.clone());
-    let entry = host.connect(connect).await.unwrap();
-    host.replace(&entry.id, replace(&new)).await.unwrap();
-    let secret = host.vault().resolve_app_token(&entry.id).await.unwrap();
-    assert_eq!(secret.token.as_str(), new);
-    assert_eq!(
-        secret.key.as_deref().map(String::as_str),
-        Some(key.as_str())
-    );
-    // The replacement's test call carried the kept key.
-    let last = server.received_requests().await.unwrap().pop().unwrap();
-    let auth = last.headers.get("authorization").unwrap().to_str().unwrap();
-    assert!(auth.contains(&key) && auth.contains(&new), "{auth}");
+    for app in [
+        "notion", "airtable", "todoist", "trello", "clickup", "hubspot", "jira", "shopify",
+    ] {
+        let mut connect = github(&canary());
+        connect.app = app.into();
+        assert!(matches!(
+            host.connect(connect).await,
+            Err(AppsError::Invalid(CHOOSE_APP))
+        ));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert!(host.accounts().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -502,47 +493,6 @@ async fn the_listing_names_accounts_and_mailboxes_only() {
     // With no mail runtime there are none.
     let Fixture { host: bare, .. } = fixture().await;
     assert!(bare.mailboxes().await.unwrap().is_empty());
-}
-
-fn jira(token: &str, site: &str) -> AppConnect {
-    let mut connect = github(token);
-    connect.app = "jira".into();
-    connect.params = [("site", site), ("email", "me@x.test")]
-        .into_iter()
-        .map(|(key, value)| (key.to_owned(), value.to_owned()))
-        .collect();
-    connect
-}
-
-#[tokio::test]
-async fn one_email_on_two_jira_sites_is_two_accounts() {
-    let Fixture { server, host } = fixture().await;
-    Mock::given(method("GET"))
-        .and(path("/rest/api/3/myself"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"emailAddress": "me@x.test"})),
-        )
-        .mount(&server)
-        .await;
-    let acme = host.connect(jira(&canary(), "acme")).await.unwrap();
-    let beta = host.connect(jira(&canary(), "Beta")).await.unwrap();
-    let account = |entry: &VaultEntry| match &entry.kind {
-        VaultKind::AppToken(meta) => meta.account.clone(),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(account(&acme), "me@x.test on acme");
-    assert_eq!(account(&beta), "me@x.test on beta");
-    assert_eq!(beta.name, "Jira me@x.test on beta");
-    // The same site again is the same account.
-    let again = host.connect(jira(&canary(), "acme")).await.unwrap_err();
-    assert!(
-        matches!(again, AppsError::Invalid(message) if message == ACCOUNT_CONNECTED),
-        "{again:?}"
-    );
-    // A replace compares the label with its site, so it still matches.
-    let new = canary();
-    host.replace(&acme.id, replace(&new)).await.unwrap();
-    assert_eq!(resolved(&host, &acme.id).await, new);
 }
 
 #[tokio::test]

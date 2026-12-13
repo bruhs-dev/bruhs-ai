@@ -50,7 +50,7 @@ pub fn discard_update(update: VaultUpdate) {
 /// ```
 pub struct AppSecret {
     pub(crate) token: Zeroizing<String>,
-    /// Trello's API key; `None` for every other app.
+    /// Optional key from older vault records.
     pub(crate) key: Option<Zeroizing<String>>,
 }
 
@@ -530,11 +530,11 @@ impl SecretManager {
         })
     }
 
-    /// Every app token entry, value free, with its last failure, sorted by
+    /// Every supported app token entry, value free, with its last failure, sorted by
     /// scope then name.
     pub async fn app_tokens(&self) -> Result<Vec<VaultEntry>, SecretError> {
         let mut entries = self.store.vault_list().await?;
-        entries.retain(|entry| matches!(entry.kind, VaultKind::AppToken(_)));
+        entries.retain(|entry| entry.kind.supported_app_token());
         self.show_attention(&mut entries);
         Ok(entries)
     }
@@ -558,7 +558,7 @@ impl SecretManager {
         let entry = tokio::time::timeout(self.read_wait, self.known(id))
             .await
             .map_err(|_| SecretError::Storage)??;
-        if !matches!(entry.kind, VaultKind::AppToken(_)) {
+        if !entry.kind.supported_app_token() {
             return Err(SecretError::NotSaved);
         }
         let left = self.read_wait.saturating_sub(started.elapsed());

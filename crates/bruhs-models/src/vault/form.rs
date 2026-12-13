@@ -505,9 +505,13 @@ pub fn vault_row(entry: &VaultEntry, bruhs: &[VaultBruh]) -> VaultRow {
         state,
         attention: entry.attention.map(super::VaultAttention::message),
         // An app token's Check runs its test call; a newer kind can't be read.
-        checkable: !matches!(entry.kind, VaultKind::Other),
+        checkable: match &entry.kind {
+            VaultKind::AppToken(_) => entry.kind.supported_app_token(),
+            VaultKind::Other => false,
+            _ => true,
+        },
         editable: entry.kind.editable(),
-        hint: matches!(entry.kind, VaultKind::AppToken(_)).then_some(MANAGE_IN_APPS),
+        hint: entry.kind.supported_app_token().then_some(MANAGE_IN_APPS),
     }
 }
 
@@ -716,7 +720,7 @@ mod tests {
         let app = entry(
             CredentialScope::Global,
             VaultKind::AppToken(AppTokenMeta {
-                app: "jira".into(),
+                app: "figma".into(),
                 account: "me\u{202e}".into(),
                 params: std::collections::BTreeMap::new(),
             }),
@@ -735,7 +739,7 @@ mod tests {
             (row.kind, row.detail.as_deref(), row.hint, row.editable),
             (
                 KIND_APP,
-                Some("Jira as me\\u{202e}"),
+                Some("Figma as me\\u{202e}"),
                 Some(MANAGE_IN_APPS),
                 false
             )
@@ -749,7 +753,9 @@ mod tests {
                 params: std::collections::BTreeMap::new(),
             }),
         );
-        assert_eq!(vault_row(&gone, &[]).detail.as_deref(), Some("gone as me"));
+        let row = vault_row(&gone, &[]);
+        assert_eq!(row.detail.as_deref(), Some("gone as me"));
+        assert!(!row.checkable && !row.editable && row.hint.is_none());
         let other = entry(CredentialScope::Global, VaultKind::Other);
         let row = vault_row(&other, &[]);
         assert_eq!(

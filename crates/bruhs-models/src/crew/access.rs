@@ -2316,7 +2316,7 @@ mod tests {
     /// says, Send as me and app grants included.
     #[test]
     fn a_computer_bruh_never_sends_from_its_browser() {
-        let apps = ["Notion".to_string()];
+        let apps = ["Stripe".to_string()];
         let boxes = ["me@x.test".to_string()];
         for (level, send_as_me) in [
             (AccessLevel::Full, true),
@@ -2674,15 +2674,15 @@ mod tests {
             approval_detail(APP_REQUEST_TOOL, &post).as_deref(),
             Some("Account: me\nBody: {\"channel\":\"C1\",\"text\":\"hi\"}")
         );
-        let patch = json!({"app": "notion", "method": "PATCH", "path": "/v1/pages/p",
-            "query": {"a": 1}, "body": {}, "as": "ws"});
+        let patch = json!({"app": "stripe", "method": "POST", "path": "/v1/products/p",
+            "query": {"a": 1}, "as": "ws"});
         assert_eq!(
             approval_summary(APP_REQUEST_TOOL, &patch),
-            "Notion: PATCH /v1/pages/p"
+            "Stripe: POST /v1/products/p"
         );
         assert_eq!(
             approval_detail(APP_REQUEST_TOOL, &patch).as_deref(),
-            Some("Account: ws\nQuery: {\"a\":1}\nBody: {}")
+            Some("Account: ws\nQuery: {\"a\":1}")
         );
         let mail = json!({"to": "ann@x.test", "cc": "bo@x.test", "subject": "Lunch",
             "body": "See you at 12.", "as": "me@x.test"});
@@ -2706,16 +2706,16 @@ mod tests {
     #[test]
     fn a_long_path_and_a_many_line_body_show_whole_and_readable() {
         // Ruling F12: a cut summary puts the whole call first in the detail.
-        let path = format!("/v1/pages/{}", "p".repeat(600));
-        let long = json!({"app": "notion", "method": "patch", "path": path,
-            "body": {"x": 1}, "as": "ws"});
+        let path = format!("/v1/products/{}", "p".repeat(600));
+        let long = json!({"app": "stripe", "method": "post", "path": path,
+            "query": {"x": 1}, "as": "ws"});
         let summary = approval_summary(APP_REQUEST_TOOL, &long);
         assert_eq!(summary.chars().count(), 200);
-        assert!(summary.starts_with("Notion: PATCH /v1/pages/pp") && summary.ends_with('…'));
+        assert!(summary.starts_with("Stripe: POST /v1/products/pp") && summary.ends_with('…'));
         assert_eq!(
             approval_detail(APP_REQUEST_TOOL, &long),
             Some(format!(
-                "Call: PATCH {path}\nAccount: ws\nBody: {{\"x\":1}}"
+                "Call: POST {path}\nAccount: ws\nQuery: {{\"x\":1}}"
             ))
         );
         // The card shows the normalized path the call is sent on (F4).

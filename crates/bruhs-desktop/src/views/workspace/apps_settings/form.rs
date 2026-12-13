@@ -3,14 +3,14 @@
 //! secrets only). The rules are `bruhs_models::apps`' (ruling F17): the
 //! fields in page order, the checked request, the copy, as on the web.
 //!
-//! A token or key field is masked, never filled, is read and emptied in one
+//! A token field is masked, never filled, is read and emptied in one
 //! step on submit, and is emptied on cancel and whenever the form closes.
 
 use super::super::vault_settings::{button, field, labelled, panel, small};
 use super::*;
 use bruhs_models::apps::{
     connect_request, form_fields, replace_fields, replace_request, AppConnect, AppParam,
-    AppReplace, ConnectForm, APP_SCOPE_OPTIONS, GET_TOKEN, KEEP_KEY_HINT, TEST_AND_CONNECT,
+    AppReplace, ConnectForm, APP_SCOPE_OPTIONS, GET_TOKEN, TEST_AND_CONNECT,
 };
 use bruhs_models::vault::{
     option_for, option_key, FormScope, CANCEL, CHOOSE_BRUH, FIELD_BRUH, FIELD_USED_BY,
@@ -58,6 +58,7 @@ pub(in crate::views::workspace) struct AppFormState {
 
 impl AppFormState {
     /// The field for value `id`, if the form asks for it.
+    #[cfg(test)]
     pub(in crate::views::workspace) fn param(&self, id: &str) -> Option<&Entity<InputState>> {
         self.params
             .iter()
@@ -279,8 +280,8 @@ impl AppsSettings {
                 request
             }
             Open::Replace(id) => {
-                let request = replace_request(app, &values)
-                    .map(|replace| Request::Replace(id.clone(), replace));
+                let request =
+                    replace_request(&values).map(|replace| Request::Replace(id.clone(), replace));
                 drop(values);
                 request
             }
@@ -535,7 +536,6 @@ impl AppsSettings {
     pub(super) fn render_form(&self, form: &AppFormState, cx: &Context<'_, Self>) -> AnyElement {
         let waiting = self.wait().is_some();
         let replacing = matches!(form.open, Open::Replace(_));
-        let keeps_key = replacing && form.param("key").is_some();
         let url = form.app.token_help_url;
         panel()
             .id("desktop-apps-form")
@@ -566,9 +566,6 @@ impl AppsSettings {
                     .iter()
                     .map(|(param, input)| Self::render_param(param, input)),
             )
-            .when(keeps_key, |el| {
-                el.child(small(KEEP_KEY_HINT, theme::rambutan_500()))
-            })
             .when_some(form.error.clone(), |el, message| {
                 el.child(
                     small(message, theme::lychee_300())

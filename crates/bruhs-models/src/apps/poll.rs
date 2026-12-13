@@ -385,7 +385,7 @@ mod tests {
                         agent_id: "a".into(),
                     },
                 ),
-                account("v1-n", "notion", "Notes", CredentialScope::Global),
+                account("v1-n", "figma", "Notes", CredentialScope::Global),
             ],
             mailboxes: vec![AppMailbox {
                 mailbox_id: "m1".into(),

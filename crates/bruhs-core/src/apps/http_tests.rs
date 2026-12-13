@@ -5,9 +5,8 @@ use super::*;
 use bruhs_mock_http::matchers::{method, path};
 use bruhs_mock_http::{Mock, MockServer, ResponseTemplate};
 use bruhs_models::apps::{
-    connector, AppHost, APP_BUSY, APP_CUT_NOTE, APP_HOST_REFUSED, APP_MAY_HAVE_LANDED,
-    APP_NOT_TEXT, APP_RESPONSE_MAX_BYTES, APP_TIMED_OUT, APP_TOO_LARGE, APP_UNREACHABLE,
-    CONNECTORS,
+    connector, APP_BUSY, APP_CUT_NOTE, APP_HOST_REFUSED, APP_MAY_HAVE_LANDED, APP_NOT_TEXT,
+    APP_RESPONSE_MAX_BYTES, APP_TIMED_OUT, APP_TOO_LARGE, APP_UNREACHABLE, CONNECTORS,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -58,28 +57,22 @@ async fn each_auth_form_sends_its_header() {
         .mount(&server)
         .await;
     let (token, _) = canary();
-    let cases: [(&str, BTreeMap<String, String>, Option<&str>); 5] = [
-        ("github", params(&[]), None),
-        (
-            "jira",
-            params(&[("site", "acme"), ("email", "me@acme.test")]),
-            None,
-        ),
-        ("linear", params(&[]), None),
-        ("shopify", params(&[("shop", "acme")]), None),
-        ("trello", params(&[]), Some("trellokey1234")),
-    ];
-    for (id, account, key) in &cases {
-        let mut app_secret = secret(&token);
-        app_secret.key = key.map(|key| Zeroizing::new(key.to_owned()));
+    for id in ["github", "linear", "figma"] {
         let reply = http
-            .raw(app(id), account, &app_secret, "GET", "/probe", None)
+            .raw(
+                app(id),
+                &params(&[]),
+                &secret(&token),
+                "GET",
+                "/probe",
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(reply.status, 200, "{id}");
     }
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 3);
     for request in &requests {
         assert_eq!(header(request, "user-agent"), Some("bruhs-ai"));
         assert_eq!(request.url.path(), "/probe");
@@ -92,52 +85,30 @@ async fn each_auth_form_sends_its_header() {
     assert_eq!(header(github, "x-github-api-version"), Some("2022-11-28"));
     assert_eq!(header(github, "x-bruhs-app-host"), Some("api.github.com"));
 
-    let jira = &requests[1];
-    let basic = bruhs_models::base64::STANDARD.encode(format!("me@acme.test:{token}"));
-    assert_eq!(
-        header(jira, "authorization"),
-        Some(format!("Basic {basic}").as_str())
-    );
-    assert_eq!(header(jira, "x-bruhs-app-host"), Some("acme.atlassian.net"));
-
-    let linear = &requests[2];
+    let linear = &requests[1];
     assert_eq!(header(linear, "authorization"), Some(token.as_str()));
     assert_eq!(header(linear, "x-bruhs-app-host"), Some("api.linear.app"));
 
-    let shopify = &requests[3];
-    assert_eq!(
-        header(shopify, "x-shopify-access-token"),
-        Some(token.as_str())
-    );
-    assert_eq!(header(shopify, "authorization"), None);
-    assert_eq!(
-        header(shopify, "x-bruhs-app-host"),
-        Some("acme.myshopify.com")
-    );
-
-    let trello = &requests[4];
-    assert_eq!(
-        header(trello, "authorization"),
-        Some(
-            format!(r#"OAuth oauth_consumer_key="trellokey1234", oauth_token="{token}""#).as_str()
-        )
-    );
+    let figma = &requests[2];
+    assert_eq!(header(figma, "x-figma-token"), Some(token.as_str()));
+    assert_eq!(header(figma, "authorization"), None);
+    assert_eq!(header(figma, "x-bruhs-app-host"), Some("api.figma.com"));
 }
 
 #[tokio::test]
 async fn echoed_tokens_never_come_back() {
     let (server, http) = upstream().await;
     let (token, core) = canary();
-    let account = params(&[("site", "acme"), ("email", "me@acme.test")]);
-    let basic = bruhs_models::base64::STANDARD.encode(format!("me@acme.test:{token}"));
+    let account = params(&[]);
+    let base64 = bruhs_models::base64::STANDARD.encode(&token);
     let json_escaped = |text: &str| text.replace('/', "\\/");
     let unicode_escaped = token.replacen('A', "\\u0041", 1);
     let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
     assert_ne!(encoded, token);
     // Raw text, so the escapes reach Bruhs exactly as an app would send them.
     let body = format!(
-        r#"{{"error": "bad token {token}", "auth": "Bearer {token}", "basic": "{basic}", "slashed": "Basic {slashed}", "escaped": "{unicode_escaped}", "{token}": "as a key", "nested": [{{"deep": "x {escaped_token} y"}}]}}"#,
-        slashed = json_escaped(&basic),
+        r#"{{"error": "bad token {token}", "auth": "Bearer {token}", "base64": "{base64}", "slashed": "{slashed}", "escaped": "{unicode_escaped}", "{token}": "as a key", "nested": [{{"deep": "x {escaped_token} y"}}]}}"#,
+        slashed = json_escaped(&base64),
         escaped_token = json_escaped(&token),
     );
     Mock::given(method("GET"))
@@ -148,27 +119,27 @@ async fn echoed_tokens_never_come_back() {
                 .insert_header("set-cookie", format!("s={token}").as_str())
                 .insert_header(
                     "link",
-                    format!("<https://acme.atlassian.net/next?t={encoded}>; rel=\"next\"").as_str(),
+                    format!("<https://api.github.com/next?t={encoded}>; rel=\"next\"").as_str(),
                 )
-                .insert_header("location", format!("https://x.test/?b={basic}").as_str())
+                .insert_header("location", format!("https://x.test/?b={base64}").as_str())
                 .insert_header("x-ratelimit-remaining", "41"),
         )
         .mount(&server)
         .await;
     let reply = http
         .raw(
-            app("jira"),
+            app("github"),
             &account,
             &secret(&token),
             "GET",
-            "/rest/api/3/myself",
+            "/user",
             None,
         )
         .await
         .unwrap();
     assert_eq!(reply.status, 401);
     assert_eq!(reply.body["error"], json!("bad token [redacted]"));
-    for field in ["auth", "basic", "slashed", "escaped"] {
+    for field in ["auth", "base64", "slashed", "escaped"] {
         let value = reply.body[field].as_str().unwrap();
         assert!(value.contains("[redacted]"), "{field}: {value}");
     }
@@ -180,7 +151,7 @@ async fn echoed_tokens_never_come_back() {
     assert!(reply.headers["location"].contains("[redacted]"));
     assert_eq!(reply.headers["x-ratelimit-remaining"], "41");
     let wire = serde_json::to_string(&reply).unwrap();
-    for leaked in [&token, &core, &basic, &encoded, &json_escaped(&token)] {
+    for leaked in [&token, &core, &base64, &encoded, &json_escaped(&token)] {
         assert!(!wire.contains(leaked.as_str()), "leaked {leaked}");
     }
 }
@@ -656,8 +627,13 @@ async fn declared_hosts_that_resolve_here_are_refused() {
     );
     let addresses = resolves(&resolver, "api.github.com").await.unwrap();
     assert_eq!(addresses, vec!["140.82.112.6:443".parse().unwrap()]);
-    let addresses = resolves(&resolver, "acme.atlassian.net").await.unwrap();
-    assert_eq!(addresses.len(), 1);
+    for host in ["acme.atlassian.net", "acme.myshopify.com"] {
+        assert!(resolves(&resolver, host)
+            .await
+            .unwrap_err()
+            .is::<HostRefused>());
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(!refused_address("140.82.112.6".parse().unwrap()));
 
     let own = crate::local_tools::interface_addresses_for_tests();
@@ -775,7 +751,7 @@ async fn a_guarded_client_never_connects_to_a_refused_answer() {
 }
 
 static EVIL: AppConnector = AppConnector {
-    host: AppHost::Fixed("evil.com"),
+    host: "evil.com",
     ..CONNECTORS[0]
 };
 
@@ -809,42 +785,34 @@ async fn the_system_client_refuses_http_and_other_hosts() {
     assert!(matches!(undeclared, Err(AppsError::Refused(m)) if m == APP_HOST_REFUSED));
     for site in ["evil.com/x", "evil.com", "a@b", ""] {
         let account = params(&[("site", site), ("email", "me@acme.test")]);
-        let built = app_url(
-            app("jira"),
-            &account,
-            "/rest/api/3/myself",
-            &BTreeMap::new(),
-        );
+        let built = app_url(app("github"), &account, "/user", &BTreeMap::new());
         assert!(
             matches!(built, Err(AppsError::Refused(m)) if m == APP_HOST_REFUSED),
             "{site}"
         );
     }
     let built = app_url(
-        app("jira"),
-        &params(&[("site", "Acme")]),
-        "/rest/api/3/myself",
+        app("github"),
+        &params(&[]),
+        "/user",
         &BTreeMap::from([("jql".to_owned(), json!("a b&c=d"))]),
     )
     .unwrap();
     assert_eq!(
         built.as_str(),
-        "https://acme.atlassian.net/rest/api/3/myself?jql=a+b%26c%3Dd"
+        "https://api.github.com/user?jql=a+b%26c%3Dd"
     );
 }
 
 #[test]
 fn secret_strings_cover_every_form_of_the_token() {
     let (token, _) = canary();
-    let account = params(&[("site", "acme"), ("email", "me@acme.test")]);
-    let strings = secret_strings(app("jira"), &account, &secret(&token));
+    let strings = secret_strings(app("github"), &secret(&token));
     let strings: Vec<&str> = strings.iter().map(|text| text.as_str()).collect();
-    let basic = bruhs_models::base64::STANDARD.encode(format!("me@acme.test:{token}"));
     let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
     for form in [
         token.clone(),
-        basic.clone(),
-        format!("Basic {basic}"),
+        format!("Bearer {token}"),
         token.replace('/', "\\/"),
         encoded,
         token
@@ -864,19 +832,13 @@ fn secret_strings_cover_every_form_of_the_token() {
         bruhs_models::base64::URL_SAFE,
         bruhs_models::base64::URL_SAFE_NO_PAD,
     ] {
-        for plain in [token.clone(), format!("me@acme.test:{token}")] {
-            let form = engine.encode(&plain);
-            assert!(strings.contains(&form.as_str()), "missing base64 {form}");
-        }
+        let form = engine.encode(&token);
+        assert!(strings.contains(&form.as_str()), "missing base64 {form}");
     }
     assert!(strings.iter().all(|text| text.len() >= 8));
 
-    let mut trello = secret(&token);
-    trello.key = Some(Zeroizing::new("trellokey1234".to_owned()));
-    let strings = secret_strings(app("trello"), &params(&[]), &trello);
-    assert!(strings.iter().any(|text| text.as_str() == "trellokey1234"));
     // Too short to scrub safely, so never listed (the catalog refuses them).
-    let strings = secret_strings(app("github"), &params(&[]), &secret("short"));
+    let strings = secret_strings(app("github"), &secret("short"));
     assert!(!strings.iter().any(|text| text.as_str() == "short"));
 }
 

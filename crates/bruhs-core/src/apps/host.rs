@@ -194,31 +194,13 @@ impl AppsHost {
         self.vault.vault_create(create).await.map_err(vault_error)
     }
 
-    /// Replaces an account's token (and Trello's key, else the stored one
-    /// is kept) once the new one passes the test call and names the same
-    /// account. Its name, scope, params and grants stay.
+    /// Replace the token only after verifying the account identity.
     pub async fn replace(&self, id: &str, replace: AppReplace) -> Result<VaultEntry, AppsError> {
         let AppReplace { token, key } = replace;
         let (token, key) = (Zeroizing::new(token), key.map(Zeroizing::new));
         let (entry, meta, connector) = self.app_entry(id).await?;
-        let token = checked(connector, "token", &token)?;
-        let key = match key {
-            Some(key) => Some(checked(connector, "key", &key)?),
-            None => None,
-        };
-        // A new token alone keeps the stored key, which its test needs too.
-        let needs_key = connector.params.iter().any(|param| param.id == "key");
-        let mut secret = match key {
-            Some(key) => AppSecret {
-                token,
-                key: Some(key),
-            },
-            None if needs_key => AppSecret {
-                token,
-                key: self.resolve(&entry.id).await?.key,
-            },
-            None => AppSecret { token, key: None },
-        };
+        let mut secret = app_secret(connector, &token, key.as_deref().map(String::as_str))?;
+        drop((token, key));
         let account = self
             .test(connector, &meta.params, &secret)
             .await
@@ -545,7 +527,7 @@ impl AppsHost {
                 | AppsError::MailSync(_)
                 | AppsError::Vault(_) => TestFailure::Unexpected,
             })?;
-        test_account(connector, params, reply.status, &reply.body)
+        test_account(connector, reply.status, &reply.body)
     }
 }
 
@@ -570,22 +552,17 @@ fn account_params(
     Ok(params)
 }
 
-/// A new account's token and key, trimmed and checked. A key is required
-/// exactly when the app takes one.
+/// All supported apps accept only a token.
 fn app_secret(
     connector: &AppConnector,
     token: &str,
     key: Option<&str>,
 ) -> Result<AppSecret, AppsError> {
     let token = checked(connector, "token", token)?;
-    let takes_key = connector.params.iter().any(|param| param.id == "key");
-    let key = match (takes_key, key) {
-        (true, Some(key)) => Some(checked(connector, "key", key)?),
-        (true, None) => return Err(AppsError::Invalid(bruhs_models::apps::ENTER_TOKEN)),
-        (false, Some(_)) => return Err(AppsError::Invalid(INVALID_ENTRY)),
-        (false, None) => None,
-    };
-    Ok(AppSecret { token, key })
+    if key.is_some() {
+        return Err(AppsError::Invalid(INVALID_ENTRY));
+    }
+    Ok(AppSecret { token, key: None })
 }
 
 /// One secret param, trimmed and checked by the app's rules.
