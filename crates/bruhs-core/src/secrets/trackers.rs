@@ -17,69 +17,26 @@ impl SecretStore {
         credential_name: &str,
         key: &str,
     ) -> DeliveryResult<Issue> {
+        if config.provider != TrackerProvider::Linear {
+            return Err(DeliveryError::Invalid(
+                "This issue tracker is no longer supported.".into(),
+            ));
+        }
         let token = self.find(project, credential_name).await.map_err(|_| DeliveryError::Storage("Could not unlock this project's tracker credential. Unlock the OS keychain and retry.".into()))?.filter(|token| !token.is_empty()).ok_or_else(|| DeliveryError::Invalid("Save the tracker API token in this project's Delivery → Issue tracker settings.".into()))?;
         let authorization = Zeroizing::new(if config.oauth {
             format!("Bearer {}", token.as_str())
-        } else if config.provider == TrackerProvider::Jira {
-            format!(
-                "Basic {}",
-                bruhs_models::base64::STANDARD.encode(format!(
-                    "{}:{}",
-                    config.email,
-                    token.as_str()
-                ))
-            )
         } else {
             token.to_string()
         });
         let mut header = reqwest::header::HeaderValue::from_str(&authorization).map_err(|_| DeliveryError::Invalid("The saved tracker token is not a valid HTTP credential. Replace it in Settings, Vault.".into()))?;
         header.set_sensitive(true);
-        let api_origin = if config.provider == TrackerProvider::Jira && config.oauth {
-            let response = client.get("https://api.atlassian.com/oauth/token/accessible-resources").header(reqwest::header::AUTHORIZATION, header.clone()).header(reqwest::header::ACCEPT, "application/json").send().await.map_err(|_| DeliveryError::Command("Atlassian site discovery failed. Check the OAuth token and network connection.".into()))?;
-            let resources = tracker_json(response, &token, &authorization).await?;
-            jira_oauth_origin(&config.origin, &resources)?
-        } else {
-            config.origin.clone()
-        };
-        let mut request = match config.provider {
-            TrackerProvider::Linear => client.post(format!("{}/graphql",config.origin)).json(&json!({"query":"query BruhsIssue($id: String!) { issue(id: $id) { identifier title description url number } }","variables":{"id":key}})),
-            TrackerProvider::Jira => client.get(format!("{}/rest/api/3/issue/{key}",api_origin)).query(&[("fields","summary,description")]),
-        };
-        request = request
+        let request = client.post(format!("{}/graphql",config.origin)).json(&json!({"query":"query BruhsIssue($id: String!) { issue(id: $id) { identifier title description url number } }","variables":{"id":key}}))
             .header(reqwest::header::AUTHORIZATION, header)
             .header(reqwest::header::ACCEPT, "application/json");
         let response = request.send().await.map_err(|_| DeliveryError::Command("The tracker could not be reached. Check its origin, TLS certificate, sign-in and network connection.".into()))?;
         let value = tracker_json(response, &token, &authorization).await?;
-        decode_issue(config, key, &value)
+        decode_issue(key, &value)
     }
-}
-fn jira_oauth_origin(site: &str, resources: &Value) -> DeliveryResult<String> {
-    let mut matches = resources
-        .as_array()
-        .ok_or_else(|| DeliveryError::Command("Atlassian returned unreadable site access.".into()))?
-        .iter()
-        .filter(|resource| {
-            resource["url"]
-                .as_str()
-                .is_some_and(|url| url.trim_end_matches('/') == site)
-        });
-    let resource=matches.next().ok_or_else(||DeliveryError::Invalid("The OAuth token does not grant access to this Jira site. Connect that site or use its account email and API token.".into()))?;
-    let id = resource["id"]
-        .as_str()
-        .and_then(|id| bruhs_models::Uuid::parse_str(id).ok())
-        .ok_or_else(|| {
-            DeliveryError::Command("Atlassian returned an invalid Jira cloud ID.".into())
-        })?;
-    if matches.any(|other| {
-        other["id"]
-            .as_str()
-            .is_some_and(|other| other != id.to_string())
-    }) {
-        return Err(DeliveryError::Command(
-            "Atlassian returned ambiguous site access. Connect this Jira site again.".into(),
-        ));
-    }
-    Ok(format!("https://api.atlassian.com/ex/jira/{id}"))
 }
 async fn tracker_json(
     mut response: reqwest::Response,
@@ -119,89 +76,27 @@ async fn tracker_json(
         .map_err(|_| DeliveryError::Command("The tracker returned invalid JSON.".into()))?;
     Ok(value)
 }
-fn decode_issue(config: &TrackerConfig, key: &str, value: &Value) -> DeliveryResult<Issue> {
+fn decode_issue(key: &str, value: &Value) -> DeliveryResult<Issue> {
     let missing = || {
         DeliveryError::Command("The tracker returned no readable issue. Check the identifier and the account's issue-read permission.".into())
     };
-    match config.provider {
-        TrackerProvider::Linear => {
-            if value
-                .get("errors")
-                .and_then(Value::as_array)
-                .is_some_and(|errors| !errors.is_empty())
-            {
-                return Err(DeliveryError::Command("Linear reported a GraphQL error. Check issue access and the saved API token; partial data was discarded.".into()));
-            }
-            let issue = &value["data"]["issue"];
-            if issue["identifier"].as_str() != Some(key) {
-                return Err(missing());
-            }
-            Ok(Issue {
-                number: issue["number"].as_u64().ok_or_else(missing)?,
-                title: format!("{key}: {}", issue["title"].as_str().ok_or_else(missing)?),
-                body: issue["description"].as_str().unwrap_or_default().into(),
-                url: issue["url"].as_str().ok_or_else(missing)?.into(),
-            })
-        }
-        TrackerProvider::Jira => {
-            if value["key"].as_str() != Some(key) {
-                return Err(missing());
-            }
-            let number = key
-                .rsplit_once('-')
-                .and_then(|(_, number)| number.parse::<u64>().ok())
-                .ok_or_else(missing)?;
-            let mut body = String::new();
-            adf_text(&value["fields"]["description"], &mut body);
-            Ok(Issue {
-                number,
-                title: format!(
-                    "{key}: {}",
-                    value["fields"]["summary"].as_str().ok_or_else(missing)?
-                ),
-                body,
-                url: format!("{}/browse/{key}", config.origin),
-            })
-        }
-    }
-}
-fn adf_text(node: &Value, output: &mut String) {
-    if let Some(text) = node.as_str() {
-        output.push_str(text);
-        return;
-    }
-    if let Some(text) = node["text"].as_str() {
-        output.push_str(text);
-    }
-    match node["type"].as_str() {
-        Some("hardBreak") => output.push('\n'),
-        Some("mention") => {
-            if let Some(text) = node["attrs"]["text"].as_str() {
-                output.push_str(text);
-            }
-        }
-        Some("emoji") => {
-            if let Some(text) = node["attrs"]["text"]
-                .as_str()
-                .or_else(|| node["attrs"]["shortName"].as_str())
-            {
-                output.push_str(text);
-            }
-        }
-        _ => {}
-    }
-    if let Some(children) = node["content"].as_array() {
-        for child in children {
-            adf_text(child, output);
-        }
-    }
-    if matches!(
-        node["type"].as_str(),
-        Some("paragraph" | "heading" | "listItem" | "blockquote" | "codeBlock" | "tableRow")
-    ) && !output.ends_with('\n')
+    if value
+        .get("errors")
+        .and_then(Value::as_array)
+        .is_some_and(|errors| !errors.is_empty())
     {
-        output.push('\n');
+        return Err(DeliveryError::Command("Linear reported a GraphQL error. Check issue access and the saved API token; partial data was discarded.".into()));
     }
+    let issue = &value["data"]["issue"];
+    if issue["identifier"].as_str() != Some(key) {
+        return Err(missing());
+    }
+    Ok(Issue {
+        number: issue["number"].as_u64().ok_or_else(missing)?,
+        title: format!("{key}: {}", issue["title"].as_str().ok_or_else(missing)?),
+        body: issue["description"].as_str().unwrap_or_default().into(),
+        url: issue["url"].as_str().ok_or_else(missing)?.into(),
+    })
 }
 
 #[cfg(test)]
@@ -277,72 +172,11 @@ mod tests {
         assert!(!serde_json::to_string(&issue).unwrap().contains(token));
     }
 
-    #[tokio::test]
-    async fn jira_http_contract_binds_basic_auth_to_the_configured_site_and_rejects_missing_context(
-    ) {
-        let (origin, request) = fixture(json!({"key":"OPS-7","fields":{"summary":"Fix issue intake","description":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Issue context"}]}]}}})).await;
-        let store = SecretStore::in_memory();
-        store
-            .save("/fixture", "jira", Zeroizing::new("fixture-token".into()))
-            .await
-            .unwrap();
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
-        let config = TrackerConfig {
-            provider: TrackerProvider::Jira,
-            origin,
-            email: "owner@example.com".into(),
-            oauth: false,
-        };
-        let issue = store
-            .read_tracker_issue(&client, "/fixture", &config, "jira", "OPS-7")
-            .await
-            .unwrap();
-        assert_eq!(issue.title, "OPS-7: Fix issue intake");
-        let request = request.await.unwrap();
-        assert!(request
-            .starts_with("GET /rest/api/3/issue/OPS-7?fields=summary%2Cdescription HTTP/1.1"));
-        assert!(request
-            .contains(&bruhs_models::base64::STANDARD.encode("owner@example.com:fixture-token")));
-        assert!(store
-            .read_tracker_issue(&client, "/other-project", &config, "jira", "OPS-7")
-            .await
-            .is_err());
-    }
     #[test]
-    fn jira_adf_and_graphql_errors_are_not_silently_dropped() {
-        let config = TrackerConfig {
-            provider: TrackerProvider::Jira,
-            origin: "https://team.atlassian.net".into(),
-            email: "owner@example.com".into(),
-            oauth: false,
-        };
-        let issue=decode_issue(&config,"ENG-42",&json!({"key":"ENG-42","fields":{"summary":"Finish intake","description":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello "},{"type":"mention","attrs":{"text":"@owner"}}]}]}}})).unwrap();
-        assert_eq!(issue.body, "Hello @owner\n");
+    fn linear_graphql_errors_are_not_silently_dropped() {
         assert!(decode_issue(
-            &TrackerConfig {
-                provider: TrackerProvider::Linear,
-                ..config
-            },
             "ENG-42",
             &json!({"data":{"issue":{}},"errors":[{"message":"denied"}]})
-        )
-        .is_err());
-    }
-    #[test]
-    fn jira_oauth_selects_only_the_owner_configured_site() {
-        let resources = json!([{"url":"https://other.atlassian.net","id":"440527fc-033e-45a5-931b-a2244027d06a"},{"url":"https://team.atlassian.net","id":"d3f9fcd9-2741-4bc2-b34b-140917077a68"}]);
-        assert_eq!(
-            jira_oauth_origin("https://team.atlassian.net", &resources).unwrap(),
-            "https://api.atlassian.com/ex/jira/d3f9fcd9-2741-4bc2-b34b-140917077a68"
-        );
-        assert!(jira_oauth_origin("https://missing.atlassian.net", &resources).is_err());
-        assert!(jira_oauth_origin(
-            "https://team.atlassian.net",
-            &json!([{"url":"https://team.atlassian.net","id":"../../another"}])
         )
         .is_err());
     }

@@ -9,13 +9,9 @@ use std::{
 use zeroize::Zeroizing;
 
 pub(crate) fn credential_name(config: &TrackerConfig) -> String {
-    let provider = match config.provider {
-        TrackerProvider::Linear => "Linear",
-        TrackerProvider::Jira => "Jira",
-    };
     // Changing the destination or identity never reuses a credential approved for another account.
     format!(
-        "{provider} issue intake {} {} {}",
+        "Linear issue intake {} {} {}",
         config.origin,
         config.email,
         if config.oauth { "OAuth" } else { "API token" }
@@ -25,7 +21,7 @@ pub(crate) fn credential_name(config: &TrackerConfig) -> String {
 fn validated_config(mut config: TrackerConfig) -> DeliveryResult<TrackerConfig> {
     let url = url::Url::parse(config.origin.trim()).map_err(|_| {
         DeliveryError::Invalid(
-            "Enter the tracker's HTTPS origin, such as https://example.atlassian.net.".into(),
+            "Enter the tracker's HTTPS origin, such as https://api.linear.app.".into(),
         )
     })?;
     if url.scheme() != "https"
@@ -42,20 +38,15 @@ fn validated_config(mut config: TrackerConfig) -> DeliveryResult<TrackerConfig> 
         ));
     }
     config.origin = url.as_str().trim_end_matches('/').to_owned();
-    config.email = config.email.trim().to_owned();
-    if config.email.contains(['\0', '\r', '\n']) {
+    if config.provider != TrackerProvider::Linear {
         return Err(DeliveryError::Invalid(
-            "Enter an account email without control characters.".into(),
+            "This issue tracker is no longer supported.".into(),
         ));
     }
-    if config.provider == TrackerProvider::Linear {
-        if config.origin != "https://api.linear.app" {
-            return Err(DeliveryError::Invalid("Linear issue intake uses https://api.linear.app. Issue links may use linear.app; credentials are sent only to the API origin.".into()));
-        }
-        config.email.clear();
-    } else if !config.oauth && (config.email.is_empty() || !config.email.contains('@')) {
-        return Err(DeliveryError::Invalid("Jira API-token sign-in requires the account email. Select OAuth only for a bearer access token.".into()));
+    if config.origin != "https://api.linear.app" {
+        return Err(DeliveryError::Invalid("Linear issue intake uses https://api.linear.app. Issue links may use linear.app; credentials are sent only to the API origin.".into()));
     }
+    config.email.clear();
     Ok(config)
 }
 
@@ -64,8 +55,6 @@ pub(crate) fn issue_reference(config: &TrackerConfig, reference: &str) -> Delive
     let key = if reference.contains("://") {
         let url = url::Url::parse(reference)
             .map_err(|_| DeliveryError::Invalid("Enter a valid issue URL or identifier.".into()))?;
-        let origin = url::Url::parse(&config.origin)
-            .map_err(|_| DeliveryError::Invalid("Save tracker settings again.".into()))?;
         if url.scheme() != "https"
             || !url.username().is_empty()
             || url.password().is_some()
@@ -81,10 +70,6 @@ pub(crate) fn issue_reference(config: &TrackerConfig, reference: &str) -> Delive
                 let pieces = url.path_segments().ok_or_else(|| DeliveryError::Invalid("This Linear issue link has no identifier.".into()))?.collect::<Vec<_>>();
                 let position = pieces.iter().position(|part| *part == "issue").and_then(|index| pieces.get(index + 1)).ok_or_else(|| DeliveryError::Invalid("Use a Linear /issue/TEAM-123 link.".into()))?;
                 (*position).to_owned()
-            }
-            TrackerProvider::Jira if url.origin() == origin.origin() => {
-                let prefix = format!("{}/browse/", origin.path().trim_end_matches('/'));
-                url.path().strip_prefix(&prefix).filter(|key| !key.contains('/')).ok_or_else(|| DeliveryError::Invalid("Use a /browse/PROJECT-123 link from the configured Jira site.".into()))?.to_owned()
             }
             _ => return Err(DeliveryError::Invalid("This issue link does not belong to the selected tracker. Its host will not receive saved credentials.".into())),
         }
@@ -109,6 +94,17 @@ pub(crate) fn issue_reference(config: &TrackerConfig, reference: &str) -> Delive
     Ok(key)
 }
 
+/// Keep the remaining settings readable when an older file includes retired providers.
+fn tracker_configs_from_bytes(bytes: &[u8]) -> DeliveryResult<Vec<TrackerConfig>> {
+    let mut configs: Vec<TrackerConfig> = serde_json::from_slice(bytes).map_err(|_| {
+        DeliveryError::Storage(
+            "Tracker settings are unreadable. Restore their file before saving changes.".into(),
+        )
+    })?;
+    configs.retain(|config| config.provider == TrackerProvider::Linear);
+    Ok(configs)
+}
+
 impl DeliveryService {
     fn tracker_file(&self, project: &Path) -> PathBuf {
         let hash = Sha256::digest(project.to_string_lossy().as_bytes());
@@ -116,12 +112,7 @@ impl DeliveryService {
     }
     async fn tracker_configs(&self, project: &Path) -> DeliveryResult<Vec<TrackerConfig>> {
         match tokio::fs::read(self.tracker_file(project)).await {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
-                DeliveryError::Storage(
-                    "Tracker settings are unreadable. Restore their file before saving changes."
-                        .into(),
-                )
-            }),
+            Ok(bytes) => tracker_configs_from_bytes(&bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(error) => Err(DeliveryError::Storage(error.to_string())),
         }
@@ -234,35 +225,37 @@ mod tests {
     #[test]
     fn references_cannot_redirect_a_saved_credential() {
         let config = validated_config(TrackerConfig {
-            provider: TrackerProvider::Jira,
-            origin: "https://team.atlassian.net".into(),
-            email: "owner@example.com".into(),
-            oauth: false,
-        })
-        .unwrap();
-        assert_eq!(
-            issue_reference(&config, "https://team.atlassian.net/browse/ENG-42").unwrap(),
-            "ENG-42"
-        );
-        for reference in [
-            "https://other.atlassian.net/browse/ENG-42",
-            "https://owner:secret@team.atlassian.net/browse/ENG-42",
-            "ENG-42/../../",
-            "ENG-0",
-        ] {
-            assert!(issue_reference(&config, reference).is_err(), "{reference}");
-        }
-        let linear = validated_config(TrackerConfig {
             provider: TrackerProvider::Linear,
             origin: "https://api.linear.app".into(),
             email: String::new(),
             oauth: false,
         })
         .unwrap();
+        for reference in [
+            "https://other.test/issue/ENG-42",
+            "https://owner:secret@linear.app/issue/ENG-42",
+            "ENG-42/../../",
+            "ENG-0",
+        ] {
+            assert!(issue_reference(&config, reference).is_err(), "{reference}");
+        }
         assert_eq!(
-            issue_reference(&linear, "https://linear.app/team/issue/ENG-42/hello").unwrap(),
+            issue_reference(&config, "https://linear.app/team/issue/ENG-42/hello").unwrap(),
             "ENG-42"
         );
-        assert!(issue_reference(&linear, "https://linear.app.evil/issue/ENG-42").is_err());
+        assert!(issue_reference(&config, "https://linear.app.evil/issue/ENG-42").is_err());
+    }
+    #[test]
+    fn retired_tracker_settings_cannot_be_used_or_hide_linear() {
+        let old = r#"[
+            {"provider":"jira","origin":"https://example.test","email":"a@example.test"},
+            {"provider":"linear","origin":"https://api.linear.app","email":""}
+        ]"#;
+        let configs: Vec<TrackerConfig> = serde_json::from_str(old).unwrap();
+        assert!(validated_config(configs[0].clone()).is_err());
+        let mut configs = tracker_configs_from_bytes(old.as_bytes()).unwrap();
+        assert_eq!(configs.len(), 1);
+        assert!(validated_config(configs.remove(0)).is_ok());
+        assert!(tracker_configs_from_bytes(b"invalid").is_err());
     }
 }

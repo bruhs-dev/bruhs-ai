@@ -227,11 +227,11 @@ fn input_schema(name: &str) -> Value {
             vec!["command"],
         ),
         "delivery_read" => (
-            json!({"forge":forge,"query":{"type":"object","properties":{"type":{"enum":["pulls","pull","diff","line_comments","issue","tracker_issue","scripts"]},"number":{"type":"integer","minimum":1},"provider":{"enum":["linear","jira"]},"reference":string},"required":["type"]}}),
+            json!({"forge":forge,"query":{"type":"object","properties":{"type":{"enum":["pulls","pull","diff","line_comments","issue","tracker_issue","scripts"]},"number":{"type":"integer","minimum":1},"provider":{"enum":["linear"]},"reference":string},"required":["type"]}}),
             vec!["query"],
         ),
         "prepare_delivery" => (
-            json!({"forge":forge,"action":{"type":"object","description":"Prepare a typed delivery review. Read current PR head_oid first. Supply only fields for the chosen action.","properties":{"type":{"enum":["create_pull","commit_push_pull","review","comment","request_reviewers","merge","rebase_stack","merge_stack","merge_native_stack","lifecycle","start_issue","start_tracker_issue"]},"title":string,"body":string,"base":string,"head":string,"draft":{"type":"boolean"},"files":{"type":"array","items":string},"message":string,"number":{"type":"integer","minimum":1},"head_oid":string,"event":{"enum":["comment","approve","request_changes"]},"comments":{"type":"array","items":{"type":"object","properties":{"path":string,"line":{"type":"integer","minimum":1},"side":{"enum":["LEFT","RIGHT"]},"body":string},"required":["path","line","side","body"]}},"reviewers":{"type":"array","items":string},"method":{"enum":["merge","squash","rebase"]},"auto":{"type":"boolean"},"phase":{"enum":["setup","run","teardown"]},"branch":string,"run_setup":{"type":"boolean"},"provider":{"enum":["linear","jira"]},"reference":string},"required":["type"]},"timeout_seconds":{"type":"integer","minimum":1,"description":"Owner's execution time budget in seconds; this prepares a review only."}}),
+            json!({"forge":forge,"action":{"type":"object","description":"Prepare a typed delivery review. Read current PR head_oid first. Supply only fields for the chosen action.","properties":{"type":{"enum":["create_pull","commit_push_pull","review","comment","request_reviewers","merge","rebase_stack","merge_stack","merge_native_stack","lifecycle","start_issue","start_tracker_issue"]},"title":string,"body":string,"base":string,"head":string,"draft":{"type":"boolean"},"files":{"type":"array","items":string},"message":string,"number":{"type":"integer","minimum":1},"head_oid":string,"event":{"enum":["comment","approve","request_changes"]},"comments":{"type":"array","items":{"type":"object","properties":{"path":string,"line":{"type":"integer","minimum":1},"side":{"enum":["LEFT","RIGHT"]},"body":string},"required":["path","line","side","body"]}},"reviewers":{"type":"array","items":string},"method":{"enum":["merge","squash","rebase"]},"auto":{"type":"boolean"},"phase":{"enum":["setup","run","teardown"]},"branch":string,"run_setup":{"type":"boolean"},"provider":{"enum":["linear"]},"reference":string},"required":["type"]},"timeout_seconds":{"type":"integer","minimum":1,"description":"Owner's execution time budget in seconds; this prepares a review only."}}),
             vec!["action", "timeout_seconds"],
         ),
         "local_browser" => (
@@ -886,6 +886,17 @@ mod tests {
             .to_string()
             .contains("navigate/snapshot/click/click_at/type/key/scroll/fill"));
     }
+    #[test]
+    fn tracker_tools_offer_only_linear() {
+        for (tool, field) in [("delivery_read", "query"), ("prepare_delivery", "action")] {
+            let schema = input_schema(tool);
+            assert_eq!(
+                schema["properties"][field]["properties"]["provider"]["enum"],
+                json!(["linear"])
+            );
+        }
+    }
+
     #[test]
     fn forge_and_tracker_tools_prepare_without_an_owner_execution_capability() {
         let tools = catalogue(false).to_string();

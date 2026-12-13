@@ -28,7 +28,9 @@ pub struct ForgeRepository {
 #[serde(rename_all = "snake_case")]
 pub enum TrackerProvider {
     Linear,
-    Jira,
+    /// Decode existing delivery journals without enabling new issue reads.
+    #[serde(rename = "jira")]
+    Retired,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
