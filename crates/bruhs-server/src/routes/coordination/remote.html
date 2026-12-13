@@ -196,6 +196,9 @@ const ICON={
 let snapshot={tasks:[],specs:[],guest_proposals:[],wake_subscriptions:[],wakes:[]},board={cards:[],refreshing:false,link_error:null},selected=null,drawerMode=null,opener=null,busy=false,readRevision=0,boardRevision=0,pairRevision=0,events=null,token=local?'':sessionStorage.getItem('bruhs-task-token')||'',specDirty=false,renderedTask=null,wakeReview=null,boardTimer=null,archiveOpen=false,connected=false,guestOpened=false;
 const drafts=new Map(),seenStates=new Map();let notify=sessionStorage.getItem('bruhs-task-notifications')==='1';
 let projectFilter='';try{projectFilter=localStorage.getItem('bruhs-board-project')||''}catch{}
+// Desktop project changes may navigate this frame by fragment only.
+function workspaceProject(){return local?new URLSearchParams(location.hash.slice(1)).get('project'):null}
+projectFilter=workspaceProject()??projectFilter;
 const fail=e=>{$('error').textContent=e instanceof Error?e.message:String(e)};
 function element(tag,text,cls){const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n}
 function icon(name,cls){const span=element('span',undefined,cls);span.style.display='inline-flex';span.innerHTML=ICON[name];return span}
@@ -381,13 +384,15 @@ $('refresh-handoffs').onclick=()=>listHandoffs().catch(fail);
 /* Personal-task handoff: loading and reviewing never starts a provider. */
 let currentHandoff=null,handoffLoaded=false;
 function handoffId(){return local?new URLSearchParams(location.hash.slice(1)).get('handoff'):null}
-function clearHandoffView(){currentHandoff=null;handoffLoaded=false;$('handoff-summary').hidden=true;$('forget-handoff').hidden=true;$('handoff-status').hidden=true;$('compare-models').hidden=false;history.replaceState(null,'',location.pathname+location.search)}
+function clearHandoffView(clearHash=true){currentHandoff=null;handoffLoaded=false;$('handoff-summary').hidden=true;$('forget-handoff').hidden=true;$('handoff-status').hidden=true;$('compare-models').hidden=false;if(clearHash)history.replaceState(null,'',location.pathname+location.search)}
 async function loadHandoff(keepDraft=false){
  const id=handoffId();if(!id)return;
  try{
   const review=await request('/handoffs/'+encodeURIComponent(id)),h=review.handoff;
+  if(handoffId()!==id)return;
   if(h.started){
    await refresh();
+   if(handoffId()!==id)return;
    if(!snapshot.tasks.some(t=>t.id===h.started.task_id))throw new Error('This handoff already started, but its task is no longer available. No work was replayed.');
    currentHandoff=h;$('error').textContent='';openTask(h.started.task_id,null);return;
   }
@@ -667,6 +672,17 @@ async function listen(){
 $('refresh').onclick=async()=>{if(await refresh()){$('error').textContent='';listen();await loadHandoff(true)}};$('pair').onsubmit=async e=>{e.preventDefault();token=$('token').value;const attempt=++pairRevision,rev=++readRevision;events?.abort();try{const next=await request('/tasks');if(attempt!==pairRevision)return;sessionStorage.setItem('bruhs-task-token',token);$('token').value='';$('error').textContent='';if(rev===readRevision)showSnapshot(next);listen();refreshBoard()}catch(e){if(attempt!==pairRevision)return;token='';fail(e)}};
 $('disconnect').onclick=()=>{++pairRevision;++readRevision;++boardRevision;events?.abort();sessionStorage.removeItem('bruhs-task-token');token='';connected=false;snapshot={tasks:[],specs:[],guest_proposals:[]};board={cards:[],refreshing:false};closeDrawer(false);render();$('pair').hidden=false;$('disconnect').hidden=true;$('status').textContent='Disconnected'};
 $('notify').hidden=!('Notification'in window);$('notify').onclick=async()=>{try{const permission=await Notification.requestPermission();notify=permission==='granted';sessionStorage.setItem('bruhs-task-notifications',notify?'1':'0');$('notify').textContent=notify?'Notifications enabled':'Enable notifications';$('status').textContent=notify?'Task attention notifications are enabled.':'Notifications are unavailable or were not allowed.'}catch(e){fail(e)}};
+addEventListener('hashchange',()=>{
+ if(!local)return;
+ const project=workspaceProject();
+ if(project!==null){
+  if(currentHandoff){clearHandoffView(false);closeDrawer(false);$('title').value='';$('prompt').value='';$('project').value=''}
+  if(!$('prompt').value&&!$('title').value)$('project').value=project;
+  projectFilter=project;renderBoard();renderHeader();
+ }else if(handoffId()){
+  handoffLoaded=false;loadHandoff();
+ }
+});
 const guestLink=local?null:new URLSearchParams(location.hash.slice(1)).get('guest');
 if(guestLink&&/^[a-f0-9]{64}$/.test(guestLink)){history.replaceState(null,'',location.pathname+location.search);token='';$('token').value=guestLink;}
 $('pair').hidden=local||Boolean(token);if(local||token){refresh().then(async()=>{listen();await loadHandoff();if(local&&connected&&location.hash==='#access')$('open-access').click();const id=local?new URLSearchParams(location.hash.slice(1)).get('task'):null;if(id){if(snapshot.tasks.some(task=>task.id===id))openTask(id,null);else fail('The source task is no longer available. Retained delivery receipts keep their copied source details.')}})}else render();

@@ -4468,11 +4468,15 @@ impl Render for Workspace {
             self.workbench_panel = Some(panel);
         }
         if self.active_view == AppView::Workbench {
-            if let (Some(id), Some(panel)) = (
-                self.work_item_handoff.open.take(),
-                self.workbench_panel.as_ref(),
-            ) {
-                panel.update(cx, |panel, cx| panel.open_handoff(&id, window, cx));
+            if let Some(panel) = self.workbench_panel.as_ref() {
+                let handoff = self.work_item_handoff.open.take();
+                let project = self
+                    .selected_project_id
+                    .as_deref()
+                    .and_then(|id| self.project_list.project_path(id));
+                panel.update(cx, |panel, cx| {
+                    panel.follow_project(project, handoff.as_ref(), window, cx)
+                });
             }
         }
         self.schedule_inbox_snooze_wake(cx);

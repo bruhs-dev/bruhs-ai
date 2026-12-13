@@ -35,8 +35,20 @@ iframe{border:0;width:100%;flex:1;min-height:0}button{font:inherit}
 const panel=document.getElementById('panel');let pendingTask=null,panelReady=false;
 // The desktop app shows this page top-level in its own web view, which offers window.ipc.
 const desktopComposer=parent===window&&typeof window.ipc?.postMessage==='function';
-function deliverTask(){if(!panelReady)return;if(pendingTask&&panel.getAttribute('src')==='/api/coordination/ui'){panel.contentWindow.postMessage(pendingTask,location.origin);pendingTask=null}if(desktopComposer)panel.contentWindow.postMessage({type:'bruhs:composer-bridge-ready'},location.origin)}
-function select(){const links=[...document.querySelectorAll('nav a')],taskDelivery=new URLSearchParams(location.hash.slice(1)).get('delivery'),choice=links.find(a=>a.hash===(taskDelivery?'#delivery':location.hash))||links[0];for(const a of links){if(a===choice)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}const taskHash=choice.hash==='#tasks'&&/^#(?:handoff|task)=/.test(location.hash)?location.hash:'';const source=choice.dataset.src+(taskDelivery?'?task='+encodeURIComponent(taskDelivery):taskHash);if(panel.getAttribute('src')!==source){panelReady=false;panel.src=source}else deliverTask();panel.title='Workbench '+choice.textContent.toLowerCase()}
+function deliverTask(){if(!panelReady)return;if(pendingTask&&panel.getAttribute('src').split('#')[0]==='/api/coordination/ui'){panel.contentWindow.postMessage(pendingTask,location.origin);pendingTask=null}if(desktopComposer)panel.contentWindow.postMessage({type:'bruhs:composer-bridge-ready'},location.origin)}
+let projectHash='';
+function select(){
+ const links=[...document.querySelectorAll('nav a')],hash=location.hash;
+ const taskDelivery=new URLSearchParams(hash.slice(1)).get('delivery');
+ const choice=links.find(a=>a.hash===(taskDelivery?'#delivery':hash))||links[0];
+ for(const a of links){if(a===choice)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+ // Keep the desktop folder (including an explicit All projects) within this window.
+ if(hash.startsWith('#project='))projectHash=hash;
+ const taskHash=choice.hash==='#tasks'?(/^#(?:handoff|task)=/.test(hash)?hash:projectHash):'';
+ const source=choice.dataset.src+(taskDelivery?'?task='+encodeURIComponent(taskDelivery):taskHash);
+ if(panel.getAttribute('src')!==source){panelReady=false;panel.src=source}else deliverTask();
+ panel.title='Workbench '+choice.textContent.toLowerCase()
+}
 panel.addEventListener('load',()=>{
  panelReady=true;deliverTask();
  if(desktopComposer&&panel.getAttribute('src')==='/api/agent-extensions/ui#usage'){

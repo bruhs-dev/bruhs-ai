@@ -1557,6 +1557,33 @@ mod tests {
     }
 
     #[test]
+    fn project_run_status_uses_the_latest_started_handoff_for_the_exact_task() {
+        runtime().block_on(async {
+            let base = serve(vec![
+                ("200 OK", r#"[
+                    {"id":"unrelated","item_id":"another","title":"Check","created_at":5,"task_id":"other"},
+                    {"id":"draft","item_id":"mine","title":"Check","created_at":4,"task_id":null},
+                    {"id":"latest","item_id":"mine","title":"Check","created_at":3,"task_id":"run"},
+                    {"id":"old","item_id":"mine","title":"Check","created_at":1,"task_id":"prior"}
+                ]"#),
+                ("200 OK", r#"{"revision":1,"cards":[{
+                    "id":"run","title":"Check","lane":"building",
+                    "status":{"label":"Working","tone":"info","busy":true},
+                    "project_path":"/repo","pulls":[],"model":"test","model_label":"Test",
+                    "relationship":"root","children":0,"active_children":0,
+                    "verifications":0,"approvals":0,"archived":false,"updated_at":3
+                }]}"#),
+                ("200 OK", "[]"),
+            ]).await;
+            let client = ServerClient::new(&base, &base).unwrap();
+            let (id, label) = client.latest_work_item_run("mine").await.unwrap().unwrap();
+            assert_eq!(id.to_string(), "latest");
+            assert_eq!(label, "Working · /repo");
+            assert_eq!(client.latest_work_item_run("mine").await.unwrap(), None);
+        });
+    }
+
+    #[test]
     fn a_failure_status_is_typed_and_never_shows_the_body() {
         runtime().block_on(async {
             let base = serve(vec![(

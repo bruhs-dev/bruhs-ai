@@ -122,6 +122,37 @@ fn project_migration_keeps_personal_and_same_named_checkouts_distinct(
 }
 
 #[gpui::test]
+fn project_workbench_filter_encodes_the_folder_in_the_fragment(cx: &mut gpui::TestAppContext) {
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    let path = "/tmp/Tea & Coffee #1+雪";
+    workspace.update_in(cx, |ws, window, cx| {
+        let project = DesktopProjectLocation {
+            path: path.into(),
+            name: "Tea".into(),
+        };
+        ws.active_project = Some(project.clone());
+        ws.remember_project(project, cx);
+        ws.activate_sidebar_view(AppView::Workbench, window, cx);
+    });
+    cx.run_until_parked();
+    workspace.update_in(cx, |ws, _, cx| {
+        let url = ws
+            .workbench_panel
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .current_url(cx)
+            .unwrap();
+        let url = reqwest::Url::parse(&url).unwrap();
+        assert!(url.query().is_none());
+        assert_eq!(
+            url.fragment(),
+            Some("project=%2Ftmp%2FTea+%26+Coffee+%231%2B%E9%9B%AA")
+        );
+    });
+}
+
+#[gpui::test]
 fn project_task_links_restore_the_folder_and_clear_hidden_filters(cx: &mut gpui::TestAppContext) {
     use crate::views::workspace::tasks_sidebar_ui::TaskView;
     let (workspace, cx, _, code) = thread_menu_workspace(cx);

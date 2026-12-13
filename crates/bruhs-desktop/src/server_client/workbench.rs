@@ -2,6 +2,30 @@ use super::{ServerClient, ServerError};
 use bruhs_models::coordination::{CoordinationCommand, CoordinationSnapshot};
 
 impl ServerClient {
+    /// Read only retained handoff summaries and board cards, never full transcripts.
+    pub async fn latest_work_item_run(
+        &self,
+        item_id: &str,
+    ) -> Result<Option<(bruhs_models::ids::ThreadId, String)>, ServerError> {
+        use bruhs_models::workbench_handoff::WorkItemHandoffSummary;
+        let summaries: Vec<WorkItemHandoffSummary> =
+            self.get_json("/api/coordination/handoffs").await?;
+        let Some((id, task_id)) = summaries
+            .into_iter()
+            .filter(|summary| summary.item_id == item_id)
+            .find_map(|summary| summary.task_id.map(|task| (summary.id, task)))
+        else {
+            return Ok(None);
+        };
+        let board: bruhs_models::coordination::board::TaskBoard =
+            self.get_json("/api/coordination/board").await?;
+        Ok(board
+            .cards
+            .into_iter()
+            .find(|card| card.id == task_id)
+            .map(|card| (id, format!("{} · {}", card.status.label, card.project_path))))
+    }
+
     pub async fn prepare_work_item_handoff(
         &self,
         request: &bruhs_models::workbench_handoff::WorkItemHandoffRequest,

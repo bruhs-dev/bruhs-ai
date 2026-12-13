@@ -116,6 +116,24 @@ fn native_work_item_handoff_pointer_keyboard_and_late_response_preserve_the_pers
                 }),
                 updated_at: EpochMs::new(42).unwrap(),
             }];
+            if activation == "pointer" {
+                workspace.remember_project(
+                    DesktopProjectLocation {
+                        path: "/task/checkout".into(),
+                        name: "Project".into(),
+                    },
+                    cx,
+                );
+                workspace.work_items[0].project_id = Some(
+                    workspace
+                        .project_list
+                        .project_id("/task/checkout")
+                        .unwrap()
+                        .to_owned(),
+                );
+            } else if activation == "Enter" {
+                workspace.work_items[0].project_id = Some("personal".into());
+            }
             workspace.current_model = "codex/fixture-model".into();
             workspace.permission_mode = PermissionMode::Plan;
             workspace.active_project = Some(DesktopProjectLocation {
@@ -166,7 +184,12 @@ fn native_work_item_handoff_pointer_keyboard_and_late_response_preserve_the_pers
         });
         let request = requests.try_recv().unwrap();
         assert_eq!(request.item, original);
-        assert_eq!(request.project_path, "/selected/native/project");
+        let expected_path = match activation {
+            "pointer" => "/task/checkout",
+            "Enter" => "",
+            _ => "/selected/native/project",
+        };
+        assert_eq!(request.project_path, expected_path);
         assert_eq!(request.model, "codex/fixture-model");
         assert_eq!(request.effort.as_deref(), Some("high"));
         assert_eq!(request.permission_mode, PermissionMode::Plan);

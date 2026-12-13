@@ -68,5 +68,10 @@ class ProviderIdentityTests(unittest.TestCase):
             self.assertEqual((workspace / "outcome.txt").read_text(), "fixture-parent-session")
 
 
+class ProjectNavigationTests(unittest.TestCase):
+    def test_task_board_keeps_desktop_project_across_tool_switches(self) -> None:
+        subprocess.run(["node", "bench/workbench/project_navigation.cjs"], cwd=ROOT, check=True)
+
+
 if __name__ == "__main__":
     unittest.main()

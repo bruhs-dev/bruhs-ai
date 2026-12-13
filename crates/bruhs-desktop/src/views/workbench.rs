@@ -43,6 +43,7 @@ pub struct WorkbenchPanel {
     preview: Entity<PreviewPanelView>,
     /// bruhs-server, whose own pages alone may offer a draft.
     server_base: String,
+    workspace_project: Option<String>,
     _events: Subscription,
     _page_messages: Task<()>,
 }
@@ -90,6 +91,7 @@ impl WorkbenchPanel {
         Self {
             preview,
             server_base,
+            workspace_project: None,
             _events: events,
             _page_messages,
         }
@@ -118,7 +120,38 @@ impl WorkbenchPanel {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<'_, Self>) {
         self.preview.update(cx, |p, _| p.set_shown(shown));
     }
-    pub fn open_handoff(
+    /// Only a change of workspace project overrides a manual board filter.
+    /// Use a fragment so the folder is never part of an HTTP request.
+    pub fn follow_project(
+        &mut self,
+        project: Option<&str>,
+        handoff: Option<&bruhs_models::ids::ThreadId>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.workspace_project.as_deref() == project && handoff.is_none() {
+            return;
+        }
+        self.workspace_project = project.map(str::to_owned);
+        if let Some(id) = handoff {
+            self.open_handoff(id, window, cx);
+            return;
+        }
+        let base = format!(
+            "{}/api/workbench/ui",
+            self.server_base.trim_end_matches('/')
+        );
+        if let Ok(mut url) = reqwest::Url::parse(&base) {
+            url.query_pairs_mut()
+                .append_pair("project", project.unwrap_or_default());
+            let fragment = url.query().unwrap_or_default();
+            self.preview.update(cx, |preview, cx| {
+                preview.go_to(&format!("{base}#{fragment}"), window, cx);
+            });
+        }
+    }
+
+    fn open_handoff(
         &mut self,
         id: &bruhs_models::ids::ThreadId,
         window: &mut Window,

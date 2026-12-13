@@ -11,7 +11,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
-- Use the same local project in Chat, Tasks and Knowledge. Personal projects still work without a folder.
+- Use the same local project in Chat, Tasks, Knowledge and Workbench. Tasks can open agent work in their own checkout, and you can check a run from the original task. Personal projects still work without a folder.
 - The desktop Apps popup now lists nine apps in one flat list. Find Calendar and Meetings under Agenda, Whiteboards under Knowledge, Crew and Workflows under Agents, and Terminal under Workbench.
 
 ### Removed
