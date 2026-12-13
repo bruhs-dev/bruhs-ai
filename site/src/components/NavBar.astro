@@ -28,8 +28,7 @@ const here = (href: string) => (href === path ? "page" : undefined);
         <Icon name="github" size={21} />
       </a>
       {scenic ? (
-        path === "/download" ? <a class="btn back" href="/">← Home</a> :
-          <a class="btn back" href="/download">Download ↓</a>
+        <a class="btn download" href="/download" aria-current={here("/download")}>Download</a>
       ) : (
         <>
           <a class="btn btn-primary" href="/download" aria-current={here("/download")}>Download</a>
@@ -95,13 +94,13 @@ const here = (href: string) => (href === path ? "page" : undefined);
   .nav[data-scenic] .brand { font-size: clamp(20px, 2.05vw, 32px); font-weight: 750; letter-spacing: -.055em; gap: .35em; }
   .nav[data-scenic] .brand img { width: 1.26em; height: auto; }
   .nav[data-scenic] .nav-actions { gap: clamp(4px, 1.3vw, 24px); }
-  .back { border: 1px solid #63554a; background: #151310; font-weight: 600; min-height: 44px; }
-  .back:hover { background: #352a21; }
+  .download { border: 1px solid #63554a; background: #151310; font-weight: 600; min-height: 44px; }
+  .download:hover { background: #352a21; }
   @media (max-width: 759px), (max-height: 500px) {
     .nav[data-scenic] .wrap { min-height: 56px; padding-block: 6px; }
     .nav[data-scenic] .nav-actions { gap: 0; }
     .nav[data-scenic] .nav-link { font-size: .75rem; padding-inline: 0; }
-    .back { padding: 0 10px; font-size: .8125rem; min-height: 38px; }
+    .download { padding: 0 10px; font-size: .8125rem; min-height: 38px; }
   }
   @media (max-width: 389px) {
     .nav[data-scenic] .nav-link { display: none; }

@@ -44,7 +44,7 @@ const packages = [
   path="/download"
   fonts={["Neon"]}
 >
-  <Sundown download>
+  <Sundown>
     <h1>Download bruhs</h1>
     <p id="intel-note" hidden>Intel Mac detected. <a href="#source">Build from source</a> to run Bruhs on this Mac.</p>
     <section id="platforms" aria-label="Desktop installers">
@@ -57,15 +57,12 @@ const packages = [
           </div>
           <a href={releases} data-package-link aria-label={`View release files for ${name}`}>
             {format}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
-            </svg>
           </a>
         </article>
       ))}
     </section>
     <div class="resources">
-      <a href={allReleases}>All releases ↗</a>
+      <a href={allReleases}>All releases</a>
       <a href="#source">Build from source</a>
     </div>
     <section id="source" aria-labelledby="source-title">
@@ -74,8 +71,8 @@ const packages = [
       <p>For Intel Macs and other Linux distributions, install Rust and run this command</p>
       <SourceCommand />
       <div class="resources">
-        <a href={repo}>GitHub ↗</a>
-        <a href={`${repo}/blob/main/CONTRIBUTING.md`}>Setup guide ↗</a>
+        <a href={repo}>GitHub</a>
+        <a href={`${repo}/blob/main/CONTRIBUTING.md`}>Setup guide</a>
       </div>
     </section>
   </Sundown>
@@ -94,7 +91,7 @@ const packages = [
   h2 { font-size: clamp(1rem, 1.4vw, 1.6rem); letter-spacing: -.046em; margin: 0; font-weight: 650; line-height: 1.3; }
   small { display: block; margin-top: .38em; color: var(--rambutan-400); letter-spacing: -.035em; font-size: clamp(.6875rem, .98vw, 1rem); line-height: 1.35; }
   article a, article :global(.pending) { margin-left: auto; font-size: clamp(.75rem, 1.05vw, 1rem); color: var(--persimmon-400); font-weight: 650; }
-  article a { display: flex; align-items: center; gap: .6em; text-decoration: none; }
+  article a { text-decoration: none; }
   article a::after { content: ""; position: absolute; inset: 0; }
   article:has(a:hover), article:focus-within { color: var(--persimmon-400); background: #ec7f2c0a; }
   :global(html[data-os="mac"]:not([data-chip="intel"])) [data-platform="mac"] h2,

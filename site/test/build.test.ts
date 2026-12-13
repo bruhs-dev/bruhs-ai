@@ -37,12 +37,14 @@ describe("built pages", () => {
       assert.match(header, /href="\/changelog"/);
       assert.match(header, /<a\b[^>]*href="https:\/\/github\.com\/bryantleft\/bruhs-ai"[^>]*aria-label="GitHub repository"[^>]*>\s*<svg\b[^>]*icon-github/);
       if (scenic) {
-        assert.match(header, page === "index.html" ? /href="\/download"[^>]*>Download/ : /href="\/"[^>]*>← Home/);
+        assert.match(header, /href="\/download"[^>]*>Download<\/a>/);
+        assert.doesNotMatch(html, /[←↓↗]|data-download/);
         assert.match(html, /class="landscape"/);
         assert.match(html, /class="weather"/);
         assert.match(html, /class="mascot"/);
         assert.doesNotMatch(html, /Show subtitle|type="range"|MIT License/);
-        assert.equal(header.includes('aria-current="page"'), page === "index.html");
+        const current = header.match(/<a[^>]*href="([^"]+)"[^>]*aria-current="page"/)?.[1];
+        assert.equal(current, page === "index.html" ? "/" : "/download");
         return;
       }
       const menu = header.match(/<div\b[^>]*id="nav-links"[^>]*popover="auto"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";

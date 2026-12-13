@@ -1,13 +1,13 @@
 type Light = { x: number; y: number; r: number; phase: number; speed: number };
 
 // The sky, lake and trees use the same coordinates as the two landscape prints.
-export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean, download: boolean) {
+export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
   const { sin, cos, PI, min, max, floor, hypot } = Math;
   const W = narrow ? 720 : 1280,
     H = 756,
     X = narrow ? 360 : 938;
-  const headY = download ? 371 : 296,
-    headR = download ? 126 : 142;
+  const headY = 296,
+    headR = 142;
   let seed = 1325;
   function random() {
     seed = (seed * 16807) % 2147483647;
@@ -40,6 +40,35 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean, download
       speed: 0.75 + random() * 2.1,
     });
   }
+  // Let the dimmer stars taper into the space over the headline.
+  if (narrow) {
+    for (let i = 0; i < 80; i++) {
+      const x = random() * W;
+      const y = 20 - (random() * H) / 4;
+      const edge = Math.abs(x - X) / X;
+      stars.push({
+        x,
+        y,
+        r: (0.5 + edge) * (0.55 + random()),
+        phase: random() * 2 * PI,
+        speed: 0.7 + random() * 1.6,
+      });
+    }
+  } else {
+    for (let i = 0; i < 112; i++) {
+      const x = 50 + random() * 590;
+      const y = 65 + random() * 130;
+      if (x < 240 && y < 110) continue;
+      const falloff = (x / 640) ** 0.6 * (1 - (y - 65) / 180);
+      stars.push({
+        x,
+        y,
+        r: (0.75 + random() * 1.25) * falloff,
+        phase: random() * 2 * PI,
+        speed: 0.7 + random() * 1.6,
+      });
+    }
+  }
   const sparks: [number, number][] = [
     [-248, 135],
     [-165, 202],
@@ -50,7 +79,6 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean, download
     [92, 116],
     [235, 320],
   ];
-  if (download) sparks.push([-84, 202], [72, 187]);
   function point(x: number, y: number, r: number) {
     ctx.moveTo(x + r, y);
     ctx.arc(x, y, r, 0, 2 * PI);
@@ -186,7 +214,7 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean, download
   }
 
   function paint(time: number) {
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(0, -H, W, 2 * H);
     sky(time);
     ctx.fillStyle = "#fff1ae";
     ctx.beginPath();

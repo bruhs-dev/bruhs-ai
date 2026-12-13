@@ -1,9 +1,6 @@
----
-const { download = false } = Astro.props;
----
 <main id="main" tabindex="-1" class="sundown">
   <div class="copy"><slot /></div>
-  <div class="landscape" data-download={download || undefined} aria-hidden="true">
+  <div class="landscape" aria-hidden="true">
     <picture>
       <source media="(max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 559px)" srcset="/sundown/portrait.webp" />
       <img src="/sundown/wide.webp" alt="" fetchpriority="high" />
@@ -53,9 +50,20 @@ const { download = false } = Astro.props;
   @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 559px) {
     :global(body:has(.sundown)) { --inset: clamp(14px, 5vw, 32px); }
     .sundown { grid-template-rows: auto 1fr; }
-    .copy { width: auto; margin-inline: var(--inset); text-align: center; padding-block: clamp(6px, 2svh, 28px) 0; }
-    .landscape { position: relative; align-self: stretch; height: auto; min-height: 145px; }
-    .landscape img, .weather { mask-image: linear-gradient(transparent, black 11%); }
+    /* Share one baseline across routes. The sky overlaps the copy, while
+       longer text can still expand the first row at larger font sizes. */
+    .copy { min-height: clamp(21rem, 42svh, 24rem); width: auto; margin-inline: var(--inset); text-align: center; padding-block: clamp(6px, 2svh, 28px) 0; }
+    .landscape { position: relative; align-self: stretch; height: auto; min-height: 145px; margin-top: clamp(-112px, -10svh, -60px); overflow: visible; }
+    @media (min-width: 480px) {
+      .copy { min-height: clamp(22rem, 46svh, 25rem); }
+      .landscape { margin-top: max(-92px, -8svh); }
+    }
+    @media (max-height: 600px) {
+      .copy { min-height: 18rem; }
+      .landscape { margin-top: -8svh; }
+    }
+    .landscape img { mask-image: linear-gradient(transparent, black 22%); }
+    .weather { top: auto; height: 125%; mask-image: linear-gradient(transparent, #0005 20%, black 38%); }
     footer { justify-content: center; padding-bottom: env(safe-area-inset-bottom); min-height: 44px; background: #110f0e; }
   }
   @media (min-width: 560px) and (max-height: 500px) {

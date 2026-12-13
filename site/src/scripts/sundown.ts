@@ -7,7 +7,6 @@ function mount(land: HTMLElement, weather: CanvasRenderingContext2D, face: Canva
     "(max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 559px)",
   );
   const place = mascot(face);
-  const download = land.hasAttribute("data-download");
   let scene: ReturnType<typeof scenery>;
   let narrow: boolean;
   let visible = true,
@@ -19,13 +18,22 @@ function mount(land: HTMLElement, weather: CanvasRenderingContext2D, face: Canva
     if (!width || !height) return;
     if (!scene || portrait.matches !== narrow) {
       narrow = portrait.matches;
-      scene = scenery(weather, narrow, download);
+      scene = scenery(weather, narrow);
     }
     const { W, H, X, headY, headR, paint } = scene;
     const ratio = Math.min(devicePixelRatio, 2, 2400 / width);
     weather.canvas.width = Math.round(width * ratio);
-    weather.canvas.height = Math.round(height * ratio);
-    weather.setTransform(weather.canvas.width / W, 0, 0, weather.canvas.height / H, 0, 0);
+    // The portrait sky extends behind the copy. Anchor the trees to the lake.
+    weather.canvas.height = Math.round(weather.canvas.clientHeight * ratio);
+    const printHeight = Math.round(height * ratio);
+    weather.setTransform(
+      weather.canvas.width / W,
+      0,
+      0,
+      printHeight / H,
+      0,
+      weather.canvas.height - printHeight,
+    );
     const animate = visible && !motion.matches && !document.hidden;
     face.canvas.style.left = (X / W) * 100 + "%";
     face.canvas.style.top = (headY / H) * 100 + "%";
