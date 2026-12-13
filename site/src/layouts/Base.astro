@@ -32,11 +32,14 @@ const canonical = new URL(path, "https://bruhs.ai").href;
 <html lang="en" class:list={[{ "single-screen": !reading }]}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{title}</title>
     <meta name="description" content={description} />
     {noIndex && <meta name="robots" content="noindex" />}
     <meta name="theme-color" content="#151310" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="canonical" href={canonical} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={canonical} />
@@ -77,6 +80,7 @@ const canonical = new URL(path, "https://bruhs.ai").href;
     gap: 2em;
     min-height: clamp(44px, 7svh, 90px);
     padding-inline: var(--inset);
+    padding-bottom: env(safe-area-inset-bottom);
   }
   /* Blend the shore into the lake behind the copy on Home and Download. */
   footer::before {
@@ -112,7 +116,6 @@ const canonical = new URL(path, "https://bruhs.ai").href;
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 16%;
-      padding-bottom: env(safe-area-inset-bottom);
       min-height: 44px;
     }
     footer a:first-child { justify-self: end; }

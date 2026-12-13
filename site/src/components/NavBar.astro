@@ -33,7 +33,14 @@ const here = (href: string) => (href === path ? "page" : undefined);
 </script>
 
 <style>
-  .nav { position: sticky; top: 0; z-index: 10; container-type: inline-size; }
+  /* Let the sky fill the status area while the controls sit below it. */
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    container-type: inline-size;
+    padding-top: env(safe-area-inset-top);
+  }
   .nav[data-scrolled] { background: #151310; box-shadow: inset 0 -1px 0 var(--ring-10); }
   .nav::before {
     content: "";
@@ -42,6 +49,18 @@ const here = (href: string) => (href === path ? "page" : undefined);
     z-index: -1;
     pointer-events: none;
     background: url("/sundown/sky.webp") center top / auto 100% repeat-x;
+  }
+  /* Safari tabs tint the status bar from the sticky header's solid color.
+     Fade that same color into the sky at the edge of the page. */
+  @media (display-mode: browser) and (pointer: coarse) and (orientation: portrait) {
+    .nav {
+      background-color: #321d15;
+      background-image: linear-gradient(transparent, #151310 90%);
+    }
+    .nav::before {
+      background-size: auto max(84px, 100%);
+      mask-image: linear-gradient(transparent, black 22%, black 68%, transparent);
+    }
   }
   .bar { margin-inline: var(--inset); display: flex; align-items: center; gap: 8px; min-height: clamp(68px, 11svh, 116px); padding-block: 8px; }
   .brand { display: inline-flex; align-items: center; gap: .35em; min-height: 44px; font: 750 clamp(20px, 2.05vw, 32px)/1 var(--neon); letter-spacing: -.055em; text-decoration: none; }

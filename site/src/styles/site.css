@@ -113,7 +113,8 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
   background: #151310;
-  --inset: clamp(20px, 7vw, 140px);
+  --page-margin: clamp(20px, 7vw, 140px);
+  --inset: max(var(--page-margin), env(safe-area-inset-left), env(safe-area-inset-right));
   --title-height: clamp(10rem, 15vw, 14rem);
   --argon: var(--neon);
   --xenon: var(--neon);
@@ -123,10 +124,10 @@ body {
   text-rendering: optimizeLegibility;
 }
 @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
-  body { --inset: clamp(14px, 5vw, 32px); }
+  body { --page-margin: clamp(14px, 5vw, 32px); }
 }
 @media (orientation: landscape) and (min-width: 480px) and (max-height: 500px) {
-  body { --inset: 4vw; }
+  body { --page-margin: 4vw; }
 }
 @media (max-width: 759px) {
   body { --title-height: clamp(6.5rem, 23vw, 9rem); }

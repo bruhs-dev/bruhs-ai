@@ -49,6 +49,12 @@ describe("built pages", () => {
   for (const page of pages) {
     const html = readFileSync(new URL(page, DIST), "utf8");
 
+    it(`${page} lets the sky extend under the status bar in a Home Screen web app`, () => {
+      assert.match(html, /<meta name="viewport" content="[^"]*viewport-fit=cover/);
+      assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes"/);
+      assert.match(html, /<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/);
+    });
+
     it(`${page} links the SVG favicon and Apple touch icon`, () => {
       assert.match(html, /<link rel="icon" href="\/favicon\.svg\?v=\d+" sizes="any" type="image\/svg\+xml"/);
       assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/apple-touch-icon\.png\?v=\d+"/);
