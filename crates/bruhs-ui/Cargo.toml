@@ -34,5 +34,4 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["CA
 raw-window-handle = "0.6"
 
 [dev-dependencies]
-serde_json = { workspace = true }
 gpui = { workspace = true, features = ["test-support"] }

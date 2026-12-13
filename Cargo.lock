@@ -1203,10 +1203,8 @@ dependencies = [
  "bruhs-os",
  "bruhs-stream",
  "bruhs-time",
- "flate2",
  "futures-core",
  "futures-util",
- "libc",
  "reqwest",
  "rusqlite",
  "serde",
@@ -1265,7 +1263,6 @@ dependencies = [
  "pulldown-cmark",
  "raw-window-handle",
  "serde",
- "serde_json",
  "tracing",
 ]
 
