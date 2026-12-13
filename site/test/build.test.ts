@@ -27,17 +27,28 @@ describe("built pages", () => {
       assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/apple-touch-icon\.png\?v=\d+"/);
     });
 
-    it(`${page} uses the shared top bar without a footer`, () => {
+    it(`${page} retains navigation and support links`, () => {
       const header = html.match(/<header class="nav"[^>]*>([\s\S]*?)<\/header>/)?.[1] ?? "";
       assert.match(header, /<nav\b[^>]*aria-label="Main"/);
-      assert.match(header, /<a class="nav-link" href="\/privacy"[^>]*>Privacy<\/a>/);
-      assert.match(header, /<a class="nav-link" href="https:\/\/report\.bruhs\.dev\/bruhs-ai"[^>]*>Report a bug<\/a>/);
+      const scenic = page === "index.html" || page === "download.html";
+      const support = scenic ? html.match(/<footer[^>]*>([\s\S]*?)<\/footer>/)?.[1] ?? "" : header;
+      assert.match(support, /href="\/privacy"[^>]*>Privacy<\/a>/);
+      assert.match(support, /href="https:\/\/report\.bruhs\.dev\/bruhs-ai"[^>]*>Report a bug<\/a>/);
+      assert.match(header, /href="\/changelog"/);
+      assert.match(header, /<a\b[^>]*href="https:\/\/github\.com\/bryantleft\/bruhs-ai"[^>]*aria-label="GitHub repository"[^>]*>\s*<svg\b[^>]*icon-github/);
+      if (scenic) {
+        assert.match(header, page === "index.html" ? /href="\/download"[^>]*>Download/ : /href="\/"[^>]*>← Home/);
+        assert.match(html, /class="landscape"/);
+        assert.match(html, /class="weather"/);
+        assert.match(html, /class="mascot"/);
+        assert.doesNotMatch(html, /Show subtitle|type="range"|MIT License/);
+        assert.equal(header.includes('aria-current="page"'), page === "index.html");
+        return;
+      }
       const menu = header.match(/<div\b[^>]*id="nav-links"[^>]*popover="auto"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";
       assert.match(menu, /href="\/changelog"/);
       assert.match(header, /<button\b[^>]*popovertarget="nav-links"[^>]*aria-label="Menu"/);
-      const bar = header.replace(menu, "");
-      assert.match(bar, /<a\b[^>]*href="https:\/\/github\.com\/bryantleft\/bruhs-ai"[^>]*aria-label="GitHub repository"[^>]*>\s*<svg\b[^>]*icon-github/);
-      assert.match(bar, /<a class="btn btn-primary" href="\/download"[^>]*>Download<\/a>/);
+      assert.match(header, /<a class="btn btn-primary" href="\/download"[^>]*>Download<\/a>/);
       assert.doesNotMatch(html, /<footer\b/);
 
       const activeLinks = [...header.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*aria-current="page"/g)];

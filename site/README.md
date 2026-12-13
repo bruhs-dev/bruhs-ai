@@ -12,11 +12,14 @@ npm test           # builds dist/, then runs the site tests
 npm run typecheck
 ```
 
-The hero mascot is drawn in dithered braille dots by `src/scripts/braille.js`.
+The landing and download pages use `src/components/Sundown.astro`. Two
+landscape prints in `public/sundown/` provide the backdrop. Canvas layers add
+the sky, water and trees (`src/scripts/scenery.ts`) and a dithered face
+(`src/scripts/mascot.ts`). Reduced motion freezes both layers.
 
 ## Brand assets
 
-The site logo and app sidebar use the same front-facing SVG mark as the hero.
+The site logo and app sidebar share the front-facing SVG mark from `src/scripts/braille.js`.
 The favicon and Apple touch icon both use the 640-dot B Clean launcher
 artwork from `packaging/icons/master.svg`.
 See the repository's contributing guide for native exports.

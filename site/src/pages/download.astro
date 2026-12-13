@@ -1,4 +1,5 @@
 ---
+import Sundown from "../components/Sundown.astro";
 import Base from "../layouts/Base.astro";
 import Icon from "../components/Icon.astro";
 import SourceCommand from "../components/SourceCommand.astro";
@@ -13,7 +14,6 @@ const packages = [
     icon: "apple" as const,
     iconSize: 26,
     name: "macOS",
-    summary: "Native desktop app with microphone and system audio capture.",
     format: "DMG",
     badges: ["Apple silicon", "macOS 13+"],
     file: "Bruhs-macOS-arm64.dmg",
@@ -23,8 +23,7 @@ const packages = [
     icon: "windows" as const,
     iconSize: 24,
     name: "Windows",
-    summary: "Signed setup installer with Start menu shortcut and uninstaller.",
-    format: "EXE installer",
+    format: "EXE",
     badges: ["x64", "WebView2", "Visual C++"],
     file: "Bruhs-Windows-x64-Setup.exe",
   },
@@ -33,8 +32,7 @@ const packages = [
     icon: "linux" as const,
     iconSize: 26,
     name: "Linux",
-    summary: "Debian desktop package with runtime dependencies and launcher.",
-    format: "DEB installer",
+    format: "DEB",
     badges: ["x86_64", "Ubuntu 24.04"],
     file: "Bruhs-Linux-x64.deb",
   },
@@ -44,91 +42,43 @@ const packages = [
   title="Download bruhs"
   description="Get bruhs for macOS, Windows, or Linux. Choose a desktop build and view the latest release."
   path="/download"
-  fonts={["Krypton", "Xenon", "Neon", "Argon"]}
+  fonts={["Neon"]}
 >
-  <main class="downloads wrap" id="main" tabindex="-1">
-    <header class="downloads-head">
-      <div class="downloads-intro">
-        <div class="badges release-meta-badges" id="release-info">
-          <a class="badge badge-current badge-link" id="release-version" href={releases}>Latest release</a>
-          <span class="badge" id="release-date" hidden></span>
-          <span class="badge">MIT License</span>
-        </div>
-        <h1 class="display">Download bruhs.</h1>
-        <p class="lede">Your agents, tasks, and meetings in one local desktop app.</p>
-        <div class="get-row">
-          <a class="btn btn-primary os-cta" href="#platforms" id="recommended-download">
-            <Icon name="apple" />
-            <Icon name="windows" />
-            <Icon name="linux" />
-            <span class="os-mac">Download for macOS</span>
-            <span class="os-windows">Download for Windows</span>
-            <span class="os-linux">Download for Linux</span>
-            <span class="os-intel">Run from source</span>
-            <span class="os-other">Choose a platform</span>
+  <Sundown download>
+    <h1>Download bruhs</h1>
+    <p id="intel-note" hidden>Intel Mac detected. <a href="#source">Build from source</a> to run Bruhs on this Mac.</p>
+    <section id="platforms" aria-label="Desktop installers">
+      {packages.map(({ os, icon, iconSize, name, format, badges, file }) => (
+        <article data-platform={os} data-package={file}>
+          <Icon name={icon} size={iconSize} />
+          <div>
+            <h2>{name}</h2>
+            <small>{badges.join(" / ")}</small>
+          </div>
+          <a href={releases} data-package-link aria-label={`View release files for ${name}`}>
+            {format}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+            </svg>
           </a>
-          <a class="btn btn-quiet" href="/changelog">Changelog</a>
-          <a class="btn btn-ghost" href={allReleases}><Icon name="github" />All releases</a>
-        </div>
-        <p class="intel-note" id="intel-note" hidden>
-          <span class="badge badge-warn">Intel Mac</span>
-          <span>Prebuilt macOS downloads require Apple silicon. Build from source below.</span>
-        </p>
-      </div>
-      <img class="download-mark" src="/logo.svg" width="160" height="160" alt="" />
-    </header>
-
-    <section class="platforms-section" id="platforms" aria-labelledby="platform-title">
-      <div class="section-head">
-        <h2 class="h2" id="platform-title">Desktop installers</h2>
-        <p class="muted">Every installer includes the desktop app, local server, and capture helper.</p>
-      </div>
-      <div class="platform-grid">
-        {packages.map(({ os, icon, iconSize, name, summary, format, badges, file }) => (
-          <article class="platform-card" data-platform={os} data-package={file}>
-            <div class="platform-top">
-              <div class="os-mark" aria-hidden="true">
-                <Icon name={icon} size={iconSize} />
-              </div>
-              <div class="platform-heading">
-                <h3 class="h3">{name}</h3>
-                <span class="badge badge-current detected-badge">Your OS</span>
-              </div>
-            </div>
-            <p class="platform-summary">{summary}</p>
-            <div class="badges platform-badges" aria-label={`${name} format and requirements`}>
-              <span class="badge badge-format">{format}</span>
-              {badges.map((item) => <span class="badge">{item}</span>)}
-              <span class="badge badge-size" data-size hidden></span>
-            </div>
-            <div class="platform-footer">
-              <a class="btn btn-quiet card-cta" href={releases} data-package-link aria-label={`View release files for ${name}`}>View release files</a>
-              <span class="package-file">{file}</span>
-            </div>
-          </article>
-        ))}
-      </div>
+        </article>
+      ))}
     </section>
-
-    <section class="source-panel" id="source" aria-labelledby="source-title">
-      <div class="source-head">
-        <div class="source-copy">
-          <h2 class="h3" id="source-title">Run from source</h2>
-          <p class="muted">Using Intel macOS, another Linux distribution, or tracking main? Build bruhs locally.</p>
-        </div>
-        <div class="badges source-badges">
-          <span class="badge">Rust</span>
-          <span class="badge">Intel macOS</span>
-          <span class="badge">Other Linux</span>
-        </div>
-      </div>
+    <div class="resources">
+      <a href={allReleases}>All releases ↗</a>
+      <a href="#source">Build from source</a>
+    </div>
+    <section id="source" aria-labelledby="source-title">
+      <a class="btn btn-quiet close" href="#platforms" aria-label="Close instructions">×</a>
+      <h2 id="source-title">Run from source</h2>
+      <p>For Intel Macs and other Linux distributions, install Rust and run this command</p>
       <SourceCommand />
-      <div class="get-row">
-        <a class="btn btn-ghost" href={repo}><Icon name="github" />Browse on GitHub</a>
-        <a class="btn btn-ghost" href={`${repo}/blob/main/CONTRIBUTING.md`}>Contribute</a>
+      <div class="resources">
+        <a href={repo}>GitHub ↗</a>
+        <a href={`${repo}/blob/main/CONTRIBUTING.md`}>Setup guide ↗</a>
       </div>
     </section>
-  </main>
+  </Sundown>
 </Base>
 
 <script>
@@ -136,198 +86,47 @@ const packages = [
 </script>
 
 <style>
-  .downloads { padding-block: clamp(2.5rem, 7vw, 5.5rem); }
-
-  .downloads-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 2rem;
-    margin-bottom: clamp(2.5rem, 6vw, 4.5rem);
+  h1 { font-size: min(4.15vw, 8svh, 5rem); margin-bottom: clamp(18px, 2.9vw, 52px); }
+  #intel-note { color: var(--durian-300); max-width: 42ch; font-size: .875rem; }
+  #platforms { width: min(38vw, 620px); border-bottom: 1px solid #504238; }
+  article { display: flex; position: relative; gap: clamp(12px, 1.45vw, 24px); align-items: center; text-align: left; padding: clamp(12px, 2.1svh, 26px) .3vw; border-top: 1px solid #504238; }
+  article :global(.icon) { width: 1.5em; translate: none; }
+  h2 { font-size: clamp(1rem, 1.4vw, 1.6rem); letter-spacing: -.046em; margin: 0; font-weight: 650; line-height: 1.3; }
+  small { display: block; margin-top: .38em; color: var(--rambutan-400); letter-spacing: -.035em; font-size: clamp(.6875rem, .98vw, 1rem); line-height: 1.35; }
+  article a, article :global(.pending) { margin-left: auto; font-size: clamp(.75rem, 1.05vw, 1rem); color: var(--persimmon-400); font-weight: 650; }
+  article a { display: flex; align-items: center; gap: .6em; text-decoration: none; }
+  article a::after { content: ""; position: absolute; inset: 0; }
+  article:has(a:hover), article:focus-within { color: var(--persimmon-400); background: #ec7f2c0a; }
+  :global(html[data-os="mac"]:not([data-chip="intel"])) [data-platform="mac"] h2,
+  :global(html[data-os="windows"]) [data-platform="windows"] h2,
+  :global(html[data-os="linux"]) [data-platform="linux"] h2 { color: var(--persimmon-400); }
+  .resources { margin-top: clamp(6px, 1.5vw, 24px); display: flex; flex-wrap: wrap; gap: 2em; font-size: clamp(.75rem, 1.02vw, 1rem); color: var(--rambutan-400); }
+  .resources a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+  .resources a:hover { color: var(--persimmon-400); }
+  #source { display: none; padding: 24px; border: 1px solid #504238; border-radius: var(--lychee); margin-top: 1rem; background: var(--longan-900); text-align: left; --source-command-bg: var(--longan-950); }
+  #source:not([popover]):target { display: block; }
+  #source:popover-open { display: block; }
+  #source[popover] { width: min(92vw, 560px); margin: auto; max-height: 90dvh; }
+  #source::backdrop { background: #0d0a08d9; }
+  #source p { color: var(--rambutan-400); font-size: .875rem; }
+  .close { float: right; font-size: 20px; }
+  @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 559px) {
+    h1 { font-size: clamp(1.6rem, 8.6vw, 3rem); margin-bottom: clamp(12px, 2.6svh, 28px); }
+    #platforms { width: min(100%, 460px); margin: auto; }
+    article { padding: clamp(7px, 1.55svh, 17px) 4px; }
+    .resources { justify-content: center; gap: 1.6em; }
   }
-  .downloads-intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; max-width: 42rem; min-width: 0; }
-  .downloads-head .lede { margin: 0; }
-  .downloads-head .get-row { margin-top: .25rem; }
-  .download-mark { width: clamp(6rem, 15vw, 10.5rem); height: auto; flex: none; }
-
-  .release-meta-badges { margin: 0; }
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    white-space: nowrap;
+  @media (max-height: 600px) {
+    article { padding-block: 6px; }
+    h1 { margin-bottom: 10px; }
+    .resources { margin-top: 0; }
   }
-  .badge[hidden] { display: none; }
-  .badge-link { text-decoration: none; transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease), box-shadow var(--quick) var(--ease); }
-  .badge-link:hover { color: var(--rambutan-100); box-shadow: inset 0 0 0 1px var(--pandan-300); }
-  .badge-format { color: var(--rambutan-200); background: var(--longan-800); box-shadow: inset 0 0 0 1px var(--ring-10); }
-  .badge-size { color: var(--rambutan-300); }
-  .badge-warn { color: var(--durian-300); background: var(--durian-950); box-shadow: none; }
-
-  .intel-note {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 10px;
-    margin: .25rem 0 0;
-    font-size: .875rem;
-    color: var(--rambutan-400);
-  }
-  .intel-note[hidden] { display: none; }
-
-  /* Show only the visitor's OS icon and label in the primary CTA before JS runs. */
-  .os-cta :global(.icon),
-  .os-cta .os-mac,
-  .os-cta .os-windows,
-  .os-cta .os-linux,
-  .os-cta .os-intel { display: none; }
-
-  :global(html[data-os="mac"]:not([data-chip="intel"])) .os-cta :global(.icon-apple),
-  :global(html[data-os="mac"]:not([data-chip="intel"])) .os-cta .os-mac,
-  :global(html[data-os="windows"]) .os-cta :global(.icon-windows),
-  :global(html[data-os="windows"]) .os-cta .os-windows,
-  :global(html[data-os="linux"]) .os-cta :global(.icon-linux),
-  :global(html[data-os="linux"]) .os-cta .os-linux,
-  :global(html[data-os="mac"][data-chip="intel"]) .os-cta .os-intel { display: inline; }
-
-  :global(html[data-os="mac"]) .os-cta .os-other,
-  :global(html[data-os="windows"]) .os-cta .os-other,
-  :global(html[data-os="linux"]) .os-cta .os-other { display: none; }
-
-  .platforms-section {
-    padding-top: clamp(2rem, 5vw, 3.5rem);
-    background: radial-gradient(circle, var(--longan-700) 1px, transparent 1.5px) 0 0 / 7px 7px repeat-x;
-  }
-  .section-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-bottom: 1.5rem; }
-  .section-head p { margin: 0; font-size: .9375rem; }
-
-  .platform-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
-  }
-
-  .platform-card {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    padding: 24px;
-    background: var(--longan-900);
-    border-radius: var(--lychee);
-    box-shadow: inset 0 0 0 1px var(--ring-10);
-    min-width: 0;
-  }
-
-  .detected-badge { display: none; }
-
-  :global(html[data-os="mac"]:not([data-chip="intel"])) .platform-card[data-platform="mac"],
-  :global(html[data-os="windows"]) .platform-card[data-platform="windows"],
-  :global(html[data-os="linux"]) .platform-card[data-platform="linux"] {
-    box-shadow: inset 0 0 0 1px var(--persimmon-500);
-  }
-  :global(html[data-os="mac"]:not([data-chip="intel"])) .platform-card[data-platform="mac"] .os-mark,
-  :global(html[data-os="windows"]) .platform-card[data-platform="windows"] .os-mark,
-  :global(html[data-os="linux"]) .platform-card[data-platform="linux"] .os-mark {
-    background: var(--longan-800);
-    color: var(--rambutan-100);
-    box-shadow: inset 0 0 0 1px var(--ring-15);
-  }
-  :global(html[data-os="mac"]:not([data-chip="intel"])) .platform-card[data-platform="mac"] .detected-badge,
-  :global(html[data-os="windows"]) .platform-card[data-platform="windows"] .detected-badge,
-  :global(html[data-os="linux"]) .platform-card[data-platform="linux"] .detected-badge {
-    display: inline-flex;
-  }
-
-  .platform-top {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-  }
-  .os-mark {
-    width: 48px;
-    height: 48px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border-radius: var(--grape);
-    background: var(--longan-800);
-    color: var(--rambutan-200);
-    box-shadow: inset 0 0 0 1px var(--ring-10);
-  }
-  .os-mark :global(.icon) { --icon-lift: 0; }
-
-  .platform-heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .platform-summary {
-    margin: 0;
-    color: var(--rambutan-400);
-    font-size: .875rem;
-    line-height: 1.55;
-  }
-
-  .platform-badges { margin: 0; }
-
-  .platform-footer {
-    margin-top: auto;
-    padding-top: 8px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-  .platform-footer :global(.badge) { justify-self: start; display: inline-flex; align-items: center; }
-  .card-cta { width: 100%; }
-  .package-file {
-    font: 400 .75rem/1.4 var(--neon);
-    color: var(--rambutan-500);
-    overflow-wrap: anywhere;
-  }
-
-  .source-panel {
-    --source-command-bg: var(--longan-950);
-    margin-top: 24px;
-    padding: 24px;
-    background: var(--longan-900);
-    border-radius: var(--lychee);
-    box-shadow: inset 0 0 0 1px var(--ring-10);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-    min-width: 0;
-  }
-  .source-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px 24px;
-    min-width: 0;
-  }
-  .source-copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-width: 58ch; min-width: 0; }
-  .source-copy p { margin: 0; font-size: .9rem; }
-  .source-badges { margin: 0; }
-
-  @media (max-width: 900px) {
-    .platform-grid { grid-template-columns: minmax(0, 1fr); }
-  }
-  @media (max-width: 720px) {
-    .download-mark { display: none; }
-    .downloads-head { margin-bottom: 2.25rem; }
-  }
-  @media (max-width: 560px) {
-    .downloads { padding-block: 28px 48px; }
-    .downloads-head { margin-bottom: 28px; }
-    .downloads-head h1 { font-size: clamp(1.875rem, 9.5vw, 2.4rem); }
-    .downloads-head .get-row { display: grid; grid-template-columns: .9fr 1.1fr; }
-    .os-cta { grid-column: 1 / -1; }
-    .get-row .btn { padding-inline: 6px; min-height: 44px; }
-    .platform-card, .source-panel { padding: var(--gutter); }
-    .source-panel .get-row { flex-direction: column; }
-    .source-panel .get-row .btn { background: var(--longan-800); }
+  @media (min-width: 560px) and (max-height: 500px) {
+    #platforms { width: 100%; }
+    article { padding-block: 4px; gap: 8px; }
+    h2 { font-size: .875rem; }
+    small { margin-top: 0; font-size: .625rem; }
+    .resources { gap: 1.3em; font-size: .6875rem; }
+    .resources a { min-height: 34px; }
   }
 </style>

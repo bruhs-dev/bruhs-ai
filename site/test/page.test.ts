@@ -35,11 +35,12 @@ describe("index.html", () => {
       assert.match(match[0], /\salt="[^"]{20,}"/, `screenshot needs a real alt text: ${match[0].slice(0, 80)}`);
     }
   });
-  it("renders a single static app screenshot", () => {
+  it("keeps the screenshot in a lazy-loaded preview with a full-size fallback", () => {
     const screenshots = [...html.matchAll(/<img\s[^>]*src="\/shots\/[^"]+"[^>]*>/g)];
     assert.equal(screenshots.length, 1);
-    assert.match(screenshots[0]?.[0] ?? "", /fetchpriority="high"/);
-    assert.doesNotMatch(html, /href="\/shots\/hero-2880\.webp"/);
+    assert.match(screenshots[0]?.[0] ?? "", /loading="lazy"/);
+    assert.match(html, /<dialog\b[^>]*aria-label="Bruhs desktop app"/);
+    assert.match(html, /href="\/shots\/hero-2880\.webp"/);
     assert.doesNotMatch(html, /role="tablist"|data-tour-toggle/);
   });
 });
@@ -84,14 +85,28 @@ describe("download.html", () => {
     assert.equal(downloads.match(/href="https:\/\/github.com\/bryantleft\/bruhs-ai\/releases\/latest" data-package-link/g)?.length, names.length);
   });
 
-  it("renders official OS logos and badges without middle-dot or bullet separators", () => {
-    for (const icon of ["apple", "windows", "linux"]) {
-      const matches = downloads.match(new RegExp(`icon-${icon}`, "g")) ?? [];
-      assert.ok(matches.length >= 2, `expected icon-${icon} in hero CTA and platform card`);
+  it("pairs each installer with its OS mark, requirements and format", () => {
+    const rows = [...downloads.matchAll(/<article\b[^>]*data-platform="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g)];
+    assert.equal(rows.length, 3);
+    for (const [index, icon, requirements, format] of [
+      [0, "apple", "Apple silicon / macOS 13+", "DMG"],
+      [1, "windows", "x64 / WebView2 / Visual C++", "EXE"],
+      [2, "linux", "x86_64 / Ubuntu 24.04", "DEB"],
+    ] as const) {
+      const row = rows[index]?.[2] ?? "";
+      assert.ok(row.includes("icon-" + icon));
+      assert.ok(row.includes(requirements));
+      assert.ok(row.includes(format));
+      assert.match(row, /data-package-link/);
     }
-    assert.ok((downloads.match(/class="badge\b/g)?.length ?? 0) >= 10, "expected platform and release badges");
-    assert.doesNotMatch(downloads, /[·•]/, "download.html should use badges instead of middle-dot or bullet separators");
-    assert.doesNotMatch(downloadScript, /[·•]/, "download.ts should use badges instead of middle-dot or bullet separators");
+    assert.match(downloads, /href="#source"/);
+    assert.match(downloads, /id="intel-note"/);
+    assert.doesNotMatch(downloads + downloadScript, /[·•]/);
+  });
+
+  it("keeps source instructions available before the popover script runs", () => {
+    assert.match(downloads, /<section id="source" aria-labelledby="source-title"/);
+    assert.match(downloads, /href="#platforms" aria-label="Close instructions"/);
   });
 
   it("makes the displayed source command a copy button", () => {

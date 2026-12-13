@@ -6,31 +6,41 @@ interface Props {
 }
 
 const { path } = Astro.props;
+const scenic = path === "/" || path === "/download";
 const here = (href: string) => (href === path ? "page" : undefined);
 ---
 
-<header class="nav">
+<header class="nav" data-scenic={scenic || undefined}>
   <div class="wrap">
     <a class="brand" href="/" aria-label="bruhs home" aria-current={here("/")}>
       <img src="/logo.svg" alt="" width="26" height="26" />
       <span class="brand-name">bruhs</span>
     </a>
     <nav class="nav-actions" aria-label="Main">
-      <div class="nav-links" id="nav-links" popover="auto">
-        <a class="nav-link" href="/changelog" aria-current={here("/changelog")}>Changelog</a>
-        <a class="nav-link" href="/privacy" aria-current={here("/privacy")}>Privacy</a>
-        <a class="nav-link" href="https://report.bruhs.dev/bruhs-ai">Report a bug</a>
-      </div>
+      {scenic ? <a class="nav-link" href="/changelog">Changelog</a> : (
+        <div class="nav-links" id="nav-links" popover="auto">
+          <a class="nav-link" href="/changelog" aria-current={here("/changelog")}>Changelog</a>
+          <a class="nav-link" href="/privacy" aria-current={here("/privacy")}>Privacy</a>
+          <a class="nav-link" href="https://report.bruhs.dev/bruhs-ai">Report a bug</a>
+        </div>
+      )}
       <a class="nav-icon" href="https://github.com/bryantleft/bruhs-ai" aria-label="GitHub repository" title="GitHub repository">
         <Icon name="github" size={21} />
       </a>
-      <a class="btn btn-primary" href="/download" aria-current={here("/download")}>Download</a>
-      <button type="button" class="nav-icon nav-toggle" popovertarget="nav-links" aria-label="Menu">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
-          <path class="menu-open" d="M3 6h18M3 12h18M3 18h18" />
-          <path class="menu-close" d="m5 5 14 14M19 5 5 19" />
-        </svg>
-      </button>
+      {scenic ? (
+        path === "/download" ? <a class="btn back" href="/">← Home</a> :
+          <a class="btn back" href="/download">Download ↓</a>
+      ) : (
+        <>
+          <a class="btn btn-primary" href="/download" aria-current={here("/download")}>Download</a>
+          <button type="button" class="nav-icon nav-toggle" popovertarget="nav-links" aria-label="Menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+              <path class="menu-open" d="M3 6h18M3 12h18M3 18h18" />
+              <path class="menu-close" d="m5 5 14 14M19 5 5 19" />
+            </svg>
+          </button>
+        </>
+      )}
     </nav>
   </div>
 </header>
@@ -79,5 +89,21 @@ const here = (href: string) => (href === path ? "page" : undefined);
   @container (max-width: 19.5rem) {
     .brand-name { display: none; }
     .brand { min-width: 44px; }
+  }
+  .nav[data-scenic] { position: relative; background: transparent; box-shadow: none; }
+  .nav[data-scenic] .wrap { width: auto; margin-inline: var(--inset); min-height: clamp(68px, 11svh, 116px); }
+  .nav[data-scenic] .brand { font-size: clamp(20px, 2.05vw, 32px); font-weight: 750; letter-spacing: -.055em; gap: .35em; }
+  .nav[data-scenic] .brand img { width: 1.26em; height: auto; }
+  .nav[data-scenic] .nav-actions { gap: clamp(4px, 1.3vw, 24px); }
+  .back { border: 1px solid #63554a; background: #151310; font-weight: 600; min-height: 44px; }
+  .back:hover { background: #352a21; }
+  @media (max-width: 759px), (max-height: 500px) {
+    .nav[data-scenic] .wrap { min-height: 56px; padding-block: 6px; }
+    .nav[data-scenic] .nav-actions { gap: 0; }
+    .nav[data-scenic] .nav-link { font-size: .75rem; padding-inline: 0; }
+    .back { padding: 0 10px; font-size: .8125rem; min-height: 38px; }
+  }
+  @media (max-width: 389px) {
+    .nav[data-scenic] .nav-link { display: none; }
   }
 </style>

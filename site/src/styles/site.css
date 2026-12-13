@@ -1,7 +1,7 @@
 /* bruhs.ai landing page. Tokens mirror the bruhs design system (sRGB and
    oklch ramps, as in bruhs-ui's theme): all-mono type, warm longan
    surfaces, inset rings instead of shadows, persimmon only for action/focus.
-   The dot mascot (braille.js) and dotted rules carry the site texture. */
+   The landscape and dotted rules carry the site texture. */
 
 @font-face { font-family: "Monaspace Neon"; font-weight: 200 800; font-style: normal; font-display: swap; src: url(/fonts/MonaspaceNeonVariable.woff2) format("woff2"); }
 @font-face { font-family: "Monaspace Krypton"; font-weight: 200 800; font-style: normal; font-display: swap; src: url(/fonts/MonaspaceKryptonVariable.woff2) format("woff2"); }
@@ -154,6 +154,11 @@ img { display: block; }
 :root[data-os="linux"] .for-desktop .os-other { display: none; }
 :root[data-os="phone"] .for-desktop,
 :root:not([data-os="phone"]) .for-phone { display: none; }
+.for-desktop .compact { display: none; }
+@media (max-width: 759px) {
+  .for-desktop span:not(.compact) { display: none; }
+  .for-desktop .compact { display: inline; }
+}
 .share-url { flex-basis: 100%; width: 100%; min-width: 0; padding: 12px; border: 1px solid var(--ring-15); border-radius: var(--grape); background: var(--longan-900); color: var(--rambutan-100); font: inherit; }
 .share-url[hidden] { display: none; }
 
@@ -199,8 +204,6 @@ img { display: block; }
 .changes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--rambutan-300); }
 .changes li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; }
 .changes li::before { content: "–"; color: var(--rambutan-600); }
-
-.home-page { display: grid; grid-template-rows: auto 1fr; min-height: 100svh; }
 
 /* Plain document pages (privacy, joined) */
 .doc { padding: 72px 0 96px; }
