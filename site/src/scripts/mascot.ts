@@ -1,5 +1,5 @@
 // Project three strokes onto a sphere, then print their edges on a Bayer screen.
-// The static gold shading stays fixed as the face turns toward the pointer.
+// Turn the lighting, silhouette and features together, keeping the grain anchored to the head.
 const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const inks = [
   [64, 27, 18],
@@ -11,16 +11,31 @@ const inks = [
 const { sqrt, sin, cos, min, max, floor, round, abs, hypot } = Math;
 const threshold = (x: number, y: number) => (bayer[(x & 3) + (y & 3) * 4]! + 0.5) / 16;
 
-function shade(size: number) {
-  const image = new ImageData(size, size);
+export function headPose(yaw: number, tilt: number) {
+  const turn = sin(yaw);
+  return {
+    // Movement in percent of the diameter, on a shallow arc.
+    lean: turn * 22,
+    lift: sin(tilt) * 20 - turn * turn * 5,
+    roll: yaw * 0.16,
+    // The highlight follows the turn partway. The sunset rim stays behind the head.
+    lx: -0.43 + yaw * 0.58,
+    ly: -0.48 + tilt * 0.62,
+  };
+}
+
+function shade(image: ImageData, lx: number, ly: number) {
+  const size = image.width;
+  const scale = 1 / hypot(lx, ly, 0.765);
   for (let j = 0; j < size; j++)
     for (let i = 0; i < size; i++) {
       const x = ((i + 0.5) * 2) / size - 1,
         y = ((j + 0.5) * 2) / size - 1;
       const z = sqrt(max(0, 1 - x * x - y * y));
-      const light = max(0, -0.43 * x - 0.48 * y + 0.765 * z);
+      const light = max(0, (lx * x + ly * y + 0.765 * z) * scale);
       const rim = max(0, 0.51 * x + 0.76 * y) * (1 - z) ** 2;
-      const tone = min(4, 0.34 + light * 3.44 + 0.23 * light ** 12 + 2.25 * rim);
+      const gloss = light * light * light * light;
+      const tone = min(4, 0.34 + light * 3.44 + 0.23 * gloss * gloss * gloss + 2.25 * rim);
       const lower = floor(tone),
         upper = min(4, lower + 1);
       const mix = tone - lower;
@@ -33,7 +48,6 @@ function shade(size: number) {
       }
       image.data[p + 3] = 255;
     }
-  return image;
 }
 
 export function mascot(ctx: CanvasRenderingContext2D) {
@@ -55,6 +69,9 @@ export function mascot(ctx: CanvasRenderingContext2D) {
       sa = sin(yaw),
       cb = cos(tilt),
       sb = sin(tilt);
+    const { lean, lift, roll, lx, ly } = headPose(yaw, tilt);
+    canvas.style.transform = `translate(${lean - 50}%, ${lift - 50}%) rotate(${roll}rad)`;
+    shade(base, lx, ly);
     face.data.set(base.data);
     function stroke(x: number, y: number, half: number, color: number[]) {
       // Stamp small, slightly squared pixels along the projected curve.
@@ -94,7 +111,7 @@ export function mascot(ctx: CanvasRenderingContext2D) {
   }
   function step(now: number) {
     frame = 0;
-    const k = 1 - Math.exp(-(last ? min(64, now - last) : 16) / 70);
+    const k = 1 - Math.exp(-(last ? min(64, now - last) : 16) / 90);
     yaw += (goalX - yaw) * k;
     tilt += (goalY - tilt) * k;
     last = now;
@@ -110,9 +127,10 @@ export function mascot(ctx: CanvasRenderingContext2D) {
   }
   document.addEventListener("pointermove", (event) => {
     if (!enabled || event.pointerType !== "mouse") return;
-    const box = canvas.getBoundingClientRect();
-    const dx = (event.clientX - box.left) / box.width - 0.5;
-    const dy = (event.clientY - box.top) / box.height - 0.5;
+    // Use the untransformed anchor so the moving head never chases its own offset.
+    const bounds = canvas.parentElement!.getBoundingClientRect();
+    const dx = (event.clientX - bounds.left - canvas.offsetLeft) / canvas.offsetWidth;
+    const dy = (event.clientY - bounds.top - canvas.offsetTop) / canvas.offsetHeight;
     aim(0.46 * Math.tanh(dx * 1.26), 0.29 * Math.tanh(dy * 1.43));
   });
   document.documentElement.addEventListener("pointerleave", () => aim(0, 0));
@@ -124,7 +142,7 @@ export function mascot(ctx: CanvasRenderingContext2D) {
     const size = round(min(220, max(96, diameter * 0.46)));
     if (!base || size !== disc.width) {
       disc.width = disc.height = size;
-      base = shade(size);
+      base = print.createImageData(size, size);
       face = print.createImageData(size, size);
     }
     canvas.width = canvas.height = round(diameter * min(2, devicePixelRatio));

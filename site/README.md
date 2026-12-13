@@ -12,10 +12,11 @@ npm test           # builds dist/, then runs the site tests
 npm run typecheck
 ```
 
-The landing and download pages use `src/components/Sundown.astro`. Two
-landscape prints in `public/sundown/` provide the backdrop. Canvas layers add
-the sky, water and trees (`src/scripts/scenery.ts`) and a dithered face
-(`src/scripts/mascot.ts`). Reduced motion freezes both layers.
+The landing and download pages use `src/components/Sundown.astro`. The
+landscape prints in `public/sundown/` include a dim ridge behind the text on
+portrait screens. Canvas layers add
+the sky, water and trees (`src/scripts/scenery.ts`) and a dithered head
+that leans and turns with the pointer (`src/scripts/mascot.ts`). Reduced motion freezes both layers.
 
 ## Brand assets
 
