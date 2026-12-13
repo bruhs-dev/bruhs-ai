@@ -35,12 +35,12 @@ describe("index.html", () => {
       assert.match(match[0], /\salt="[^"]{20,}"/, `screenshot needs a real alt text: ${match[0].slice(0, 80)}`);
     }
   });
-  it("keeps the screenshot in a lazy-loaded preview with a full-size fallback", () => {
+  it("keeps the lazy-loaded screenshot and full-size fallback on desktop only", () => {
     const screenshots = [...html.matchAll(/<img\s[^>]*src="\/shots\/[^"]+"[^>]*>/g)];
     assert.equal(screenshots.length, 1);
     assert.match(screenshots[0]?.[0] ?? "", /loading="lazy"/);
     assert.match(html, /<dialog\b[^>]*aria-label="Bruhs desktop app"/);
-    assert.match(html, /href="\/shots\/hero-2880\.webp"/);
+    assert.match(html, /<a class="[^"]*\bfor-desktop\b[^"]*" href="\/shots\/hero-2880\.webp"/);
     assert.doesNotMatch(html, /role="tablist"|data-tour-toggle/);
   });
 });
