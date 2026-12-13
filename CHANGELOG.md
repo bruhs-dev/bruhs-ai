@@ -9,6 +9,10 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ## [Unreleased]
 
+### Changed
+
+- The desktop Apps popup now lists nine apps in one flat list. Find Calendar and Meetings under Agenda, Whiteboards under Knowledge, Crew and Workflows under Agents, and Terminal under Workbench.
+
 ### Removed
 
 - Removed the Notion, Airtable, Todoist, Trello, ClickUp, HubSpot, Jira and Shopify plugins. Workbench now imports tracker issues from Linear only. Existing delivery history remains readable.

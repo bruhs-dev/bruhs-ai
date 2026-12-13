@@ -367,139 +367,113 @@ const SIDEBAR_BADGE_HEIGHT_PX: f32 = 16.0;
 const SIDEBAR_BADGE_X_PADDING_PX: f32 = 4.0;
 const SIDEBAR_BADGE_TEXT_PX: f32 = 11.0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SidebarAppGroup {
-    Workspace,
-    ToolsAndAgents,
-}
-
-#[derive(Clone, Copy)]
 struct SidebarAppSpec {
-    slot: usize,
-    group: SidebarAppGroup,
     label: &'static str,
     icon_path: &'static str,
     selector: &'static str,
+    primary: AppView,
+    tabs: Option<SidebarAppTabs>,
 }
 
-impl SidebarAppSpec {
-    /// Slots follow the menu's order: the arrow keys step through them.
-    fn view(self) -> AppView {
-        match self.slot {
-            0 => AppView::Chat,
-            1 => AppView::Inbox,
-            2 => AppView::Tasks,
-            3 => AppView::Calendar,
-            4 => AppView::Meetings,
-            5 => AppView::Knowledge,
-            6 => AppView::People,
-            7 => AppView::Life,
-            8 => AppView::Whiteboards { board_id: None },
-            9 => AppView::Crew,
-            10 => AppView::Terminal,
-            11 => AppView::Workbench,
-            _ => AppView::Automations,
-        }
-    }
-
-    fn is_automations(self) -> bool {
-        self.slot == 12
-    }
+struct SidebarAppTabs {
+    primary_label: &'static str,
+    secondary_label: &'static str,
+    secondary: AppView,
 }
 
-const SIDEBAR_APP_SPECS: [SidebarAppSpec; 13] = [
+// The array order also determines keyboard navigation in the Apps popover.
+static SIDEBAR_APP_SPECS: [SidebarAppSpec; 9] = [
     SidebarAppSpec {
-        slot: 0,
-        group: SidebarAppGroup::Workspace,
         label: "Chat",
         icon_path: assets::MESSAGE_SQUARE_ICON_PATH,
         selector: "desktop-sidebar-nav-chat",
+        primary: AppView::Chat,
+        tabs: None,
     },
     SidebarAppSpec {
-        slot: 1,
-        group: SidebarAppGroup::Workspace,
         label: "Inbox",
         icon_path: assets::INBOX_ICON_PATH,
         selector: "desktop-sidebar-nav-inbox",
+        primary: AppView::Inbox,
+        tabs: None,
     },
     SidebarAppSpec {
-        slot: 2,
-        group: SidebarAppGroup::Workspace,
         label: "Tasks",
         icon_path: assets::LIST_CHECKS_ICON_PATH,
         selector: "desktop-sidebar-nav-tasks",
+        primary: AppView::Tasks,
+        tabs: None,
     },
     SidebarAppSpec {
-        slot: 3,
-        group: SidebarAppGroup::Workspace,
-        label: "Calendar",
+        label: "Agenda",
         icon_path: assets::CALENDAR_ICON_PATH,
-        selector: "desktop-sidebar-nav-calendar",
+        selector: "desktop-sidebar-nav-agenda",
+        primary: AppView::Calendar,
+        tabs: Some(SidebarAppTabs {
+            primary_label: "Calendar",
+            secondary_label: "Meetings",
+            secondary: AppView::Meetings,
+        }),
     },
     SidebarAppSpec {
-        slot: 4,
-        group: SidebarAppGroup::Workspace,
-        label: "Meetings",
-        icon_path: assets::MIC_ICON_PATH,
-        selector: "desktop-sidebar-nav-meetings",
-    },
-    SidebarAppSpec {
-        slot: 5,
-        group: SidebarAppGroup::Workspace,
         label: "Knowledge",
         icon_path: assets::BOOK_OPEN_ICON_PATH,
         selector: "desktop-sidebar-nav-knowledge",
+        primary: AppView::Knowledge,
+        tabs: Some(SidebarAppTabs {
+            primary_label: "Library",
+            secondary_label: "Whiteboards",
+            secondary: AppView::Whiteboards { board_id: None },
+        }),
     },
     SidebarAppSpec {
-        slot: 6,
-        group: SidebarAppGroup::Workspace,
         label: "People",
         icon_path: assets::USERS_ICON_PATH,
         selector: "desktop-sidebar-nav-people",
+        primary: AppView::People,
+        tabs: None,
     },
     SidebarAppSpec {
-        slot: 7,
-        group: SidebarAppGroup::Workspace,
         label: "Life",
         icon_path: assets::LAYOUT_DASHBOARD_ICON_PATH,
         selector: "desktop-sidebar-nav-life",
+        primary: AppView::Life,
+        tabs: None,
     },
     SidebarAppSpec {
-        slot: 8,
-        group: SidebarAppGroup::Workspace,
-        label: "Whiteboards",
-        icon_path: assets::SQUARE_PEN_ICON_PATH,
-        selector: "desktop-sidebar-nav-whiteboards",
-    },
-    SidebarAppSpec {
-        slot: 9,
-        group: SidebarAppGroup::ToolsAndAgents,
-        label: "Crew",
+        label: "Agents",
         icon_path: assets::BOT_ICON_PATH,
-        selector: "desktop-sidebar-nav-crew",
+        selector: "desktop-sidebar-nav-agents",
+        primary: AppView::Crew,
+        tabs: Some(SidebarAppTabs {
+            primary_label: "Crew",
+            secondary_label: "Workflows",
+            secondary: AppView::Automations,
+        }),
     },
     SidebarAppSpec {
-        slot: 10,
-        group: SidebarAppGroup::ToolsAndAgents,
-        label: "Terminal",
-        icon_path: assets::TOOL_TERMINAL_ICON_PATH,
-        selector: "desktop-sidebar-nav-terminal",
-    },
-    SidebarAppSpec {
-        slot: 11,
-        group: SidebarAppGroup::ToolsAndAgents,
         label: "Workbench",
         icon_path: assets::WRENCH_ICON_PATH,
         selector: "desktop-sidebar-nav-workbench",
-    },
-    SidebarAppSpec {
-        slot: 12,
-        group: SidebarAppGroup::ToolsAndAgents,
-        label: "Agent workflows",
-        icon_path: bruhs_ui::icons::ZAP,
-        selector: "desktop-sidebar-nav-agent-workflows",
+        primary: AppView::Workbench,
+        tabs: Some(SidebarAppTabs {
+            primary_label: "Workbench",
+            secondary_label: "Terminal",
+            secondary: AppView::Terminal,
+        }),
     },
 ];
+
+fn sidebar_app_slot(destination: &AppView) -> Option<usize> {
+    SIDEBAR_APP_SPECS.iter().position(|spec| {
+        spec.primary == *destination
+            || spec
+                .tabs
+                .as_ref()
+                .is_some_and(|tabs| tabs.secondary == *destination)
+    })
+}
+
 const RING_WHITE_10: f32 = 0.10;
 
 pub const SIDEBAR_BRAND_LABEL: &str = "bruhs";
@@ -884,6 +858,7 @@ impl Workspace {
                 |el, color| el.text_color(color),
             )
             .child(self.render_sidebar_header(window, cx))
+            .children(self.render_sidebar_app_tabs(cx))
             // Each app brings its own list; the others' are not drawn at all.
             .map(|inner| match self.sidebar_mode() {
                 SidebarMode::Chat => inner
@@ -2666,12 +2641,7 @@ impl Workspace {
         }
         self.thread_menu_id = None;
         self.sidebar_apps_open = true;
-        let focus_slot = SIDEBAR_APP_SPECS
-            .iter()
-            .find(|spec| {
-                self.active_view.app_destination() == spec.view() && !self.settings_visible()
-            })
-            .map_or(0, |spec| spec.slot);
+        let focus_slot = self.active_sidebar_app_slot().unwrap_or(0);
         self.sidebar_apps_items[focus_slot].focus(window, cx);
         cx.notify();
     }
@@ -2699,24 +2669,75 @@ impl Workspace {
             })
     }
 
-    fn render_sidebar_apps_group_header(title: &'static str) -> AnyElement {
-        bruhs_ui::eyebrow::eyebrow(title)
-            .px(px(THREAD_MENU_ROW_X_PADDING_PX))
-            .pt(px(4.0))
-            .pb(px(3.0))
-            .into_any_element()
+    fn active_sidebar_app_slot(&self) -> Option<usize> {
+        if self.settings_visible() {
+            return None;
+        }
+        sidebar_app_slot(&self.active_view.app_destination())
+    }
+
+    fn render_sidebar_app_tabs(&self, cx: &Context<'_, Self>) -> Option<Div> {
+        use bruhs_ui::tabs::{TabItem, TabStyle, Tabs};
+
+        let destination = self.active_view.app_destination();
+        let spec = &SIDEBAR_APP_SPECS[sidebar_app_slot(&destination)?];
+        let tabs = spec.tabs.as_ref()?;
+        let selected = usize::from(destination == tabs.secondary);
+        let workspace = cx.weak_entity();
+        let switcher = Tabs::new(
+            "sidebar-app-tabs",
+            spec.label,
+            TabStyle::Segmented,
+            selected,
+        )
+        .fill()
+        .item(
+            TabItem::new("sidebar-primary-tab", tabs.primary_label)
+                .debug_selector("desktop-sidebar-primary-tab")
+                .child(tabs.primary_label),
+        )
+        .item(
+            TabItem::new("sidebar-secondary-tab", tabs.secondary_label)
+                .debug_selector("desktop-sidebar-secondary-tab")
+                .child(tabs.secondary_label),
+        )
+        .on_select(move |index, window, cx| {
+            if index == selected {
+                return;
+            }
+            let target = if index == 0 {
+                &spec.primary
+            } else {
+                &tabs.secondary
+            };
+            let _ = workspace.update(cx, |this, cx| {
+                if matches!(target, AppView::Whiteboards { .. }) {
+                    this.show_whiteboard(false, window, cx);
+                } else {
+                    this.activate_sidebar_view(target.clone(), window, cx);
+                }
+            });
+        });
+        Some(
+            div()
+                .flex_shrink_0()
+                .px(px(SIDEBAR_CONTROLS_X_PADDING_PX))
+                .pb(px(8.0))
+                .child(switcher),
+        )
     }
 
     fn render_sidebar_app_menu_row(
         &self,
-        spec: SidebarAppSpec,
+        slot: usize,
+        active: bool,
         unread: usize,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
-        let view = spec.view();
-        let active = self.active_view.app_destination() == view && !self.settings_visible();
-        let focus = self.sidebar_apps_items[spec.slot].clone();
-        let aria_label: SharedString = if spec.is_automations() {
+        let spec = &SIDEBAR_APP_SPECS[slot];
+        let focus = self.sidebar_apps_items[slot].clone();
+        let agents = spec.primary == AppView::Crew;
+        let aria_label: SharedString = if agents {
             crate::views::reactive_automations::unread_label(spec.label, unread).into()
         } else {
             spec.label.into()
@@ -2724,11 +2745,7 @@ impl Workspace {
         let run =
             move |this: &mut Workspace, window: &mut Window, cx: &mut Context<'_, Workspace>| {
                 this.sidebar_apps_open = false;
-                if matches!(spec.view(), AppView::Whiteboards { .. }) {
-                    this.show_whiteboard(false, window, cx);
-                } else {
-                    this.activate_sidebar_view(spec.view(), window, cx);
-                }
+                this.activate_sidebar_view(spec.primary.clone(), window, cx);
             };
         let run_for_key = run;
         div()
@@ -2803,7 +2820,7 @@ impl Workspace {
                     .items_center()
                     .gap(px(6.0))
                     .flex_shrink_0()
-                    .when(spec.is_automations() && unread > 0, |el| {
+                    .when(agents && unread > 0, |el| {
                         el.child(Self::unread_pill_badge(
                             "desktop-sidebar-agent-workflows-badge",
                             unread,
@@ -2820,26 +2837,11 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Floating grouped view-switcher popover anchored above the footer `Apps` trigger.
+    /// Flat app list anchored above the footer trigger.
     fn render_sidebar_apps_menu(&self, unread: usize, cx: &Context<'_, Self>) -> AnyElement {
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(SIDEBAR_APP_SPECS.len() + 3);
-        rows.push(Self::render_sidebar_apps_group_header("Workspace"));
-        for spec in SIDEBAR_APP_SPECS
-            .iter()
-            .copied()
-            .filter(|spec| spec.group == SidebarAppGroup::Workspace)
-        {
-            rows.push(self.render_sidebar_app_menu_row(spec, unread, cx));
-        }
-        rows.push(thread_menu_separator());
-        rows.push(Self::render_sidebar_apps_group_header("Tools & agents"));
-        for spec in SIDEBAR_APP_SPECS
-            .iter()
-            .copied()
-            .filter(|spec| spec.group == SidebarAppGroup::ToolsAndAgents)
-        {
-            rows.push(self.render_sidebar_app_menu_row(spec, unread, cx));
-        }
+        let active = self.active_sidebar_app_slot();
+        let rows = (0..SIDEBAR_APPS_ITEM_COUNT)
+            .map(|slot| self.render_sidebar_app_menu_row(slot, active == Some(slot), unread, cx));
         div()
             .id("desktop-sidebar-apps-menu")
             .debug_selector(|| "desktop-sidebar-apps-menu".to_string())
@@ -2888,14 +2890,9 @@ impl Workspace {
     /// The Apps switcher sits on the left and Usage and Settings sit on the right.
     fn render_sidebar_footer(&self, cx: &Context<'_, Self>) -> AnyElement {
         let unread = self.reactive_automations.read(cx).unread_count();
-        let active_app = (!self.settings_visible())
-            .then(|| {
-                SIDEBAR_APP_SPECS
-                    .iter()
-                    .copied()
-                    .find(|spec| self.active_view.app_destination() == spec.view())
-            })
-            .flatten();
+        let active_app = self
+            .active_sidebar_app_slot()
+            .map(|slot| &SIDEBAR_APP_SPECS[slot]);
         let trigger_highlighted = self.sidebar_apps_open || active_app.is_some();
         let trigger_icon_path =
             active_app.map_or(assets::LAYOUT_DASHBOARD_ICON_PATH, |spec| spec.icon_path);

@@ -4555,7 +4555,7 @@ fn desktop_sidebar_footer_nav_should_switch_views_like_web(cx: &mut gpui::TestAp
         assert_no_rendered_bounds(cx, "desktop-sidebar-apps-menu");
     };
 
-    open_app(cx, "desktop-sidebar-nav-calendar");
+    open_app(cx, "desktop-sidebar-nav-agenda");
     workspace.update_in(cx, |workspace, _window, _cx| {
         assert_eq!(workspace.active_view, AppView::Calendar);
     });
@@ -4568,14 +4568,35 @@ fn desktop_sidebar_footer_nav_should_switch_views_like_web(cx: &mut gpui::TestAp
     // The thread sidebar stays on every view, like the web.
     assert_rendered_bounds(cx, "desktop-workspace-sidebar");
 
-    open_app(cx, "desktop-sidebar-nav-calendar");
-    workspace.update_in(cx, |workspace, _window, _cx| {
-        assert_eq!(workspace.active_view, AppView::Calendar);
-    });
-    open_app(cx, "desktop-sidebar-nav-terminal");
-    workspace.update_in(cx, |workspace, _window, _cx| {
-        assert_eq!(workspace.active_view, AppView::Terminal);
-    });
+    for (selector, primary, secondary) in [
+        (
+            "desktop-sidebar-nav-agenda",
+            AppView::Calendar,
+            AppView::Meetings,
+        ),
+        (
+            "desktop-sidebar-nav-knowledge",
+            AppView::Knowledge,
+            AppView::Whiteboards { board_id: None },
+        ),
+        (
+            "desktop-sidebar-nav-workbench",
+            AppView::Workbench,
+            AppView::Terminal,
+        ),
+    ] {
+        open_app(cx, selector);
+        click_debug_selector(cx, "desktop-sidebar-secondary-tab");
+        cx.run_until_parked();
+        workspace.update_in(cx, |workspace, _window, _cx| {
+            assert_eq!(workspace.active_view.app_destination(), secondary);
+        });
+        click_debug_selector(cx, "desktop-sidebar-primary-tab");
+        cx.run_until_parked();
+        workspace.update_in(cx, |workspace, _window, _cx| {
+            assert_eq!(workspace.active_view.app_destination(), primary);
+        });
+    }
     open_app(cx, "desktop-sidebar-nav-people");
     workspace.update_in(cx, |workspace, _window, _cx| {
         assert_eq!(workspace.active_view, AppView::People);
@@ -4620,9 +4641,7 @@ fn desktop_sidebar_footer_nav_should_switch_views_like_web(cx: &mut gpui::TestAp
 
 /// The sidebar footer is a single-row dock: a labeled `Apps` switcher pill on
 /// the left and compact utility controls (`Usage`, optional update check, and
-/// `Settings`) on the right. Clicking `Apps` opens a grouped, labeled popover
-/// above the footer with all 10 views; Agent workflows unread updates surface
-/// both on the `Apps` trigger and inside the popover.
+/// `Settings`) on the right. The flat list and trigger both show workflow updates.
 #[gpui::test]
 fn desktop_sidebar_footer_single_row_dock_and_apps_popover(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
@@ -4715,36 +4734,53 @@ fn desktop_sidebar_footer_single_row_dock_and_apps_popover(cx: &mut gpui::TestAp
         menu.bottom() <= trigger.top(),
         "Apps popover should open above the footer trigger"
     );
-    for selector in [
+    let rows = [
+        "desktop-sidebar-nav-chat",
         "desktop-sidebar-nav-inbox",
         "desktop-sidebar-nav-tasks",
-        "desktop-sidebar-nav-calendar",
-        "desktop-sidebar-nav-meetings",
+        "desktop-sidebar-nav-agenda",
         "desktop-sidebar-nav-knowledge",
         "desktop-sidebar-nav-people",
         "desktop-sidebar-nav-life",
-        "desktop-sidebar-nav-whiteboards",
-        "desktop-sidebar-nav-terminal",
+        "desktop-sidebar-nav-agents",
         "desktop-sidebar-nav-workbench",
-        "desktop-sidebar-nav-agent-workflows",
-        "desktop-sidebar-agent-workflows-badge",
-    ] {
-        assert_rendered_bounds(cx, selector);
+    ]
+    .map(|selector| rendered_bounds(cx, selector));
+    assert_eq!(rows.len(), super::sidebar_ui::SIDEBAR_APPS_ITEM_COUNT);
+    assert_eq!(rows[0].top() - menu.top(), px(7.0));
+    for pair in rows.windows(2) {
+        assert_eq!(pair[1].top() - pair[0].bottom(), px(1.0));
     }
+    assert_eq!(menu.bottom() - rows.last().unwrap().bottom(), px(7.0));
+    assert_rendered_bounds(cx, "desktop-sidebar-agent-workflows-badge");
 
     // Escape closes the popover cleanly without leaving it open.
     press_key(cx, "escape");
     cx.run_until_parked();
     assert_no_rendered_bounds(cx, "desktop-sidebar-apps-menu");
 
-    // Reopen and choose Agent workflows from the popover.
+    // Open Workflows from Agents, then verify the popup focuses its parent app.
     click_debug_selector(cx, "desktop-sidebar-apps-trigger");
     cx.run_until_parked();
-    click_debug_selector(cx, "desktop-sidebar-nav-agent-workflows");
+    click_debug_selector(cx, "desktop-sidebar-nav-agents");
+    cx.run_until_parked();
+    click_debug_selector(cx, "desktop-sidebar-secondary-tab");
     cx.run_until_parked();
     assert_no_rendered_bounds(cx, "desktop-sidebar-apps-menu");
     workspace.update_in(cx, |workspace, _window, _cx| {
         assert_eq!(workspace.active_view, AppView::Automations);
+    });
+    click_debug_selector(cx, "desktop-sidebar-apps-trigger");
+    cx.run_until_parked();
+    workspace.update_in(cx, |workspace, window, _cx| {
+        assert!(workspace.sidebar_apps_items[7].is_focused(window));
+    });
+    press_key(cx, "down");
+    press_key(cx, "down");
+    press_key(cx, "enter");
+    cx.run_until_parked();
+    workspace.update_in(cx, |workspace, _window, _cx| {
+        assert_eq!(workspace.active_view, AppView::Chat);
     });
 }
 
