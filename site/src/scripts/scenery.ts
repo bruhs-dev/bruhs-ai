@@ -27,15 +27,16 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
   }
   // Twinkle independently. Keep the bright stars outside the face and text.
   const stars: Light[] = [];
-  for (let i = 0; i < 230; i++) {
-    const x = narrow ? random() * W : W * 0.5 + random() * W * 0.5;
+  for (let i = 0; i < (narrow ? 230 : 435); i++) {
+    const x = random() * W;
     const y = 21 + random() * 321;
-    if (!narrow && ((x < X - 273 && y > 146) || (x > X - 170 && y < 104))) continue;
+    if (!narrow && y < 100 && (x < 245 || x > 770)) continue;
+    const overCopy = !narrow && x < 660 && y > 164;
     if (hypot(x - X, y - headY) < headR + 23) continue;
     stars.push({
       x,
       y,
-      r: 0.55 + random() ** 2 * 1.1,
+      r: (0.55 + random() ** 2 * 1.1) * (overCopy ? 0.46 : 1),
       phase: random() * 2 * PI,
       speed: 0.75 + random() * 2.1,
     });
@@ -54,20 +55,6 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
         speed: 0.7 + random() * 1.6,
       });
     }
-  } else {
-    for (let i = 0; i < 112; i++) {
-      const x = 50 + random() * 590;
-      const y = 65 + random() * 130;
-      if (x < 240 && y < 110) continue;
-      const falloff = (x / 640) ** 0.6 * (1 - (y - 65) / 180);
-      stars.push({
-        x,
-        y,
-        r: (0.75 + random() * 1.25) * falloff,
-        phase: random() * 2 * PI,
-        speed: 0.7 + random() * 1.6,
-      });
-    }
   }
   const sparks: [number, number][] = [
     [-248, 135],
@@ -79,6 +66,9 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
     [92, 116],
     [235, 320],
   ];
+  if (!narrow) {
+    sparks.push([-880, 156], [-758, 128], [-636, 61], [-518, 151], [-374, 109], [-300, 42]);
+  }
   function point(x: number, y: number, r: number) {
     ctx.moveTo(x + r, y);
     ctx.arc(x, y, r, 0, 2 * PI);
@@ -131,9 +121,19 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
       ctx.globalAlpha = 0.48 + 0.52 * pulse;
       sparkle(X + dx, y, 3.5 + 4.2 * pulse);
     });
-    comet(X - 102, 103, 166, 0.76, ((time + 0.98) % 8.4) / 1.52);
-    comet(X + 342, 133, 165, 0.62, ((time + 4.8) % 8.4) / 1.34);
-    comet(X + 83, 104, 172, 0.24, ((time + 7.8) % 12.6) / 1.65);
+    if (narrow) {
+      comet(X - 102, 103, 166, 0.76, ((time + 0.98) % 8.4) / 1.52);
+      comet(X + 342, 133, 165, 0.62, ((time + 4.8) % 8.4) / 1.34);
+      comet(X + 83, 104, 172, 0.24, ((time + 7.8) % 12.6) / 1.65);
+    } else {
+      // Shallow trails skim the space above the headline. The steeper
+      // ones can fall farther toward the horizon beside the sun.
+      comet(522, 28, 244, 0.42, ((time + 1.13) % 10.8) / 1.95);
+      comet(836, 103, 166, 0.76, ((time + 0.98) % 8.4) / 1.52);
+      comet(282, 91, 256, 0.29, ((time + 7.7) % 10.8) / 1.88);
+      comet(1278, 119, 186, 0.62, ((time + 4.8) % 8.4) / 1.53);
+      comet(729, 26, 294, 0.39, ((time + 5) % 12.6) / 2.1);
+    }
     ctx.globalAlpha = 1;
   }
 
@@ -171,24 +171,30 @@ export function scenery(ctx: CanvasRenderingContext2D, narrow: boolean) {
     }
     return { x: X + dx, base, height, boughs };
   }
-  const pines = (
-    [
-      [-247, 245, 676],
-      [-170, 158, 702],
-      [-321, 222, 688],
-      [244, 274, 670],
-      [194, 153, 607],
-      [211, 173, 698],
-      [165, 124, 732],
-      [324, 197, 597],
-      [-291, 382, 780],
-      [-208, 245, 759],
-      [-139, 147, 769],
-      [304, 442, 781],
-      [263, 281, 755],
-      [126, 141, 778],
-    ] as const
-  ).map(([dx, height, base]) => spruce(dx, height, base));
+  const portraitPines = [
+    [-247, 245, 676],
+    [-170, 158, 702],
+    [-321, 222, 688],
+    [244, 274, 670],
+    [194, 153, 607],
+    [211, 173, 698],
+    [165, 124, 732],
+    [324, 197, 597],
+    [-291, 382, 780],
+    [-208, 245, 759],
+    [-139, 147, 769],
+    [304, 442, 781],
+    [263, 281, 755],
+    [126, 141, 778],
+  ] as const;
+  // Frame the panorama at the banks. Leave the center of the lake open.
+  const widePines = [
+    [-939, 425, 772], [-883, 289, 781], [-810, 139, 769], [-663, 94, 775],
+    [-586, 161, 781], [-551, 109, 786], [-485, 75, 779],
+    [244, 274, 670], [194, 153, 607], [211, 173, 698], [165, 124, 732],
+    [324, 197, 597], [304, 442, 781], [263, 281, 755], [126, 141, 778],
+  ] as const;
+  const pines = (narrow ? portraitPines : widePines).map(([dx, height, base]) => spruce(dx, height, base));
   function drawPines(time: number) {
     for (const { x, base, height, boughs } of pines) {
       const gust = time * 1.27 - x * 0.012;

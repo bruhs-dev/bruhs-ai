@@ -26,7 +26,7 @@ const {
 } = Astro.props;
 const reading = path !== "/" && path !== "/download";
 const canonical = new URL(path, "https://bruhs.ai").href;
-const socialImage = "https://bruhs.ai/og.png?v=sundown-2";
+const socialImage = "https://bruhs.ai/og.png?v=sundown-3";
 const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floats over a dithered mountain lake at sunset.";
 ---
 
@@ -90,18 +90,14 @@ const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floa
     padding-inline: var(--inset);
     padding-bottom: env(safe-area-inset-bottom);
   }
-  /* Blend the shore into the lake behind the copy on Home and Download. */
+  /* The wide print already contains the entire lake. Only reading pages
+     and stacked layouts need a separate shoreline. */
   footer::before {
-    content: "";
     position: absolute;
     z-index: -1;
     pointer-events: none;
     inset: auto 0 0;
-    height: min(18vw, 29svh, 360px);
     background: url("/sundown/shore.webp") center bottom / 100% 100% no-repeat;
-    mask-image: linear-gradient(90deg, black 36%, #0009 48%, transparent 60%),
-      linear-gradient(to top, #0004 clamp(32px, 5svh, 60px), black max(54px, 34%), black 67%, transparent);
-    mask-composite: intersect;
   }
   footer a {
     display: inline-flex;
@@ -114,6 +110,7 @@ const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floa
   }
   footer a[aria-current], footer a:hover { color: var(--persimmon-400); }
   :global(.reading) footer::before {
+    content: "";
     height: min(12vw, 19svh, 180px);
     mask-image: linear-gradient(90deg, black, #0003 7%, #0003 max(27%, 17rem), black 40%);
   }
@@ -139,10 +136,12 @@ const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floa
     footer::before { z-index: 0; }
     footer a { position: relative; }
     footer::before, :global(.reading) footer::before {
+      content: "";
       height: calc(96px + env(safe-area-inset-bottom));
       background-image: url("/sundown/shore-small.webp");
       mask-image: linear-gradient(90deg, black 9%, #0004 16% 42%, black 46% 54%, #0004 58% 84%, black 91%),
         var(--shore-fade, linear-gradient(black, black));
+      mask-composite: intersect;
     }
   }
   @media (display-mode: browser) and (pointer: coarse) and (orientation: portrait) {
