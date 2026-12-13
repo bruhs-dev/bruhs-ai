@@ -1,37 +1,18 @@
-<!doctype html>
-<!-- Source of public/og.png (1200×630): run brand/render.sh. -->
-<meta charset="utf-8">
+<!-- Shared Open Graph and Twitter card, 1200 × 630. -->
 <style>
-  @font-face { font-family: Krypton; src: url(/public/fonts/MonaspaceKryptonVariable.woff2) format("woff2"); font-weight: 200 800; }
-  @font-face { font-family: Neon; src: url(/public/fonts/MonaspaceNeonVariable.woff2) format("woff2"); font-weight: 200 800; }
-  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #141210; }
-  .card { position: relative; width: 1200px; height: 630px; display: grid; grid-template-columns: 640px 1fr; align-items: center; }
-  .copy { padding: 0 0 0 80px; display: grid; gap: 36px; }
-  .brand { display: flex; align-items: center; gap: 16px; font: 500 30px/1 Neon, monospace; color: #f5ede7; }
-  .brand img { width: 52px; height: 52px; }
-  h1 { margin: 0; font: 400 76px/1.02 Krypton, monospace; letter-spacing: -0.02em; color: #f5ede7; }
-  p { margin: 0; font: 400 24px/1.4 Neon, monospace; color: #c3afa1; }
-  canvas { width: 560px; height: 560px; }
-  .rule { position: absolute; left: 0; right: 0; bottom: 34px; height: 7px; background: radial-gradient(circle, #443a2c 1px, transparent 1.5px) 0 50% / 7px 7px repeat-x; }
+  body { width: 1200px; height: 630px; }
+  .scene::before, .scene::after { content: ""; position: absolute; inset: 0; }
+  .scene::before {
+    background: url(../public/sundown/sky.webp) center top / auto 90px repeat-x,
+                linear-gradient(90deg, #15131077 46%, transparent 56%);
+  }
+  .scene::after {
+    background: url(../public/sundown/shore.webp) center bottom / 100% 184px no-repeat;
+    mask-image: linear-gradient(90deg, black 38%, transparent 54%);
+  }
+  .brand { top: 149px; left: 78px; font-size: 36px; }
+  h1 { position: absolute; top: 235px; left: 74px; margin: 0; font: 650 80px/1.06 Neon; letter-spacing: -.061em; }
 </style>
-<div class="card">
-  <div class="copy">
-    <div class="brand"><img src="/public/logo.svg" alt="">bruhs.ai</div>
-    <h1>Your digital brain.</h1>
-    <p>Meeting notes, people, tasks and agent conversations in one local-first workspace.</p>
-  </div>
-  <canvas id="bruh"></canvas>
-  <div class="rule"></div>
-</div>
-<script type="module">
-  import { drawBruh } from "/src/scripts/braille.js";
-  const canvas = document.getElementById("bruh");
-  const size = 560, dpr = devicePixelRatio;
-  canvas.width = canvas.height = size * dpr;
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawBruh(ctx, size, size, { cx: size / 2, cy: size / 2, r: size * 0.42, lookX: -0.3, lookY: 0.1 },
-    { colors: { face: "#fada5e", mouth: "#fc4141" } });
-  await document.fonts.ready;
-  document.title = "ready";
-</script>
+<div class="scene wide" data-size="266"></div>
+<div class="brand"><!-- mark -->bruhs.ai</div>
+<h1>Your digital<br>brain</h1>

@@ -352,8 +352,10 @@ The release script checks the native binaries' commit and version, bundles the l
   `packaging/macos/make-dmg.sh` lays out through Finder, so the first build
   asks to let the terminal control Finder. Its art,
   `packaging/macos/dmg-background.tiff`, comes from
-  `site/brand/dmg.html` via `site/brand/render.sh`; the icon spots
-  in both files have to match.
+  `site/brand/dmg.html` via `site/brand/render.sh --art-only`. The icon
+  positions in both files have to match. The same command also exports
+  the Windows finish page sidebar (`packaging/windows/Wizard.bmp`) and
+  the site's social card. It needs Node, Chrome and ImageMagick.
 - Signing uses the first "Developer ID Application" identity in the keychain
   (`BRUHS_SIGN_IDENTITY` overrides). Notarization uses the notarytool
   profile `bruhs-notary` (`BRUHS_NOTARY_PROFILE`); create it once with

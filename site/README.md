@@ -30,8 +30,15 @@ See the repository's contributing guide for native exports.
 ```
 node brand/logo.mjs             # site logo and desktop bruhs.svg
 brand/render.sh --icons-only    # favicon.svg and apple-touch-icon.png, requires librsvg
-brand/render.sh                 # also render og.png and the Mac disk image background with Chrome
+brand/render.sh --art-only      # Sundown social card and installer backgrounds
+brand/render.sh                 # both icons and artwork
 ```
+
+The artwork uses Node, Chrome and ImageMagick. Set `CHROME` to the browser
+executable outside the default macOS install. The templates in `brand/`
+render a still frame with the site's scenery and mascot scripts. Regenerate
+`public/og.png`, the Finder background and the NSIS sidebar together when
+the scene changes.
 
 ## Deploys
 

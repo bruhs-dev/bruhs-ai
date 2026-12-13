@@ -26,6 +26,8 @@ const {
 } = Astro.props;
 const reading = path !== "/" && path !== "/download";
 const canonical = new URL(path, "https://bruhs.ai").href;
+const socialImage = "https://bruhs.ai/og.png?v=sundown";
+const socialAlt = "bruhs.ai — Your digital brain. The golden bruhs mascot floats over a dithered mountain lake at sunset.";
 ---
 
 <!doctype html>
@@ -42,14 +44,20 @@ const canonical = new URL(path, "https://bruhs.ai").href;
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="canonical" href={canonical} />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="bruhs" />
     <meta property="og:url" content={canonical} />
     <meta property="og:title" content={ogTitle} />
     <meta property="og:description" content={ogDescription} />
-    <meta property="og:image" content="https://bruhs.ai/og.png" />
+    <meta property="og:image" content={socialImage} />
+    <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="bruhs.ai: Your digital brain. A dithered Bruh beside the headline." />
+    <meta property="og:image:alt" content={socialAlt} />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={ogTitle} />
+    <meta name="twitter:description" content={ogDescription} />
+    <meta name="twitter:image" content={socialImage} />
+    <meta name="twitter:image:alt" content={socialAlt} />
     <link rel="icon" href="/apple-touch-icon.png?v=3" sizes="180x180" type="image/png" />
     <link rel="icon" href="/favicon.svg?v=4" sizes="any" type="image/svg+xml" />
     {/* Sets <html data-os> before the first paint: see public/os.js. */}

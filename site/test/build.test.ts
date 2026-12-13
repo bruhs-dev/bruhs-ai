@@ -19,6 +19,26 @@ describe("built pages", () => {
     assert.equal(favicon.match(/<circle\b/g)?.length, 640);
   });
 
+  it("shares the Sundown card at its actual size on Open Graph and Twitter", () => {
+    const card = readFileSync(new URL("og.png", DIST));
+    assert.equal(card.toString("ascii", 1, 4), "PNG");
+    assert.deepEqual([card.readUInt32BE(16), card.readUInt32BE(20)], [1200, 630]);
+    for (const page of pages) {
+      const html = readFileSync(new URL(page, DIST), "utf8");
+      const meta = (key: string) =>
+        html.match(new RegExp(`<meta (?:property|name)="${key}" content="([^"]+)"`))?.[1];
+      assert.equal(meta("og:image"), "https://bruhs.ai/og.png?v=sundown", page);
+      assert.equal(meta("og:image:type"), "image/png");
+      assert.equal(meta("og:image:width"), "1200");
+      assert.equal(meta("og:image:height"), "630");
+      assert.equal(meta("twitter:card"), "summary_large_image");
+      assert.ok(meta("og:image:alt"));
+      for (const key of ["image", "image:alt", "title", "description"]) {
+        assert.equal(meta(`twitter:${key}`), meta(`og:${key}`), page);
+      }
+    }
+  });
+
   it("locks scrolling and overscroll only on Home and Download", () => {
     for (const page of pages) {
       const html = readFileSync(new URL(page, DIST), "utf8");
