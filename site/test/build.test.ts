@@ -19,6 +19,21 @@ describe("built pages", () => {
     assert.equal(favicon.match(/<circle\b/g)?.length, 640);
   });
 
+  it("locks scrolling and overscroll only on Home and Download", () => {
+    for (const page of pages) {
+      const html = readFileSync(new URL(page, DIST), "utf8");
+      const locked = /<html\b[^>]*class="single-screen"/.test(html);
+      assert.equal(locked, page === "index.html" || page === "download.html", page);
+      if (!locked) continue;
+      const css = [...html.matchAll(/<link rel="stylesheet" href="\/([^"]+\.css)"/g)]
+        .map((match) => readFileSync(new URL(match[1] ?? "", DIST), "utf8"))
+        .join("\n");
+      const rule = css.match(/html\.single-screen\s*\{([^}]+)\}/)?.[1] ?? "";
+      assert.match(rule, /overflow:\s*hidden/);
+      assert.match(rule, /overscroll-behavior:\s*none/);
+    }
+  });
+
   it("ships the desktop and mobile shoreline artwork referenced by the footer", () => {
     const css = readdirSync(new URL("_astro/", DIST))
       .filter((file) => file.endsWith(".css"))

@@ -4,7 +4,7 @@ import { scenery } from "./scenery.ts";
 function mount(land: HTMLElement, weather: CanvasRenderingContext2D, face: CanvasRenderingContext2D) {
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const portrait = matchMedia(
-    "(max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 559px)",
+    "(max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px)",
   );
   const place = mascot(face);
   const compact = land.hasAttribute("data-compact");

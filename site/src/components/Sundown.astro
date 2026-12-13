@@ -7,11 +7,13 @@ import Landscape from "./Landscape.astro";
 </main>
 
 <style>
-  .sundown { display: grid; align-items: center; }
-  .copy { width: 45%; margin-left: var(--inset); padding-block: 1.5rem; text-shadow: 0 1px 3px #151310, 0 0 6px #151310; }
+  /* Leave enlarged text and inline fallback instructions reachable if
+     they exceed the space between the navigation and the footer. */
+  .sundown { display: grid; align-items: center; overflow: auto; overscroll-behavior: none; }
+  .copy { width: 45%; margin-left: var(--inset); padding-block: clamp(0px, 20svh - 100px, 1.5rem); text-shadow: 0 1px 3px #151310, 0 0 6px #151310; }
   .copy :global(.btn-primary) { text-shadow: none; }
   .copy :global(h1) { margin-top: 0; font-weight: 650; letter-spacing: -.061em; line-height: 1.06; }
-  @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 559px) {
+  @media (max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 479px) {
     .sundown { grid-template-rows: auto 1fr; }
     /* Share one baseline across routes. The sky overlaps the copy, while
        longer text can still expand the first row at larger font sizes. */
@@ -20,10 +22,10 @@ import Landscape from "./Landscape.astro";
       .copy { min-height: clamp(22rem, 46svh, 25rem); }
     }
     @media (max-height: 600px) {
-      .copy { min-height: 18rem; }
+      .copy { min-height: min(18rem, 58svh); }
     }
   }
-  @media (min-width: 560px) and (max-height: 500px) {
-    .copy { width: 48%; padding-block: 4px; }
+  @media (orientation: landscape) and (min-width: 480px) and (max-height: 500px) {
+    .copy { width: 48%; }
   }
 </style>
