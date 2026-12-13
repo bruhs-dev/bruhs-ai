@@ -1,15 +1,16 @@
 //! Host side of the orchestration board: the branch each task's worktree is
 //! on and the pull requests opened from it or linked through a delivery
-//! watch. Lookups run in the background and are cached, so a board request
-//! answers from memory and never waits on `git`, `gh` or `glab`.
+//! watch. Branch and forge lookups are cached in the background. Completed
+//! reviews need a fresh local comparison before the board can call them current.
 use bruhs_models::{
     coordination::{
         board::{self, PullState, TaskBoard, TaskLink, TaskPull},
-        CoordinationSnapshot,
+        CoordinationSnapshot, Relationship, TaskState,
     },
     delivery::{Pull, PullWatch},
     ids::ThreadId,
 };
+use futures_util::{stream, StreamExt};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     future::Future,
@@ -128,7 +129,7 @@ impl BoardLinks {
         let watched = watched_pulls(snapshot, &self.0.source.watches().await);
         let worktrees = worktrees(snapshot);
         let now = Instant::now();
-        let (links, stale, link_error) = {
+        let (mut links, stale, link_error) = {
             let mut cache = self.0.cache.lock().await;
             let live = worktrees.values().cloned().collect::<HashSet<_>>();
             cache.branches.retain(|path, _| live.contains(path));
@@ -181,6 +182,35 @@ impl BoardLinks {
         if !stale.is_empty() {
             self.refresh(stale);
         }
+        // Shared workspaces can have many reports. Compare each directory once,
+        // outside the cache lock, under the existing board lookup limit.
+        let paths = snapshot
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.relationship == Relationship::Verify
+                    && task.state == TaskState::Completed
+                    && task.review_workspace.is_some()
+                    && task.removed_worktree.is_none()
+            })
+            .map(|task| task.working_path.clone())
+            .collect::<HashSet<_>>();
+        let current = stream::iter(paths)
+            .map(|path| async move {
+                let fingerprint = review_workspace(Path::new(&path)).await;
+                (path, fingerprint)
+            })
+            .buffer_unordered(LOOKUPS_AT_ONCE)
+            .collect::<HashMap<_, _>>()
+            .await;
+        for task in &snapshot.tasks {
+            if let Some(Some(value)) = current.get(task.working_path.as_str()) {
+                links
+                    .entry(task.id.clone())
+                    .or_default()
+                    .workspace_fingerprint = Some(value.clone());
+            }
+        }
         TaskBoard {
             revision: snapshot.revision,
             cards: board::cards(snapshot, &links),
@@ -218,6 +248,16 @@ impl BoardLinks {
             }
             while lookups.join_next().await.is_some() {}
         });
+    }
+}
+
+pub(super) async fn review_workspace(path: &Path) -> Option<String> {
+    match crate::git::review_fingerprint(path).await {
+        Ok(value) => Some(value),
+        Err(error) => {
+            tracing::warn!(%error, "Workspace comparison unavailable for verification");
+            None
+        }
     }
 }
 

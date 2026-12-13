@@ -44,6 +44,7 @@ BRUHS_CAPTURE_PORT="$CAPTURE_PORT" start capture cargo run -p bruhs-capture
 echo "→ api server      :$SERVER_PORT  (daemon at :$CAPTURE_PORT)"
 BRUHS_SERVER_PORT="$SERVER_PORT" \
   BRUHS_CAPTURE_URL="$CAPTURE_URL" \
+  BRUHS_ENGINEERING_DB="$ROOT/target/engineering/history.sqlite3" \
   start server cargo run -p bruhs-server
 
 echo "→ desktop app"

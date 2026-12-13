@@ -286,3 +286,51 @@ async fn a_fork_pull_request_with_the_same_branch_name_is_not_the_task_s() {
     let board = settled(&links, &snapshot).await;
     assert!(board.cards[0].pulls.is_empty());
 }
+
+#[tokio::test]
+async fn review_evidence_is_rechecked_even_while_branch_information_is_cached() {
+    use bruhs_models::coordination::board::ReviewFreshness;
+
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path();
+    assert!(super::super::board::review_workspace(path).await.is_none());
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(path)
+        .status()
+        .unwrap()
+        .success());
+    let mut parent = worktree_task("review");
+    parent.working_path = path.to_string_lossy().into_owned();
+    let mut review = fixture(Some(parent.id.clone()), TaskState::Completed);
+    review.working_path.clone_from(&parent.working_path);
+    review.relationship = Relationship::Verify;
+    review.source_revision = Some(1);
+    review.source_context.clone_from(&parent.messages);
+    review.review_workspace = Some(crate::git::review_fingerprint(path).await.unwrap());
+    let links = BoardLinks::new(Arc::new(Fake::default()));
+    let data = snapshot(vec![parent, review]);
+    for expected in [
+        ReviewFreshness::MatchesTask,
+        ReviewFreshness::WorkspaceChanged,
+    ] {
+        let board = settled(&links, &data).await;
+        assert_eq!(
+            board.cards[0].verification.as_ref().unwrap().freshness,
+            expected
+        );
+        std::fs::write(path.join("new.rs"), "fn main() {}").unwrap();
+    }
+
+    // A damaged index must never be treated as an unchanged workspace.
+    std::fs::write(path.join(".git/index"), "invalid index").unwrap();
+    assert!(super::super::board::review_workspace(path).await.is_none());
+}
+
+#[test]
+fn a_malformed_engineering_ledger_is_not_an_empty_history() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("unrelated.sqlite3");
+    drop(rusqlite::Connection::open(&path).unwrap());
+    assert!(crate::coordination::engineering_runs(&path).is_err());
+}

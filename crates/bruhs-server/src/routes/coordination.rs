@@ -73,6 +73,19 @@ pub async fn board(
     ))
 }
 
+/// Only on the main local Workbench router. The sharing listener has no ledger route.
+pub async fn engineering() -> Result<impl IntoResponse, AppError> {
+    let Some(path) = std::env::var_os("BRUHS_ENGINEERING_DB").map(std::path::PathBuf::from) else {
+        return Ok(Json(None));
+    };
+    let runs =
+        tokio::task::spawn_blocking(move || bruhs_core::coordination::engineering_runs(&path))
+            .await
+            .map_err(AppError::internal)?
+            .map_err(|_| AppError::Unavailable("Local check history is unavailable.".into()))?;
+    Ok(Json(Some(runs)))
+}
+
 pub async fn ui() -> impl IntoResponse {
     (
         [(header::CACHE_CONTROL, "no-store")],

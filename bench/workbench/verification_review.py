@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
+import io
 import json
 import math
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import traceback
 from pathlib import Path
 from typing import NotRequired, TypedDict
+from unittest.mock import patch
 
-from bench.workbench.run import ROOT, Campaign, digest
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from bench.workbench.run import ROOT, Campaign, digest  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import engineering_history  # noqa: E402
 
 
 class Step(TypedDict):
@@ -47,20 +56,36 @@ def save(path: Path, value: object) -> None:
     staged.replace(path)
 
 
+if not __debug__:
+    raise SystemExit("Verification requires Python assertions.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--discard-successful-binary", action="store_true")
+    parser.add_argument("--coverage", action="store_true", help="collect a Darwin continuous profile")
     # Reuse the existing Workbench request observation budget, not a latency SLA.
     parser.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be positive and finite")
     campaign = Campaign(args.server.resolve(), args.output, args.timeout)
+    if args.coverage:
+        campaign.env["LLVM_PROFILE_FILE"] = str(campaign.output / "%m-%p%c.profraw")
     for name in ("BRUHS_MAIL_DB", "BRUHS_REACTIVE_DB", "BRUHS_DELIVERY_DIR"):
         campaign.env[name] = str(campaign.home / name.lower())
     sources = [
         Path(__file__), Path(__file__).with_name("fixture_codex.py"),
+        ROOT / "scripts/engineering_history.py",
+        ROOT / "crates/bruhs-core/src/coordination/engineering.rs",
+        ROOT / "crates/bruhs-server/src/routes/coordination.rs",
+        ROOT / "crates/bruhs-core/src/coordination.rs",
+        ROOT / "crates/bruhs-core/src/coordination/board.rs",
+        ROOT / "crates/bruhs-core/src/git.rs",
+        ROOT / "crates/bruhs-core/src/delivery/plan.rs",
+        ROOT / "crates/bruhs-models/src/coordination.rs",
         ROOT / "crates/bruhs-models/src/coordination/board.rs",
         ROOT / "crates/bruhs-models/src/coordination/board/tests/reviews.rs",
         ROOT / "crates/bruhs-server/src/routes/coordination/remote.html",
@@ -88,19 +113,71 @@ def main() -> int:
         board = campaign.api("GET", "/api/coordination/board")
         return next(card for card in board["cards"] if card["id"] == task_id)
 
-    def start_review(parent: dict, title: str) -> dict:
+    def fork_review(parent: dict, title: str) -> dict:
         snapshot = campaign.command(
             action="fork", id=parent["id"], title=title,
             prompt="FIXTURE_CASE=review_findings", relationship="verify",
             model="codex/fixture-model", isolation={"kind": "shared"},
         )
         review = next(task for task in snapshot["tasks"] if task["title"] == title)
-        return campaign.settled(review["id"])
+        return review
+
+    def start_review(parent: dict, title: str) -> dict:
+        return campaign.settled(fork_review(parent, title)["id"])
+
+    def cancel_during_review_setup(parent: dict) -> None:
+        # Pause only the fixture server's first Git fingerprint. No provider
+        # may start if cancellation arrives while that command is outstanding.
+        git = shutil.which("git", path=campaign.env["PATH"])
+        assert git
+        wrapper = campaign.home / "bin" / "git"
+        marker = campaign.home / "reading-prefix"
+        wrapper.write_text(f"""#!/bin/sh
+case " $* " in
+  *" --show-prefix "*)
+    touch "$HOME/reading-prefix"
+    i=0
+    while [ -f "$HOME/bin/git" ] && [ "$i" -lt 400 ]; do
+        sleep 0.05
+        i=$((i+1))
+    done
+    ;;
+esac
+exec {shlex.quote(git)} "$@"
+""")
+        wrapper.chmod(0o700)
+        calls = len(campaign.invocations())
+        try:
+            review = fork_review(parent, "Cancel before provider launch")
+            campaign.wait(marker.is_file, "review workspace inspection")
+            campaign.command(action="cancel", id=review["id"])
+        finally:
+            wrapper.unlink(missing_ok=True)
+        task = campaign.settled(review["id"])
+        assert task["state"] == "cancelled" and not task["session_id"], task
+        assert len(campaign.invocations()) == calls
+        checkpoint("Cancel during Git inspection before starting the provider", task["id"])
 
     finished = False
     save(report_path, report)
     try:
+        ledger = campaign.home / "engineering.sqlite3"
+        campaign.env["BRUHS_ENGINEERING_DB"] = str(ledger)
         campaign.start()
+        assert campaign.api("GET", "/api/coordination/engineering") == []
+        run = campaign.output / "check-fixture"
+        run.mkdir()
+        with patch.object(engineering_history, "DB", ledger), redirect_stdout(io.StringIO()):
+            engineering_history.record(run, {
+                "kind": "check", "source": {"commit": "a" * 40, "pending_sha256": "b" * 64},
+                "private_log": "never served",
+            }, "failed", "example::test")
+        entries = campaign.api("GET", "/api/coordination/engineering")
+        assert len(entries) == 1 and entries[0] == {
+            "id": run.name, "finished": entries[0]["finished"], "kind": "check",
+            "revision": "a" * 12, "pending": "b" * 12, "status": "failed", "summary": "example::test",
+        }, entries
+        checkpoint("Local check summaries omit private logs", entries)
         snapshot = campaign.command(
             action="save_spec", id=None, project_path=str(campaign.project),
             title="Verification review acceptance", content="The implementation passes its regression checks.",
@@ -115,6 +192,7 @@ def main() -> int:
         })
         parent = campaign.settled(snapshot["tasks"][0]["id"])
         assert parent["state"] == "completed", parent
+        cancel_during_review_setup(parent)
         review = start_review(parent, "Review revision one")
         assert review["state"] == "completed", review
         assert review["permission_mode"] == "plan", review
@@ -144,10 +222,30 @@ def main() -> int:
         assert card(parent["id"])["status"]["label"] == "Review ready"
         before_calls = len(campaign.invocations())
         campaign.stop()
+        del campaign.env["BRUHS_ENGINEERING_DB"]
         campaign.start()
+        assert campaign.api("GET", "/api/coordination/engineering") is None
+        checkpoint("A normal launch disables the developer ledger", True)
         assert len(campaign.invocations()) == before_calls, "Restart launched unrequested work"
         assert card(parent["id"])["verification"]["task_id"] == review["id"]
         checkpoint("Restart preserves the report without starting another run", card(parent["id"]))
+
+        assert card(parent["id"])["verification"]["freshness"] == "matches_task"
+        tracked = campaign.project / "sentinel.txt"
+        original = tracked.read_bytes()
+        tracked.write_bytes(b"changed after review")
+        changed = card(parent["id"])
+        assert changed["verification"]["freshness"] == "workspace_changed", changed
+        assert changed["status"]["label"] == "Review outdated", changed
+        checkpoint("Editing a tracked file invalidates the review", changed)
+        tracked.write_bytes(original)
+        assert card(parent["id"])["verification"]["freshness"] == "matches_task"
+        extra = campaign.project / "untracked.txt"
+        extra.write_bytes(b"new input")
+        assert card(parent["id"])["verification"]["freshness"] == "workspace_changed"
+        extra.unlink()
+        assert card(parent["id"])["verification"]["freshness"] == "matches_task"
+        checkpoint("Untracked inputs count and restoring the reviewed contents matches again", card(parent["id"]))
 
         campaign.command(action="send", id=parent["id"], prompt="FIXTURE_CASE=success\nAddress the remaining defect.")
         assert campaign.settled(parent["id"])["state"] == "completed"
@@ -156,6 +254,7 @@ def main() -> int:
         assert value["verification"]["freshness"] == "task_changed", value
         checkpoint("New owner request invalidates the saved review", value)
         reviews = [call for call in campaign.invocations() if call["case"] == "review_findings"]
+        assert len(reviews) == 2, reviews
         assert all(call["sandbox"] == "read-only" for call in reviews), reviews
         assert all(call["workspace"] == parent["working_path"] for call in reviews), reviews
         checkpoint("Every verifier invocation requests the parent's workspace and read-only sandbox", reviews)
@@ -174,6 +273,8 @@ def main() -> int:
         report["passed"] = (finished and not report["fatal_error"] and not report["cleanup_error"]
                             and report["scoped_sources_unchanged"] and report["server_unchanged"])
         save(report_path, report)
+    if report["passed"] and args.discard_successful_binary:
+        campaign.server.unlink()
     print(json.dumps({"passed": report["passed"], "report": str(report_path)}))
     return 0 if report["passed"] else 1
 

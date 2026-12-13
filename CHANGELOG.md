@@ -12,6 +12,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 ### Fixed
 
 - Reading a truncated WAV recording now stops after one error. Large format headers use bounded memory.
+- Workbench marks completed agent reviews outdated when Git-visible files change. You can still open the report. If Bruhs cannot verify the workspace, the board says so.
 
 ## [0.7.0] - 2026-12-12
 

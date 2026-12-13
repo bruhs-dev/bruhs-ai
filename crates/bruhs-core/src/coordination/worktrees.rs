@@ -406,6 +406,7 @@ mod tests {
             parent_id: None,
             source_context: vec![],
             source_revision: None,
+            review_workspace: None,
             relationship: Relationship::Root,
             title: "Worktree task".into(),
             project_path: project.to_string_lossy().into_owned(),

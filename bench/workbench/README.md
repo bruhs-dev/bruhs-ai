@@ -26,7 +26,14 @@ not run this server scenario.
 | Delegation | Parent and child finish in separate real worktrees with distinct provider sessions and artifacts. The original checkout stays untouched. |
 | Cancellation | Stop marks the task Cancelled and its owned provider process exits. |
 | Recovery | Graceful host restart restores an active task as Interrupted without replay; its previous provider has exited. Completed answers, sessions and artifacts survive reopening. Explicit continuation resumes its saved session and completes. |
+| Crash recovery | After SIGKILL during a blocked turn and fixture cleanup of the synthetic worker, the same recovery and explicit resume checks pass. |
 | Usage | Completed tasks and failed exits that reported usage each retain exactly one record with correct uncached/cache/output counts. The usage API reports the expected model, aggregate counts and unpriced status. |
+
+The full gate also runs `python3 -m bench.workbench.verification_review` with
+the same server and a fresh `--output` directory. A completed report must
+survive a restart. Editing a tracked file or adding an untracked input must
+make the report outdated. Restoring the reviewed inputs must match again.
+A review can contain findings even when the verifier process succeeds.
 
 Each run creates a new directory under `target/workbench-evaluation/` containing
 the copied executable, synthetic home, repositories, provider invocations,

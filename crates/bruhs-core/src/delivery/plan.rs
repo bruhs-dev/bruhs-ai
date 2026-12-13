@@ -720,6 +720,14 @@ impl DeliveryService {
         } else {
             files
         };
+        Self::fingerprint_files(path, files, patch).await
+    }
+
+    pub(crate) async fn fingerprint_files(
+        path: &Path,
+        files: &[String],
+        patch: String,
+    ) -> DeliveryResult<String> {
         let root = path.to_owned();
         let files = files.to_owned();
         tokio::task::spawn_blocking(move || {

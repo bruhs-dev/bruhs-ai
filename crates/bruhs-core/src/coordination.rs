@@ -17,6 +17,7 @@ use tokio::sync::{watch, Mutex, Semaphore};
 
 mod access;
 mod board;
+mod engineering;
 mod handoffs;
 mod linked_threads;
 mod recovery;
@@ -25,6 +26,7 @@ mod wakes;
 mod worktrees;
 pub use access::{AccessGrant, AccessScope, IssuedAccess, ProjectCapabilities};
 pub use board::{BoardLinks, LinkFuture, LinkSource};
+pub use engineering::{engineering_runs, EngineeringRun};
 pub use linked_threads::checkout_branch;
 pub use recovery::{provider_quota_reset, ResetWorker};
 pub use wakes::WakeWorker;
@@ -611,6 +613,7 @@ impl CoordinationRuntime {
                 parent_id,
                 source_context,
                 source_revision,
+                review_workspace: None,
                 relationship,
                 title: request.title,
                 project_path,
@@ -891,6 +894,17 @@ impl CoordinationRuntime {
         if *cancelled.borrow() {
             return Ok(());
         }
+        let review_path =
+            (task.relationship == Relationship::Verify).then(|| PathBuf::from(&task.working_path));
+        let before = if let Some(path) = &review_path {
+            let fingerprint = board::review_workspace(path).await;
+            if *cancelled.borrow() {
+                return Ok(());
+            }
+            fingerprint
+        } else {
+            None
+        };
         let mut turn = crate::AgentTurn::new(
             id.clone(),
             prompt,
@@ -931,11 +945,18 @@ impl CoordinationRuntime {
                     is_error,
                     ..
                 }) => {
+                    let reviewed = match (&review_path, before.as_ref()) {
+                        (Some(path), Some(start)) if !is_error => board::review_workspace(path)
+                            .await
+                            .filter(|end| end == start),
+                        _ => None,
+                    };
                     let mut data = self.0.data.lock().await;
                     if let Some(task) = data.tasks.get_mut(id) {
                         if task.state == TaskState::Cancelled {
                             return Ok(());
                         }
+                        task.review_workspace = reviewed;
                         task.session_id = Some(session_id);
                         if !result.is_empty() && (!is_error || task.live_output.is_empty()) {
                             if result.len() > TEXT_BUDGET {

@@ -214,12 +214,13 @@ impl TaskPull {
 /// directory is on and the pull requests opened from it or linked to it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskLink {
+    #[serde(skip)]
+    pub workspace_fingerprint: Option<String>,
     pub branch: Option<String>,
     pub pulls: Vec<TaskPull>,
 }
 
-/// Whether a review still matches the owner's saved request and specification.
-/// This compares recorded context, not the contents of workspace files.
+/// Whether a review still matches the request, specification and workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewFreshness {
@@ -348,7 +349,7 @@ fn card(
                 .collect()
         })
         .unwrap_or_default();
-    let verification = verification_review(task, &verifications, &snapshot.specs);
+    let verification = verification_review(task, &verifications, &snapshot.specs, link);
     let (lane, pull_status) = lane(task, &pulls, verification.as_ref());
     let status = status(task, pull_status, verification.as_ref());
     let updated_at = children
@@ -431,6 +432,7 @@ fn verification_review(
     task: &CoordinatedTask,
     verifications: &[&CoordinatedTask],
     specs: &[LivingSpec],
+    link: Option<&TaskLink>,
 ) -> Option<VerificationReview> {
     let latest = verifications
         .iter()
@@ -438,7 +440,7 @@ fn verification_review(
     Some(VerificationReview {
         task_id: latest.id.clone(),
         state: latest.state,
-        freshness: review_freshness(task, latest, specs),
+        freshness: review_freshness(task, latest, specs, link),
         spec_revision: latest.spec_revision,
     })
 }
@@ -447,6 +449,7 @@ fn review_freshness(
     task: &CoordinatedTask,
     review: &CoordinatedTask,
     specs: &[LivingSpec],
+    link: Option<&TaskLink>,
 ) -> ReviewFreshness {
     if task.spec_id != review.spec_id {
         return ReviewFreshness::SpecificationChanged;
@@ -481,6 +484,17 @@ fn review_freshness(
         .eq(reviewed_requests.map(|message| (message.at, message.text.as_str())))
     {
         return ReviewFreshness::TaskChanged;
+    }
+    if review.state == TaskState::Completed {
+        let (Some(saved), Some(current)) = (
+            review.review_workspace.as_deref(),
+            link.and_then(|link| link.workspace_fingerprint.as_deref()),
+        ) else {
+            return ReviewFreshness::ContextUnavailable;
+        };
+        if saved != current {
+            return ReviewFreshness::WorkspaceChanged;
+        }
     }
     ReviewFreshness::MatchesTask
 }
@@ -615,6 +629,7 @@ mod tests {
             parent_id: None,
             source_context: vec![],
             source_revision: None,
+            review_workspace: None,
             relationship,
             title: "Fix toast".into(),
             project_path: "/p".into(),
@@ -655,6 +670,7 @@ mod tests {
         child.parent_id = Some(parent.id.clone());
         child.source_context = parent.messages.clone();
         child.source_revision = Some(1);
+        child.review_workspace = Some("fixture".into());
         child
     }
 
@@ -678,7 +694,7 @@ mod tests {
     }
 
     fn board(tasks: Vec<CoordinatedTask>, links: &[(usize, Vec<TaskPull>)]) -> Vec<BoardCard> {
-        let links = links
+        let mut links: BTreeMap<_, _> = links
             .iter()
             .map(|(index, pulls)| {
                 (
@@ -686,10 +702,17 @@ mod tests {
                     TaskLink {
                         branch: Some("bruhs/task".into()),
                         pulls: pulls.clone(),
+                        workspace_fingerprint: Some("fixture".into()),
                     },
                 )
             })
             .collect();
+        for task in &tasks {
+            links
+                .entry(task.id.clone())
+                .or_default()
+                .workspace_fingerprint = Some("fixture".into());
+        }
         let snapshot = CoordinationSnapshot {
             tasks,
             ..CoordinationSnapshot::default()

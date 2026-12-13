@@ -23,6 +23,7 @@ fn task(project: &Path, working: &Path) -> CoordinatedTask {
         parent_id: None,
         source_context: Vec::new(),
         source_revision: None,
+        review_workspace: None,
         relationship: Relationship::Root,
         title: "Review the completed task".into(),
         project_path: project.to_string_lossy().into_owned(),

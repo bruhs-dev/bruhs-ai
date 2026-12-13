@@ -28,13 +28,20 @@ fn snapshot_cards(
     review: CoordinatedTask,
     specs: Vec<LivingSpec>,
 ) -> Vec<BoardCard> {
+    let links = BTreeMap::from([(
+        parent.id.clone(),
+        TaskLink {
+            workspace_fingerprint: Some("fixture".into()),
+            ..TaskLink::default()
+        },
+    )]);
     cards(
         &CoordinationSnapshot {
             tasks: vec![parent, review],
             specs,
             ..CoordinationSnapshot::default()
         },
-        &BTreeMap::new(),
+        &links,
     )
 }
 
@@ -220,4 +227,42 @@ fn cards_from_an_older_host_deserialize_without_review_metadata() {
     value.as_object_mut().unwrap().remove("verification");
     let decoded: BoardCard = serde_json::from_value(value).unwrap();
     assert_eq!(decoded, original);
+}
+
+#[test]
+fn completed_reviews_require_matching_workspace_evidence() {
+    let (parent, mut review) = reviewed();
+    review.review_workspace = Some("older".into());
+    let stale = board(vec![parent.clone(), review.clone()], &[]);
+    assert_eq!(only(&stale), (Lane::Building, "Review outdated"));
+    assert_eq!(
+        stale[0].verification.as_ref().unwrap().freshness,
+        ReviewFreshness::WorkspaceChanged
+    );
+    review.review_workspace = None;
+    assert_eq!(
+        only(&board(vec![parent, review], &[])),
+        (Lane::Building, "Review context unavailable")
+    );
+}
+
+#[test]
+fn review_wire_snapshot_omits_private_workspace_fingerprints() {
+    let link = TaskLink {
+        workspace_fingerprint: Some("private".into()),
+        ..TaskLink::default()
+    };
+    let review = VerificationReview {
+        task_id: ThreadId::new_v4(),
+        state: TaskState::Completed,
+        freshness: ReviewFreshness::WorkspaceChanged,
+        spec_revision: Some(7),
+    };
+    let mut value = serde_json::to_value((&link, &review)).unwrap();
+    assert!(value[1]["task_id"].is_string());
+    value[1]["task_id"] = "ID".into();
+    // A workspace build can enable serde_json's preserve_order feature.
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("review.snapshot.json")).unwrap();
+    assert_eq!(value, expected);
 }

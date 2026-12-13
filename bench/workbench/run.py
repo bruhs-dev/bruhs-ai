@@ -93,7 +93,7 @@ class Campaign:
         self.process: subprocess.Popen | None = None
         self.server_log = (self.output / "server.log").open("ab")
 
-    def start(self) -> None:
+    def start(self, *, poll_seconds: float = 0.05) -> None:
         self.server_log.seek(0, os.SEEK_END)
         log_offset = self.server_log.tell()
         self.process = subprocess.Popen([str(self.server)], env=self.env, cwd=self.home,
@@ -108,7 +108,7 @@ class Campaign:
             if f"bruhs-server listening on http://127.0.0.1:{self.port}" not in log:
                 return None
             return self.api("GET", "/api/coordination")
-        self.wait(ready, "server readiness", connecting=True)
+        self.wait(ready, "server readiness", connecting=True, poll_seconds=poll_seconds)
 
     def stop(self) -> None:
         if self.process is not None and self.process.poll() is None:
@@ -140,7 +140,7 @@ class Campaign:
         token = Path(self.env["BRUHS_SERVER_TOKEN_FILE"])
         return {owner.HEADER: owner.token(self.port, self.env)} if token.exists() else {}
 
-    def wait(self, observe: Callable, label: str, connecting: bool = False):
+    def wait(self, observe: Callable, label: str, connecting: bool = False, poll_seconds: float = 0.05):
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             try:
@@ -150,8 +150,7 @@ class Campaign:
             except (ConnectionRefusedError, ConnectionResetError):
                 if not connecting:
                     raise
-            # Sampling is for functional observation, not a latency benchmark.
-            time.sleep(0.05)
+            time.sleep(poll_seconds)
         raise TimeoutError(f"{label} exceeded the campaign's {self.timeout}s observation budget.")
 
     def task(self, task_id: str) -> dict:
@@ -230,12 +229,26 @@ class Campaign:
         self.wait(lambda: not self.owned_worker_alive(call["pid"]), "cancelled provider exit")
 
     def recovery(self) -> None:
+        self.restart_during_turn(crash=False)
+
+    def crash_recovery(self) -> None:
+        self.restart_during_turn(crash=True)
+
+    def restart_during_turn(self, *, crash: bool) -> None:
         completed = [task for task in self.api("GET", "/api/coordination")["tasks"] if task["state"] == "completed"]
         artifacts = {task["id"]: Path(task["working_path"], "outcome.txt").read_bytes() for task in completed}
         task = self.running(self.create("blocked")["id"])
         call = next(call for call in self.invocations() if call["workspace"] == task["working_path"])
         before = len(self.invocations())
-        self.stop()
+        if crash:
+            assert self.process is not None
+            self.process.kill()
+            assert self.process.wait(timeout=self.timeout) == -signal.SIGKILL
+            # The host cannot clean up a detached CLI after SIGKILL.
+            if self.owned_worker_alive(call["pid"]):
+                os.kill(call["pid"], signal.SIGKILL)
+        else:
+            self.stop()
         self.wait(lambda: not self.owned_worker_alive(call["pid"]), "provider exit before restart")
         self.start()
         for saved in completed:
@@ -307,7 +320,7 @@ def main() -> int:
     campaign = Campaign(args.server.resolve(), output, args.timeout)
     sources_before = {str(path.relative_to(ROOT)): digest(path) for path in SOURCE_INPUTS}
     results = []
-    planned = ("completed", "failed_exit", "truncated", "stalled_exit", "delegation", "cancellation", "recovery", "usage")
+    planned = ("completed", "failed_exit", "truncated", "stalled_exit", "delegation", "cancellation", "recovery", "crash_recovery", "usage")
     fatal_error = cleanup_error = None
     try:
         campaign.start()

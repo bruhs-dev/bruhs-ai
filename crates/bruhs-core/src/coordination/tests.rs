@@ -11,6 +11,7 @@ fn fixture(parent_id: Option<ThreadId>, state: TaskState) -> CoordinatedTask {
         parent_id,
         source_context: vec![],
         source_revision: None,
+        review_workspace: None,
         relationship: Relationship::Root,
         title: "Test task".into(),
         project_path: "/project".into(),

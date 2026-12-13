@@ -256,6 +256,7 @@ impl CoordinationRuntime {
                 task.parent_id = None;
                 task.source_context.clear();
                 task.source_revision = None;
+                task.review_workspace = None;
                 task.work_item_origin = None;
                 task.project_path.clear();
                 task.working_path.clear();

@@ -87,6 +87,9 @@ pub struct CoordinatedTask {
     pub source_context: Vec<TaskMessage>,
     #[serde(default)]
     pub source_revision: Option<u64>,
+    /// Present only when the workspace matched at both ends of a verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_workspace: Option<String>,
     pub relationship: Relationship,
     pub title: String,
     pub project_path: String,

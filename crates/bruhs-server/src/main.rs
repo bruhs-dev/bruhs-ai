@@ -488,6 +488,10 @@ fn router_with_capture_daemon(
         )
         .route("/api/coordination", get(routes::coordination::snapshot))
         .route("/api/coordination/ui", get(routes::coordination::ui))
+        .route(
+            "/api/coordination/engineering",
+            get(routes::coordination::engineering),
+        )
         .route("/api/coordination/board", get(routes::coordination::board))
         .route(
             "/api/coordination/handoffs",

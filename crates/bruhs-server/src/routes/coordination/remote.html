@@ -59,6 +59,10 @@ summary{cursor:pointer;min-height:32px;padding:6px 0;color:var(--role-text-secon
 ::-webkit-scrollbar{width:12px;height:12px}::-webkit-scrollbar-thumb{background:var(--role-scrollbar);background-clip:padding-box;border:3px solid transparent;border-radius:10px}::-webkit-scrollbar-track{background:transparent}
 *{scrollbar-color:var(--role-scrollbar) transparent}
 
+#checks-list article{padding:14px 0;border-bottom:1px solid var(--role-hairline);overflow-wrap:anywhere}
+#checks-list article p{white-space:pre-wrap;margin:6px 0;line-height:1.5}
+#checks-list time{margin-left:auto}
+#checks-list code{font-size:12px;user-select:all}
 /* Shell */
 .app{display:flex;flex-direction:column;height:100%;min-height:0;overflow-y:auto}
 .bar{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--role-hairline);flex-wrap:wrap}
@@ -134,6 +138,7 @@ a.chip{position:relative;z-index:1;text-decoration:none;border-radius:var(--radi
  <button id="new-task" class="primary" type="button" hidden aria-keyshortcuts="n">New task</button>
  <button id="open-handoffs" type="button" hidden>Task handoffs</button>
  <button id="open-specs" type="button" hidden>Specifications</button>
+ <button id="open-checks" type="button" hidden>Checks</button>
  <button id="open-access" type="button" hidden>Manage access</button>
 </header>
 <div class="notices"><p id="error" role="alert" class="error"></p><p id="status" class="muted" role="status" aria-live="polite"></p><p id="wake-error" role="alert" class="error" hidden></p><p id="link-error" class="muted"></p></div>
@@ -152,6 +157,11 @@ a.chip{position:relative;z-index:1;text-decoration:none;border-radius:var(--radi
 <aside id="drawer" class="drawer" hidden role="dialog" aria-modal="false" aria-labelledby="drawer-title">
  <div class="drawer-head"><h2 id="drawer-title" tabindex="-1"></h2><button id="drawer-close" type="button" class="quiet" aria-label="Close panel" aria-keyshortcuts="Escape">Close</button></div>
  <div class="drawer-body">
+  <section id="checks-pane" hidden>
+   <div class="row"><label class="grow">Run type<select id="checks-filter"><option value="">All runs</option></select></label><button id="refresh-checks" type="button">Refresh</button></div>
+   <p class="muted">Recent runs for the development checkout. Match the commit and pending changes before relying on a result.</p>
+   <div id="checks-list" aria-live="polite"></div>
+  </section>
   <section id="detail-pane" hidden>
    <div id="detail" style="display:grid;gap:14px"></div>
    <details id="wake-section" class="section" hidden><summary>Resume from pull request events</summary><p id="wake-target" class="muted"></p><p>Approve which changes from an existing Delivery watch may continue this task. It keeps its current model, project and access. Review text never grants extra permission to publish or merge.</p><form id="wake-form" style="display:grid;gap:8px"><label>Delivery watch<select id="wake-watch" required><option value="">Load your delivery watches</option></select></label><div class="row"><button id="wake-refresh" type="button">Refresh delivery watches</button></div><div class="row wake-kinds"><label><input type="checkbox" name="wake-kind" value="checks">Checks</label><label><input type="checkbox" name="wake-kind" value="review">Reviews and comments</label><label><input type="checkbox" name="wake-kind" value="head">Head commit</label><label><input type="checkbox" name="wake-kind" value="conflict">Conflicts</label><label><input type="checkbox" name="wake-kind" value="terminal">Closed or merged</label></div><div class="row"><button id="wake-save">Approve task continuation</button></div></form><div id="wake-subscriptions"></div><h3>Event receipts</h3><div id="wake-receipts"></div><p class="muted">Events wait behind a busy task. Stopping a task disables its subscriptions. Interrupted or uncertain reserved turns are never replayed; inspect and resume them yourself. The bounded journal retains deduplication receipts until its task is deleted.</p><p class="muted">An approved watch also links its pull request to this task on the board.</p></details>
@@ -240,7 +250,7 @@ function button(label,action,disabled=false,cls){const b=element('button',label,
 function field(label,id,type='textarea',value=''){const l=element('label',label),input=document.createElement(type);input.id=id;input.value=value;l.append(input);return l}
 
 /* Drawer */
-const PANES={task:'detail-pane',create:'create-pane',specs:'spec-pane',access:'access-pane',handoffs:'handoffs-pane'},PANE_TITLE={create:'New task',specs:'Specifications',access:'Remote access tokens',handoffs:'Task handoffs'};
+const PANES={checks:'checks-pane',task:'detail-pane',create:'create-pane',specs:'spec-pane',access:'access-pane',handoffs:'handoffs-pane'},PANE_TITLE={checks:'Local verification',create:'New task',specs:'Specifications',access:'Remote access tokens',handoffs:'Task handoffs'};
 const STATE_LABEL={ready:'Queued',running:'Working',waiting_approval:'Needs approval',waiting_child:'Waiting on delegate',completed:'Done',failed:'Failed',cancelled:'Stopped',interrupted:'Interrupted',limited:'Usage limit'};
 function openDrawer(mode,from,focus=true){const wasOpen=!$('drawer').hidden;drawerMode=mode;if(from)opener=from;for(const [m,id]of Object.entries(PANES))$(id).hidden=m!==mode;if(PANE_TITLE[mode])$('drawer-title').textContent=PANE_TITLE[mode];$('drawer').hidden=false;if(!wasOpen&&!matchMedia('(prefers-reduced-motion: reduce)').matches){$('drawer').classList.add('entering');requestAnimationFrame(()=>requestAnimationFrame(()=>$('drawer').classList.remove('entering')))}render();if(focus)$('drawer-title').focus({preventScroll:true})}
 function closeDrawer(restore=true){if($('drawer').hidden)return;saveDrafts();const mode=drawerMode;drawerMode=null;$('drawer').hidden=true;const from=opener;opener=null;renderBoard();
@@ -250,6 +260,38 @@ function openTask(id,from,focus=true){selected=id;openDrawer('task',from,focus)}
 $('drawer-close').onclick=()=>closeDrawer();
 $('new-task').onclick=e=>{if(currentHandoff){clearHandoffView();$('title').value='';$('prompt').value=''}if(projectFilter&&!$('project').value)$('project').value=projectFilter;openDrawer('create',e.currentTarget);$('title').focus()};
 // From the header these panes act on no task; a task's own buttons open them for it.
+let runs=[],checksRevision=0;
+function renderChecks(){
+ const list=$('checks-list'),kind=$('checks-filter').value;
+ list.replaceChildren();
+ for(const run of runs.filter(r=>!kind||r.kind===kind)){
+  const item=element('article'),heading=element('div',undefined,'row');
+  const when=element('time',ago(run.finished*1000),'muted');
+  when.title=new Date(run.finished*1000).toLocaleString();
+  const tone=run.status==='passed'?'success':['measured','baseline'].includes(run.status)?'muted':'error';
+  heading.append(element('strong',run.kind),element('span',run.status,tone),when);
+  item.append(heading,element('p',run.summary),element('code',run.revision+' · '+run.pending,'muted'));
+  item.append(element('p','target/engineering/'+run.id+'/report.json','muted'));
+  list.append(item);
+ }
+ if(!list.childElementCount)list.append(element('p','No runs yet. Run python3 scripts/engineering.py check in the development checkout.','muted'));
+}
+async function loadChecks(){
+ if(!local)return;
+ const revision=++checksRevision;
+ const data=await request('/engineering');
+ if(revision!==checksRevision)return;
+ $('open-checks').hidden=data===null;
+ runs=data||[];
+ const filter=$('checks-filter'),last=filter.value,kinds=[...new Set(runs.map(r=>r.kind))];
+ filter.replaceChildren(new Option('All runs',''),...kinds.map(k=>new Option(k,k)));
+ if(kinds.includes(last))filter.value=last;
+ renderChecks();
+}
+$('checks-filter').onchange=renderChecks;
+$('open-checks').onclick=e=>{selected=null;openDrawer('checks',e.currentTarget);loadChecks().catch(fail)};
+$('refresh-checks').onclick=()=>loadChecks().catch(fail);
+if(local)loadChecks().catch(()=>{$('open-checks').hidden=false});
 $('open-specs').onclick=e=>{selected=null;openDrawer('specs',e.currentTarget)};
 $('open-access').onclick=e=>{selected=null;openDrawer('access',e.currentTarget);grants().catch(fail)};
 document.addEventListener('keydown',e=>{
@@ -410,7 +452,7 @@ function renderVerification(detail,task,card){
  if(task.relationship==='verify')detail.append(element('p','Agent verification report. Review the findings and cited check results before accepting the work.','muted'));
  const review=card?.verification;if(!review)return;
  const box=element('section',undefined,'section');box.setAttribute('aria-label','Agent verification');box.append(element('h3','Agent verification'));
- const freshness={matches_task:'Matches the saved request and specification. File changes require a new review.',task_changed:'The task has a newer request. Run a new review.',specification_changed:'The specification changed after this review. Run a new review.',specification_unavailable:'The reviewed specification is unavailable. Restore or attach a specification before reviewing again.',workspace_changed:'This review used a different workspace. Run a new review in the task workspace.',context_unavailable:'The saved review context is unavailable. Run a new review.'};
+ const freshness={matches_task:'Matches the saved request and specification. Completed reviews also match the last workspace check.',task_changed:'The task has a newer request. Run a new review.',specification_changed:'The specification changed after this review. Run a new review.',specification_unavailable:'The reviewed specification is unavailable. Restore or attach a specification before reviewing again.',workspace_changed:'The workspace or its contents changed. Run a new review.',context_unavailable:'Could not verify the saved context or workspace. Check the project and run a new review.'};
  box.append(element('p',freshness[review.freshness]||'Review context is unavailable. Run a new review.','muted'));
  if(review.spec_revision!==null&&review.spec_revision!==undefined)box.append(element('p','Reviewed specification revision '+review.spec_revision+'.','faint'));
  if(review.state==='completed')box.append(element('p','Review ready means the agent finished its report. Inspect its findings and cited check results before accepting the work.','muted'));

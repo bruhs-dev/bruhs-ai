@@ -630,6 +630,87 @@ pub(crate) async fn has_protected_worktree_files(
     Ok(false)
 }
 
+/// Bind a read-only review to HEAD, index entries and pending file contents.
+/// Porcelain paths are repository-relative even for a nested project. Never
+/// stage untracked files or write their contents into the Git object store.
+pub(crate) async fn review_fingerprint(dir: &Path) -> Result<String, GitError> {
+    let prefix = git(dir, &["rev-parse", "--show-prefix"]).await?;
+    if !prefix.success() {
+        return Err(prefix.failure());
+    }
+    let invalid = || GitError::Failed("Cannot identify the reviewed workspace files.".into());
+    let prefix = std::str::from_utf8(&prefix.stdout)
+        .map_err(|_| invalid())?
+        .strip_suffix('\n')
+        .ok_or_else(invalid)?;
+    let out = git(
+        dir,
+        &[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--no-ahead-behind",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+            "--",
+            ".",
+        ],
+    )
+    .await?;
+    if !out.success() {
+        return Err(out.failure());
+    }
+    let status = String::from_utf8(out.stdout).map_err(|_| invalid())?;
+    let (identity, files) = review_inputs(prefix, &status)?;
+    crate::delivery::DeliveryService::fingerprint_files(dir, &files, identity)
+        .await
+        .map_err(|error| GitError::Failed(error.to_string()))
+}
+
+/// Porcelain v2 with -z uses repository-relative paths, even from a subdirectory.
+fn review_inputs(prefix: &str, status: &str) -> Result<(String, Vec<String>), GitError> {
+    let invalid = || GitError::Failed("Cannot identify the reviewed workspace files.".into());
+    let mut identity = String::from("review-v1\0");
+    let mut files = Vec::new();
+    let mut head = false;
+    for record in status.split_terminator('\0') {
+        if let Some(oid) = record.strip_prefix("# branch.oid ") {
+            if head || oid.is_empty() {
+                return Err(invalid());
+            }
+            head = true;
+        } else if record.starts_with("# ") {
+            continue;
+        } else {
+            let name = if let Some(name) = record.strip_prefix("? ") {
+                name
+            } else if record.starts_with("1 ") {
+                record.splitn(9, ' ').nth(8).ok_or_else(invalid)?
+            } else {
+                // Unmerged entries and unknown record kinds cannot prove freshness.
+                return Err(invalid());
+            };
+            let relative = name.strip_prefix(prefix).ok_or_else(invalid)?;
+            if relative.is_empty()
+                || Path::new(relative)
+                    .components()
+                    .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            {
+                return Err(invalid());
+            }
+            files.push(relative.to_owned());
+        }
+        identity.push_str(record);
+        identity.push('\0');
+    }
+    if !head || !status.ends_with('\0') {
+        return Err(invalid());
+    }
+    Ok((identity, files))
+}
+
 /// Branch / ahead-behind / dirty files for the working tree at `dir`.
 pub async fn status(dir: &Path) -> Result<GitStatus, GitError> {
     let out = git(
@@ -1913,6 +1994,58 @@ mod tests {
         let listed = branches(repo.path()).await.unwrap();
         assert_eq!(listed.current.as_deref(), Some("feature/x"));
         assert_eq!(listed.branches[0], "feature/x");
+    }
+
+    #[test]
+    fn review_inputs_reject_conflicts_missing_headers_and_outside_paths() {
+        let header = "# branch.oid (initial)\0";
+        for record in [
+            "u UU N... 100644 100644 100644 100644 a b c sub/conflict\0",
+            "? sub/../outside\0",
+            "? elsewhere/file\0",
+            "? sub/\0",
+            "? sub/truncated",
+            "1 incomplete\0",
+            "# branch.oid other\0",
+        ] {
+            assert!(
+                review_inputs("sub/", &format!("{header}{record}")).is_err(),
+                "{record:?}"
+            );
+        }
+        for status in ["? file\0", "# branch.oid \0", ""] {
+            assert!(review_inputs("", status).is_err());
+        }
+        let (_, names) = review_inputs("sub/", &format!("{header}? sub/two words\0")).unwrap();
+        assert_eq!(names, ["two words"]);
+    }
+
+    #[tokio::test]
+    async fn review_fingerprint_covers_unstaged_staged_untracked_and_committed_changes() {
+        let repo = Repo::new();
+        let original = review_fingerprint(repo.path()).await.unwrap();
+        repo.write("README.md", "first");
+        let edited = review_fingerprint(repo.path()).await.unwrap();
+        assert_ne!(edited, original);
+        repo.write("README.md", "other");
+        assert_ne!(review_fingerprint(repo.path()).await.unwrap(), edited);
+        repo.git(&["add", "README.md"]);
+        let staged = review_fingerprint(repo.path()).await.unwrap();
+        repo.write("nested/a b", "one");
+        let nested = repo.path().join("nested");
+        let before = review_fingerprint(&nested).await.unwrap();
+        repo.write("nested/a b", "two");
+        assert_ne!(before, review_fingerprint(&nested).await.unwrap());
+        assert_eq!(
+            repo.git(&["diff", "--cached", "--name-only"]).trim(),
+            "README.md"
+        );
+        std::fs::remove_file(nested.join("a b")).unwrap();
+        assert_eq!(staged, review_fingerprint(repo.path()).await.unwrap());
+        repo.git(&["commit", "-qm", "tracked edit"]);
+        let committed = review_fingerprint(repo.path()).await.unwrap();
+        assert_ne!(committed, original);
+        assert_ne!(committed, staged);
     }
 
     #[tokio::test]
