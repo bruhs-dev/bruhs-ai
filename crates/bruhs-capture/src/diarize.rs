@@ -3,7 +3,7 @@
 //! segment based on which channel was active during that segment's
 //! time range.
 
-use bruhs_models::logic::wav::{SampleFormat, WavError, WavReader};
+use bruhs_models::logic::wav::{SampleFormat, WavError};
 use bruhs_models::num::ToFloatLossy;
 use bruhs_models::TranscriptSegment;
 use std::path::Path;
@@ -55,7 +55,7 @@ impl Envelope {
 /// Build an activity envelope for `wav_path`. The WAV must be 16-bit
 /// mono PCM (matching the recorder outputs).
 pub fn compute_envelope(wav_path: &Path) -> Result<Envelope, DiarizeError> {
-    let mut reader = WavReader::open(wav_path)?;
+    let mut reader = crate::wav_file::open(wav_path)?;
     let spec = reader.spec();
     if spec.bits_per_sample != 16 || spec.sample_format != SampleFormat::Int {
         return Err(DiarizeError::UnsupportedFormat(format!("{spec:?}")));

@@ -7,6 +7,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use bruhs_capture::wav_file;
 use std::sync::Arc;
 
 mod activity_monitor;

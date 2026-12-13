@@ -1,0 +1,8 @@
+# Keep these test exemptions in sync with the workspace clippy.toml.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+disallowed-types = [
+    { path = "std::fs::File", reason = "Open files at the native boundary and pass a reader or writer to models" },
+    { path = "std::net::TcpStream", reason = "Keep network transport in native adapters" },
+    { path = "std::process::Command", reason = "Keep process execution in native adapters" },
+]

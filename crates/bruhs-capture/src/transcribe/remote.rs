@@ -447,7 +447,7 @@ struct AudioChunk {
 
 impl WavChunks {
     fn open(path: &Path) -> Result<Self, RemoteError> {
-        let reader = bruhs_models::logic::wav::WavReader::open(path)?;
+        let reader = crate::wav_file::open(path)?;
         let spec = reader.spec();
         if spec.bits_per_sample != 16
             || spec.sample_format != bruhs_models::logic::wav::SampleFormat::Int

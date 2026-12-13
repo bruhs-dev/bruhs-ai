@@ -11,6 +11,8 @@ pub mod diarize;
 mod legacy_whisper;
 #[path = "../../../crates/bruhs-capture/src/resample.rs"]
 mod resample;
+#[path = "../../../crates/bruhs-capture/src/wav_file.rs"]
+pub mod wav_file;
 #[path = "../../../crates/bruhs-capture/src/transcribe/whisper.rs"]
 pub mod whisper;
 

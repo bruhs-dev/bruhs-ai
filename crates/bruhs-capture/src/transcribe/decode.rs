@@ -32,7 +32,7 @@ pub fn decode_wav_from_sample(
     path: &Path,
     mono_sample_offset: u32,
 ) -> Result<(Vec<f32>, u32), DecodeError> {
-    let mut reader = wav::WavReader::open(path)?;
+    let mut reader = crate::wav_file::open(path)?;
     let spec = reader.spec();
     if spec.bits_per_sample != 16 || spec.sample_format != wav::SampleFormat::Int {
         return Err(DecodeError::UnsupportedFormat(format!(
@@ -86,7 +86,7 @@ pub fn decode_wav_from_sample(
 /// Load a WAV file, mix to mono, and resample to 16 kHz f32. Returns the
 /// final mono sample buffer.
 pub fn decode_wav_to_whisper_input(path: &Path) -> Result<Vec<f32>, DecodeError> {
-    let mut reader = wav::WavReader::open(path)?;
+    let mut reader = crate::wav_file::open(path)?;
     let spec = reader.spec();
     if spec.bits_per_sample != 16 || spec.sample_format != wav::SampleFormat::Int {
         return Err(DecodeError::UnsupportedFormat(format!(
@@ -126,7 +126,7 @@ pub fn decode_wav_to_whisper_input(path: &Path) -> Result<Vec<f32>, DecodeError>
 mod tests {
     use super::*;
     use bruhs_models::num::ToIntSaturating;
-    use wav::{SampleFormat, WavSpec, WavWriter};
+    use wav::{SampleFormat, WavSpec};
 
     fn write_test_wav(path: &Path, sample_rate: u32, channels: u16, samples: &[i16]) {
         let spec = WavSpec {
@@ -135,7 +135,7 @@ mod tests {
             bits_per_sample: 16,
             sample_format: SampleFormat::Int,
         };
-        let mut w = WavWriter::create(path, spec).unwrap();
+        let mut w = crate::wav_file::create(path, spec).unwrap();
         for &s in samples {
             w.write_sample(s).unwrap();
         }

@@ -9,7 +9,7 @@
 
 use crate::resample::{MonoResampler, ResampleError};
 use bruhs_models::logic::wav::{
-    resampled_len, SampleFormat, WavError, WavIntoSamples, WavReader, WavSpec, WavWriter,
+    resampled_len, SampleFormat, WavError, WavIntoSamples, WavSpec, WavWriter,
 };
 use bruhs_models::num::{clamp_to_i16, ToIntSaturating};
 use std::fs::File;
@@ -96,7 +96,7 @@ struct MonoFrames {
 
 impl MonoFrames {
     fn open(path: &Path) -> Result<Self, MixError> {
-        let reader = WavReader::open(path)?;
+        let reader = crate::wav_file::open(path)?;
         let spec = reader.spec();
         if spec.bits_per_sample != 16 || spec.sample_format != SampleFormat::Int {
             return Err(MixError::UnsupportedFormat(spec));
@@ -263,7 +263,7 @@ mod tests {
     }
 
     fn read_pcm_i16(path: &Path) -> Result<WavData, MixError> {
-        let mut reader = WavReader::open(path)?;
+        let mut reader = crate::wav_file::open(path)?;
         let spec = reader.spec();
         if spec.bits_per_sample != 16 || spec.sample_format != SampleFormat::Int {
             return Err(MixError::UnsupportedFormat(spec));
@@ -309,7 +309,7 @@ mod tests {
             bits_per_sample: 16,
             sample_format: SampleFormat::Int,
         };
-        let mut w = WavWriter::create(path, spec).unwrap();
+        let mut w = crate::wav_file::create(path, spec).unwrap();
         for &s in samples {
             w.write_sample(s).unwrap();
         }
@@ -326,7 +326,7 @@ mod tests {
         // A previous session may have used the same path.
         write_test_wav(&sys, 16_000, &[999; 4]);
         mix(&mic, None, &out).unwrap();
-        let reader = WavReader::open(&out).unwrap();
+        let reader = crate::wav_file::open(&out).unwrap();
         let samples: Vec<i16> = reader.into_samples::<i16>().map(|s| s.unwrap()).collect();
         assert_eq!(samples, vec![100, 200, 300, 400]);
     }
@@ -340,7 +340,7 @@ mod tests {
         write_test_wav(&mic, 16_000, &[100, 200, 300]);
         write_test_wav(&sys, 16_000, &[10, 20, 30]);
         mix(&mic, Some(&sys), &out).unwrap();
-        let reader = WavReader::open(&out).unwrap();
+        let reader = crate::wav_file::open(&out).unwrap();
         let samples: Vec<i16> = reader.into_samples::<i16>().map(|s| s.unwrap()).collect();
         assert_eq!(samples, vec![110, 220, 330]);
     }
@@ -354,7 +354,7 @@ mod tests {
         write_test_wav(&mic, 16_000, &[30_000]);
         write_test_wav(&sys, 16_000, &[30_000]);
         mix(&mic, Some(&sys), &out).unwrap();
-        let reader = WavReader::open(&out).unwrap();
+        let reader = crate::wav_file::open(&out).unwrap();
         let samples: Vec<i16> = reader.into_samples::<i16>().map(|s| s.unwrap()).collect();
         assert_eq!(samples, vec![i16::MAX]);
     }
@@ -369,7 +369,7 @@ mod tests {
         write_test_wav(&sys, 48_000, &vec![100; 4800]); // 100ms at 48k
         mix(&mic, Some(&sys), &out).unwrap();
         // Output should be ~1600 samples at 16k.
-        let reader = WavReader::open(&out).unwrap();
+        let reader = crate::wav_file::open(&out).unwrap();
         let samples_len = reader.duration() as usize;
         // Allow ±10% slack for resampler edge effects.
         assert!((1440..=1760).contains(&samples_len), "got {samples_len}");
@@ -382,7 +382,7 @@ mod tests {
             bits_per_sample: 16,
             sample_format: SampleFormat::Int,
         };
-        let mut w = WavWriter::create(path, spec).unwrap();
+        let mut w = crate::wav_file::create(path, spec).unwrap();
         for &s in samples {
             w.write_sample(s).unwrap();
         }
@@ -405,7 +405,7 @@ mod tests {
     }
 
     fn read(path: &Path) -> (WavSpec, Vec<i16>) {
-        let reader = WavReader::open(path).unwrap();
+        let reader = crate::wav_file::open(path).unwrap();
         let spec = reader.spec();
         (spec, reader.into_samples().map(|s| s.unwrap()).collect())
     }

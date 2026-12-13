@@ -13,9 +13,9 @@
 //! "me" segments pass through unchanged.
 
 use crate::resample::ResampleError;
-use bruhs_models::logic::wav::WavError;
 #[cfg(target_os = "macos")]
-use bruhs_models::logic::wav::{SampleFormat, WavReader};
+use bruhs_models::logic::wav::SampleFormat;
+use bruhs_models::logic::wav::WavError;
 use bruhs_models::num::ToFloatLossy;
 use bruhs_models::{ClusterCentroid, SpeakerId, TranscriptSegment};
 use bruhs_random::seeded::StdRng;
@@ -173,7 +173,7 @@ pub fn assign_subspeakers(
 
 #[cfg(target_os = "macos")]
 fn load_wav_mono_16k(path: &Path) -> Result<Vec<f32>, SubdiarizeError> {
-    let mut reader = WavReader::open(path)?;
+    let mut reader = crate::wav_file::open(path)?;
     let spec = reader.spec();
     if spec.bits_per_sample != 16 || spec.sample_format != SampleFormat::Int {
         return Err(SubdiarizeError::Hound(WavError::Unsupported));
@@ -611,6 +611,18 @@ pub fn pick_dominant(counts: &HashMap<String, u32>) -> Option<(String, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn speaker_loader_decodes_the_capture_file() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = dir.path().join("audio.wav");
+        let wav = bruhs_models::logic::wav::encode_wav_16bit_mono(&[0.0, 0.5], 16_000).unwrap();
+        std::fs::write(&path, wav).unwrap();
+        let mono = load_wav_mono_16k(&path).unwrap();
+        assert_eq!(mono.len(), 2);
+        assert!((mono[1] - 0.5).abs() < 0.001);
+    }
 
     fn make_segment(
         id: &str,

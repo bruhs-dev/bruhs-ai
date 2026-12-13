@@ -141,6 +141,10 @@ pub(crate) fn has_speech(samples: &[f32]) -> bool {
     rms >= 0.01
 }
 
+fn source_sample_rate(path: &std::path::Path) -> u32 {
+    crate::wav_file::open(path).map_or(16_000, |reader| reader.spec().sample_rate)
+}
+
 fn run(
     source_wav: PathBuf,
     model_path: PathBuf,
@@ -188,12 +192,9 @@ fn run(
         }
 
         // Read the actual sample rate from the WAV spec on first decode
-        // and cache it. Fallback to 16 kHz only if hound can't open the file
+        // and cache it. Fallback to 16 kHz only if the codec can't open the file
         // (handled below by the decode error path).
-        let current_rate = source_rate.unwrap_or_else(|| {
-            bruhs_models::logic::wav::WavReader::open(&source_wav)
-                .map_or(16_000, |r| r.spec().sample_rate)
-        });
+        let current_rate = source_rate.unwrap_or_else(|| source_sample_rate(&source_wav));
 
         // Seek-based decode: only read new audio since last tick, with a
         // 1-s backlap so Whisper has context at segment boundaries.
@@ -284,6 +285,54 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_rate_uses_the_file_header_and_falls_back_during_warmup() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = dir.path().join("audio.wav");
+        assert_eq!(source_sample_rate(&path), 16_000);
+        let wav = bruhs_models::logic::wav::encode_wav_16bit_mono(&[0.25], 48_000).unwrap();
+        std::fs::write(&path, wav).unwrap();
+        assert_eq!(source_sample_rate(&path), 48_000);
+    }
+
+    /// A local, synthetic 48 kHz fixture with speech in its final ten seconds.
+    /// Exercise the worker thread, real resampling and inference without a microphone.
+    #[tokio::test]
+    #[ignore = "requires BRUHS_TEST_WHISPER_BASE_EN and BRUHS_TEST_SPEECH_WAV"]
+    async fn live_worker_emits_a_partial_from_the_tail_of_a_real_wav() {
+        let model = PathBuf::from(std::env::var_os("BRUHS_TEST_WHISPER_BASE_EN").unwrap());
+        let path = PathBuf::from(std::env::var_os("BRUHS_TEST_SPEECH_WAV").unwrap());
+        let reader = crate::wav_file::open(&path).unwrap();
+        assert_eq!(reader.spec().sample_rate, 48_000);
+        let duration_ms = u64::from(reader.duration()) / 48;
+        assert!(duration_ms > 12_000);
+        let (_root, state) = crate::state::isolated_state();
+        let mut events = state.subscribe();
+        let worker = LiveTranscriber::start(
+            path,
+            model,
+            bruhs_models::WhisperModel::BaseEn,
+            "me",
+            Arc::new(state),
+            "fixture".into(),
+        )
+        .unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(60), events.recv()).await;
+        worker.stop().unwrap();
+        let MeetingEvent::Segment {
+            meeting_id,
+            segment,
+        } = event.unwrap().unwrap()
+        else {
+            panic!("expected a live segment");
+        };
+        assert_eq!(meeting_id, "fixture");
+        assert_eq!(segment.speaker_id.as_deref(), Some("me"));
+        assert!(segment.partial && !segment.text.trim().is_empty());
+        assert!(u64::from(segment.start_ms) >= duration_ms - 10_001);
+        assert!(segment.end_ms > segment.start_ms);
+    }
 
     #[test]
     fn decoding_overlap_does_not_repeat_prior_captions() {

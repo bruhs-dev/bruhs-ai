@@ -245,7 +245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let path = "/tmp/bruhs-sck-spike.wav";
         let _ = std::fs::remove_file(path);
-        let wav = bruhs_models::logic::wav::WavWriter::create(path, spec)?;
+        let wav = bruhs_capture::wav_file::create(path, spec)?;
 
         let writer = Arc::new(Mutex::new(Writer {
             wav: Some(wav),

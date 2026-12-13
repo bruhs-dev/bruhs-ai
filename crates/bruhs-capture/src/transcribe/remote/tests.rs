@@ -34,7 +34,7 @@ async fn stub(
 }
 
 fn wav(path: &Path, frames: usize) {
-    let mut writer = bruhs_models::logic::wav::WavWriter::create(
+    let mut writer = crate::wav_file::create(
         path,
         bruhs_models::logic::wav::WavSpec {
             channels: 1,

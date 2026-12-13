@@ -2,10 +2,8 @@
 //! across web, desktop, and capture (`bruhs-capture`).
 
 use crate::num::ToIntSaturating;
-use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::marker::PhantomData;
-use std::path::Path;
 
 /// Bytes in the standard 44-byte RIFF/WAVE header [`encode_wav_16bit_mono`] writes.
 pub const WAV_HEADER_LEN: usize = 44;
@@ -149,14 +147,6 @@ pub struct WavReader<R> {
     bytes_read: u32,
 }
 
-impl WavReader<BufReader<File>> {
-    /// Open a WAV file on disk with buffered I/O.
-    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, WavError> {
-        let file = File::open(path)?;
-        Self::new(BufReader::new(file))
-    }
-}
-
 impl<R: Read> WavReader<R> {
     /// Parse the RIFF/WAVE header and position the reader at the first sample.
     pub fn new(mut reader: R) -> Result<Self, WavError> {
@@ -190,8 +180,16 @@ impl<R: Read> WavReader<R> {
                 if chunk_len < 16 {
                     return Err(WavError::FormatError("fmt chunk too short"));
                 }
-                let mut fmt_buf = vec![0u8; usize::try_from(chunk_len).unwrap_or(16)];
-                reader.read_exact(&mut fmt_buf)?;
+                // Only the first 40 bytes can affect decoding. Stream any
+                // vendor extension instead of allocating a declared length.
+                let mut header = [0u8; 40];
+                let used = chunk_len.min(40);
+                let fmt_buf = &mut header[..usize::try_from(used).unwrap_or(40)];
+                reader.read_exact(fmt_buf)?;
+                let extra = u64::from(chunk_len - used);
+                if std::io::copy(&mut reader.by_ref().take(extra), &mut std::io::sink())? != extra {
+                    return Err(WavError::FormatError("truncated fmt chunk"));
+                }
                 offset += u64::from(chunk_len);
                 if chunk_len % 2 == 1 {
                     let mut pad = [0u8; 1];
@@ -295,7 +293,7 @@ impl<R: Read> WavReader<R> {
 
     fn read_next_sample<S: WavSample>(&mut self) -> Option<Result<S, WavError>> {
         let bps = u32::from(self.spec.bits_per_sample / 8);
-        if bps == 0 || self.bytes_read.saturating_add(bps) > self.data_bytes {
+        if bps == 0 || bps > self.data_bytes.saturating_sub(self.bytes_read) {
             return None;
         }
         match S::read_from(&mut self.reader, self.spec) {
@@ -303,7 +301,12 @@ impl<R: Read> WavReader<R> {
                 self.bytes_read = self.bytes_read.saturating_add(bps);
                 Some(Ok(sample))
             }
-            Err(err) => Some(Err(err)),
+            Err(err) => {
+                // A partial read need not end on a sample boundary. Only a
+                // successful explicit seek can resume the iterator safely.
+                self.bytes_read = self.data_bytes;
+                Some(Err(err))
+            }
         }
     }
 }
@@ -358,14 +361,6 @@ pub struct WavWriter<W: Write + Seek> {
     header_start: u64,
     data_bytes: u32,
     finalized: bool,
-}
-
-impl WavWriter<BufWriter<File>> {
-    /// Create or truncate a WAV file on disk with buffered I/O.
-    pub fn create<P: AsRef<Path>>(path: P, spec: WavSpec) -> Result<Self, WavError> {
-        let file = File::create(path)?;
-        Self::new(BufWriter::new(file), spec)
-    }
 }
 
 impl<W: Write + Seek> WavWriter<W> {
@@ -569,5 +564,60 @@ mod tests {
         truncated.truncate(truncated.len() - 3);
         let reader = WavReader::new(std::io::Cursor::new(truncated)).unwrap();
         assert!(reader.into_samples::<i16>().any(|item| item.is_err()));
+    }
+
+    #[test]
+    fn malformed_stream_reports_one_error_then_ends_until_seek() {
+        let mut data = encode_wav_16bit_mono(&[0.5, 0.25], 16_000).unwrap();
+        data.pop();
+        let mut reader = WavReader::new(std::io::Cursor::new(data)).unwrap();
+        let mut samples = reader.samples::<i16>();
+        assert!(samples.next().unwrap().is_ok());
+        assert!(samples.next().unwrap().is_err());
+        assert!(samples.next().is_none());
+        reader.seek(0).unwrap();
+        assert!(reader.samples::<i16>().next().unwrap().is_ok());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn wav_fuzz_truncation_and_header_edits_terminate(
+            samples in proptest::collection::vec(-1.0_f32..=1.0, 0..128),
+            index in 0..WAV_HEADER_LEN,
+            value in proptest::prelude::any::<u8>(),
+            cut in 0_usize..32,
+        ) {
+            let mut data = encode_wav_16bit_mono(&samples, 16_000).unwrap();
+            data[index] = value;
+            data.truncate(data.len().saturating_sub(cut));
+            if let Ok(reader) = WavReader::new(data.as_slice()) {
+                let mut stream = reader.into_samples::<i16>();
+                let mut count = 0;
+                while let Some(item) = stream.next() {
+                    count += 1;
+                    proptest::prop_assert!(count <= data.len() + 1);
+                    if item.is_err() {
+                        proptest::prop_assert!(stream.next().is_none());
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn extended_format_header_is_read_in_bounded_chunks() {
+        struct Bounded<'a>(&'a [u8]);
+        impl Read for Bounded<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                assert!(buf.len() <= 8192, "oversized read of {} bytes", buf.len());
+                self.0.read(buf)
+            }
+        }
+        let mut data = encode_wav_16bit_mono(&[0.0], 16_000).unwrap();
+        data[16..20].copy_from_slice(&65_537_u32.to_le_bytes());
+        data.splice(36..36, std::iter::repeat_n(0, 65_537 - 16 + 1));
+        let mut reader = WavReader::new(Bounded(&data)).unwrap();
+        assert_eq!(reader.samples::<i16>().next().unwrap().unwrap(), 0);
     }
 }
