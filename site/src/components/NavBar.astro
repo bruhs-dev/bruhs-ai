@@ -54,7 +54,7 @@ const here = (href: string) => (href === path ? "page" : undefined);
      Fade that same color into the sky at the edge of the page. */
   @media (display-mode: browser) and (pointer: coarse) and (orientation: portrait) {
     .nav {
-      background-color: #321d15;
+      background-color: var(--sundown-tint);
       background-image: linear-gradient(transparent, #151310 90%);
     }
     .nav::before {
