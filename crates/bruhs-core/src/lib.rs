@@ -93,3 +93,7 @@ pub use transcript::{RefreshedTranscript, TranscriptError, TranscriptRefresh, Tr
 pub use uploads::{
     is_upload_path, open_for_viewer, require_uploaded, write_upload, OpenError, OpenedFile,
 };
+
+#[cfg(test)]
+#[path = "../../crash_test.rs"]
+mod crash_test;

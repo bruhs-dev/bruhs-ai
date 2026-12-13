@@ -607,3 +607,49 @@ async fn used_devices_renew_persist_and_lapse_after_a_full_lifetime_unused() {
     assert!(authority.authenticate(&issued.token).is_err());
     authority.release().await;
 }
+
+#[tokio::test]
+async fn crash_with_reserved_command_revokes_the_previous_launch() {
+    use crate::crash_test;
+    if let Some(root) = crash_test::child_root() {
+        let authority = MobileAuthority::open_with_clock(
+            root.join("private/devices.json"),
+            MobileLaunch::isolated(),
+            Arc::new(Clock(AtomicI64::new(1_000_000))),
+        )
+        .await
+        .unwrap();
+        let offer = authority
+            .begin_pairing(
+                &url::Url::parse("https://localhost/").unwrap(),
+                scopes(),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        let issued = authority
+            .pair(MobilePairInput {
+                secret: secret(&offer),
+                name: "Synthetic phone".into(),
+            })
+            .await
+            .unwrap();
+        let lease = authority.authenticate(&issued.token).unwrap();
+        let _reserved = ticket(authority.reserve(&lease, &command(1)).await.unwrap());
+        std::fs::write(root.join("synthetic-token"), issued.token).unwrap();
+        crash_test::checkpoint(&root);
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    crash_test::interrupt(dir.path());
+    let token = std::fs::read_to_string(dir.path().join("synthetic-token")).unwrap();
+    let restart = MobileAuthority::open_with_clock(
+        dir.path().join("private/devices.json"),
+        MobileLaunch::isolated(),
+        Arc::new(Clock(AtomicI64::new(1_000_000))),
+    )
+    .await
+    .unwrap();
+    assert!(restart.authenticate(&token).is_err());
+    let devices = restart.devices().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert!(devices[0].revoked);
+}

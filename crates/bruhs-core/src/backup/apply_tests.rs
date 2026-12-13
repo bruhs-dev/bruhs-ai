@@ -2316,3 +2316,45 @@ fn the_restore_log_is_private_and_never_a_link() {
     assert!(open_restore_log(core).is_err());
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
 }
+
+#[tokio::test]
+async fn crash_after_file_placement_before_journaling_resumes_once() {
+    use crate::crash_test;
+    if let Some(base) = crash_test::child_root() {
+        let home = base.join("home");
+        let core = home.join("core");
+        let roots = Roots {
+            desktop: home.join("desktop"),
+            config: core.clone(),
+            core: core.clone(),
+            home,
+        };
+        let store = SecretStore::file_test(core.join("credentials"));
+        let stop = |step: &Step, point: Point| {
+            if matches!(step, Step::Placed { .. }) && point == Point::Acted {
+                crash_test::checkpoint(&base);
+            }
+            false
+        };
+        apply_pending_with(&roots, &store, None, &no_env, &stop).unwrap();
+        panic!("placement was never reached");
+    }
+    let fixture = fixture(false, false);
+    let before = stage_b(&fixture, BackupOptions::default(), true).await;
+    schedule(&fixture.roots, &staged_source(&before), false).unwrap();
+    // The test keychain is in memory. Seal and start moving in the parent
+    // so the child only resumes the file phase, with no access to keys.
+    let moved =
+        |step: &Step, point: Point| matches!(step, Step::Moved { .. }) && point == Point::Recorded;
+    assert!(apply_pending_with(&fixture.roots, &fixture.store, None, &no_env, &moved).is_err());
+    crash_test::interrupt(&fixture.base);
+    assert!(matches!(
+        apply_pending(&fixture.roots, &fixture.store, None).unwrap(),
+        ApplyOutcome::Applied(_)
+    ));
+    assert_applied(&fixture, &before);
+    assert_eq!(
+        apply_pending(&fixture.roots, &fixture.store, None).unwrap(),
+        ApplyOutcome::NothingPending
+    );
+}

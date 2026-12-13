@@ -238,3 +238,7 @@ mod tests {
         server.abort();
     }
 }
+
+#[cfg(test)]
+#[path = "../../crash_test.rs"]
+mod crash_test;

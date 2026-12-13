@@ -273,3 +273,45 @@ async fn http_recovery_uses_guard_and_never_starts_capture() {
     assert!(state.with_current(|current| current.is_none()));
     task.abort();
 }
+
+#[tokio::test]
+async fn crash_retains_flushed_audio_and_only_unacknowledged_completions() {
+    use crate::{crash_test, wav_file};
+    use bruhs_models::logic::wav::{SampleFormat, WavSpec};
+    if let Some(root) = crash_test::child_root() {
+        let mut writer = wav_file::create(
+            root.join("audio.wav"),
+            WavSpec {
+                channels: 1,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        writer.write_sample(123_i16).unwrap();
+        writer.flush().unwrap();
+        writer.write_sample(456_i16).unwrap();
+        let queue = RecoveryQueue::new(Some(root.join("recovery.sqlite3")));
+        queue.enqueue("acknowledged".into()).await.unwrap();
+        queue
+            .acknowledge(queue.page(0).await.unwrap())
+            .await
+            .unwrap();
+        queue.enqueue("pending".into()).await.unwrap();
+        crash_test::checkpoint(&root);
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    crash_test::interrupt(dir.path());
+    let reader = wav_file::open(dir.path().join("audio.wav")).unwrap();
+    assert_eq!(
+        reader
+            .into_samples::<i16>()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
+        [123]
+    );
+    let pending = queue(&dir).page(0).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].meeting_id, "pending");
+}

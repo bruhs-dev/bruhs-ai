@@ -510,3 +510,116 @@ fn concurrent_clients_cannot_create_two_sends_for_one_reviewed_draft() {
         .unwrap();
     assert_eq!(count, 1);
 }
+
+#[test]
+fn crash_on_either_side_of_acceptance_never_authorizes_a_second_dispatch() {
+    use crate::crash_test;
+    if let Some(root) = crash_test::child_root() {
+        let mut cache = MailCache::open(
+            &root.join("mail.sqlite3"),
+            &MailCacheHostId::from_host_record("host-a").unwrap(),
+        )
+        .unwrap();
+        let auth = auth("account", "auth-a");
+        assert!(matches!(
+            cache.claim_send("op-a", &auth, now(1)).unwrap(),
+            DispatchClaim::Start(_)
+        ));
+        cache
+            .checkpoint_provider_draft("op-a", &auth, "opaque", now(2))
+            .unwrap();
+        if root.join("accept").exists() {
+            cache
+                .record_send_acceptance("op-a", &auth, &receipt(), now(3))
+                .unwrap();
+        }
+        crash_test::checkpoint(&root);
+    }
+    for accepted in [false, true] {
+        let mut f = fixture();
+        queued(&mut f);
+        let host = f.cache.host().clone();
+        drop(f.cache);
+        let root = f.folder.path();
+        if accepted {
+            std::fs::write(root.join("accept"), []).unwrap();
+        }
+        crash_test::interrupt(root);
+        let mut cache = MailCache::open(&root.join("mail.sqlite3"), &host).unwrap();
+        let integrity: String = cache
+            .connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        assert_eq!(
+            cache.recover_interrupted_dispatches(now(4)).unwrap(),
+            usize::from(!accepted)
+        );
+        assert_eq!(cache.recover_interrupted_dispatches(now(5)).unwrap(), 0);
+        let claim = cache.claim_send("op-a", &f.auth, now(6)).unwrap();
+        if accepted {
+            assert!(matches!(claim, DispatchClaim::AlreadyAccepted(_)));
+        } else {
+            assert!(matches!(claim, DispatchClaim::NeedsReconciliation));
+            assert!(cache.mail_draft(&f.draft).unwrap().is_some());
+            let record = cache
+                .send_operation("op-a", &host, f.auth.mailbox())
+                .unwrap()
+                .unwrap();
+            assert_eq!(record.provider_draft_id.as_deref(), Some("opaque"));
+        }
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(48))]
+    #[test]
+    fn send_journal_matches_reference_state_machine(actions in proptest::collection::vec(0u8..5, 1..25)) {
+        use SendState::*;
+        let mut f = fixture();
+        queued(&mut f);
+        let host = f.cache.host().clone();
+        let mut expected = Queued;
+        for (index, action) in actions.into_iter().enumerate() {
+            let time = now(i64::try_from(index).unwrap() + 1);
+            match action {
+                0 => {
+                    let claim = f.cache.claim_send("op-a", &f.auth, time).unwrap();
+                    match (expected, claim) {
+                        (Queued, DispatchClaim::Start(_)) => expected = Dispatching,
+                        (Dispatching, DispatchClaim::InProgress)
+                        | (Uncertain, DispatchClaim::NeedsReconciliation)
+                        | (Cancelled, DispatchClaim::NotQueued)
+                        | (Accepted, DispatchClaim::AlreadyAccepted(_)) => {}
+                        _ => panic!("unexpected claim from {expected:?}"),
+                    }
+                }
+                1 => {
+                    let cancelled = f.cache.cancel_queued_send("op-a", &host, f.auth.mailbox(), time);
+                    if matches!(expected, Queued | Cancelled) {
+                        cancelled.unwrap();
+                        expected = Cancelled;
+                    } else {
+                        assert!(matches!(cancelled, Err(OperationError::InvalidTransition)));
+                    }
+                }
+                2 if matches!(expected, Dispatching | Uncertain) => {
+                    f.cache.record_send_acceptance("op-a", &f.auth, &receipt(), time).unwrap();
+                    expected = Accepted;
+                }
+                3 => {
+                    let count = f.cache.recover_interrupted_dispatches(time).unwrap();
+                    assert_eq!(count, usize::from(expected == Dispatching));
+                    if expected == Dispatching { expected = Uncertain; }
+                }
+                4 => {
+                    drop(f.cache);
+                    f.cache = MailCache::open(&f.folder.path().join("mail.sqlite3"), &host).unwrap();
+                }
+                _ => {}
+            }
+            let actual = f.cache.send_operation("op-a", &host, f.auth.mailbox()).unwrap().unwrap();
+            assert_eq!(actual.state, expected);
+        }
+    }
+}
