@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from cargo_artifact import executable
+import gate_evidence
 
 
 class PackagingTests(unittest.TestCase):
@@ -91,10 +92,12 @@ class PackagingTests(unittest.TestCase):
     def test_release_pins_checkout_across_native_workflow_wait(self):
         scripts = self.root / "scripts"
         scripts.mkdir()
-        shutil.copy(Path(__file__).with_name("release.sh"), scripts)
+        for name in ["release.sh", "gate_evidence.py", "local_checks.py", "engineering_history.py"]:
+            shutil.copy(Path(__file__).with_name(name), scripts)
         (self.root / "CHANGELOG.md").write_text("## [1.2.3] - 2026-01-01\n\nFixture.\n")
         # Stand-ins record publishing calls but never contact a remote or sign.
         commands = {
+            "rustc": "echo pinned", "cargo": "echo pinned", "npm": "echo pinned",
             "node": ":", "makensis": ":", "rsvg-convert": ":", "dpkg-deb": ":",
             "git": """
 case "$1" in
@@ -123,6 +126,23 @@ shasum -a 256 Bruhs-macOS-* >SHA256SUMS""",
             path = scripts / name
             path.write_text("#!/bin/sh\n" + command + "\n")
             path.chmod(0o755)
+        env = dict(os.environ, PATH=str(scripts) + os.pathsep + os.environ["PATH"])
+        (self.root / "head").write_text("abc\n")
+        missing = subprocess.run(["bash", scripts / "release.sh", "1.2.3", "111"],
+                                 env=env, cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("Gate evidence unavailable", missing.stderr)
+        self.assertFalse((self.root / "dist").exists())
+        directory = Path("target/gate/run.fixture")
+        evidence = self.root / directory
+        evidence.mkdir(parents=True)
+        command = ["python3", "scripts/gate_evidence.py"]
+        subprocess.run([*command, "begin", directory, "full"], cwd=self.root, env=env, check=True)
+        (evidence / "steps").write_text("".join(
+            f"{step} 0 1\n" for step in gate_evidence.COMMON + gate_evidence.EXTRA))
+        (evidence / "test.log").write_text("test result: ok. 1 passed; 0 failed; 0 ignored\n")
+        (evidence / "mobile-targets.log").touch()
+        subprocess.run([*command, "finish", directory], cwd=self.root, env=env, check=True)
         for move in ["yes", "replace", "no"]:
             (self.root / "head").write_text("abc\n")
             env = dict(os.environ, MOVE=move, PATH=str(scripts) + os.pathsep + os.environ["PATH"])
@@ -130,7 +150,7 @@ shasum -a 256 Bruhs-macOS-* >SHA256SUMS""",
                                  env=env, cwd=self.root, capture_output=True, text=True)
             if move != "no":
                 self.assertNotEqual(run.returncode, 0)
-                expected = "clean checkout" if move == "yes" else "assets changed"
+                expected = "clean commit" if move == "yes" else "assets changed"
                 self.assertIn(expected, run.stderr)
                 self.assertFalse((self.root / "published").exists())
             else:

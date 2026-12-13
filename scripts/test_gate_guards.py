@@ -8,7 +8,7 @@ import unittest
 class EvidenceGuardTests(unittest.TestCase):
     def test_optimized_python_cannot_skip_validation(self):
         root = Path(__file__).resolve().parents[1]
-        for path in ["scripts/performance-action-inventory.py", "bench/workbench/run.py",
+        for path in ["scripts/performance-action-inventory.py", "bench/workbench/verification_review.py", "bench/workbench/run.py",
                      "bench/sse-encoding-probe/run.py"]:
             with self.subTest(path=path):
                 run = subprocess.run([sys.executable, "-O", path, "--help"], cwd=root,

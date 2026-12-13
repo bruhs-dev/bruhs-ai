@@ -39,9 +39,8 @@ repo=bryantleft/bruhs-ai
 BRUHS_RELEASE_COMMIT=$(git rev-parse HEAD)
 export BRUHS_RELEASE_COMMIT
 check_checkout() {
-  local changes
-  changes=$(git status --porcelain --untracked-files=no)
-  [[ -z $changes && $(git rev-parse HEAD) == "$BRUHS_RELEASE_COMMIT" ]] || {
+  python3 scripts/gate_evidence.py verify
+  [[ $(git rev-parse HEAD) == "$BRUHS_RELEASE_COMMIT" ]] || {
     echo "Release requires a clean checkout of $BRUHS_RELEASE_COMMIT" >&2
     exit 1
   }

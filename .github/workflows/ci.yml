@@ -43,6 +43,9 @@ jobs:
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
 
+      - name: Workspace boundaries
+        run: python3 scripts/architecture.py
+
       - name: Formatting
         run: cargo fmt --all --check
 

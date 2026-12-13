@@ -7,33 +7,39 @@
 #   scripts/gate.sh --quick  # skip the heavier checks listed in CONTRIBUTING.md
 #
 # Each step runs on its own and its exit status is checked directly; output
-# goes to target/gate/<step>.log. Exits non-zero if any step failed.
+# goes to target/gate/run.*/<step>.log. Exits non-zero if any step failed.
 set -u
 
 cd "$(dirname "$0")/.." || exit 1
 
-quick=0
-if [ "${1:-}" = "--quick" ]; then
-  quick=1
+mode=full
+if [ "$#" -eq 1 ] && [ "$1" = "--quick" ]; then
+  mode=quick
+elif [ "$#" -ne 0 ]; then
+  echo "usage: scripts/gate.sh [--quick]" >&2
+  exit 2
 fi
 
-logs=target/gate
-mkdir -p "$logs" || exit 1
+mkdir -p target/gate || exit 1
+logs=$(mktemp -d target/gate/run.XXXXXXXX) || exit 1
+echo "Gate evidence: $logs/report.json"
+python3 scripts/gate_evidence.py begin "$logs" "$mode" || exit 1
 export CARGO_TERM_COLOR=never
-failed=()
 
 step() {
-  local name=$1
+  local name=$1 started=$SECONDS code=0
   shift
   printf '%-16s ' "$name"
   if "$@" >"$logs/$name.log" 2>&1; then
     echo ok
   else
+    code=$?
     echo "FAILED (see $logs/$name.log)"
-    failed+=("$name")
   fi
+  echo "$name $code $((SECONDS - started))" >>"$logs/steps" || exit 1
 }
 
+step architecture python3 scripts/architecture.py
 step fmt cargo fmt --all --check
 step clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 # Keep the desktop fixtures independent of a running Bruhs server or capture daemon.
@@ -90,7 +96,7 @@ audit_node() {
 }
 
 lint_shell() {
-  git ls-files -z '*.sh' >"$logs/shell-files" || return
+  git ls-files -co --exclude-standard -z '*.sh' >"$logs/shell-files" || return
   xargs -0 shellcheck -S warning <"$logs/shell-files"
 }
 
@@ -98,12 +104,14 @@ workbench_checks() {
   cargo build -p bruhs-server --locked --message-format=json-render-diagnostics >"$logs/workbench-build.json" || return
   local executable
   executable="$(python3 scripts/cargo_artifact.py "$logs/workbench-build.json" bruhs-server)" || return
-  python3 bench/workbench/run.py --server "$executable" --discard-successful-binary
+  python3 bench/workbench/run.py --server "$executable" --discard-successful-binary || return
+  python3 -m bench.workbench.verification_review --server "$executable" --output "$logs/review" --discard-successful-binary
 }
 
-if [ "$quick" -eq 0 ]; then
+if [ "$mode" = full ]; then
   step shellcheck lint_shell
   step actionlint actionlint
+  step regressions python3 scripts/rust_regressions.py
   step inventory python3 scripts/performance-action-inventory.py --output "$logs/inventory.json"
   step bench-projects bench_projects
   step workbench-flow workbench_checks
@@ -114,8 +122,5 @@ if [ "$quick" -eq 0 ]; then
   step npm-audit audit_node
 fi
 
-if [ "${#failed[@]}" -gt 0 ]; then
-  echo "gate failed: ${failed[*]}"
-  exit 1
-fi
+python3 scripts/gate_evidence.py finish "$logs" || exit 1
 echo "gate passed"
