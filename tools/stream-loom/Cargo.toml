@@ -1,0 +1,11 @@
+[package]
+name = "bruhs-stream-loom"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Separate from the product workspace and its dependency graph.
+[workspace]
+
+[dev-dependencies]
+loom = "0.7"

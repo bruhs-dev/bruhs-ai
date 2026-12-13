@@ -37,7 +37,10 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
+
+mod slot;
+use slot::Slot;
 use std::task::{Context, Poll};
 
 use futures_core::{FusedStream, Stream};
@@ -162,25 +165,6 @@ impl<T, Fut: Future<Output = ()>> Stream for Generator<T, Fut> {
 impl<T, Fut: Future<Output = ()>> FusedStream for Generator<T, Fut> {
     fn is_terminated(&self) -> bool {
         self.body.is_none()
-    }
-}
-
-/// The one item in flight between an [`Emit`] and the stream's poll.
-struct Slot<T>(Mutex<Option<T>>);
-
-impl<T> Slot<T> {
-    /// Stores `item`, or gives it back if the slot is taken.
-    fn put(&self, item: T) -> Option<T> {
-        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if slot.is_some() {
-            return Some(item);
-        }
-        *slot = Some(item);
-        None
-    }
-
-    fn take(&self) -> Option<T> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 }
 
