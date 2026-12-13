@@ -66,6 +66,22 @@ struct HttpState {
     proxy_host: Option<String>,
     question_files: Arc<Semaphore>,
 }
+// A paired phone reconnects to the same port. Allow a brief handoff on
+// restart, but never change the requested port or mask other bind errors.
+async fn bind_listener(address: SocketAddr) -> std::io::Result<TcpListener> {
+    let mut result = TcpListener::bind(address).await;
+    for delay in [10, 20, 40, 80, 160] {
+        if address.port() == 0
+            || !matches!(&result, Err(error) if error.kind() == std::io::ErrorKind::AddrInUse)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+        result = TcpListener::bind(address).await;
+    }
+    result
+}
+
 impl MobileHost {
     pub async fn start(
         config: MobileHostConfig,
@@ -95,10 +111,14 @@ impl MobileHost {
             MobileTransport::Pinned(identity) => Some(identity.pin()),
             _ => None,
         };
-        let listener = match TcpListener::bind(config.bind).await {
+        let listener = match bind_listener(config.bind).await {
             // A dual-stack `[::]` bind needs IPv6; without it, listen on IPv4 alone.
             Err(_) if config.bind.ip() == std::net::Ipv6Addr::UNSPECIFIED => {
-                TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, config.bind.port())).await
+                bind_listener(SocketAddr::from((
+                    std::net::Ipv4Addr::UNSPECIFIED,
+                    config.bind.port(),
+                )))
+                .await
             }
             result => result,
         }

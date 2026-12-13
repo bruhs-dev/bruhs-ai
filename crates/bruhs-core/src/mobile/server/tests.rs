@@ -82,6 +82,22 @@ impl Fixture {
             .unwrap()
     }
 }
+#[tokio::test]
+async fn fixed_port_restart_handles_only_temporary_contention() {
+    let busy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = busy.local_addr().unwrap();
+    let restart = bind_listener(address);
+    tokio::pin!(restart);
+    assert!(futures_util::poll!(&mut restart).is_pending());
+    drop(busy);
+    let listener = restart.await.unwrap();
+    assert_eq!(listener.local_addr().unwrap(), address);
+
+    // A persistent conflict must fail instead of quietly picking another port.
+    let error = bind_listener(address).await.unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+}
+
 async fn rebind_after_shutdown(contend: bool) -> std::io::Result<std::net::TcpListener> {
     let f = Fixture::new().await;
     let address = f.host.address();
