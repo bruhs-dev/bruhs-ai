@@ -1,13 +1,11 @@
-const nav = document.querySelector(".nav");
+import { mascot } from "./mascot.ts";
 
+const nav = document.querySelector(".nav");
 if (nav instanceof HTMLElement) {
-  const toggle = nav.querySelector(".nav-toggle");
-  const links = nav.querySelector("#nav-links");
+  const update = () => nav.toggleAttribute("data-scrolled", window.scrollY > 0);
+  update();
+  window.addEventListener("scroll", update, { passive: true });
   new ResizeObserver(() => {
-    // Leave the top layer when rotation brings the links back into the bar.
-    if (toggle instanceof HTMLElement && !toggle.offsetWidth && links instanceof HTMLElement) {
-      links.hidePopover?.();
-    }
     document.documentElement.style.setProperty("--nav-height", `${nav.getBoundingClientRect().height}px`);
     const id = location.hash.slice(1);
     const target = id ? document.getElementById(id) : null;
@@ -15,4 +13,19 @@ if (nav instanceof HTMLElement) {
     const top = target.getBoundingClientRect().top;
     if (top >= 0 && top < nav.getBoundingClientRect().bottom) target.scrollIntoView({ block: "start", behavior: "instant" });
   }).observe(nav);
+}
+
+const mark = nav?.querySelector(".mark");
+const canvas = mark?.querySelector("canvas");
+const context = canvas?.getContext("2d");
+if (mark instanceof HTMLElement && context) {
+  const place = mascot(context);
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const draw = () => {
+    place(mark.clientWidth, !motion.matches && !document.hidden);
+    mark.toggleAttribute("data-ready", true);
+  };
+  new ResizeObserver(draw).observe(mark);
+  motion.addEventListener("change", draw);
+  document.addEventListener("visibilitychange", draw);
 }

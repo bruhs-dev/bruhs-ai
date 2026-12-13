@@ -129,8 +129,10 @@ export function mascot(ctx: CanvasRenderingContext2D) {
     if (!enabled || event.pointerType !== "mouse") return;
     // Use the untransformed anchor so the moving head never chases its own offset.
     const bounds = canvas.parentElement!.getBoundingClientRect();
-    const dx = (event.clientX - bounds.left - canvas.offsetLeft) / canvas.offsetWidth;
-    const dy = (event.clientY - bounds.top - canvas.offsetTop) / canvas.offsetHeight;
+    // A small mark needs a wider tracking range than its own diameter.
+    const reach = max(canvas.offsetWidth, min(240, window.innerWidth * 0.22));
+    const dx = (event.clientX - bounds.left - canvas.offsetLeft) / reach;
+    const dy = (event.clientY - bounds.top - canvas.offsetTop) / reach;
     aim(0.46 * Math.tanh(dx * 1.26), 0.29 * Math.tanh(dy * 1.43));
   });
   document.documentElement.addEventListener("pointerleave", () => aim(0, 0));

@@ -6,12 +6,11 @@ import Base from "../layouts/Base.astro";
   title="Open a prompt · Bruhs"
   description="Review a shared prompt and open it as a draft in Bruhs."
   path="/prompt"
-  fonts={["Xenon", "Neon", "Argon"]}
   noIndex
 >
-  <main id="main" class="prompt-page">
+  <main id="main" tabindex="-1" class="prompt-page">
+    <h1 data-prompt-title>Open a prompt</h1>
     <div class="wrap">
-      <h1 class="h2" data-prompt-title>Open a prompt</h1>
       <p class="lede" data-prompt-status role="status">Open the full link to see its draft.</p>
       <p class="prompt-warning" data-prompt-warning hidden>
         Hidden characters were removed. Review the text before sending.
@@ -44,7 +43,6 @@ import Base from "../layouts/Base.astro";
 </script>
 
 <style>
-  .prompt-page { flex: 1; padding-block: clamp(48px, 9vw, 104px); }
   .prompt-page .wrap { max-width: 680px; }
   .prompt-page [hidden] { display: none; }
   .prompt-page .lede { margin-top: 10px; }
@@ -80,7 +78,6 @@ import Base from "../layouts/Base.astro";
   .prompt-footer input { accent-color: var(--persimmon-500); }
   .prompt-footer a { display: inline-flex; align-items: center; min-height: 44px; color: var(--rambutan-300); }
   @media (max-width: 440px) {
-    .prompt-page { padding-block: 32px; }
     .prompt-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
     .prompt-actions .btn { min-height: 44px; }
     .prompt-footer { justify-content: space-between; }

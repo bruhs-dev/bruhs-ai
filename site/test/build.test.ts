@@ -30,30 +30,23 @@ describe("built pages", () => {
     it(`${page} retains navigation and support links`, () => {
       const header = html.match(/<header class="nav"[^>]*>([\s\S]*?)<\/header>/)?.[1] ?? "";
       assert.match(header, /<nav\b[^>]*aria-label="Main"/);
-      const scenic = page === "index.html" || page === "download.html";
-      const support = scenic ? html.match(/<footer[^>]*>([\s\S]*?)<\/footer>/)?.[1] ?? "" : header;
+      const support = html.match(/<footer[^>]*>([\s\S]*?)<\/footer>/)?.[1] ?? "";
       assert.match(support, /href="\/privacy"[^>]*>Privacy<\/a>/);
       assert.match(support, /href="https:\/\/report\.bruhs\.dev\/bruhs-ai"[^>]*>Report a bug<\/a>/);
       assert.match(header, /href="\/changelog"/);
       assert.match(header, /<a\b[^>]*href="https:\/\/github\.com\/bryantleft\/bruhs-ai"[^>]*aria-label="GitHub repository"[^>]*>\s*<svg\b[^>]*icon-github/);
-      if (scenic) {
-        assert.match(header, /href="\/download"[^>]*>Download<\/a>/);
-        assert.doesNotMatch(html, /[←↓↗]|data-download/);
-        assert.match(html, /class="landscape"/);
-        assert.match(html, /class="weather"/);
-        assert.match(html, /class="mascot"/);
-        assert.doesNotMatch(html, /Show subtitle|type="range"|MIT License/);
-        const current = header.match(/<a[^>]*href="([^"]+)"[^>]*aria-current="page"/)?.[1];
-        assert.equal(current, page === "index.html" ? "/" : "/download");
-        return;
+      assert.match(header, /href="\/download"[^>]*>Download<\/a>/);
+      assert.match(header, /class="mark"[^>]*>\s*<img src="\/logo.svg"[^>]*>\s*<canvas/);
+      assert.doesNotMatch(header, /[←↓↗]|nav-toggle/);
+      assert.match(html, /class="landscape"/);
+      assert.match(html, /class="weather"/);
+      assert.match(html, /class="mascot"/);
+      assert.equal(html.includes("data-compact"), page !== "index.html" && page !== "download.html");
+      assert.doesNotMatch(html, /Show subtitle|type="range"|data-download/);
+      if (page === "index.html" || page === "download.html") {
+        assert.doesNotMatch(html, /[←↓↗]|MIT License/);
       }
-      const menu = header.match(/<div\b[^>]*id="nav-links"[^>]*popover="auto"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";
-      assert.match(menu, /href="\/changelog"/);
-      assert.match(header, /<button\b[^>]*popovertarget="nav-links"[^>]*aria-label="Menu"/);
-      assert.match(header, /<a class="btn btn-primary" href="\/download"[^>]*>Download<\/a>/);
-      assert.doesNotMatch(html, /<footer\b/);
-
-      const activeLinks = [...header.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*aria-current="page"/g)];
+      const activeLinks = [...(header + support).matchAll(/<a\b[^>]*href="([^"]+)"[^>]*aria-current="page"/g)];
       const path = page === "index.html" ? "/" : `/${page.replace(/\.html$/, "")}`;
       assert.deepEqual(activeLinks.map((link) => link[1]), page === "prompt.html" ? [] : [path]);
     });

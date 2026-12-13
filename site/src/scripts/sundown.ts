@@ -7,6 +7,7 @@ function mount(land: HTMLElement, weather: CanvasRenderingContext2D, face: Canva
     "(max-aspect-ratio: 1/1), (max-width: 759px) and (min-height: 501px), (max-width: 559px)",
   );
   const place = mascot(face);
+  const compact = land.hasAttribute("data-compact");
   let scene: ReturnType<typeof scenery>;
   let narrow: boolean;
   let visible = true,
@@ -16,8 +17,9 @@ function mount(land: HTMLElement, weather: CanvasRenderingContext2D, face: Canva
     const width = land.clientWidth,
       height = land.clientHeight;
     if (!width || !height) return;
-    if (!scene || portrait.matches !== narrow) {
-      narrow = portrait.matches;
+    const stacked = portrait.matches && !compact;
+    if (!scene || stacked !== narrow) {
+      narrow = stacked;
       scene = scenery(weather, narrow);
     }
     const { W, H, X, headY, headR, paint } = scene;

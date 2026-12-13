@@ -12,15 +12,16 @@ npm test           # builds dist/, then runs the site tests
 npm run typecheck
 ```
 
-The landing and download pages use `src/components/Sundown.astro`. The
-landscape prints in `public/sundown/` include a dim ridge behind the text on
-portrait screens. Canvas layers add
-the sky, water and trees (`src/scripts/scenery.ts`) and a dithered head
-that leans and turns with the pointer (`src/scripts/mascot.ts`). Reduced motion freezes both layers.
+All pages use the same navigation, footer and `src/components/Landscape.astro`.
+The landing and download pages use the full scene. Changelog, Privacy and the
+shared prompt page keep the scene beside the title so longer text stays clear.
+The sky, water and trees in `src/scripts/scenery.ts` animate over the prints in
+`public/sundown/`. The header mark and larger head both follow the pointer
+using `src/scripts/mascot.ts`. Reduced motion freezes both layers.
 
 ## Brand assets
 
-The site logo and app sidebar share the front-facing SVG mark from `src/scripts/braille.js`.
+The site logo uses the app sidebar's front-facing SVG mark as its fallback.
 The favicon and Apple touch icon both use the 640-dot B Clean launcher
 artwork from `packaging/icons/master.svg`.
 See the repository's contributing guide for native exports.
