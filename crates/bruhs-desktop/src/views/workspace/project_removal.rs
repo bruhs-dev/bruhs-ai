@@ -317,10 +317,11 @@ impl Workspace {
             self.active_project = None;
         }
         for path in paths {
-            self.project_list.forget(path);
+            self.detach_project(path);
             self.project_defaults.remove(path);
             self.project_actions.remove(path);
         }
+        self.sync_project_records();
         if paths.contains(&self.settings_project_scope) {
             self.action_editor.open = false;
             self.settings_project_scope.clear();

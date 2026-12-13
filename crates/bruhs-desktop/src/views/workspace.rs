@@ -597,6 +597,7 @@ enum RecordDeleteTarget {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PalettePickerPage {
+    WorkspaceProject,
     Project,
     AddProject,
     Thread,
@@ -2746,7 +2747,7 @@ impl Workspace {
                      _,
                      event: &crate::views::reactive_automations::ReactiveProjectOpened,
                      cx| {
-                        this.active_project = Some(DesktopProjectLocation {
+                        let project = DesktopProjectLocation {
                             path: event.path.clone(),
                             name: event
                                 .path
@@ -2754,7 +2755,9 @@ impl Workspace {
                                 .next()
                                 .unwrap_or("Project")
                                 .to_string(),
-                        });
+                        };
+                        this.active_project = Some(project.clone());
+                        this.remember_project(project, cx);
                         this.persist_and_notify(cx);
                     },
                 ));
@@ -3898,9 +3901,18 @@ impl Workspace {
     fn open_chat_view(
         &mut self,
         _: &OpenChatView,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if let Some(project) = self.selected_checkout() {
+            if !self.active_thread().is_some_and(|t| {
+                let chat = t.chat.read(cx);
+                chat.project_scoped && chat.settings_project_path() == project.path
+            }) {
+                self.open_palette_project(project.path, project.name, window, cx);
+                return;
+            }
+        }
         self.active_view = AppView::Chat;
         self.compact_sidebar_open = false;
         self.close_transient_surfaces();

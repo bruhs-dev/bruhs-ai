@@ -2,6 +2,7 @@ mod settings_workflows;
 mod thread_branch_picker;
 mod thread_details_scripts;
 mod thread_resource_flow;
+mod unified_projects;
 use super::threads_ui::{
     step_thread_index, thread_link, thread_selection_after_delete, THREAD_TITLE_GENERAL,
 };

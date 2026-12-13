@@ -117,6 +117,24 @@ impl Workspace {
         (total, by_project)
     }
 
+    pub(super) fn choose_workspace_project_button(&self, cx: &Context<'_, Self>) -> Stateful<Div> {
+        on_press_view(
+            app_sidebar_row(
+                "desktop-choose-workspace-project".into(),
+                bruhs_ui::icons::FOLDER,
+                "Choose project folder…".into(),
+                None,
+                false,
+                None,
+            ),
+            cx,
+            |this, window, cx| {
+                this.dismiss_overlay(|overlay| matches!(overlay, Overlay::TaskProjects));
+                this.open_palette_picker(PalettePickerPage::WorkspaceProject, window, cx);
+            },
+        )
+    }
+
     pub(super) fn render_tasks_sidebar(&self, cx: &Context<'_, Self>) -> AnyElement {
         let (total, by_project) = self.open_task_counts();
         let all = on_press_view(
@@ -153,7 +171,11 @@ impl Workspace {
             on_press_view(
                 app_sidebar_row(
                     format!("desktop-project-row-{key}"),
-                    bruhs_ui::icons::FOLDER,
+                    if self.project_list.project_path(&project.id).is_some() {
+                        assets::GIT_BRANCH_ICON_PATH
+                    } else {
+                        bruhs_ui::icons::FOLDER
+                    },
                     SharedString::from(project.name.clone()),
                     by_project.get(project.id.as_str()).copied(),
                     chosen,
@@ -161,15 +183,20 @@ impl Workspace {
                 )
                 .relative()
                 .group(group.clone())
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(px(TASKS_SIDEBAR_ACTION_RIGHT_PX))
-                        .flex()
-                        .items_center()
-                        .child(self.render_project_delete(&project.id, group, cx)),
+                .when(
+                    self.project_list.project_path(&project.id).is_none(),
+                    |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right(px(TASKS_SIDEBAR_ACTION_RIGHT_PX))
+                                .flex()
+                                .items_center()
+                                .child(self.render_project_delete(&project.id, group, cx)),
+                        )
+                    },
                 ),
                 cx,
                 move |this, _window, cx| this.select_project(Some(id.clone()), cx),
@@ -219,6 +246,7 @@ impl Workspace {
                             .flex_col()
                             .gap(px(TASKS_SIDEBAR_GAP_PX))
                             .children(projects)
+                            .child(self.choose_workspace_project_button(cx))
                             .child(new_project),
                     ),
             )

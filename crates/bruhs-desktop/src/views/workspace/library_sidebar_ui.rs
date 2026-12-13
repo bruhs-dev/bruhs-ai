@@ -59,8 +59,41 @@ impl Workspace {
                 },
             )
         });
+        let selected = self
+            .selected_project_id
+            .as_ref()
+            .and_then(|id| self.projects.iter().find(|p| p.id == *id));
         sidebar_list("desktop-knowledge-sidebar", "Knowledge")
             .children(rows)
+            .child(self.choose_workspace_project_button(cx))
+            .when_some(selected, |list, project| {
+                let link = KnowledgeLink {
+                    kind: KnowledgeLinkKind::Project,
+                    target_id: project.id.clone(),
+                    label: project.name.clone(),
+                };
+                let linked = self.knowledge_documents.iter().filter(|doc| {
+                    doc.links.iter().any(|l| l.kind == KnowledgeLinkKind::Project && l.target_id == project.id)
+                }).map(|doc| {
+                    let id = doc.id.clone();
+                    on_press_view(app_sidebar_row(
+                        format!("desktop-project-document-{}", element_key(&id)),
+                        bruhs_ui::icons::FILE_TEXT,
+                        doc.title.clone().into(),
+                        None,
+                        matches!(&self.active_view, AppView::DocumentDetail { document_id } if *document_id == id),
+                        None,
+                    ), cx, move |this, window, cx| this.select_knowledge_document(&id, window, cx))
+                });
+                list.child(div().mt_2().px_2().truncate().text_color(theme::rambutan_400())
+                    .text_size(px(12.0)).child(project.name.clone()))
+                    .child(on_press_view(super::inbox_sidebar_ui::app_sidebar_add_row(
+                        "desktop-project-new-document".into(), "New project document".into()
+                    ), cx, move |this, window, cx| {
+                        this.create_library_document(Some(link.clone()), window, cx);
+                    }))
+                    .children(linked)
+            })
             .into_any_element()
     }
 

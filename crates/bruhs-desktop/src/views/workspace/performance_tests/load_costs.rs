@@ -363,8 +363,17 @@ fn complete_workspace_load_preserves_original_state_and_backup_recovery(cx: &mut
             3
         );
         let input: Value = serde_json::from_slice(&bytes).unwrap();
+        // These legacy recents have the same names as personal projects. Keep every
+        // original record and append one distinct, stable identity per folder.
+        let mut projects = input["projects"].as_array().unwrap().clone();
+        for folder in state.recent_projects.iter().rev() {
+            projects.push(json!({
+                "id": format!("checkout-{:x}", Sha256::digest(folder.path.as_bytes())),
+                "name": format!("{} · synthetic", folder.name),
+            }));
+        }
+        assert_eq!(actual.snapshot["projects"], json!(projects));
         for field in [
-            "projects",
             "work_items",
             "captures",
             "knowledge_documents",

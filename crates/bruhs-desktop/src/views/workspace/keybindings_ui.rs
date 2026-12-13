@@ -813,14 +813,8 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         let path = self
-            .active_thread()
-            .map(|thread| thread.project_path.clone())
-            .filter(|path| !path.is_empty())
-            .or_else(|| {
-                self.active_project
-                    .as_ref()
-                    .map(|project| project.path.clone())
-            })
+            .tool_project()
+            .map(|project| project.path)
             .filter(|path| !path.is_empty());
         let Some(path) = path else {
             self.meetings_hub.update(cx, |hub, cx| {

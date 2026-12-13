@@ -142,6 +142,7 @@ impl Workspace {
                                 ws.project_list.set_title(path, edit.title.as_deref());
                             }
                         }
+                        ws.sync_project_records();
                         ws.persist(cx);
                     }
                     Err(e) => errors.push(e),
@@ -183,6 +184,7 @@ impl Workspace {
             }
         }
         if changed {
+            self.sync_project_records();
             self.refresh_name_inventory(cx);
             self.persist_and_notify(cx);
         }

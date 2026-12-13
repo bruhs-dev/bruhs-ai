@@ -657,18 +657,11 @@ impl Workspace {
         self.persist_and_notify(cx);
     }
 
-    /// Tell the panel which folders to offer first: the active thread's
-    /// project (else the active project) and the recents.
+    /// Offer the current folder first, followed by recent folders.
     pub(super) fn sync_terminal_context(&self, cx: &mut Context<'_, Self>) {
         let context = self
-            .active_thread()
-            .filter(|thread| !thread.project_path.is_empty())
-            .map(|thread| (thread.project_name.clone(), thread.project_path.clone()))
-            .or_else(|| {
-                self.active_project
-                    .as_ref()
-                    .map(|p| (p.name.clone(), p.path.clone()))
-            });
+            .tool_project()
+            .map(|project| (project.name, project.path));
         self.terminal_panel.update(cx, |panel, cx| {
             panel.set_context(context, cx);
         });
@@ -678,7 +671,7 @@ impl Workspace {
         self.terminal_panel.read(cx).is_focused(window, cx)
     }
 
-    /// Palette "Open in system Terminal": the active thread's project (or home).
+    /// Palette "Open in system Terminal": the current folder (or home).
     pub(super) fn open_terminal(
         &mut self,
         _: &OpenTerminal,
@@ -686,9 +679,8 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         let path = self
-            .active_thread()
-            .filter(|thread| !thread.project_path.is_empty())
-            .map(|thread| thread.project_path.clone())
+            .tool_project()
+            .map(|project| project.path)
             .or_else(|| home_dir_path().map(|p| path_to_string(&p)))
             .unwrap_or_else(|| ".".to_string());
         // Like web, a launch that fails says so instead of only logging.

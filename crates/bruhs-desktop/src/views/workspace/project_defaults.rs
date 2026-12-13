@@ -66,6 +66,9 @@ pub(super) struct ProjectDefaults {
 
 impl Workspace {
     pub(super) fn active_settings_project(&self, cx: &App) -> Option<String> {
+        if self.has_project_selection_outside_chat() {
+            return self.selected_checkout().map(|project| project.path);
+        }
         self.active_thread()
             .and_then(|thread| {
                 let chat = thread.chat.read(cx);

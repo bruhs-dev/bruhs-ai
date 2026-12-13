@@ -2299,17 +2299,13 @@ impl Workspace {
         match hit.document.kind {
             SearchKind::Thread => self.select_thread_by_id(id, cx),
             SearchKind::Task => {
-                self.active_view = AppView::Tasks;
-                self.selected_project_id = None;
-                self.close_transient_surfaces();
-                self.select_work_item_by_id(id, window, cx);
+                self.open_task_link(id, window, cx);
             }
             SearchKind::Project => {
-                self.selected_project_id = Some(id.clone());
                 self.selected_work_item_id = None;
                 self.active_view = AppView::Tasks;
                 self.close_transient_surfaces();
-                self.persist_and_notify(cx);
+                self.select_project(Some(id.clone()), cx);
             }
             SearchKind::Event => {
                 if self.calendar_events.iter().any(|event| event.id == *id) {

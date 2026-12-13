@@ -736,6 +736,18 @@ impl Workspace {
         else {
             return;
         };
+        if self.palette_picker_page() == Some(PalettePickerPage::WorkspaceProject) {
+            self.close_transient_surfaces();
+            if let Some(project) = project {
+                self.active_project = Some(project.clone());
+                self.remember_project(project, cx);
+            } else {
+                self.active_project = None;
+                self.follow_active_project();
+            }
+            self.persist_and_notify(cx);
+            return;
+        }
         if let Err(error) = self.apply_chat_project(target, project, window, cx) {
             self.project_picker_error = Some(error.into());
             cx.notify();
@@ -793,6 +805,8 @@ impl Workspace {
         if let Some(project) = project {
             self.active_project = Some(project.clone());
             self.remember_project(project, cx);
+        } else {
+            self.follow_chat_project(cx);
         }
         self.persist_and_notify(cx);
         Ok(())
@@ -909,7 +923,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.open_project_picker_page(None, None, window, cx);
+        if matches!(
+            self.active_view.app_destination(),
+            AppView::Tasks | AppView::Knowledge
+        ) {
+            self.open_palette_picker(PalettePickerPage::WorkspaceProject, window, cx);
+        } else {
+            self.open_project_picker_page(None, None, window, cx);
+        }
     }
 
     pub(super) fn open_hero_project_dropdown(
@@ -964,7 +985,11 @@ impl Workspace {
         self.project_picker_start_warning = None;
         let thread = if matches!(
             palette_page,
-            Some(PalettePickerPage::Thread | PalettePickerPage::AddProject)
+            Some(
+                PalettePickerPage::Thread
+                    | PalettePickerPage::AddProject
+                    | PalettePickerPage::WorkspaceProject
+            )
         ) {
             None
         } else {
@@ -1023,13 +1048,16 @@ impl Workspace {
                 None if self.project_picker_search.hero_anchor.is_some() => {
                     &[ProjectPickerSource::Add]
                 }
+                Some(PalettePickerPage::WorkspaceProject) => &[Local, Clone, General],
                 Some(PalettePickerPage::AddProject) => &[Local, Clone],
                 Some(PalettePickerPage::Thread) => &[General, Local, Clone, Scratch],
                 _ => &[Local, Clone, General, Scratch],
             };
             choices.extend(sources.iter().copied().map(ProjectPickerChoice::Source));
         }
-        for group in self.checkout_groups(true) {
+        let include_linked =
+            self.palette_picker_page() != Some(PalettePickerPage::WorkspaceProject);
+        for group in self.checkout_groups(include_linked) {
             let mut members = group.members;
             if !query.is_empty() {
                 // Show matches inside collapsed groups without changing their expansion.
@@ -1720,6 +1748,7 @@ impl Workspace {
                 .into_any_element()
         };
         let title = match self.palette_picker_page() {
+            Some(PalettePickerPage::WorkspaceProject) => "Choose project",
             Some(PalettePickerPage::Project) => NEW_PROJECT_LABEL,
             Some(PalettePickerPage::AddProject) => "Add project",
             Some(PalettePickerPage::Thread) => "New thread",

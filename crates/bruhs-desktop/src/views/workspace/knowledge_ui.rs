@@ -142,7 +142,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let document = KnowledgeDocument::new("Untitled", "", EpochMs::now().as_millis());
+        self.create_library_document(None, window, cx);
+    }
+
+    pub(super) fn create_library_document(
+        &mut self,
+        project: Option<KnowledgeLink>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let mut document = KnowledgeDocument::new("Untitled", "", EpochMs::now().as_millis());
+        document.links.extend(project);
         let id = document.id.clone();
         self.knowledge_documents.insert(0, document);
         self.select_knowledge_document(&id, window, cx);

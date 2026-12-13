@@ -424,15 +424,37 @@ impl Workspace {
         project_id: Option<String>,
         cx: &mut Context<'_, Self>,
     ) {
+        self.set_task_project_filter(project_id);
+        self.persist_and_notify(cx);
+    }
+
+    fn set_task_project_filter(&mut self, project_id: Option<String>) {
         let (selected_project_id, selected_work_item_id) =
             project_filter_selection_after_change(project_id, self.selected_work_item_id.clone());
         self.selected_project_id = selected_project_id;
+        self.active_project = self.selected_checkout();
         self.selected_work_item_id = selected_work_item_id;
         self.task_view = TaskView::All;
         self.reset_task_pages();
         // Web: choosing a project closes the compact Projects dialog.
         self.dismiss_overlay(|overlay| matches!(overlay, Overlay::TaskProjects));
-        self.persist_and_notify(cx);
+    }
+
+    /// A task link can point outside the current project or smart view.
+    pub(super) fn open_task_link(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(task) = self.work_items.iter().find(|item| item.id == id) else {
+            return false;
+        };
+        self.set_task_project_filter(task.project_id.clone());
+        self.active_view = AppView::Tasks;
+        self.close_transient_surfaces();
+        self.select_work_item_by_id(id, window, cx);
+        true
     }
 
     pub(super) fn create_project(&mut self, cx: &mut Context<'_, Self>) {
@@ -440,20 +462,16 @@ impl Workspace {
             id: bruhs_models::Uuid::new_v4().to_string(),
             name: format!("Project {}", self.projects.len() + 1),
         };
-        let (selected_project_id, selected_work_item_id) = project_filter_selection_after_change(
-            Some(project.id.clone()),
-            self.selected_work_item_id.clone(),
-        );
-        self.selected_project_id = selected_project_id;
+        let id = project.id.clone();
         self.projects.push(project);
-        self.selected_work_item_id = selected_work_item_id;
-        self.reset_task_pages();
-        self.dismiss_overlay(|overlay| matches!(overlay, Overlay::TaskProjects));
-        self.persist_and_notify(cx);
+        self.select_project(Some(id), cx);
     }
 
     pub(super) fn delete_project_by_id(&mut self, project_id: &str, cx: &mut Context<'_, Self>) {
         self.dismiss_overlay(|overlay| matches!(overlay, Overlay::ProjectDeleteConfirm { .. }));
+        if self.project_list.project_path(project_id).is_some() {
+            return;
+        }
         self.projects.retain(|project| project.id != project_id);
         self.work_items
             .retain(|item| item.project_id.as_deref() != Some(project_id));
@@ -827,6 +845,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if self.project_list.project_path(project_id).is_some() {
+            return;
+        }
         if project_task_count(&self.work_items, project_id) == 0 {
             self.delete_project_by_id(project_id, cx);
             return;
@@ -1032,7 +1053,8 @@ impl Workspace {
                             move |this, cx| this.select_task_view(view, cx),
                         )
                     }))
-                    .children(project_rows),
+                    .children(project_rows)
+                    .child(self.choose_workspace_project_button(cx)),
             )
             .child(
                 div()
@@ -1155,7 +1177,10 @@ impl Workspace {
                     .truncate()
                     .child(project.name.clone()),
             )
-            .child(self.render_project_delete(&project.id, hover_group, cx))
+            .when(
+                self.project_list.project_path(&project.id).is_none(),
+                |row| row.child(self.render_project_delete(&project.id, hover_group, cx)),
+            )
             .into_any_element()
     }
 

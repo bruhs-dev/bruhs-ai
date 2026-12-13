@@ -788,13 +788,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if !self.work_items.iter().any(|item| item.id == task_id) {
+        if !self.open_task_link(task_id, window, cx) {
             return;
         }
-        self.active_view = AppView::Tasks;
-        self.selected_project_id = None;
-        self.close_transient_surfaces();
-        self.select_work_item_by_id(task_id, window, cx);
         let input = self.task_detail_title_input.clone();
         cx.defer_in(window, move |_this, window, cx| {
             input.update(cx, |input, cx| input.focus(window, cx));

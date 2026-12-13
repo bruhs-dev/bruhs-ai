@@ -23,6 +23,12 @@ impl Workspace {
             .or_else(|| (!chat.project_path.is_empty()).then(|| chat.project_path.clone()))
     }
     pub(super) fn whiteboard_project(&self, cx: &App) -> String {
+        if self.selected_project_id.is_some() {
+            return self
+                .selected_checkout()
+                .map(|project| project.path)
+                .unwrap_or_default();
+        }
         self.active_thread()
             .and_then(|thread| self.whiteboard_request_project(&thread.chat, cx))
             .or_else(|| self.recent_projects.first().map(|p| p.path.clone()))

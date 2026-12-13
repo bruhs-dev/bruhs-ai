@@ -356,7 +356,17 @@ impl Workspace {
             "nav-whiteboards" => self.show_whiteboard(false, window, cx),
             "new-whiteboard" => self.show_whiteboard(true, window, cx),
             "nav-terminal" => self.open_terminal_view(&OpenTerminalView, window, cx),
-            "open-project" => self.open_palette_picker(PalettePickerPage::Project, window, cx),
+            "open-project" => {
+                let page = if matches!(
+                    self.active_view.app_destination(),
+                    AppView::Tasks | AppView::Knowledge
+                ) {
+                    PalettePickerPage::WorkspaceProject
+                } else {
+                    PalettePickerPage::Project
+                };
+                self.open_palette_picker(page, window, cx);
+            }
             "new-thread" => self.open_palette_picker(PalettePickerPage::Thread, window, cx),
             "import-thread" => {
                 let from_palette = self.command_bar_visible();

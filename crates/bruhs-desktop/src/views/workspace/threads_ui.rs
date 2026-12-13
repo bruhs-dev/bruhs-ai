@@ -723,6 +723,7 @@ impl Workspace {
         self.active_thread_id = Some(thread.id.clone());
         self.threads.push(thread);
         self.active_view = AppView::Chat;
+        self.follow_chat_project(cx);
         self.close_transient_surfaces();
         self.persist_and_notify(cx);
     }
@@ -906,6 +907,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if self.active_view != AppView::Chat {
+            if let Some(project) = self.selected_checkout() {
+                self.new_thread_in_project(project.name, project.path, window, cx);
+                return;
+            }
+        }
         if self
             .active_thread()
             .is_some_and(|thread| thread.chat.read(cx).scratch_folder().is_some())
@@ -978,6 +985,7 @@ impl Workspace {
         self.active_thread_id = Some(thread.id.clone());
         self.threads.push(thread);
         self.active_view = AppView::Chat;
+        self.follow_chat_project(cx);
         self.close_transient_surfaces();
         self.persist_and_notify(cx);
     }
@@ -1002,6 +1010,7 @@ impl Workspace {
                 self.load_files(cx);
             }
             self.refresh_branch_pull(cx);
+            self.follow_chat_project(cx);
             self.close_transient_surfaces();
             self.persist_and_notify(cx);
         }
