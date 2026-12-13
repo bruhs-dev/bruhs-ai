@@ -69,7 +69,7 @@ describe("built pages", () => {
       assert.match(header, /href="\/changelog"/);
       assert.match(header, /<a\b[^>]*href="https:\/\/github\.com\/bryantleft\/bruhs-ai"[^>]*aria-label="GitHub repository"[^>]*>\s*<svg\b[^>]*icon-github/);
       assert.match(header, /href="\/download"[^>]*>Download<\/a>/);
-      assert.match(header, /class="mark"[^>]*>\s*<img src="\/logo.svg"[^>]*>\s*<canvas/);
+      assert.match(header, /class="mark"[^>]*>\s*<svg\b[^>]*viewBox="0 0 100 100"[\s\S]*?<\/svg>\s*<canvas/);
       assert.doesNotMatch(header, /[←↓↗]|nav-toggle/);
       assert.match(html, /class="landscape"/);
       assert.match(html, /class="weather"/);

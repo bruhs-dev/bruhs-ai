@@ -16,12 +16,13 @@ All pages use the same navigation, footer and `src/components/Landscape.astro`.
 The landing and download pages use the full scene. Changelog, Privacy and the
 shared prompt page keep the scene beside the title so longer text stays clear.
 The sky, water and trees in `src/scripts/scenery.ts` animate over the prints in
-`public/sundown/`. The header mark and larger head both follow the pointer
-using `src/scripts/mascot.ts`. Reduced motion freezes both layers.
+`public/sundown/`. On desktop the header mark and larger head follow the
+pointer using `src/scripts/mascot.ts`. Reduced motion freezes both layers.
 
 ## Brand assets
 
-The site logo uses the app sidebar's front-facing SVG mark as its fallback.
+The header uses the inline SVG in `src/components/SundownMark.astro` on
+phones and tablets, and as the fallback for the animated desktop mark.
 The favicon and Apple touch icon both use the 640-dot B Clean launcher
 artwork from `packaging/icons/master.svg`.
 See the repository's contributing guide for native exports.

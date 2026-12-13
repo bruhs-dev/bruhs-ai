@@ -17,7 +17,8 @@ if (nav instanceof HTMLElement) {
 
 const mark = nav?.querySelector(".mark");
 const canvas = mark?.querySelector("canvas");
-const context = canvas?.getContext("2d");
+// Phones and tablets keep the vector mark, including when zooming in.
+const context = document.documentElement.dataset.os === "phone" ? null : canvas?.getContext("2d");
 if (mark instanceof HTMLElement && context) {
   const place = mascot(context);
   const motion = matchMedia("(prefers-reduced-motion: reduce)");

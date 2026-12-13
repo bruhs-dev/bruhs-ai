@@ -47,6 +47,7 @@
   --dragonfruit-300: oklch(76.5% .123 342.6);
   --mascot: #fada5e;
   --sundown-tint: #321d15;
+  --sundown-edge: transparent, #15131014 18%, #15131080 50%, #151310eb 82%, #151310;
 
   --ring-5: rgb(255 255 255 / .05);
   --ring-10: rgb(255 255 255 / .1);
