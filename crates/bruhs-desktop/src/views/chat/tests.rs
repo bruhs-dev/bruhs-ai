@@ -582,7 +582,7 @@ fn mention_matches_should_rank_git_hotspots_like_web_reference() {
 #[test]
 fn desktop_usage_detail_rows_should_include_nonzero_cache_counts() {
     let mut partial = Message::assistant_streaming(1_000, Some("gpt-5.4".to_string()));
-    partial.content = "Partial response".to_string();
+    partial.content = "Partial response".into();
     mark_streaming_message_stopped_like_web(&mut partial);
 
     assert_eq!(partial.state, TurnState::Stopped);
@@ -801,9 +801,9 @@ fn desktop_permission_prompt_approve_should_clear_inline_banner_like_web(
 fn finished_assistant(content: &str, tool_id: &str, secs: i64) -> Message {
     Message {
         role: MessageRole::Assistant,
-        content: content.to_string(),
+        content: content.into(),
         model: None,
-        thinking: String::new(),
+        thinking: Default::default(),
         usage: None,
         duration_ms: None,
         started_at_ms: Some(1_000),
@@ -1124,6 +1124,90 @@ fn should_fold_only_completed_non_latest_turns_with_activity() {
 }
 
 #[gpui::test]
+fn compact_changed_files_keep_explicit_expansion_across_turns(cx: &mut gpui::TestAppContext) {
+    let (chat, cx) = super::behavior_tests::chat_window(cx);
+    chat.update(cx, |chat, cx| {
+        let mut reply = finished_assistant("Updated files", "edit", 2);
+        reply.tool_calls = (0..4).map(|index| DesktopToolCall {
+            text_offset: None,
+            id: format!("write-{index}"),
+            tool: "Write".into(),
+            input: json!({"file_path": format!("src/file-{index}.rs"), "content": "fn example() {}"}),
+            output: Some("File created.".into()),
+            is_error: false,
+        }).collect();
+        chat.messages.push(Message::user("Update files"));
+        chat.messages.push(reply);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_chat_rendered_bounds(cx, "desktop-changed-file-1-1");
+    assert_chat_no_rendered_bounds(cx, "desktop-changed-file-1-2");
+    assert_chat_rendered_bounds(cx, "desktop-open-diff-1");
+    click_chat_debug_selector(cx, "desktop-changed-files-more-1");
+    cx.run_until_parked();
+    assert_chat_rendered_bounds(cx, "desktop-changed-file-1-3");
+    chat.update(cx, |chat, cx| {
+        chat.messages.push(Message::user("Check the result"));
+        chat.messages.push(finished_assistant("Checked", "test", 1));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_chat_rendered_bounds(cx, "desktop-changed-file-1-3");
+    click_chat_debug_selector(cx, "desktop-changed-files-more-1");
+    cx.run_until_parked();
+    assert_chat_no_rendered_bounds(cx, "desktop-changed-file-1-2");
+    assert_chat_rendered_bounds(cx, "desktop-changed-file-1-0");
+    click_chat_debug_selector(cx, "desktop-changed-files-toggle-1");
+    cx.run_until_parked();
+    assert_chat_no_rendered_bounds(cx, "desktop-changed-file-1-0");
+    assert_chat_no_rendered_bounds(cx, "desktop-changed-files-more-1");
+    assert_chat_rendered_bounds(cx, "desktop-open-diff-1");
+}
+
+#[gpui::test]
+fn compact_workspace_controls_preserve_the_draft_and_show_the_target(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (chat, cx) = super::behavior_tests::chat_window(cx);
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(640.)));
+    chat.update_in(cx, |chat, window, cx| {
+        chat.header_in_workspace_bar = true;
+        chat.project_scoped = true;
+        chat.project_name = "a-very-long-project-name-for-a-narrow-pane".into();
+        chat.git_current_branch = Some("feature/long-branch-name-for-a-narrow-pane".into());
+        chat.input_state
+            .update(cx, |state, cx| state.set_value("Local draft", window, cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let strip = cx.debug_bounds("desktop-composer-context-strip").unwrap();
+    let project = cx.debug_bounds("desktop-composer-project").unwrap();
+    let placement = cx.debug_bounds("desktop-run-choice").unwrap();
+    let branch = cx.debug_bounds("desktop-git-branch").unwrap();
+    let input = cx.debug_bounds("desktop-composer-input").unwrap();
+    assert!(strip.bottom() <= input.top());
+    assert!(project.left() >= strip.left() && project.right() <= placement.left());
+    assert!(placement.right() <= branch.left() && branch.right() <= strip.right());
+    click_chat_debug_selector(cx, "desktop-run-choice");
+    cx.run_until_parked();
+    click_chat_debug_selector(cx, "desktop-workspace-option-new_worktree");
+    cx.run_until_parked();
+    chat.update(cx, |chat, cx| {
+        assert_eq!(
+            chat.run_choice,
+            bruhs_models::logic::run_place::WorkspaceChoice::NewWorktree
+        );
+        assert_eq!(chat.input_state.read(cx).value().as_ref(), "Local draft");
+        chat.run_locked = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_chat_no_rendered_bounds(cx, "desktop-run-choice");
+    assert_chat_rendered_bounds(cx, "desktop-composer-project");
+}
+
+#[gpui::test]
 fn desktop_turn_fold_collapses_tool_cards(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         bruhs_ui::init(cx);
@@ -1206,9 +1290,9 @@ fn desktop_tool_call_cards_expand_should_match_web_body_renderers(cx: &mut gpui:
             chat.set_model("gpt-5.5", cx);
             chat.messages.push(Message {
                 role: MessageRole::Assistant,
-                content: "I used a few tools.".to_string(),
+                content: "I used a few tools.".into(),
                 model: None,
-                thinking: String::new(),
+                thinking: Default::default(),
                 usage: None,
                 duration_ms: None,
                 started_at_ms: None,
@@ -1342,11 +1426,11 @@ fn desktop_thinking_and_usage_meta_should_match_web_interaction_flow(
             chat.set_model("gpt-5.5", cx);
             chat.messages.push(Message {
                 role: MessageRole::Assistant,
-                content: "Done.".to_string(),
+                content: "Done.".into(),
                 model: Some("gpt-5.5".to_string()),
                 thinking:
                     "thinking through several tool choices before choosing the safest next action"
-                        .to_string(),
+                        .into(),
                 usage: Some(UsageInfo {
                     input_tokens: 1_200,
                     output_tokens: 45,
@@ -1413,9 +1497,9 @@ fn desktop_export_reply_should_open_one_panel_like_web(cx: &mut gpui::TestAppCon
             chat.start_thread("thread-1", "New thread", cx);
             chat.messages.push(Message {
                 role: MessageRole::Assistant,
-                content: "Done.".to_string(),
+                content: "Done.".into(),
                 model: Some("claude-sonnet-4-6".to_string()),
-                thinking: String::new(),
+                thinking: Default::default(),
                 usage: None,
                 duration_ms: None,
                 started_at_ms: Some(1_700_000_000_000),

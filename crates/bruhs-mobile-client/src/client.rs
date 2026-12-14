@@ -97,6 +97,7 @@ pub async fn pair_desktop(
             pin: pairing.pin.map(|pin| PinnedHost {
                 pin,
                 addresses: pairing.addresses.clone(),
+                peer: pairing.peer.clone(),
             }),
         },
     )
@@ -157,6 +158,72 @@ impl<T: Transport> HostClient<T> {
             return Err(incompatible());
         }
         Ok(session)
+    }
+    pub async fn models(
+        &self,
+        thread: Option<&str>,
+        project: Option<Uuid>,
+    ) -> ClientResult<Vec<bruhs_models::runtime_models::ModelChoice>> {
+        let path = match (thread, project) {
+            (Some(id), None) => query("models", &[("thread_id", id)]),
+            (None, Some(id)) => query("models", &[("project_id", &id.to_string())]),
+            (None, None) => "/api/mobile/models".into(),
+            _ => return Err(incompatible()),
+        };
+        match self.get(&path).await? {
+            MobileReadReply::Models(rows) => Ok(rows),
+            _ => Err(incompatible()),
+        }
+    }
+    pub async fn projects(&self) -> ClientResult<Vec<MobileProject>> {
+        match self.get("/api/mobile/projects").await? {
+            MobileReadReply::Projects(rows) => Ok(rows),
+            _ => Err(incompatible()),
+        }
+    }
+    pub async fn history(
+        &self,
+        selection: &MobileUsageQuery,
+    ) -> ClientResult<Box<MobileUsageHistory>> {
+        let days = selection.days.to_string();
+        let providers = selection.providers.to_string();
+        let mut params = vec![("days", days.as_str()), ("providers", providers.as_str())];
+        let names;
+        if let Some(environments) = &selection.environments {
+            names = serde_json::to_string(environments).map_err(|_| incompatible())?;
+            params.push(("environments", names.as_str()));
+        }
+        let url = query("history", &params);
+        match self.get(&url).await? {
+            MobileReadReply::History(report)
+                if report
+                    .series
+                    .iter()
+                    .all(|s| s.points.len() == report.labels.len()) =>
+            {
+                Ok(report)
+            }
+            _ => Err(incompatible()),
+        }
+    }
+    pub async fn limits(&self, environment: Option<&str>) -> ClientResult<MobileLimits> {
+        match self
+            .get(&query(
+                "limits",
+                &[("environment", environment.unwrap_or_default())],
+            ))
+            .await?
+        {
+            MobileReadReply::Limits(data)
+                if data
+                    .rows
+                    .iter()
+                    .all(|r| r.used_percent <= 100 && r.pool_left <= 100) =>
+            {
+                Ok(data)
+            }
+            _ => Err(incompatible()),
+        }
     }
     pub async fn threads(&self, offset: usize) -> ClientResult<MobileThreadPage> {
         match self
@@ -347,4 +414,85 @@ pub enum TextSource<'a> {
         link: &'a str,
         review: &'a MobileQuestion,
     },
+}
+
+pub use bruhs_sync::Error as FeedError;
+impl HostClient<HttpsTransport> {
+    pub async fn follow_thread(
+        &self,
+        snapshot: MobileThreadSnapshot,
+        tx: tokio::sync::mpsc::Sender<Result<MobileThreadSnapshot, FeedError>>,
+    ) {
+        let id = &snapshot.thread.id;
+        let path = query("thread/events", &[("thread_id", id)]);
+        let view = bruhs_sync::View::encode(&snapshot, RESPONSE_BYTES).unwrap_or_default();
+        let path = path.as_str();
+        bruhs_sync::follow(
+            |cursor| async move {
+                let wire = self.wire(path, Method::GET)?;
+                self.transport.response(wire, Some(&cursor)).await
+            },
+            view,
+            RESPONSE_BYTES,
+            |s: &MobileThreadSnapshot| s.thread.id == *id,
+            tx,
+        )
+        .await;
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum TerminalDisplay {
+    Observer(String),
+    Controller(MobileConsole),
+}
+
+impl HostClient<HttpsTransport> {
+    pub async fn watch_terminal(
+        &self,
+        control: bool,
+        tx: tokio::sync::mpsc::Sender<Result<Option<TerminalDisplay>, FeedError>>,
+    ) {
+        let path = if control {
+            "/api/mobile/console/events"
+        } else {
+            "/api/mobile/terminal/events"
+        };
+        let Ok(wire) = self.wire(path, Method::GET) else {
+            return;
+        };
+        bruhs_sync::receive_response(
+            self.transport.response(wire, None),
+            bruhs_sync::View::default(),
+            RESPONSE_BYTES,
+            |screen: &Option<TerminalDisplay>| {
+                screen
+                    .as_ref()
+                    .is_none_or(|v| matches!(v, TerminalDisplay::Controller(_)) == control)
+            },
+            tx,
+        )
+        .await;
+    }
+}
+
+impl HostClient<HttpsTransport> {
+    pub async fn follow_terminal(
+        &self,
+        tx: tokio::sync::mpsc::Sender<Result<Option<String>, FeedError>>,
+    ) {
+        let Ok(wire) = self.wire("/api/mobile/terminal/events", Method::GET) else {
+            return;
+        };
+        let response = self.transport.response(wire, None);
+        bruhs_sync::receive_response(
+            response,
+            bruhs_sync::View::default(),
+            RESPONSE_BYTES,
+            |_| true,
+            tx,
+        )
+        .await;
+    }
 }

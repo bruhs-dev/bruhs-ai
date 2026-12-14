@@ -146,8 +146,8 @@ impl ThreadDragPreview {
             .bg(theme::longan_800())
             .text_size(px(SIDEBAR_CARD_TITLE_TEXT_PX))
             .text_color(theme::rambutan_100())
-            .child(project_line)
             .child(div().min_w_0().truncate().child(identity.title.clone()))
+            .child(project_line)
             .when(identity.has_meta, |el| {
                 el.child(identity.meta_line(
                     self.item.width,

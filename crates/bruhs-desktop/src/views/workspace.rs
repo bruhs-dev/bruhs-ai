@@ -88,6 +88,7 @@ mod event_dialog_ui;
 #[cfg(test)]
 mod import_tests;
 mod import_ui;
+mod inbox_browse;
 mod inbox_sidebar_ui;
 #[cfg(test)]
 mod keyboard_tests;
@@ -1336,11 +1337,11 @@ struct PersistedProjectLocation {
 struct PersistedMessage {
     #[serde(with = "persisted_enum::required")]
     role: MessageRole,
-    content: String,
+    content: super::chat::MessageText,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
-    thinking: String,
+    thinking: super::chat::MessageText,
     #[serde(default)]
     usage: Option<bruhs_core::UsageInfo>,
     #[serde(default)]
@@ -2023,7 +2024,7 @@ pub struct Workspace {
     /// The account the Inbox list is narrowed to, from its sidebar.
     inbox_account: Option<bruhs_models::InboxAccount>,
     inbox_search_input: Entity<InputState>,
-    inbox_directory: RefCell<Option<(usize, bruhs_models::InboxDirectory)>>,
+    inbox_directory: RefCell<Option<(usize, inbox_browse::Browse)>>,
     /// A save may have changed a conversation since the directory was
     /// built: the next read refreshes it (see `with_inbox_directory`).
     inbox_directory_stale: Cell<bool>,
@@ -2166,6 +2167,7 @@ pub struct Workspace {
     zoom: f32,
     /// Split between the transcript and the drawer; persists the drag.
     terminal_split_state: Entity<ResizableState>,
+    _running_tasks: Task<()>,
     /// Keeps the input, panel and hub subscriptions alive.
     _subscriptions: Vec<Subscription>,
 }
@@ -2315,8 +2317,11 @@ impl Workspace {
             inbox_body_input,
             inbox_reply_input,
         } = Self::new_inbox_inputs(window, cx, &mut subscriptions);
+        // Build the connection pool and load system certificates once per workspace.
+        // Clones still read the current owner token on every request.
+        let server = meetings_client();
         let connected_inbox =
-            cx.new(|cx| connected_inbox::ConnectedInbox::new(meetings_client(), window, cx));
+            cx.new(|cx| connected_inbox::ConnectedInbox::new(server.clone(), window, cx));
         subscriptions.push(cx.subscribe_in(
             &connected_inbox,
             window,
@@ -2494,8 +2499,13 @@ impl Workspace {
         if let Some(prefs) = persisted.as_ref().and_then(|state| state.diff_preferences) {
             diff_panel.update(cx, |panel, cx| panel.set_preferences(prefs, cx));
         }
-        let meetings_hub =
-            Self::new_meetings_hub(persisted.as_ref(), window, cx, &mut subscriptions);
+        let meetings_hub = Self::new_meetings_hub(
+            server.clone(),
+            persisted.as_ref(),
+            window,
+            cx,
+            &mut subscriptions,
+        );
         let meetings_ui::PeopleInputs {
             relationship_company_input,
             relationship_role_input,
@@ -2517,6 +2527,8 @@ impl Workspace {
             Self::new_transcription_model_input(&stepper_prefs, window, cx, &mut subscriptions);
         let (date_picker_hour_input, date_picker_minute_input) =
             Self::new_date_picker_inputs(window, cx, &mut subscriptions);
+        // Subscribe before taking the initial per-chat task snapshots.
+        let running_tasks = Self::watch_running_tasks(cx);
         #[cfg(not(test))]
         let (threads, active_thread_id) = Self::restore_threads(
             persisted.as_mut(),
@@ -2638,13 +2650,13 @@ impl Workspace {
             .and_then(|state| state.active_view.clone());
         let vault_settings = {
             let settings =
-                cx.new(|cx| vault_settings::VaultSettings::new(meetings_client(), window, cx));
+                cx.new(|cx| vault_settings::VaultSettings::new(server.clone(), window, cx));
             let sources = settings.read(cx).secret_sources();
             cx.observe(&sources, |_, _, cx| cx.notify()).detach();
             settings
         };
         let apps_settings = cx.new(|cx| {
-            let mut apps = apps_settings::AppsSettings::new(meetings_client(), window, cx);
+            let mut apps = apps_settings::AppsSettings::new(server.clone(), window, cx);
             apps.show_calendar(meetings_hub.clone(), cx);
             apps
         });
@@ -2727,7 +2739,12 @@ impl Workspace {
             search_record_focus: cx.focus_handle().tab_stop(false),
             automation_state,
             reactive_automations: {
-                let panel = cx.new(crate::views::reactive_automations::ReactiveAutomations::new);
+                let panel = cx.new(|cx| {
+                    crate::views::reactive_automations::ReactiveAutomations::with_client(
+                        server.clone(),
+                        cx,
+                    )
+                });
                 subscriptions.push(cx.observe(&panel, |this, _, cx| {
                     if this
                         .details
@@ -2927,8 +2944,7 @@ impl Workspace {
             vault_settings,
             apps_settings,
             inbox_settings,
-            backup_settings: cx
-                .new(|cx| backup_settings::BackupSettings::new(meetings_client(), window, cx)),
+            backup_settings: cx.new(|cx| backup_settings::BackupSettings::new(server, window, cx)),
             updates: {
                 let updates = cx.new(|cx| {
                     updates_ui::DesktopUpdates::new(
@@ -3572,6 +3588,7 @@ impl Workspace {
             right_panel_split_state,
             terminal_split_state,
             zoom: crate::zoom::restore(persisted.as_ref().and_then(|state| state.zoom)),
+            _running_tasks: running_tasks,
             _subscriptions: subscriptions,
         };
         workspace.sync_credential_sections(window, cx);
@@ -3916,7 +3933,7 @@ impl Workspace {
         self.active_view = AppView::Chat;
         self.compact_sidebar_open = false;
         self.close_transient_surfaces();
-        self.persist_and_notify(cx);
+        self.persist_view_and_notify(cx);
     }
 
     fn plan_my_day_action(
@@ -3970,7 +3987,7 @@ impl Workspace {
         self.active_view = AppView::Tasks;
         self.compact_sidebar_open = false;
         self.close_transient_surfaces();
-        self.persist_and_notify(cx);
+        self.persist_view_and_notify(cx);
     }
 
     fn open_calendar_view(
@@ -3982,7 +3999,7 @@ impl Workspace {
         self.active_view = AppView::Calendar;
         self.compact_sidebar_open = false;
         self.close_transient_surfaces();
-        self.persist_and_notify(cx);
+        self.persist_view_and_notify(cx);
     }
 
     fn activate_primary_view(

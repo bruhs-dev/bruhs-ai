@@ -3521,7 +3521,9 @@ fn settings_new_keybinding_previews_conflicts_and_applies_only_on_save(
                     .update(cx, |chat, cx| chat.focus_composer(w, cx));
             });
             cx.run_until_parked();
-            assert_no_rendered_bounds(cx, "desktop-composer-context-strip");
+            assert_rendered_bounds(cx, "desktop-composer-context-strip");
+            assert_rendered_bounds(cx, "desktop-git-branch");
+            assert_no_rendered_bounds(cx, "desktop-git-branch-menu");
             workspace.update_in(cx, |_, w, cx| {
                 assert!(
                     w.available_actions(cx)

@@ -74,7 +74,7 @@ fn assistant_contents(chat: &Entity<ChatView>, cx: &mut VisualTestContext) -> Ve
         chat.messages
             .iter()
             .filter(|message| matches!(message.role, MessageRole::Assistant))
-            .map(|message| message.content.clone())
+            .map(|message| message.content.to_string())
             .collect()
     })
 }
@@ -574,7 +574,7 @@ fn shrinking_a_message_clamps_the_scroll_anchor(cx: &mut TestAppContext) {
         chat.messages = (0..1000)
             .map(|index| super::Message::user(format!("Message {index}")))
             .collect();
-        chat.messages[500].content = "A line of expanded text.\n".repeat(1000);
+        chat.messages[500].content = "A line of expanded text.\n".repeat(1000).into();
         cx.notify();
     });
     cx.run_until_parked();
@@ -1365,4 +1365,85 @@ fn a_changed_role_starts_a_new_session_that_carries_the_conversation(cx: &mut Te
         let turn = begin(chat, "six", cx);
         assert_eq!(turn.session_id.as_deref(), Some("s-4"));
     });
+}
+
+#[gpui::test]
+fn native_queued_deltas_preserve_tool_offsets_and_terminal_order(cx: &mut TestAppContext) {
+    let (chat, cx) = chat_window(cx);
+    let tx = start_turn(&chat, "test", cx);
+    for _ in 0..128 {
+        send(&tx, AgentUiEvent::Text("é".into()));
+    }
+    send(
+        &tx,
+        AgentUiEvent::ToolCall {
+            id: "1".into(),
+            tool: "Read".into(),
+            input: serde_json::json!({}),
+        },
+    );
+    send(&tx, AgentUiEvent::Thinking("one".into()));
+    send(&tx, AgentUiEvent::Thinking("two".into()));
+    send(&tx, AgentUiEvent::Text("tail".into()));
+    send(&tx, AgentUiEvent::Done);
+    send(&tx, AgentUiEvent::Text("late".into()));
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, _| {
+        let reply = chat.messages.last().unwrap();
+        assert_eq!(reply.tool_calls[0].text_offset, Some(256));
+        assert_eq!(reply.thinking.as_str(), "onetwo");
+        assert_eq!(reply.content.as_str(), format!("{}tail", "é".repeat(128)));
+        assert!(!chat.is_streaming);
+        assert_eq!(chat.stream_updates, 6);
+    });
+}
+
+#[gpui::test]
+fn native_simultaneous_streams_deliver_first_text_and_keep_large_deltas_separate(
+    cx: &mut TestAppContext,
+) {
+    let (active, cx) = chat_window(cx);
+    let mut chats = vec![active];
+    for id in ["second", "third", "fourth"] {
+        chats.push(cx.update(|window, cx| {
+            cx.new(|cx| {
+                let mut chat = ChatView::new(window, cx);
+                chat.start_thread(id, id, cx);
+                chat
+            })
+        }));
+    }
+    let turns = chats
+        .iter()
+        .enumerate()
+        .map(|(i, chat)| {
+            let tx = start_turn(chat, "test", cx);
+            send(&tx, AgentUiEvent::Text(format!("reply {i}")));
+            tx
+        })
+        .collect::<Vec<_>>();
+    cx.run_until_parked();
+    for (i, chat) in chats.iter().enumerate() {
+        assert_eq!(assistant_contents(chat, cx), [format!("reply {i}")]);
+    }
+    let large = "é".repeat(32_767);
+    for tx in &turns {
+        send(tx, AgentUiEvent::Text(large.clone()));
+    }
+    for _ in 0..64 {
+        for tx in &turns {
+            send(tx, AgentUiEvent::Text("界".into()));
+        }
+    }
+    for tx in &turns {
+        send(tx, AgentUiEvent::Done);
+    }
+    cx.run_until_parked();
+    for (i, chat) in chats.iter().enumerate() {
+        assert_eq!(
+            assistant_contents(chat, cx),
+            [format!("reply {i}{large}{}", "界".repeat(64))]
+        );
+        assert_eq!(chat.read_with(cx, |chat, _| chat.stream_updates), 4);
+    }
 }

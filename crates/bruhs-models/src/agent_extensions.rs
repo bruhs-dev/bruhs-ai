@@ -525,7 +525,7 @@ impl UsageSpeed {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct UsageEstimate {
     pub input: f64,
     pub output: f64,
@@ -561,7 +561,7 @@ impl UsageEstimate {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct UsageTotal {
     pub turns: u64,
     pub unpriced_turns: u64,

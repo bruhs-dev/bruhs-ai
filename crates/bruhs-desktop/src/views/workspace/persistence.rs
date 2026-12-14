@@ -714,13 +714,13 @@ impl Workspace {
         self.persist_inner(true, cx);
     }
 
-    /// Saves view-only state (such as switching between the Inbox list and a
-    /// conversation) without marking the Inbox directory stale.
+    /// Navigation can persist without changing the searchable records.
+    /// Edits, including same-size changes, must still use `persist`.
     pub(super) fn persist_view(&mut self, cx: &mut Context<'_, Self>) {
         self.persist_inner(false, cx);
     }
 
-    fn persist_inner(&mut self, inbox_changed: bool, cx: &mut Context<'_, Self>) {
+    fn persist_inner(&mut self, records_changed: bool, cx: &mut Context<'_, Self>) {
         #[cfg(test)]
         {
             self.persist_requests += 1;
@@ -728,13 +728,13 @@ impl Workspace {
         self.offer_focus_suggestion();
         // Optimistic edits must be searchable even when their save fails or
         // changes neither the collection length nor a coarse timestamp.
-        self.universal_search_index.replace(None);
-        if inbox_changed {
+        if records_changed {
+            self.universal_search_index.replace(None);
+            self.knowledge.invalidate();
             // The directory is refreshed, not rebuilt: unchanged conversations
             // keep their search text (`InboxDirectory::refresh`).
             self.inbox_directory_stale.set(true);
         }
-        self.knowledge.invalidate();
         #[cfg(not(test))]
         let path = desktop_state_path();
         #[cfg(test)]

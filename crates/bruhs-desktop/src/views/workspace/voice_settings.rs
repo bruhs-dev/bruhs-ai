@@ -8,7 +8,15 @@ impl Workspace {
     pub(super) fn refresh_voice_devices(&mut self, cx: &mut Context<'_, Self>) {
         self.voice_device_generation = self.voice_device_generation.wrapping_add(1);
         let generation = self.voice_device_generation;
-        let devices = cx.background_spawn(async { crate::voice_capture::microphone_names() });
+        let devices = cx.background_spawn(async {
+            // Keep settings tests independent of host audio drivers. Exercise
+            // the same asynchronous update with the picker fixture's device.
+            if cfg!(test) {
+                Ok(vec!["USB".to_owned()])
+            } else {
+                crate::voice_capture::microphone_names()
+            }
+        });
         cx.spawn(async move |this, cx| {
             let devices = devices.await;
             let _ = this.update(cx, |this, cx| {

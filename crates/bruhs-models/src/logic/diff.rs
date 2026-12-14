@@ -152,7 +152,7 @@ pub fn lcs_diff(old: &str, new: &str) -> Vec<DiffLine> {
         }
     } else if n.saturating_mul(m) <= 16_384 {
         lcs_dp_flat(a_mid, b_mid, prefix, &mut out);
-    } else if !myers_diff(a_mid, b_mid, prefix, &mut out) {
+    } else if n.abs_diff(m) > MAX_MYERS_D || !myers_diff(a_mid, b_mid, prefix, &mut out) {
         if n.saturating_mul(m) <= MAX_LCS_CELLS {
             lcs_dp_flat(a_mid, b_mid, prefix, &mut out);
         } else {
@@ -222,8 +222,13 @@ fn lcs_dp_flat(a: &[&str], b: &[&str], prefix: usize, out: &mut Vec<DiffLine>) {
 
 /// Optimal shortest-edit-script diff using Eugene Myers' O((N+M)D) algorithm.
 /// Returns `false` if edit distance exceeds `MAX_MYERS_D` without mutating `out`.
+/// The caller skips this search if the length difference alone exceeds the limit.
 fn myers_diff(a: &[&str], b: &[&str], prefix: usize, out: &mut Vec<DiffLine>) -> bool {
     let (n, m) = (a.len(), b.len());
+    debug_assert!(
+        n.abs_diff(m) <= MAX_MYERS_D,
+        "edit distance already exceeds the search limit"
+    );
     let max_d = (n + m).min(MAX_MYERS_D);
     let offset = max_d;
     let mut v = vec![0usize; 2 * max_d + 1];
@@ -640,6 +645,26 @@ mod tests {
         let d = lcs_diff("", "x\ny");
         assert_eq!(kinds(&d), "++");
         assert_eq!(stats(&d).additions, 2);
+    }
+
+    #[test]
+    fn unbalanced_edits_skip_impossible_searches_and_keep_exact_matches() {
+        let small = "keep\n".repeat(8);
+        let expanded = format!("start\n{small}{}", "end\n".repeat(MAX_MYERS_D));
+        // The middle exceeds the small-table cutoff, but still fits the exact fallback.
+        let inserted = lcs_diff(&small, &expanded);
+        assert_eq!(inserted[1], context(1, 2, "keep"));
+        assert_eq!(stats(&inserted).additions, MAX_MYERS_D + 1);
+        let deleted = lcs_diff(&expanded, &small);
+        assert_eq!(deleted[1], context(2, 1, "keep"));
+        assert_eq!(stats(&deleted).deletions, MAX_MYERS_D + 1);
+
+        // Exactly at the limit, Myers still succeeds where pairwise would lose a match.
+        let large = "keep\n".repeat(1_500);
+        let expanded = format!("start\n{large}{}", "end\n".repeat(MAX_MYERS_D - 1));
+        let inserted = lcs_diff(&large, &expanded);
+        assert_eq!(inserted[1], context(1, 2, "keep"));
+        assert_eq!(stats(&inserted).deletions, 0);
     }
 
     #[test]

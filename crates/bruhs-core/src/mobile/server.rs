@@ -1,5 +1,6 @@
 //! Isolated HTTPS surface. Never mounts companion-server routes or trusts proxy identity.
 mod io;
+mod live;
 #[cfg(test)]
 mod tests;
 use super::{
@@ -56,9 +57,15 @@ pub struct MobileHost {
     pin: Option<HostPin>,
     address: SocketAddr,
     worker: JoinHandle<()>,
+    peer: Option<Box<PeerHost>>,
+}
+struct PeerHost {
+    route: bruhs_connect::Route,
+    worker: JoinHandle<()>,
 }
 #[derive(Clone)]
 struct HttpState {
+    relay_token: Option<Arc<zeroize::Zeroizing<String>>>,
     authority: MobileAuthority,
     broker: MobileBroker,
     origin: String,
@@ -86,6 +93,42 @@ impl MobileHost {
     pub async fn start(
         config: MobileHostConfig,
         authority: MobileAuthority,
+    ) -> MobileResult<(Self, mpsc::Receiver<MobilePending>)> {
+        let port = if matches!(config.transport, MobileTransport::Pinned(_)) {
+            std::env::var("BRUHS_CONNECT_UDP_PORT")
+                .ok()
+                .map(|s| {
+                    s.parse::<std::num::NonZeroU16>()
+                        .map(std::num::NonZeroU16::get)
+                        .map_err(|_| config_error())
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        Self::start_with_peer(config, authority, port, None).await
+    }
+    pub async fn start_remote(
+        config: MobileHostConfig,
+        authority: MobileAuthority,
+        token: String,
+    ) -> MobileResult<(Self, mpsc::Receiver<MobilePending>)> {
+        if !matches!(config.transport, MobileTransport::Pinned(_)) {
+            return Err(MobileError::Forbidden);
+        }
+        Self::start_with_peer(
+            config,
+            authority,
+            Some(0),
+            Some(Arc::new(zeroize::Zeroizing::new(token))),
+        )
+        .await
+    }
+    async fn start_with_peer(
+        config: MobileHostConfig,
+        authority: MobileAuthority,
+        port: Option<u16>,
+        relay_token: Option<Arc<zeroize::Zeroizing<String>>>,
     ) -> MobileResult<(Self, mpsc::Receiver<MobilePending>)> {
         validate_config(&config)?;
         authority.healthy()?;
@@ -137,6 +180,7 @@ impl MobileHost {
         let (broker, requests) = MobileBroker::new();
         let router = {
             let state = HttpState {
+                relay_token: relay_token.clone(),
                 authority: authority.clone(),
                 broker,
                 host: authority_host(&origin),
@@ -147,6 +191,33 @@ impl MobileHost {
             };
             Router::new().fallback(dispatch).with_state(state)
         };
+        let peer = match (&config.transport, port, tls.clone()) {
+            (MobileTransport::Pinned(identity), Some(port), Some(acceptor)) => {
+                let ip = if address.ip().is_unspecified() {
+                    std::net::Ipv4Addr::UNSPECIFIED.into()
+                } else {
+                    address.ip()
+                };
+                let endpoint = SocketAddr::new(ip, port);
+                let peer = if let Some(token) = &relay_token {
+                    bruhs_connect::Listener::bind_remote(endpoint,identity.peer_key(),token).await
+                        .map_err(|_|MobileError::Invalid("Could not sign in to relay.bruhs.ai. Check the relay token and network, or choose Same network.".into()))?
+                } else {
+                    bruhs_connect::Listener::bind(endpoint, identity.peer_key())
+                        .await
+                        .map_err(|_| {
+                            MobileError::Invalid(
+                                "Check the Bruhs Connect UDP port and relay settings.".into(),
+                            )
+                        })?
+                };
+                Some(Box::new(PeerHost {
+                    route: peer.route.clone(),
+                    worker: tokio::spawn(serve_peer(peer, router.clone(), acceptor)),
+                }))
+            }
+            _ => None,
+        };
         let worker = tokio::spawn(serve(listener, router, tls));
         Ok((
             Self {
@@ -155,6 +226,7 @@ impl MobileHost {
                 pin,
                 address,
                 worker,
+                peer,
             },
             requests,
         ))
@@ -180,13 +252,17 @@ impl MobileHost {
         } else {
             Vec::new()
         };
-        self.authority.begin_pairing_with(
+        let mut offer = self.authority.begin_pairing_with(
             &self.origin,
             scopes,
             lifetime,
             self.pin.as_ref(),
             &addresses,
-        )
+        )?;
+        if let Some(peer) = &self.peer {
+            offer.url.push_str(&format!("&peer={}", peer.route));
+        }
+        Ok(offer)
     }
     pub fn address(&self) -> SocketAddr {
         self.address
@@ -194,11 +270,17 @@ impl MobileHost {
     pub fn stop_now(&self) {
         self.authority.disable();
         self.worker.abort();
+        if let Some(peer) = &self.peer {
+            peer.worker.abort();
+        }
     }
     pub async fn shutdown(mut self) {
         self.stop_now();
         // Aborting schedules cancellation. Wait for the listener to drop before a restart.
         let _ = (&mut self.worker).await;
+        if let Some(peer) = self.peer.take() {
+            let _ = peer.worker.await;
+        }
         self.authority.release().await;
     }
 }
@@ -310,6 +392,23 @@ async fn serve(listener: TcpListener, router: Router, tls: Option<TlsAcceptor>) 
             }
         });
         while tasks.try_join_next().is_some() {}
+    }
+}
+async fn serve_peer(mut peer: bruhs_connect::Listener, router: Router, tls: TlsAcceptor) {
+    let mut tasks = JoinSet::new();
+    while let Some(channel) = peer.accept().await {
+        while tasks.try_join_next().is_some() {}
+        if tasks.len() >= PAGE_SIZE * 2 + super::BROKER_CAPACITY {
+            continue;
+        }
+        let (tls, app) = (tls.clone(), router.clone());
+        tasks.spawn(async move {
+            if let Ok(Ok(socket)) =
+                tokio::time::timeout(REQUEST_TIMEOUT, tls.accept(io::IdleIo::new(channel))).await
+            {
+                serve_connection(socket, app).await;
+            }
+        });
     }
 }
 async fn serve_connection<T>(socket: T, app: Router)
@@ -433,6 +532,42 @@ fn query(request: &Request, allowed: &[&str]) -> MobileResult<BTreeMap<String, S
     }
     Ok(result)
 }
+fn valid_environment(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
+}
+
+fn history_query(request: &Request) -> MobileResult<MobileUsageQuery> {
+    use bruhs_models::agent_extensions::ALL_USAGE_PROVIDERS;
+    let q = query(request, &["days", "providers", "environments"])?;
+    let days = number(&q, "days")?.unwrap_or(30);
+    let providers = number(&q, "providers")?.unwrap_or(usize::from(ALL_USAGE_PROVIDERS));
+    let (Ok(days @ (0 | 7 | 30 | 90)), Ok(providers @ 1..=ALL_USAGE_PROVIDERS)) =
+        (u16::try_from(days), u8::try_from(providers))
+    else {
+        return Err(MobileError::Invalid(
+            "Choose a valid usage period and provider.".into(),
+        ));
+    };
+    let environments = q
+        .get("environments")
+        .map(|value| {
+            serde_json::from_str::<Vec<String>>(value)
+                .ok()
+                .filter(|names| {
+                    !names.is_empty()
+                        && names.len() <= 64
+                        && names.iter().all(|name| valid_environment(name))
+                })
+                .ok_or_else(|| MobileError::Invalid("Invalid usage environments.".into()))
+        })
+        .transpose()?;
+    Ok(MobileUsageQuery {
+        days,
+        providers,
+        environments,
+    })
+}
+
 fn number(q: &BTreeMap<String, String>, key: &str) -> MobileResult<Option<usize>> {
     q.get(key)
         .map(|s| {
@@ -563,7 +698,11 @@ async fn handle(state: &HttpState, request: Request) -> MobileResult<Response> {
         }
     }
     if path == "/api/mobile/pair" && request.method() == Method::POST {
-        let issued = state.authority.pair(body(request).await?).await?;
+        let mut issued = state.authority.pair(body(request).await?).await?;
+        issued.relay_token = state
+            .relay_token
+            .as_deref()
+            .map(|token| token.as_str().to_owned());
         return json(&issued);
     }
     let lease = lease(state, &request)?;
@@ -595,6 +734,66 @@ async fn handle(state: &HttpState, request: Request) -> MobileResult<Response> {
                     .await?,
             )
         }
+        (&Method::GET, "/api/mobile/models") => {
+            let q = query(&request, &["thread_id", "project_id"])?;
+            let thread_id = q
+                .get("thread_id")
+                .map(|_| required(&q, "thread_id"))
+                .transpose()?;
+            let project_id = q
+                .get("project_id")
+                .map(|raw| {
+                    raw.parse()
+                        .map_err(|_| MobileError::Invalid("Invalid project.".into()))
+                })
+                .transpose()?;
+            if thread_id.is_some() && project_id.is_some() {
+                return Err(MobileError::Invalid("Choose a thread or a project.".into()));
+            }
+            json(
+                &state
+                    .broker
+                    .read(
+                        lease,
+                        MobileRead::Models {
+                            thread_id,
+                            project_id,
+                        },
+                    )
+                    .await?,
+            )
+        }
+        (&Method::GET, "/api/mobile/projects") => {
+            json(&state.broker.read(lease, MobileRead::Projects).await?)
+        }
+        (&Method::GET, "/api/mobile/limits") => {
+            let q = query(&request, &["environment"])?;
+            let environment = q
+                .get("environment")
+                .filter(|name| !name.is_empty())
+                .cloned();
+            if environment
+                .as_ref()
+                .is_some_and(|name| !valid_environment(name))
+            {
+                return Err(MobileError::Invalid("Invalid usage environment.".into()));
+            }
+            json(
+                &state
+                    .broker
+                    .read(lease, MobileRead::Limits { environment })
+                    .await?,
+            )
+        }
+        (&Method::GET, "/api/mobile/history") => {
+            let selection = history_query(&request)?;
+            json(
+                &state
+                    .broker
+                    .read(lease, MobileRead::History(selection))
+                    .await?,
+            )
+        }
         (&Method::GET, "/api/mobile/threads") => {
             let q = query(&request, &["offset"])?;
             json(
@@ -608,6 +807,32 @@ async fn handle(state: &HttpState, request: Request) -> MobileResult<Response> {
                     )
                     .await?,
             )
+        }
+        (
+            &Method::GET,
+            "/api/mobile/thread/events"
+            | "/api/mobile/terminal/events"
+            | "/api/mobile/console/events",
+        ) => {
+            let read = if path == "/api/mobile/console/events" {
+                MobileRead::Console
+            } else if path == "/api/mobile/terminal/events" {
+                MobileRead::Terminal
+            } else {
+                let q = query(&request, &["thread_id"])?;
+                MobileRead::Thread {
+                    thread_id: required(&q, "thread_id")?,
+                    before: None,
+                }
+            };
+            lease.check(read.scope())?;
+            let cursor = request
+                .headers()
+                .get(bruhs_sync::CURSOR)
+                .and_then(|s| s.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            Ok(live::subscribe(state.broker.clone(), lease, read, cursor))
         }
         (&Method::GET, "/api/mobile/thread") => {
             let q = query(&request, &["thread_id", "before"])?;

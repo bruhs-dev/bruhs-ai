@@ -368,6 +368,12 @@ impl MobileAuthority {
         addresses: &[std::net::IpAddr],
     ) -> MobileResult<MobilePairingOffer> {
         self.require_active()?;
+        if scopes.contains(&MobileScope::TerminalInput) && !scopes.contains(&MobileScope::Terminal)
+        {
+            return Err(MobileError::Invalid(
+                "Terminal control also requires permission to view the terminal.".into(),
+            ));
+        }
         if !scopes.contains(&MobileScope::Read)
             || lifetime.is_zero()
             || duration_ms(lifetime)? == 0
@@ -449,6 +455,18 @@ impl MobileAuthority {
                 .filter(|pair| pair.expires > now && same_hash(&pair.digest, &digest))
                 .ok_or(MobileError::Unauthorized)?;
             let scopes = pair.scopes.clone();
+            if scopes.contains(&MobileScope::TerminalInput)
+                && state.catalog.devices.values().any(|row| {
+                    row.launch_id == self.0.launch.0.id
+                        && !row.device.revoked
+                        && row.device.expires_at_ms > now
+                        && row.device.scopes.contains(&MobileScope::TerminalInput)
+                })
+            {
+                return Err(MobileError::Conflict(
+                    "Revoke the other terminal controller before pairing a new one.".into(),
+                ));
+            }
             let lifetime = pair.device_lifetime_ms;
             let expires = now
                 .checked_add(pair.device_lifetime_ms)
@@ -495,6 +513,7 @@ impl MobileAuthority {
         self.require_active()?;
         self.changed();
         Ok(MobilePairResult {
+            relay_token: None,
             token: raw.to_string(),
             device,
             next_sequence: 1,
@@ -795,6 +814,13 @@ impl MobileAuthority {
     }
 }
 impl MobileLease {
+    pub(super) fn replay(&self, thread: &str) -> crate::remote_replay::Replay {
+        crate::remote_replay::Replay::new(
+            self.authority.0.path.parent(),
+            &self.id().to_string(),
+            thread,
+        )
+    }
     pub fn id(&self) -> Uuid {
         self.device_id
     }
@@ -882,6 +908,13 @@ fn validate_command(command: &MobileCommand) -> MobileResult<()> {
         ));
     }
     let thread = match &command.action {
+        MobileAction::TerminalInput { input, .. } => {
+            return if input.valid() {
+                Ok(())
+            } else {
+                Err(MobileError::Invalid("Send up to 4096 bytes of plain text. Use the separate terminal keys for control input.".into()))
+            }
+        }
         MobileAction::OpenLinkedDraft { target } => {
             return target
                 .destination()
@@ -889,6 +922,26 @@ fn validate_command(command: &MobileCommand) -> MobileResult<()> {
                 .map_err(|error| MobileError::Invalid(error.to_string()));
         }
         MobileAction::ContinueLinkedDraft { .. } => return Ok(()),
+        MobileAction::SetModel {
+            thread_id,
+            expected_model,
+            model,
+        } => {
+            if [model, expected_model].iter().any(|id| {
+                id.is_empty()
+                    || id.len() > 256
+                    || id.chars().any(|ch| {
+                        ch.is_control()
+                            || ch.is_whitespace()
+                            || bruhs_models::imports::is_hidden_char(ch)
+                    })
+            }) {
+                return Err(MobileError::Invalid(
+                    "Choose a model from the current list.".into(),
+                ));
+            }
+            thread_id
+        }
         MobileAction::Prompt { thread_id, text } => {
             if text.trim().is_empty()
                 || text.len() > RESPONSE_BYTES

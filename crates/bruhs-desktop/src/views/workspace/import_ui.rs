@@ -237,9 +237,9 @@ pub(super) fn imported_message(message: &PortableMessage) -> Option<Message> {
     }
     Some(Message {
         role,
-        content,
+        content: content.into(),
         model: message.model.clone(),
-        thinking: thinking.join("\n\n"),
+        thinking: thinking.join("\n\n").into(),
         usage: None,
         duration_ms: None,
         started_at_ms: message.started_at_ms,
@@ -271,7 +271,7 @@ pub(crate) fn portable_messages(messages: &[Message]) -> Vec<PortableMessage> {
 pub(super) fn portable_message(message: &Message, text: &str) -> PortableMessage {
     let mut parts = Vec::new();
     if !message.thinking.trim().is_empty() {
-        parts.push(PortablePart::Thinking(message.thinking.clone()));
+        parts.push(PortablePart::Thinking(message.thinking.to_string()));
     }
     parts.extend(message.tool_calls.iter().map(|call| {
         PortablePart::ToolCall(PortableToolCall {

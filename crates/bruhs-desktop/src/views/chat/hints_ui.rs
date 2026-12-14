@@ -307,9 +307,9 @@ impl ChatView {
             "/help" => {
                 self.messages.push(Message {
                     role: MessageRole::Assistant,
-                    content: bruhs_models::logic::commands::COMMAND_HELP.to_string(),
+                    content: bruhs_models::logic::commands::COMMAND_HELP.into(),
                     model: None,
-                    thinking: String::new(),
+                    thinking: Default::default(),
                     usage: None,
                     duration_ms: None,
                     started_at_ms: Some(EpochMs::now().as_millis()),

@@ -33,6 +33,7 @@ impl ConnectionPage {
             Self::Advanced => "advanced",
             Self::Paste | Self::Manual => "paste",
             Self::Task => "task-host",
+            Self::Relay => "private-relay",
             Self::Review(_) => "review",
         }
     }
@@ -53,17 +54,15 @@ pub(super) fn action(
     )
     .aria_label(title)
     .h_auto()
-    .min_h(px(if primary { 52. } else { theme::TOUCH_TARGET_PT }))
+    .min_h(px(theme::TOUCH_TARGET_PT))
     .max_w_full()
-    .rounded(px(13.))
-    .text_size(scaled(if primary { 16. } else { 14. }))
-    .gap(px(9.))
+    .gap_2()
     .whitespace_normal()
     .when(!primary, |b| b.text_color(theme::rambutan_300()))
     .child(
         svg()
             .path(icon)
-            .size(px(if primary { 20. } else { theme::ICON_PX }))
+            .size(px(theme::ICON_PX))
             .flex_shrink_0()
             .text_color(if primary {
                 theme::longan_950()
@@ -143,7 +142,9 @@ impl Companion {
         self.status = None;
         self.address.set_value("", w, cx);
         self.address.set_placeholder(
-            if matches!(page, ConnectionPage::Task) {
+            if matches!(page, ConnectionPage::Relay) {
+                "https://relay.bruhs.ai"
+            } else if matches!(page, ConnectionPage::Task) {
                 "https://computer.example"
             } else {
                 "Paste pairing link"
@@ -152,10 +153,51 @@ impl Companion {
             cx,
         );
         self.token.set_value("", w, cx);
+        self.token.set_placeholder(
+            if matches!(page, ConnectionPage::Relay) {
+                "Relay token"
+            } else {
+                "Task host token"
+            },
+            w,
+            cx,
+        );
+        if matches!(page, ConnectionPage::Relay) {
+            if let Some(origin) = &self.relay_origin {
+                self.address.set_value(origin, w, cx);
+            }
+        }
         self.connection_page = page;
         cx.notify();
     }
 
+    fn configure_relay(&mut self, remove: bool, w: &mut Window, cx: &mut Context<'_, Self>) {
+        let result = (|| -> ClientResult<_> {
+            if remove {
+                let transport = HttpsTransport::new()?;
+                self.vault.save_relay(None)?;
+                return Ok((transport, None));
+            }
+            let profile = bruhs_mobile_client::vault::PrivateRelay::new(
+                &self.address.value(cx),
+                &self.token.value(cx),
+            )?;
+            let transport = HttpsTransport::with_relay(&profile)?;
+            self.vault.save_relay(Some(&profile))?;
+            Ok((transport, Some(profile.origin().to_owned())))
+        })();
+        match result {
+            Ok((transport, origin)) => {
+                self.transport = Ok(transport);
+                self.relay_origin = origin;
+                self.show_connection_page(ConnectionPage::Advanced, w, cx);
+            }
+            Err(e) => {
+                self.status = Some((BannerTone::Error, e.message));
+                cx.notify();
+            }
+        }
+    }
     fn paste_link(&mut self, w: &mut Window, cx: &mut Context<'_, Self>) {
         // Only touch the clipboard on explicit request. Never show unrelated clipboard contents.
         let link = cx.read_from_clipboard().and_then(|item| item.text());
@@ -181,7 +223,9 @@ impl Companion {
             .px(px(2.));
         activate_control(button, true, cx, |s, w, cx| {
             let page = match s.connection_page {
-                ConnectionPage::Manual | ConnectionPage::Task => ConnectionPage::Advanced,
+                ConnectionPage::Manual | ConnectionPage::Relay | ConnectionPage::Task => {
+                    ConnectionPage::Advanced
+                }
                 ConnectionPage::Paste | ConnectionPage::Advanced | ConnectionPage::Review(_)
                     if !s.hosts.is_empty() =>
                 {
@@ -310,8 +354,11 @@ impl Companion {
                 pane.child(self.connection_back(cx))
                     .child(heading("Pair with this computer?"))
                     .child(note("confirm-origin", "Check that this address matches the one in Bruhs on your computer."))
-                    .child(div().rounded(px(12.)).bg(theme::longan_900()).p(px(16.))
+                    .child(bruhs_ui::card::card(bruhs_ui::card::CardVariant::Subtle)
                         .text_size(scaled(16.)).child(label("pair-origin", pairing.origin.clone())))
+                    .when(pairing.peer.is_some(), |d| d.child(note("pair-peer", if pairing.peer.as_ref().is_some_and(|peer| peer.remote()) {
+                        "Pair on the same Wi-Fi first. This saves relay access in Keychain. When you connect, relay.bruhs.ai can see network addresses and timing. Your session stays encrypted."
+                    } else { "This desktop offers a private QUIC route with pinned HTTPS fallback." })))
                     .when(pairing.pin.is_some(), |d| d.child(note("pair-pin", "This phone will trust only this computer’s key.")))
                     .child(activate_control(pair, idle, cx, |s, _, cx| s.pair(cx)))
             }
@@ -326,7 +373,17 @@ impl Companion {
                 .child(note("advanced-note", "For task access only, use a server address and token."))
                 .child(activate_control(action("Add task host", icons::SERVER, WebButtonVariant::Outline, true), true, cx, |s,w,cx| {
                     s.show_connection_page(ConnectionPage::Task,w,cx)
-                })),
+                }))
+                .child(note("relay-mode", if self.relay_origin.is_some(){"A private relay is configured for this phone."}else{"Optional for private connections away from home."}))
+                .child(activate_control(action("Private relay",icons::SHIELD_CHECK,WebButtonVariant::Outline,idle),idle,cx,|s,w,cx|s.show_connection_page(ConnectionPage::Relay,w,cx))),
+            ConnectionPage::Relay => pane
+                .child(self.connection_back(cx))
+                .child(heading("Private relay"))
+                .child(note("relay-help","Use the same relay as your computers. It can see connection addresses and timing for all paired computers using Bruhs Connect. Your relay token stays in Keychain."))
+                .child(self.address.element("Relay address",!idle).min_h(px(theme::TOUCH_TARGET_PT)))
+                .child(self.token.element("Relay token",!idle).min_h(px(theme::TOUCH_TARGET_PT)))
+                .child(button("Save relay",true,idle,cx,|s,w,cx|s.configure_relay(false,w,cx)))
+                .when(self.relay_origin.is_some()||self.transport.is_err(),|d|d.child(button("Remove relay",false,idle,cx,|s,w,cx|s.configure_relay(true,w,cx)))) ,
             ConnectionPage::Task => pane
                 .child(self.connection_back(cx))
                 .child(heading("Add task host"))

@@ -12,6 +12,24 @@ use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 const THREAD: &str = "96c949f3-499b-41df-980b-f17b7004505a";
 
+fn models() -> Vec<bruhs_models::runtime_models::ModelChoice> {
+    use bruhs_models::agent::AgentProvider;
+    [
+        ("gpt-5.4", "GPT-5.4", AgentProvider::Codex),
+        ("gpt-5.4-mini", "GPT-5.4 mini", AgentProvider::Codex),
+        ("claude-sonnet-4-6", "Sonnet 4.6", AgentProvider::Claude),
+    ]
+    .into_iter()
+    .map(
+        |(id, label, provider)| bruhs_models::runtime_models::ModelChoice {
+            id: id.into(),
+            label: label.into(),
+            provider,
+        },
+    )
+    .collect()
+}
+
 struct Desktop {
     snapshot: MobileThreadSnapshot,
     inbox: Vec<MobileThread>,
@@ -182,6 +200,105 @@ impl Desktop {
             row.full_bytes = row.text.len();
         }
         match read {
+            MobileRead::Models { .. } => Ok(MobileReadReply::Models(models())),
+            MobileRead::Projects => Ok(MobileReadReply::Projects(
+                ["bruhs-ai", "Website", "Design system"]
+                    .into_iter()
+                    .zip(1_u128..)
+                    .map(|(name, id)| MobileProject {
+                        id: Uuid::from_u128(id),
+                        current: id == 1,
+                        branch: Some("main".into()),
+                        name: name.into(),
+                    })
+                    .collect(),
+            )),
+            MobileRead::History(query) => {
+                use bruhs_models::{
+                    agent::AgentProvider,
+                    agent_extensions::{usage_provider_bit, UsageTotal},
+                    logic::usage_dashboard::rollup,
+                    num::ToFloatLossy,
+                };
+                let mut data = MobileUsageHistory {
+                    loaded_at: bruhs_models::EpochMs::now().as_millis() / 1000,
+                    environments: vec!["This computer".into()],
+                    ..Default::default()
+                };
+                let count = if query.days == 0 { 24 } else { query.days };
+                data.labels = (0..count)
+                    .map(|i| {
+                        if query.days == 0 {
+                            format!("{i}:00")
+                        } else {
+                            format!("Day {}", i + 1)
+                        }
+                    })
+                    .collect();
+                for (provider, model, k) in [
+                    (AgentProvider::Codex, "gpt-5.4", 3_u64),
+                    (AgentProvider::Claude, "claude-sonnet-4-6", 5),
+                ] {
+                    if query.providers & usage_provider_bit(provider) == 0 {
+                        continue;
+                    }
+                    let points: Vec<_> = (0..u64::from(count))
+                        .map(|i| {
+                            let n = (i * i * k + 13 * i + k) % 23;
+                            (n * 1000, Some(n.to_f64_lossy() * 0.031))
+                        })
+                        .collect();
+                    let n = points.iter().map(|p| p.0).sum::<u64>() / 1000;
+                    let total = UsageTotal {
+                        turns: n,
+                        input: n * 500,
+                        output: n * 200,
+                        cache_read: n * 300,
+                        estimated_usd: Some(n.to_f64_lossy() * 0.031),
+                        ..Default::default()
+                    };
+                    data.models.push((provider, model.into(), total.clone()));
+                    data.series.push(MobileUsageSeries {
+                        provider,
+                        sessions: k,
+                        total,
+                        points,
+                    });
+                }
+                data.total = rollup(data.series.iter().map(|s| &s.total));
+                let usd = data.total.priced_subtotal().unwrap_or_default();
+                data.cost.input = usd * 0.5;
+                data.cost.output = usd * 0.4;
+                data.cost.cache_read = usd * 0.1;
+                data.savings = Some(usd * 0.2);
+                Ok(MobileReadReply::History(Box::new(data)))
+            }
+            MobileRead::Limits { .. } => {
+                let now = bruhs_models::EpochMs::now().as_millis() / 1000;
+                Ok(MobileReadReply::Limits(MobileLimits {
+                    environments: vec!["This computer".into()],
+                    partial: false,
+                    rows: [
+                        ("Codex", "Session", 32, 7800),
+                        ("Codex", "Weekly", 67, 265000),
+                        ("Claude", "Session", 81, 2820),
+                        ("Claude", "Weekly", 24, 163000),
+                    ]
+                    .into_iter()
+                    .map(|(provider, name, used_percent, seconds)| MobileLimit {
+                        provider: provider.into(),
+                        account_number: 1,
+                        name: name.into(),
+                        used_percent,
+                        pool_left: 100 - used_percent,
+                        pool_refill: used_percent,
+                        pace: Some("On pace".into()),
+                        resets_at: Some(now + seconds),
+                        observed_at: now,
+                    })
+                    .collect(),
+                }))
+            }
             MobileRead::Threads { offset } => Ok(MobileReadReply::Threads(MobileThreadPage {
                 threads: if offset == 0 {
                     std::iter::once(self.snapshot.thread.clone())
@@ -229,9 +346,9 @@ impl Desktop {
                     link_id,
                     state: MobileLinkStatus::Ready {
                         thread_id: THREAD.into(),
-                        model: "fixture".into(),
+                        model: self.snapshot.model.clone(),
                         model_fallback: false,
-                        without_project: true,
+                        without_project: false,
                     },
                 }))
             }
@@ -241,6 +358,18 @@ impl Desktop {
 
     fn dispatch(&mut self, id: Uuid, action: &MobileAction) -> MobileResult<MobileCommandOutcome> {
         match action {
+            MobileAction::SetModel {
+                thread_id,
+                expected_model,
+                model,
+            } if thread_id == THREAD
+                && *expected_model == self.snapshot.model
+                && self.snapshot.thread.state == MobileThreadState::Idle
+                && models().iter().any(|m| m.id == *model) =>
+            {
+                self.snapshot.model.clone_from(model);
+                self.snapshot.thread.model.clone_from(model);
+            }
             MobileAction::Prompt { thread_id, text } if thread_id == THREAD => {
                 let index = self.snapshot.messages.len();
                 self.snapshot.messages.push(MobileMessage {
@@ -331,7 +460,21 @@ impl Desktop {
                 self.snapshot.question = None;
                 self.snapshot.thread.needs_answer = false;
             }
-            MobileAction::OpenLinkedDraft { .. } => {
+            MobileAction::OpenLinkedDraft { target } => {
+                self.sent_at = None;
+                self.snapshot.messages.clear();
+                if let Some(model) = &target.model {
+                    self.snapshot.model.clone_from(model);
+                    self.snapshot.thread.model.clone_from(model);
+                }
+                if let Some(project) = target.project_id {
+                    self.snapshot.thread.project = if project == Uuid::from_u128(2) {
+                        "Website"
+                    } else {
+                        "bruhs-ai"
+                    }
+                    .into();
+                }
                 self.links.insert(id);
             }
             _ => {
@@ -393,6 +536,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             MobileScope::Prompt,
             MobileScope::Approve,
             MobileScope::LinkedDrafts,
+            MobileScope::Usage,
         ]
         .into(),
         Duration::from_secs(3600),

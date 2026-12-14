@@ -23,7 +23,7 @@ function inspect(page){
   page.on("pageerror",error=>failures.push(error.message));
   page.on("request",request=>{if(request.url().endsWith("/api/mobile/command")){try{commands.push(JSON.parse(request.postData()));}catch{}}});
   page.on("response",async response=>{
-    if(!response.url().includes("/api/mobile/")||response.url().endsWith("/events"))return;
+    if(!response.url().includes("/api/mobile/")||new URL(response.url()).pathname.endsWith("/events"))return;
     try{const bytes=await response.body();assert(bytes.length<=32768,"bounded API frame");assert(!bytes.includes(Buffer.from("PRIVATE_PHONE_")),"private input/metadata/thinking exclusion");snapshots++;}catch(error){if(!String(error).includes("No resource with given identifier")&&!String(error).includes("Protocol error")&&!String(error).includes("Target page"))failures.push(error.message);}
   });
 }
@@ -42,6 +42,30 @@ try{
   await page.getByRole("button",{name:/Native phone thread/}).first().waitFor();
   check(await page.getByRole("button",{name:/Native phone thread/}).count()===1,"actual native project thread list");
   check(!await page.getByText("PRIVATE_NONPROJECT_CHAT_CANARY").count(),"nonproject chats excluded");
+  if(process.env.BRUHS_MOBILE_QA_PTY==="1"){
+    await stage("terminal input");
+    await page.getByRole("button",{name:"View active terminal"}).click();
+    const screen=page.locator("#terminal"), label=page.locator("#terminal-status");
+    const enter=page.getByRole("button",{name:"Enter",exact:true});
+    await page.locator("#terminal-status").waitFor();
+    await page.locator("#terminal-input").fill("echo bruhs-$((6*7))");
+    await page.getByRole("button",{name:"Send text",exact:true}).click();
+    await label.filter({hasText:"Input queued"}).waitFor().catch(async()=>{throw Error("Input receipt failed: "+await label.textContent());});
+    await screen.filter({hasText:"bruhs-$((6*7))"}).waitFor();
+    check(!(await screen.textContent()).includes("bruhs-42"),"terminal text waits for separate Enter");
+    check(await page.evaluate(()=>!JSON.stringify([sessionStorage,localStorage]).includes("bruhs-$")),"terminal text is absent from browser storage");
+    await page.route("**/api/mobile/command",route=>{
+      const cmd=route.request().postDataJSON();cmd.action.session=crypto.randomUUID();
+      return route.continue({postData:JSON.stringify(cmd)});
+    },{times:1});
+    await enter.click();
+    await label.filter({hasText:"active terminal or input changed"}).waitFor();
+    check(!(await screen.textContent()).includes("bruhs-42"),"stale terminal id is rejected");
+    await enter.click();
+    await screen.filter({hasText:"bruhs-42"}).waitFor();
+    check(true,"real terminal output reaches the phone after Enter");
+    await page.getByRole("button",{name:"← Threads"}).click();
+  }
   await thread(page);await page.getByText("Actual native live output",{exact:true}).waitFor();
   await stage("approval and drafts");
   check(await page.getByText("A private action needs the laptop",{exact:false}).isVisible(),"credential action remains laptop-only");

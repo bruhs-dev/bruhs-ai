@@ -351,6 +351,83 @@ async fn mobile_real_https_broker_uses_native_messages_queue_and_exact_permissio
         assert_eq!(chat.prompt_queue.for_thread(&id).len(), 1);
         assert_eq!(chat.mobile_fixture_draft(cx), "laptop unsent draft");
     });
+    let idle_id = workspace.update_in(cx, |w, window, cx| {
+        let thread = Workspace::create_thread_with_title(
+            "Mobile fixture".into(),
+            root.path().to_string_lossy().into(),
+            "gpt-5.4".into(),
+            PermissionMode::Default,
+            "Choose a model",
+            window,
+            cx,
+        );
+        let thread_id = thread.id.clone();
+        w.threads.push(thread);
+        thread_id
+    });
+    let catalog = read(
+        &workspace,
+        cx,
+        &client,
+        &origin,
+        &issued.token,
+        &format!("/api/mobile/models?thread_id={idle_id}"),
+    )
+    .await;
+    let target = catalog["value"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .find(|model| *model != "gpt-5.4")
+        .unwrap();
+    for (seq, thread, expected, model, accepted) in [
+        (4, &id, "gpt-5.4", target, false),
+        (5, &idle_id, "stale-model", target, false),
+        (6, &idle_id, "gpt-5.4", "not-listed", false),
+        (7, &idle_id, "gpt-5.4", target, true),
+        (8, &idle_id, "gpt-5.4", "gpt-5.4", false),
+    ] {
+        let reply = send(
+            &workspace,
+            cx,
+            &client,
+            &origin,
+            &issued.token,
+            seq,
+            MobileAction::SetModel {
+                thread_id: thread.clone(),
+                expected_model: expected.into(),
+                model: model.into(),
+            },
+        )
+        .await;
+        assert_eq!(
+            matches!(
+                reply.outcome,
+                MobileCommandOutcome::Accepted { queued: false }
+            ),
+            accepted,
+            "{seq}: {:?}",
+            reply.outcome
+        );
+    }
+    let changed = read(
+        &workspace,
+        cx,
+        &client,
+        &origin,
+        &issued.token,
+        &format!("/api/mobile/thread?thread_id={idle_id}"),
+    )
+    .await;
+    assert_eq!(changed["value"]["model"], target);
+    assert_eq!(changed["value"]["thread"]["model"], target);
+    workspace.update_in(cx, |w, _, cx| {
+        assert_eq!(w.threads[0].chat.read(cx).model_id, "gpt-5.4");
+        assert_eq!(w.threads[0].model_id, "gpt-5.4");
+        assert_eq!(w.threads.last().unwrap().model_id, target);
+    });
     authority.revoke_now(issued.device.id).unwrap();
     let persist = authority.clone();
     runtime(&workspace, cx, async move {
@@ -458,7 +535,7 @@ fn mobile_native_projection_pages_live_text_and_rejects_local_racing_or_incomple
             assert!(reply.notice.is_some());
             chat.messages.pop();
             let content = format!("{}TAIL_MARKER", "東京\n".repeat(TEXT_BYTES));
-            chat.messages.last_mut().unwrap().content = content.clone();
+            chat.messages.last_mut().unwrap().content = content.clone().into();
             let snapshot = chat.mobile_snapshot(summary, None).unwrap();
             assert!(serde_json::to_vec(&snapshot).unwrap().len() <= RESPONSE_BYTES);
             let row = snapshot.messages.last().unwrap();
@@ -540,18 +617,32 @@ async fn mobile_phone_browser_drives_actual_native_workspace_over_https(cx: &mut
     .unwrap();
     let (first, _) = seed(&workspace, cx, &project);
     let (origin, authority, _) = connect(&workspace, cx, root.path()).await;
+    let mut scopes: MobileScopes = [
+        MobileScope::Read,
+        MobileScope::Prompt,
+        MobileScope::Approve,
+        MobileScope::Diff,
+    ]
+    .into();
+    if std::env::var("BRUHS_MOBILE_QA_PTY").as_deref() == Ok("1") {
+        assert_eq!(std::env::var("SHELL").unwrap(), "/bin/sh");
+        scopes.insert(MobileScope::Terminal);
+        scopes.insert(MobileScope::TerminalInput);
+        workspace.update_in(cx, |w, window, cx| {
+            w.terminal_panel.update(cx, |panel, cx| {
+                panel.open_with_command(
+                    Some(project.display().to_string()),
+                    None,
+                    None,
+                    false,
+                    window,
+                    cx,
+                );
+            })
+        });
+    }
     let offer = authority
-        .begin_pairing(
-            &origin.parse().unwrap(),
-            [
-                MobileScope::Read,
-                MobileScope::Prompt,
-                MobileScope::Approve,
-                MobileScope::Diff,
-            ]
-            .into(),
-            Duration::from_secs(300),
-        )
+        .begin_pairing(&origin.parse().unwrap(), scopes, Duration::from_secs(300))
         .unwrap();
     let fixture_path = root.path().join("fixture.json");
     let control = root.path().join("controls");
@@ -999,9 +1090,46 @@ async fn paired_link_resolves_project_reuses_pull_and_limits_scratch_to_its_devi
         "Read phone",
     )
     .await;
+    for path in [
+        "projects",
+        "models",
+        "models?thread_id=hidden",
+        "limits",
+        "history",
+    ] {
+        let request = client
+            .get(format!("{origin}/api/mobile/{path}"))
+            .bearer_auth(&read_only.token);
+        assert_eq!(
+            runtime(&workspace, cx, async move {
+                request.send().await.unwrap().status()
+            })
+            .await,
+            reqwest::StatusCode::FORBIDDEN
+        );
+    }
+    let projects = read(
+        &workspace,
+        cx,
+        &client,
+        &origin,
+        &opted.token,
+        "/api/mobile/projects",
+    )
+    .await;
+    assert!(!projects.to_string().contains(root.path().to_str().unwrap()));
+    let MobileReadReply::Projects(projects) = serde_json::from_value(projects).unwrap() else {
+        panic!("missing projects");
+    };
+    let project_id = projects
+        .iter()
+        .find(|p| p.name == "Mobile fixture")
+        .unwrap()
+        .id;
     let open =
         |pull_request: Option<&str>, repository: Option<&str>| MobileAction::OpenLinkedDraft {
             target: MobileLinkTarget {
+                project_id: None,
                 pull_request: pull_request.map(str::to_owned),
                 repository: repository.map(str::to_owned),
                 provider: None,
@@ -1155,6 +1283,41 @@ async fn paired_link_resolves_project_reuses_pull_and_limits_scratch_to_its_devi
     });
     git(&["worktree", "remove", "--force", dest.to_str().unwrap()]);
 
+    for (sequence, id) in [(7, project_id), (8, bruhs_models::Uuid::new_v4())] {
+        let mut action = open(None, None);
+        let MobileAction::OpenLinkedDraft { target } = &mut action else {
+            unreachable!()
+        };
+        target.project_id = Some(id);
+        let ack = send(
+            &workspace,
+            cx,
+            &client,
+            &origin,
+            &opted.token,
+            sequence,
+            action,
+        )
+        .await;
+        let result = status(&workspace, cx, &client, &origin, &opted.token, ack.id).await;
+        if id == project_id {
+            let MobileLinkStatus::Ready {
+                thread_id: created, ..
+            } = result
+            else {
+                panic!("missing project thread: {result:?}");
+            };
+            workspace.read_with(cx, |w, cx| {
+                let thread = w.threads.iter().find(|t| t.id == created).unwrap();
+                assert_eq!(Path::new(&thread.project_path), root.path());
+                assert!(thread.chat.read(cx).messages.is_empty());
+                assert_eq!(w.active_thread_id, active_before);
+            });
+        } else {
+            assert!(matches!(result, MobileLinkStatus::Failed { .. }));
+        }
+    }
+
     let path = workspace.update_in(cx, |w, _, cx| {
         w.threads
             .iter()
@@ -1210,6 +1373,36 @@ async fn pair_current_code(
 }
 
 #[gpui::test]
+async fn phone_network_change_during_access_requires_confirmation(cx: &mut TestAppContext) {
+    let (workspace, cx) = super::super::performance_tests::fixture(cx);
+    cx.executor().allow_parking();
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let _host = connect(&workspace, cx, root.path()).await;
+    workspace.update_in(cx, |w, window, cx| {
+        w.mobile.mode = super::PhoneMode::DirectTls;
+        w.open_settings(&super::OpenSettings, window, cx);
+        w.set_settings_section(super::SettingsSection::Access, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-stop").is_some());
+    click(cx, "mobile-remote");
+    super::super::tests::click_prompt_button(cx, 0);
+    cx.run_until_parked();
+    assert!(workspace.read_with(cx, |w, _| w.mobile.host().is_some()
+        && w.mobile.mode == super::PhoneMode::DirectTls));
+    click(cx, "mobile-remote");
+    super::super::tests::click_prompt_button(cx, 1);
+    cx.condition(&workspace, |w, _| {
+        matches!(w.mobile.connection, Connection::Off)
+    })
+    .await;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-start").is_some());
+    assert!(cx.debug_bounds("mobile-remote-disclosure").is_some());
+    assert!(workspace.read_with(cx, |w, _| w.mobile.mode == super::PhoneMode::Remote));
+}
+
+#[gpui::test]
 async fn pairing_permissions_timeout_and_qr_fit_settings(cx: &mut TestAppContext) {
     let (workspace, cx) = super::super::performance_tests::fixture(cx);
     cx.executor().allow_parking();
@@ -1221,6 +1414,8 @@ async fn pairing_permissions_timeout_and_qr_fit_settings(cx: &mut TestAppContext
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("mobile-read-only").is_some());
+    assert!(cx.debug_bounds("mobile-scope-Prompt").is_none());
+    click(cx, "mobile-pair-permissions");
     for width in [1100., 820., 680., 462.] {
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1100.)));
         cx.run_until_parked();
@@ -1333,6 +1528,7 @@ async fn paired_device_supports_pairing_and_two_step_revocation_at_varied_widths
     assert!(cx.debug_bounds("mobile-pair").is_none());
     click(cx, "mobile-add");
     assert!(cx.debug_bounds("mobile-pair").is_some());
+    click(cx, "mobile-pair-permissions");
     click(cx, "mobile-scope-Prompt");
     click(cx, "mobile-cancel-pair");
     click(cx, "mobile-add");
@@ -1399,4 +1595,42 @@ async fn paired_device_supports_pairing_and_two_step_revocation_at_varied_widths
         matches!(w.mobile.connection, Connection::Off)
     })
     .await;
+}
+
+#[test]
+fn mobile_limits_hide_account_identity_and_discard_expired_readings() {
+    use bruhs_models::agent_extensions::{QuotaWindow, UsageLimitAccount};
+    let window = |percent, reset| QuotaWindow {
+        window_id: None,
+        provider: "Codex".into(),
+        account: "private".into(),
+        name: "Weekly".into(),
+        used_percent: percent,
+        duration_minutes: None,
+        resets_at: reset,
+        observed_at: 100,
+    };
+    let account = UsageLimitAccount {
+        provider: "Codex".into(),
+        label: "private".into(),
+        email: Some("private@example.test".into()),
+        workspace: None,
+        on_device: true,
+        via: vec![],
+        zero_spend_cap: false,
+        plan: None,
+        sources: vec![],
+        credits: 0,
+        reset: None,
+        windows: vec![
+            window(59.6, Some(110)),
+            window(10., Some(105)),
+            window(f64::NAN, None),
+        ],
+    };
+    let rows = super::mobile_limits(vec![account.clone(), account], 105);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].used_percent, 60);
+    assert_eq!(rows[1].account_number, 2);
+    assert!(!serde_json::to_string(&rows).unwrap().contains("private"));
 }

@@ -34,6 +34,7 @@ pub struct WireRequest {
 /// A Bruhs Connect host: the key it must present and where it was last seen.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PinnedHost {
+    pub peer: Option<bruhs_connect::Route>,
     pub pin: HostPin,
     /// Tried when the host's name does not resolve (multicast DNS is often blocked).
     pub addresses: Vec<std::net::IpAddr>,
@@ -58,6 +59,7 @@ pub trait Transport: Send + Sync {
 const PINNED_CLIENTS: usize = 8;
 #[derive(Clone)]
 pub struct HttpsTransport {
+    dialer: Arc<bruhs_connect::Dialer>,
     trusted: reqwest::Client,
     pinned: Arc<Mutex<HashMap<PinnedHost, reqwest::Client>>>,
 }
@@ -77,8 +79,14 @@ impl HttpsTransport {
         .with_no_client_auth();
         Ok(Self {
             trusted: client(config)?,
+            dialer: Arc::default(),
             pinned: Arc::default(),
         })
+    }
+    pub fn with_relay(profile: &crate::vault::PrivateRelay) -> ClientResult<Self> {
+        let mut transport = Self::new()?;
+        transport.dialer = Arc::new(profile.dialer()?);
+        Ok(transport)
     }
     fn for_pin(&self, pin: Option<PinnedHost>) -> ClientResult<reqwest::Client> {
         let Some(pin) = pin else {
@@ -268,23 +276,99 @@ fn network_error(e: reqwest::Error) -> Failure {
         },
     )
 }
-impl Transport for HttpsTransport {
-    async fn send(&self, r: WireRequest) -> ClientResult<WireResponse> {
-        let mut req = self
-            .for_pin(r.pin)?
-            .request(r.method, r.url)
-            .header("Cache-Control", "no-store")
-            .timeout(r.deadline);
-        if let Some(token) = r.token {
-            req = req.bearer_auth(token);
+impl HttpsTransport {
+    // Select a route before sending ANY HTTP bytes. A dropped response after
+    // submission is uncertain, never a reason to silently resend a command.
+    async fn peer(
+        &self,
+        r: &WireRequest,
+    ) -> Option<tokio_rustls::client::TlsStream<bruhs_connect::Channel>> {
+        let pin = r.pin.as_ref()?;
+        let route = pin.peer.as_ref()?;
+        let mut hints = pin.addresses.clone();
+        let name = r.url.host_str()?.trim_matches(['[', ']']).to_owned();
+        if let Ok(ip) = name.parse() {
+            hints.push(ip);
         }
-        if let Some(body) = r.body {
-            req = req.body(body);
+        let channel = self.dialer.open(route, &hints).await.ok()?;
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(pinned_config(pin.pin).ok()?));
+        connector
+            .connect(ServerName::try_from(name).ok()?, channel)
+            .await
+            .ok()
+    }
+    pub(crate) async fn response(
+        &self,
+        r: WireRequest,
+        cursor: Option<&str>,
+    ) -> ClientResult<reqwest::Response> {
+        use http_body_util::BodyExt as _;
+        use url::Position;
+        let mut req = self
+            .for_pin(r.pin.clone())?
+            .request(r.method.clone(), r.url.clone())
+            .header("Cache-Control", "no-store");
+        if let Some(cursor) = cursor {
+            req = req.header(bruhs_sync::CURSOR, cursor);
+        }
+        if let Some(token) = &r.token {
+            req = req.bearer_auth(token);
         }
         if let Some(content) = r.content_type {
             req = req.header("Content-Type", content);
         }
-        let mut res = req.send().await.map_err(network_error)?;
+        let timeout = if r
+            .pin
+            .as_ref()
+            .and_then(|p| p.peer.as_ref())
+            .is_some_and(|peer| peer.remote())
+            && r.token.is_some()
+        {
+            8
+        } else {
+            3
+        };
+        if let Ok(Some(tls)) =
+            tokio::time::timeout(Duration::from_secs(timeout), self.peer(&r)).await
+        {
+            let failed = |_| {
+                Failure::new(
+                    FailureKind::Network,
+                    "The private connection was interrupted.",
+                )
+            };
+            let (mut sender, driver) =
+                hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls))
+                    .await
+                    .map_err(failed)?;
+            tokio::spawn(async move {
+                let _ = driver.await;
+            });
+            let mut message = hyper::Request::builder()
+                .method(r.method)
+                .uri(&r.url[Position::BeforePath..])
+                .header("Host", &r.url[Position::BeforeHost..Position::AfterPort])
+                .body(reqwest::Body::from(r.body.unwrap_or_default()))
+                .map_err(|_| Failure::invalid("Invalid request."))?;
+            message
+                .headers_mut()
+                .extend(req.build().map_err(network_error)?.headers().clone());
+            let response = sender.send_request(message).await.map_err(failed)?;
+            return Ok(response
+                .map(|body| reqwest::Body::wrap_stream(body.into_data_stream()))
+                .into());
+        }
+        if let Some(body) = r.body {
+            req = req.body(body);
+        }
+        req.send().await.map_err(network_error)
+    }
+}
+impl Transport for HttpsTransport {
+    async fn send(&self, r: WireRequest) -> ClientResult<WireResponse> {
+        let max_bytes = r.max_bytes;
+        tokio::time::timeout(r.deadline, async {
+        let mut res = self.response(r,None).await?;
         let status = res.status();
         if status.is_redirection() {
             return Err(Failure::invalid(
@@ -296,17 +380,18 @@ impl Transport for HttpsTransport {
         };
         if res
             .content_length()
-            .is_some_and(|n| n > u64::try_from(r.max_bytes).unwrap_or(u64::MAX))
+            .is_some_and(|n| n > u64::try_from(max_bytes).unwrap_or(u64::MAX))
         {
             return Err(oversized());
         }
         let mut body = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(network_error)? {
-            if chunk.len() > r.max_bytes - body.len() {
+            if chunk.len() > max_bytes - body.len() {
                 return Err(oversized());
             }
             body.extend_from_slice(&chunk);
         }
         Ok(WireResponse { status, body })
+        }).await.map_err(|_| Failure::new(FailureKind::Network,"The host did not answer before its delivery deadline. Reconnect and check the current state."))?
     }
 }

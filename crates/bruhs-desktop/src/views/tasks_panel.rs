@@ -1,6 +1,5 @@
 use crate::{
     assets, theme,
-    views::task_registry_subscription::TaskRegistrySubscription,
     views::web_button::{web_button, ButtonState, WebButtonSize, WebButtonVariant},
 };
 use bruhs_core::{AppState, BackgroundTask, TaskKind, TaskStatus};
@@ -18,7 +17,6 @@ pub struct TasksPanelView {
     app: Arc<AppState>,
     tasks: Vec<BackgroundTask>,
     expanded_task_id: Option<String>,
-    _registry_subscription: TaskRegistrySubscription,
     _event_task: Task<()>,
 }
 
@@ -49,12 +47,11 @@ const TASKS_PANEL_RUNNING_DOT_SIZE_PX: f32 = 4.0;
 
 impl TasksPanelView {
     pub fn new(app: Arc<AppState>, cx: &mut Context<'_, Self>) -> Self {
+        let mut changes = app.registry().watch_changes();
         let tasks = tasks_panel_snapshot_like_web(app.registry().get_all());
-        let (registry_subscription, task_events) =
-            TaskRegistrySubscription::new(app.registry().clone());
         let app_for_events = Arc::clone(&app);
         let _event_task = cx.spawn(async move |panel, cx| {
-            while task_events.recv().await.is_ok() {
+            while changes.changed().await.is_ok() {
                 let tasks = tasks_panel_snapshot_like_web(app_for_events.registry().get_all());
                 if panel
                     .update(cx, |panel, cx| {
@@ -73,7 +70,6 @@ impl TasksPanelView {
             app,
             tasks,
             expanded_task_id: None,
-            _registry_subscription: registry_subscription,
             _event_task,
         }
     }

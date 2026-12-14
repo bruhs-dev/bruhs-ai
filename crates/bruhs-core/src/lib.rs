@@ -43,6 +43,7 @@ pub mod reactive_tools;
 pub mod registry;
 pub mod relay_mailbox;
 pub mod remote_hosts;
+pub mod remote_replay;
 pub mod rich_responses;
 pub mod second_opinion;
 pub mod secret_sources;

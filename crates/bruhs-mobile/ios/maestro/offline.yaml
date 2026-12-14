@@ -1,0 +1,20 @@
+# Pair with mobile_companion_host --pinned --conversation --inbox, then stop the
+# fixture. A fresh launch with a saved pairing has no in-memory thread list.
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- assertVisible: "Computer offline"
+- assertVisible: "Reconnect"
+- assertNotVisible: "Search threads"
+- assertNotVisible: "Filter projects, .*"
+- assertNotVisible: ".*delivery deadline.*"
+- assertNotVisible: ".*Could not reach the paired host.*"
+- tapOn: "Reconnect"
+- assertVisible: "Computer offline"
+- tapOn: "Usage"
+- assertVisible: "Reconnect"
+- tapOn: "Settings"
+- assertVisible: "Appearance"
+- tapOn: "Threads"
+- tapOn: "Switch computer, .*"
+- assertVisible: "Connect a computer"

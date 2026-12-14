@@ -55,6 +55,7 @@ fn host(authority: Authority) -> Host {
         expires_at_ms: None,
         pin: None,
         addresses: Vec::new(),
+        peer: None,
     }
 }
 #[test]
@@ -186,6 +187,11 @@ fn workspace_survives_restart_isolates_pairings_and_is_erased_on_forget() {
     vault.save_host(&first).unwrap();
     vault.save_host(&other).unwrap();
     let workspace = ThreadWorkspace {
+        default_model: Some(bruhs_models::runtime_models::ModelChoice {
+            id: "gpt-5.4".into(),
+            label: "GPT-5.4".into(),
+            provider: bruhs_models::agent::AgentProvider::Codex,
+        }),
         saved_prompts: vec!["Review my changes".into()],
         pinned: ["a".to_owned()].into(),
         outbox: vec![QueuedPrompt {
@@ -207,4 +213,76 @@ fn workspace_survives_restart_isolates_pairings_and_is_erased_on_forget() {
     vault.remove_host(first.id).unwrap();
     vault.save_host(&first).unwrap();
     assert_eq!(vault.workspace(&first).unwrap(), ThreadWorkspace::default());
+}
+
+#[test]
+fn mobile_appearance_defaults_to_system_and_survives_relaunch() {
+    let store = Memory::default();
+    let mut vault = Vault::new(store.clone(), false);
+    assert_eq!(vault.appearance().unwrap(), Appearance::System);
+    vault.save_appearance(Appearance::Dark).unwrap();
+    assert_eq!(
+        Vault::new(store, false).appearance().unwrap(),
+        Appearance::Dark
+    );
+}
+
+#[test]
+fn remote_sync_private_relay_is_independent_of_desktop_grants() {
+    let memory = Memory::default();
+    let mut vault = Vault::new(memory.clone(), false);
+    let key = "s".repeat(64);
+    assert!(vault.relay().unwrap().is_none());
+    for bad in [
+        "http://relay.example",
+        "https://user:pass@relay.example/",
+        "https://relay.example/path",
+        "https://relay.example/?q=secret",
+    ] {
+        assert!(PrivateRelay::new(bad, &key).is_err());
+    }
+    assert!(PrivateRelay::new("https://relay.example", "short").is_err());
+    let profile = PrivateRelay::new("https://relay.example", &key).unwrap();
+    vault.save_relay(Some(&profile)).unwrap();
+    memory.fail.store(true, Ordering::SeqCst);
+    let next = PrivateRelay::new("https://elsewhere.example", &key).unwrap();
+    assert!(vault.save_relay(Some(&next)).is_err());
+    let mut reopened = Vault::new(memory, false);
+    assert_eq!(
+        reopened.relay().unwrap().unwrap().origin(),
+        "https://relay.example"
+    );
+    assert!(reopened.hosts().unwrap().is_empty());
+    reopened.save_relay(None).unwrap();
+    assert!(reopened.relay().unwrap().is_none());
+}
+
+#[test]
+fn remote_sync_relay_admission_follows_one_pinned_host() {
+    let store = Memory::default();
+    let mut vault = Vault::new(store.clone(), false);
+    let mut desktop = host(Authority::Desktop);
+    let id = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    let pin = "ab".repeat(32);
+    let link = format!(
+        "https://pc.test/#pair={}&pin={pin}&peer=r1.{id}:12345",
+        "s".repeat(43)
+    );
+    let offer = bruhs_mobile_client::host::parse_pairing(&link, false).unwrap();
+    let token = "x".repeat(64);
+    assert!(offer.paired_peer(None).is_err());
+    desktop.peer = offer.paired_peer(Some(token.clone())).unwrap();
+    desktop.pin = Some(pin);
+    vault.save_host(&desktop).unwrap();
+    let mut reopened = Vault::new(store.clone(), false);
+    assert_eq!(reopened.hosts().unwrap(), vec![desktop.clone()]);
+    assert!(reopened.relay().unwrap().is_none());
+    assert!(!format!("{:?}", desktop.pinned()).contains(&token));
+    reopened.remove_host(desktop.id).unwrap();
+    assert!(store
+        .items
+        .lock()
+        .unwrap()
+        .values()
+        .all(|bytes| !String::from_utf8_lossy(bytes).contains(&token)));
 }

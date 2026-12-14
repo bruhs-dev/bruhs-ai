@@ -20,6 +20,7 @@ use std::rc::Rc;
 
 mod history;
 mod limits;
+pub(crate) mod mobile;
 mod pools;
 mod pricing;
 

@@ -23,7 +23,8 @@ configuration. OpenCode connects additional API providers and local models.
   versioned specifications, supervised phone/guest access, reviewed GitHub delivery,
   browser/device verification, local dictation, ACP runtimes and measured usage.
   Existing chats can explicitly continue as host-owned work. Runs and evidence stay
-  on your own machine; remote supervision uses your private network or SSH tunnel.
+  on your own machine. Use a private network, SSH tunnel or the native
+  [Remote phone pilot](deploy/relay/README.md) for remote supervision.
 - **Rich replies.** Inline images, video, audio, PDFs, and sandboxed
   interactive charts or widgets, with saved widget state,
   durable media, published HTML artifacts, and portable reply bundles.
@@ -261,6 +262,9 @@ is down, **+ Record** is disabled.
 |---|---|
 | [`crates/bruhs-server/`](crates/bruhs-server/) | Axum API; proxies the capture daemon |
 | [`crates/bruhs-models/`](crates/bruhs-models/) | Types, wire formats and pure logic shared across crates (WASM-safe) |
+| [`crates/bruhs-connect/`](crates/bruhs-connect/) | Private QUIC streams and an [optional authenticated relay](deploy/relay/README.md) for paired mobile clients |
+| [`crates/bruhs-sync/`](crates/bruhs-sync/) | Bounded snapshots, UTF-8 changes, reconnect checkpoints and live response validation |
+| [`crates/bruhs-terminal/`](crates/bruhs-terminal/) | Read-only text projection of the active terminal |
 | [`crates/bruhs-core/`](crates/bruhs-core/) | Native app logic, including the [internal agent provider interface](crates/bruhs-core/src/agent/providers.rs), threads, tasks, meetings, git, and terminal |
 | [`crates/bruhs-capture/`](crates/bruhs-capture/) | Capture daemon: audio, transcription, diarization |
 | [`crates/bruhs-sherpa/`](crates/bruhs-sherpa/) | Speaker embeddings for the capture daemon, from sherpa-onnx's C API (macOS) |

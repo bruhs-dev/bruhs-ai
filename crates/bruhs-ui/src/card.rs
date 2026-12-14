@@ -48,6 +48,23 @@ pub fn card(variant: CardVariant) -> Div {
         .border_color(border)
 }
 
+/// Bounded fill for a proportional reading on a card. The caller supplies
+/// the semantic colour (for example, low capacity or a healthy balance).
+pub fn meter(fraction: f32, color: gpui::Hsla) -> Div {
+    div()
+        .w_full()
+        .h(px(8.))
+        .rounded_full()
+        .bg(theme::longan_800())
+        .child(
+            div()
+                .h_full()
+                .rounded_full()
+                .bg(color)
+                .w(relative(fraction.clamp(0., 1.))),
+        )
+}
+
 /// A floating popover or card surface with tone-and-ring elevation (no drop
 /// shadow): the `surface-floating` role inside the floating ring.
 pub fn popover_card(id: impl Into<ElementId>) -> Stateful<Div> {

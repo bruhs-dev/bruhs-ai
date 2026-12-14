@@ -260,7 +260,7 @@ impl ChatView {
             .is_ok_and(|prefs| prefs.enabled(provider))
     }
 
-    fn available_picker_models(&self) -> Vec<ModelChoice> {
+    pub(in crate::views) fn available_picker_models(&self) -> Vec<ModelChoice> {
         let mut rows: Vec<_> = self
             .model_catalog
             .models

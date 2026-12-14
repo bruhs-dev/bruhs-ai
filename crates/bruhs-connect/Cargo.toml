@@ -1,0 +1,16 @@
+[package]
+name = "bruhs-connect"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"] }
+tokio = { workspace = true, features = ["net","rt","time","io-util","macros","sync"] }
+serde.workspace = true
+url = "2"

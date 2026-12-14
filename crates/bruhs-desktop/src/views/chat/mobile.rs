@@ -221,7 +221,7 @@ impl ChatView {
             || (self.pending_permission.is_some() && permission.is_none());
         let mut snapshot = MobileThreadSnapshot {
             thread,
-            model: mobile_label(&self.model_id, 128),
+            model: mobile_label(&self.model_id, 256),
             messages: Vec::new(),
             next_before: None,
             permission,
@@ -314,9 +314,31 @@ impl ChatView {
         cx: &mut Context<'_, Self>,
     ) -> MobileResult<MobileCommandOutcome> {
         match action {
+            MobileAction::TerminalInput { .. } => Err(MobileError::Forbidden),
             MobileAction::OpenLinkedDraft { .. } | MobileAction::ContinueLinkedDraft { .. } => Err(
                 MobileError::Invalid("Open draft links through the workspace.".into()),
             ),
+            MobileAction::SetModel {
+                thread_id,
+                model,
+                expected_model,
+            } => {
+                if self.model_id != *expected_model || self.thread_id.as_ref() != Some(thread_id) {
+                    return Err(MobileError::Conflict(
+                        "This thread changed. Reload it and choose the model again.".into(),
+                    ));
+                }
+                if self.mobile_state() != MobileThreadState::Idle
+                    || self.queue_held
+                    || self.prompt_queue.has_for(thread_id)
+                {
+                    return Err(MobileError::Conflict(
+                        "Wait for this thread to finish before changing models.".into(),
+                    ));
+                }
+                self.set_model(model.clone(), cx);
+                Ok(MobileCommandOutcome::Accepted { queued: false })
+            }
             MobileAction::Prompt { text, .. } => {
                 let thread = self.thread_id.as_deref().ok_or_else(changed)?;
                 let busy = self.is_streaming

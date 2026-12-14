@@ -10,6 +10,8 @@ pub(super) enum Removal {
 pub(super) struct Linked {
     link: PromptLink,
     pub(super) from_new_thread: bool,
+    pub(super) first_message: Option<String>,
+    pub(super) project: Option<MobileProject>,
     id: Option<Uuid>,
     pub(super) state: Option<MobileLinkStatus>,
 }
@@ -18,6 +20,8 @@ impl Linked {
         Self {
             link,
             from_new_thread: false,
+            first_message: None,
+            project: None,
             id: None,
             state: None,
         }
@@ -25,10 +29,11 @@ impl Linked {
     pub(super) fn new_thread(
         repository: Option<PromptRepository>,
         agent: Option<AgentProvider>,
+        id: Option<String>,
     ) -> Self {
         let model = agent.map(|agent| PromptModel {
             provider: Some(agent.as_str().into()),
-            id: None,
+            id,
         });
         let link = PromptLink {
             destination: PromptDestination::New { repository, model },
@@ -42,6 +47,7 @@ impl Linked {
     pub(super) fn reset_host(&mut self) {
         self.id = None;
         self.state = None;
+        self.first_message = None;
     }
     pub(super) fn new_thread_ready(&self) -> Option<String> {
         match &self.state {
@@ -52,6 +58,24 @@ impl Linked {
             }) if self.from_new_thread => Some(thread_id.clone()),
             _ => None,
         }
+    }
+    pub(super) fn initial_prompt(&self, id: &str) -> Option<(&str, bool)> {
+        let MobileLinkStatus::Ready {
+            thread_id,
+            model_fallback,
+            without_project,
+            ..
+        } = self.state.as_ref()?
+        else {
+            return None;
+        };
+        if !self.from_new_thread || thread_id != id {
+            return None;
+        }
+        Some((
+            self.first_message.as_deref()?,
+            !model_fallback && !without_project,
+        ))
     }
     pub(super) fn poll_id(&self) -> Option<Uuid> {
         if matches!(self.state, Some(MobileLinkStatus::Preparing)) {
@@ -80,6 +104,7 @@ impl Linked {
     }
     pub(super) fn target(&self) -> MobileLinkTarget {
         let mut target = MobileLinkTarget {
+            project_id: self.project.as_ref().map(|p| p.id),
             repository: None,
             provider: None,
             model: None,
@@ -139,6 +164,7 @@ impl Companion {
             pane = pane.child(label("linked-host", h.origin.clone()));
         }
         for value in [
+            link.project.as_ref().map(|p| &p.name),
             target.repository.as_ref(),
             target.pull_request.as_ref(),
             target.provider.as_ref(),
@@ -178,7 +204,7 @@ impl Companion {
                 pane = pane.child(super::render::feedback(
                     "model-fallback",
                     BannerTone::Warning,
-                    format!("The requested agent is unavailable. This thread uses {model}. Open it to continue or go back."),
+                    format!("The requested model is unavailable. This thread uses {model}. Open it to continue or go back."),
                 ));
             }
             let id = id.clone();
@@ -208,10 +234,9 @@ impl Companion {
                     cx,
                     async move { client.thread(&id, None).await },
                     move |s, snapshot, w, cx| {
-                        let id = snapshot.thread.id.clone();
                         if let Some(text) = prompt {
                             let mut drafts = s.drafts.clone();
-                            let entry = drafts.entry(id.clone()).or_default();
+                            let entry = drafts.entry(snapshot.thread.id.clone()).or_default();
                             if !entry.is_empty() {
                                 entry.push('\n');
                             }
@@ -222,14 +247,7 @@ impl Companion {
                             }
                             s.drafts = drafts;
                         }
-                        s.draft
-                            .set_value(s.drafts.get(&id).cloned().unwrap_or_default(), w, cx);
-                        s.message_actions = None;
-                        s.transcript = ScrollHandle::new();
-                        s.transcript.scroll_to_bottom();
-                        s.thread = Some(snapshot);
-                        s.linked = None;
-                        s.status = None;
+                        s.show_thread(snapshot, w, cx);
                     },
                 );
             }));
@@ -317,109 +335,168 @@ impl Companion {
         } else {
             theme::durian_300()
         };
-        pane = pane.child(
+        use super::tools::glyph;
+        let title = super::navigation::host_title(host);
+        let identity = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .w_full()
+            .child(
+                div()
+                    .size(px(theme::TOUCH_TARGET_PT))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(scaled(bruhs_ui::button::WEB_BUTTON_RADIUS_PX))
+                    .bg(theme::fill())
+                    .child(glyph(
+                        if desktop {
+                            icons::MONITOR
+                        } else {
+                            icons::SERVER
+                        },
+                        theme::ICON_PX,
+                        theme::rambutan_300(),
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(scaled(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_ellipsis()
+                            .child(title.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .text_color(theme::rambutan_300())
+                            .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
+                            .child(div().size(px(7.)).flex_none().rounded_full().bg(color))
+                            .child(label("host-status", status)),
+                    ),
+            )
+            .when(self.has_dock(), |row| {
+                row.child(glyph(
+                    icons::CHEVRON_RIGHT,
+                    theme::ICON_PX,
+                    theme::rambutan_400(),
+                ))
+            });
+        let mut computer = bruhs_ui::card::card(bruhs_ui::card::CardVariant::Subtle)
+            .flex()
+            .flex_col()
+            .p_1()
+            .p_3()
+            .gap_2();
+        if self.has_dock() {
+            let switch = web_button(
+                "switch-computer",
+                WebButtonVariant::Ghost,
+                WebButtonSize::Default,
+                ButtonState::Enabled,
+            )
+            .aria_label(format!("Switch computer, {title}, {status}"))
+            .w_full()
+            .p_0()
+            .h_auto()
+            .min_h(px(theme::TOUCH_TARGET_PT))
+            .child(identity);
+            computer = computer.child(super::render::activate_control(
+                switch,
+                true,
+                cx,
+                |s, w, cx| s.select(None, w, cx),
+            ));
+        } else {
+            computer = computer.child(identity);
+        }
+        computer = computer.child(
             div()
-                .flex()
-                .flex_col()
-                .rounded(px(16.))
-                .bg(theme::longan_900())
-                .p_4()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            div()
-                                .size(px(44.))
-                                .flex_none()
-                                .flex()
-                                .justify_center()
-                                .items_center()
-                                .rounded(px(12.))
-                                .bg(theme::fill())
-                                .child(
-                                    svg()
-                                        .path(if desktop {
-                                            icons::MONITOR
-                                        } else {
-                                            icons::SERVER
-                                        })
-                                        .size(px(22.))
-                                        .text_color(theme::rambutan_300()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_size(scaled(16.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(super::navigation::host_title(host).to_owned()),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_size(scaled(13.))
-                                        .text_color(theme::rambutan_300())
-                                        .child(
-                                            div().size(px(7.)).flex_none().rounded_full().bg(color),
-                                        )
-                                        .child(label("host-status", status)),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(scaled(13.))
-                        .text_color(theme::rambutan_400())
-                        .child(label("host-origin", host.origin.clone())),
-                ),
+                .text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX))
+                .text_color(theme::rambutan_400())
+                .child(label("host-origin", host.origin.clone())),
         );
         if let Some(session) = &self.session {
-            let mut permissions = div()
+            let expiry = bruhs_models::agent_extensions::quota_countdown(
+                session.device.expires_at_ms / 1000,
+                now_ms() / 1000,
+            );
+            computer = computer.child(
+                div()
+                    .border_t_1()
+                    .border_color(theme::longan_800())
+                    .pt_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
+                    .text_color(theme::rambutan_300())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .child(session.device.name.clone()),
+                    )
+                    .child(label("expires", format!("Expires {expiry}"))),
+            );
+        }
+        pane = pane.child(computer);
+        if let Some(session) = &self.session {
+            let mut permissions = bruhs_ui::card::card(bruhs_ui::card::CardVariant::Subtle)
                 .flex()
                 .flex_col()
-                .rounded(px(14.))
-                .bg(theme::longan_900())
+                .p_1()
                 .px_3();
             for scope in std::iter::once(MobileScope::Read).chain(OPTIONAL_SCOPES) {
                 let allowed = session.device.scopes.contains(&scope);
                 let name = permission(scope);
+                let short_name = match scope {
+                    MobileScope::Prompt => "Send messages and change models",
+                    MobileScope::Approve => "Review tool requests",
+                    MobileScope::Diff => "View project files",
+                    MobileScope::LinkedDrafts => "Create threads and drafts",
+                    _ => name,
+                };
                 let color = if allowed {
                     theme::rambutan_100()
                 } else {
                     theme::rambutan_400()
                 };
                 let icon = match scope {
-                    MobileScope::Read => icons::EYE,
+                    MobileScope::Read | MobileScope::Terminal => icons::EYE,
+                    MobileScope::TerminalInput => icons::SHIELD_CHECK,
                     MobileScope::Prompt => icons::SEND,
                     MobileScope::Approve => icons::SHIELD_CHECK,
                     MobileScope::Diff => icons::FILE_DIFF,
                     MobileScope::LinkedDrafts => icons::FILE_PLUS,
+                    MobileScope::Usage => icons::GAUGE,
                 };
                 permissions = permissions.child(
                     div()
                         .flex()
                         .gap_3()
                         .items_center()
-                        .min_h(px(44.))
+                        .min_h(px(theme::TOUCH_TARGET_PT))
                         .py_2()
                         .when(scope != MobileScope::Read, |row| {
-                            row.border_t_1().border_color(theme::longan_800())
+                            row.border_t_1().border_color(theme::hairline())
                         })
                         .child(
                             svg()
                                 .path(icon)
-                                .size(px(17.))
+                                .size(px(theme::ICON_PX))
                                 .flex_none()
                                 .text_color(theme::rambutan_400()),
                         )
@@ -429,13 +506,13 @@ impl Companion {
                                 .role(Role::Label)
                                 .min_w_0()
                                 .flex_1()
-                                .text_size(scaled(14.))
+                                .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
                                 .text_color(color)
                                 .aria_label(format!(
                                     "{name}, {}",
                                     if allowed { "allowed" } else { "not allowed" }
                                 ))
-                                .child(name),
+                                .child(short_name),
                         )
                         .child(
                             svg()
@@ -444,28 +521,42 @@ impl Companion {
                                 } else {
                                     icons::LOCK_KEYHOLE
                                 })
-                                .size(px(16.))
+                                .size(px(theme::ICON_PX))
                                 .flex_none()
                                 .text_color(if allowed { theme::pandan_300() } else { color }),
                         ),
                 );
             }
-            let hint = "To change access, pair again in Sharing & access on your computer.";
+            let hint =
+                "Change permissions by pairing again from Sharing & access on your computer.";
             pane = pane
-                .child(super::render::section("scopes", "Permissions"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(super::render::section("scopes", "Phone permissions"))
+                        .child(
+                            div()
+                                .text_color(theme::rambutan_400())
+                                .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
+                                .child(format!(
+                                    "{} of {}",
+                                    session.device.scopes.len(),
+                                    OPTIONAL_SCOPES.len() + 1
+                                )),
+                        ),
+                )
                 .child(permissions)
                 .child(
                     div()
-                        .text_size(scaled(13.))
+                        .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
                         .line_height(relative(1.5))
                         .text_color(theme::rambutan_400())
                         .child(label("access-hint", hint)),
                 );
         }
-        pane = pane.child(super::render::section(
-            "manage-pairing",
-            "Manage connection",
-        ));
+        pane = pane.child(super::render::section("manage-pairing", "Connection"));
         if let Some(action) = self.removal {
             let revoke = action == Removal::Revoke;
             let enabled = !revoke || self.online;
@@ -513,11 +604,10 @@ impl Companion {
                     cx.notify();
                 }));
         }
-        let mut manage = div()
+        let mut manage = bruhs_ui::card::card(bruhs_ui::card::CardVariant::Subtle)
             .flex()
             .flex_col()
-            .rounded(px(14.))
-            .bg(theme::longan_900());
+            .p_1();
         for (action, name, icon) in [
             (Removal::Revoke, "Revoke this pairing", icons::SHIELD_CHECK),
             (Removal::Forget, "Forget on this phone", icons::CLOSE),
@@ -534,21 +624,28 @@ impl Companion {
                 ButtonState::disabled_if(!enabled),
             )
             .aria_label(name)
+            .text_color(theme::lychee_300())
             .min_h(px(theme::TOUCH_TARGET_PT))
             .gap_3()
             .justify_start()
             .child(
                 svg()
                     .path(icon)
-                    .size(px(17.))
+                    .size(px(theme::ICON_PX))
                     .flex_none()
                     .text_color(theme::rambutan_400()),
             )
-            .child(div().min_w_0().flex_1().text_size(scaled(14.)).child(name))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
+                    .child(name),
+            )
             .child(
                 svg()
                     .path(icons::CHEVRON_RIGHT)
-                    .size(px(16.))
+                    .size(px(theme::ICON_PX))
                     .flex_none()
                     .text_color(theme::rambutan_400()),
             );
@@ -587,8 +684,47 @@ mod tests {
     use super::{AgentProvider, Linked, MobileLinkStatus, PromptDestination};
 
     #[test]
+    fn new_thread_sends_the_project_identifier_and_exact_model() {
+        let mut link = Linked::new_thread(None, Some(AgentProvider::Codex), Some("gpt-5.4".into()));
+        let id = super::Uuid::new_v4();
+        link.project = Some(super::MobileProject {
+            current: false,
+            branch: None,
+            id,
+            name: "Desktop project".into(),
+        });
+        let target = link.target();
+        assert_eq!(target.project_id, Some(id));
+        assert_eq!(target.model.as_deref(), Some("gpt-5.4"));
+        assert!(target.repository.is_none());
+        assert_eq!(target.provider.as_deref(), Some("codex"));
+    }
+
+    #[test]
+    fn new_thread_first_prompt_is_bound_to_the_confirmed_target() {
+        let mut link = Linked::new_thread(None, Some(AgentProvider::Codex), None);
+        link.first_message = Some("First prompt".into());
+        assert_eq!(link.initial_prompt("created"), None);
+        for (model_fallback, without_project, send) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            link.state = Some(MobileLinkStatus::Ready {
+                thread_id: "created".into(),
+                model: "test".into(),
+                model_fallback,
+                without_project,
+            });
+            assert_eq!(link.initial_prompt("other"), None);
+            assert_eq!(link.initial_prompt("created"), Some(("First prompt", send)));
+        }
+        link.reset_host();
+        assert!(link.first_message.is_none());
+    }
+    #[test]
     fn new_thread_routes_to_selected_provider_and_stops_on_fallback() {
-        let mut link = Linked::new_thread(None, Some(AgentProvider::Codex));
+        let mut link = Linked::new_thread(None, Some(AgentProvider::Codex), None);
         let target = link.target();
         assert_eq!(target.provider.as_deref(), Some("codex"));
         let PromptDestination::New {
@@ -621,6 +757,9 @@ mod tests {
                 (!model_fallback).then_some("test")
             );
         }
-        assert!(Linked::new_thread(None, None).target().provider.is_none());
+        assert!(Linked::new_thread(None, None, None)
+            .target()
+            .provider
+            .is_none());
     }
 }

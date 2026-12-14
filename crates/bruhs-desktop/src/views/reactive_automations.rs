@@ -594,8 +594,13 @@ use bruhs_models::reactive::{
 };
 
 impl ReactiveAutomations {
+    #[cfg(test)]
     pub(crate) fn new(cx: &mut Context<'_, Self>) -> Self {
         Self::with_linked_task(None, true, cx)
+    }
+
+    pub(crate) fn with_client(client: ServerClient, cx: &mut Context<'_, Self>) -> Self {
+        Self::build(client, None, true, cx)
     }
 
     fn with_linked_task(
@@ -605,6 +610,15 @@ impl ReactiveAutomations {
     ) -> Self {
         let client =
             ServerClient::from_env().unwrap_or_else(|error| ServerClient::unavailable(&error));
+        Self::build(client, linked_task, background, cx)
+    }
+
+    fn build(
+        client: ServerClient,
+        linked_task: Option<scheduled_tasks::LinkedEdit>,
+        background: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let mut panel = Self {
             linked_task,
             client,

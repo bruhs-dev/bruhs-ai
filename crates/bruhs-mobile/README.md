@@ -2,6 +2,25 @@
 
 The iOS companion uses Rust, GPUI and the same Bruhs widgets as the desktop. It connects to an existing Bruhs computer. The computer owns the agent session and runs approved work.
 
+## Connect away from home
+
+For the [Bruhs relay pilot](../../deploy/relay/README.md), start on the
+same Wi-Fi. On a provisioned Mac, open **Settings → Sharing & access**.
+Choose **Remote** under **Phone access**. If prompted, confirm **Stop and
+switch**, then choose **Start phone access**. Scan a fresh pairing QR and review the connection.
+The app saves access to `relay.bruhs.ai` with this host in Keychain.
+Leave the Mac awake and Bruhs running. Try reopening a thread over cellular.
+
+Existing Same network pairings stay local. **Advanced → Private relay**
+is a separate operator setting for self-managed peer routes. Removing
+that setting leaves Remote pairings intact. Revoke Remote access on
+the Mac and remove the host on the phone to delete its saved credential.
+
+Terminal viewing and shell control are separate pairing permissions. A
+controller can run commands across projects. Open **Thread options → View active terminal**,
+send text and press Enter separately. If delivery is
+uncertain, check the current screen before sending more input.
+
 ## Run locally
 
 From the repository root, run the following on a Mac with Xcode, its Metal toolchain and an iOS Simulator runtime installed.
@@ -12,6 +31,8 @@ scripts/mobile-ios.sh sim
 ```
 
 Set `SIMULATOR_UDID` to choose a simulator. The script builds, installs and launches the app, then writes a screenshot in the Cargo target directory under `mobile-ios`. For a phone-sized macOS development window, run `cargo run -p bruhs-mobile`.
+
+Simulator builds leave dictation off by default. Core Audio can terminate the simulated app during microphone startup. For manual testing with a working audio input, run `SIMCTL_CHILD_BRUHS_SIMULATOR_DICTATION=1 scripts/mobile-ios.sh sim`. Leave the variable unset for Maestro.
 
 ```sh
 scripts/mobile-ios.sh archive
@@ -34,21 +55,27 @@ The command writes a distribution-signed `Bruhs.ipa` configured for internal tes
 
 ## Pair and test
 
-On a new phone, **Connect to Bruhs** opens immediately. On your computer, open **Settings → Sharing & access**, click **Start phone access**. If a device is already paired, click **Pair another device**. Choose permissions and an inactivity period, then click **Show pairing QR**. On the phone, tap **Scan QR code** and point the camera at the code until the address appears, or choose **Paste pairing link**. Paste reads the clipboard only when tapped. If iOS asks for a separate paste action, tap **Paste** above the keyboard and then **Review**. You can also enter the link manually. You can also open the link directly on the phone or choose **Advanced → Enter pairing link** without reading the clipboard. For task-only access, use **Advanced → Add task host**. Check the displayed origin, then tap **Pair**. With the desktop in **Same network** mode (the default), keep the phone on the same Wi-Fi: the QR carries the computer's key, so no certificate or proxy is needed, and iOS asks once for Local Network access. The next launch reopens your last connection. Tap the monitor in the thread list to switch computers. The gear opens **Connection details**. Desktop pairing and durable-task connections have separate credentials and permissions. The Rust app uses its own Keychain service. Pair again when switching from Expo.
+On a new phone, **Connect to Bruhs** opens immediately. On your computer, open **Settings → Sharing & access**, click **Start phone access**. If a device is already paired, click **Pair another device**. Open **Permissions** to add access beyond reading threads. Set the inactivity period and click **Show pairing QR**. On the phone, tap **Scan QR code** and point the camera at the code until the address appears, or choose **Paste pairing link**. Paste reads the clipboard only when tapped. If iOS asks for a separate paste action, tap **Paste** above the keyboard and then **Review**. You can also enter the link manually. You can also open the link directly on the phone or choose **Advanced → Enter pairing link** without reading the clipboard. For task-only access, use **Advanced → Add task host**. Check the displayed origin, then tap **Pair**. With the desktop in **Same network** mode (the default), keep the phone on the same Wi-Fi: the QR carries the computer's key, so no certificate or proxy is needed, and iOS asks once for Local Network access. The next launch reopens your last connection. Tap the monitor in the thread list to switch computers. Tap **Settings** in the bottom bar. Choose **System**, **Light** or **Dark** under **Appearance**. The phone saves this choice locally. Open **Sharing & access** to review permissions or tap the computer name there to switch connections. Desktop pairing and durable-task connections have separate credentials and permissions. The Rust app uses its own Keychain service. Pair again when switching from Expo.
 
 New pairings can read threads by default. To reply, turn on **Send prompts and replies** before generating the QR code. **Create threads and open linked drafts** is a separate permission. To change an existing phone’s permissions, pair again with the new permissions, then revoke the old pairing on the computer. Check for unsent drafts or queued replies first.
 
-**Threads** lists recent conversations. The computer chip opens Connections. Use **All projects** to filter the current computer, or tap Search to find threads by title, project, branch, agent, model or status. The initials beside a thread identify its project. **Working** groups running threads above the bottom bar and can be collapsed. Questions and approvals stay in the main list. Pin a thread from its header to keep it first in its section on this phone.
+**Threads** lists recent conversations. Tap the computer name to switch computers. If the computer goes offline, the phone keeps trying to connect. Tap **Reconnect** to check again. Threads already loaded stay visible until you switch computers or close the app. Use **All projects** to filter the current computer, or tap Search to find threads by title, project, branch, agent, model or status. Each row shows the project and either the time since its last update or a status that needs your attention. **Working** groups running threads above the bottom bar and can be collapsed. Questions and approvals stay in the main list. Pin a thread from its header to keep it first in its section on this phone.
 
-The bottom bar opens **Threads**, **Usage** and connection settings. Tap the project filter on **Threads** to choose **Recent**, **Active** or **Group by project**. In the grouped view, tap a project to collapse its threads. **Active** shows running threads and requests for your attention.
+The three icons at the bottom open **Threads**, **Usage** and **Settings**. A pill highlights the current tab. On **New thread**, the keyboard temporarily replaces the tabs. Tap the project filter on **Threads** to choose **Recent**, **Active**, **Context** or **Group by project**. In the grouped view, tap a project to collapse its threads. **Active** shows running threads and requests for your attention.
 
-**Usage** shows the latest reported context window for each visible thread on this computer. Tap a row to open the conversation. Check the desktop Usage dashboard for account limits. Older computers may omit context readings, project branches, models and timing details. An idle thread without a confirmed reply shows **Idle** instead of **Done**.
+**Usage** opens on **Limits**. Check the percentage left, pace and reset time for each provider window. **Cost** and **Tokens** show the desktop’s estimated API cost, processed tokens and provider charts. Pick **24h**, **7d**, **30d** or **90d**. Tap **Filters** to choose a provider and environment for Limits, or combine several for Cost and Tokens. Tap **Apply filters** to update the report or close the editor to cancel. **Clear** removes active filters and keeps the date range. Scroll down for totals and breakdowns by model and time. Dates use UTC. Tap refresh to fetch a new report.
 
-With **Create threads and open linked drafts** enabled, tap **New thread**. Keep **Default** or choose an agent for this thread. Leave the repository blank to start without a project. If the computer offers a different model, review it before opening the thread. Your computer’s default stays the same.
+Update both apps and pair with **View cost, tokens and limits** enabled to see these reports. The phone receives aggregate usage, model names, environment names and numbered account readings. Account emails, pricing controls and quota management stay on the computer. For thread context readings, choose **Threads → All projects → Context**. This works even without usage permission. Tap a thread to open it.
 
-The composer shows the current thread’s model. Tap it to see how to change models or start a thread with another agent. Tap the bookmark to save a draft as a reusable prompt or insert a saved prompt. Saved prompts stay on this phone, separate for each pairing.
+With **Create threads and open linked drafts** enabled, tap **New thread** beside Search. Check the computer at the top and the project and branch under “What should we build?” Tap the project name or folder to search the computer’s projects or choose **No project** for a private scratch thread. To clone a project, tap the folder and choose **Clone repository**. Enter a GitHub URL or owner/repository, then tap **Use repository**. The picker receives project names, known checkout branches and opaque identifiers.
+
+Tap the model icon beside **Ask anything** to choose a model for this thread. When you start typing, the composer expands and shows the model name. Tap above the composer to dismiss the keyboard and bring back the tabs. **Settings → Default model** remembers your preference for new threads on this phone, separately for each computer. Choose **Computer default** to follow the computer’s selection. With **Send prompts and replies** enabled, type your first prompt and tap the arrow to start the thread. Review the draft if the computer falls back to another model or project. To start without a message, tap **+** and choose **Create empty thread**.
+
+Tap the model beside the send controls to change it for the next message in an idle thread. This requires **Send prompts and replies** and an updated desktop app. Wait for any queued messages and pending requests to finish before switching. Open **Thread options → Saved prompts** to save a draft as a reusable prompt or insert a saved prompt. Saved prompts stay on this phone, separate for each pairing.
 
 Tap a message to copy or quote it. You can also attach a UTF-8 text file. If a reply fails, check the notice in the conversation. Sign in to the agent on your computer or start a new thread with another agent. When disconnected, **Queue reply** saves it on the phone. Delivery resumes when the app is in the foreground with permission from the paired computer. Check **Outbox** for queued or rejected replies.
+
+Tap **Dictate** to record on a device that supports offline speech recognition. Tap **Finish dictation** to add the transcript to your draft. Switching threads, opening the full message or diff, or putting the app in the background cancels unfinished dictation. If adding the transcript would exceed the 32 KiB reply limit, your existing draft stays intact.
 
 For a standalone HTTPS desktop on a development simulator, use the repository's loopback fixture. The certificate is for localhost. Use a disposable simulator for this test.
 
@@ -70,6 +97,8 @@ To exercise first launch, task setup navigation, pairing, and reconnect with Mae
 For the conversation check, start the same fixture with `--pinned --conversation`, pair the development simulator using its link, then run `maestro --device "$SIMULATOR_UDID" test crates/bruhs-mobile/ios/maestro/conversation.yaml`. This fixture simulates a streaming reply and a sign-in failure without calling a provider.
 
 For the thread list and composer check, add `--inbox` to `--pinned --conversation`, pair the simulator and run `maestro --device "$SIMULATOR_UDID" test crates/bruhs-mobile/ios/maestro/inbox.yaml`. The additional threads illustrate different projects, branches and activity states. Use **Check phone access** to test replies. Add `--long-inbox` for a separate scrolling check with 29 threads.
+
+To check offline recovery, stop the paired fixture, then run `maestro --device "$SIMULATOR_UDID" test crates/bruhs-mobile/ios/maestro/offline.yaml`. Keep the simulator’s pairing intact so the app tries to reach the saved computer on launch.
 
 ## Device acceptance
 

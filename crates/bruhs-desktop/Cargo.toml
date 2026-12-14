@@ -31,6 +31,8 @@ bench = false
 workspace = true
 
 [dependencies]
+bruhs-sync.workspace = true
+bruhs-terminal.workspace = true
 # SIGTERM for the bundled helpers on quit: bruhs-server shuts down cleanly on
 # it; anything still running after 5 s is killed.
 libc = "0.2"

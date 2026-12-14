@@ -974,10 +974,9 @@ fn render_dropdown_list(
             if navigation.unavailable.as_deref() == Some(option.value.as_ref()) {
                 let unavailable_selector = format!("{id}-unavailable");
                 rows.push(
-                    option_chrome(unavailable_selector)
+                    option_chrome(unavailable_selector, &option)
                         .role(Role::ListBoxOption)
                         .aria_selected(is_current)
-                        .aria_label(option.label.clone())
                         .text_color(theme::rambutan_500())
                         .child(option.label)
                         .into_any_element(),
@@ -1042,9 +1041,13 @@ fn render_dropdown_list(
     }
 }
 
-fn option_chrome(selector: String) -> Stateful<Div> {
+fn option_chrome(selector: String, option: &DropdownOption) -> Stateful<Div> {
     div()
         .id(ElementId::Name(selector.clone().into()))
+        .aria_label(option.label.clone())
+        .when_some(option.description.clone(), |row, detail| {
+            row.aria_description(detail)
+        })
         .debug_selector(move || selector)
         .mx_1()
         .min_h(px(theme::CONTROL_PX))
@@ -1072,7 +1075,7 @@ fn option_row(
     let has_action = action.is_some();
     let is_default = grouped.is_some_and(|g| g.defaults.contains(&option.value));
     let is_destructive = navigation.destructive_command.as_deref() == Some(option.value.as_ref());
-    let option_value = option.value;
+    let option_value = &option.value;
     let selector = format!("{id}-option-{option_value}");
     let check_selector = format!("{selector}-check");
     // a11y-exempt: Configures the focus handle; the row below draws its focus ring.
@@ -1081,7 +1084,7 @@ fn option_row(
         .clone()
         .tab_index(0)
         .tab_stop(navigation.tab_stops);
-    let row = option_chrome(selector)
+    let row = option_chrome(selector, &option)
         .when(has_action, |el| {
             el.group(format!("{id}-row-{option_value}"))
         })
@@ -1107,7 +1110,6 @@ fn option_row(
         .tab_index(0)
         .tab_stop(navigation.tab_stops)
         .track_focus(&focus)
-        .aria_label(option.label.clone())
         .when(grouped.is_some(), |row| {
             row.role(Role::MenuItemRadio).aria_toggled(if is_current {
                 gpui::Toggled::True
@@ -1224,6 +1226,23 @@ mod tests {
         Render, Styled, TestAppContext, Window,
     };
     use std::rc::Rc;
+
+    #[test]
+    fn dropdown_exposes_option_details_separately_from_the_name() {
+        use gpui::{accesskit::Node, Element, Role, StatefulInteractiveElement};
+        for description in [Some("Ask before edits and commands"), None] {
+            let option = DropdownOption {
+                value: "default".into(),
+                label: "Default".into(),
+                description: description.map(str::to_owned),
+            };
+            let row = super::option_chrome("option".into(), &option).role(Role::ListBoxOption);
+            let mut node = Node::new(Role::ListBoxOption);
+            row.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some("Default"));
+            assert_eq!(node.description(), description);
+        }
+    }
 
     #[test]
     fn current_label_finds_across_groups() {

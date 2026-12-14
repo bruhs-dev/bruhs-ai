@@ -1053,6 +1053,36 @@ fn a_long_thread_lays_out_the_messages_in_view_and_reaches_its_last(cx: &mut Tes
     );
     let top = drawn(cx);
     assert!(top > 0 && top < 100, "{top} messages laid out on opening");
+    let check_layout = |cx: &mut VisualTestContext, visible: usize| {
+        let children = workspace.read_with(cx, |workspace, _| {
+            workspace.inbox_message_geometry.borrow().layout_children
+        });
+        assert!(
+            (visible..=visible + 2).contains(&children),
+            "{children} layout children for {visible} messages and at most two spacers"
+        );
+    };
+    check_layout(cx, top);
+    // A jump into the middle needs both spacers. Uniform messages keep
+    // the midpoint and scroll extent stable as the new rows are measured.
+    let extent = workspace.update(cx, |workspace, cx| {
+        let scroll = &workspace.library_pages.conversation_scroll;
+        let extent = scroll.max_offset().y;
+        scroll.set_offset(gpui::point(gpui::px(0.0), -extent * 0.5));
+        cx.notify();
+        extent
+    });
+    cx.run_until_parked();
+    let middle = drawn(cx);
+    assert!(middle > 0 && middle < 100);
+    check_layout(cx, middle);
+    assert!(cx
+        .debug_bounds(messages[shape.newest_messages / 2])
+        .is_some());
+    workspace.read_with(cx, |workspace, _| {
+        let scroll = &workspace.library_pages.conversation_scroll;
+        assert!((scroll.max_offset().y - extent).abs() <= gpui::px(1.0));
+    });
     let last = shape.newest_messages - 1;
     // Each pass measures more messages, so the end settles in a few.
     for _ in 0..6 {
@@ -1075,6 +1105,7 @@ fn a_long_thread_lays_out_the_messages_in_view_and_reaches_its_last(cx: &mut Tes
     assert!(cx.debug_bounds(messages[0]).is_none());
     let bottom = drawn(cx);
     assert!(bottom < 100, "{bottom} messages laid out at the end");
+    check_layout(cx, bottom);
     workspace.read_with(cx, |workspace, _| {
         assert_eq!(
             workspace.inbox_conversations[0].messages.len(),

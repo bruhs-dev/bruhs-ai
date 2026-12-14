@@ -34,6 +34,15 @@ impl TaskEditorHost {
         &self,
         request: reqwest::RequestBuilder,
     ) -> Result<T, String> {
+        self.reply_with_capability(request)
+            .await
+            .map(|(data, _)| data)
+    }
+
+    pub(super) async fn reply_with_capability<T: serde::de::DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<(T, bool), String> {
         let response = request
             .bearer_auth(&self.0.token)
             .timeout(Duration::from_secs(45))
@@ -45,8 +54,16 @@ impl TaskEditorHost {
                     self.name()
                 )
             })?;
+        let live = response
+            .headers()
+            .get(bruhs_sync::CURSOR)
+            .is_some_and(|v| v == "v1");
         match response.status() {
-            reqwest::StatusCode::OK => schedules::schedule_reply(response, 2 * 1024 * 1024).await,
+            reqwest::StatusCode::OK => {
+                schedules::schedule_reply(response, bruhs_sync::PROJECT_LIMIT)
+                    .await
+                    .map(|data| (data, live))
+            }
             reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
                 Err(format!("{} denied access to this request.", self.name()))
             }

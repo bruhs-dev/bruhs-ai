@@ -269,7 +269,7 @@ pub fn turn_files_from_messages(messages: &[Message], root: Option<&str>) -> Vec
     for message in messages {
         match message.role {
             MessageRole::User => {
-                last_user = Some(message.content.clone());
+                last_user = Some(message.content.to_string());
                 continue;
             }
             MessageRole::Assistant => {}
@@ -2050,9 +2050,9 @@ mod tests {
     fn assistant_with(calls: Vec<DesktopToolCall>) -> Message {
         Message {
             role: MessageRole::Assistant,
-            content: "done".to_string(),
+            content: "done".into(),
             model: None,
-            thinking: String::new(),
+            thinking: Default::default(),
             usage: None,
             duration_ms: None,
             started_at_ms: None,
@@ -2148,7 +2148,7 @@ mod tests {
     #[test]
     fn turn_files_from_messages_labels_turns_by_prompt() {
         let mut user = Message::user("Fix the parser\nplease");
-        user.content = "Fix the parser\nplease".to_string();
+        user.content = "Fix the parser\nplease".into();
         let messages = vec![
             user,
             assistant_with(vec![call(

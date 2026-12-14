@@ -180,7 +180,7 @@ fn model_picker_refresh_uses_live_catalog_order_and_preserves_highlight(cx: &mut
     });
     cx.run_until_parked();
     let picker = cx.debug_bounds("desktop-model-picker").unwrap();
-    let chip = cx.debug_bounds("desktop-model-status").unwrap();
+    let chip = cx.debug_bounds("desktop-model-controls").unwrap();
     let right_limit = px(1200. - 9.) - picker.size.width;
     let anchor = cx.debug_bounds("desktop-model-popover-anchor").unwrap();
     let leading_edge = anchor.left().min(right_limit).max(px(9.));
@@ -549,6 +549,7 @@ fn compact_footer_keeps_actions_aligned_and_full_access_visible(cx: &mut TestApp
     let selectors = [
         "desktop-attach-file",
         "desktop-model-status",
+        "desktop-effort-chip",
         "desktop-composer-dictate",
         "desktop-send-button",
     ];
@@ -580,7 +581,6 @@ fn compact_footer_keeps_actions_aligned_and_full_access_visible(cx: &mut TestApp
     assert!(cx.debug_bounds("desktop-composer-options").is_none());
     assert!(cx.debug_bounds("desktop-permission-mode").is_none());
     assert!(cx.debug_bounds("desktop-plan-toggle").is_none());
-    assert!(cx.debug_bounds("desktop-effort-chip").is_none());
     assert!(cx.debug_bounds("desktop-stash-chip").is_none());
     for mode in [
         crate::views::chat::PermissionMode::BypassPermissions,
@@ -667,10 +667,13 @@ fn context_menu_trap_keyboard_focus_and_restore_the_trigger(cx: &mut TestAppCont
 fn compact_options_preserve_effort_and_saved_prompt_workflows(cx: &mut TestAppContext) {
     let (chat, cx) = chat_window(cx);
     cx.simulate_resize(size(px(640.0), px(480.0)));
-    chat.update_in(cx, |chat, window, cx| {
+    chat.update(cx, |chat, cx| {
         add_context_reply(chat);
-        chat.toggle_effort_menu(window, cx);
+        cx.notify();
     });
+    cx.run_until_parked();
+    let trigger = cx.debug_bounds("desktop-effort-chip").unwrap();
+    cx.simulate_click(trigger.center(), gpui::Modifiers::default());
     cx.run_until_parked();
     let panel = cx.debug_bounds("desktop-model-picker").unwrap();
     let column = cx.debug_bounds("model-options-column").unwrap();

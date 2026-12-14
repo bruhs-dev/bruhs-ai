@@ -1,8 +1,17 @@
 use super::navigation::icon_button;
 use super::*;
-use bruhs_ui::{icons, zoom::px as scaled};
+use bruhs_ui::{icons, scroll::ScrollableElement, zoom::px as scaled};
 
 const PAGE_INSET_PT: f32 = 16.;
+
+fn page_insets(mut insets: WindowInsets, ios_dock: bool) -> Edges<Pixels> {
+    if ios_dock {
+        // The navigation bar includes bottom padding. Leave room for the
+        // home indicator, then apply the keyboard inset at its full height.
+        insets.safe_area.bottom = insets.safe_area.bottom.min(px(8.));
+    }
+    insets.effective()
+}
 
 pub(super) fn empty_state(id: &'static str) -> EmptyState {
     use bruhs_ui::empty_state::{EMPTY_STATE_X_PX, EMPTY_STATE_Y_PX};
@@ -29,16 +38,12 @@ pub(super) fn thread_container(index: usize) -> Div {
 }
 
 pub(super) fn section(id: &'static str, text: &'static str) -> impl IntoElement {
-    div()
+    bruhs_ui::eyebrow::eyebrow(text)
         .id(id)
         .role(Role::Heading)
         .aria_level(2)
         .aria_label(text)
         .mt_1()
-        .text_size(scaled(14.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::rambutan_300())
-        .child(text)
 }
 
 pub(super) fn feedback(
@@ -100,8 +105,6 @@ pub(super) fn keyed_button(
         ButtonState::disabled_if(!enabled),
     )
     .aria_label(label.clone())
-    .rounded(px(11.))
-    .text_size(scaled(14.))
     .h_auto()
     .min_h(px(theme::TOUCH_TARGET_PT))
     .max_w_full()
@@ -160,7 +163,7 @@ pub(super) fn diff_text(text: &str) -> StyledText {
 
 fn note_text(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(scaled(13.))
+        .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
         .text_color(theme::rambutan_400())
         .child(text.into())
 }
@@ -206,24 +209,9 @@ impl Companion {
             &thread.project
         };
         let agent = super::tools::model_name(&thread.model);
-        // Give the title the full line before the status can squeeze it down to a few letters.
+        // Keep the full title width for long statuses and Dynamic Type.
         let stacked = bruhs_ui::zoom::zoom() >= 1.3;
-        let mut title = div()
-            .when(!stacked, |r| r.flex_1())
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .whitespace_normal()
-                    .when(!stacked, |d| d.line_clamp(2))
-                    .line_height(relative(1.35))
-                    .text_size(scaled(16.))
-                    .text_color(theme::rambutan_100())
-                    .child(thread.title.clone()),
-            );
-        if let Some(draft) = draft {
+        let detail = if let Some(draft) = draft {
             let preview: String = draft
                 .trim_start()
                 .lines()
@@ -232,47 +220,67 @@ impl Companion {
                 .chars()
                 .take(90)
                 .collect();
-            title = title.child(
-                div()
-                    .text_ellipsis()
-                    .text_size(scaled(13.))
-                    .text_color(theme::persimmon_400())
-                    .child(format!("Draft · {preview}")),
-            );
+            format!("Draft · {preview}")
         } else if !show_project && !thread.branch.is_empty() {
-            title = title.child(
-                div()
-                    .text_ellipsis()
-                    .text_size(scaled(13.))
-                    .text_color(theme::rambutan_400())
-                    .child(thread.branch.clone()),
-            );
-        }
-        let mark = |row: Div| {
-            row.when(show_project, |r| {
-                r.child(super::inbox::project_mark(&thread.project))
+            thread.branch.clone()
+        } else {
+            project.to_owned()
+        };
+        let info = div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX))
+            .text_color(if draft.is_some() {
+                theme::persimmon_400()
+            } else {
+                theme::rambutan_400()
             })
             .when(pinned, |r| {
                 r.child(super::tools::glyph(icons::PIN, 14., theme::persimmon_400()))
             })
-        };
-        let meta = div()
-            .flex_none()
-            .flex()
-            .when(stacked, |r| mark(r.items_center().gap(px(8.))))
-            .when(!stacked, |r| r.flex_col().items_end().gap(px(5.)))
-            .child(super::inbox::status(thread, now_ms()))
             .when(!thread.model.is_empty(), |r| {
-                r.child(super::tools::provider_mark(&thread.model, 16.))
-            });
+                r.child(super::tools::provider_mark(&thread.model, 14.))
+            })
+            .child(div().min_w_0().truncate().child(detail));
+        let meta = super::inbox::status(thread, now_ms(), &age).flex_none();
+        let description = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .whitespace_normal()
+                    .when(!stacked, |d| d.line_clamp(2))
+                    .line_height(relative(1.35))
+                    .text_size(scaled(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::rambutan_100())
+                    .child(thread.title.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .when(stacked, |r| r.flex_col().items_start().gap_1())
+                    .child(info)
+                    .child(meta),
+            );
         let card = div()
             .w_full()
             .min_w_0()
             .flex()
-            .when(stacked, |r| r.flex_col().gap(px(5.)))
-            .when(!stacked, |r| mark(r.items_start().gap(px(8.))))
-            .child(title)
-            .child(meta);
+            .items_center()
+            .gap_3()
+            .when(show_project && !stacked, |r| {
+                r.child(super::inbox::project_mark(&thread.project))
+            })
+            .child(description);
         let control = web_button(
             SharedString::from(format!("thread-{id}")),
             WebButtonVariant::Ghost,
@@ -291,7 +299,7 @@ impl Companion {
         .min_h(px(theme::TOUCH_TARGET_PT))
         .h_auto()
         .px_0()
-        .py(px(10.))
+        .py(px(14.))
         .justify_start()
         .child(card);
         thread_container(index).child(activate_control(control, true, cx, move |s, w, cx| {
@@ -300,12 +308,30 @@ impl Companion {
     }
     pub(super) fn back(&mut self, w: &mut Window, cx: &mut Context<'_, Self>) {
         w.blur(cx);
+        if self.dismiss_usage_filters(cx) {
+            return;
+        }
         if self.tray.take().is_some() {
             cx.notify();
             return;
         }
+        if self.creating || self.access {
+            if let Some(picker) = self.pages.picker.take() {
+                self.pages.model_load = None;
+                if matches!(picker, creation::Picker::Model { resume_draft: true }) {
+                    self.draft.focus(w, cx);
+                }
+                cx.notify();
+                return;
+            }
+        }
         if self.expired {
             self.select(None, w, cx);
+            return;
+        }
+        if self.access && std::mem::take(&mut self.pages.sharing) {
+            self.removal = None;
+            cx.notify();
             return;
         }
         if self.access {
@@ -314,7 +340,15 @@ impl Companion {
             cx.notify();
             return;
         }
-        if std::mem::take(&mut self.creating) || self.linked.take().is_some() {
+        if self.creating || self.linked.is_some() {
+            self.speech.cancel();
+            self.creating = self
+                .linked
+                .take()
+                .is_some_and(|link| link.from_new_thread && link.first_message.is_some());
+            if !self.creating {
+                self.draft.set_placeholder("Message Bruhs", w, cx);
+            }
             self.status = None;
             cx.notify();
             return;
@@ -322,6 +356,7 @@ impl Companion {
         self.speech.cancel();
         self.cancel();
         self.status = None;
+        self.terminal_text.set_value("", w, cx);
         if self.text.take().is_none()
             && self.thread.take().is_none()
             && self.task_form.take().is_none()
@@ -352,6 +387,12 @@ impl Companion {
             async move {
                 let page = match &request {
                     Source::Diff => TextSource::Diff,
+                    Source::Terminal => {
+                        return Err(Failure::new(
+                            FailureKind::Invalid,
+                            "Reopen the active terminal.",
+                        ))
+                    }
                     Source::Message(index, reference) => TextSource::Message {
                         index: *index,
                         reference,
@@ -363,15 +404,29 @@ impl Companion {
                 c.text(&thread, offset, revision.as_deref(), page).await
             },
             move |s, page, window, cx| {
-                window.blur(cx);
-                s.text = Some(Reader {
-                    source,
-                    page,
-                    previous,
-                })
+                s.show_reader(
+                    Reader {
+                        source,
+                        page,
+                        previous,
+                    },
+                    window,
+                    cx,
+                );
             },
         );
     }
+    pub(super) fn show_reader(
+        &mut self,
+        reader: Reader,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        window.blur(cx);
+        self.speech.cancel();
+        self.text = Some(reader);
+    }
+
     fn composer(&self, window: &Window, cx: &Context<'_, Self>) -> Div {
         let footer = div()
             .flex()
@@ -409,7 +464,7 @@ impl Companion {
                 .child(div().flex_1().min_w_0().text_size(scaled(14.)).child(title))
                 .child(
                     div()
-                        .text_size(scaled(13.))
+                        .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
                         .text_color(theme::rambutan_300())
                         .child("Details"),
                 )
@@ -454,7 +509,10 @@ impl Companion {
                             .items_center()
                             .gap_3()
                             .mb_1()
-                            .child(note_text(format!("Worked for {span}")).text_size(scaled(12.)))
+                            .child(
+                                note_text(format!("Worked for {span}"))
+                                    .text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX)),
+                            )
                             .child(div().flex_1().h(px(1.)).bg(theme::longan_800())),
                     );
                 }
@@ -480,7 +538,7 @@ impl Companion {
                 .line_height(relative(1.5))
                 .when(user, |bubble| {
                     bubble
-                        .rounded(px(17.))
+                        .rounded(scaled(bruhs_ui::card::CARD_RADIUS_PX))
                         .rounded_br(px(6.))
                         .px_3()
                         .py_2()
@@ -534,10 +592,10 @@ impl Companion {
                     ButtonState::Enabled,
                 )
                 .aria_label(format!("{time}, message options"))
-                .min_h(px(44.))
+                .min_h(px(theme::TOUCH_TARGET_PT))
                 .gap_2()
                 .px_1()
-                .child(note_text(time).text_size(scaled(12.)))
+                .child(note_text(time).text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX)))
                 .child(if copied {
                     super::tools::glyph(icons::CHECK, 16., theme::pandan_300())
                 } else {
@@ -635,6 +693,9 @@ impl Companion {
     fn connected(&self, cx: &Context<'_, Self>) -> Div {
         let mut pane = div().flex().flex_col().gap_3();
         if self.access {
+            if self.has_dock() && !self.pages.sharing {
+                return self.settings_page(pane, cx);
+            }
             return self.access_page(pane, cx);
         }
         if self.creating {
@@ -693,11 +754,24 @@ impl Companion {
                     .child(label("empty-diff", "No changes to show."))
                     .into_any_element(),
                 Source::Diff => super::diff::page(&text.page.text),
+                Source::Terminal => div()
+                    .id("terminal-screen")
+                    .overflow_x_scroll()
+                    .font_family(theme::FontFace::Code)
+                    .text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX))
+                    .whitespace_nowrap()
+                    .child(text.page.text.clone())
+                    .into_any_element(),
                 _ => body
                     .text_size(scaled(15.))
                     .child(label("page-text", text.page.text.clone()))
                     .into_any_element(),
             });
+            if matches!(text.source, Source::Terminal) {
+                if let Ok(id) = text.page.revision.parse() {
+                    pane = pane.child(self.terminal_controls(id, cx));
+                }
+            }
             if text.page.source_truncated {
                 pane = pane.child(feedback(
                     "reader-truncated",
@@ -877,10 +951,8 @@ impl Companion {
             )));
         }
         Some(
-            div()
+            bruhs_ui::card::card(bruhs_ui::card::CardVariant::Subtle)
                 .p_3()
-                .rounded(px(12.))
-                .bg(theme::longan_900())
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -962,9 +1034,12 @@ impl Render for Companion {
         bruhs_ui::zoom::set_zoom(bruhs_device::text_scale(), cx);
         bruhs_ui::motion::set_reduced_motion(bruhs_device::reduce_motion(), cx);
         self.sync_question(window, cx);
-        let insets = window.insets().effective();
+        let insets = page_insets(window.insets(), cfg!(target_os = "ios") && self.has_dock());
         let height = window.viewport_size().height - insets.top - insets.bottom;
-        let pane = if self.selected.is_some() {
+        let waiting = self.waiting_for_computer();
+        let pane = if waiting {
+            self.connection_view(cx)
+        } else if self.selected.is_some() {
             self.connected(cx)
         } else {
             self.home(height - px(2. * PAGE_INSET_PT), cx)
@@ -1013,15 +1088,25 @@ impl Render for Companion {
         if let Some(recovery) = self.recovery_control(cx) {
             footer = footer.child(div().px(px(PAGE_INSET_PT)).py_1().child(recovery));
         }
-        if self.is_directory() {
-            if !super::inbox::large_type() {
+        if self.has_dock() {
+            if self.creating && self.pages.picker.is_none() {
+                footer = footer.child(self.creation_composer(window, cx));
+            }
+            if !waiting && self.editing_usage_filters() {
+                footer = footer.child(self.apply_filters_button(cx));
+            }
+            if self.is_directory() && !super::inbox::large_type() {
                 if let Some(section) = self.working_section(Some(height * 0.26), cx) {
                     footer = footer.child(section);
                 }
             }
-            footer = footer.child(self.directory_controls(cx));
-        } else if self.creating && !self.access {
-            footer = footer.child(self.create_action(cx));
+            // The keyboard takes the place of the tabs while writing a new
+            // prompt. Keep them available on every other page and picker.
+            if self.creating && self.pages.picker.is_none() && window.insets().ime.bottom > px(0.) {
+                footer = footer.pb(px(8.));
+            } else {
+                footer = footer.child(self.directory_controls(cx));
+            }
         }
         if thread_open {
             if self.transcript.max_offset().y + self.transcript.offset().y > px(60.) {
@@ -1047,14 +1132,22 @@ impl Render for Companion {
             footer = footer.child(self.composer(window, cx));
         }
         // Keep the transcript reachable with the keyboard open or accessibility-sized text.
-        let scroll_footer = if self.is_directory() {
+        let scroll_footer = if self.has_dock()
+            && (!self.is_directory() || self.filter == directory::Filter::Usage)
+        {
+            false
+        } else if self.is_directory() {
             height < px(320.)
         } else {
             bruhs_ui::zoom::css_px(height) < if self.tray.is_some() { 560. } else { 310. }
         };
         let page_id = if self.selected.is_some() {
-            if self.access {
+            if self.access && self.has_dock() && !self.pages.sharing {
+                "mobile-settings"
+            } else if self.access {
                 "connection-details"
+            } else if self.creating && self.pages.picker.is_some() {
+                "new-thread-picker"
             } else if self.creating {
                 "new-thread"
             } else if self.linked.is_some() {
@@ -1067,6 +1160,8 @@ impl Render for Companion {
                 "new-task"
             } else if self.task_id.is_some() {
                 "task-detail"
+            } else if self.filter == directory::Filter::Usage {
+                "usage"
             } else {
                 "mobile-content"
             }
@@ -1077,16 +1172,38 @@ impl Render for Companion {
             (Some(reader), "reader") => ElementId::from(("reader-page", reader.page.offset)),
             _ => ElementId::from(page_id),
         };
-        let mut scroll = div()
-            .id(scroll_id)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .when(thread_open, |scroll| scroll.track_scroll(&self.transcript))
-            .when(self.is_directory(), |scroll| {
-                scroll.track_scroll(&self.directory_scroll)
-            })
-            .child(content);
+        // Auto margins center the welcome state but collapse to zero once
+        // the content overflows (short windows, keyboard, or large type).
+        let centered =
+            (waiting && !scroll_footer) || (self.creating && self.pages.picker.is_none());
+        let mut scroll = if self.has_dock() {
+            // Give Voice Control distinct names for the destination and
+            // its contents. Tapping the panel can open a row under its center.
+            bruhs_ui::tabs::tab_panel(
+                scroll_id,
+                if self.creating {
+                    "New thread"
+                } else {
+                    ["Thread content", "Usage report", "App preferences"][self.active_tab()]
+                },
+            )
+        } else {
+            div().id(scroll_id)
+        }
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .when(thread_open, |scroll| scroll.track_scroll(&self.transcript))
+        .when(self.has_dock(), |scroll| {
+            scroll
+                .track_scroll(&self.directory_scroll)
+                .vertical_scrollbar(&self.directory_scroll)
+        })
+        .when(centered, |el| el.flex().flex_col())
+        .when(self.creating && self.pages.picker.is_none(), |el| {
+            el.on_mouse_down(MouseButton::Left, |_, w, cx| w.blur(cx))
+        })
+        .child(content.flex_none().when(centered, |el| el.my_auto()));
         let mut detail = div()
             .flex_1()
             .min_w_0()
@@ -1107,6 +1224,7 @@ impl Render for Companion {
             .bg(theme::longan_950())
             .text_color(theme::rambutan_100())
             .font_family(theme::FontFace::Interface)
+            .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
             .pt(insets.top)
             .pb(insets.bottom)
             .pl(insets.left)
@@ -1139,6 +1257,21 @@ impl Render for Companion {
 #[cfg(test)]
 mod tests {
     use super::{thread_age, Companion, MobileThread, MobileThreadState, MobileTurn};
+
+    #[test]
+    fn mobile_dock_lowers_only_the_home_indicator_margin() {
+        use super::{page_insets, px, WindowInsets};
+        let mut window = WindowInsets::default();
+        window.safe_area.top = px(62.);
+        window.safe_area.bottom = px(34.);
+        assert_eq!(page_insets(window.clone(), false), window.effective());
+        let dock = page_insets(window.clone(), true);
+        assert_eq!(dock.top, px(62.));
+        assert_eq!(dock.bottom, px(8.));
+        window.ime.bottom = px(320.);
+        assert_eq!(page_insets(window, true).bottom, px(320.));
+        assert_eq!(page_insets(WindowInsets::default(), true).bottom, px(0.));
+    }
 
     #[test]
     fn only_completed_replies_show_done_and_requests_take_priority() {

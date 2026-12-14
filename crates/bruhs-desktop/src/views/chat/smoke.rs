@@ -90,7 +90,7 @@ impl ChatView {
             .iter()
             .rev()
             .find(|message| matches!(message.role, MessageRole::User))
-            .map(|message| message.content.clone())
+            .map(|message| message.content.to_string())
             .unwrap_or_default()
     }
 
@@ -100,7 +100,7 @@ impl ChatView {
             .iter()
             .rev()
             .find(|message| matches!(message.role, MessageRole::Assistant))
-            .map(|message| message.content.clone())
+            .map(|message| message.content.to_string())
             .unwrap_or_default()
     }
 }

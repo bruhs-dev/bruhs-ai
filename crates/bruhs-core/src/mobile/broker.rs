@@ -11,8 +11,13 @@ mod tests;
 pub struct MobileResponder<T> {
     sender: oneshot::Sender<MobileResult<T>>,
     _permit: OwnedSemaphorePermit,
+    changes: Option<tokio::sync::watch::Sender<()>>,
 }
 impl<T> MobileResponder<T> {
+    /// The UI holds this until the live reader disconnects. No chat data crosses this channel.
+    pub fn take_changes(&mut self) -> Option<tokio::sync::watch::Sender<()>> {
+        self.changes.take()
+    }
     pub fn is_closed(&self) -> bool {
         self.sender.is_closed()
     }
@@ -72,6 +77,14 @@ impl MobileBroker {
         lease: MobileLease,
         read: MobileRead,
     ) -> MobileResult<MobileReadReply> {
+        self.read_observing(lease, read, None).await
+    }
+    pub(super) async fn read_observing(
+        &self,
+        lease: MobileLease,
+        read: MobileRead,
+        changes: Option<tokio::sync::watch::Sender<()>>,
+    ) -> MobileResult<MobileReadReply> {
         let scope = read.scope();
         lease.check(scope)?;
         let (respond, receive) = {
@@ -85,6 +98,7 @@ impl MobileBroker {
                 MobileResponder {
                     sender,
                     _permit: permit,
+                    changes,
                 },
                 receive,
             )
@@ -128,6 +142,7 @@ impl MobileBroker {
                 MobileResponder {
                     sender,
                     _permit: permit,
+                    changes: None,
                 },
                 receive,
             )
@@ -177,6 +192,7 @@ impl MobileBroker {
                 respond: MobileResponder {
                     sender,
                     _permit: permit,
+                    changes: None,
                 },
             })
             .map_err(|_| MobileError::Unavailable)?;

@@ -30,15 +30,20 @@ use tokio::runtime::Runtime;
 
 mod composer;
 mod connections;
+mod creation;
 mod diff;
 mod directory;
 mod inbox;
 mod links;
 mod media;
+mod models;
 mod navigation;
+mod offline;
+mod pages;
 mod question;
 mod render;
 mod reply;
+mod settings;
 mod tools;
 use question::QuestionForm;
 mod tasks;
@@ -48,6 +53,7 @@ const DEVELOPMENT: bool = cfg!(debug_assertions);
 
 #[derive(Clone)]
 enum Source {
+    Terminal,
     Diff,
     Message(usize, String),
     QuestionLink(String, MobileQuestion),
@@ -66,6 +72,7 @@ enum ConnectionPage {
     Manual,
     Paste,
     Task,
+    Relay,
     Review(Arc<Pairing>),
 }
 
@@ -73,6 +80,7 @@ pub struct Companion {
     runtime: Runtime,
     speech: media::Speech,
     transport: ClientResult<HttpsTransport>,
+    relay_origin: Option<String>,
     vault: Vault<DeviceStore>,
     hosts: Vec<Host>,
     selected: Option<Host>,
@@ -83,16 +91,22 @@ pub struct Companion {
     directory_scroll: ScrollHandle,
     connection_page: ConnectionPage,
     pairing_art: Option<Arc<RenderImage>>,
+    brand_mark: Option<Arc<RenderImage>>,
+    offline_art: Option<Arc<RenderImage>>,
     address: TextField,
     token: TextField,
+    terminal_text: TextField,
     draft: TextField,
     drafts: Drafts,
     session: Option<MobileSessionInfo>,
     threads: Vec<MobileThread>,
     search: TextField,
     repository: TextField,
+    project_search: TextField,
+    pages: pages::Pages,
+    source: creation::SourceChoice,
     creating: bool,
-    new_agent: Option<bruhs_models::agent::AgentProvider>,
+    new_model: Option<bruhs_models::runtime_models::ModelChoice>,
     collapsed: std::collections::BTreeSet<(u8, String)>,
     message_actions: Option<usize>,
     copied: CopyFeedback,
@@ -118,6 +132,9 @@ pub struct Companion {
     operation: Option<tokio::task::AbortHandle>,
     generation: u64,
     foreground: bool,
+    feed: Option<Task<()>>,
+    retry_feed: Option<std::time::Instant>,
+    session_at: Option<std::time::Instant>,
     _subscriptions: Vec<Subscription>,
 }
 fn now_ms() -> i64 {
@@ -130,11 +147,24 @@ fn now_ms() -> i64 {
 impl Companion {
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let mut vault = Vault::new(DeviceStore, DEVELOPMENT);
-        let (hosts, last_host, status) =
-            match vault.cleanup_removed().and_then(|()| vault.launch_hosts()) {
-                Ok((hosts, last)) => (hosts, last, None),
-                Err(e) => (Vec::new(), None, Some((BannerTone::Error, e.to_string()))),
-            };
+        if let Ok(choice) = vault.appearance() {
+            cx.set_global(crate::AppearanceChoice(choice));
+            crate::sync_appearance(window, cx);
+        }
+        let launch = vault.cleanup_removed().and_then(|()| vault.launch_hosts());
+        Self::from_launch(vault, launch, window, cx)
+    }
+
+    fn from_launch(
+        vault: Vault<DeviceStore>,
+        launch: ClientResult<(Vec<Host>, Option<Uuid>)>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let (hosts, last_host, status) = match launch {
+            Ok((hosts, last)) => (hosts, last, None),
+            Err(e) => (Vec::new(), None, Some((BannerTone::Error, e.to_string()))),
+        };
         let address = TextField::new(false, window, cx);
         address.set_placeholder("Paste pairing link", window, cx);
         let address_changed = address.subscribe(cx, |_: &mut Self, event, cx| {
@@ -151,8 +181,22 @@ impl Companion {
                 cx.notify();
             }
         });
+        let project_search = TextField::new(false, window, cx);
+        project_search.set_placeholder("Search projects", window, cx);
+        let project_changed = project_search.subscribe(cx, |_: &mut Self, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let repository = TextField::new(false, window, cx);
         repository.set_placeholder("owner/repository", window, cx);
+        let repository_changed = repository.subscribe(cx, |_: &mut Self, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let terminal_text = TextField::new(false, window, cx);
+        terminal_text.set_placeholder("Type text, then send", window, cx);
         let token = TextField::new(false, window, cx);
         token.set_placeholder("Task host token", window, cx);
         if let TextField::Line(field) = &token {
@@ -165,6 +209,8 @@ impl Companion {
         let changed = draft.subscribe(cx, |this: &mut Self, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.save_draft(cx);
+                cx.notify();
+            } else if this.creating && matches!(event, InputEvent::Focus | InputEvent::Blur) {
                 cx.notify();
             }
         });
@@ -184,7 +230,17 @@ impl Companion {
                 .timer(Duration::from_millis(REFRESH_MS))
                 .await;
             if view
-                .update_in(cx, |this, window, cx| this.refresh(window, cx))
+                .update_in(cx, |this, window, cx| {
+                    if this.feed.is_none()
+                        || this.pending.is_some()
+                        || !this.online
+                        || this
+                            .session_at
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(8))
+                    {
+                        this.refresh(window, cx);
+                    }
+                })
                 .is_err()
             {
                 break;
@@ -196,6 +252,14 @@ impl Companion {
             .iter()
             .find(|host| Some(host.id) == last_host)
             .cloned();
+        let mut relay_origin = None;
+        let transport = vault.relay().and_then(|profile| match profile {
+            Some(p) => {
+                relay_origin = Some(p.origin().to_owned());
+                HttpsTransport::with_relay(&p)
+            }
+            None => HttpsTransport::new(),
+        });
         let mut companion = Self {
             speech: media::Speech::new(),
             runtime: tokio::runtime::Builder::new_multi_thread()
@@ -203,7 +267,8 @@ impl Companion {
                 .enable_all()
                 .build()
                 .expect("mobile I/O runtime"),
-            transport: HttpsTransport::new(),
+            transport,
+            relay_origin,
             vault,
             hosts,
             selected: None,
@@ -214,16 +279,22 @@ impl Companion {
             directory_scroll: ScrollHandle::new(),
             connection_page: ConnectionPage::Home,
             pairing_art,
+            brand_mark: creation::brand_mark(window, cx),
+            offline_art: offline::art(window, cx),
             address,
             token,
+            terminal_text,
             draft,
             drafts: Drafts::new(),
             session: None,
             threads: vec![],
             search,
             repository,
+            project_search,
+            pages: Default::default(),
+            source: Default::default(),
             creating: false,
-            new_agent: None,
+            new_model: None,
             collapsed: Default::default(),
             message_actions: None,
             copied: CopyFeedback::default(),
@@ -249,7 +320,17 @@ impl Companion {
             operation: None,
             generation: 0,
             foreground: true,
-            _subscriptions: vec![changed, address_changed, search_changed, activation],
+            feed: None,
+            retry_feed: None,
+            session_at: None,
+            _subscriptions: vec![
+                changed,
+                address_changed,
+                search_changed,
+                project_changed,
+                repository_changed,
+                activation,
+            ],
         };
         if resume.is_some() {
             companion.select(resume, window, cx);
@@ -283,6 +364,8 @@ impl Companion {
     }
     fn cancel(&mut self) {
         self.generation += 1;
+        self.feed = None;
+        self.retry_feed = None;
         if let Some(task) = self.operation.take() {
             task.abort();
         }
@@ -326,6 +409,17 @@ impl Companion {
     fn request_failed(&mut self, error: Failure, w: &mut Window, cx: &mut Context<'_, Self>) {
         self.online = false;
         self.session = None;
+        // A failed background read is connection state. Never replace a
+        // command's delivery warning or a pairing failure with a retry.
+        self.inbox.waiting_for_retry = false;
+        self.inbox.disconnected = error.kind == FailureKind::Network
+            && error.delivery.is_none()
+            && self.pending.is_none()
+            && self.has_dock()
+            && !self.creating;
+        if self.inbox.disconnected {
+            return;
+        }
         if error.kind == FailureKind::Unauthorized {
             if let Some(host) = self.selected.clone() {
                 let cleared = self
@@ -403,6 +497,7 @@ impl Companion {
                     expires_at_ms: Some(r.device.expires_at_ms),
                     pin: p.pin.map(|pin| pin.to_string()),
                     addresses: p.addresses.clone(),
+                    peer: p.paired_peer(r.relay_token)?,
                 })
             },
             Self::save_host,
@@ -419,6 +514,7 @@ impl Companion {
                 expires_at_ms: None,
                 pin: None,
                 addresses: Vec::new(),
+                peer: None,
             };
             let t = self
                 .transport
@@ -482,11 +578,14 @@ impl Companion {
         self.threads.clear();
         self.filter = directory::Filter::Recent;
         self.inbox = Default::default();
+        self.pages = Default::default();
+        self.source = Default::default();
+        self.project_search.set_value("", w, cx);
         self.tray = None;
         self.search.set_value("", w, cx);
         self.repository.set_value("", w, cx);
         self.creating = false;
-        self.new_agent = None;
+        self.new_model = None;
         self.collapsed.clear();
         self.message_actions = None;
         self.thread_limit = PAGE_SIZE;
@@ -551,7 +650,7 @@ impl Companion {
             return;
         }
         let thread = self.thread.as_ref().map(|s| s.thread.id.clone());
-        let reading = self.text.is_some();
+        let reading = self.text.is_some() || self.feed.is_some();
         let read_catalog = self
             .catalog_at
             .is_none_or(|last| last.elapsed() >= Duration::from_secs(8));
@@ -615,29 +714,29 @@ impl Companion {
                     .contains(&MobileScope::Prompt)
                     .then_some(session.device.expires_at_ms);
                 this.session = Some(session);
+                this.session_at = Some(std::time::Instant::now());
+                if matches!(
+                    this.text.as_ref().map(|t| &t.source),
+                    Some(Source::Terminal)
+                ) && this.feed.is_none()
+                    && this
+                        .retry_feed
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+                {
+                    this.watch_terminal(w, cx);
+                }
+                this.load_page(cx);
                 this.online = true;
+                this.inbox.disconnected = false;
+                this.inbox.retry_at = None;
+                this.inbox.waiting_for_retry = false;
                 if let Some(page) = page {
                     this.threads = page;
                     this.catalog_at = Some(std::time::Instant::now());
                 }
-                if let Some(mut snapshot) = snapshot {
-                    if let Some(old) = &this.thread {
-                        let first = snapshot.messages.first().map(|m| m.index);
-                        if let Some(first) = first {
-                            let mut earlier: Vec<_> = old
-                                .messages
-                                .iter()
-                                .filter(|m| m.index < first)
-                                .cloned()
-                                .collect();
-                            if !earlier.is_empty() {
-                                earlier.append(&mut snapshot.messages);
-                                snapshot.messages = earlier;
-                                snapshot.next_before = old.next_before;
-                            }
-                        }
-                    }
-                    this.thread = Some(snapshot);
+                if let Some(snapshot) = snapshot {
+                    this.follow(&snapshot, cx);
+                    this.merge_snapshot(snapshot);
                 }
                 if let Some(id) = created {
                     this.open_thread(id, w, cx);
@@ -647,6 +746,77 @@ impl Companion {
             },
         );
     }
+    fn merge_snapshot(&mut self, mut snapshot: MobileThreadSnapshot) {
+        if let Some(old) = &self.thread {
+            let first = snapshot.messages.first().map(|m| m.index);
+            if let Some(first) = first {
+                let mut earlier: Vec<_> = old
+                    .messages
+                    .iter()
+                    .filter(|m| m.index < first)
+                    .cloned()
+                    .collect();
+                if !earlier.is_empty() {
+                    earlier.append(&mut snapshot.messages);
+                    snapshot.messages = earlier;
+                    snapshot.next_before = old.next_before;
+                }
+            }
+        }
+        self.thread = Some(snapshot);
+    }
+    fn follow(&mut self, snapshot: &MobileThreadSnapshot, cx: &mut Context<'_, Self>) {
+        if self.feed.is_some()
+            || self
+                .retry_feed
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+        {
+            return;
+        }
+        let Some(client) = self.client() else { return };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let generation = self.generation;
+        let initial = snapshot.clone();
+        let id = initial.thread.id.clone();
+        self.runtime.spawn(async move {
+            client.follow_thread(initial, tx).await;
+        });
+        self.feed = Some(cx.spawn(async move |this, cx| loop {
+            let update = rx.recv().await;
+            let keep = this.update_in(cx, |this, w, cx| {
+                if generation != this.generation
+                    || this.thread.as_ref().is_none_or(|t| t.thread.id != id)
+                {
+                    return false;
+                }
+                if let Some(Ok(snapshot)) = update {
+                    this.merge_snapshot(snapshot);
+                    cx.notify();
+                    return true;
+                }
+                this.feed = None;
+                this.retry_feed = Some(std::time::Instant::now());
+                if matches!(
+                    update,
+                    Some(Err(bruhs_mobile_client::client::FeedError::Revoked))
+                ) {
+                    this.request_failed(
+                        Failure::new(
+                            FailureKind::Unauthorized,
+                            "The computer ended this pairing. Pair again.",
+                        ),
+                        w,
+                        cx,
+                    );
+                    cx.notify();
+                }
+                false
+            });
+            if !matches!(keep, Ok(true)) {
+                break;
+            }
+        }));
+    }
     fn open_thread(&mut self, id: String, window: &mut Window, cx: &mut Context<'_, Self>) {
         window.blur(cx);
         self.cancel();
@@ -654,22 +824,59 @@ impl Companion {
         self.run(
             cx,
             async move { c.thread(&id, None).await },
-            |this, s, w, cx| {
-                this.draft.set_value(
-                    this.drafts.get(&s.thread.id).cloned().unwrap_or_default(),
-                    w,
-                    cx,
-                );
-                this.message_actions = None;
-                this.tray = None;
-                this.transcript = ScrollHandle::new();
-                this.transcript.scroll_to_bottom();
-                this.thread = Some(s);
-                this.linked = None;
-                this.status = None;
-            },
+            Self::show_thread,
         );
     }
+
+    fn show_thread(
+        &mut self,
+        snapshot: MobileThreadSnapshot,
+        w: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        // A sidebar switch can replace the composer without going through Back.
+        self.speech.cancel();
+        self.draft.set_placeholder("Message Bruhs", w, cx);
+        let first = self
+            .linked
+            .as_ref()
+            .and_then(|link| link.initial_prompt(&snapshot.thread.id))
+            .map(|(text, send)| (text.to_owned(), send));
+        let id = snapshot.thread.id.clone();
+        let empty = snapshot.messages.is_empty() && snapshot.next_before.is_none();
+        self.draft.set_value(
+            self.drafts
+                .get(&snapshot.thread.id)
+                .cloned()
+                .unwrap_or_default(),
+            w,
+            cx,
+        );
+        self.message_actions = None;
+        self.tray = None;
+        self.transcript = ScrollHandle::new();
+        self.transcript.scroll_to_bottom();
+        self.follow(&snapshot, cx);
+        self.thread = Some(snapshot);
+        self.linked = None;
+        self.status = None;
+        if let Some((text, send)) = first {
+            let occupied = !self.draft.value(cx).is_empty();
+            self.append_to_draft("\n", &text, w, cx);
+            if send && !occupied && empty && self.status.is_none() && self.can_send_now() {
+                self.send(
+                    MobileAction::Prompt {
+                        thread_id: id,
+                        text,
+                    },
+                    cx,
+                );
+            } else if self.status.is_none() {
+                self.status = Some((BannerTone::Info, "Review your draft before sending.".into()));
+            }
+        }
+    }
+
     fn save_draft(&mut self, cx: &App) {
         let key = self
             .thread
@@ -761,6 +968,20 @@ impl Companion {
         }
         if let Some(link) = &mut self.linked {
             link.receipt(cmd, &r);
+        }
+        if let MobileAction::SetModel {
+            thread_id, model, ..
+        } = &cmd.action
+        {
+            if matches!(r.outcome, MobileCommandOutcome::Accepted { .. }) {
+                if let Some(t) = self.thread.as_mut().filter(|t| t.thread.id == *thread_id) {
+                    t.model.clone_from(model);
+                    t.thread.model.clone_from(model);
+                }
+                if let Some(t) = self.threads.iter_mut().find(|t| t.id == *thread_id) {
+                    t.model.clone_from(model);
+                }
+            }
         }
         if let MobileAction::Prompt { thread_id, text } = &cmd.action {
             if matches!(r.outcome, MobileCommandOutcome::Accepted { .. })

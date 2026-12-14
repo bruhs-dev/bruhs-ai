@@ -463,7 +463,7 @@ impl Workspace {
             .iter()
             .rev()
             .find(|message| message.role == MessageRole::User)
-            .map(|message| message.content.clone())
+            .map(|message| message.content.to_string())
             .unwrap_or_default();
         let sender_title = sender_chat.thread_title.clone();
         let place = (
@@ -897,7 +897,7 @@ mod tests {
 
     fn reply(text: &str, state: TurnState) -> Message {
         let mut message = Message::assistant_streaming(0, None);
-        message.content = text.to_string();
+        message.content = text.into();
         message.state = state;
         message
     }

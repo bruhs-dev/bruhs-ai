@@ -627,6 +627,46 @@ impl Focusable for TerminalView {
 }
 
 impl TerminalView {
+    pub(crate) fn remote_input(
+        &self,
+        session: bruhs_models::Uuid,
+        input: &bruhs_models::mobile::TerminalInput,
+    ) -> bruhs_core::mobile::MobileResult<()> {
+        use bruhs_core::mobile::MobileError;
+        use bruhs_models::mobile::TerminalInput as Key;
+        if self.info.id != session.to_string() || !input.valid() {
+            return Err(MobileError::Conflict(
+                "The active terminal or input changed. Check the screen before sending.".into(),
+            ));
+        }
+        let cursor = if self.term.mode().contains(TermMode::APP_CURSOR) {
+            b'O'
+        } else {
+            b'['
+        };
+        let bytes = match input {
+            Key::Text(value) => paste_bytes(value, *self.term.mode()),
+            Key::Enter => vec![13],
+            Key::Tab => vec![9],
+            Key::Escape => vec![27],
+            Key::Interrupt => vec![3],
+            Key::Backspace => vec![127],
+            Key::Up => vec![27, cursor, b'A'],
+            Key::Down => vec![27, cursor, b'B'],
+            Key::Right => vec![27, cursor, b'C'],
+            Key::Left => vec![27, cursor, b'D'],
+        };
+        self.manager
+            .as_ref()
+            .ok_or(MobileError::Unavailable)?
+            .write(&self.info.id, &bytes)
+            .map_err(|_| MobileError::Unavailable)
+    }
+
+    pub(crate) fn shared_screen(&self) -> Option<String> {
+        bruhs_terminal::visible_text(&self.term, bruhs_models::mobile::RESPONSE_BYTES - 128)
+    }
+
     /// Attach to a live session: replay its scrollback, then stream.
     pub fn new(
         info: TerminalInfo,

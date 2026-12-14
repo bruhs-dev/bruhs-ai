@@ -5,7 +5,7 @@
 
 use super::sidebar_ui::{SIDEBAR_CONTROLS_X_PADDING_PX, SIDEBAR_SECTION_LABEL_INSET_PX};
 use super::*;
-use bruhs_models::{InboxAccount, InboxAccountRow, InboxCounts, InboxDirectory, InboxFilter};
+use bruhs_models::{InboxAccount, InboxCounts, InboxDirectory, InboxFilter};
 
 const INBOX_SIDEBAR_GAP_PX: f32 = 2.0;
 const INBOX_SIDEBAR_ROW_BORDER_PX: f32 = 1.0;
@@ -75,28 +75,14 @@ pub(super) fn view_count(filter: InboxFilter, counts: InboxCounts) -> Option<usi
     .filter(|count| *count > 0)
 }
 
-/// What "All accounts" and each account count: what the chosen view
-/// holds for it, by the view's own rule, so the accounts add up to the view.
-fn account_counts(
-    directory: &InboxDirectory,
-    accounts: &[InboxAccountRow],
-    filter: InboxFilter,
-    now: i64,
-) -> (Option<usize>, Vec<Option<usize>>) {
-    (
-        view_count(filter, directory.counts(None, now)),
-        accounts
-            .iter()
-            .map(|row| view_count(filter, directory.counts(Some(&row.account), now)))
-            .collect(),
-    )
-}
-
 impl Workspace {
     /// The conversations' directory, refreshed after a save or when their
     /// number changes. A refresh reads every conversation again but keeps
     /// the search text of those whose text is unchanged.
-    pub(super) fn with_inbox_directory<R>(&self, read: impl FnOnce(&InboxDirectory) -> R) -> R {
+    pub(super) fn with_inbox_directory<R>(
+        &self,
+        read: impl FnOnce(&mut inbox_browse::Browse) -> R,
+    ) -> R {
         let mut cache = self.inbox_directory.borrow_mut();
         let current = cache
             .as_ref()
@@ -104,24 +90,17 @@ impl Workspace {
             && !self.inbox_directory_stale.get();
         if !current {
             let directory = match cache.take() {
-                Some((_, previous)) => previous.refresh(&self.inbox_conversations),
+                Some((_, previous)) => previous.directory.refresh(&self.inbox_conversations),
                 None => InboxDirectory::new(&self.inbox_conversations),
             };
-            *cache = Some((self.inbox_conversations.len(), directory));
+            *cache = Some((
+                self.inbox_conversations.len(),
+                inbox_browse::Browse::new(directory),
+            ));
             self.inbox_directory_stale.set(false);
         }
-        let (_, directory) = cache.as_ref().expect("the directory was just built");
+        let (_, directory) = cache.as_mut().expect("the directory was just built");
         read(directory)
-    }
-
-    /// The chosen account, while it still has a conversation.
-    pub(super) fn current_inbox_account(
-        &self,
-        accounts: &[InboxAccountRow],
-    ) -> Option<InboxAccount> {
-        self.inbox_account
-            .clone()
-            .filter(|account| accounts.iter().any(|row| row.account == *account))
     }
 
     fn choose_inbox_view(&mut self, filter: InboxFilter, cx: &mut Context<'_, Self>) {
@@ -154,19 +133,12 @@ impl Workspace {
         // Each account counts what the chosen view holds for it, by the
         // view's own rule, so the accounts add up to the view's count.
         let filter = self.inbox_filter;
-        let (accounts, counts, all_count, account_counts) =
-            self.with_inbox_directory(|directory| {
-                let accounts = directory.accounts();
-                let account = self.current_inbox_account(&accounts);
-                let (all_count, account_counts) = account_counts(directory, &accounts, filter, now);
-                (
-                    accounts,
-                    directory.counts(account.as_ref(), now),
-                    all_count,
-                    account_counts,
-                )
-            });
-        let account = self.current_inbox_account(&accounts);
+        let summary =
+            self.with_inbox_directory(|browse| browse.summary(&self.inbox_conversations, now));
+        let accounts = &summary.accounts;
+        let selected = summary.selected(self.inbox_account.as_ref());
+        let counts = summary.counts(selected);
+        let all_count = view_count(filter, summary.all);
         // The Email view is a mail client of its own: no view is chosen.
         let list_shown = !self.inbox_mail_visible;
         let views = div()
@@ -226,10 +198,10 @@ impl Workspace {
                                 format!("desktop-inbox-account-{index}"),
                                 account_icon(&row.account),
                                 SharedString::from(row.account.name().into_owned()),
-                                account_counts.get(index).copied().flatten(),
+                                view_count(filter, summary.each[index]),
                                 // A lone account is never narrowed to, so it
                                 // never reads as a second selection.
-                                list_shown && !only && account.as_ref() == Some(&row.account),
+                                list_shown && !only && selected == Some(index),
                                 cx,
                                 move |this, cx| {
                                     let account = (!only).then(|| chosen.clone());
@@ -427,7 +399,7 @@ pub(super) fn sidebar_section_heading(title: &'static str) -> Stateful<Div> {
 
 #[cfg(test)]
 mod account_count_tests {
-    use super::account_counts;
+    use super::{inbox_browse::Browse, view_count};
     use bruhs_models::{InboxConversation, InboxDirectory, InboxFilter, InboxMessage, InboxSource};
 
     #[test]
@@ -440,25 +412,35 @@ mod account_count_tests {
             item.set_archived(archived);
             item
         };
-        let directory = InboxDirectory::new(&[
+        let records = [
             conversation(InboxSource::Email, "mail-unread", true, false),
             conversation(InboxSource::Email, "mail-read", false, false),
             conversation(InboxSource::Slack, "slack-unread", true, false),
             conversation(InboxSource::Slack, "slack-archived", false, true),
-        ]);
-        let accounts = directory.accounts();
-        assert_eq!(accounts.len(), 2);
+        ];
+        let summary = Browse::new(InboxDirectory::new(&records)).summary(&records, 0);
+        assert_eq!(summary.accounts.len(), 2);
+        let account_counts = |filter| {
+            (
+                view_count(filter, summary.all),
+                summary
+                    .each
+                    .iter()
+                    .map(|counts| view_count(filter, *counts))
+                    .collect::<Vec<_>>(),
+            )
+        };
         let sum = |each: &[Option<usize>]| each.iter().flatten().sum::<usize>();
         // Inbox counts what is open, so the read mail counts too.
-        let (all, each) = account_counts(&directory, &accounts, InboxFilter::Inbox, 0);
+        let (all, each) = account_counts(InboxFilter::Inbox);
         assert_eq!(all, Some(3));
         assert_eq!(sum(&each), 3);
         // Unread counts only what is unread.
-        let (all, each) = account_counts(&directory, &accounts, InboxFilter::Unread, 0);
+        let (all, each) = account_counts(InboxFilter::Unread);
         assert_eq!(all, Some(2));
         assert_eq!(each, vec![Some(1), Some(1)]);
         // Archived shows no count, and neither do its accounts.
-        let (all, each) = account_counts(&directory, &accounts, InboxFilter::Archived, 0);
+        let (all, each) = account_counts(InboxFilter::Archived);
         assert_eq!(all, None);
         assert_eq!(each, vec![None, None]);
     }

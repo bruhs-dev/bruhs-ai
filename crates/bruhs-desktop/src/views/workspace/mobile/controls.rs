@@ -9,6 +9,7 @@ use bruhs_ui::{
 };
 
 const PAIR_TIMEOUT: &str = "mobile-pair-lifetime";
+const PAIR_PERMISSIONS: &str = "mobile-pair-permissions";
 const PREVIOUS_DEVICES: &str = "mobile-previous-devices";
 const INACTIVITY_LABEL: &str = "Sign out after inactivity";
 
@@ -372,21 +373,6 @@ impl Workspace {
                 .into_any_element(),
             ),
         );
-        if matches!(self.mobile.connection, Connection::Off) {
-            rows.push(
-                self.stacked_settings_row(
-                    "settings-access-phone-network",
-                    "Phone network",
-                    svg()
-                        .path(bruhs_ui::icons::SMARTPHONE)
-                        .size(px(14.))
-                        .text_color(theme::rambutan_400())
-                        .into_any_element(),
-                    "".into(),
-                    self.phone_network_fields(cx).into_any_element(),
-                ),
-            );
-        }
         rows.extend([
             self.hold_webhooks_row(
                 "settings-access-hold-webhooks",
@@ -436,90 +422,198 @@ impl Workspace {
         rows
     }
 
+    fn select_phone_mode(
+        &mut self,
+        next: PhoneMode,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.mobile.mode == next {
+            return;
+        }
+        let id = match self.mobile.connection {
+            Connection::Off => {
+                self.mobile.mode = next;
+                self.mobile.error = None;
+                cx.notify();
+                return;
+            }
+            Connection::Connected { id, .. } => id,
+            _ => return,
+        };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Stop phone access to switch networks?",
+            Some("Connected phones will disconnect. Start access again when you’re ready."),
+            &[
+                gpui::PromptButton::Cancel("Cancel".into()),
+                gpui::PromptButton::Ok("Stop and switch".into()),
+            ],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(1) {
+                let _ = this.update(cx, |this, cx| {
+                    if this.mobile.current(id) {
+                        this.stop_mobile(cx);
+                        this.mobile.mode = next;
+                        this.mobile.error = None;
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn phone_mode_picker<const N: usize>(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        choices: [(&'static str, &'static str, PhoneMode); N],
+        cx: &Context<'_, Self>,
+    ) -> bruhs_ui::tabs::Tabs {
+        let modes = choices.map(|entry| entry.2);
+        let selected = modes
+            .iter()
+            .position(|mode| *mode == self.mobile.mode)
+            .unwrap_or(0);
+        let view = cx.entity().downgrade();
+        let busy = matches!(
+            self.mobile.connection,
+            Connection::Starting(_) | Connection::Stopping(_)
+        );
+        bruhs_ui::tabs::Tabs::new(id, label, bruhs_ui::tabs::TabStyle::Segmented, selected)
+            .radio()
+            .items(choices.map(|(selector, text, _)| {
+                bruhs_ui::tabs::TabItem::new(selector, text)
+                    .debug_selector(selector)
+                    .disabled(busy)
+                    .child(text)
+            }))
+            .on_select(move |index, window, cx| {
+                if let Some(&mode) = modes.get(index) {
+                    let _ = view.update(cx, |this, cx| this.select_phone_mode(mode, window, cx));
+                }
+            })
+    }
+
     fn phone_network_fields(&self, cx: &Context<'_, Self>) -> Div {
-        let mode = div().flex().flex_col().gap_1().child({
-            const MODES: [(&str, &str, PhoneMode); 3] = [
+        let custom = match self.mobile.mode {
+            PhoneMode::DirectTls => PhoneMode::DirectTls,
+            _ => PhoneMode::HttpsProxy,
+        };
+        let modes = self.phone_mode_picker(
+            "mobile-mode",
+            "Phone network",
+            [
                 (
                     "mobile-same-network",
                     "Same network",
                     PhoneMode::SameNetwork,
                 ),
-                ("mobile-https-proxy", "HTTPS proxy", PhoneMode::HttpsProxy),
-                ("mobile-direct-tls", "Direct TLS", PhoneMode::DirectTls),
-            ];
-            let view = cx.entity().downgrade();
-            bruhs_ui::tabs::Tabs::new(
-                "mobile-mode",
-                "Phone network transport",
-                bruhs_ui::tabs::TabStyle::Segmented,
-                MODES
-                    .iter()
-                    .position(|(_, _, mode)| *mode == self.mobile.mode)
-                    .unwrap_or(0),
-            )
-            .radio()
-            .fill()
-            .items(MODES.map(|(id, label, _)| {
-                bruhs_ui::tabs::TabItem::new(id, label)
-                    .debug_selector(id)
-                    .child(label)
-            }))
-            .on_select(move |index, _, cx| {
-                if let Some(&(_, _, mode)) = MODES.get(index) {
-                    view.update(cx, |this, cx| {
-                        this.mobile.mode = mode;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            })
-        });
-        let same_network = self.mobile.mode == PhoneMode::SameNetwork;
-        div()
+                ("mobile-remote", "Remote", PhoneMode::Remote),
+                ("mobile-custom", "Custom", custom),
+            ],
+            cx,
+        );
+        let mut row = div()
             .w_full()
             .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(modes);
+        let mut body = div().w_full().min_w_0().flex().flex_col().gap_2();
+        match &self.mobile.connection {
+            Connection::Off => {
+                row = row.child(
+                    web_button(
+                        "mobile-start",
+                        WebButtonVariant::Primary,
+                        WebButtonSize::Default,
+                        ButtonState::Enabled,
+                    )
+                    .debug_selector(|| "mobile-start".into())
+                    .child("Start phone access")
+                    .activate(cx, |this, _, cx| this.start_mobile(cx)),
+                );
+                body = body.child(row);
+                match self.mobile.mode {
+                    PhoneMode::SameNetwork => body.child(note("Use the same Wi-Fi on both devices.")),
+                    PhoneMode::Remote => body.child(
+                        note("Pair on Wi-Fi. Sessions stay encrypted. relay.bruhs.ai sees addresses and timing.")
+                            .debug_selector(|| "mobile-remote-disclosure".into()),
+                    ),
+                    _ => body.child(self.custom_phone_fields(cx)),
+                }
+            }
+            Connection::Connected { host, .. } => {
+                let details = self.mobile.show_address;
+                let actions = div()
                     .flex()
-                    .flex_wrap()
-                    .items_end()
-                    .gap_4()
-                    .when(!same_network, |row| {
-                        row.child(
-                            field("Listen address", &self.mobile.bind, false)
-                                .w(px(270.))
-                                .max_w_full(),
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        web_button(
+                            "mobile-address",
+                            WebButtonVariant::Ghost,
+                            WebButtonSize::Small,
+                            ButtonState::Enabled,
                         )
+                        .child(if details { "Hide details" } else { "Details" })
+                        .activate(cx, |this, _, cx| {
+                            this.mobile.show_address = !this.mobile.show_address;
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        control("mobile-stop", "Stop phone access", false)
+                            .debug_selector(|| "mobile-stop".into())
+                            .activate(cx, |this, _, cx| this.stop_mobile(cx)),
+                    );
+                body.child(row.child(actions))
+                    .when(details, |el| {
+                        el.child(note(host.origin().to_string()))
+                            .child(note(format!("Listening on {}", host.address())))
                     })
-                    .child(mode.w(px(320.)).max_w_full()),
+                    .when(host.pin().is_none(), |el| {
+                        el.child(note("Pair again after restarting Bruhs."))
+                    })
+            }
+            Connection::Starting(_) => body.child(row.child(note("Starting…"))),
+            Connection::Stopping(_) => body.child(row.child(note("Stopping…"))),
+        }
+    }
+
+    fn custom_phone_fields(&self, cx: &Context<'_, Self>) -> Div {
+        let picker = self.phone_mode_picker(
+            "mobile-custom-mode",
+            "Custom connection",
+            [
+                ("mobile-https-proxy", "HTTPS proxy", PhoneMode::HttpsProxy),
+                ("mobile-direct-tls", "Direct TLS", PhoneMode::DirectTls),
+            ],
+            cx,
+        );
+        let input = |label, value| field(label, value, false).w(px(270.)).max_w_full();
+        let fields = || div().flex().flex_wrap().gap_3();
+        divider()
+            .child(div().flex().child(picker))
+            .child(
+                fields()
+                    .child(input("HTTPS address", &self.mobile.origin))
+                    .child(input("Listen address", &self.mobile.bind)),
             )
-            .when(same_network, |el| {
-                el.child(note(format!(
-                    "Listens on port {} on this computer's networks. The phone trusts only this computer's key, carried in the pairing QR.",
-                    bruhs_core::mobile::CONNECT_PORT
-                )))
-            })
             .when(self.mobile.mode == PhoneMode::HttpsProxy, |el| {
-                el.child(note("HTTPS proxy mode listens on loopback only."))
+                el.child(note("HTTPS proxy listens on loopback only."))
             })
             .when(self.mobile.mode == PhoneMode::DirectTls, |el| {
                 el.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_4()
-                        .child(
-                            field("Certificate PEM path", &self.mobile.certificate, false)
-                                .w(px(270.))
-                                .max_w_full(),
-                        )
-                        .child(
-                            field("Private key PEM path", &self.mobile.key, false)
-                                .w(px(270.))
-                                .max_w_full(),
-                        ),
+                    fields()
+                        .debug_selector(|| "mobile-certificates".into())
+                        .child(input("Certificate PEM path", &self.mobile.certificate))
+                        .child(input("Private key PEM path", &self.mobile.key)),
                 )
             })
     }
@@ -528,65 +622,31 @@ impl Workspace {
         &self,
         cx: &Context<'_, Self>,
     ) -> Stateful<Div> {
-        let off = matches!(self.mobile.connection, Connection::Off);
         let panel = div()
             .id("desktop-mobile-access")
             .debug_selector(|| "desktop-mobile-access".into())
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(self.settings_heading("Phone access", ""));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.settings_heading("Phone access", ""))
+                    .when(self.mobile.host().is_some(), |el| {
+                        el.child(badge("On", BadgeTone::Success))
+                    }),
+            );
         let mut body = div()
-            .px(px(15.))
-            .py(px(12.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(gpui::white().opacity(0.05))
-            .bg(theme::longan_900())
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_3()
-            .text_size(px(theme::APP_UI_TEXT_SIZE_PX));
-        let same_network = self.mobile.mode == PhoneMode::SameNetwork;
-        if off {
-            body = body
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_end()
-                        .gap_2()
-                        .when(!same_network, |row| {
-                            row.child(
-                                field("HTTPS address", &self.mobile.origin, false)
-                                    .w(px(360.))
-                                    .max_w_full(),
-                            )
-                        })
-                        .child(
-                            web_button(
-                                "mobile-start",
-                                WebButtonVariant::Primary,
-                                WebButtonSize::Default,
-                                ButtonState::Enabled,
-                            )
-                            .debug_selector(|| "mobile-start".into())
-                            .child("Start phone access")
-                            .activate(cx, |this, _, cx| this.start_mobile(cx)),
-                        ),
-                )
-                .when(self.mobile.error.is_none(), |body| {
-                    body.child(note(if same_network {
-                        "Use the same Wi-Fi on both devices."
-                    } else {
-                        "Use an HTTPS address your phone trusts."
-                    }))
-                })
-                .when(!self.settings_visible(), |body| {
-                    body.child(self.phone_network_fields(cx))
-                });
-        } else if let Some(host) = self.mobile.host() {
-            body = body.child(self.phone_status(host, cx));
+            .text_size(px(theme::APP_UI_TEXT_SIZE_PX))
+            .child(self.phone_network_fields(cx));
+        if let Some(host) = self.mobile.host() {
             let now = Timestamp::now().as_millis();
             let (mut current, mut previous): (Vec<_>, Vec<_>) = match host.authority().devices() {
                 Ok(devices) => devices
@@ -640,85 +700,16 @@ impl Workspace {
                     history
                 });
             }
-        } else {
-            body = body.child(note(
-                if matches!(self.mobile.connection, Connection::Starting(_)) {
-                    "Starting phone access…"
-                } else {
-                    "Stopping phone access…"
-                },
-            ));
         }
         if let Some(error) = &self.mobile.error {
             body = body.child(note(error.clone()).text_color(theme::lychee_300()));
         }
-        panel.child(body)
-    }
-
-    fn phone_status(&self, host: &MobileHost, cx: &Context<'_, Self>) -> Div {
-        let address = self.mobile.show_address;
-        let local = host.pin().is_some();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                svg()
-                                    .path(icons::SMARTPHONE)
-                                    .size(px(theme::ICON_PX))
-                                    .text_color(theme::pandan_300()),
-                            )
-                            .child(title(if local {
-                                "On for this network"
-                            } else {
-                                "Phone access is on"
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                web_button(
-                                    "mobile-address",
-                                    WebButtonVariant::Ghost,
-                                    WebButtonSize::Small,
-                                    ButtonState::Enabled,
-                                )
-                                .child(if address { "Hide details" } else { "Details" })
-                                .activate(cx, |this, _, cx| {
-                                    this.mobile.show_address = !this.mobile.show_address;
-                                    cx.notify();
-                                }),
-                            )
-                            .child(
-                                control("mobile-stop", "Stop phone access", false)
-                                    .debug_selector(|| "mobile-stop".into())
-                                    .activate(cx, |this, _, cx| this.stop_mobile(cx)),
-                            ),
-                    ),
-            )
-            .when(address, |d| {
-                d.child(note(host.origin().to_string()))
-                    .child(note(format!("Listening on {}", host.address())))
-            })
-            .when(!local, |d| {
-                d.child(note("After restarting Bruhs, pair your devices again."))
-            })
+        let row = self.settings_status_row(
+            "settings-access-phone-network",
+            "Phone network",
+            body.into_any_element(),
+        );
+        panel.child(settings_page_ui::settings_card_frame(vec![row]))
     }
 
     fn pairing_permission(&self, scope: MobileScope, cx: &Context<'_, Self>) -> impl IntoElement {
@@ -729,7 +720,9 @@ impl Workspace {
             MobileScope::Approve => icons::SHIELD_CHECK,
             MobileScope::Diff => icons::FILE_DIFF,
             MobileScope::LinkedDrafts => icons::FILE_PLUS,
-            MobileScope::Read => icons::EYE,
+            MobileScope::Usage => icons::GAUGE,
+            MobileScope::Read | MobileScope::Terminal => icons::EYE,
+            MobileScope::TerminalInput => icons::SHIELD_CHECK,
         };
         let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<'_, Self>| {
             if this.mobile.offer.is_some() || scope == MobileScope::Read {
@@ -737,6 +730,11 @@ impl Workspace {
             }
             if !this.mobile.scopes.remove(&scope) {
                 this.mobile.scopes.insert(scope);
+                if scope == MobileScope::TerminalInput {
+                    this.mobile.scopes.insert(MobileScope::Terminal);
+                }
+            } else if scope == MobileScope::Terminal {
+                this.mobile.scopes.remove(&MobileScope::TerminalInput);
             }
             cx.notify();
         };
@@ -824,7 +822,17 @@ impl Workspace {
             .flex_wrap()
             .gap_2()
             .min_h(px(theme::CONTROL_SM_PX))
-            .child(title("Pair a device"))
+            .child(
+                self.settings_disclosure_button(
+                    PAIR_PERMISSIONS,
+                    "Permissions",
+                    "Pairing permissions",
+                    cx,
+                )
+                .debug_selector(|| PAIR_PERMISSIONS.into())
+                .w_auto()
+                .px_0(),
+            )
             .when(read_only, |row| {
                 row.child(
                     badge("Read only", BadgeTone::Neutral)
@@ -855,7 +863,7 @@ impl Workspace {
             .gap_1()
             .children(OPTIONAL_SCOPES.map(|scope| self.pairing_permission(scope, cx)))
             .when(self.mobile.scopes.contains(&MobileScope::LinkedDrafts), |list| {
-                let warning = "Linked drafts can run saved project setup when you confirm a clone or pull request checkout.";
+                let warning = "The phone can list project names. Linked drafts can run saved project setup when you confirm a clone or pull request checkout.";
                 list.child(note(warning)
                     .debug_selector(|| "mobile-drafts-warning".into())
                     .text_color(theme::durian_300()))
@@ -909,11 +917,16 @@ impl Workspace {
             })
             .child(pair);
         divider()
-            .child(div().flex().flex_col().gap_1().child(heading).child(note(
-                "This phone can read your threads. Choose what else it can do.",
-            )))
-            .child(permissions)
-            .child(divider().child(timeout).child(actions))
+            .child(heading)
+            .when(self.show_settings_advanced(PAIR_PERMISSIONS), |el| {
+                el.child(permissions)
+            })
+            .when(
+                !read_only && !self.show_settings_advanced(PAIR_PERMISSIONS),
+                |el| el.child(note(access_summary(&self.mobile.scopes))),
+            )
+            .child(timeout)
+            .child(actions)
     }
 
     fn pairing_code(&self, qr: Arc<MobileQr>, host: &MobileHost, cx: &Context<'_, Self>) -> Div {

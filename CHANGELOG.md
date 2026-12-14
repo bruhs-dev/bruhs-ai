@@ -11,6 +11,16 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
+- On desktop, check the project and branch above your draft, adjust reasoning effort beside the model, and see what each access mode allows for the selected provider. Thread titles come first in the sidebar. Change summaries show two files up front, with the full list and diff a click away.
+
+- On iPhone, switch models from an idle thread or choose a default for new threads in Settings. The thread context view now lives in the Threads filter. Usage keeps its cost, token and limit reports.
+
+- Linked conversations and phone chats now receive live updates and can resume from a verified view after a disconnect. Phone pairing has separate grants for viewing the active terminal and running shell commands. With a provisioned Mac, choose Remote under Phone access and pair on Wi-Fi to connect away from home through relay.bruhs.ai. Existing local pairings stay local.
+
+- On iPhone, pair with **View cost, tokens and limits** to see desktop Usage charts, totals and provider resets. Start a thread from the prompt field, change projects or agents and choose a theme in Settings. The bottom bar stays visible on all three screens.
+
+- Desktop saves share unchanged chat text, and opening Search again reuses results when the underlying records haven't changed. Streaming replies and background tasks trigger fewer updates during bursts.
+- In long desktop Inbox conversations, scrolling and typing a reply now lay out only the messages in and around the visible area.
 - The macOS and Windows installers now show the Sundown landscape from bruhs.ai.
 - Use the same local project in Chat, Tasks, Knowledge and Workbench. Tasks can open agent work in their own checkout, and you can check a run from the original task. Personal projects still work without a folder.
 - The desktop Apps popup now lists nine apps in one flat list. Find Calendar and Meetings under Agenda, Whiteboards under Knowledge, Crew and Workflows under Agents, and Terminal under Workbench.
@@ -21,6 +31,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Fixed
 
+- Leaving a conversation or opening a diff on iPhone or iPad stops dictation. A late transcript can no longer appear in another draft. Typing continues at the end of dictated text.
 - Reading a truncated WAV recording now stops after one error. Large format headers use bounded memory.
 - Workbench marks completed agent reviews outdated when Git-visible files change. You can still open the report. If Bruhs cannot verify the workspace, the board says so.
 
@@ -29,7 +40,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 ### Added
 
 - Pair your iPhone with Bruhs on the same Wi-Fi. In Settings → Sharing & access, choose Start phone access, then Show pairing QR. Scan the code in the iPhone app. You can grant permission to reply, review changes, handle tool requests or start threads. Read-only access is the default.
-- Choose when an inactive phone signs out, from one hour to 30 days. See each device’s permissions and revoke access from the same page. Advanced settings still support HTTPS proxies and direct TLS.
+- Choose when an inactive phone signs out, from one hour to 30 days. See each device’s permissions and revoke access from the same page. Choose Custom for an HTTPS proxy or direct TLS.
 - Search archived threads by title or project. Bruhs keeps your search when you open a result and return to the archive.
 - Connect multiple Google and Microsoft accounts in Settings → Inbox. Choose which mailboxes and Google calendars to sync. You can pause a calendar without signing out.
 - Review desktop actions requested through MCP and remember connections for individual workspaces.

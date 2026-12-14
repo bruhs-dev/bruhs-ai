@@ -44,12 +44,24 @@ impl AssetSource for MobileAssets {
     }
 }
 
+use bruhs_mobile_client::vault::Appearance;
+struct AppearanceChoice(Appearance);
+impl Global for AppearanceChoice {}
+
 fn sync_appearance(window: &mut Window, cx: &mut App) {
     use bruhs_ui::theme::{Theme, ThemeMode};
-    let dark = matches!(
-        window.appearance(),
-        WindowAppearance::Dark | WindowAppearance::VibrantDark
-    );
+    let dark = match cx
+        .try_global::<AppearanceChoice>()
+        .map(|c| c.0)
+        .unwrap_or_default()
+    {
+        Appearance::System => matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+        Appearance::Light => false,
+        Appearance::Dark => true,
+    };
     #[cfg(target_os = "ios")]
     gpui_ios::ios::set_status_bar_style(if dark {
         gpui_ios::StatusBarContentStyle::Light

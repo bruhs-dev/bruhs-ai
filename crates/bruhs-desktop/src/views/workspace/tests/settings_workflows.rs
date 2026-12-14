@@ -1748,7 +1748,7 @@ fn forking_a_reply_freezes_its_history_and_uses_project_title_settings(
     let reply = |text: &str| {
         let mut message = Message::assistant_streaming(1, None);
         message.state = TurnState::Finished;
-        message.content = text.to_owned();
+        message.content = text.to_owned().into();
         message
     };
     workspace.update_in(cx, |ws, _, cx| {
@@ -2724,6 +2724,66 @@ fn selecting_a_generator_secret_source_accepts_typing_and_validates_on_blur(
     cx.simulate_keystrokes("tab");
     cx.run_until_parked();
     assert!(cx.debug_bounds("generator-invalid-reference").is_none());
+}
+
+#[gpui::test]
+fn phone_network_is_visible_without_expanding_advanced(cx: &mut gpui::TestAppContext) {
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    workspace.update_in(cx, |ws, window, cx| {
+        ws.open_settings(&OpenSettings, window, cx);
+        ws.set_settings_section(super::super::SettingsSection::Access, cx);
+    });
+    for width in [1280., 820., 462.] {
+        cx.simulate_resize(gpui::size(px(width), px(860.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("desktop-mobile-access").unwrap();
+        for id in [
+            "mobile-same-network",
+            "mobile-remote",
+            "mobile-custom",
+            "mobile-start",
+        ] {
+            assert_rendered_bounds(cx, id);
+            let item = cx.debug_bounds(id).unwrap();
+            assert!(
+                item.left() >= panel.left() && item.right() <= panel.right(),
+                "{id} at {width}: {item:?} in {panel:?}"
+            );
+        }
+        assert!(cx.debug_bounds("mobile-https-proxy").is_none());
+    }
+    click_debug_selector(cx, "mobile-custom");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "mobile-https-proxy");
+    click_debug_selector(cx, "mobile-direct-tls");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "mobile-certificates");
+    click_debug_selector(cx, "mobile-remote");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-certificates").is_none());
+    assert_rendered_bounds(cx, "mobile-remote-disclosure");
+}
+
+#[gpui::test]
+fn remote_sync_phone_network_requires_explicit_selection(cx: &mut gpui::TestAppContext) {
+    let (workspace, cx, _, _) = thread_menu_workspace(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(880.)));
+    workspace.update_in(cx, |ws, window, cx| {
+        ws.open_settings(&OpenSettings, window, cx);
+        ws.settings_search
+            .update(cx, |input, cx| input.set_value("Phone network", window, cx));
+        ws.refresh_settings_search(cx);
+        ws.open_settings_hit(0, window, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-remote-disclosure").is_none());
+    click_debug_selector(cx, "mobile-remote");
+    cx.run_until_parked();
+    assert_rendered_bounds(cx, "mobile-remote-disclosure");
+    assert_rendered_bounds(cx, "mobile-start");
+    click_debug_selector(cx, "mobile-same-network");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-remote-disclosure").is_none());
 }
 
 #[gpui::test]

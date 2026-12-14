@@ -134,24 +134,8 @@ impl ChatView {
     }
 
     pub(super) fn picker_permission_control(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let modes = [
-            PermissionMode::Default,
-            PermissionMode::AcceptEdits,
-            PermissionMode::BypassPermissions,
-        ];
-        let choices = modes
-            .iter()
-            .map(|m| DropdownOption {
-                value: m.as_str().into(),
-                label: if *m == PermissionMode::BypassPermissions {
-                    "Full access"
-                } else {
-                    m.label()
-                }
-                .into(),
-                description: None,
-            })
-            .collect();
+        let provider = AgentProvider::for_model(&self.model_id);
+        let choices = access_choices(provider);
         self.picker_option_dropdown(
             "desktop-permission-mode",
             "Access mode",
@@ -165,7 +149,7 @@ impl ChatView {
             cx,
         )
         .compact()
-        .end_aligned_popover(px(170.))
+        .end_aligned_popover(px(320.))
         .trigger_variant(DropdownTriggerVariant::Toolbar)
         .leading_icon("icons/shield.svg")
         .into_any_element()
@@ -665,4 +649,43 @@ fn footer_option(spec: &WriterOption) -> bool {
         spec.kind,
         OptionKind::ServiceTier | OptionKind::FastMode | OptionKind::Ultracode
     )
+}
+
+/// Plan is a separate toggle. These choices describe the access used in Build.
+fn access_choices(provider: AgentProvider) -> Vec<DropdownOption> {
+    [
+        PermissionMode::Default,
+        PermissionMode::AcceptEdits,
+        PermissionMode::BypassPermissions,
+    ]
+    .into_iter()
+    .map(|mode| DropdownOption {
+        value: mode.as_str().into(),
+        label: mode.label().into(),
+        description: Some(mode.description(Some(provider)).into()),
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{access_choices, AgentProvider};
+    #[test]
+    fn access_choices_explain_the_selected_provider_before_selection() {
+        let claude = access_choices(AgentProvider::Claude);
+        let codex = access_choices(AgentProvider::Codex);
+        assert_eq!(
+            claude[0].description.as_deref(),
+            Some("Ask before edits and commands")
+        );
+        assert_eq!(
+            codex[0].description.as_deref(),
+            Some("Read only: Codex can't ask first")
+        );
+        for choices in [claude, codex] {
+            assert!(choices
+                .iter()
+                .all(|row| row.description.is_some() && row.value != "plan"));
+        }
+    }
 }

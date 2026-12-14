@@ -1223,3 +1223,83 @@ fn share_bar(value: Option<f64>, color: Hsla) -> Div {
                 .bg(color)
         }))
 }
+
+/// Keep UTC bucket boundaries, provider attribution and pricing identical on the phone.
+pub(super) fn mobile_report(
+    data: &HistoryData,
+    days: u16,
+    now: i64,
+) -> bruhs_models::mobile::MobileUsageHistory {
+    use crate::views::chat::mobile_label;
+    use bruhs_models::logic::usage_dashboard::rollup;
+    use bruhs_models::mobile::{MobileUsageHistory, MobileUsageSeries};
+    let report = &data.report;
+    let period = if days == 0 {
+        Period::Last24h
+    } else {
+        Period::Days(days)
+    };
+    let (timeline, _) = timeline(report, period, data.last_24h_ending_at);
+    let breakdown = &report.breakdown;
+    let total = report_total(report);
+    let savings = &breakdown.cache_savings;
+    let series = AgentProvider::ALL
+        .into_iter()
+        .filter_map(|provider| {
+            let rows = timeline
+                .iter()
+                .filter_map(|bucket| bucket.provider(provider));
+            let sum = rollup(rows);
+            if sum.turns == 0 {
+                return None;
+            }
+            Some(MobileUsageSeries {
+                provider,
+                sessions: breakdown
+                    .sessions_by_provider
+                    .get(provider.as_str())
+                    .copied()
+                    .unwrap_or_default(),
+                total: sum,
+                points: timeline
+                    .iter()
+                    .map(|bucket| {
+                        bucket
+                            .provider(provider)
+                            .map_or((0, Some(0.)), |row| (processed(row), row.estimated_usd))
+                    })
+                    .collect(),
+            })
+        })
+        .collect();
+    let models = ranked_models(report, View::Tokens);
+    MobileUsageHistory {
+        environments: data.environments.clone(),
+        partial: !data.notices.is_empty(),
+        loaded_at: now,
+        savings_partial: savings.priced_tokens > 0
+            && savings.priced_tokens < total.cache_read.saturating_add(total.cache_write),
+        savings: (savings.priced_tokens > 0 || (total.cache_read == 0 && total.cache_write == 0))
+            .then_some(savings.estimated_usd),
+        total,
+        cost: breakdown.cost_by_type.clone(),
+        series,
+        labels: timeline.into_iter().map(|b| b.label).collect(),
+        more_models: models.len() > 64,
+        models: models
+            .into_iter()
+            .take(64)
+            .map(|m| (m.provider, mobile_label(m.model, 128), m.total.clone()))
+            .collect(),
+        by_speed: breakdown
+            .cost_by_speed
+            .iter()
+            .map(|(speed, usd)| (format!("{speed:?}"), *usd))
+            .collect(),
+        cli_costs: breakdown
+            .cli_costs
+            .iter()
+            .map(|(name, row)| (mobile_label(name, 64), row.runs, row.usd))
+            .collect(),
+    }
+}

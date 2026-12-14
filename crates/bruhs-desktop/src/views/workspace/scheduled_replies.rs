@@ -115,7 +115,7 @@ impl Workspace {
                 let mut request = Message::user(format!("{}\n\n{prompt}", turn.title));
                 request.started_at_ms = Some(started);
                 let mut answer = Message::assistant_streaming(started, Some(turn.model.clone()));
-                answer.content = run.result.unwrap_or_default();
+                answer.content = run.result.unwrap_or_default().into();
                 answer.completed_at_ms = Some(ended);
                 answer.state = if run.status == RunStatus::Failed {
                     TurnState::Failed {

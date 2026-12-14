@@ -2,9 +2,9 @@
 //! `project / title` breadcrumb with the panel toggles, the "What should we
 //! build in …?" heading, the rounded composer with model / access-mode /
 //! Build / Stash chips and the persimmon send button, the project + branch
-//! context strip under it.
+//! context strip above it.
 
-use bruhs_ui::composer::context_ring;
+use bruhs_ui::composer::{context_ring, ComposerChip};
 use bruhs_ui::input::{Input, Textarea, TextareaState};
 use bruhs_ui::menu_popover::positioned_popover;
 use bruhs_ui::scroll::ScrollableElement as _;
@@ -35,7 +35,7 @@ use super::{
 use crate::views::sidebar_order::relative_age;
 use crate::{assets, theme};
 use bruhs_models::EpochMs;
-use bruhs_ui::press::on_press_view;
+use bruhs_ui::press::{on_press_view, Control, Pressable};
 
 // Compact app header, shared with the sidebar and panel tabs.
 pub const CHAT_HEADER_HEIGHT_PX: f32 = theme::APP_HEADER_HEIGHT_PX;
@@ -72,11 +72,7 @@ pub const CHAT_HERO_TEXT_SIZE_PX: f32 = 20.0;
 pub const CHAT_HERO_BOTTOM_MARGIN_PX: f32 = 24.0;
 
 // Chips (web composer actions: `h-control rounded-grape text-label-sm`).
-pub const CHIP_HEIGHT_PX: f32 = theme::CONTROL_PX;
-pub const CHIP_X_PADDING_PX: f32 = 10.0;
-pub const CHIP_GAP_PX: f32 = 6.0;
 pub const CHIP_RADIUS_PX: f32 = 8.0;
-pub const CHIP_TEXT_SIZE_PX: f32 = 12.0;
 /// Icons in the composer's square buttons, such as Attach and Options.
 pub const CHIP_ICON_SIZE_PX: f32 = theme::ICON_PX;
 pub const CHIP_MODEL_MAX_WIDTH_PX: f32 = 220.0;
@@ -86,7 +82,7 @@ pub const SEND_BUTTON_SIZE_PX: f32 = theme::CONTROL_PX;
 pub const SEND_BUTTON_ICON_SIZE_PX: f32 = theme::ICON_PX;
 pub const STOP_BUTTON_SQUARE_PX: f32 = 12.0;
 
-// Context strip under the composer.
+// Context strip above the composer.
 pub const STRIP_X_MARGIN_PX: f32 = 22.0;
 pub const STRIP_X_PADDING_PX: f32 = 8.0;
 pub const STRIP_TOP_PADDING_PX: f32 = 4.0;
@@ -95,7 +91,6 @@ pub const STRIP_RADIUS_PX: f32 = 14.0;
 pub const STRIP_BG_OPACITY: f32 = 0.70;
 pub const STRIP_RING_OPACITY: f32 = 0.05;
 pub const STRIP_TEXT_SIZE_PX: f32 = 12.0;
-pub const STRIP_CHIP_HEIGHT_PX: f32 = theme::CONTROL_XS_PX;
 pub const STRIP_ICON_SIZE_PX: f32 = theme::ICON_XS_PX;
 pub const STRIP_DIRTY_BG_OPACITY: f32 = 0.15;
 
@@ -874,8 +869,8 @@ impl ChatView {
                 el.child(banner)
             })
             .children(self.render_linked_prompt_banner(cx))
+            .children(self.render_context_strip(cx))
             .child(self.render_composer_surface(window, cx))
-            .children(self.render_context_strip(window, cx))
             .into_any_element()
     }
 
@@ -1215,71 +1210,10 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// One footer chip. `active` is the pressed look (Plan mode).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "mirrors the web chip's props one to one; every call site passes all of them"
-    )]
-    fn render_chip(
-        &self,
-        id: &'static str,
-        selector: &'static str,
-        aria: String,
-        active: bool,
-        expanded: Option<bool>,
-        leading: AnyElement,
-        label: AnyElement,
-        on_activate: impl Fn(&mut Self, &mut Window, &mut Context<'_, Self>) + Clone + 'static,
-        cx: &Context<'_, Self>,
-    ) -> AnyElement {
-        let tooltip = aria.clone();
-        div()
-            .id(id)
-            .debug_selector(move || selector.to_string())
-            .h(px(CHIP_HEIGHT_PX))
-            .max_w(px(CHIP_MODEL_MAX_WIDTH_PX))
-            .min_w_0()
-            .px(px(CHIP_X_PADDING_PX))
-            .rounded(px(CHIP_RADIUS_PX))
-            .border_1()
-            .border_color(hsla(0.0, 0.0, 0.0, 0.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(CHIP_GAP_PX))
-            .text_size(px(CHIP_TEXT_SIZE_PX))
-            .font_family(theme::UI_SMALL_FONT_FAMILY)
-            .text_color(if active {
-                theme::rambutan_100()
-            } else {
-                theme::rambutan_400()
-            })
-            .when(active, |el| el.bg(theme::selection()))
-            .when(!active, |el| {
-                el.hover(|el| el.bg(theme::fill_hover()).text_color(theme::rambutan_100()))
-            })
-            .tab_index(0)
-            .role(Role::Button)
-            .aria_label(aria)
-            .when_some(expanded, |el, open| el.aria_expanded(open))
-            .focus_visible(|el| el.border_color(theme::persimmon_400()))
-            .cursor_pointer()
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .map(|el| {
-                on_press_view(el, cx, move |this, window, cx| {
-                    on_activate(this, window, cx);
-                })
-            })
-            .child(leading)
-            .child(label)
-            .into_any_element()
-    }
-
     fn effort_indicator(&self, effort: Option<&str>) -> AnyElement {
         if self.effort_label {
             return div()
                 .debug_selector(|| "desktop-effort-label".into())
-                .text_size(px(CHIP_TEXT_SIZE_PX))
                 .child(
                     self.effort_spec()
                         .and_then(|s| s.choices.iter().find(|c| Some(c.value.as_str()) == effort))
@@ -1331,28 +1265,29 @@ impl ChatView {
         let compact_model = model.strip_prefix("Claude ").unwrap_or(&model).to_string();
         let effort = self
             .claude_send_effort()
+            .or_else(|| self.kiro_display_effort().map(str::to_owned))
             .or_else(|| self.effort_spec().map(|s| s.default.clone()));
-        let model_chip = self.render_chip(
-            "desktop-model-status",
-            "desktop-model-status",
-            model_tooltip,
-            false,
-            Some(self.model_picker_open),
-            self.provider_mark(cx),
-            div()
-                .min_w_0()
-                .truncate()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(div().truncate().child(compact_model))
-                .when(self.effort_spec().is_some(), |el| {
-                    el.child(self.effort_indicator(effort.as_deref()))
-                })
-                .into_any_element(),
-            |this, window, cx| this.toggle_model_picker(window, cx),
-            cx,
-        );
+        let model_chip = ComposerChip::Footer
+            .button("desktop-model-status", model_tooltip)
+            .max_w(px(CHIP_MODEL_MAX_WIDTH_PX))
+            .justify_center()
+            .aria_expanded(self.model_picker_open)
+            .activate(cx, Self::toggle_model_picker)
+            .child(self.provider_mark(cx))
+            .child(div().min_w_0().truncate().child(compact_model));
+        let effort_chip =
+            (self.effort_spec().is_some() || !self.kiro_efforts().is_empty()).then(|| {
+                let current = effort.as_deref().unwrap_or("Auto");
+                ComposerChip::Footer
+                    .button(
+                        "desktop-effort-chip",
+                        format!("Change reasoning effort, {current}"),
+                    )
+                    .flex_none()
+                    .aria_expanded(self.model_picker_open)
+                    .activate(cx, Self::toggle_effort_menu)
+                    .child(self.effort_indicator(effort.as_deref()))
+            });
         let access = self.composer_access_mode();
         let status = match (access, self.permission_mode == PermissionMode::Plan) {
             (_, true) => "Plan",
@@ -1475,7 +1410,15 @@ impl ChatView {
                                     }
                                 }
                             })
-                            .child(model_chip),
+                            .child(
+                                div()
+                                    .debug_selector(|| "desktop-model-controls".into())
+                                    .flex()
+                                    .items_center()
+                                    .min_w_0()
+                                    .child(model_chip)
+                                    .children(effort_chip),
+                            ),
                     )
                     .when(!status.is_empty(), |row| {
                         let is_plan = self.permission_mode == PermissionMode::Plan;
@@ -2809,33 +2752,12 @@ impl ChatView {
             .child(label)
     }
 
-    fn render_workspace_chip(&self, cx: &Context<'_, Self>) -> Stateful<Div> {
-        let title = self.workspace_chip_title();
-        div()
-            .id("desktop-run-choice")
-            .debug_selector(|| "desktop-run-choice".to_string())
-            .h(px(STRIP_CHIP_HEIGHT_PX))
+    fn render_workspace_chip(&self, cx: &Context<'_, Self>) -> Control {
+        ComposerChip::Context
+            .button("desktop-run-choice", self.workspace_chip_title())
             .max_w(px(224.0))
-            .px(px(6.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .hover(|el| el.bg(theme::fill_hover()).text_color(theme::rambutan_200()))
-            .tab_index(0)
-            .role(Role::Button)
-            .aria_label(title)
             .aria_expanded(self.workspace_menu_open)
-            .border_1()
-            .border_color(gpui::hsla(0.0, 0.0, 0.0, 0.0))
-            .focus_visible(|el| el.border_color(theme::persimmon_400()))
-            .cursor_pointer()
-            .tooltip(move |window, cx| Tooltip::new(title).build(window, cx))
-            .map(|el| {
-                on_press_view(el, cx, |this, window, cx| {
-                    this.toggle_workspace_menu(window, cx);
-                })
-            })
+            .activate(cx, Self::toggle_workspace_menu)
             .child(icon(
                 assets::FOLDER_ICON_PATH,
                 STRIP_ICON_SIZE_PX,
@@ -2908,13 +2830,8 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// Project + branch shoulder under the composer (standalone chat view only;
-    /// hosted workspace threads surface project, workspace, and branch inside the
-    /// top-bar Thread details popover).
-    fn render_context_strip(&self, _window: &Window, cx: &Context<'_, Self>) -> Option<AnyElement> {
-        if self.header_in_workspace_bar {
-            return None;
-        }
+    /// Keep the target of the draft separate from the model and send actions.
+    fn render_context_strip(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
         if !theme::show_composer_context() && !self.messages.is_empty() {
             return None;
         }
@@ -2933,9 +2850,9 @@ impl ChatView {
                 .px(px(STRIP_X_PADDING_PX))
                 .pt(px(STRIP_TOP_PADDING_PX))
                 .pb(px(STRIP_BOTTOM_PADDING_PX))
-                .rounded_b(px(STRIP_RADIUS_PX))
+                .rounded_t(px(STRIP_RADIUS_PX))
                 .bg(theme::longan_900().opacity(STRIP_BG_OPACITY))
-                .border_b_1()
+                .border_t_1()
                 .border_l_1()
                 .border_r_1()
                 .border_color(gpui::white().opacity(STRIP_RING_OPACITY))
@@ -2946,28 +2863,12 @@ impl ChatView {
                 .font_family(theme::UI_SMALL_FONT_FAMILY)
                 .text_color(theme::rambutan_500())
                 .child(
-                    div()
-                        .id("strip-project")
-                        .debug_selector(|| "desktop-composer-project".to_string())
-                        .h(px(STRIP_CHIP_HEIGHT_PX))
-                        .min_w_0()
-                        .px(px(6.0))
-                        .rounded(px(4.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .hover(|el| el.bg(theme::fill_hover()).text_color(theme::rambutan_200()))
-                        .tab_index(0)
-                        .role(Role::Button)
-                        .aria_label("Change project")
-                        .border_1()
-                        .border_color(gpui::hsla(0.0, 0.0, 0.0, 0.0))
-                        .focus_visible(|el| el.border_color(theme::persimmon_400()))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|_this, _ev, _window, cx| {
-                            cx.stop_propagation();
-                            cx.emit(ChatViewEvent::OpenProjectPicker);
-                        }))
+                    ComposerChip::Context
+                        .button(
+                            "desktop-composer-project",
+                            format!("Change project, {project}"),
+                        )
+                        .activate(cx, |_, _, cx| cx.emit(ChatViewEvent::OpenProjectPicker))
                         .child(icon(
                             assets::FOLDER_ICON_PATH,
                             STRIP_ICON_SIZE_PX,
@@ -2976,36 +2877,28 @@ impl ChatView {
                         .child(div().min_w_0().truncate().child(project)),
                 )
                 .child(div().flex_1())
-                .child(self.render_workspace_chip(cx))
+                // After the first send this menu configures the next thread.
+                // Don't present that preference as the current work location.
+                .when(!self.thread_has_place(), |row| {
+                    row.child(self.render_workspace_chip(cx))
+                })
+                .when(
+                    self.thread_has_place() && self.worktree_path.is_some(),
+                    |row| row.child("Worktree"),
+                )
                 .when_some(branch, |el, branch| {
+                    if !self.thread_has_place()
+                        && self.run_choice == WorkspaceChoice::PreviousWorktree
+                    {
+                        return el.child(div().min_w_0().truncate().child(branch));
+                    }
+                    let tip = format!("{branch_title} · {branch}");
                     el.child(
-                        div()
-                            .id("desktop-git-branch")
-                            .debug_selector(|| "desktop-git-branch".to_string())
-                            .h(px(STRIP_CHIP_HEIGHT_PX))
+                        ComposerChip::Context
+                            .button("desktop-git-branch", tip)
                             .max_w(px(256.0))
-                            .px(px(6.0))
-                            .rounded(px(4.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .hover(|el| {
-                                el.bg(theme::fill_hover()).text_color(theme::rambutan_200())
-                            })
-                            .tab_index(0)
-                            .role(Role::Button)
-                            .aria_label(branch_title)
                             .aria_expanded(self.branch_menu_open)
-                            .border_1()
-                            .border_color(gpui::hsla(0.0, 0.0, 0.0, 0.0))
-                            .focus_visible(|el| el.border_color(theme::persimmon_400()))
-                            .cursor_pointer()
-                            .tooltip(move |window, cx| Tooltip::new(branch_title).build(window, cx))
-                            .map(|el| {
-                                on_press_view(el, cx, |this, window, cx| {
-                                    this.toggle_branch_menu(window, cx);
-                                })
-                            })
+                            .activate(cx, Self::toggle_branch_menu)
                             .child(icon(
                                 assets::GIT_BRANCH_ICON_PATH,
                                 STRIP_ICON_SIZE_PX,
@@ -3341,8 +3234,10 @@ mod tests {
             use gpui::{div, InteractiveElement};
 
             let controls = self.chat.update(cx, |chat, cx| {
+                let enabled =
+                    |el| bruhs_ui::press::Control::new(el, bruhs_ui::press::Interactivity::Enabled);
                 [
-                    chat.render_header_toggle(
+                    enabled(chat.render_header_toggle(
                         super::HeaderToggle {
                             id: "focus-header",
                             selector: "focus-header",
@@ -3354,8 +3249,8 @@ mod tests {
                         },
                         |_, _, _| {},
                         cx,
-                    ),
-                    chat.effort_row("default", "Default", true, None, cx),
+                    )),
+                    enabled(chat.effort_row("default", "Default", true, None, cx)),
                     chat.render_workspace_chip(cx),
                 ]
             });

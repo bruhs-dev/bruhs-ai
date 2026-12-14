@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::*;
 
 const WEB_BUTTON_GAP_PX: f32 = 6.0;
-const WEB_BUTTON_RADIUS_PX: f32 = 8.0;
+pub const WEB_BUTTON_RADIUS_PX: f32 = 8.0;
 const WEB_BUTTON_LINE_HEIGHT: f32 = 1.5;
 const WEB_BUTTON_DISABLED_OPACITY: f32 = 0.6;
 const WEB_BUTTON_OUTLINE_RING_OPACITY: f32 = 0.15;
@@ -26,9 +26,19 @@ impl WebButtonSize {
     fn metrics(self) -> (f32, f32, f32, f32) {
         match self {
             Self::Default => (theme::CONTROL_PX, 12.0, 5.0, theme::APP_UI_TEXT_SIZE_PX),
-            Self::Small => (theme::CONTROL_SM_PX, 8.0, 4.0, 12.0),
+            Self::Small => (
+                theme::CONTROL_SM_PX,
+                8.0,
+                4.0,
+                theme::APP_SMALL_TEXT_SIZE_PX,
+            ),
             Self::IconDefault => (theme::CONTROL_PX, 8.0, 8.0, 14.0),
-            Self::IconSmall => (theme::CONTROL_SM_PX, 6.0, 6.0, 12.0),
+            Self::IconSmall => (
+                theme::CONTROL_SM_PX,
+                6.0,
+                6.0,
+                theme::APP_SMALL_TEXT_SIZE_PX,
+            ),
         }
     }
 }

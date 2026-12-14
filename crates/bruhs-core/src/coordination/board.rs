@@ -127,7 +127,8 @@ impl BoardLinks {
             };
         }
         let watched = watched_pulls(snapshot, &self.0.source.watches().await);
-        let worktrees = worktrees(snapshot);
+        let index = board::BoardIndex::new(snapshot);
+        let worktrees = worktrees(&index);
         let now = Instant::now();
         let (mut links, stale, link_error) = {
             let mut cache = self.0.cache.lock().await;
@@ -213,7 +214,7 @@ impl BoardLinks {
         }
         TaskBoard {
             revision: snapshot.revision,
-            cards: board::cards(snapshot, &links),
+            cards: index.cards(&links),
             refreshing: self.0.refreshing.load(Ordering::Acquire),
             link_error,
         }
@@ -352,11 +353,10 @@ async fn refresh_path(inner: &Inner, path: String) {
 /// Tasks that own a worktree, by id → working directory. A task in the
 /// project folder shares whatever branch the owner has checked out, so its
 /// branch says nothing about the task; it links only through watches.
-fn worktrees(snapshot: &CoordinationSnapshot) -> HashMap<ThreadId, String> {
-    snapshot
-        .tasks
-        .iter()
-        .filter(|task| board::has_card(task, snapshot) && task.working_path != task.project_path)
+fn worktrees(index: &board::BoardIndex<'_>) -> HashMap<ThreadId, String> {
+    index
+        .card_tasks()
+        .filter(|task| task.working_path != task.project_path)
         .map(|task| (task.id.clone(), task.working_path.clone()))
         .collect()
 }

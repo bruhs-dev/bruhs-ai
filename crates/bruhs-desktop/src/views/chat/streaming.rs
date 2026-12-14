@@ -33,8 +33,37 @@ pub(super) const DESKTOP_SMOKE_LOG_ENV: &str = "BRUHS_DESKTOP_SMOKE_LOG";
 #[cfg(debug_assertions)]
 pub(super) const DESKTOP_SMOKE_PROMPT_ENV: &str = "BRUHS_DESKTOP_SMOKE_PROMPT";
 
-// --- Braille spinner frames for streaming indicator ---
-pub const DESKTOP_SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// Combine adjacent deltas already in the channel without waiting for more.
+/// Leave the first unlike event for the next update so tool byte offsets,
+/// permission requests and terminal events retain their exact ordering.
+fn queued_delta(
+    mut event: AgentUiEvent,
+    rx: &mut UnboundedReceiver<AgentUiEvent>,
+    pending: &mut Option<AgentUiEvent>,
+) -> AgentUiEvent {
+    const MAX_EVENTS: usize = 64;
+    const MAX_BYTES: usize = 64 * 1024;
+    for _ in 1..MAX_EVENTS {
+        match &event {
+            AgentUiEvent::Text(s) | AgentUiEvent::Thinking(s) if s.len() < MAX_BYTES => {}
+            _ => break,
+        }
+        let Ok(next) = rx.try_recv() else { break };
+        match (&mut event, next) {
+            (AgentUiEvent::Text(text), AgentUiEvent::Text(more))
+            | (AgentUiEvent::Thinking(text), AgentUiEvent::Thinking(more))
+                if text.len() + more.len() <= MAX_BYTES =>
+            {
+                text.push_str(&more)
+            }
+            (_, other) => {
+                *pending = Some(other);
+                break;
+            }
+        }
+    }
+    event
+}
 
 impl AgentUiEvent {
     pub(super) fn is_terminal(&self) -> bool {
@@ -481,18 +510,24 @@ async fn forward_turn_events(
 }
 
 impl ChatView {
-    pub(super) fn start_streaming_spinner(&mut self, cx: &mut Context<'_, Self>) {
-        self.spinner_frame = 0;
-        self.spinner_task.take();
-        self.spinner_task = Some(cx.spawn(async move |chat, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(80))
-                .await;
+    /// The working row displays elapsed seconds. Its dot is static and
+    /// sidebar animations have their own frame clock.
+    pub(super) fn start_working_clock(&mut self, cx: &mut Context<'_, Self>) {
+        #[cfg(test)]
+        {
+            self.working_ticks = 0;
+        }
+        self.working_clock.take();
+        self.working_clock = Some(cx.spawn(async move |chat, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
             let keep_running = chat.update(cx, |chat, cx| {
                 if !chat.is_streaming {
                     return false;
                 }
-                chat.spinner_frame = (chat.spinner_frame + 1) % DESKTOP_SPINNER_FRAMES.len();
+                #[cfg(test)]
+                {
+                    chat.working_ticks += 1;
+                }
                 cx.notify();
                 true
             });
@@ -503,9 +538,9 @@ impl ChatView {
     }
 
     #[cfg(test)]
-    pub(crate) fn start_spinner_for_test(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn start_clock_for_test(&mut self, cx: &mut Context<'_, Self>) {
         self.is_streaming = true;
-        self.start_streaming_spinner(cx);
+        self.start_working_clock(cx);
     }
 
     pub(super) fn send_message(
@@ -730,7 +765,7 @@ impl ChatView {
                 if this
                     .messages
                     .get(index)
-                    .is_some_and(|message| message.content == visible)
+                    .is_some_and(|message| message.content.as_str() == visible)
                 {
                     this.messages.remove(index);
                 }
@@ -947,7 +982,7 @@ impl ChatView {
             Some((TurnState::Streaming, _)) => None,
             None if self.is_streaming => None,
             Some((TurnState::Finished, reply)) => {
-                Some(ThreadMessageAnswer::Replied(reply.content.clone()))
+                Some(ThreadMessageAnswer::Replied(reply.content.to_string()))
             }
             Some((TurnState::Stopped, _)) => Some(ThreadMessageAnswer::Stopped),
             Some((TurnState::InterruptedByRestart, _)) => {
@@ -1328,7 +1363,7 @@ impl ChatView {
         if !matches!(message.role, MessageRole::User) {
             return false;
         }
-        let prompt = message.content.clone();
+        let prompt = message.content.to_string();
         self.messages.truncate(index);
         self.content_blocks.truncate(index);
         self.rich_embeds.borrow_mut().truncate(index);
@@ -2000,7 +2035,7 @@ impl ChatView {
         self.messages.push(user);
         self.compact_full = false;
         self.is_streaming = true;
-        self.start_streaming_spinner(cx);
+        self.start_working_clock(cx);
         self.stream_started_at = Some(Instant::now());
         self.pending_permission = None;
         self.question_prompt = None;
@@ -2073,7 +2108,16 @@ impl ChatView {
         self.agent_task = Some(agent_task);
         self.stream_task = Some(cx.spawn(async move |entity, cx| {
             let mut blocked: Option<Option<i64>> = None;
-            while let Some(event) = rx.recv().await {
+            let mut pending = None;
+            loop {
+                let event = match pending.take() {
+                    Some(event) => event,
+                    None => match rx.recv().await {
+                        Some(event) => event,
+                        None => break,
+                    },
+                };
+                let event = queued_delta(event, &mut rx, &mut pending);
                 let done = event.is_terminal();
                 let applied = entity.update(cx, |view, cx| {
                     if view.turn_generation != generation {
@@ -2119,6 +2163,10 @@ impl ChatView {
                             | AgentUiEvent::SecretResolved(_)
                     );
                     let media_update = matches!(&event, AgentUiEvent::ResponseMedia(_));
+                    #[cfg(test)]
+                    {
+                        view.stream_updates += 1;
+                    }
                     view.apply_agent_event(event);
                     if recovery_update
                         || media_update
@@ -2291,7 +2339,7 @@ impl ChatView {
             mark_streaming_message_stopped_like_web(message);
         }
         self.is_streaming = false;
-        self.spinner_task.take();
+        self.working_clock.take();
         self.stream_started_at = None;
         self.pending_permission = None;
         self.question_prompt = None;
@@ -2420,7 +2468,8 @@ impl ChatView {
                     message.content = bruhs_models::logic::rich_response::rewrite_response_media(
                         &message.content,
                         &bindings,
-                    );
+                    )
+                    .into();
                 }
                 self.refresh_paragraph_progress(true);
             }
@@ -2432,12 +2481,13 @@ impl ChatView {
                 let bindings = self.response_media_bindings.clone();
                 if let Some(message) = self.active_assistant_message_mut() {
                     if message.content.trim().is_empty() {
-                        message.content = result;
+                        message.content = result.into();
                     }
                     message.content = bruhs_models::logic::rich_response::rewrite_response_media(
                         &message.content,
                         &bindings,
-                    );
+                    )
+                    .into();
                     message.duration_ms = Some(duration_ms);
                     message.usage = Some(keep_window(usage, message.usage.as_ref()));
                     message.completed_at_ms = message
@@ -2502,7 +2552,7 @@ impl ChatView {
                     if message.state.is_streaming() {
                         message.state = TurnState::Finished;
                         if message.content.is_empty() {
-                            message.content = "Agent completed without text output.".to_string();
+                            message.content = "Agent completed without text output.".into();
                         }
                         if message.completed_at_ms.is_none() {
                             message.completed_at_ms = Some(EpochMs::now().as_millis());
@@ -2610,7 +2660,7 @@ impl ChatView {
         (matches!(reply.role, MessageRole::Assistant)
             && reply.state == TurnState::Finished
             && !reply.content.trim().is_empty())
-        .then(|| reply.content.clone())
+        .then(|| reply.content.to_string())
     }
 
     /// `/second-opinion`: the other provider reviews the last answer
@@ -2685,9 +2735,9 @@ fn last_exchange(messages: &[Message]) -> Option<(String, String)> {
         .iter()
         .rev()
         .find(|message| matches!(message.role, MessageRole::User))
-        .map(|message| message.content.clone())
+        .map(|message| message.content.to_string())
         .unwrap_or_default();
-    Some((task, messages[at].content.clone()))
+    Some((task, messages[at].content.to_string()))
 }
 
 /// `usage` as the message's usage. A turn sum carries no window size, so the
@@ -2708,7 +2758,7 @@ mod window_tests {
     fn second_opinion_reviews_the_last_answer_with_text_and_its_question() {
         let answer = |text: &str| {
             let mut message = Message::assistant_streaming(1, None);
-            message.content = text.to_string();
+            message.content = text.into();
             message
         };
         assert_eq!(last_exchange(&[]), None);

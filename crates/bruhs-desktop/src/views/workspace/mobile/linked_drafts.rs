@@ -25,6 +25,7 @@ enum Stage {
 
 pub(super) enum LinkWork {
     Resolve,
+    Project(bruhs_models::Uuid),
     Clone {
         repository: PromptRepository,
         parent: PathBuf,
@@ -34,6 +35,7 @@ pub(super) enum LinkWork {
 }
 
 enum WorkResult {
+    Project(bruhs_models::Uuid),
     Resolved(Vec<String>),
     Cloned(DesktopProjectLocation),
     CheckedOut(DesktopProjectLocation, PathBuf, String),
@@ -99,6 +101,7 @@ impl Workspace {
                         "A linked draft is still being prepared.".into(),
                     ));
                 }
+                let project_id = target.project_id;
                 let target = target
                     .destination()
                     .map_err(|error| MobileError::Invalid(error.to_string()))?;
@@ -110,7 +113,7 @@ impl Workspace {
                         stage: Stage::Preparing,
                     },
                 );
-                Ok(LinkWork::Resolve)
+                Ok(project_id.map_or(LinkWork::Resolve, LinkWork::Project))
             }
             MobileAction::ContinueLinkedDraft { link_id, choice } => {
                 let link = self
@@ -212,6 +215,27 @@ impl Workspace {
             _ => None,
         };
         let stage = match result {
+            WorkResult::Project(id) => {
+                match self
+                    .listed_projects()
+                    .into_iter()
+                    .find(|project| self.mobile.project_ids.get(&project.path) == Some(&id))
+                {
+                    Some(project) => self.create_mobile_link_thread(
+                        device,
+                        Some(project),
+                        model,
+                        None,
+                        false,
+                        window,
+                        cx,
+                    ),
+                    None => Stage::Finished(MobileLinkStatus::Failed {
+                        message: "This project is no longer available. Choose a project again."
+                            .into(),
+                    }),
+                }
+            }
             WorkResult::Resolved(paths) => {
                 self.resolve_mobile_link(device, &link.target, &paths, window, cx)
             }
@@ -421,6 +445,7 @@ async fn run_link_work(
     setup: Vec<bruhs_core::git::SetupAction>,
 ) -> WorkResult {
     match work {
+        LinkWork::Project(id) => WorkResult::Project(id),
         LinkWork::Resolve => {
             let repository = match target {
                 PromptDestination::New { repository, .. } => repository,

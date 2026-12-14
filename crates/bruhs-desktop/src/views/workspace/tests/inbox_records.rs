@@ -271,8 +271,8 @@ fn views_and_counts_follow_triage_at_once(cx: &mut gpui::TestAppContext) {
         workspace.read_with(cx, |workspace, _| {
             // The list's own cached directory, as the sidebar counts it.
             let cache = workspace.inbox_directory.borrow();
-            let (_, directory) = cache.as_ref().expect("the rendered directory");
-            directory.counts(None, now())
+            let (_, browse) = cache.as_ref().expect("the rendered directory");
+            browse.directory.counts(None, now())
         })
     };
     let before = counts(&workspace, cx);

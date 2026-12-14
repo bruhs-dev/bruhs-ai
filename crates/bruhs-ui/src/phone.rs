@@ -1,16 +1,22 @@
 //! Use the same permission names on both sides of a pairing.
 use bruhs_models::mobile::{MobileScope, MobileScopes};
 
-pub const OPTIONAL_SCOPES: [MobileScope; 4] = [
+pub const OPTIONAL_SCOPES: [MobileScope; 7] = [
     MobileScope::Prompt,
     MobileScope::Approve,
     MobileScope::Diff,
     MobileScope::LinkedDrafts,
+    MobileScope::Usage,
+    MobileScope::Terminal,
+    MobileScope::TerminalInput,
 ];
 
 pub fn permission(scope: MobileScope) -> &'static str {
     match scope {
         MobileScope::Read => "Read threads",
+        MobileScope::TerminalInput => "Control the active terminal and run shell commands",
+        MobileScope::Terminal => "Read the active terminal across all projects",
+        MobileScope::Usage => "View cost, tokens and limits",
         MobileScope::Prompt => "Send prompts and replies",
         MobileScope::Approve => "Approve or deny tool requests",
         MobileScope::Diff => "View changes and linked files",
@@ -26,6 +32,9 @@ pub fn access_summary(scopes: &MobileScopes) -> String {
         .iter()
         .map(|scope| match scope {
             MobileScope::Read => "Read",
+            MobileScope::TerminalInput => "Run shell commands",
+            MobileScope::Terminal => "Active terminal",
+            MobileScope::Usage => "Cost, tokens and limits",
             MobileScope::Prompt => "Reply",
             MobileScope::Approve => "Tool approvals",
             MobileScope::Diff => "Changes and files",

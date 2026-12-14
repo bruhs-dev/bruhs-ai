@@ -1146,19 +1146,6 @@ impl Composer {
                 }
             }
         });
-        let poll = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
-            if this
-                .update(cx, |panel, cx| {
-                    if panel.draft.is_none() {
-                        panel.load(false, cx);
-                    }
-                })
-                .is_err()
-            {
-                break;
-            }
-        });
         let mut panel = Self {
             host,
             id,
@@ -1194,7 +1181,7 @@ impl Composer {
             send_error: None,
             notice: None,
             window: window.window_handle(),
-            _poll: poll,
+            _poll: Task::ready(()),
             _input: subscription,
             _paste_keys: paste_keys,
         };
@@ -1207,6 +1194,7 @@ impl Composer {
             return;
         }
         self.reading = true;
+        self.fallback(cx);
         let host = self.host.clone();
         let id = self.id.clone();
         let draft = self.draft.clone();
@@ -1230,7 +1218,7 @@ impl Composer {
                                 2 * 1024 * 1024,
                             )
                             .await
-                            .map(Loaded::Thread);
+                            .map(|t| Loaded::Thread(t, false));
                         }
                         if response.status() != reqwest::StatusCode::NOT_FOUND {
                             return Err(format!(
@@ -1252,7 +1240,10 @@ impl Composer {
                     }
                     Ok(Loaded::Checkout(checkout))
                 }
-                None => host.reply::<LinkedThread>(thread).await.map(Loaded::Thread),
+                None => host
+                    .reply_with_capability::<LinkedThread>(thread)
+                    .await
+                    .map(|(t, live)| Loaded::Thread(t, live)),
             }
         });
         cx.spawn(async move |this, cx| {
@@ -1274,16 +1265,7 @@ impl Composer {
                             this.send_error = None;
                         }
                     }
-                    Ok(Loaded::Thread(thread)) if thread.id == this.id => {
-                        if let Some(reason) = this.attention_reason(&thread) {
-                            cx.emit(ComposerEvent::Attention {
-                                title: thread.title.clone(),
-                                reason,
-                            });
-                        }
-                        if this.scroll.max_offset().y + this.scroll.offset().y <= px(2.) {
-                            this.scroll.scroll_to_bottom();
-                        }
+                    Ok(Loaded::Thread(thread, live)) if thread.id == this.id => {
                         if let Some((sent_text, sent_files)) = this.attempted_start.take() {
                             let current_text = this.input.read(cx).value().trim().to_owned();
                             let current_files = this.ready_attachments();
@@ -1297,17 +1279,10 @@ impl Composer {
                             this.send_error = None;
                         }
                         this.draft = None;
-                        this.checkout = Some(thread.checkout.clone());
-                        this.options.clone_from(&thread.options);
-                        if this
-                            .thread
-                            .as_ref()
-                            .is_none_or(|previous| previous.title != thread.title)
-                        {
-                            cx.emit(ComposerEvent::ThreadDiscovered);
+                        this.accept_thread(thread, cx);
+                        if live {
+                            this.follow(cx);
                         }
-                        this.thread = Some(thread);
-                        this.load_error = None;
                     }
                     Ok(_) => {
                         this.load_error = Some("The host returned another conversation.".into())
@@ -1321,6 +1296,110 @@ impl Composer {
         })
         .detach();
         cx.notify();
+    }
+
+    fn fallback(&mut self, cx: &mut Context<'_, Self>) {
+        self._poll = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            if this
+                .update(cx, |panel, cx| {
+                    if panel.draft.is_none() {
+                        panel.load(false, cx);
+                    }
+                })
+                .is_err()
+            {
+                break;
+            }
+        });
+    }
+
+    fn accept_thread(&mut self, thread: LinkedThread, cx: &mut Context<'_, Self>) {
+        let this = self;
+        if let Some(reason) = this.attention_reason(&thread) {
+            cx.emit(ComposerEvent::Attention {
+                title: thread.title.clone(),
+                reason,
+            });
+        }
+        if this.scroll.max_offset().y + this.scroll.offset().y <= px(2.) {
+            this.scroll.scroll_to_bottom();
+        }
+        this.checkout = Some(thread.checkout.clone());
+        this.options.clone_from(&thread.options);
+        if this
+            .thread
+            .as_ref()
+            .is_none_or(|previous| previous.title != thread.title)
+        {
+            cx.emit(ComposerEvent::ThreadDiscovered);
+        }
+        this.thread = Some(thread);
+        this.load_error = None;
+    }
+
+    fn follow(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(thread) = &self.thread else { return };
+        let Ok(base) = bruhs_sync::View::encode(thread, bruhs_sync::PROJECT_LIMIT) else {
+            return;
+        };
+        let Ok(url) = self.host.url(&["threads", self.id.as_str(), "events"]) else {
+            return;
+        };
+        let tunnel = self
+            .host
+            .0
+            .tunnel
+            .as_ref()
+            .map(|t| (t.name.as_str(), t.socket.clone()));
+        let Ok(client) = bruhs_core::linked_projects::connection::stream_client(tunnel) else {
+            return;
+        };
+        let request = client.get(url).bearer_auth(&self.host.0.token);
+        let id = self.id.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        cx.global::<crate::app_state::DesktopState>()
+            .runtime
+            .spawn(bruhs_sync::receive(
+                request,
+                base,
+                bruhs_sync::PROJECT_LIMIT,
+                move |t: &LinkedThread| t.id == id,
+                tx,
+            ));
+        self._poll = cx.spawn(async move |this, cx| {
+            while let Some(update) = rx.recv().await {
+                match update {
+                    Ok(thread) => {
+                        if this
+                            .update(cx, |panel, cx| {
+                                panel.accept_thread(thread, cx);
+                                cx.notify();
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = this.update(cx, |panel, cx| {
+                            if error == bruhs_sync::Error::Revoked {
+                                panel.thread = None;
+                                panel.checkout = None;
+                                panel.load_error =
+                                    Some("Access to this conversation ended.".into());
+                            } else {
+                                panel.load_error =
+                                    Some("Connection interrupted. Reconnecting…".into());
+                                panel.fallback(cx);
+                            }
+                            cx.notify();
+                        });
+                        return;
+                    }
+                }
+            }
+        });
     }
 
     fn uploads_block_send(&self) -> bool {
@@ -2205,7 +2284,7 @@ impl Composer {
 
 enum Loaded {
     Checkout(CheckoutContext),
-    Thread(LinkedThread),
+    Thread(LinkedThread, bool),
 }
 
 impl Render for Composer {

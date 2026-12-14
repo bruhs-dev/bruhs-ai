@@ -51,6 +51,35 @@ pub(super) fn thread_link(thread_id: &str) -> String {
 }
 
 impl Workspace {
+    /// Subscribe once per workspace. The registry is authoritative, so a
+    /// burst of log events needs only one refresh. Include finished threads
+    /// until their last running badge has been cleared.
+    pub(super) fn watch_running_tasks(cx: &mut Context<'_, Self>) -> Task<()> {
+        let registry = cx.global::<DesktopState>().app.registry().clone();
+        let mut changes = registry.watch_changes();
+        cx.spawn(async move |workspace, cx| {
+            while changes.changed().await.is_ok() {
+                let running = registry.running_thread_ids();
+                if workspace
+                    .update(cx, |workspace, cx| {
+                        for thread in &workspace.threads {
+                            if thread.chat.read(cx).running_tasks_count != 0
+                                || running.binary_search(&thread.id).is_ok()
+                            {
+                                thread
+                                    .chat
+                                    .update(cx, |chat, cx| chat.refresh_running_tasks(cx));
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+
     pub(super) fn create_thread(
         project_name: String,
         project_path: String,
@@ -231,8 +260,8 @@ impl Workspace {
 
     /// Redraw the sidebar when a chat changes (its streaming / approval
     /// dots), even for a chat that is not on screen. Saving is driven by the
-    /// chat's typed events instead: a bare notify fires on every spinner
-    /// frame and streaming delta, none of which changes what is saved.
+    /// chat's typed events instead: a bare notify fires on every clock
+    /// tick and streaming update, none of which changes what is saved.
     pub(super) fn observe_thread_chat(
         chat: &Entity<ChatView>,
         cx: &mut Context<'_, Self>,
@@ -259,20 +288,21 @@ impl Workspace {
                     if let Some(id) = &chat.read(cx).thread_id {
                         this.title_requests.remove(id);
                     }
-                    this.persist_and_notify(cx);
+                    this.persist_chat_change(chat, cx);
                 }
-                ChatViewEvent::ThreadOptionsChanged => this.persist_and_notify(cx),
+                ChatViewEvent::ThreadOptionsChanged => this.persist_view_and_notify(cx),
                 ChatViewEvent::QuestionFilesRemoved(files) => {
                     this.retire_question_files(files.iter())
                 }
                 ChatViewEvent::MessagesChanged => {
                     // A queued message another thread waits on may be gone.
                     this.settle_thread_waits(chat, cx);
-                    this.persist_and_notify(cx);
+                    this.persist_chat_change(chat, cx);
                 }
                 ChatViewEvent::CheckpointInterruptedRun => {
                     if this.continue_threads(chat.read(cx).settings_project_path()) {
-                        this.persist(cx);
+                        // Partial answers are not part of a thread's search document.
+                        this.persist_view(cx);
                     }
                 }
                 ChatViewEvent::UsageLimitReached {
@@ -390,7 +420,7 @@ impl Workspace {
                         );
                     }
                     this.settle_thread_waits(chat, cx);
-                    this.persist_and_notify(cx);
+                    this.persist_chat_change(chat, cx);
                 }
                 ChatViewEvent::SetPermissionMode(mode) => {
                     this.set_permission_mode(*mode, cx);

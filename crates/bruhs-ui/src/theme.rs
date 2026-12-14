@@ -48,6 +48,7 @@ pub const ICON_INLINE_SM_PX: f32 = 12.0;
 /// model and branch chips (shadcn `xs` Button: `size-3`).
 pub const ICON_XS_PX: f32 = 12.0;
 
+pub const APP_SMALL_TEXT_SIZE_PX: f32 = 12.0;
 pub const APP_UI_TEXT_SIZE_PX: f32 = 13.0;
 pub const APP_BODY_TEXT_SIZE_PX: f32 = 13.0;
 pub const APP_INPUT_TEXT_SIZE_PX: f32 = 14.0;

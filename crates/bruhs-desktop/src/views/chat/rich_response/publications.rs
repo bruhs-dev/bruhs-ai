@@ -36,7 +36,7 @@ fn publications(message: &Message) -> Vec<ArtifactBlock> {
 }
 
 pub(super) fn export_markdown(message: &Message) -> String {
-    let mut markdown = message.content.clone();
+    let mut markdown = message.content.to_string();
     let echoed = artifact_blocks(&markdown)
         .into_iter()
         .map(|artifact| artifact.id)

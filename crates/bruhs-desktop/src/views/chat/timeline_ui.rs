@@ -350,7 +350,7 @@ impl ChatView {
                 .font_family(theme::UI_SMALL_FONT_FAMILY)
                 .font_family(crate::theme::FontFace::Interface.with_default(BODY_FONT_FAMILY))
                 .text_color(theme::rambutan_300())
-                .child(msg.content.clone())
+                .child(msg.content.to_string())
                 .into_any_element(),
         }
     }
@@ -370,7 +370,7 @@ impl ChatView {
         // header written for the model.
         let (caption, body) = match bruhs_models::thread_link::parse_delivery(&msg.content) {
             Some(delivery) => (Some(delivery.caption()), delivery.body.to_string()),
-            None => (None, msg.content.clone()),
+            None => (None, msg.content.to_string()),
         };
         div()
             .id(("desktop-user-turn", index))
@@ -485,7 +485,7 @@ impl ChatView {
     ) -> AnyElement {
         let confirming = self.rewind_confirm == Some(index) && !self.is_streaming;
         let time = msg.started_at_ms.and_then(clock_time).unwrap_or_default();
-        let copy_text = msg.content.clone();
+        let copy_text = msg.content.to_string();
         let focus = self.turn_actions_focus(true, index, cx);
         let shown = self.turn_actions_shown(true, index, window, cx);
         div()
@@ -977,7 +977,7 @@ impl ChatView {
                         .text_size(px(TRANSCRIPT_BODY_TEXT_SIZE_PX))
                         .line_height(relative(1.5))
                         .text_color(theme::rambutan_400())
-                        .child(msg.thinking.clone()),
+                        .child(msg.thinking.to_string()),
                 )
             })
             .into_any_element()
@@ -1287,11 +1287,16 @@ impl ChatView {
     ) -> AnyElement {
         let key = format!("{index}:files");
         let open = self.row_open(&key, latest);
+        // Keep the turn summary short until the reader asks for the full list.
+        const PREVIEW: usize = 2;
         let n = files.len();
+        let more_key = format!("{index}:all-files");
+        let show_all = self.row_open(&more_key, false);
+        let visible = if show_all { n } else { n.min(PREVIEW) };
         let adds: usize = files.iter().map(|f| f.additions).sum();
         let dels: usize = files.iter().map(|f| f.deletions).sum();
         let count_label = format!("{n} changed file{}", if n == 1 { "" } else { "s" });
-        let key_for_click = key;
+        let key_for_click = key.clone();
         div()
             .debug_selector(move || format!("desktop-changed-files-{index}"))
             .mb_4()
@@ -1434,68 +1439,116 @@ impl ChatView {
                     ),
             )
             .when(open, |el| {
-                el.child(div().mt_1().flex().flex_col().gap(px(1.0)).px_1().children(
-                    files.iter().enumerate().map(|(file_index, file)| {
-                        let (dir, name) = split_path(&file.path);
-                        div()
-                            .id(("desktop-changed-file", index * 1000 + file_index))
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .rounded(px(TRANSCRIPT_ROW_RADIUS_PX))
-                            .px_2()
-                            .py_1()
-                            .font_family(
-                                crate::theme::FontFace::Interface.with_default(BODY_FONT_FAMILY),
-                            )
-                            .text_size(px(TRANSCRIPT_LABEL_TEXT_SIZE_PX))
-                            .tab_index(0)
-                            .role(Role::Button)
-                            .aria_label(format!("Open diff for {}", file.path))
-                            .border_1()
-                            .border_color(gpui::hsla(0.0, 0.0, 0.0, 0.0))
-                            .focus_visible(|el| el.border_color(theme::persimmon_400()))
-                            .cursor_pointer()
-                            .hover(|el| el.bg(theme::fill_hover()))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(ChatViewEvent::OpenDiff {
-                                    message_index: index,
-                                })
-                            }))
-                            .child(
+                el.child(
+                    div().mt_1().flex().flex_col().gap(px(1.0)).px_1().children(
+                        files[..visible]
+                            .iter()
+                            .enumerate()
+                            .map(|(file_index, file)| {
+                                let (dir, name) = split_path(&file.path);
                                 div()
-                                    .w_3()
-                                    .flex_shrink_0()
-                                    .text_color(if file.added {
-                                        theme::pandan_400()
-                                    } else {
-                                        theme::durian_400()
+                                    .debug_selector(move || {
+                                        format!("desktop-changed-file-{index}-{file_index}")
                                     })
-                                    .child(if file.added { "A" } else { "M" }),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
+                                    .id(("desktop-changed-file", index * 1000 + file_index))
+                                    .w_full()
                                     .flex()
-                                    .truncate()
-                                    .child(div().text_color(theme::rambutan_500()).child(dir))
-                                    .child(div().text_color(theme::rambutan_100()).child(name)),
-                            )
-                            .child(
-                                div()
-                                    .text_color(theme::pandan_400())
-                                    .font_features(theme::tabular_nums())
-                                    .child(format!("+{}", file.additions)),
-                            )
-                            .child(
-                                div()
-                                    .text_color(theme::lychee_400())
-                                    .font_features(theme::tabular_nums())
-                                    .child(format!("−{}", file.deletions)),
-                            )
-                    }),
+                                    .items_center()
+                                    .gap_2()
+                                    .rounded(px(TRANSCRIPT_ROW_RADIUS_PX))
+                                    .px_2()
+                                    .py_1()
+                                    .font_family(
+                                        crate::theme::FontFace::Interface
+                                            .with_default(BODY_FONT_FAMILY),
+                                    )
+                                    .text_size(px(TRANSCRIPT_LABEL_TEXT_SIZE_PX))
+                                    .tab_index(0)
+                                    .role(Role::Button)
+                                    .aria_label(format!("Open diff for {}", file.path))
+                                    .border_1()
+                                    .border_color(gpui::hsla(0.0, 0.0, 0.0, 0.0))
+                                    .focus_visible(|el| el.border_color(theme::persimmon_400()))
+                                    .cursor_pointer()
+                                    .hover(|el| el.bg(theme::fill_hover()))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(ChatViewEvent::OpenDiff {
+                                            message_index: index,
+                                        })
+                                    }))
+                                    .child(
+                                        div()
+                                            .w_3()
+                                            .flex_shrink_0()
+                                            .text_color(if file.added {
+                                                theme::pandan_400()
+                                            } else {
+                                                theme::durian_400()
+                                            })
+                                            .child(if file.added { "A" } else { "M" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .flex()
+                                            .truncate()
+                                            .child(
+                                                div().text_color(theme::rambutan_500()).child(dir),
+                                            )
+                                            .child(
+                                                div().text_color(theme::rambutan_100()).child(name),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(theme::pandan_400())
+                                            .font_features(theme::tabular_nums())
+                                            .child(format!("+{}", file.additions)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(theme::lychee_400())
+                                            .font_features(theme::tabular_nums())
+                                            .child(format!("−{}", file.deletions)),
+                                    )
+                            }),
+                    ),
+                )
+            })
+            .when(open && n > PREVIEW, |card| {
+                let label = if show_all {
+                    "Show fewer files".to_string()
+                } else {
+                    format!("Show {} more", n - PREVIEW)
+                };
+                card.child(on_press_view(
+                    div()
+                        .id(("desktop-changed-files-more", index))
+                        .debug_selector(move || format!("desktop-changed-files-more-{index}"))
+                        .tab_index(0)
+                        .role(Role::Button)
+                        .aria_label(label.clone())
+                        .aria_expanded(show_all)
+                        .mt_1()
+                        .mx_1()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(TRANSCRIPT_ROW_RADIUS_PX))
+                        .text_size(px(TRANSCRIPT_LABEL_TEXT_SIZE_PX))
+                        .text_color(theme::rambutan_300())
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .focus_visible(|el| el.border_color(theme::persimmon_400()))
+                        .cursor_pointer()
+                        .hover(|el| el.bg(theme::fill_hover()))
+                        .child(label),
+                    cx,
+                    move |this, _, cx| {
+                        // Keep an explicitly opened list visible after the next turn.
+                        this.expanded_rows.insert(key.clone(), true);
+                        this.toggle_row(more_key.clone(), false, cx);
+                    },
                 ))
             })
             .into_any_element()
@@ -1576,7 +1629,7 @@ impl ChatView {
     fn retry_prompt_for(&self, index: usize) -> Option<String> {
         let prev = self.messages.get(index.checked_sub(1)?)?;
         matches!(prev.role, MessageRole::User)
-            .then(|| prev.content.clone())
+            .then(|| prev.content.to_string())
             .filter(|t| !t.trim().is_empty())
     }
 
@@ -1713,7 +1766,7 @@ impl ChatView {
             .text_color(theme::rambutan_500())
             .font_features(theme::tabular_nums())
             .when(has_text, |el| {
-                let quote = msg.content.clone();
+                let quote = msg.content.to_string();
                 el.child(
                     div()
                         .id(("desktop-cite", index))
@@ -1748,7 +1801,7 @@ impl ChatView {
                 .child(self.render_copy_button(
                     format!("desktop-turn-copy-{index}").into(),
                     "Copy response",
-                    msg.content.clone(),
+                    msg.content.to_string(),
                     assets::COPY_ICON_PATH,
                     cx,
                 ))
@@ -1815,9 +1868,9 @@ pub(super) fn transcript_fixture_messages(root: &str) -> Vec<Message> {
     let message =
         |role: MessageRole, content: &str, started: i64, completed: Option<i64>| Message {
             role,
-            content: content.to_string(),
+            content: content.into(),
             model: Some("claude-sonnet-4-6".to_string()),
-            thinking: String::new(),
+            thinking: Default::default(),
             usage: None,
             duration_ms: completed
                 .map(|c| u64::try_from(c - started).expect("fixture completes after it starts")),
@@ -1835,7 +1888,7 @@ pub(super) fn transcript_fixture_messages(root: &str) -> Vec<Message> {
         base + 1_000,
         Some(base + 43_000),
     );
-    first.thinking = "The CLI uses clap; adding a global flag and threading it into print_tasks is the smallest change.".to_string();
+    first.thinking = "The CLI uses clap; adding a global flag and threading it into print_tasks is the smallest change.".into();
     first.tool_calls = vec![
         call(
             "t1",

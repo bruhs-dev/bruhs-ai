@@ -1370,6 +1370,7 @@ impl Workspace {
                             Some("desktop-settings-row-log-retention") => "delete old rotated logs retention cleanup delete now expired files",
                             Some("desktop-settings-row-browser-captures") => "delete old browser captures retention cleanup delete now expired files",
                             Some("desktop-settings-row-log-cleanup") => "delete now expired logs browser captures cleanup",
+                            Some("settings-access-phone-network") => "phone access remote network relay connect cellular same network Wi-Fi custom HTTPS proxy direct TLS",
                             Some("settings-access-connect-reset") => "reset key same network phone access pair",
                             Some("settings-remote-environments") => "add remote environment SSH connection host",
                             Some("settings-linked-shortcuts") => "shared keybindings link keybindings",
@@ -1622,7 +1623,6 @@ impl Workspace {
                 self.settings_advanced.insert("background-advanced");
             }
             "settings-access-connect-reset"
-            | "settings-access-phone-network"
             | "settings-access-hold-webhooks"
             | "settings-access-preview-tunnel"
             | "settings-access-managed-relay"

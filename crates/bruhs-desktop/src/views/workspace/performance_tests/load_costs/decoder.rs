@@ -57,7 +57,7 @@ fn fixture_state(label: &str) -> PersistedWorkspaceState {
             }
             for thread in &mut state.threads {
                 for message in &mut thread.messages {
-                    message.content.clone_from(&text);
+                    message.content = text.clone().into();
                 }
             }
             state

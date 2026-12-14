@@ -277,6 +277,51 @@ async fn mobile_scopes_apply_before_broker_and_revocation_closes_idle_sse() {
     let issued = f
         .pair([MobileScope::Read].into(), Duration::from_secs(60))
         .await;
+    assert_eq!(
+        f.client
+            .get(format!("{}/api/mobile/terminal/events", f.url))
+            .bearer_auth(&issued.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let observer = f
+        .pair(
+            [MobileScope::Read, MobileScope::Terminal].into(),
+            Duration::from_secs(60),
+        )
+        .await;
+    assert_eq!(
+        f.client
+            .get(format!("{}/api/mobile/console/events", f.url))
+            .bearer_auth(&observer.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let input = MobileCommand {
+        id: Uuid::new_v4(),
+        sequence: 1,
+        action: MobileAction::TerminalInput {
+            session: Uuid::new_v4(),
+            input: TerminalInput::Enter,
+        },
+    };
+    assert_eq!(
+        f.client
+            .post(format!("{}/api/mobile/command", f.url))
+            .bearer_auth(&observer.token)
+            .json(&input)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     let command = MobileCommand {
         id: Uuid::new_v4(),
         sequence: 1,
@@ -424,6 +469,7 @@ async fn bruhs_connect_pins_the_raw_key_and_keeps_devices_across_restarts() {
         secret: pairing.secret.clone(),
         pin: None,
         addresses: Vec::new(),
+        peer: None,
     };
     let refused = pair_desktop(&phone, &unpinned, "Phone", false)
         .await
@@ -439,6 +485,7 @@ async fn bruhs_connect_pins_the_raw_key_and_keeps_devices_across_restarts() {
         secret: pairing.secret.clone(),
         pin: Some(stranger.pin()),
         addresses: Vec::new(),
+        peer: None,
     };
     let refused = pair_desktop(&phone, &wrong, "Phone", false)
         .await
@@ -460,6 +507,7 @@ async fn bruhs_connect_pins_the_raw_key_and_keeps_devices_across_restarts() {
         expires_at_ms: Some(paired.device.expires_at_ms),
         pin: Some(identity.pin().to_string()),
         addresses: pairing.addresses.clone(),
+        peer: pairing.peer.clone(),
     };
     let client = HostClient::new(saved.clone(), phone.clone(), false).unwrap();
     assert_eq!(client.session().await.unwrap().device.id, paired.device.id);
@@ -539,5 +587,289 @@ async fn bruhs_connect_falls_back_to_address_hints_when_the_name_does_not_resolv
     };
     assert!(!paired.token.is_empty());
     assert!(started.elapsed() < Duration::from_secs(5));
+    host.shutdown().await;
+}
+
+#[test]
+fn mobile_history_query_accepts_combined_filters_and_bounds_the_request() {
+    let parse = |query: &str| {
+        let request = Request::builder()
+            .uri(format!("/api/mobile/history?{query}"))
+            .body(Body::empty())
+            .unwrap();
+        history_query(&request)
+    };
+    assert_eq!(parse("").unwrap(), MobileUsageQuery::default());
+    let q = parse("providers=3&days=0&environments=%5B%22This+computer%22%2C%22Mac%22%5D").unwrap();
+    assert_eq!(q.days, 0);
+    assert_eq!(q.providers, 3);
+    assert_eq!(q.environments.unwrap(), ["This computer", "Mac"]);
+    for invalid in [
+        "days=91",
+        "days=7&days=30",
+        "providers=0",
+        "providers=128",
+        "environments=bad",
+        "environments=%5B%5D",
+        "environments=%5B%22%5Cn%22%5D",
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[tokio::test]
+async fn bruhs_connect_peer_pair_stream_and_revoke() {
+    exercise_peer(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires authorized access to relay.bruhs.ai"]
+async fn remote_sync_deployed_phone() {
+    assert!(std::env::var_os("BRUHS_CONNECT_RELAY").is_none());
+    exercise_peer(Some(std::env::var("BRUHS_TEST_ADMISSION").unwrap())).await;
+}
+
+async fn exercise_peer(admission: Option<String>) {
+    use bruhs_mobile_client::{
+        client::{pair_desktop, FeedError, HostClient},
+        host::{parse_pairing, Authority, Host},
+        transport::HttpsTransport,
+    };
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let identity =
+        super::super::MobileIdentity::load_or_create(&root.path().join("private/identity.json"))
+            .unwrap();
+    let authority = MobileAuthority::open(
+        root.path().join("private/devices.json"),
+        MobileLaunch::isolated(),
+    )
+    .await
+    .unwrap();
+    // The advertised TCP origin has no Bruhs listener. Only QUIC can reach this host.
+    let config = MobileHostConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        origin: Url::parse("https://127.0.0.1:1/").unwrap(),
+        transport: MobileTransport::Pinned(identity.clone()),
+    };
+    let (host, mut requests) = if let Some(token) = &admission {
+        MobileHost::start_remote(config, authority, token.clone()).await
+    } else {
+        MobileHost::start_with_peer(config, authority, Some(0), None).await
+    }
+    .unwrap();
+    assert!(host
+        .begin_pairing(
+            [MobileScope::Read, MobileScope::TerminalInput].into(),
+            Duration::from_secs(600)
+        )
+        .is_err());
+    let controller = [
+        MobileScope::Read,
+        MobileScope::Terminal,
+        MobileScope::TerminalInput,
+    ];
+    let offer = host
+        .begin_pairing(controller.into(), Duration::from_secs(600))
+        .unwrap();
+    let pairing = parse_pairing(&offer.url, false).unwrap();
+    assert_eq!(pairing.peer.as_ref().unwrap().remote(), admission.is_some());
+    if let Some(secret) = &admission {
+        assert!(!offer.url.contains(secret));
+    }
+    assert!(parse_pairing(
+        &format!(
+            "{}&peer={}",
+            offer.url.as_str(),
+            pairing.peer.as_ref().unwrap()
+        ),
+        false
+    )
+    .is_err());
+    let transport = HttpsTransport::new().unwrap();
+    let pair = pair_desktop(&transport, &pairing, "Test phone", false)
+        .await
+        .unwrap();
+    let second = host
+        .begin_pairing(controller.into(), Duration::from_secs(600))
+        .unwrap();
+    let second = parse_pairing(&second.url, false).unwrap();
+    assert!(
+        pair_desktop(&transport, &second, "Another controller", false)
+            .await
+            .is_err()
+    );
+    assert!(pair.relay_token == admission);
+    let mut peer = pairing.paired_peer(pair.relay_token).unwrap();
+    if admission.is_some() {
+        // Simulate a different network after pairing. No valid direct UDP
+        // hint or TCP listener remains. Rendezvous must use the relay.
+        let unused = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut saved = serde_json::to_value(&peer).unwrap();
+        saved["port"] = unused.local_addr().unwrap().port().into();
+        peer = serde_json::from_value(saved).unwrap();
+    }
+    let saved = Host {
+        id: pair.device.id,
+        name: "Laptop".into(),
+        origin: pairing.origin,
+        authority: Authority::Desktop,
+        token: pair.token,
+        expires_at_ms: Some(pair.device.expires_at_ms),
+        pin: Some(identity.pin().to_string()),
+        addresses: vec![],
+        peer,
+    };
+    let client = HostClient::new(saved, transport, false).unwrap();
+    assert_eq!(client.session().await.unwrap().device.id, pair.device.id);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let session = Uuid::new_v4();
+        let (tx, mut rx) = mpsc::channel(1);
+        let console = MobileConsole {
+            session,
+            text: "ready ☕".into(),
+        };
+        let watch = client.watch_terminal(true, tx);
+        let show = async {
+            let Some(MobilePending::Read {
+                read: MobileRead::Console,
+                mut respond,
+                ..
+            }) = requests.recv().await
+            else {
+                panic!("expected controller view")
+            };
+            let changed = respond.take_changes().unwrap();
+            respond
+                .send(Ok(MobileReadReply::Console(Some(console.clone()))))
+                .unwrap();
+            let Some(Ok(Some(bruhs_mobile_client::client::TerminalDisplay::Controller(view)))) =
+                rx.recv().await
+            else {
+                panic!("missing controller view")
+            };
+            assert_eq!(view, console);
+            drop(rx);
+            changed.closed().await;
+        };
+        tokio::join!(watch, show);
+        let command = |text: &str| MobileCommand {
+            id: Uuid::new_v4(),
+            sequence: 1,
+            action: MobileAction::TerminalInput {
+                session,
+                input: TerminalInput::Text(text.into()),
+            },
+        };
+        assert!(client.command(&command("bad\r")).await.is_err());
+        let key = command("hello ☕");
+        let verify = async {
+            let Some(MobilePending::Command {
+                lease,
+                ticket,
+                respond,
+            }) = requests.recv().await
+            else {
+                panic!("expected input")
+            };
+            let result = lease.authority().commit(&lease, &ticket, |action| {
+                assert_eq!(action, &key.action);
+                Ok(MobileCommandOutcome::Accepted { queued: true })
+            });
+            respond.send(result).unwrap();
+        };
+        let (receipt, ()) = tokio::join!(client.command(&key), verify);
+        assert_eq!(receipt.unwrap(), client.command(&key).await.unwrap());
+        assert!(requests.try_recv().is_err());
+        assert_eq!(client.session().await.unwrap().next_sequence, 2);
+    })
+    .await
+    .unwrap();
+    // The read-only projection remains available to a controller.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (tx, mut rx) = mpsc::channel(1);
+        let follow = client.follow_terminal(tx);
+        let verify = async {
+            let Some(MobilePending::Read {
+                read: MobileRead::Terminal,
+                mut respond,
+                ..
+            }) = requests.recv().await
+            else {
+                panic!("expected terminal read")
+            };
+            let changed = respond.take_changes().unwrap();
+            let screen = Some("ready\n你好".to_string());
+            respond
+                .send(Ok(MobileReadReply::Terminal(screen.clone())))
+                .unwrap();
+            assert_eq!(rx.recv().await, Some(Ok(screen)));
+            changed.send_replace(());
+            let Some(MobilePending::Read {
+                read: MobileRead::Terminal,
+                respond,
+                ..
+            }) = requests.recv().await
+            else {
+                panic!("expected a terminal update")
+            };
+            respond.send(Ok(MobileReadReply::Terminal(None))).unwrap();
+            assert_eq!(rx.recv().await, Some(Ok(None)));
+            drop(rx);
+            changed.closed().await;
+        };
+        tokio::join!(follow, verify);
+    })
+    .await
+    .unwrap();
+    let mut snapshot = MobileThreadSnapshot {
+        thread: MobileThread {
+            id: "one".into(),
+            title: "☕".repeat(75),
+            context: None,
+            last_turn: None,
+            model: String::new(),
+            branch: String::new(),
+            project: "project".into(),
+            updated_at_ms: 0,
+            state: MobileThreadState::Running,
+            needs_answer: false,
+        },
+        model: String::new(),
+        messages: vec![],
+        next_before: None,
+        permission: None,
+        question: None,
+        queued_prompts: 0,
+        laptop_action_required: false,
+    };
+    let (tx, mut rx) = mpsc::channel(1);
+    let first = snapshot.clone();
+    let job = tokio::spawn(async move {
+        client.follow_thread(first, tx).await;
+    });
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let Some(MobilePending::Read { mut respond, .. }) = requests.recv().await else {
+            panic!("expected a page")
+        };
+        let changes = respond.take_changes().unwrap();
+        respond
+            .send(Ok(MobileReadReply::Thread(Box::new(snapshot.clone()))))
+            .unwrap();
+        changes.send(()).unwrap();
+        let Some(MobilePending::Read { respond, .. }) = requests.recv().await else {
+            panic!("expected a change")
+        };
+        snapshot.thread.title.push('🍒');
+        respond
+            .send(Ok(MobileReadReply::Thread(Box::new(snapshot.clone()))))
+            .unwrap();
+        assert_eq!(rx.recv().await.unwrap().unwrap(), snapshot);
+        host.authority().revoke_now(pair.device.id).unwrap();
+        assert_eq!(rx.recv().await, Some(Err(FeedError::Revoked)));
+        job.await.unwrap();
+        changes.closed().await;
+    })
+    .await
+    .unwrap();
     host.shutdown().await;
 }

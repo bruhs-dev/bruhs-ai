@@ -778,8 +778,10 @@ fn thread_menu_separator() -> AnyElement {
 impl Workspace {
     fn card_has_meta(&self, thread: &DesktopThread, cx: &App) -> bool {
         let chat = thread.chat.read(cx);
-        thread.branch.is_some()
-            || !chat.messages.is_empty()
+        // The viewport uses the same predicate to remeasure a row on selection.
+        (self.active_view == AppView::Chat
+            && self.active_thread_id.as_deref() == Some(thread.id.as_str())
+            && (thread.branch.is_some() || !chat.messages.is_empty()))
             || chat.role.is_some()
             || matches!(
                 self.thread_origins.get(&thread.id),
@@ -1519,7 +1521,7 @@ impl Workspace {
         let snooze_open = menu_open && self.thread_menu_page == ThreadMenuPage::QuickSnooze;
         let status = self.card_status(thread, cx);
         let quick_actions = !folder
-            && identity.has_meta
+            && (identity.has_meta || thread.branch.is_some() || !chat.messages.is_empty())
             && matches!(status, CardStatus::Idle | CardStatus::Unread)
             && self.section_for_thread(thread, cx) == SidebarSection::Active;
         let key = thread.chat.entity_id();
@@ -1592,8 +1594,9 @@ impl Workspace {
             }
         };
 
-        let top_line = identity
+        let project_line = identity
             .project_line()
+            .mt(px(SIDEBAR_CARD_LINE_GAP_PX))
             .child(
                 div()
                     .debug_selector(move || format!("desktop-thread-card-project-{debug_key}"))
@@ -1602,6 +1605,25 @@ impl Workspace {
                     .truncate()
                     .child(identity.project.clone()),
             )
+            .when(!identity.has_meta, |line| {
+                line.when_some(identity.branch.clone(), |line, branch| {
+                    line.child(icon(
+                        assets::GIT_BRANCH_ICON_PATH,
+                        SIDEBAR_SMALL_ICON_PX,
+                        theme::rambutan_500(),
+                    ))
+                    .child(
+                        div()
+                            .debug_selector(move || {
+                                format!("desktop-thread-card-branch-{debug_key}")
+                            })
+                            .max_w(relative(0.55))
+                            .min_w_0()
+                            .truncate()
+                            .child(branch),
+                    )
+                })
+            })
             .when(thread.pinned, |el| {
                 el.child(
                     div()
@@ -1619,6 +1641,10 @@ impl Workspace {
             });
         let status_line = div()
             .id(("desktop-thread-card-status-slot", key))
+            .min_w(px(SIDEBAR_CARD_DELETE_PX))
+            .text_size(px(SIDEBAR_LABEL_TEXT_PX))
+            .font_family(theme::UI_SMALL_FONT_FAMILY)
+            .text_color(theme::rambutan_500())
             .relative()
             .flex_shrink_0()
             .flex()
@@ -1657,7 +1683,9 @@ impl Workspace {
             );
 
         let title_line = div()
-            .mt(px(SIDEBAR_CARD_LINE_GAP_PX))
+            .min_w_0()
+            .flex_1()
+            .font_weight(FontWeight::MEDIUM)
             .text_size(px(SIDEBAR_CARD_TITLE_TEXT_PX))
             .text_color(if is_active || status == CardStatus::Unread {
                 theme::rambutan_100()
@@ -1920,16 +1948,15 @@ impl Workspace {
                     this.toggle_thread_menu(&id_for_context_click, window, cx);
                 }),
             )
-            .child(if folder {
+            .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(title_line))
-                    .child(status_line)
-            } else {
-                div().child(top_line.child(status_line)).child(title_line)
-            })
+                    .child(title_line)
+                    .child(status_line),
+            )
+            .when(!folder, |card| card.child(project_line))
             .children(meta_line)
             .child(menu_button)
             .children(menu_anchor)
@@ -3132,15 +3159,10 @@ impl Workspace {
             }
             other => {
                 let focus_search = other == AppView::Search;
-                if focus_search {
-                    // Refresh once on entry. Query keystrokes then touch only the
-                    // normalized index; MeetingsHub revisions cover background data.
-                    self.universal_search_index.replace(None);
-                }
                 self.active_view = other;
                 self.compact_sidebar_open = false;
                 self.close_transient_surfaces();
-                self.persist_and_notify(cx);
+                self.persist_view_and_notify(cx);
                 if focus_search {
                     // Web `search_page` autofocuses its query input.
                     self.search_query_input
@@ -3304,12 +3326,8 @@ mod tests {
         assert!((hover.top() - row.top()).abs() <= gpui::px(1.));
 
         let snooze = cx.debug_bounds(selector("quick-snooze")).unwrap();
-        let project = cx
-            .debug_bounds(Box::leak(
-                format!("desktop-thread-card-project-{key}").into_boxed_str(),
-            ))
-            .unwrap();
-        assert!(project.right() <= snooze.left());
+        let title = cx.debug_bounds(selector("card-title")).unwrap();
+        assert!(title.right() <= snooze.left());
         let settle = cx.debug_bounds(selector("quick-settle")).unwrap();
         let icon = cx.debug_bounds(selector("quick-settle-icon")).unwrap();
         let label = cx.debug_bounds(selector("quick-settle-label")).unwrap();
@@ -3349,7 +3367,7 @@ mod tests {
     fn sidebar_card_keeps_only_the_provider_logo_when_the_model_name_cannot_fit(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        let (workspace, cx, _, target) = super::super::tests::thread_menu_workspace(cx);
         workspace.update(cx, |workspace, cx| {
             let thread = &mut workspace.threads[1];
             thread.branch = Some("main".into());
@@ -3359,6 +3377,22 @@ mod tests {
             cx.notify();
         });
         cx.run_until_parked();
+        let key = super::element_key(&target);
+        let selector = |name| {
+            Box::leak(format!("desktop-thread-{name}-{key}").into_boxed_str()) as &'static str
+        };
+        let compact = cx.debug_bounds(selector("row")).unwrap();
+        let title = cx.debug_bounds(selector("card-title")).unwrap();
+        let project = cx.debug_bounds(selector("card-project")).unwrap();
+        let branch = cx.debug_bounds(selector("card-branch")).unwrap();
+        assert!(title.bottom() <= project.top());
+        assert!(branch.left() >= project.right());
+        assert!(cx.debug_bounds("desktop-thread-card-model-name").is_none());
+        workspace.update(cx, |workspace, cx| {
+            workspace.select_thread_by_id(&target, cx)
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(selector("row")).unwrap().size.height > compact.size.height);
         assert!(cx.debug_bounds("desktop-thread-card-model-name").is_some());
 
         workspace.update(cx, |workspace, cx| {

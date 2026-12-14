@@ -52,7 +52,7 @@ fn rich_thread(index: usize, messages: usize) -> PersistedThread {
     thread.active_rank = Some(i64::try_from(index).unwrap());
     thread.snoozed_until_ms = Some(1_600_000_000_001);
     for (message_index, message) in thread.messages.iter_mut().enumerate() {
-        message.thinking = "Saved thinking, café 👩🏽‍💻\n".repeat(32);
+        message.thinking = "Saved thinking, café 👩🏽‍💻\n".repeat(32).into();
         message.model = Some(
             if message_index.is_multiple_of(2) {
                 "claude-sonnet-4-6"
@@ -143,7 +143,8 @@ pub(super) fn thread_state(label: &str) -> PersistedWorkspaceState {
                     } else {
                         message.role = super::super::super::MessageRole::Assistant;
                         message.content =
-                            format!("### Saved result {message_index}\n\n{}", message.content);
+                            format!("### Saved result {message_index}\n\n{}", message.content)
+                                .into();
                         message.files.clear();
                     }
                 }
@@ -525,4 +526,62 @@ fn complete_thread_restore_load_cost(cx: &mut TestAppContext) {
         }
     }
     assert!(measured > 0, "selected thread fixture must exist");
+}
+
+#[gpui::test]
+fn native_workspace_builds_one_http_client_for_its_panels(cx: &mut TestAppContext) {
+    use crate::server_client::HTTP_BUILDS;
+    let before = HTTP_BUILDS.get();
+    let (_workspace, _window) = fixture(cx);
+    assert_eq!(HTTP_BUILDS.get() - before, 1);
+}
+
+#[gpui::test]
+fn native_restore_defers_keyboard_handlers_until_first_display(cx: &mut TestAppContext) {
+    let (workspace, cx) = fixture(cx);
+    let mut state = PersistedWorkspaceState {
+        threads: (0..32).map(|i| saved_thread(i, 2)).collect(),
+        active_thread_id: Some("thread-0".into()),
+        ..Default::default()
+    };
+    workspace.update_in(cx, |w, window, cx| {
+        (w.threads, w.active_thread_id) = Workspace::restore_threads(
+            Some(&mut state),
+            "claude-sonnet-4-6",
+            PermissionMode::Default,
+            window,
+            cx,
+        );
+        w.active_view = AppView::Chat;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    workspace.update(cx, |w, cx| {
+        assert_eq!(
+            w.threads
+                .iter()
+                .filter(|t| t.chat.read(cx).has_composer_keys())
+                .count(),
+            1
+        );
+        let saved = w.snapshot(cx);
+        assert_eq!(saved.threads[31].messages.len(), 2);
+        w.select_thread_by_id("thread-31", cx);
+    });
+    cx.run_until_parked();
+    workspace.update_in(cx, |w, window, cx| {
+        let chat = w.active_thread().unwrap().chat.clone();
+        chat.update(cx, |chat, cx| {
+            assert!(chat.has_composer_keys());
+            assert!(chat.messages[1].content.starts_with("Message 31/1:"));
+            chat.focus_composer(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_input("first key");
+    cx.run_until_parked();
+    workspace.read_with(cx, |w, cx| {
+        let chat = w.active_thread().unwrap().chat.read(cx);
+        assert_eq!(chat.input_state.read(cx).value().as_str(), "first key");
+    });
 }

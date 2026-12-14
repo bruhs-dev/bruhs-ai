@@ -1,3 +1,4 @@
+mod live;
 use super::*;
 use axum::{
     extract::{DefaultBodyLimit, Query},
@@ -16,6 +17,7 @@ pub(super) fn routes() -> Router<Arc<RemoteState>> {
         .route("/api/projects/thread-checkout", get(checkout))
         .route("/api/projects/thread-models", get(models))
         .route("/api/projects/threads", get(list))
+        .route("/api/projects/threads/{id}/events", get(live::subscribe))
         .route("/api/projects/threads/{id}/actions", post(act))
         .route(
             "/api/projects/threads/{id}/attachments",
@@ -184,8 +186,9 @@ async fn read(
     headers: HeaderMap,
     Path(id): Path<ThreadId>,
 ) -> Result<impl IntoResponse, AppError> {
-    Ok(Json(
-        state.runtime.project_thread(&token(&headers)?, &id).await?,
+    Ok((
+        [(bruhs_sync::CURSOR, "v1")],
+        Json(state.runtime.project_thread(&token(&headers)?, &id).await?),
     ))
 }
 
@@ -531,6 +534,53 @@ fi
             std::fs::read_to_string(checkout.join(".fixture-runs")).unwrap(),
             "run\n"
         );
+        let subscribe = |bearer: &str, cursor: &str| {
+            client
+                .get(format!("{thread}/events"))
+                .bearer_auth(bearer)
+                .header(bruhs_sync::CURSOR, cursor)
+                .send()
+        };
+        assert_eq!(
+            subscribe(&sibling.token, "").await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            subscribe(&reader.token, "").await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        let mut view = bruhs_sync::View::default();
+        for resume in [false, true] {
+            let mut response = subscribe(&first.token, view.cursor())
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let mut decoder = bruhs_sync::Decoder::default();
+            let mut seen = false;
+            tokio::time::timeout(Duration::from_secs(4), async {
+                while !seen {
+                    let chunk = response.chunk().await.unwrap().unwrap();
+                    decoder
+                        .feed(&chunk, bruhs_sync::PROJECT_LIMIT, |event| {
+                            let incoming = view.apply::<LinkedThread>(
+                                event,
+                                bruhs_sync::PROJECT_LIMIT,
+                                |t| t.id == id,
+                            )?;
+                            assert_eq!(incoming.is_none(), resume);
+                            if let Some(t) = incoming {
+                                assert_eq!(t.messages.len(), 2);
+                            }
+                            seen = true;
+                            Ok(())
+                        })
+                        .unwrap();
+                }
+            })
+            .await
+            .unwrap();
+        }
         let tasks = owner.snapshot().await.tasks;
         assert_eq!(tasks.len(), 1);
         assert_ne!(tasks[0].id, id);

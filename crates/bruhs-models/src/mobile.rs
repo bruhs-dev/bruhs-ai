@@ -26,11 +26,14 @@ pub const REFRESH_MS: u64 = 1000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MobileScope {
+    TerminalInput,
+    Terminal,
     Read,
     Prompt,
     Approve,
     Diff,
     LinkedDrafts,
+    Usage,
 }
 pub type MobileScopes = BTreeSet<MobileScope>;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +55,9 @@ pub struct MobilePairInput {
 /// Private issuance response. Raw tokens never enter the desktop's device catalog.
 #[derive(Deserialize, Serialize)]
 pub struct MobilePairResult {
+    /// Issued only during an explicit pinned Remote pairing, never in the QR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_token: Option<String>,
     pub token: String,
     pub device: MobileDevice,
     pub next_sequence: u64,
@@ -73,6 +79,15 @@ pub struct MobileCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MobileAction {
+    TerminalInput {
+        session: Uuid,
+        input: TerminalInput,
+    },
+    SetModel {
+        thread_id: String,
+        expected_model: String,
+        model: String,
+    },
     Prompt {
         thread_id: String,
         text: String,
@@ -99,10 +114,42 @@ pub enum MobileAction {
         choice: MobileLinkChoice,
     },
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum TerminalInput {
+    Text(String),
+    Enter,
+    Backspace,
+    Tab,
+    Escape,
+    Interrupt,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+impl TerminalInput {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Text(s) => !s.is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileConsole {
+    pub session: Uuid,
+    pub text: String,
+}
+
 impl MobileAction {
     pub fn scope(&self) -> MobileScope {
         match self {
-            Self::Prompt { .. } | Self::AnswerQuestion { .. } => MobileScope::Prompt,
+            Self::TerminalInput { .. } => MobileScope::TerminalInput,
+            Self::SetModel { .. } | Self::Prompt { .. } | Self::AnswerQuestion { .. } => {
+                MobileScope::Prompt
+            }
             Self::Permission { .. } => MobileScope::Approve,
             Self::OpenLinkedDraft { .. } | Self::ContinueLinkedDraft { .. } => {
                 MobileScope::LinkedDrafts
@@ -114,6 +161,9 @@ impl MobileAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MobileLinkTarget {
+    /// Desktop-owned project identity. Never accept a local path from a phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Uuid>,
     pub repository: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -123,6 +173,9 @@ pub struct MobileLinkTarget {
 impl MobileLinkTarget {
     /// The host validates the target without accepting prompt text or an execution path.
     pub fn destination(&self) -> Result<PromptDestination, PromptLinkError> {
+        if self.project_id.is_some() && (self.repository.is_some() || self.pull_request.is_some()) {
+            return Err(PromptLinkError::DuplicateTarget);
+        }
         if let Some(pull) = &self.pull_request {
             if self.repository.is_some() || self.provider.is_some() || self.model.is_some() {
                 return Err(PromptLinkError::DuplicateTarget);
@@ -347,6 +400,17 @@ pub struct MobileTextPage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MobileRead {
+    Console,
+    Terminal,
+    Models {
+        thread_id: Option<String>,
+        project_id: Option<Uuid>,
+    },
+    Projects,
+    Limits {
+        environment: Option<String>,
+    },
+    History(MobileUsageQuery),
     LinkedDraft {
         link_id: Uuid,
     },
@@ -386,19 +450,113 @@ pub struct MobileQuestionLink {
 impl MobileRead {
     pub fn scope(&self) -> MobileScope {
         match self {
-            Self::LinkedDraft { .. } => MobileScope::LinkedDrafts,
+            Self::Console => MobileScope::TerminalInput,
+            Self::Terminal => MobileScope::Terminal,
+            Self::Models {
+                thread_id: Some(_), ..
+            } => MobileScope::Prompt,
+            Self::Models { .. } | Self::LinkedDraft { .. } | Self::Projects => {
+                MobileScope::LinkedDrafts
+            }
+            Self::Limits { .. } | Self::History(_) => MobileScope::Usage,
             Self::Diff { .. } | Self::QuestionLink(_) => MobileScope::Diff,
             _ => MobileScope::Read,
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum MobileReadReply {
+    Console(Option<MobileConsole>),
+    Terminal(Option<String>),
+    History(Box<MobileUsageHistory>),
+    Models(Vec<crate::runtime_models::ModelChoice>),
+    Projects(Vec<MobileProject>),
+    Limits(MobileLimits),
     LinkedDraft(MobileLinkedDraft),
     Threads(MobileThreadPage),
     Thread(Box<MobileThreadSnapshot>),
     Text(MobileTextPage),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileProject {
+    #[serde(default)]
+    pub current: bool,
+    #[serde(default)]
+    pub branch: Option<String>,
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MobileUsageQuery {
+    /// Zero denotes the rolling 24-hour view.
+    pub days: u16,
+    pub providers: u8,
+    pub environments: Option<Vec<String>>,
+}
+
+impl Default for MobileUsageQuery {
+    fn default() -> Self {
+        Self {
+            days: 30,
+            providers: crate::agent_extensions::ALL_USAGE_PROVIDERS,
+            environments: None,
+        }
+    }
+}
+
+/// Bounded chart series. No raw receipts, prompts, session IDs or account names.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MobileUsageSeries {
+    pub provider: crate::agent::AgentProvider,
+    pub sessions: u64,
+    pub total: crate::agent_extensions::UsageTotal,
+    /// Processed tokens and estimated USD in the order of the chart labels.
+    pub points: Vec<(u64, Option<f64>)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MobileUsageHistory {
+    pub environments: Vec<String>,
+    pub partial: bool,
+    pub loaded_at: i64,
+    pub total: crate::agent_extensions::UsageTotal,
+    pub cost: crate::agent_extensions::UsageEstimate,
+    pub savings: Option<f64>,
+    pub savings_partial: bool,
+    pub labels: Vec<String>,
+    pub series: Vec<MobileUsageSeries>,
+    pub models: Vec<(
+        crate::agent::AgentProvider,
+        String,
+        crate::agent_extensions::UsageTotal,
+    )>,
+    pub more_models: bool,
+    pub by_speed: Vec<(String, f64)>,
+    pub cli_costs: Vec<(String, u64, f64)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileLimits {
+    pub environments: Vec<String>,
+    pub rows: Vec<MobileLimit>,
+    pub partial: bool,
+}
+
+/// A quota reading with no sign-in details, management links or credit handles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileLimit {
+    pub pool_left: u8,
+    pub pool_refill: u8,
+    pub pace: Option<String>,
+    pub provider: String,
+    pub account_number: usize,
+    pub name: String,
+    pub used_percent: u8,
+    pub resets_at: Option<i64>,
+    pub observed_at: i64,
 }
 
 /// Byte-based pages preserve UTF-8 and never copy the full message first.
@@ -430,6 +588,29 @@ pub fn text_tail(text: &str, budget: usize) -> (usize, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mobile_project_selection_is_exclusive_and_legacy_targets_round_trip() {
+        let mut target: MobileLinkTarget = serde_json::from_str(r#"{"provider":"codex"}"#).unwrap();
+        assert!(serde_json::to_value(&target)
+            .unwrap()
+            .get("project_id")
+            .is_none());
+        target.project_id = Some(Uuid::new_v4());
+        assert!(target.destination().is_ok());
+        target.repository = Some("owner/repo".into());
+        assert!(matches!(
+            target.destination(),
+            Err(PromptLinkError::DuplicateTarget)
+        ));
+        target.repository = None;
+        target.provider = None;
+        target.pull_request = Some("owner/repo#4".into());
+        assert!(matches!(
+            target.destination(),
+            Err(PromptLinkError::DuplicateTarget)
+        ));
+    }
+
     #[test]
     fn mobile_text_pages_preserve_utf8_and_bad_offsets_are_actionable() {
         let text = "A🦀東京Z";

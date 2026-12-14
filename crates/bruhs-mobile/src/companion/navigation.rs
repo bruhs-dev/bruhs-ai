@@ -1,32 +1,14 @@
 use super::render::activate_control;
 use super::*;
-use bruhs_ui::{button::Control, icons, zoom::px as scaled};
+use bruhs_ui::{icons, zoom::px as scaled};
 
-pub(super) fn icon_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    icon: &'static str,
-    variant: WebButtonVariant,
-    enabled: bool,
-) -> Control {
-    web_button(
-        id,
-        variant,
-        WebButtonSize::IconDefault,
-        ButtonState::disabled_if(!enabled),
-    )
-    .aria_label(label.into())
-    .min_w(px(theme::TOUCH_TARGET_PT))
-    .min_h(px(theme::TOUCH_TARGET_PT))
-    .size(px(theme::TOUCH_TARGET_PT))
-    .flex_none()
-    .p_0()
-    .rounded(px(12.))
-    .child(svg().path(icon).size(px(20.)).text_color(match variant {
-        WebButtonVariant::Primary => theme::longan_950(),
-        WebButtonVariant::Soft => theme::accent_soft_text(),
-        _ => theme::rambutan_300(),
-    }))
+pub(super) use bruhs_ui::touch::{detail_row as list_item, icon_button};
+
+pub(super) fn mobile_title(title: &'static str) -> Stateful<Div> {
+    page_title(title)
+        .font_family(theme::FontFace::Interface)
+        .text_size(scaled(22.).min(px(32.)))
+        .font_weight(FontWeight::SEMIBOLD)
 }
 
 pub(super) fn host_title(host: &Host) -> &str {
@@ -43,73 +25,15 @@ pub(super) fn host_title(host: &Host) -> &str {
     }
 }
 
-pub(super) fn list_item(
-    id: SharedString,
-    title: &str,
-    detail: &str,
-    icon: &'static str,
-    enabled: bool,
-) -> Control {
-    web_button(
-        id,
-        WebButtonVariant::Ghost,
-        WebButtonSize::Default,
-        ButtonState::disabled_if(!enabled),
-    )
-    .aria_label(format!("{title}, {detail}"))
-    .w_full()
-    .min_h(px(theme::TOUCH_TARGET_PT))
-    .px_3()
-    .py_3()
-    .gap_3()
-    .rounded(px(12.))
-    .bg(theme::longan_900())
-    .h_auto()
-    .child(
-        svg()
-            .path(icon)
-            .size(px(19.))
-            .flex_none()
-            .text_color(theme::rambutan_300()),
-    )
-    .child(
-        div()
-            .min_w_0()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .text_size(scaled(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .whitespace_normal()
-                    .child(title.to_owned()),
-            )
-            .child(
-                div()
-                    .text_size(scaled(13.))
-                    .text_color(theme::rambutan_400())
-                    .whitespace_normal()
-                    .child(detail.to_owned()),
-            ),
-    )
-    .child(
-        svg()
-            .path(icons::CHEVRON_RIGHT)
-            .size(px(16.))
-            .flex_none()
-            .text_color(theme::rambutan_400()),
-    )
-}
-
 impl Companion {
     pub(super) fn is_directory(&self) -> bool {
+        self.has_dock() && !self.creating && !self.access
+    }
+    pub(super) fn has_dock(&self) -> bool {
         self.selected
             .as_ref()
             .is_some_and(|h| h.authority == Authority::Desktop)
-            && !self.creating
-            && !self.access
+            && !self.expired
             && self.linked.is_none()
             && self.text.is_none()
             && self.thread.is_none()
@@ -126,7 +50,7 @@ impl Companion {
 
     pub(super) fn connection_status(&self) -> &'static str {
         if !self.online {
-            if self.status.is_none() && self.catalog_at.is_none() {
+            if !self.inbox.disconnected && self.status.is_none() && self.catalog_at.is_none() {
                 "Connecting"
             } else {
                 "Offline"
@@ -140,6 +64,45 @@ impl Companion {
         }
     }
     pub(super) fn navigation(&self, cx: &Context<'_, Self>) -> Div {
+        if self.creating && !self.access {
+            return self.creation_header(cx);
+        }
+        if self.has_dock() && self.access {
+            return div()
+                .w_full()
+                .max_w(px(760.))
+                .mx_auto()
+                .flex_none()
+                .px(px(16.))
+                .pt(px(4.))
+                .min_h(px(theme::APP_HEADER_HEIGHT_PX))
+                .flex()
+                .items_center()
+                .when(self.pages.sharing || self.pages.picker.is_some(), |el| {
+                    el.child(activate_control(
+                        icon_button(
+                            "sharing-back",
+                            "Back",
+                            icons::CHEVRON_LEFT,
+                            WebButtonVariant::Ghost,
+                            true,
+                        ),
+                        true,
+                        cx,
+                        Self::back,
+                    ))
+                })
+                .child(
+                    mobile_title(if self.pages.picker.is_some() {
+                        "Default model"
+                    } else if self.pages.sharing {
+                        "Sharing & access"
+                    } else {
+                        "Settings"
+                    })
+                    .min_w_0(),
+                );
+        }
         if self.is_directory() {
             return self.directory_header(cx);
         }
@@ -171,9 +134,7 @@ impl Companion {
                     },
                     WebButtonVariant::Ghost,
                     true,
-                )
-                .rounded_full()
-                .bg(theme::longan_900()),
+                ),
                 true,
                 cx,
                 Self::back,
@@ -188,7 +149,7 @@ impl Companion {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(scaled(12.))
+                .text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX))
                 .text_color(theme::rambutan_400())
                 .child(
                     div()
@@ -246,14 +207,14 @@ impl Companion {
                             .role(Role::Heading)
                             .aria_label(t.title.clone())
                             .text_ellipsis()
-                            .text_size(scaled(15.))
+                            .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t.title.clone()),
                     )
                     .child(
                         div()
                             .text_ellipsis()
-                            .text_size(scaled(12.))
+                            .text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX))
                             .text_color(theme::rambutan_400())
                             .child(if !self.online {
                                 "Offline".to_owned()
@@ -270,8 +231,7 @@ impl Companion {
                 .flex()
                 .items_center()
                 .flex_none()
-                .rounded_full()
-                .bg(theme::longan_900())
+                .gap_1()
                 .child(self.pin_button(&t.id, cx));
             if self
                 .session
@@ -301,6 +261,10 @@ impl Companion {
                 match r.source {
                     Source::Diff => "Changes",
                     Source::Message(..) => "Full message",
+                    Source::Terminal if self.has_scope(MobileScope::TerminalInput) => {
+                        "Terminal control"
+                    }
+                    Source::Terminal => "Active terminal · Read only",
                     Source::QuestionLink(..) => "Preview",
                 }
             } else if self.task_form.is_some() {

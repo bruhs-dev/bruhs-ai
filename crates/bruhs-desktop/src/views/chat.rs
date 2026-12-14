@@ -1,4 +1,3 @@
-use crate::views::task_registry_subscription::TaskRegistrySubscription;
 use crate::views::theme_regions::ThemeRegion as _;
 use crate::views::web_button::{web_button, ButtonState, WebButtonSize, WebButtonVariant};
 use crate::views::workspace::provider_label;
@@ -71,6 +70,8 @@ mod codex_auth;
 pub(crate) use codex_auth::CodexProbe;
 pub(crate) mod composer_ui;
 mod content_cache;
+mod message_text;
+pub use message_text::MessageText;
 mod dictation;
 mod files;
 mod git_info;
@@ -334,9 +335,9 @@ impl TurnState {
 #[derive(Clone, Debug)]
 pub struct Message {
     pub role: MessageRole,
-    pub content: String,
+    pub content: MessageText,
     pub model: Option<String>,
-    pub thinking: String,
+    pub thinking: MessageText,
     pub usage: Option<UsageInfo>,
     pub duration_ms: Option<u64>,
     pub started_at_ms: Option<i64>,
@@ -456,9 +457,9 @@ impl Message {
     pub fn user(content: impl Into<String>) -> Self {
         Self {
             role: MessageRole::User,
-            content: content.into(),
+            content: content.into().into(),
             model: None,
-            thinking: String::new(),
+            thinking: MessageText::default(),
             usage: None,
             duration_ms: None,
             started_at_ms: Some(EpochMs::now().as_millis()),
@@ -485,9 +486,9 @@ impl Message {
     pub fn assistant_streaming(started_at_ms: i64, model: Option<String>) -> Self {
         Self {
             role: MessageRole::Assistant,
-            content: String::new(),
+            content: MessageText::default(),
             model,
-            thinking: String::new(),
+            thinking: MessageText::default(),
             usage: None,
             duration_ms: None,
             started_at_ms: Some(started_at_ms),
@@ -504,9 +505,9 @@ impl Message {
         let now = EpochMs::now().as_millis();
         Self {
             role: MessageRole::Assistant,
-            content: String::new(),
+            content: MessageText::default(),
             model,
-            thinking: String::new(),
+            thinking: MessageText::default(),
             usage: None,
             duration_ms: None,
             started_at_ms: Some(now),
@@ -760,7 +761,12 @@ pub struct ChatView {
     pub(crate) slash_skills: bool,
     pub(crate) tool_visibility: tool_visibility::Visibility,
     chat_width: ChatWidth,
-    pub spinner_frame: usize,
+    #[cfg(test)]
+    pub(crate) working_ticks: usize,
+    #[cfg(test)]
+    pub(crate) task_scans: usize,
+    #[cfg(test)]
+    stream_updates: usize,
     stream_started_at: Option<Instant>,
     pub tasks_panel_visible: bool,
     pub diff_panel_visible: bool,
@@ -1038,10 +1044,8 @@ pub struct ChatView {
     response_stream: response_stream::Mode,
     paragraph_progress: response_stream::ParagraphProgress,
     _input_subscription: Subscription,
-    _composer_key_subscription: Subscription,
-    spinner_task: Option<Task<()>>,
-    _registry_subscription: TaskRegistrySubscription,
-    _tasks_count_task: Task<()>,
+    composer_keys: Option<Subscription>,
+    working_clock: Option<Task<()>>,
 }
 
 impl EventEmitter<ChatViewEvent> for ChatView {}
@@ -1076,74 +1080,16 @@ impl ChatView {
         )
     }
 
-    pub(crate) fn new_with_model_and_project_path(
-        model_id: String,
-        project_path: String,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Self {
-        let input_state =
-            cx.new(|cx| composer_ui::prompt_input(window, cx, CHAT_INPUT_PLACEHOLDER));
+    #[cfg(test)]
+    pub(crate) fn has_composer_keys(&self) -> bool {
+        self.composer_keys.is_some()
+    }
 
-        // Submit on Enter from the Input.
-        let _input_subscription = cx.subscribe_in(
-            &input_state,
-            window,
-            |this: &mut Self, _state, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Change => {
-                    this.schedule_restart_checkpoint(cx);
-                    this.clear_placed_prompt_notice(cx);
-                    this.retarget_chips(cx);
-                    this.sync_composer_hint_suppression(cx);
-                    this.composer_hint_selected_index = 0;
-                    this.composer_hint_scroll.set_offset(Point::default());
-                    this.refresh_mention_hints(cx);
-                    this.sync_prompt_suggestion(cx);
-                    cx.notify();
-                }
-                InputEvent::PressEnter { secondary, shift } => {
-                    if this.dictation.active() {
-                        return;
-                    }
-                    if *shift {
-                        return;
-                    }
-                    if this.queue_edit.is_some() {
-                        this.send_follow_up(*secondary, window, cx);
-                        return;
-                    }
-                    if !*secondary && this.apply_selected_composer_hint(window, cx) {
-                        return;
-                    }
-                    this.send_follow_up(*secondary, window, cx);
-                }
-                InputEvent::Focus | InputEvent::Blur => {
-                    this.sync_prompt_suggestion(cx);
-                    cx.notify();
-                }
-            },
-        );
-        let model_picker_query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::views::model_browser::SEARCH_HINT)
-        });
-        let _model_picker_subscription = cx.subscribe_in(
-            &model_picker_query,
-            window,
-            |this: &mut Self, _state, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Change => {
-                    this.model_picker_index = 0;
-                    this.model_picker_show_highlight = false;
-                    this.model_picker_scroll.set_offset(Point::default());
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } => {
-                    this.select_highlighted_model(window, cx);
-                }
-                InputEvent::Focus | InputEvent::Blur => cx.notify(),
-            },
-        );
+    // Restored chats can receive events before they appear, but their
+    // keyboard handlers are only needed once they have rendered.
+    fn composer_keys(cx: &mut Context<'_, Self>) -> Subscription {
         let chat = cx.weak_entity();
-        let _composer_key_subscription = cx.intercept_keystrokes(move |event, window, cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
             if window.has_active_prompt() {
                 return;
             }
@@ -1349,50 +1295,75 @@ impl ChatView {
                     cx.stop_propagation();
                 }
             });
-        });
-        let app = Arc::clone(&cx.global::<DesktopState>().app);
-        let (registry_subscription, task_events) =
-            TaskRegistrySubscription::new(app.registry().clone());
-        let _tasks_count_task = cx.spawn(async move |chat, cx| {
-            while task_events.recv().await.is_ok() {
-                if chat
-                    .update(cx, |chat, cx| {
-                        let running_tasks: Vec<bruhs_core::BackgroundTask> = chat
-                            .thread_id
-                            .as_deref()
-                            .map_or_else(Vec::new, |thread_id| {
-                                let mut rows: Vec<_> = app
-                                    .registry()
-                                    .get_by_thread(thread_id)
-                                    .into_iter()
-                                    .filter(|task| task.status == TaskStatus::Running)
-                                    .collect();
-                                rows.sort_by_key(|task| task.started_at);
-                                rows
-                            });
-                        let running_tasks_count = running_tasks.len();
-                        let count_changed = chat.running_tasks_count != running_tasks_count;
-                        let list_changed = count_changed
-                            || chat.running_tasks.len() != running_tasks.len()
-                            || chat.running_tasks.iter().zip(&running_tasks).any(|(a, b)| {
-                                a.id != b.id || a.label != b.label || a.kind != b.kind
-                            });
-                        if list_changed {
-                            chat.running_tasks = running_tasks;
-                            chat.running_tasks_count = running_tasks_count;
-                            if count_changed {
-                                cx.emit(ChatViewEvent::RunningTasksChanged);
-                            }
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        })
+    }
 
+    pub(crate) fn new_with_model_and_project_path(
+        model_id: String,
+        project_path: String,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let input_state =
+            cx.new(|cx| composer_ui::prompt_input(window, cx, CHAT_INPUT_PLACEHOLDER));
+
+        // Submit on Enter from the Input.
+        let _input_subscription = cx.subscribe_in(
+            &input_state,
+            window,
+            |this: &mut Self, _state, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    this.schedule_restart_checkpoint(cx);
+                    this.clear_placed_prompt_notice(cx);
+                    this.retarget_chips(cx);
+                    this.sync_composer_hint_suppression(cx);
+                    this.composer_hint_selected_index = 0;
+                    this.composer_hint_scroll.set_offset(Point::default());
+                    this.refresh_mention_hints(cx);
+                    this.sync_prompt_suggestion(cx);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { secondary, shift } => {
+                    if this.dictation.active() {
+                        return;
+                    }
+                    if *shift {
+                        return;
+                    }
+                    if this.queue_edit.is_some() {
+                        this.send_follow_up(*secondary, window, cx);
+                        return;
+                    }
+                    if !*secondary && this.apply_selected_composer_hint(window, cx) {
+                        return;
+                    }
+                    this.send_follow_up(*secondary, window, cx);
+                }
+                InputEvent::Focus | InputEvent::Blur => {
+                    this.sync_prompt_suggestion(cx);
+                    cx.notify();
+                }
+            },
+        );
+        let model_picker_query = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::views::model_browser::SEARCH_HINT)
+        });
+        let _model_picker_subscription = cx.subscribe_in(
+            &model_picker_query,
+            window,
+            |this: &mut Self, _state, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    this.model_picker_index = 0;
+                    this.model_picker_show_highlight = false;
+                    this.model_picker_scroll.set_offset(Point::default());
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.select_highlighted_model(window, cx);
+                }
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+            },
+        );
         let mut view = Self {
             thread_id: None,
             thread_title: "New thread".to_string(),
@@ -1410,7 +1381,12 @@ impl ChatView {
             #[cfg(test)]
             rendered_message_rows: std::cell::Cell::new(0),
             is_streaming: false,
-            spinner_frame: 0,
+            #[cfg(test)]
+            working_ticks: 0,
+            #[cfg(test)]
+            task_scans: 0,
+            #[cfg(test)]
+            stream_updates: 0,
             stream_started_at: None,
             tasks_panel_visible: false,
             diff_panel_visible: false,
@@ -1606,10 +1582,8 @@ impl ChatView {
             response_stream: Default::default(),
             paragraph_progress: Default::default(),
             _input_subscription,
-            _composer_key_subscription,
-            spinner_task: None,
-            _registry_subscription: registry_subscription,
-            _tasks_count_task,
+            composer_keys: None,
+            working_clock: None,
         };
         view.refresh_kiro_choices();
         view.start_initial_claude_auth_check(cx);
@@ -1725,28 +1699,49 @@ impl ChatView {
         self.forget_message_expansions();
         self.content_blocks.clear();
         self.is_streaming = false;
-        self.spinner_frame = 0;
-        self.spinner_task.take();
+
+        self.working_clock.take();
         self.stream_started_at = None;
         self.pending_permission = None;
         self.question_prompt = None;
         self.clear_mention_hints();
         self.abandon_turn();
-        self.running_tasks = self
-            .thread_id
-            .as_deref()
-            .map_or_else(Vec::new, |thread_id| {
-                let mut rows: Vec<_> = cx
-                    .global::<DesktopState>()
-                    .app
-                    .registry()
-                    .get_by_thread(thread_id)
-                    .into_iter()
-                    .filter(|task| task.status == TaskStatus::Running)
-                    .collect();
-                rows.sort_by_key(|task| task.started_at);
-                rows
-            });
+        self.running_tasks = self.current_tasks(cx);
+        self.running_tasks_count = self.running_tasks.len();
+        cx.notify();
+    }
+
+    fn current_tasks(&self, cx: &App) -> Vec<bruhs_core::BackgroundTask> {
+        let Some(id) = &self.thread_id else {
+            return Vec::new();
+        };
+        let mut tasks = cx.global::<DesktopState>().app.registry().get_by_thread(id);
+        tasks.retain(|task| task.status == TaskStatus::Running);
+        tasks.sort_by_key(|task| task.started_at);
+        tasks
+    }
+
+    pub(super) fn refresh_running_tasks(&mut self, cx: &mut Context<'_, Self>) {
+        #[cfg(test)]
+        {
+            self.task_scans += 1;
+        }
+        let tasks = self.current_tasks(cx);
+        let count_changed = self.running_tasks_count != tasks.len();
+        if !count_changed
+            && self.running_tasks.len() == tasks.len()
+            && self
+                .running_tasks
+                .iter()
+                .zip(&tasks)
+                .all(|(a, b)| a.id == b.id && a.label == b.label && a.kind == b.kind)
+        {
+            return;
+        }
+        if count_changed {
+            cx.emit(ChatViewEvent::RunningTasksChanged);
+        }
+        self.running_tasks = tasks;
         self.running_tasks_count = self.running_tasks.len();
         cx.notify();
     }
@@ -2650,6 +2645,8 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.composer_keys
+            .get_or_insert_with(|| Self::composer_keys(cx));
         if self.external_setup.is_none() && AgentProvider::for_model(&self.model_id).is_external() {
             self.start_external_setup_check(cx);
         }

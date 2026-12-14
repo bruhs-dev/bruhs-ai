@@ -13,7 +13,7 @@ fn code_selection_keeps_its_text_while_the_streaming_tail_changes(cx: &mut TestA
             .map(|index| format!("let value_{index} = compute({index});\n"))
             .collect();
         let mut message = super::super::Message::assistant_streaming(1, None);
-        message.content = format!("```rust\n{code}```\n\nTail");
+        message.content = format!("```rust\n{code}```\n\nTail").into();
         chat.messages = vec![message];
         chat.is_streaming = true;
         chat.scroll_messages_to_bottom();
@@ -80,7 +80,7 @@ fn streaming_keeps_the_markdown_view_through_tokens_and_completion(cx: &mut Test
         let code: String = (0..1_000)
             .map(|index| format!("let value_{index} = compute({index});\n"))
             .collect();
-        message.content = format!("```rust\n{code}```\n\nTail");
+        message.content = format!("```rust\n{code}```\n\nTail").into();
         chat.messages = vec![message];
         chat.is_streaming = true;
         chat.scroll_messages_to_bottom();
@@ -351,7 +351,7 @@ fn native_streaming_action_cost(cx: &mut TestAppContext) {
         chat.update(cx, |chat, cx| {
             chat.content_blocks.clear();
             let mut message = super::super::Message::assistant_streaming(1, None);
-            message.content = content.clone();
+            message.content = content.clone().into();
             chat.messages = vec![message];
             chat.is_streaming = true;
             chat.scroll_messages_to_bottom();
@@ -386,7 +386,7 @@ fn native_streaming_action_cost(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let completion = started.elapsed().as_secs_f64() * 1000.0;
         chat.read_with(cx, |chat, _| {
-            assert_eq!(chat.messages[0].content, expected);
+            assert_eq!(chat.messages[0].content.as_str(), expected);
             assert!(!chat.is_streaming);
         });
         println!(

@@ -133,7 +133,7 @@ pub struct SearchHit {
     pub score: u64,
 }
 
-/// An immutable, reusable local index for universal search.
+/// A reusable local index for universal search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchIndex {
     documents: Vec<IndexedDocument>,
@@ -145,6 +145,22 @@ impl SearchIndex {
         Self {
             documents: documents.into_iter().map(IndexedDocument::from).collect(),
         }
+    }
+
+    /// Refresh a single known slot without changing the insertion order used
+    /// to break ties. A stale position must fall back to rebuilding the index.
+    #[must_use]
+    pub fn replace_at(&mut self, position: usize, document: SearchDocument) -> bool {
+        let Some(slot) = self.documents.get_mut(position) else {
+            return false;
+        };
+        if slot.document.kind != document.kind || slot.document.id != document.id {
+            return false;
+        }
+        if *slot.document != document {
+            *slot = IndexedDocument::from(document);
+        }
+        true
     }
 
     /// Returns the number of indexed domain records.
@@ -295,6 +311,23 @@ mod tests {
         updated_at_ms: i64,
     ) -> SearchDocument {
         SearchDocument::new(id, kind, title, subtitle, body, updated_at_ms)
+    }
+
+    #[test]
+    fn replacing_a_search_document_keeps_ties_and_rejects_stale_positions() {
+        let first = document("a", SearchKind::Thread, "old", "", "", 1);
+        let second = document("b", SearchKind::Thread, "new", "", "", 1);
+        let mut index = SearchIndex::new([first.clone(), second.clone()]);
+        let saved = index.search("new", 2).pop().unwrap();
+        assert!(!index.replace_at(0, second));
+        assert!(!index.replace_at(2, first.clone()));
+        assert!(!index.replace_at(0, document("a", SearchKind::Task, "new", "", "", 1)));
+        assert_eq!(index.search("old", 1)[0].document.as_ref(), &first);
+        assert!(index.replace_at(0, document("a", SearchKind::Thread, "new", "", "", 1)));
+        assert!(index.search("old", 1).is_empty());
+        let hits = index.search("new", 2);
+        assert_eq!(hits[0].document.id, "a");
+        assert!(Arc::ptr_eq(&hits[1].document, &saved.document));
     }
 
     #[test]

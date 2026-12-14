@@ -195,6 +195,11 @@ impl ServerHttp<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static HTTP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone)]
 pub struct ServerClient {
     base: String,
@@ -376,6 +381,8 @@ impl ServerClient {
     }
 
     fn build_http() -> Result<reqwest::Client, reqwest::Error> {
+        #[cfg(test)]
+        HTTP_BUILDS.set(HTTP_BUILDS.get() + 1);
         reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build()
     }
 

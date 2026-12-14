@@ -68,6 +68,7 @@ pub mod text_field;
 pub mod theme;
 pub mod title_bar;
 pub mod tooltip;
+pub mod touch;
 pub mod zoom;
 
 pub use icons::{Icon, IconName};

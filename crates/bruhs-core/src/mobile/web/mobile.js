@@ -16,7 +16,7 @@ const el = (tag, text, className) => { const n = document.createElement(tag); if
 const button = (text, action, className) => { const b = el("button",text,className); b.type="button"; b.addEventListener("click",action); return b; };
 const scopes = () => session?.device.scopes || [];
 function controls() {
-  document.querySelectorAll("[data-mutation]").forEach(n => {n.disabled = n.dataset.blocked === "true" || !online || sending || !!pendingCommand || !scopes().includes(n.dataset.mutation);});
+  document.querySelectorAll("[data-mutation]").forEach(n => {n.disabled = (n.dataset.mutation==="terminal_input"&&!terminalSession) || n.dataset.blocked === "true" || !online || sending || !!pendingCommand || !scopes().includes(n.dataset.mutation);});
   const retry = document.querySelector("#retry-command"); if (retry) retry.disabled = !online || sending;
   document.querySelectorAll("[data-scope]").forEach(n=>n.disabled=!online||!scopes().includes(n.dataset.scope));
   connection.textContent = !token ? (stopped?"Not paired":"Ready to pair") : online ? "Laptop connected" : "Offline · showing last received data";
@@ -25,6 +25,7 @@ function controls() {
 }
 function notice(text) { let n = document.querySelector("#notice"); if (!n) { n=el("p",undefined,"notice"); n.id="notice"; app.prepend(n); } n.textContent=text; }
 function forget(message) {
+  closeView();
   stopped=true; online=false; streamController?.abort();
   for (const c of controllers) c.abort(); controllers.clear();
   token=""; session=null; snapshot=null; pendingCommand=null; promptDraft=""; status="";
@@ -49,6 +50,7 @@ async function api(path, options={}) {
   } finally {clearTimeout(timer);controllers.delete(controller);}
 }
 function setView(next) {
+  closeView();
   rememberDraft();
   promptDraft=next.kind==="thread"?(drafts.get(next.id)||""):"";
   view=next; generation++; messageSignature=""; permissionSignature=""; listSignature=""; snapshot=null;
@@ -60,8 +62,57 @@ function rememberDraft(){
   if(view.kind==="thread"){drafts.delete(view.id);drafts.set(view.id,promptDraft);}
   while(drafts.size>50)drafts.delete(drafts.keys().next().value);
 }
+let terminalSession = null;
+function setTerminalSession(id) {
+  const input=document.querySelector("#terminal-input");
+  if (input && id!==terminalSession) input.value="";
+  terminalSession=id;
+  controls();
+}
+function terminalControls() {
+  const input=el("input");input.id="terminal-input";input.dataset.mutation="terminal_input";input.autocomplete="off";input.spellcheck=false;
+  input.placeholder="Type text, then send";input.setAttribute("aria-label","Terminal input");
+  const row=el("div",undefined,"row");
+  const key=(label,value)=>{
+    const control=button(label,()=>sendKey(value ?? {text:input.value}));
+    control.dataset.mutation="terminal_input";row.append(control);
+  };
+  key("Send text");
+  for(const [label,value] of [["Enter","enter"],["Tab","tab"],["Backspace","backspace"],["Esc","escape"],["Ctrl+C","interrupt"],["↑","up"],["↓","down"],["←","left"],["→","right"]])key(label,value);
+  app.append(input,row, Object.assign(el("p","Text and Enter are sent separately.","muted"),{id:"terminal-status"}));
+}
+async function sendKey(input) {
+  if (!terminalSession || !online || sending || pendingCommand || !scopes().includes("terminal_input")) return;
+  const label=document.querySelector("#terminal-status");
+  if(typeof input==="object"){
+    if(!input.text || /[\u0000-\u001f\u007f-\u009f]/.test(input.text) || viewBytes.encode(input.text).length>4096) {
+      label.textContent="Send up to 4096 bytes without control characters.";return;
+    }
+    document.querySelector("#terminal-input").value="";
+  }
+  const cmd=command({kind:"terminal_input",session:terminalSession,input});
+  const current=token;
+  sending=true;controls();label.textContent="Sending…";
+  try {
+    // The regular command outbox persists payloads. Keep terminal bytes in memory only.
+    const receipt=await api("/api/mobile/command",{method:"POST",body:JSON.stringify(cmd)});
+    if (current!==token) return;
+    if (receipt.id!==cmd.id || receipt.sequence!==cmd.sequence) throw Error("Wrong receipt");
+    session.next_sequence=Math.max(session.next_sequence,receipt.sequence+1);
+    label.textContent=receipt.outcome.status==="accepted"?"Input queued.":receipt.outcome.reason || "Check the terminal before continuing.";
+  } catch {
+    if (current!==token) return;
+    label.textContent="Delivery uncertain. No input was replayed. Check the terminal.";
+    try {await syncSession();}catch {online=false;}
+  } finally {sending=false;controls();}
+}
+
 function renderView(next){
   if (next.kind==="threads") {app.append(el("h1","Your desktop threads"),el("p","Read current and future project chats on this device.","muted"),Object.assign(el("section"),{id:"threads"}));}
+  else if (next.kind==="terminal") {
+    app.append(button("← Threads",()=>setView({kind:"threads",offset:0})),el("h1",scopes().includes("terminal_input")?"Terminal control":"Active terminal · Read only"),Object.assign(el("pre","Connecting…"),{id:"terminal"}));
+    if(scopes().includes("terminal_input"))terminalControls();
+  }
   else if (next.kind==="thread") {
     app.append(button("← Threads",()=>setView({kind:"threads",offset:0})),Object.assign(el("h1","Loading thread…"),{id:"thread-title"}));
     const row=el("div",undefined,"row"); row.append(button("Latest",()=>setView({...view,before:undefined})),button("Review diff",()=>openDiff())); row.lastChild.dataset.scope="diff"; app.append(row);
@@ -87,6 +138,7 @@ function renderDelivery() {
 function renderThreads(page) {
   const signature=JSON.stringify(page);if(signature===listSignature)return;listSignature=signature;
   const list=document.querySelector("#threads");if(!list)return;list.replaceChildren();
+  if(scopes().includes("terminal"))list.append(button("View active terminal",()=>setView({kind:"terminal"})));
   if(!page.threads.length)list.append(el("p","No project threads on this desktop page.","muted"));
   for(const thread of page.threads){const b=button("",()=>setView({kind:"thread",id:thread.id} ),"thread");b.append(el("strong",thread.title||"Untitled thread"),el("small",`${thread.project} · ${thread.needs_answer ? "needs answer" : thread.state.replaceAll("_"," ")}`,"muted"));list.append(b);}
   const row=el("div",undefined,"row");if(view.offset)row.append(button("First page",()=>setView({kind:"threads",offset:0})));if(page.next_offset!==null)row.append(button("More threads",()=>setView({kind:"threads",offset:page.next_offset})));list.append(row);
@@ -374,22 +426,141 @@ function questionCard(threadId, request) {
   paint();
   return card;
 }
+// Only the foreground view owns a subscription. The legacy refresh stream
+// continues to handle the directory, command receipts and older desktops.
+let liveView = null, retryViewAt = 0;
+function closeView() {
+  setTerminalSession(null);
+  liveView?.abort();
+  liveView = null;
+  retryViewAt = 0;
+}
+const viewBytes = new TextEncoder();
+const viewText = new TextDecoder("utf-8", {fatal:true});
+async function viewHash(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+  return Array.from(digest,b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function applyView(base, update) {
+  if (update.kind==="current" && base.id && base.id===update.id) return base;
+  if (typeof update.text!=="string") throw Error("Bad update");
+  let bytes = viewBytes.encode(update.text);
+  if (update.kind==="scroll") {
+    const {skip}=update;
+    const old=base.bytes;
+    if (!base.id || update.base!==base.id || !Number.isSafeInteger(skip) || skip<2 || skip>old.length-2
+        || old[0]!==34 || old.at(-1)!==34 || old[skip-1]!==92 || old[skip]!==110
+        || !update.text.startsWith("\\n") || old.length-skip+bytes.length>32768) throw Error("Invalid scroll");
+    const joined=new Uint8Array(old.length-skip+bytes.length);
+    joined[0]=34;joined.set(old.subarray(1+skip,-1),1);
+    joined.set(bytes,old.length-skip-1);joined[joined.length-1]=34;
+    bytes=joined;
+  } else if (update.kind==="splice") {
+    const {keep,tail}=update;
+    if (!base.id || update.base!==base.id || !Number.isSafeInteger(keep) || !Number.isSafeInteger(tail)
+        || keep<0 || tail<0 || keep+tail>base.bytes.length || keep+tail+bytes.length>32768) throw Error("Invalid base");
+    const prefix=base.bytes.subarray(0,keep),suffix=base.bytes.subarray(base.bytes.length-tail);
+    // A splice cannot split a UTF-8 code point, even if the result would decode.
+    viewText.decode(prefix); viewText.decode(suffix);
+    const joined=new Uint8Array(keep+bytes.length+tail);
+    joined.set(prefix); joined.set(bytes,keep); joined.set(suffix,keep+bytes.length);
+    bytes=joined;
+  } else if (update.kind!=="reset") throw Error("Unknown update");
+  if (bytes.length>32768 || await viewHash(bytes)!==update.id) throw Error("Invalid view");
+  return {bytes,id:update.id,value:JSON.parse(viewText.decode(bytes))};
+}
+async function watchView(current,g,initial,resume=true) {
+  if (liveView || Date.now()<retryViewAt || document.hidden || !crypto.subtle) return;
+  const controller=liveView=new AbortController();
+  const active=()=>controller===liveView && g===generation && !stopped && !controller.signal.aborted;
+  const terminal=current.kind==="terminal";
+  let timer=setTimeout(()=>controller.abort(),12000),ready=false,base;
+  try {
+    const bytes=viewBytes.encode(JSON.stringify(initial) ?? "");
+    base={bytes,id:bytes.length ? await viewHash(bytes) : "",value:initial};
+    if (!active()) return;
+    const control=terminal && scopes().includes("terminal_input");
+    const path=control ? "/api/mobile/console/events" : terminal ? "/api/mobile/terminal/events" : "/api/mobile/thread/events?"+new URLSearchParams({thread_id:current.id});
+    const response=await fetch(path,{headers:{Authorization:`Bearer ${token}`,"x-bruhs-view":base.id},
+      credentials:"omit",cache:"no-store",redirect:"error",signal:controller.signal});
+    if (!active()) return;
+    if (response.status===401) {forget("This pairing ended. Pair again from the laptop.");return;}
+    if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) throw Error("No stream");
+    const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+    let buffer="";
+    while(active()){
+      const {value,done}=await reader.read();
+      if (done || !active()) break;
+      buffer=(buffer+decoder.decode(value,{stream:true})).replaceAll("\r\n","\n");
+      let split;
+      while ((split=buffer.indexOf("\n\n"))>=0) {
+        if (split>200000) throw Error("Frame too large");
+        const event=buffer.slice(0,split);buffer=buffer.slice(split+2);
+        if (event.startsWith(":")) continue;
+        const lines=event.split("\n");
+        if (lines.length!==2 || lines[0]!=="event: bruhs-view-v1" || !lines[1].startsWith("data: ")) throw Error("Bad event");
+        const update=JSON.parse(lines[1].slice(6));
+        if (update.kind==="revoked") {forget("This pairing ended. Pair again from the laptop.");return;}
+        const next=await applyView(base,update);
+        if (!active()) return;
+        if (terminal) {
+          const text=control ? next.value?.text : next.value;
+          if(next.value!==null && (typeof text!=="string" || (control && typeof next.value.session!=="string"))) throw Error("Bad terminal");
+          setTerminalSession(control ? next.value?.session ?? null : null);
+          document.querySelector("#terminal").textContent=text ?? "No active terminal fits the mobile screen limit.";
+        } else {
+          if (next.value?.thread?.id!==current.id) throw Error("Wrong conversation");
+          if (next!==base) renderThread(next.value);
+        }
+        base=next;ready=true;online=true;controls();
+      }
+      if (buffer.length>200000) throw Error("Frame too large");
+      if (ready) {clearTimeout(timer);timer=setTimeout(()=>controller.abort(),30000);}
+    }
+  } catch { /* Timed refresh remains available when streaming fails. */ }
+  finally {
+    clearTimeout(timer);controller.abort();
+    if (liveView===controller) {
+      if (resume && ready && !terminal) {
+        await new Promise(resolve=>setTimeout(resolve,300));
+        if (liveView!==controller) return;
+        liveView=null;
+        if (g===generation && !stopped) void watchView(current,g,base.value,false);
+        return;
+      }
+      liveView=null;retryViewAt=Date.now()+(terminal?5000:30000);
+      if (terminal) setTerminalSession(null);
+      if (terminal) document.querySelector("#terminal").textContent="Terminal disconnected. Retrying…";
+      else requestRefresh();
+    }
+  }
+}
+document.addEventListener("visibilitychange",()=>{closeView();if(!document.hidden)requestRefresh();});
+
 function requestRefresh(){
   if(stopped||!token)return;
   if(refreshTask){refreshAgain=true;return;}
   const g=generation, current={...view};
-  refreshTask=(async()=>{
+  // Schedule after assignment. A live hint can complete without any I/O.
+  refreshTask=Promise.resolve().then(async()=>{
+    if (stopped || g!==generation) {refreshTask=null;refreshAgain=false;if(!stopped)requestRefresh();return;}
     try{
-      if(current.kind==="threads"){const result=await api(`/api/mobile/threads?offset=${current.offset||0}`);if(g===generation)renderThreads(result.value);}
-      else if(current.kind==="thread"){const q=new URLSearchParams({thread_id:current.id});if(current.before!==undefined)q.set("before",current.before);const result=await api(`/api/mobile/thread?${q}`);if(g===generation)renderThread(result.value);}
+      if(liveView) { if(pendingCommand)await syncSession(); }
+      else if(current.kind==="terminal"){void watchView(current,g);}
+      else if(current.kind==="threads"){const result=await api(`/api/mobile/threads?offset=${current.offset||0}`);if(g===generation)renderThreads(result.value);}
+      else if(current.kind==="thread"){const q=new URLSearchParams({thread_id:current.id});if(current.before!==undefined)q.set("before",current.before);const result=await api(`/api/mobile/thread?${q}`);if(g===generation){
+        renderThread(result.value);
+        if(current.before===undefined)void watchView(current,g,result.value);
+      }}
       else await api("/api/mobile/session");
       if(!stopped){online=true;controls();}
     }catch(error){if(!stopped){online=false;controls();notice(error.message);}}
     finally{refreshTask=null;if(refreshAgain){refreshAgain=false;requestRefresh();}}
-  })();
+  });
 }
 async function syncSession(){
   session=await api("/api/mobile/session");
+  listSignature="";
   if(!restoredCommand){
     restoredCommand=true;
     try{const saved=JSON.parse(sessionStorage.getItem(commandKey)||"null");if(saved?.device===session.device.id&&saved.command?.id&&Number.isSafeInteger(saved.command.sequence)&&saved.command.action){pendingCommand=saved.command;}else if(saved){sessionStorage.removeItem(commandKey);}}
@@ -440,6 +611,7 @@ function permission(p,decision){sendCommand(command({kind:"permission",thread_id
 function openDiff(){if(view.kind!=="thread")return;openText({kind:"diff",id:view.id,offset:0});}
 function openMessage(m){openText({kind:"message",id:view.id,index:m.index,reference:m.reference,offset:0});}
 async function openText(next){
+  closeView();
   rememberDraft();
   const title=next.kind==="question-link"?next.title:next.kind==="diff"?"Working tree diff":"Full message";
   view=next;generation++;const g=generation;app.replaceChildren(button("← Thread",()=>setView({kind:"thread",id:next.id})),el("h1",title));controls();
@@ -479,8 +651,8 @@ async function pairing(secret){
 }
 document.querySelector("#home").addEventListener("click",event=>{event.preventDefault();if(token&&!stopped)setView({kind:"threads",offset:0});});
 disconnect.addEventListener("click",async()=>{disconnect.disabled=true;try{await api("/api/mobile/disconnect",{method:"POST"});forget("This phone was revoked and its local token cleared.");}catch(error){if(!stopped)notice(`${error.message} Revoke this device from the laptop to end access.`);}finally{disconnect.disabled=false;}});
-window.addEventListener("offline",()=>{online=false;streamController?.abort();controls();});
-window.addEventListener("pagehide",()=>{online=false;streamController?.abort();controls();});
+window.addEventListener("offline",()=>{closeView();online=false;streamController?.abort();controls();});
+window.addEventListener("pagehide",()=>{closeView();online=false;streamController?.abort();controls();});
 let pairSecret=new URLSearchParams(location.hash.slice(1)).get("pair");
 history.replaceState(null,"",location.pathname);
 if(pairSecret){pairing(pairSecret);pairSecret=null;}else{

@@ -31,6 +31,9 @@ rust-version = "1.98"
 # on top (features are additive across the workspace).
 [workspace.dependencies]
 # Internal crates
+bruhs-connect = { path = "crates/bruhs-connect" }
+bruhs-sync = { path = "crates/bruhs-sync" }
+bruhs-terminal = { path = "crates/bruhs-terminal" }
 bruhs-backup = { path = "crates/bruhs-backup" }
 bruhs-core = { path = "crates/bruhs-core" }
 bruhs-device = { path = "crates/bruhs-device" }

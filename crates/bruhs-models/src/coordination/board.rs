@@ -13,7 +13,7 @@ use crate::{
     EpochMs,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A column on the board, in delivery order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -280,15 +280,68 @@ pub struct TaskBoard {
     pub link_error: Option<String>,
 }
 
-/// Whether a task gets its own card. Verification runs and side chats serve
-/// their parent and fold into its card; a child whose parent is gone keeps one.
-pub fn has_card(task: &CoordinatedTask, snapshot: &CoordinationSnapshot) -> bool {
+fn fold_into(task: &CoordinatedTask) -> Option<&ThreadId> {
     match task.relationship {
-        Relationship::Root | Relationship::Delegate | Relationship::Fork => true,
-        Relationship::Verify | Relationship::SideChat => task
-            .parent_id
-            .as_ref()
-            .is_none_or(|parent| snapshot.tasks.iter().all(|task| &task.id != parent)),
+        Relationship::Root | Relationship::Delegate | Relationship::Fork => None,
+        Relationship::Verify | Relationship::SideChat => task.parent_id.as_ref(),
+    }
+}
+
+/// Whether one task gets its own card. Use [`BoardIndex`] for a whole snapshot.
+pub fn has_card(task: &CoordinatedTask, snapshot: &CoordinationSnapshot) -> bool {
+    fold_into(task).is_none_or(|parent| snapshot.tasks.iter().all(|task| &task.id != parent))
+}
+
+/// Worktree lookup and card construction share the same snapshot and parent lookup.
+pub struct BoardIndex<'a> {
+    snapshot: &'a CoordinationSnapshot,
+    children: HashMap<&'a ThreadId, Vec<&'a CoordinatedTask>>,
+}
+
+impl<'a> BoardIndex<'a> {
+    pub fn new(snapshot: &'a CoordinationSnapshot) -> Self {
+        // Register every task before attaching children. A missing parent leaves
+        // the child on the board, even when it is a verification or side chat.
+        let mut children: HashMap<_, Vec<_>> = snapshot
+            .tasks
+            .iter()
+            .map(|task| (&task.id, Vec::new()))
+            .collect();
+        for task in &snapshot.tasks {
+            if let Some(siblings) = task.parent_id.as_ref().and_then(|id| children.get_mut(id)) {
+                siblings.push(task);
+            }
+        }
+        Self { snapshot, children }
+    }
+
+    /// Tasks with their own card, in snapshot order.
+    pub fn card_tasks(&self) -> impl Iterator<Item = &'a CoordinatedTask> + '_ {
+        self.snapshot
+            .tasks
+            .iter()
+            .filter(|task| fold_into(task).is_none_or(|parent| !self.children.contains_key(parent)))
+    }
+
+    pub fn cards(&self, links: &BTreeMap<ThreadId, TaskLink>) -> Vec<BoardCard> {
+        let mut cards = self
+            .card_tasks()
+            .map(|task| {
+                card(
+                    task,
+                    &self.children[&task.id],
+                    &self.snapshot.specs,
+                    links.get(&task.id),
+                )
+            })
+            .collect::<Vec<_>>();
+        cards.sort_by(|a, b| {
+            a.lane
+                .cmp(&b.lane)
+                .then_with(|| urgency(b).cmp(&urgency(a)))
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+        cards
     }
 }
 
@@ -298,19 +351,7 @@ pub fn cards(
     snapshot: &CoordinationSnapshot,
     links: &BTreeMap<ThreadId, TaskLink>,
 ) -> Vec<BoardCard> {
-    let mut cards = snapshot
-        .tasks
-        .iter()
-        .filter(|task| has_card(task, snapshot))
-        .map(|task| card(task, snapshot, links.get(&task.id)))
-        .collect::<Vec<_>>();
-    cards.sort_by(|a, b| {
-        a.lane
-            .cmp(&b.lane)
-            .then_with(|| urgency(b).cmp(&urgency(a)))
-            .then_with(|| b.updated_at.cmp(&a.updated_at))
-    });
-    cards
+    BoardIndex::new(snapshot).cards(links)
 }
 
 fn urgency(card: &BoardCard) -> u8 {
@@ -323,18 +364,12 @@ fn urgency(card: &BoardCard) -> u8 {
 
 fn card(
     task: &CoordinatedTask,
-    snapshot: &CoordinationSnapshot,
+    children: &[&CoordinatedTask],
+    specs: &[LivingSpec],
     link: Option<&TaskLink>,
 ) -> BoardCard {
-    let children = snapshot
-        .tasks
-        .iter()
-        .filter(|child| child.parent_id.as_ref() == Some(&task.id))
-        .collect::<Vec<_>>();
-    let carded = children
-        .iter()
-        .filter(|child| has_card(child, snapshot))
-        .collect::<Vec<_>>();
+    // All children here have a parent in the snapshot.
+    let carded = children.iter().filter(|child| fold_into(child).is_none());
     let verifications = children
         .iter()
         .filter(|child| child.relationship == Relationship::Verify)
@@ -349,7 +384,7 @@ fn card(
                 .collect()
         })
         .unwrap_or_default();
-    let verification = verification_review(task, &verifications, &snapshot.specs, link);
+    let verification = verification_review(task, &verifications, specs, link);
     let (lane, pull_status) = lane(task, &pulls, verification.as_ref());
     let status = status(task, pull_status, verification.as_ref());
     let updated_at = children
@@ -370,10 +405,9 @@ fn card(
         model_label: crate::agent::model_label(&task.model),
         relationship: task.relationship,
         parent_id: task.parent_id.clone(),
-        children: count(carded.len()),
+        children: count(carded.clone().count()),
         active_children: count(
             carded
-                .iter()
                 .filter(|child| child.state.active() || child.state == TaskState::Ready)
                 .count(),
         ),
@@ -935,6 +969,62 @@ mod tests {
         let mut orphan = task(Relationship::Verify, TaskState::Completed, 1);
         orphan.parent_id = Some(ThreadId::new_v4());
         assert_eq!(board(vec![orphan], &[]).len(), 1);
+    }
+
+    #[test]
+    fn children_before_parents_preserve_card_and_review_ties() {
+        let parent = task(Relationship::Root, TaskState::Completed, 1);
+        let first = child(&parent, Relationship::Verify, TaskState::Running, 2);
+        let last = child(&parent, Relationship::Verify, TaskState::Running, 2);
+        let fork = child(&parent, Relationship::Fork, TaskState::Ready, 3);
+        let mut orphan = task(Relationship::SideChat, TaskState::Ready, 3);
+        orphan.parent_id = Some(ThreadId::new_v4());
+        let expected = [fork.id.clone(), orphan.id.clone(), parent.id.clone()];
+        let latest = last.id.clone();
+        let snapshot = CoordinationSnapshot {
+            tasks: vec![first, fork, orphan, last, parent],
+            ..Default::default()
+        };
+        let index = BoardIndex::new(&snapshot);
+        assert!(index.card_tasks().map(|task| &task.id).eq(&expected));
+        let cards = index.cards(&BTreeMap::new());
+        assert!(cards.iter().map(|card| &card.id).eq(&expected));
+        let parent = &cards[2];
+        assert_eq!((parent.children, parent.active_children), (1, 1));
+        assert_eq!(parent.verifications, 2);
+        assert_eq!(parent.verification.as_ref().unwrap().task_id, latest);
+    }
+
+    #[test]
+    #[ignore = "diagnostic release timings for card construction and sorting"]
+    fn board_projection_cost() {
+        use std::{hint::black_box, time::Instant};
+        for size in [25, 100, 1_000, 5_000] {
+            let mut snapshot = CoordinationSnapshot::default();
+            for i in 0..size / 5 {
+                let at = i64::try_from(i * 5).unwrap();
+                let root = task(Relationship::Root, TaskState::Completed, at);
+                snapshot.tasks.extend([
+                    child(&root, Relationship::Delegate, TaskState::Running, at + 1),
+                    child(&root, Relationship::Verify, TaskState::Running, at + 2),
+                    child(&root, Relationship::SideChat, TaskState::Completed, at + 3),
+                    root,
+                    task(Relationship::Root, TaskState::Completed, at + 4),
+                ]);
+            }
+            let links = BTreeMap::new();
+            let build = || cards(black_box(&snapshot), &links);
+            assert_eq!(build().len(), size * 3 / 5);
+            let mut samples = (0..31)
+                .map(|_| {
+                    let start = Instant::now();
+                    black_box(build());
+                    start.elapsed()
+                })
+                .collect::<Vec<_>>();
+            samples.sort_unstable();
+            println!("board / {size} tasks: median {:?}", samples[15]);
+        }
     }
 
     #[test]

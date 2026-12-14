@@ -113,7 +113,7 @@ impl ChatView {
                     })
                     .map(|message| PromptLine {
                         role: message.role,
-                        text: message.content.clone(),
+                        text: message.content.to_string(),
                     }),
             ),
         };

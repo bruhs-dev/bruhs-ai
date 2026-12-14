@@ -26,10 +26,7 @@ use gpui::prelude::*;
 use gpui::*;
 use std::sync::Arc;
 
-use super::{
-    element_key, meetings_client, redraw_on_edit, DesktopLifeTab, PersistedWorkspaceState,
-    Workspace,
-};
+use super::{element_key, redraw_on_edit, DesktopLifeTab, PersistedWorkspaceState, Workspace};
 use super::{library_pages_ui::LibraryPage, tasks_ui::TASK_LIST_PAGE_SIZE};
 use crate::app_state::DesktopState;
 use crate::views::dropdown::{
@@ -163,6 +160,22 @@ fn search_preview(value: &str) -> String {
     let mut preview = value[..end].to_string();
     preview.push('…');
     preview
+}
+
+impl super::DesktopThread {
+    fn search_document(&self, cx: &App) -> SearchDocument {
+        SearchDocument::new(
+            &self.id,
+            SearchKind::Thread,
+            &self.chat.read(cx).thread_title,
+            &self.project_name,
+            search_join([
+                self.branch.clone().unwrap_or_default(),
+                self.project_path.clone(),
+            ]),
+            self.updated_at_ms.as_millis(),
+        )
+    }
 }
 
 pub(super) struct CachedUniversalSearch {
@@ -1844,6 +1857,31 @@ impl Workspace {
 
     // ── Search page ──────────────────────────────────────────────────────
 
+    /// Chat content isn't in the search projection, but title, branch and
+    /// activity time are. Keep every other document and its normalized text.
+    pub(super) fn persist_chat_change(
+        &mut self,
+        chat: &Entity<super::ChatView>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(cache) = self.universal_search_index.get_mut() {
+            let replaced = self
+                .threads
+                .iter()
+                .enumerate()
+                .find(|(_, thread)| thread.chat == *chat)
+                .is_some_and(|(position, thread)| {
+                    cache.index.replace_at(position, thread.search_document(cx))
+                });
+            if replaced {
+                cache.last_search = None;
+            } else {
+                self.universal_search_index.get_mut().take();
+            }
+        }
+        self.persist_view_and_notify(cx);
+    }
+
     fn build_universal_search_index(&self, cx: &Context<'_, Self>) -> SearchIndex {
         let hub = self.meetings_hub.read(cx);
         let mut documents = Vec::new();
@@ -1859,20 +1897,8 @@ impl Workspace {
             }
         }
 
-        documents.extend(self.threads.iter().map(|thread| {
-            let chat = thread.chat.read(cx);
-            SearchDocument::new(
-                &thread.id,
-                SearchKind::Thread,
-                &chat.thread_title,
-                &thread.project_name,
-                search_join([
-                    thread.branch.clone().unwrap_or_default(),
-                    thread.project_path.clone(),
-                ]),
-                thread.updated_at_ms.as_millis(),
-            )
-        }));
+        // Keep threads first so a title or turn update can refresh a single slot.
+        documents.extend(self.threads.iter().map(|thread| thread.search_document(cx)));
         documents.extend(self.work_items.iter().map(|item| {
             SearchDocument::new(
                 &item.id,
@@ -3157,6 +3183,7 @@ pub(super) struct PeopleInputs {
 impl Workspace {
     /// The meetings / people hub, restored from the saved caches and started.
     pub(super) fn new_meetings_hub(
+        client: super::ServerClient,
         persisted: Option<&PersistedWorkspaceState>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -3167,7 +3194,7 @@ impl Workspace {
             .unwrap_or_default();
         let desktop_runtime = cx.global::<DesktopState>().runtime.clone();
         let meetings_hub = cx.new(|cx| {
-            let mut hub = MeetingsHub::new(meetings_client(), desktop_runtime, meeting_prefs, cx);
+            let mut hub = MeetingsHub::new(client, desktop_runtime, meeting_prefs, cx);
             if let Some(state) = persisted {
                 hub.restore_people(state.people_cache.clone());
                 hub.restore_meetings(state.meeting_cache.clone());

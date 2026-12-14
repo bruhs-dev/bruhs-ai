@@ -29,6 +29,7 @@ async fn main() {
             pin: pairing.pin.map(|pin| PinnedHost {
                 pin,
                 addresses: pairing.addresses.clone(),
+                peer: pairing.peer.clone(),
             }),
         })
         .await;

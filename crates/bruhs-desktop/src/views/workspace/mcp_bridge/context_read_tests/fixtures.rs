@@ -183,7 +183,7 @@ pub(super) fn populate(
                         })
                         .collect();
                     let mut last = Message::assistant_streaming(33, Some("fixture-model".into()));
-                    last.content = body("Completed", records - 1);
+                    last.content = body("Completed", records - 1).into();
                     last.thinking = "Stored synthetic reasoning".into();
                     last.completed_at_ms = Some(66);
                     last.duration_ms = Some(33);

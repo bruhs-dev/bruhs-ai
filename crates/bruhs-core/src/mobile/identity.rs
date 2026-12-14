@@ -38,6 +38,7 @@ struct Inner {
     owner: Uuid,
     key: Arc<dyn SigningKey>,
     spki: Vec<u8>,
+    peer_key: Zeroizing<[u8; 32]>,
     pin: HostPin,
 }
 
@@ -118,12 +119,22 @@ impl MobileIdentity {
             return Err(damaged());
         }
         let spki = key.public_key().ok_or_else(damaged)?.as_ref().to_vec();
+        let mut peer_key = Zeroizing::new([0; 32]);
+        let salt = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, b"bruhs-connect-v1");
+        salt.extract(&der)
+            .expand(&[b"iroh host Ed25519 seed"], ring::hkdf::HKDF_SHA256)
+            .and_then(|key| key.fill(&mut *peer_key))
+            .map_err(|_| damaged())?;
         Ok(Self(Arc::new(Inner {
+            peer_key,
             owner: stored.owner,
             pin: HostPin::of_public_key(&spki),
             spki,
             key,
         })))
+    }
+    pub(super) fn peer_key(&self) -> &[u8; 32] {
+        &self.0.peer_key
     }
     /// Stable id that paired devices are bound to.
     pub fn owner(&self) -> Uuid {

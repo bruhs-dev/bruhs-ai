@@ -36,30 +36,8 @@ impl Companion {
         } else {
             ("Queue reply", bruhs_ui::icons::CLOCK)
         };
-        let action = web_button(
-            "send",
-            WebButtonVariant::Ghost,
-            WebButtonSize::IconDefault,
-            ButtonState::disabled_if(!enabled),
-        )
-        .aria_label(label)
-        .size(px(44.))
-        .flex_none()
-        .rounded_full()
-        .p_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .size(px(36.))
-                .bg(theme::persimmon_500())
-                .when(!enabled, |el| {
-                    el.opacity(bruhs_ui::composer::SEND_BUTTON_DISABLED_OPACITY)
-                })
-                .child(super::tools::glyph(icon, 19., theme::longan_950())),
-        );
+        let action =
+            bruhs_ui::touch::round_button("send", label, icon, WebButtonVariant::Primary, enabled);
         let control = super::render::activate_control(action, enabled, cx, move |s, _, cx| {
             let Some(thread_id) = s.thread.as_ref().map(|t| t.thread.id.clone()) else {
                 return;
@@ -178,9 +156,19 @@ impl Companion {
         w: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        self.append_to_draft("\n\n", content, w, cx);
+    }
+
+    pub(super) fn append_to_draft(
+        &mut self,
+        separator: &str,
+        content: &str,
+        w: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let mut draft = self.draft.value(cx).to_string();
         if !draft.is_empty() {
-            draft.push_str("\n\n");
+            draft.push_str(separator);
         }
         draft.push_str(content);
         if draft.len() > RESPONSE_BYTES {
@@ -203,6 +191,7 @@ impl Companion {
     pub(super) fn attach_text(&mut self, cx: &mut Context<'_, Self>) {
         let host = self.selected.clone();
         let thread = self.thread.as_ref().map(|s| s.thread.id.clone());
+        let creating = self.creating;
         cx.spawn(async move |view, cx| {
             let result = bruhs_device::pick_file(bruhs_device::Picker::Document).await;
             let _ = view.update_in(cx, |s, w, cx| {
@@ -210,6 +199,7 @@ impl Companion {
                     .as_ref()
                     .zip(s.selected.as_ref())
                     .is_some_and(|(a, b)| a.same_scope(b))
+                    || creating != s.creating
                     || thread.as_ref() != s.thread.as_ref().map(|t| &t.thread.id)
                 {
                     return;

@@ -52,6 +52,9 @@ pub enum TabStyle {
     /// A `fill` track in a 10% ring with the chosen item raised
     /// (`longan-700` in a 10% ring), the theme's `.segmented`.
     Segmented,
+    /// Icon-only mobile destinations on the page background. The selected
+    /// tab has a pill behind it, and all three keep their accessible names.
+    Navigation,
 }
 
 /// Callback invoked when a tab is activated via pointer, Enter/Space, or arrow keys.
@@ -343,6 +346,7 @@ pub fn tab_list(
             .overflow_x_scroll()
             .border_b_1()
             .border_color(theme::hairline()),
+        TabStyle::Navigation => base.gap(gpui::px(18.)),
         TabStyle::Segmented => base
             .gap_1()
             .rounded(px(SEGMENTED_RADIUS_PX))
@@ -414,6 +418,14 @@ pub fn tab_trigger(
                     resting(el)
                 }
             }),
+        TabStyle::Navigation => base
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .min_h(gpui::px(theme::TOUCH_TARGET_PT))
+            .when(selected, |el| el.bg(theme::longan_800()))
+            .active(|el| el.bg(theme::longan_700())),
         TabStyle::Segmented => base
             .flex_none()
             .flex()

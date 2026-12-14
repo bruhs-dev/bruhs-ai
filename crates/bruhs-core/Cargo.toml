@@ -15,6 +15,9 @@ workspace = true
 test-support = []
 
 [dependencies]
+bruhs-sync.workspace = true
+bruhs-stream.workspace = true
+bruhs-connect.workspace = true
 bruhs-models = { workspace = true }
 bruhs-backup = { workspace = true }
 serde = { workspace = true }

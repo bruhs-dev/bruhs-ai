@@ -50,6 +50,21 @@ fn launch<'a>(
 }
 
 async fn saved(workspace: &Entity<Workspace>, cx: &mut gpui::VisualTestContext) {
+    // Drain the input and render work before timing the acknowledgement.
+    // Drive the actual debounce timer, including a queued follow-up write.
+    cx.run_until_parked();
+    for _ in 0..2 {
+        if !workspace.read_with(cx, |w, _| {
+            matches!(w.save_queue, super::super::save_queue::SaveQueue::Scheduled)
+        }) {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                super::super::persistence::DESKTOP_PERSIST_DEBOUNCE_MS,
+            ));
+        cx.run_until_parked();
+    }
     cx.condition(workspace, |workspace, _| {
         !workspace.day_plan_busy() && workspace.save_status.is_saved()
     })

@@ -6,7 +6,8 @@ import sys
 
 # A dependency on a new workspace crate needs an explicit layer decision.
 LAYERS = {
-    "foundation": "random stream time os backup sherpa",
+    "foundation": "random stream time os backup sherpa terminal",
+    "transport": "connect sync",
     "models": "models",
     "client": "mobile-client",
     "device": "device",
@@ -19,11 +20,12 @@ LAYER = {"bruhs-" + name: layer for layer, names in LAYERS.items() for name in n
 ALLOWED = {
     "foundation": {"foundation"},
     "models": set(),  # Only the portable random adapter below.
-    "client": {"models"},
+    "transport": set(),
+    "client": {"models", "transport"},
     "device": {"client", "models", "foundation"},
     "ui": {"models"},
-    "core": {"foundation", "models"},
-    "adapter": {"foundation", "models", "client", "device", "ui", "core"},
+    "core": {"foundation", "models", "transport"},
+    "adapter": {"transport", "foundation", "models", "client", "device", "ui", "core"},
     "fixture": {"foundation", "models"},
 }
 

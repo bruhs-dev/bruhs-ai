@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 112" width="180" height="112">
+  <!-- The paired laptop, asleep. -->
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <g stroke-width="2">
+      <rect x="30" y="23" width="120" height="76" rx="7" fill="#302923" stroke="#ab998f"/>
+      <rect x="35" y="28" width="110" height="66" rx="4" fill="#1d1916" stroke="#141210"/>
+      <path d="M19 98h142q-1 8-10 8H29q-9 0-10-8Z" fill="#594a40" stroke="#ab998f"/>
+      <path d="M76 98h28l-3 3H79z" fill="#302923" stroke="#ab998f"/>
+    </g>
+    <circle cx="90" cy="25.5" r="1" fill="#141210"/>
+    <g fill="none" stroke="#f68b3e" stroke-width="3.5">
+      <path d="M67 59q6 7 12 0m22 0q6 7 12 0M87 71q3-2 6 0"/>
+    </g>
+    <g fill="none" stroke="#f68b3e" stroke-width="2.5">
+      <path d="M120 39h6l-6 6h6M132 25h9l-9 9h9" stroke="#1d1916" stroke-width="7"/>
+      <path d="M120 39h6l-6 6h6M132 25h9l-9 9h9M149 6h13l-13 13h13"/>
+    </g>
+    <path d="M15 35v10m-5-5h10M47 6v6m-3-3h6m111 55v8m-4-4h8" stroke="#ab998f" stroke-width="2"/>
+  </g>
+</svg>

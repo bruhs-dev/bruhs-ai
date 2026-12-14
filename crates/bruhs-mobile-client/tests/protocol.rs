@@ -17,6 +17,7 @@ fn host(origin: String, authority: Authority) -> Host {
         expires_at_ms: None,
         pin: None,
         addresses: Vec::new(),
+        peer: None,
     }
 }
 fn command() -> MobileCommand {
@@ -241,6 +242,7 @@ async fn host_reads_pairing_and_exact_retries_over_http() {
         secret: "s".repeat(43),
         pin: None,
         addresses: Vec::new(),
+        peer: None,
     };
     assert_eq!(
         pair_desktop(&transport, &pairing, "Phone", true)

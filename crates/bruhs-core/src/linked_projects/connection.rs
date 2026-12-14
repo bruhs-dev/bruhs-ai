@@ -58,9 +58,24 @@ pub fn endpoint(origin: &str, tunneled: bool) -> Result<reqwest::Url, String> {
     Ok(endpoint)
 }
 pub fn client(tunnel: Option<(&str, Option<PathBuf>)>) -> Result<reqwest::Client, String> {
-    let builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10));
+    build_client(tunnel, false)
+}
+
+/// Streams have their own connect, first-frame and idle deadlines.
+pub fn stream_client(tunnel: Option<(&str, Option<PathBuf>)>) -> Result<reqwest::Client, String> {
+    build_client(tunnel, true)
+}
+
+fn build_client(
+    tunnel: Option<(&str, Option<PathBuf>)>,
+    stream: bool,
+) -> Result<reqwest::Client, String> {
+    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let builder = if stream {
+        builder.connect_timeout(Duration::from_secs(10))
+    } else {
+        builder.timeout(Duration::from_secs(10))
+    };
     #[cfg(unix)]
     let builder = if let Some((name, socket)) = tunnel {
         let socket = socket.ok_or_else(|| format!("Reconnect {name} in Environments."))?;

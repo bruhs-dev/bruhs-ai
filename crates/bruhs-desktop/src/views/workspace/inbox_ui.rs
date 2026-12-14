@@ -42,6 +42,8 @@ pub(super) struct MessageGeometry {
     top: Pixels,
     gap: Pixels,
     heights: Vec<Option<Pixels>>,
+    #[cfg(test)]
+    pub(super) layout_children: usize,
 }
 
 impl MessageGeometry {
@@ -58,14 +60,14 @@ impl MessageGeometry {
     }
 }
 
-/// For each message, `Some(height)` when it is out of view and drawn empty.
-#[derive(Clone)]
-struct MessageRows(Rc<Vec<Option<Pixels>>>);
-
-impl MessageRows {
-    fn empty_height(&self, index: usize) -> Option<Pixels> {
-        self.0.get(index).copied().flatten()
-    }
+/// Only the drawn range needs individual layout nodes. A spacer on each
+/// side includes the gaps within its run. The column supplies the outer gaps.
+#[derive(Default)]
+struct MessageRows {
+    count: usize,
+    shown: std::ops::Range<usize>,
+    before: Option<Pixels>,
+    after: Option<Pixels>,
 }
 
 /// A row's accessible name, in the order the web row reads from its
@@ -210,11 +212,9 @@ impl Workspace {
         let now = EpochMs::now().as_millis();
         let next = showing
             .then(|| {
-                self.inbox_conversations
-                    .iter()
-                    .filter_map(|conversation| conversation.snoozed_until_ms)
-                    .filter(|until| *until > now)
-                    .min()
+                self.with_inbox_directory(|browse| {
+                    browse.summary(&self.inbox_conversations, now).next_wake
+                })
             })
             .flatten();
         if self.inbox_snooze_wake.as_ref().map(|(at, _)| *at) == next {
@@ -302,7 +302,7 @@ impl Workspace {
         let draft = conversation.draft_body().to_string();
         if was_unread {
             if let Some((_, directory)) = self.inbox_directory.borrow_mut().as_mut() {
-                directory.set_unread(id, false);
+                directory.mark_read(id);
             }
         }
         self.inbox_person_menu_open = false;
@@ -614,15 +614,17 @@ impl Workspace {
         }
         let now = EpochMs::now().as_millis();
         let query = self.inbox_search_input.read(cx).value();
-        let (counts, total, page) = self.with_inbox_directory(|directory| {
-            let account = self.current_inbox_account(&directory.accounts());
-            let matches = directory.matching(&query, self.inbox_filter, account.as_ref(), now);
+        let (counts, result) = self.with_inbox_directory(|browse| {
+            let summary = browse.summary(&self.inbox_conversations, now);
+            let selected = summary.selected(self.inbox_account.as_ref());
+            let account = selected.map(|index| &summary.accounts[index].account);
             (
-                directory.counts(account.as_ref(), now),
-                matches.len(),
-                directory.page(&matches, self.inbox_page),
+                summary.counts(selected),
+                browse.page(&query, self.inbox_filter, account, self.inbox_page, now),
             )
         });
+        let total = result.total;
+        let page = &result.cards;
         // The docked sidebar lists the views; without it the page does.
         let views_on_page = !self.sidebar_docked_now.get();
         let start = InboxDirectory::page_start(total, self.inbox_page);
@@ -637,7 +639,7 @@ impl Workspace {
         let in_view = self.inbox_rows_in_view(page.len());
         let row_height = self.inbox_row_geometry.get().map(|(_, height)| height);
         let cards = page
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(index, card)| {
                 let edge = RowEdge {
@@ -645,7 +647,7 @@ impl Workspace {
                     last: index == last,
                 };
                 let empty = row_height.filter(|_| !in_view.contains(&index));
-                self.render_inbox_card(&card, in_detail, edge, empty, cx)
+                self.render_inbox_card(card, in_detail, edge, empty, cx)
             })
             .collect::<Vec<_>>();
         let measure = {
@@ -1142,23 +1144,30 @@ impl Workspace {
         let estimate = if fresh { None } else { geometry.estimate() };
         let gap = if fresh { 0.0 } else { f32::from(geometry.gap) };
         let mut y = top;
-        let rows = (0..count)
-            .map(|index| {
-                let measured = (!fresh)
-                    .then(|| geometry.heights.get(index).copied().flatten())
-                    .flatten();
-                let height = measured.or(estimate).map_or(MESSAGE_ESTIMATE_PX, f32::from);
-                let shown = y + height >= from && y <= to;
-                y += height + gap;
-                // An unmeasured message is drawn in full once in view.
-                (!shown).then(|| {
-                    measured
-                        .or(estimate)
-                        .unwrap_or(gpui::px(MESSAGE_ESTIMATE_PX))
-                })
-            })
-            .collect();
-        MessageRows(Rc::new(rows))
+        let mut rows = MessageRows {
+            count,
+            ..Default::default()
+        };
+        for index in 0..count {
+            let measured = (!fresh)
+                .then(|| geometry.heights.get(index).copied().flatten())
+                .flatten();
+            let height = measured.or(estimate).map_or(MESSAGE_ESTIMATE_PX, f32::from);
+            // Keep one real row even if a resize or deletion temporarily
+            // leaves the viewport entirely beyond the messages.
+            if y + height < from && index + 1 < count {
+                rows.shown.start += 1;
+                rows.shown.end += 1;
+                rows.before = Some(gpui::px(y + height - top));
+            } else if y > to && index > 0 {
+                let previous = rows.after.map_or(0.0, |h| f32::from(h) + gap);
+                rows.after = Some(gpui::px(previous + height));
+            } else {
+                rows.shown.end += 1;
+            }
+            y += height + gap;
+        }
+        rows
     }
 
     /// Records the drawn messages' heights, the column's top and the gap
@@ -1204,11 +1213,13 @@ impl Workspace {
                     moved = true;
                 }
             }
-            geometry.heights.resize(bounds.len(), None);
-            for (index, row) in bounds.iter().enumerate() {
-                if rows.empty_height(index).is_some() {
-                    continue;
-                }
+            #[cfg(test)]
+            {
+                geometry.layout_children = bounds.len();
+            }
+            geometry.heights.resize(rows.count, None);
+            let drawn = bounds.iter().skip(usize::from(rows.before.is_some()));
+            for (index, row) in rows.shown.clone().zip(drawn) {
                 let height = Some(row.size.height);
                 if geometry.heights[index]
                     .is_none_or(|old| (old - row.size.height).abs() > gpui::px(0.5))
@@ -1598,18 +1609,18 @@ impl Workspace {
             .iter()
             .filter(|message| message.send_state != bruhs_models::MessageSendState::Draft)
             .count();
-        // Messages outside the view draw empty at their measured (or
-        // estimated) height: a long thread lays out only what shows.
         let message_rows = self.inbox_messages_in_view(conversation_id, shown_messages);
+        let spacer = |height| div().w_full().h(height).flex_shrink_0();
+        let before = message_rows.before.map(spacer);
+        let after = message_rows.after.map(spacer);
         let messages = conversation
             .messages
             .iter()
             .filter(|message| message.send_state != bruhs_models::MessageSendState::Draft)
             .enumerate()
+            .skip(message_rows.shown.start)
+            .take(message_rows.shown.len())
             .map(|(index, message)| {
-                if let Some(height) = message_rows.empty_height(index) {
-                    return div().w_full().h(height).into_any_element();
-                }
                 let outgoing = message.direction == bruhs_models::MessageDirection::Outgoing;
                 // Web: a block 88% of the column, at its left when
                 // received and its right when sent.
@@ -1916,7 +1927,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_3()
-            .children(messages);
+            .children(before)
+            .children(messages)
+            .children(after);
         let reply = div()
             .flex_shrink_0()
             .border_t_1()

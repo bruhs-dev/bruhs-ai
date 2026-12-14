@@ -28,6 +28,8 @@ pub struct Host {
     /// Bruhs Connect address hints, used when the host's `.local` name does not resolve.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addresses: Vec<IpAddr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<bruhs_connect::Route>,
 }
 impl fmt::Debug for Host {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -40,6 +42,7 @@ impl fmt::Debug for Host {
 }
 
 pub struct Pairing {
+    pub peer: Option<bruhs_connect::Route>,
     pub origin: String,
     pub secret: String,
     pub pin: Option<HostPin>,
@@ -118,7 +121,12 @@ pub fn parse_pairing(value: &str, development: bool) -> ClientResult<Pairing> {
         Some(_) => return Err(incomplete()),
     };
     let mut addresses = Vec::new();
+    let mut peer = None;
     for (k, v) in params {
+        if k == "peer" && pin.is_some() && peer.is_none() {
+            peer = Some(bruhs_connect::Route::parse(&v).ok_or_else(incomplete)?);
+            continue;
+        }
         if pin.is_none() || k != ADDR_PARAM || addresses.len() == MAX_ADDRESS_HINTS {
             return Err(incomplete());
         }
@@ -141,7 +149,22 @@ pub fn parse_pairing(value: &str, development: bool) -> ClientResult<Pairing> {
         secret,
         pin,
         addresses,
+        peer,
     })
+}
+
+impl Pairing {
+    /// Accept admission only for an explicitly marked, pinned pairing.
+    pub fn paired_peer(&self, token: Option<String>) -> ClientResult<Option<bruhs_connect::Route>> {
+        let invalid = || Failure::invalid("Remote pairing details do not match. Pair again.");
+        match &self.peer {
+            Some(peer) if self.pin.is_some() => {
+                peer.clone().paired(token).map(Some).map_err(|_| invalid())
+            }
+            None if token.is_none() => Ok(None),
+            _ => Err(invalid()),
+        }
+    }
 }
 
 impl Host {
@@ -164,7 +187,12 @@ impl Host {
         if self.name.is_empty() {
             return Err(Failure::invalid("Enter a host name."));
         }
-        if self.pin.is_some() && self.host_pin().is_none() {
+        if (self.peer.is_some() && self.pin.is_none())
+            || (self.pin.is_some()
+                && (self.host_pin().is_none()
+                    || self.authority != Authority::Desktop
+                    || !self.origin.starts_with("https://")))
+        {
             return Err(Failure::invalid(
                 "This saved host has a damaged key pin. Remove it and pair again.",
             ));
@@ -180,6 +208,7 @@ impl Host {
         self.host_pin().map(|pin| crate::transport::PinnedHost {
             pin,
             addresses: self.addresses.clone(),
+            peer: self.peer.clone(),
         })
     }
     pub fn request_url(&self, path: &str) -> ClientResult<Url> {

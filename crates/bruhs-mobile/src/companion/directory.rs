@@ -1,7 +1,6 @@
 use super::navigation::icon_button;
-use super::render::{activate_control, button, label};
+use super::render::{activate_control, button};
 use super::*;
-use bruhs_models::logic::app_link::PromptRepository;
 use bruhs_ui::{icons, zoom::px as scaled};
 use std::collections::BTreeMap;
 
@@ -11,6 +10,7 @@ pub(super) enum Filter {
     Active,
     Projects,
     Usage,
+    Context,
 }
 impl Companion {
     fn matches_project(&self, t: &MobileThread) -> bool {
@@ -57,13 +57,13 @@ impl Companion {
         )
         .aria_label(format!("Working, {}", rows.len()))
         .aria_expanded(!collapsed)
-        .min_h(px(44.))
+        .min_h(px(theme::TOUCH_TARGET_PT))
         .px_0()
         .w_full()
         .justify_start()
         .gap_2()
         .text_color(theme::rambutan_400())
-        .text_size(scaled(14.))
+        .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
         .child(div().flex_1().child("Working"))
         .child(rows.len().to_string())
         .child(super::tools::glyph(
@@ -103,8 +103,11 @@ impl Companion {
         if self.inbox.choosing_project {
             return self.project_choices(pane, cx);
         }
-        let usage = self.filter == Filter::Usage;
-        if usage {
+        if self.filter == Filter::Usage {
+            return self.usage_page(pane, cx);
+        }
+        let context = self.filter == Filter::Context;
+        if context {
             pane = pane.child(super::render::section("context-section", "Context window"));
         }
         let mut has_working = false;
@@ -170,10 +173,20 @@ impl Companion {
                 break;
             }
             rows.sort_by_key(|t| (std::cmp::Reverse(t.updated_at_ms), &t.id));
+            if context {
+                rows.sort_by(|a, b| {
+                    let percent = |t: &MobileThread| {
+                        t.context
+                            .filter(|r| r.window > 0)
+                            .map_or(-1., |r| r.percent())
+                    };
+                    percent(b).total_cmp(&percent(a))
+                });
+            }
             if !by_project {
                 for t in rows.into_iter().take(self.thread_limit - shown) {
-                    if usage {
-                        list = list.child(self.usage_row(t, shown, cx));
+                    if context {
+                        list = list.child(self.context_row(t, shown, cx));
                     } else {
                         list = list.child(self.thread_row(t, shown, true, cx));
                     }
@@ -205,7 +218,7 @@ impl Companion {
                         1 => icons::FOLDER,
                         _ => icons::MESSAGE_SQUARE,
                     })
-                    .size(px(17.))
+                    .size(px(theme::ICON_PX))
                     .flex_none()
                     .text_color(theme::rambutan_400()),
             )
@@ -214,14 +227,14 @@ impl Companion {
                     .min_w_0()
                     .flex_1()
                     .text_ellipsis()
-                    .text_size(scaled(14.))
+                    .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(group.to_owned()),
             )
             .child(
                 div()
                     .text_color(theme::rambutan_400())
-                    .text_size(scaled(12.))
+                    .text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX))
                     .child(rows.len().to_string()),
             )
             .when(!searching, |h| {
@@ -275,12 +288,6 @@ impl Companion {
                     "No threads yet."
                 },
             ));
-        } else if !self.online && self.catalog_at.is_none() && self.status.is_none() {
-            pane = pane.child(super::render::feedback(
-                "connecting",
-                BannerTone::Info,
-                "Connecting to your computer…",
-            ));
         }
         // Full-size titles can be taller than the pinned panel. Scroll the two sections together.
         if has_working && super::inbox::large_type() {
@@ -288,10 +295,14 @@ impl Companion {
                 pane = pane.child(section);
             }
         }
-        self.outbox_list(pane, cx)
+        if context {
+            pane
+        } else {
+            self.outbox_list(pane, cx)
+        }
     }
 
-    fn usage_row(&self, thread: &MobileThread, index: usize, cx: &Context<'_, Self>) -> Div {
+    fn context_row(&self, thread: &MobileThread, index: usize, cx: &Context<'_, Self>) -> Div {
         use bruhs_models::logic::context_meter::format_tokens;
         let reading = thread.context.filter(|r| r.window > 0);
         let detail = reading.map_or_else(
@@ -320,7 +331,7 @@ impl Companion {
             )
             .child(
                 div()
-                    .text_size(scaled(13.))
+                    .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
                     .whitespace_normal()
                     .text_color(theme::rambutan_400())
                     .child(detail.clone()),
@@ -338,13 +349,9 @@ impl Companion {
                 r.child(
                     div()
                         .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(scaled(14.))
+                        .text_size(scaled(theme::APP_UI_TEXT_SIZE_PX))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{:.0}%", meter.percent()))
-                        .child(bruhs_ui::composer::context_ring(meter, 23.)),
+                        .child(format!("{:.0}%", meter.percent())),
                 )
             });
         let button = web_button(
@@ -364,178 +371,22 @@ impl Companion {
         .h_auto()
         .px_0()
         .py(px(12.))
-        .child(row);
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(row)
+                .when_some(reading, |row, meter| {
+                    row.child(super::pages::meter_bar(meter.percent()))
+                }),
+        );
         super::render::thread_container(index).child(activate_control(
             button,
             true,
             cx,
             move |s, w, cx| s.open_thread(id.clone(), w, cx),
-        ))
-    }
-
-    pub(super) fn creation_page(&self, mut pane: Div, cx: &Context<'_, Self>) -> Div {
-        use bruhs_models::agent::AgentProvider;
-        let mut choices = div().flex().flex_col().gap_2();
-        for agents in [
-            [None, Some(AgentProvider::Codex)],
-            [Some(AgentProvider::Claude), Some(AgentProvider::Cursor)],
-        ] {
-            let mut pair = div().flex().gap_2();
-            for agent in agents {
-                let name = agent.map_or("Computer default", AgentProvider::label);
-                let selected = self.new_agent == agent;
-                let mark = agent.map_or(icons::MONITOR, bruhs_ui::composer::provider_logo_path);
-                let tint = if selected {
-                    theme::persimmon_400()
-                } else {
-                    theme::rambutan_300()
-                };
-                let tile = web_button(
-                    name,
-                    WebButtonVariant::Ghost,
-                    WebButtonSize::Default,
-                    ButtonState::Enabled,
-                )
-                .aria_label(name)
-                .aria_selected(selected)
-                .flex_1()
-                .min_w_0()
-                .h_auto()
-                .p_3()
-                .rounded(px(14.))
-                .border_1()
-                .border_color(if selected { tint } else { theme::longan_800() })
-                .bg(if selected {
-                    theme::accent_soft()
-                } else {
-                    theme::longan_900()
-                })
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(super::tools::glyph(mark, 22., tint))
-                                .when(selected, |r| {
-                                    r.child(super::tools::glyph(icons::CHECK, 18., tint))
-                                }),
-                        )
-                        .child(
-                            div()
-                                .whitespace_normal()
-                                .text_size(scaled(14.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(if agent.is_some() { name } else { "Default" }),
-                        ),
-                );
-                pair = pair.child(activate_control(tile, true, cx, move |s, w, cx| {
-                    w.blur(cx);
-                    s.new_agent = agent;
-                    cx.notify();
-                }));
-            }
-            choices = choices.child(pair);
-        }
-        let host = self
-            .selected
-            .as_ref()
-            .map(super::navigation::host_title)
-            .unwrap_or_default();
-        pane = pane
-            .child(super::render::section("agent-choice", "Choose an agent"))
-            .child(choices)
-            .child(
-                div()
-                    .text_size(scaled(13.))
-                    .text_color(theme::rambutan_400())
-                    .child(format!("Runs on {host}")),
-            )
-            .child(super::render::section(
-                "repository-heading",
-                "GitHub repository",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .pl_3()
-                    .rounded(px(12.))
-                    .bg(theme::longan_900())
-                    .border_1()
-                    .border_color(theme::ring_modal())
-                    .child(super::tools::glyph(
-                        icons::FOLDER,
-                        18.,
-                        theme::rambutan_400(),
-                    ))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            self.repository
-                                .element("GitHub repository", false)
-                                .bg(transparent_black())
-                                .border_0()
-                                .min_h(px(theme::TOUCH_TARGET_PT)),
-                        ),
-                    ),
-            )
-            .child(
-                div()
-                    .text_color(theme::rambutan_400())
-                    .text_size(scaled(13.))
-                    .line_height(relative(1.5))
-                    .child(label(
-                        "repository-hint",
-                        "Leave blank to start without a project.",
-                    )),
-            );
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| !s.device.scopes.contains(&MobileScope::LinkedDrafts))
-        {
-            pane = pane.child(label(
-                "create-access",
-                "Pair again with Create threads and open linked drafts enabled.",
-            ));
-        }
-        pane
-    }
-    pub(super) fn create_action(&self, cx: &Context<'_, Self>) -> Div {
-        div().px_4().py_2().flex().flex_col().child(button(
-            "Create thread",
-            true,
-            self.allowed(MobileScope::LinkedDrafts),
-            cx,
-            |s, w, cx| {
-                w.blur(cx);
-                let raw = s.repository.value(cx);
-                let repository = if raw.trim().is_empty() {
-                    None
-                } else if let Some(repo) = PromptRepository::parse(&raw) {
-                    Some(repo)
-                } else {
-                    s.status = Some((
-                        BannerTone::Error,
-                        "Enter a GitHub URL or owner/repository.".into(),
-                    ));
-                    cx.notify();
-                    return;
-                };
-                let link = links::Linked::new_thread(repository, s.new_agent);
-                let target = link.target();
-                s.linked = Some(link);
-                s.creating = false;
-                s.catalog_at = None;
-                s.status = None;
-                s.send(MobileAction::OpenLinkedDraft { target }, cx);
-            },
         ))
     }
 

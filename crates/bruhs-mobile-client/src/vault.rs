@@ -26,6 +26,8 @@ pub struct UncertainTask {
 pub type Drafts = BTreeMap<String, String>;
 #[derive(Clone, Default, Deserialize, Serialize, Debug, PartialEq, Eq)]
 pub struct ThreadWorkspace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<bruhs_models::runtime_models::ModelChoice>,
     /// Local to this pairing, independent of the desktop prompt stash.
     #[serde(default)]
     pub saved_prompts: Vec<String>,
@@ -59,6 +61,46 @@ enum SavedCatalog {
     Current(Catalog),
     Legacy(Vec<Host>),
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+// This credential belongs to the phone's operator, independently of any
+// paired desktop. Never include it in Host, a pairing link or debug output.
+const RELAY: &str = "bruhs.rust.private-relay";
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrivateRelay {
+    origin: String,
+    token: String,
+}
+
+impl PrivateRelay {
+    pub fn new(origin: &str, token: &str) -> ClientResult<Self> {
+        let profile = Self {
+            origin: origin.trim().to_owned(),
+            token: token.trim().to_owned(),
+        };
+        profile.dialer()?;
+        Ok(profile)
+    }
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+    pub(crate) fn dialer(&self) -> ClientResult<bruhs_connect::Dialer> {
+        bruhs_connect::Dialer::with_relay(&self.origin, &self.token).map_err(|_| {
+            Failure::new(
+                FailureKind::Invalid,
+                "Use an HTTPS relay origin without a path and a valid relay token.",
+            )
+        })
+    }
+}
+
+const APPEARANCE: &str = "bruhs.rust.appearance";
 const HOSTS: &str = "bruhs.rust.hosts";
 impl<S: SecretStore> Vault<S> {
     pub fn new(store: S, development: bool) -> Self {
@@ -81,6 +123,29 @@ impl<S: SecretStore> Vault<S> {
             return Err(Failure::new(FailureKind::Storage,"This saved record exceeds the mobile command budget. Shorten the draft or remove unused hosts."));
         }
         self.store.set(key, &bytes)
+    }
+    pub fn relay(&self) -> ClientResult<Option<PrivateRelay>> {
+        let profile = self.read::<PrivateRelay>(RELAY)?;
+        if let Some(p) = &profile {
+            p.dialer()?;
+        }
+        Ok(profile)
+    }
+    pub fn save_relay(&mut self, profile: Option<&PrivateRelay>) -> ClientResult<()> {
+        match profile {
+            Some(p) => {
+                p.dialer()?;
+                self.write(RELAY, p)
+            }
+            None => self.store.remove(RELAY),
+        }
+    }
+    pub fn appearance(&self) -> ClientResult<Appearance> {
+        Ok(self.read(APPEARANCE)?.unwrap_or_default())
+    }
+
+    pub fn save_appearance(&mut self, choice: Appearance) -> ClientResult<()> {
+        self.write(APPEARANCE, &choice)
     }
     fn catalog(&self) -> ClientResult<Catalog> {
         let catalog = match self.read(HOSTS)? {

@@ -18,7 +18,6 @@ pub mod preview_panel;
 pub(crate) mod reactive_automations;
 pub(crate) mod service_connections;
 pub mod sidebar_order;
-mod task_registry_subscription;
 pub mod tasks_panel;
 pub mod terminal_panel;
 pub mod terminal_view;

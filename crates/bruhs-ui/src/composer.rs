@@ -1,7 +1,9 @@
 //! Prompt surface, field and provider marks shared by desktop and the companion.
 use crate::{
     input::{Textarea, TextareaState},
+    press::{focusable_control, Control, Interactivity},
     theme,
+    tooltip::Tooltip,
     zoom::px,
 };
 use bruhs_models::agent::AgentProvider;
@@ -18,6 +20,58 @@ const CHAT_COMPOSER_INPUT_BOTTOM_PADDING_PX: f32 = 2.0;
 /// takes no space, so the field's padding gives this back.
 const CHAT_COMPOSER_SURFACE_BORDER_PX: f32 = 1.0;
 pub const SEND_BUTTON_DISABLED_OPACITY: f32 = 0.30;
+
+const CHIP_TEXT_SIZE_PX: f32 = 12.;
+
+/// Footer controls sit beside Send. Context controls fit in the narrower
+/// strip above the draft. The caller supplies the content and press action.
+#[derive(Clone, Copy)]
+pub enum ComposerChip {
+    Footer,
+    Context,
+}
+
+impl ComposerChip {
+    /// Use the same full name for the tooltip and assistive technology even
+    /// when the visible label is truncated or replaced by an icon.
+    pub fn button(self, id: &'static str, label: impl Into<SharedString>) -> Control {
+        let label = label.into();
+        let (height, padding, radius, ink, hover) = match self {
+            Self::Footer => (
+                theme::CONTROL_PX,
+                theme::FIELD_PADDING_X_PX,
+                8.,
+                theme::rambutan_400(),
+                theme::rambutan_100(),
+            ),
+            Self::Context => (
+                theme::CONTROL_XS_PX,
+                6.,
+                4.,
+                theme::rambutan_500(),
+                theme::rambutan_200(),
+            ),
+        };
+        focusable_control(
+            div().id(id).debug_selector(move || id.to_owned()),
+            Role::Button,
+            label.clone(),
+            Interactivity::Enabled,
+        )
+        .h(px(height))
+        .min_w_0()
+        .px(px(padding))
+        .rounded(px(radius))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(CHIP_TEXT_SIZE_PX))
+        .font_family(theme::UI_SMALL_FONT_FAMILY)
+        .text_color(ink)
+        .hover(move |el| el.bg(theme::fill_hover()).text_color(hover))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+    }
+}
 
 pub fn composer_surface(focused: bool) -> Stateful<Div> {
     div()
@@ -145,4 +199,29 @@ pub fn context_ring(reading: ContextReading, ring_px: f32) -> impl IntoElement {
         },
     )
     .size(px(ring_px))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ComposerChip;
+    use gpui::{accesskit::Node, Element, Role, StatefulInteractiveElement};
+
+    #[test]
+    fn composer_chips_keep_their_full_names_and_menu_state() {
+        for (chip, name, open) in [
+            (ComposerChip::Footer, "Change reasoning effort, High", true),
+            (
+                ComposerChip::Context,
+                "Switch branch, feature/sidebar",
+                false,
+            ),
+        ] {
+            let button = chip.button("chip", name).aria_expanded(open);
+            assert_eq!(button.a11y_role(), Some(Role::Button));
+            let mut node = Node::new(Role::Button);
+            button.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some(name));
+            assert_eq!(node.is_expanded(), Some(open));
+        }
+    }
 }
