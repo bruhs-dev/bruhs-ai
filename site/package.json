@@ -16,12 +16,12 @@
   },
   "devDependencies": {
     "@types/node": "24.19.2",
-    "astro": "7.4.14",
+    "astro": "7.5.0",
     "typescript": "7.0.2"
   },
   "dependencies": {
     "postal-mime": "4.2.1",
-    "resend": "6.38.0"
+    "resend": "6.43.2"
   },
   "overrides": {
     "svgo": {
