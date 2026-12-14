@@ -53,7 +53,7 @@ libc = "0.2"
 rustix = { version = "1", features = ["fs"] }
 # `backup`: rollback-mode databases are snapshotted with the online backup API.
 rusqlite = { workspace = true, features = ["backup"] }
-tokio-postgres = "=0.7.18"
+tokio-postgres = "=0.7.19"
 sqlparser = { version = "=0.64.0", features = ["visitor"] }
 # Bruhs Connect generates its lasting ECDSA P-256 key with ring (already in the tree via rustls).
 ring = "0.17"
