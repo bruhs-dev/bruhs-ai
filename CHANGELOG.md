@@ -31,6 +31,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Fixed
 
+- Overlapping Inbox refreshes and routine checks now fetch one page per Gmail or Outlook account. A slow account no longer holds up checks for other mailboxes.
 - Leaving a conversation or opening a diff on iPhone or iPad stops dictation. A late transcript can no longer appear in another draft. Typing continues at the end of dictated text.
 - Reading a truncated WAV recording now stops after one error. Large format headers use bounded memory.
 - Workbench marks completed agent reviews outdated when Git-visible files change. You can still open the report. If Bruhs cannot verify the workspace, the board says so.

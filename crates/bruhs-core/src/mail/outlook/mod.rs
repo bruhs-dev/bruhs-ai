@@ -10,8 +10,8 @@ mod sync;
 mod tests;
 mod wire;
 
+pub use super::SyncProgress;
 pub use attachments::OutlookAttachment;
-pub use sync::SyncProgress;
 
 use super::{MailError, MailSession};
 use bruhs_models::{connections::ServiceProvider, mail::ConnectedMailThread};

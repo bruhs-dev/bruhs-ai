@@ -12,7 +12,10 @@
 
 use super::host::vault_error;
 use super::{AppsError, AppsHost};
-use crate::mail::{CacheError, MailError, MailRuntime};
+use crate::mail::{
+    gmail::GmailError, outlook::OutlookError, CacheError, MailError, MailRuntime, SyncClient,
+    SyncError,
+};
 use crate::secrets::SecretError;
 use bruhs_models::apps::{
     connector, test_failure_message, AppConnector, AppMailbox, AppQuery, TestFailure,
@@ -21,6 +24,7 @@ use bruhs_models::apps::{
 };
 use bruhs_models::connections::ServiceProvider;
 use bruhs_models::crew::MAIL_UNAVAILABLE;
+use bruhs_models::mail::GmailSyncRequest;
 use bruhs_models::secrets::review_text;
 use bruhs_models::vault::{CredentialScope, VaultKind};
 use bruhs_models::EpochMs;
@@ -273,11 +277,6 @@ impl AppsHost {
         let Some(mail) = &self.mail else {
             return Err(AppsError::Unavailable(MAIL_UNAVAILABLE));
         };
-        // One mail poll at a time: two never sync a mailbox at once. The
-        // Inbox's own sync can still run meanwhile; the cache refuses
-        // whichever saves second (a revision conflict), so neither moves
-        // the other's sync position.
-        let _polling = self.mail_polls.lock().await;
         let (mailbox, connection_id) = self
             .connected_mailboxes()
             .await?
@@ -357,32 +356,33 @@ impl AppsHost {
         mailbox: &AppMailbox,
         connection_id: &str,
     ) -> Option<String> {
-        let session = match mail
-            .session(self.vault().connections(), mailbox.provider, connection_id)
-            .await
-        {
-            Ok(session) => session,
-            Err(error) => return sync_problem(error),
+        let client = match mailbox.provider {
+            ServiceProvider::Gmail => SyncClient::Gmail(&self.gmail),
+            ServiceProvider::Outlook => SyncClient::Outlook(&self.outlook),
+            _ => return None,
         };
-        match mailbox.provider {
-            ServiceProvider::Gmail => match self.gmail.sync_page(&session).await {
-                Ok(_) => None,
-                Err(crate::mail::gmail::GmailError::Mail(error)) => sync_problem(error),
-                Err(error) => Some(error.to_string()),
-            },
-            ServiceProvider::Outlook => match self.outlook.sync_page(&session).await {
-                Ok(_) => None,
-                Err(crate::mail::outlook::OutlookError::Mail(error)) => sync_problem(error),
-                Err(error) => Some(error.to_string()),
-            },
-            _ => None,
+        let request = GmailSyncRequest {
+            host_id: mail.host().as_str().into(),
+            connection_id: connection_id.into(),
+            mailbox_id: Some(mailbox.mailbox_id.clone()),
+            restart: false,
+        };
+        let error = mail
+            .sync_page(self.vault().connections(), client, &request)
+            .await
+            .err()?;
+        match error.as_ref() {
+            SyncError::Mail(error)
+            | SyncError::Gmail(GmailError::Mail(error))
+            | SyncError::Outlook(OutlookError::Mail(error)) => sync_problem(error),
+            error => Some(error.to_string()),
         }
     }
 }
 
 /// A failed sync's status copy. A revision conflict means another sync
 /// saved first, which is no problem for the poll.
-fn sync_problem(error: MailError) -> Option<String> {
+fn sync_problem(error: &MailError) -> Option<String> {
     match error {
         MailError::Cache(CacheError::RevisionConflict) => None,
         error => Some(error.to_string()),

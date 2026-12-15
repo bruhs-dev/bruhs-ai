@@ -12,6 +12,7 @@ pub mod outlook;
 mod ownership;
 #[cfg(test)]
 mod restore_tests;
+mod sync;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +29,7 @@ pub use cache::send_journal::{
     DispatchClaim, OperationError, ProviderAcceptance, SendOperation, SendReview, SendState,
 };
 pub use cache::{CacheError, CursorScope, MailDraftRecord, SyncBatch, ThreadWrite};
+pub use sync::{SyncClient, SyncError, SyncProgress};
 
 use crate::connections::{ConnectionAccess, ConnectionError, Connections};
 use bruhs_models::mail::{
@@ -67,6 +69,7 @@ pub struct MailRuntime {
     owner: Arc<ownership::RuntimeLock>,
     host: MailCacheHostId,
     changes: watch::Sender<u64>,
+    pending_pages: Arc<sync::PendingPages>,
 }
 
 struct ActiveCall {
@@ -105,6 +108,7 @@ impl MailRuntime {
             owner: Arc::new(owner),
             host,
             changes,
+            pending_pages: Arc::default(),
         })
     }
 

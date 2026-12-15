@@ -740,11 +740,14 @@ async fn new_mail_resumes_tied_pages_after_restart() {
 #[test]
 fn another_sync_saving_first_is_no_problem() {
     assert_eq!(
-        sync_problem(MailError::Cache(CacheError::RevisionConflict)),
+        sync_problem(&MailError::Cache(CacheError::RevisionConflict)),
         None
     );
     assert_eq!(
-        sync_problem(MailError::Storage),
+        sync_problem(&MailError::Storage),
         Some(MailError::Storage.to_string())
     );
 }
+
+#[path = "mail_sync_tests.rs"]
+mod mail_sync;

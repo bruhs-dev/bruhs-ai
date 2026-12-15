@@ -1,19 +1,16 @@
 //! Outlook transport shares the canonical cache, not a second mailbox store.
-use super::{error, runtime, AttachmentQuery};
+use super::{runtime, AttachmentQuery, MailApiError};
 use crate::error::AppError;
 use axum::{
     extract::{Path, Query, State},
-    http::{
-        header::{CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS},
-        StatusCode,
-    },
+    http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS},
     response::{IntoResponse, Response},
     Extension, Json,
 };
 use bruhs_core::{
     mail::{
         outlook::{OutlookClient, OutlookError},
-        CacheError, MailError,
+        CacheError, MailError, SyncClient,
     },
     AppState,
 };
@@ -37,106 +34,22 @@ pub(super) fn router() -> axum::Router<crate::config::ServerState> {
         )
 }
 
-pub(super) enum Error {
-    App(AppError),
-    Provider(OutlookError),
-}
-
-impl From<AppError> for Error {
-    fn from(value: AppError) -> Self {
-        Self::App(value)
-    }
-}
-impl From<MailError> for Error {
-    fn from(value: MailError) -> Self {
-        Self::App(error(value))
-    }
-}
-
-impl IntoResponse for Error {
-    fn into_response(self) -> Response {
-        let provider = match self {
-            Self::App(error) => return error.into_response(),
-            Self::Provider(provider) => provider,
-        };
-        let message = provider.to_string();
-        match provider {
-            OutlookError::Mail(cause) => error(cause).into_response(),
-            OutlookError::RateLimited {
-                retry_after_seconds,
-            } => {
-                let mut response = (StatusCode::TOO_MANY_REQUESTS, Json(serde_json::json!({"error":message,"retry_after_seconds":retry_after_seconds}))).into_response();
-                if let Some(seconds) = retry_after_seconds {
-                    if let Ok(value) = seconds.to_string().parse() {
-                        response.headers_mut().insert(RETRY_AFTER, value);
-                    }
-                }
-                response
-            }
-            OutlookError::SignIn | OutlookError::Permission | OutlookError::UnsupportedAccount => {
-                AppError::Forbidden(message).into_response()
-            }
-            OutlookError::NotFound => AppError::NotFound(message).into_response(),
-            OutlookError::InvalidCheckpoint | OutlookError::SyncExpired => {
-                AppError::Conflict(message).into_response()
-            }
-            OutlookError::WrongProvider
-            | OutlookError::TooLarge
-            | OutlookError::UnsupportedAttachment => AppError::BadRequest(message).into_response(),
-            _ => AppError::Unavailable(message).into_response(),
-        }
-    }
-}
-
 async fn sync(
     State(state): State<Arc<AppState>>,
     Extension(client): Extension<Arc<OutlookClient>>,
     body: Result<Json<SyncRequest>, axum::extract::rejection::JsonRejection>,
-) -> Result<Json<MailSyncResult>, Error> {
+) -> Result<Json<MailSyncResult>, MailApiError> {
     let Json(request) =
         body.map_err(|_| AppError::BadRequest("Invalid Outlook sync request.".into()))?;
-    let runtime = runtime(&state)?;
-    if request.host_id != runtime.host().as_str() {
-        return Err(MailError::Cache(CacheError::HostChanged).into());
-    }
-    let session = runtime
-        .session(
+    runtime(&state)?
+        .sync_page(
             state.secrets().connections(),
-            ServiceProvider::Outlook,
-            &request.connection_id,
+            SyncClient::Outlook(&client),
+            &request,
         )
-        .await?;
-    let mailbox_id = session.authorization().mailbox().as_str().to_owned();
-    if request
-        .mailbox_id
-        .as_ref()
-        .is_some_and(|expected| *expected != mailbox_id)
-    {
-        return Err(AppError::Conflict("The connected Outlook account differs from this cached mailbox. Select the connected account before syncing.".into()).into());
-    }
-    let result = if request.restart {
-        client.restart_sync_page(&session).await
-    } else {
-        client.sync_page(&session).await
-    };
-    let result = match result {
-        Ok(result) => result,
-        Err(error) => {
-            if matches!(error, OutlookError::SignIn) {
-                session.mark_needs_sign_in().await;
-            }
-            return Err(Error::Provider(error));
-        }
-    };
-    drop(session);
-    Ok(Json(MailSyncResult {
-        host_id: runtime.host().as_str().into(),
-        mailbox_id,
-        revision: result.revision,
-        threads_updated: result.threads_updated,
-        full_scan_complete: result.full_scan_complete,
-        caught_up: result.caught_up,
-    }))
+        .await
+        .map(Json)
+        .map_err(MailApiError::Provider)
 }
 
 async fn attachment(
@@ -144,7 +57,7 @@ async fn attachment(
     Extension(client): Extension<Arc<OutlookClient>>,
     Path((mailbox, external, attachment)): Path<(String, String, String)>,
     query: Result<Query<AttachmentQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<Response, Error> {
+) -> Result<Response, MailApiError> {
     let Query(query) = query.map_err(|_| {
         AppError::BadRequest(
             "Choose the server and Outlook connection that own this attachment.".into(),
@@ -173,7 +86,7 @@ async fn attachment(
             if matches!(error, OutlookError::SignIn) {
                 session.mark_needs_sign_in().await;
             }
-            return Err(Error::Provider(error));
+            return Err(MailApiError::Provider(Arc::new(error.into())));
         }
     };
     drop(session);

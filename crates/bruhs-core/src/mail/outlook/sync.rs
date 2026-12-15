@@ -1,18 +1,11 @@
 use super::{
-    wire, MailSession, MailboxContext, OutlookClient, OutlookError, CONCURRENCY, MAX_BYTES,
+    wire, MailSession, MailboxContext, OutlookClient, OutlookError, SyncProgress, CONCURRENCY,
+    MAX_BYTES,
 };
 use crate::mail::{CursorScope, SyncBatch, ThreadWrite};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-
-#[derive(Serialize)]
-pub struct SyncProgress {
-    pub revision: i64,
-    pub threads_updated: usize,
-    pub full_scan_complete: bool,
-    pub caught_up: bool,
-}
 
 #[derive(Default)]
 struct PageStatus {

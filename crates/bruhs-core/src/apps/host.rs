@@ -72,9 +72,6 @@ pub struct AppsHost {
     /// across its test call, so two connects of one account can't both
     /// save. Shared by every clone.
     connecting: Arc<tokio::sync::Mutex<()>>,
-    /// Held through each mail poll's sync and read, so two polls never
-    /// sync a mailbox at once (ruling F28). Shared by every clone.
-    pub(super) mail_polls: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppsHost {
@@ -96,7 +93,6 @@ impl AppsHost {
             mail_transport: None,
             send_budget: Duration::from_millis(MAIL_SEND_BUDGET_MS),
             connecting: Arc::default(),
-            mail_polls: Arc::default(),
         }
     }
 

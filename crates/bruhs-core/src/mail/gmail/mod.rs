@@ -11,6 +11,7 @@ mod sent;
 mod tests;
 mod wire;
 
+pub use super::SyncProgress;
 use super::{CursorScope, MailError, MailSession, SyncBatch, ThreadWrite};
 use bruhs_models::{connections::ServiceProvider, mail::ConnectedMailThread};
 use reqwest::{Client, StatusCode, Url};
@@ -181,14 +182,6 @@ async fn forbidden(mut response: reqwest::Response) -> GmailError {
         }
     }
     GmailError::Permission
-}
-
-#[derive(Debug, Serialize)]
-pub struct SyncProgress {
-    pub revision: i64,
-    pub threads_updated: usize,
-    pub full_scan_complete: bool,
-    pub caught_up: bool,
 }
 
 impl GmailClient {

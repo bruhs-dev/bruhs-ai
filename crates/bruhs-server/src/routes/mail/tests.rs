@@ -241,3 +241,137 @@ async fn provider_quota_is_a_redacted_http_429_with_its_retry_hint() {
         0
     );
 }
+
+#[tokio::test]
+async fn overlapping_gmail_refreshes_share_one_history_page() {
+    let f = Fixture::new().await;
+    reply(
+        &f,
+        "profile",
+        json!({"emailAddress":"you@example.test","historyId":"100"}),
+    )
+    .await;
+    reply(&f, "threads", json!({"threads":[]})).await;
+    let initial = f.client.sync_gmail(&f.request()).await.unwrap();
+    f.provider.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/history"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_millis(150))
+                .set_body_json(json!({"historyId":"100"})),
+        )
+        .mount(&f.provider)
+        .await;
+    let request = f.request();
+    let mut selected = request.clone();
+    selected.mailbox_id = Some(initial.mailbox_id.clone());
+    let (a, b, c) = tokio::join!(
+        f.client.sync_gmail(&request),
+        f.client.sync_gmail(&selected),
+        f.client.sync_gmail(&selected)
+    );
+    assert_eq!(f.provider.received_requests().await.unwrap().len(), 1);
+    for result in [a, b, c] {
+        let page = result.unwrap();
+        assert_eq!(page.mailbox_id, initial.mailbox_id);
+        assert_eq!(page.revision, initial.revision + 1);
+        assert!(page.caught_up);
+    }
+    // A subsequent refresh must check again, even for an unchanged history id.
+    let next = f.client.sync_gmail(&selected).await.unwrap();
+    assert_eq!(next.revision, initial.revision + 2);
+    assert_eq!(f.provider.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn overlapping_quota_errors_preserve_retry_hints_and_allow_a_fresh_attempt() {
+    let f = Fixture::new().await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/profile"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .set_delay(std::time::Duration::from_millis(150))
+                .insert_header("Retry-After", "60"),
+        )
+        .mount(&f.provider)
+        .await;
+    let refresh = |request: &GmailSyncRequest| {
+        f.http
+            .post(format!("{}/api/mail/gmail/sync", f.base))
+            .json(request)
+            .send()
+    };
+    let request = f.request();
+    let mut wrong = f.request();
+    wrong.mailbox_id = Some("someone-else".into());
+    let (a, b, rejected) = tokio::join!(refresh(&request), refresh(&request), refresh(&wrong));
+    assert_eq!(rejected.unwrap().status(), StatusCode::CONFLICT);
+    for response in [a, b] {
+        let response = response.unwrap();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()["retry-after"], "60");
+    }
+    assert_eq!(f.provider.received_requests().await.unwrap().len(), 1);
+    assert_eq!(
+        f.runtime.mailboxes().await.unwrap().mailboxes[0].revision,
+        0
+    );
+    f.provider.reset().await;
+    reply(
+        &f,
+        "profile",
+        json!({"emailAddress":"you@example.test","historyId":"100"}),
+    )
+    .await;
+    reply(&f, "threads", json!({"threads":[]})).await;
+    assert_eq!(f.client.sync_gmail(&request).await.unwrap().revision, 1);
+}
+
+#[tokio::test]
+async fn overlapping_explicit_restart_does_its_own_full_scan() {
+    let f = Fixture::new().await;
+    reply(
+        &f,
+        "profile",
+        json!({"emailAddress":"you@example.test","historyId":"100"}),
+    )
+    .await;
+    reply(&f, "threads", json!({"threads":[]})).await;
+    let request = f.request();
+    f.client.sync_gmail(&request).await.unwrap();
+    f.provider.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/history"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_millis(200))
+                .set_body_json(json!({"historyId":"101"})),
+        )
+        .mount(&f.provider)
+        .await;
+    reply(
+        &f,
+        "profile",
+        json!({"emailAddress":"you@example.test","historyId":"102"}),
+    )
+    .await;
+    reply(&f, "threads", json!({"threads":[]})).await;
+    let mut restart = request.clone();
+    restart.restart = true;
+    let (normal, fresh) = tokio::join!(f.client.sync_gmail(&request), async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while f.provider.received_requests().await.unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        f.client.sync_gmail(&restart).await.unwrap()
+    });
+    let normal = normal.unwrap();
+    assert!(normal.caught_up);
+    assert_eq!(fresh.revision, normal.revision + 1);
+    assert!(!fresh.caught_up);
+    assert_eq!(f.provider.received_requests().await.unwrap().len(), 3);
+}

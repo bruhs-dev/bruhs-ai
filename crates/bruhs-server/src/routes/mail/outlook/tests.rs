@@ -1,4 +1,5 @@
 use super::*;
+use axum::http::StatusCode;
 use bruhs_core::{connections::Connections, mail::MailRuntime};
 use bruhs_mock_http::{
     matchers::{header, method, path, query_param},
@@ -391,4 +392,37 @@ async fn outlook_item_exports_use_explicit_bounded_size_receipt_through_native_s
         "4"
     );
     assert_eq!(response.bytes().await.unwrap().as_ref(), b"MIME");
+}
+
+#[tokio::test]
+async fn overlapping_outlook_refreshes_share_one_folder_page() {
+    let f = Fixture::new().await;
+    // Delay the first discovery page. The next manual request should anchor
+    // this folder, even if three clients were waiting for discovery.
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/mailFolders")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_millis(150))
+                .set_body_json(json!({"value":[{"id":"folder-inbox","childFolderCount":0}]})),
+        )
+        .mount(&f.provider)
+        .await;
+    f.read_fixture().await;
+    let request = f.request();
+    let (a, b, c) = tokio::join!(
+        f.native.sync_outlook(&request),
+        f.native.sync_outlook(&request),
+        f.native.sync_outlook(&request)
+    );
+    // Profile, inbox, sent items, then one folder listing.
+    assert_eq!(f.provider.received_requests().await.unwrap().len(), 4);
+    for result in [a, b, c] {
+        let page = result.unwrap();
+        assert_eq!(page.revision, 1);
+        assert!(!page.caught_up);
+    }
+    let next = f.native.sync_outlook(&request).await.unwrap();
+    assert_eq!(next.revision, 2);
+    assert_eq!(f.provider.received_requests().await.unwrap().len(), 5);
 }

@@ -12,7 +12,8 @@ use axum::{
 use bruhs_core::{
     mail::{
         gmail::{GmailClient, GmailError},
-        CacheError, MailError, MailRuntime,
+        outlook::OutlookError,
+        CacheError, MailError, MailRuntime, SyncClient, SyncError,
     },
     AppState,
 };
@@ -53,6 +54,10 @@ fn runtime(state: &AppState) -> Result<&MailRuntime, AppError> {
 }
 
 fn error(error: MailError) -> AppError {
+    mail_error(&error)
+}
+
+fn mail_error(error: &MailError) -> AppError {
     let message = error.to_string();
     match error {
         MailError::Cache(CacheError::UnknownMailbox) => AppError::NotFound(message),
@@ -172,7 +177,7 @@ pub async fn attachment(
             if matches!(error, GmailError::SignIn) {
                 session.mark_needs_sign_in().await;
             }
-            return Err(MailApiError::Provider(error));
+            return Err(MailApiError::Provider(Arc::new(error.into())));
         }
     };
     drop(session);
@@ -212,7 +217,7 @@ pub async fn thread(
 
 pub enum MailApiError {
     App(AppError),
-    Provider(GmailError),
+    Provider(Arc<SyncError>),
 }
 impl From<AppError> for MailApiError {
     fn from(error: AppError) -> Self {
@@ -232,11 +237,17 @@ impl IntoResponse for MailApiError {
             Self::Provider(error) => error,
         };
         let message = provider.to_string();
-        match provider {
-            GmailError::RateLimited {
+        match provider.as_ref() {
+            SyncError::Gmail(GmailError::RateLimited {
                 retry_after_seconds,
-            } => {
-                let mut response=(StatusCode::TOO_MANY_REQUESTS,Json(serde_json::json!({"error":message,"retry_after_seconds":retry_after_seconds}))).into_response();
+            })
+            | SyncError::Outlook(OutlookError::RateLimited {
+                retry_after_seconds,
+            }) => {
+                let mut response = (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(serde_json::json!({"error":message,"retry_after_seconds":retry_after_seconds})),
+                ).into_response();
                 if let Some(seconds) = retry_after_seconds {
                     if let Ok(value) = seconds.to_string().parse() {
                         response.headers_mut().insert(RETRY_AFTER, value);
@@ -244,15 +255,31 @@ impl IntoResponse for MailApiError {
                 }
                 response
             }
-            GmailError::Mail(cause) => error(cause).into_response(),
-            GmailError::SignIn | GmailError::Permission | GmailError::DomainPolicy => {
-                AppError::Forbidden(message).into_response()
+            SyncError::Mail(cause)
+            | SyncError::Gmail(GmailError::Mail(cause))
+            | SyncError::Outlook(OutlookError::Mail(cause)) => mail_error(cause).into_response(),
+            SyncError::Gmail(
+                GmailError::SignIn | GmailError::Permission | GmailError::DomainPolicy,
+            )
+            | SyncError::Outlook(
+                OutlookError::SignIn | OutlookError::Permission | OutlookError::UnsupportedAccount,
+            ) => AppError::Forbidden(message).into_response(),
+            SyncError::Gmail(GmailError::NotFound) | SyncError::Outlook(OutlookError::NotFound) => {
+                AppError::NotFound(message).into_response()
             }
-            GmailError::NotFound => AppError::NotFound(message).into_response(),
-            GmailError::InvalidCheckpoint => AppError::Conflict(message).into_response(),
-            GmailError::WrongProvider | GmailError::TooLarge | GmailError::UnsupportedEncoding => {
-                AppError::BadRequest(message).into_response()
+            SyncError::WrongMailbox(_)
+            | SyncError::Gmail(GmailError::InvalidCheckpoint)
+            | SyncError::Outlook(OutlookError::InvalidCheckpoint | OutlookError::SyncExpired) => {
+                AppError::Conflict(message).into_response()
             }
+            SyncError::Gmail(
+                GmailError::WrongProvider | GmailError::TooLarge | GmailError::UnsupportedEncoding,
+            )
+            | SyncError::Outlook(
+                OutlookError::WrongProvider
+                | OutlookError::TooLarge
+                | OutlookError::UnsupportedAttachment,
+            ) => AppError::BadRequest(message).into_response(),
             _ => AppError::Unavailable(message).into_response(),
         }
     }
@@ -265,46 +292,13 @@ pub async fn sync_gmail(
 ) -> Result<Json<MailSyncResult>, MailApiError> {
     let Json(request) =
         body.map_err(|_| AppError::BadRequest("Invalid Gmail sync request.".into()))?;
-    let runtime = runtime(&state)?;
-    if request.host_id != runtime.host().as_str() {
-        return Err(MailError::Cache(CacheError::HostChanged).into());
-    }
-    let session = runtime
-        .session(
+    runtime(&state)?
+        .sync_page(
             state.secrets().connections(),
-            ServiceProvider::Gmail,
-            &request.connection_id,
+            SyncClient::Gmail(&client),
+            &request,
         )
-        .await?;
-    let mailbox = session.authorization().mailbox().as_str().to_owned();
-    if request
-        .mailbox_id
-        .as_ref()
-        .is_some_and(|expected| *expected != mailbox)
-    {
-        return Err(AppError::Conflict("The connected Gmail account differs from this cached mailbox. Select the connected account before syncing.".into()).into());
-    }
-    let result = if request.restart {
-        client.restart_sync_page(&session).await
-    } else {
-        client.sync_page(&session).await
-    };
-    let result = match result {
-        Ok(result) => result,
-        Err(error) => {
-            if matches!(error, GmailError::SignIn) {
-                session.mark_needs_sign_in().await;
-            }
-            return Err(MailApiError::Provider(error));
-        }
-    };
-    drop(session);
-    Ok(Json(MailSyncResult {
-        host_id: runtime.host().as_str().to_owned(),
-        mailbox_id: mailbox,
-        revision: result.revision,
-        threads_updated: result.threads_updated,
-        full_scan_complete: result.full_scan_complete,
-        caught_up: result.caught_up,
-    }))
+        .await
+        .map(Json)
+        .map_err(MailApiError::Provider)
 }
