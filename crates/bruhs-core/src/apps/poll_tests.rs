@@ -737,6 +737,115 @@ async fn new_mail_resumes_tied_pages_after_restart() {
     assert_eq!(offset, expected.len());
 }
 
+#[tokio::test]
+async fn a_failed_then_retried_mail_poll_emits_each_message_once() {
+    use crate::mail::{SyncBatch, ThreadWrite};
+    use bruhs_models::{InboxConversation, InboxMessage, InboxSource};
+
+    let mail = ConnectedMail::gmail().await;
+    let mailbox = mail.mailbox.as_str().to_owned();
+    // The cache already holds one new unread thread from an earlier sync.
+    let reference = mail.mailbox.thread("first").unwrap();
+    let mut thread = InboxConversation::new(InboxSource::Email, "Test", vec![], 101);
+    thread.id = reference.canonical_id.clone();
+    thread.external_id = Some("first".into());
+    thread.receive(InboxMessage::incoming("Sender", "Hello", 101));
+    let session = mail.session().await;
+    session
+        .apply_sync(
+            session.revision().await.unwrap(),
+            SyncBatch {
+                upserts: vec![ThreadWrite {
+                    reference,
+                    payload: serde_json::to_string(&thread).unwrap(),
+                }],
+                confirmed_deleted: vec![],
+                cursor: None,
+            },
+        )
+        .await
+        .unwrap();
+    drop(session);
+
+    let server = MockServer::start().await;
+    let host = host_at(
+        &server,
+        SecretManager::new(SecretStore::in_memory()).with_connections(mail.connections.clone()),
+        Some(mail.runtime.clone()),
+    );
+    let query = AppQuery::NewMail;
+    let start = json!({"definition": digest("mail"), "after_ms": 100});
+    let profile = Mock::given(method("GET")).and(path("/gmail/v1/users/me/profile"));
+    profile
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let failed = host
+        .poll(
+            "mail",
+            &mailbox,
+            &query,
+            Some(start),
+            "mail",
+            APP_POLL_MAX_ITEMS,
+        )
+        .await
+        .unwrap();
+    assert!(failed.status.is_some());
+    let mut seen: Vec<String> = keys(&failed).iter().map(|key| (*key).to_owned()).collect();
+    assert_eq!(seen, [format!("mail:{mailbox}:first:101")]);
+
+    // The retry succeeds and brings a second thread; the first is not repeated.
+    server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/profile"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"emailAddress": "you@example.test", "historyId": "100"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/threads"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"threads": [{"id": "second"}, {"id": "first"}]})),
+        )
+        .mount(&server)
+        .await;
+    let inbox = ["INBOX", "UNREAD"];
+    serves_thread(
+        &server,
+        "second",
+        vec![gmail_message("second-m", "second", &inbox, 102, "Two")],
+    )
+    .await;
+    serves_thread(
+        &server,
+        "first",
+        vec![gmail_message("first-m", "first", &inbox, 101, "One")],
+    )
+    .await;
+    let retried = host
+        .poll(
+            "mail",
+            &mailbox,
+            &query,
+            Some(failed.cursor),
+            "mail",
+            APP_POLL_MAX_ITEMS,
+        )
+        .await
+        .unwrap();
+    assert_eq!(retried.status, None);
+    seen.extend(keys(&retried).iter().map(|key| (*key).to_owned()));
+    let mut unique = seen.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique, seen, "an event key repeated across polls");
+    assert_eq!(seen.len(), 2, "{seen:?}");
+}
+
 #[test]
 fn another_sync_saving_first_is_no_problem() {
     assert_eq!(

@@ -5,7 +5,7 @@
 use super::{
     gmail::{GmailClient, GmailError},
     outlook::{OutlookClient, OutlookError},
-    CursorScope, MailRuntime, MailboxId, SyncClient, SyncError,
+    CacheError, CursorScope, MailError, MailRuntime, MailboxId, SendState, SyncClient, SyncError,
 };
 use crate::connections::Connections;
 use bruhs_models::{
@@ -21,6 +21,7 @@ use std::sync::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
+    sync::Notify,
 };
 
 const CONNECTION: &str = "synthetic-connection";
@@ -33,6 +34,10 @@ enum Reply {
     Json(u16, Value),
     /// Promises 4 KiB, sends a few bytes and closes.
     Cut,
+    /// 429 with `Retry-After: 7`.
+    Throttled,
+    /// Waits for `Server::release`, then answers like `Json`.
+    Held(u16, Value),
 }
 
 /// What the scripted provider does next. Tests flip these between calls.
@@ -43,11 +48,16 @@ struct Script {
     expired: AtomicBool,
     two_pages: AtomicBool,
     no_folders: AtomicBool,
+    throttled: AtomicBool,
+    held: AtomicBool,
 }
 
 struct Server {
     origin: String,
     seen: Arc<Mutex<Vec<String>>>,
+    /// Signalled once a held reply has been requested.
+    arrived: Arc<Notify>,
+    release: Arc<Notify>,
 }
 
 impl Server {
@@ -60,9 +70,12 @@ impl Server {
         let handler = Arc::new(script(&origin));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
+        let (arrived, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let (gate_in, gate_out) = (arrived.clone(), release.clone());
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let (handler, log) = (handler.clone(), log.clone());
+                let (arrived, release) = (gate_in.clone(), gate_out.clone());
                 tokio::spawn(async move {
                     let mut head = Vec::new();
                     let mut chunk = [0; 1024];
@@ -82,23 +95,40 @@ impl Server {
                     log.lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .push(format!("{path}?{query}"));
+                    let mut extra = "";
                     let (status, body, promised) = match handler(path, &query) {
                         Reply::Json(status, body) => {
                             let body = body.to_string();
                             let length = body.len();
                             (status, body, length)
                         }
+                        Reply::Held(status, body) => {
+                            arrived.notify_one();
+                            release.notified().await;
+                            let body = body.to_string();
+                            let length = body.len();
+                            (status, body, length)
+                        }
+                        Reply::Throttled => {
+                            extra = "retry-after: 7\r\n";
+                            (429, "{}".into(), 2)
+                        }
                         Reply::Cut => (200, r#"{"value":[{"id":"#.into(), 4096),
                     };
                     let response = format!(
-                        "HTTP/1.1 {status} Scripted\r\ncontent-type: application/json\r\ncontent-length: {promised}\r\nconnection: close\r\n\r\n{body}"
+                        "HTTP/1.1 {status} Scripted\r\ncontent-type: application/json\r\n{extra}content-length: {promised}\r\nconnection: close\r\n\r\n{body}"
                     );
                     let _ = stream.write_all(response.as_bytes()).await;
                     let _ = stream.shutdown().await;
                 });
             }
         });
-        Self { origin, seen }
+        Self {
+            origin,
+            seen,
+            arrived,
+            release,
+        }
     }
 
     fn clear(&self) {
@@ -109,6 +139,18 @@ impl Server {
     }
 
     /// Requests to exactly `path` whose decoded query contains `needle`.
+    /// Requests to a send or draft-send route, however the provider spells it.
+    fn sends(&self) -> Vec<String> {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.iter()
+            .filter(|line| {
+                let route = line.split('?').next().unwrap_or_default().to_lowercase();
+                route.ends_with("/send") || route.ends_with("/sendmail")
+            })
+            .cloned()
+            .collect()
+    }
+
     fn count(&self, path: &str, needle: &str) -> usize {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         seen.iter()
@@ -159,6 +201,11 @@ fn gmail_script(script: Arc<Script>) -> impl Fn(&str, &str) -> Reply {
                 200,
                 json!({"emailAddress":"you@example.test","historyId":"100"}),
             ),
+            "history" if script.throttled.load(SeqCst) => Reply::Throttled,
+            "history" if script.held.load(SeqCst) => Reply::Held(
+                200,
+                json!({"historyId":"110","history":[{"messagesAdded":[{"message":{"threadId":"new"}}]}]}),
+            ),
             "history" if script.cut_page.load(SeqCst) => Reply::Cut,
             "history" if script.expired.load(SeqCst) => Reply::Json(404, json!({})),
             "history" => Reply::Json(
@@ -207,6 +254,11 @@ fn graph_script(script: Arc<Script>, origin: &str) -> impl Fn(&str, &str) -> Rep
         DELTA if !query.contains("deltatoken=") => Reply::Json(
             200,
             json!({"value":[],"@odata.deltaLink":link(DELTA, "$deltatoken=anchored")}),
+        ),
+        DELTA if script.throttled.load(SeqCst) => Reply::Throttled,
+        DELTA if script.held.load(SeqCst) => Reply::Held(
+            200,
+            json!({"value":[{"id":"new-message","conversationId":"new"}],"@odata.deltaLink":link(DELTA, "$deltatoken=next")}),
         ),
         DELTA if script.cut_page.load(SeqCst) => Reply::Cut,
         DELTA if script.expired.load(SeqCst) => {
@@ -257,6 +309,7 @@ struct Saved {
 struct Rig {
     runtime: MailRuntime,
     connections: Connections,
+    connection: &'static str,
     mailbox: MailboxId,
     folder: bruhs_os::temp::TempDir,
     provider: ServiceProvider,
@@ -295,6 +348,7 @@ impl Rig {
         Self {
             runtime,
             connections,
+            connection: CONNECTION,
             mailbox,
             folder,
             provider,
@@ -319,7 +373,7 @@ impl Rig {
     fn request(&self, restart: bool) -> GmailSyncRequest {
         GmailSyncRequest {
             host_id: self.runtime.host().as_str().into(),
-            connection_id: CONNECTION.into(),
+            connection_id: self.connection.into(),
             mailbox_id: Some(self.mailbox.as_str().into()),
             restart,
         }
@@ -349,7 +403,7 @@ impl Rig {
         }
         let draft = self.mailbox.draft("keep", None).unwrap();
         self.runtime
-            .session(&self.connections, self.provider, CONNECTION)
+            .session(&self.connections, self.provider, self.connection)
             .await
             .unwrap()
             .save_draft(draft, 0, DRAFT.into())
@@ -371,7 +425,7 @@ impl Rig {
         Saved {
             revision: self
                 .runtime
-                .session(&self.connections, self.provider, CONNECTION)
+                .session(&self.connections, self.provider, self.connection)
                 .await
                 .unwrap()
                 .revision()
@@ -567,5 +621,159 @@ async fn overlapping_callers_share_one_recovery_scan_after_expired_state() {
             phase["phase"].as_str().or(phase["state"]["phase"].as_str()),
             Some(expected)
         );
+    }
+}
+
+fn retry_hint(error: &SyncError) -> Option<u64> {
+    match error {
+        SyncError::Gmail(GmailError::RateLimited {
+            retry_after_seconds,
+        })
+        | SyncError::Outlook(OutlookError::RateLimited {
+            retry_after_seconds,
+        }) => *retry_after_seconds,
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn outlook_throttling_gives_every_waiter_the_retry_hint() {
+    for provider in PROVIDERS {
+        let rig = Rig::new(provider).await;
+        rig.seed().await;
+        let before = rig.saved(&["old"]).await;
+        rig.script.throttled.store(true, SeqCst);
+        let (a, b, c) = tokio::join!(rig.sync(), rig.sync(), rig.sync());
+        for result in [a, b, c] {
+            let error = result.unwrap_err();
+            assert_eq!(retry_hint(&error), Some(7), "{provider:?}: {error:?}");
+        }
+        assert_eq!(rig.page_requests(), 1, "{provider:?}");
+        assert_eq!(rig.saved(&["old"]).await, before, "{provider:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_started_before_reconnect_cannot_commit_after_it() {
+    for provider in PROVIDERS {
+        let mut rig = Rig::new(provider).await;
+        rig.seed().await;
+        let before = rig.saved(&["old", "new"]).await;
+        rig.script.held.store(true, SeqCst);
+        let reconnect = async {
+            rig.server.arrived.notified().await;
+            // A new connection generation for the same account takes the cache over.
+            let renewed =
+                Connections::test_connected_with_id(provider, "renewed-token", "renewed").await;
+            rig.runtime
+                .session(&renewed, provider, "renewed")
+                .await
+                .unwrap();
+            rig.server.release.notify_one();
+            renewed
+        };
+        let (delayed, renewed) = tokio::join!(rig.sync(), reconnect);
+        let error = delayed.unwrap_err();
+        assert!(
+            matches!(
+                &*error,
+                SyncError::Mail(MailError::Cache(CacheError::AuthorizationChanged))
+                    | SyncError::Gmail(GmailError::Mail(MailError::Cache(
+                        CacheError::AuthorizationChanged
+                    )))
+                    | SyncError::Outlook(OutlookError::Mail(MailError::Cache(
+                        CacheError::AuthorizationChanged
+                    )))
+                    | SyncError::Gmail(GmailError::SignIn)
+                    | SyncError::Outlook(OutlookError::SignIn)
+            ),
+            "{provider:?}: {error:?}"
+        );
+        rig.connections = renewed;
+        rig.connection = "renewed";
+        // Rebinding the cache to the new generation is the only write: it
+        // counts one revision, and the delayed page added nothing.
+        let after = rig.saved(&["old", "new"]).await;
+        assert_eq!(after.revision, before.revision + 1, "{provider:?}");
+        assert_eq!(
+            (&after.cursor, &after.threads, &after.draft),
+            (&before.cursor, &before.threads, &before.draft),
+            "{provider:?}"
+        );
+        rig.script.held.store(false, SeqCst);
+        let page = rig.sync().await.unwrap();
+        assert_eq!(page.revision, after.revision + 1, "{provider:?}");
+        // The new generation starts its own scan rather than resuming the old cursor.
+        let resumed = rig.saved(&["old"]).await.cursor.unwrap();
+        assert!(resumed.contains("renewed"), "{provider:?}: {resumed}");
+    }
+}
+
+#[tokio::test]
+async fn sync_never_touches_queued_or_uncertain_sends() {
+    for provider in PROVIDERS {
+        let mut rig = Rig::new(provider).await;
+        rig.seed().await;
+        let session = rig
+            .runtime
+            .session(&rig.connections, provider, CONNECTION)
+            .await
+            .unwrap();
+        let other = rig.mailbox.draft("other", None).unwrap();
+        session
+            .save_draft(other.clone(), 0, DRAFT.into())
+            .await
+            .unwrap();
+        for (id, draft) in [
+            ("op-queued", rig.mailbox.draft("keep", None).unwrap()),
+            ("op-uncertain", other),
+        ] {
+            let review = session.review_send(draft, 1).await.unwrap();
+            session.queue_send(id.into(), review).await.unwrap();
+        }
+        session.claim_send("op-uncertain".into()).await.unwrap();
+        drop(session);
+        // Reopening is what turns an interrupted dispatch into an uncertain one.
+        rig.reopen().await;
+        let states = |rig: &Rig| {
+            let (host, mailbox) = (rig.runtime.host().clone(), rig.mailbox.clone());
+            let runtime = rig.runtime.clone();
+            async move {
+                let mut states = Vec::new();
+                for id in ["op-queued", "op-uncertain"] {
+                    let (host, mailbox) = (host.clone(), mailbox.clone());
+                    states.push(
+                        runtime
+                            .call(false, move |cache| {
+                                Ok(cache.send_operation(id, &host, &mailbox)?)
+                            })
+                            .await
+                            .unwrap()
+                            .map(|operation| (operation.state, operation.receipt)),
+                    );
+                }
+                states
+            }
+        };
+        let before = states(&rig).await;
+        assert_eq!(
+            before
+                .iter()
+                .map(|s| s.as_ref().map(|s| s.0))
+                .collect::<Vec<_>>(),
+            [Some(SendState::Queued), Some(SendState::Uncertain)],
+            "{provider:?}"
+        );
+        rig.server.clear();
+        let saved = rig.saved(&["old"]).await;
+        rig.run(true).await.unwrap();
+        rig.script.two_pages.store(false, SeqCst);
+        for _ in 0..3 {
+            rig.sync().await.unwrap();
+        }
+        assert!(rig.page_requests() > 0, "{provider:?}: no sync ran");
+        assert_eq!(states(&rig).await, before, "{provider:?}");
+        assert_eq!(rig.server.sends(), Vec::<String>::new(), "{provider:?}");
+        assert!(rig.saved(&["old"]).await.revision >= saved.revision);
     }
 }
