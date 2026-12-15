@@ -11,6 +11,8 @@ pub mod gmail;
 pub mod outlook;
 mod ownership;
 #[cfg(test)]
+mod recovery_tests;
+#[cfg(test)]
 mod restore_tests;
 mod sync;
 #[cfg(test)]
