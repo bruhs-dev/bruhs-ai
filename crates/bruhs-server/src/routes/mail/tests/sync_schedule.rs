@@ -94,6 +94,22 @@ async fn sync_schedule_lists_connected_accounts_with_mode_and_scan_state() {
     assert!(!other.active);
 }
 
+/// A status as the scheduler reports it for the fixture's Gmail account.
+fn reported(mailbox: &str, state: MailCheckState, next_check_ms: Option<i64>) -> MailSyncSchedule {
+    MailSyncSchedule {
+        mailbox_id: mailbox.into(),
+        provider: ServiceProvider::Gmail,
+        account: Some("you@example.test".into()),
+        automatic: state != MailCheckState::ManualOnly,
+        active: false,
+        scan: MailScanState::Complete,
+        state,
+        last_check_ms: Some(1),
+        next_check_ms,
+        last_error: None,
+    }
+}
+
 #[tokio::test]
 async fn setting_manual_only_persists_and_is_reported() {
     let fixture = Fixture::new().await;
@@ -105,6 +121,10 @@ async fn setting_manual_only_persists_and_is_reported() {
         .unwrap();
     assert_eq!(row.mailbox_id, mailbox);
     assert!(!row.automatic);
+    assert_eq!(
+        (row.state, row.next_check_ms),
+        (MailCheckState::ManualOnly, None)
+    );
     assert!(!fixture.runtime.automatic(&mailbox).await.unwrap());
     let listed = fixture.client.sync_schedule().await.unwrap();
     assert!(!listed[0].automatic);
@@ -115,6 +135,95 @@ async fn setting_manual_only_persists_and_is_reported() {
         .unwrap();
     assert!(row.automatic);
     assert!(fixture.runtime.automatic(&mailbox).await.unwrap());
+
+    // The answer never repeats the scheduler's stale wait: manual-only has
+    // none, and turning checks back on leaves the next one to the scheduler.
+    fixture.runtime.seed_schedule_status_for_tests(reported(
+        &mailbox,
+        MailCheckState::Waiting,
+        Some(i64::MAX),
+    ));
+    let row = fixture
+        .client
+        .set_sync_schedule(&mailbox, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        (row.automatic, row.state, row.next_check_ms),
+        (false, MailCheckState::ManualOnly, None)
+    );
+    fixture.runtime.seed_schedule_status_for_tests(reported(
+        &mailbox,
+        MailCheckState::ManualOnly,
+        None,
+    ));
+    let row = fixture
+        .client
+        .set_sync_schedule(&mailbox, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        (row.automatic, row.state, row.next_check_ms),
+        (true, MailCheckState::Waiting, None)
+    );
+    // A mailbox whose checks stopped stays stopped either way.
+    let mut stopped = reported(&mailbox, MailCheckState::Stopped, None);
+    stopped.last_error = Some("stopped".into());
+    fixture.runtime.seed_schedule_status_for_tests(stopped);
+    for automatic in [false, true] {
+        let row = fixture
+            .client
+            .set_sync_schedule(&mailbox, automatic)
+            .await
+            .unwrap();
+        assert_eq!(
+            (row.automatic, row.state, row.next_check_ms),
+            (automatic, MailCheckState::Stopped, None)
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_account_that_needs_sign_in_shows_as_stopped_with_guidance() {
+    let connections =
+        bruhs_core::connections::Connections::test_connected(ServiceProvider::Gmail, TOKEN).await;
+    let fixture = Fixture::with_connections(connections.clone()).await;
+    let mailbox = synced(&fixture).await;
+    connections
+        .test_needs_sign_in(ServiceProvider::Gmail, "synthetic-connection")
+        .await;
+    // The scheduler has stopped and forgotten the account: nothing reported.
+    let rows = fixture.client.sync_schedule().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].mailbox_id, mailbox);
+    assert_eq!(
+        (rows[0].state, rows[0].next_check_ms),
+        (MailCheckState::Stopped, None)
+    );
+    assert_eq!(
+        rows[0].last_error.as_deref(),
+        Some("Reconnect Gmail before syncing this mailbox.")
+    );
+    // The error the check stopped on wins over the general guidance, and a
+    // status reported before the account lost its sign-in never shows as
+    // still waiting.
+    let permission = "Gmail did not permit this read.";
+    let mut status = reported(&mailbox, MailCheckState::Waiting, Some(2));
+    status.last_error = Some(permission.into());
+    fixture.runtime.seed_schedule_status_for_tests(status);
+    let rows = fixture.client.sync_schedule().await.unwrap();
+    assert_eq!(
+        (rows[0].state, rows[0].next_check_ms),
+        (MailCheckState::Stopped, None)
+    );
+    assert_eq!(rows[0].last_error.as_deref(), Some(permission));
+    let row = fixture
+        .client
+        .set_sync_schedule(&mailbox, false)
+        .await
+        .unwrap();
+    assert_eq!(row.state, MailCheckState::Stopped);
+    assert_eq!(row.last_error.as_deref(), Some(permission));
 }
 
 #[tokio::test]

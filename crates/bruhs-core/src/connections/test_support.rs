@@ -77,6 +77,24 @@ impl Connections {
             .expect("save synthetic in-memory credentials");
     }
 
+    /// Marks account `id` as needing sign-in, as a refused refresh does.
+    #[doc(hidden)]
+    pub async fn test_needs_sign_in(&self, provider: ServiceProvider, id: &str) {
+        let slot = self
+            .slot_of(provider, id)
+            .await
+            .expect("read the synthetic accounts")
+            .expect("a saved synthetic account");
+        self.0
+            .store
+            .lease(provider, slot)
+            .await
+            .expect("lease the synthetic in-memory account")
+            .needs_sign_in()
+            .await
+            .expect("mark the synthetic account as needing sign-in");
+    }
+
     /// Replaces account `id` with a new connection generation `new_id` in
     /// the same slot, as reconnecting the same account does.
     #[doc(hidden)]
