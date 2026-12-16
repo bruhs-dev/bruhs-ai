@@ -41,6 +41,8 @@ pub(super) struct LiveState {
     relaxed: bool,
     /// Connections that failed since the stream last opened.
     failures: u8,
+    /// Live updates are unavailable: the header says so.
+    unavailable: bool,
     stream: Option<LiveStream>,
     task: Option<Task<()>>,
 }
@@ -291,7 +293,7 @@ impl ConnectedInbox {
         match message {
             SseMessage::Event(event) => self.on_mail_event(event, cx),
             SseMessage::Undecodable => {
-                self.notice = Some(LIVE_UNAVAILABLE.into());
+                self.live.unavailable = true;
                 cx.notify();
             }
             // The stream reconnects on its own; its `stream_opened` then
@@ -299,7 +301,7 @@ impl ConnectedInbox {
             SseMessage::Disconnected => {
                 self.live.failures = self.live.failures.saturating_add(1);
                 if self.live.failures == STREAM_FAILURES {
-                    self.notice = Some(LIVE_UNAVAILABLE.into());
+                    self.live.unavailable = true;
                     cx.notify();
                 }
             }
@@ -310,8 +312,7 @@ impl ConnectedInbox {
         match event {
             MailStreamEvent::StreamOpened => {
                 self.live.failures = 0;
-                if self.notice.as_deref() == Some(LIVE_UNAVAILABLE) {
-                    self.notice = None;
+                if std::mem::take(&mut self.live.unavailable) {
                     cx.notify();
                 }
                 // Changes may have come before the stream first opened, while
@@ -708,6 +709,32 @@ impl ConnectedInbox {
             list: split && new_mail,
             reader: split && notice,
         }
+    }
+
+    /// The header says live updates are unavailable.
+    pub(super) const fn live_unavailable(&self) -> bool {
+        self.live.unavailable
+    }
+
+    /// The header's second line: `about` the view, or that live updates are
+    /// unavailable. Either way it is one line as wide as the header gives
+    /// it, so the page below never moves when the stream drops or returns.
+    pub(super) fn render_subtitle(&self, about: &'static str) -> Div {
+        div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .map(|el| {
+                if self.live_unavailable() {
+                    el.child(
+                        status(LIVE_UNAVAILABLE)
+                            .debug_selector(|| "desktop-mail-live-unavailable".into()),
+                    )
+                } else {
+                    el.child(meta(about))
+                }
+            })
     }
 
     /// The marker's click: back to the top, where the new threads are.

@@ -493,13 +493,14 @@ async fn a_later_stream_opened_reads_the_first_page_once(cx: &mut TestAppContext
 async fn an_unreadable_frame_says_live_updates_are_unavailable(cx: &mut TestAppContext) {
     let (mail, server, cx) = live_inbox(cx).await;
     server.live.push_raw(r#"{"kind":"from_a_newer_server"}"#);
-    cx.condition(&mail, |view, _| view.notice.is_some()).await;
-    mail.read_with(cx, |view, _| {
-        assert_eq!(
-            view.notice.as_deref(),
-            Some("Live updates are unavailable; press Refresh to see new mail.")
-        );
-    });
+    cx.condition(&mail, |view, _| view.live_unavailable()).await;
+    cx.run_until_parked();
+    assert!(unavailable_drawn(cx), "the header says so");
+}
+
+/// The last frame drew the header's live notice.
+fn unavailable_drawn(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("desktop-mail-live-unavailable").is_some()
 }
 
 /// A hint that arrives while a later page loads, when that load already
@@ -1685,24 +1686,23 @@ async fn a_server_whose_revisions_start_over_is_followed_after_a_reconnect(
 #[gpui::test]
 async fn a_stream_that_keeps_failing_says_so_until_it_opens(cx: &mut TestAppContext) {
     let (mail, _server, cx) = live_inbox(cx).await;
-    let unavailable = Some("Live updates are unavailable; press Refresh to see new mail.");
+    let shown = |mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext| {
+        mail.read_with(cx, |view, _| view.live_unavailable())
+    };
     for _ in 0..2 {
         mail.update(cx, |view, cx| {
             view.on_stream_message(SseMessage::Disconnected, cx);
         });
     }
-    assert_eq!(mail.read_with(cx, |view, _| view.notice.clone()), None);
+    assert!(!shown(&mail, cx));
     mail.update(cx, |view, cx| {
         view.on_stream_message(SseMessage::Disconnected, cx);
     });
-    assert_eq!(
-        mail.read_with(cx, |view, _| view.notice.clone()).as_deref(),
-        unavailable
-    );
+    assert!(shown(&mail, cx));
     mail.update(cx, |view, cx| {
         view.on_stream_message(SseMessage::Event(MailStreamEvent::StreamOpened), cx);
     });
-    assert_eq!(mail.read_with(cx, |view, _| view.notice.clone()), None);
+    assert!(!shown(&mail, cx));
 
     // A connection that opened and dropped starts the count again.
     for _ in 0..2 {
@@ -1710,7 +1710,7 @@ async fn a_stream_that_keeps_failing_says_so_until_it_opens(cx: &mut TestAppCont
             view.on_stream_message(SseMessage::Disconnected, cx);
         });
     }
-    assert_eq!(mail.read_with(cx, |view, _| view.notice.clone()), None);
+    assert!(!shown(&mail, cx));
 }
 
 /// Page 2 of a hundred threads, the fixture's two shown.
@@ -2020,5 +2020,34 @@ async fn the_removed_notice_moves_nothing_in_a_short_thread_in_split_view(
     cx: &mut TestAppContext,
 ) {
     removed_notice_in_a_short_thread(cx, true).await;
+}
+
+/// Losing the server says live updates are unavailable, and getting it
+/// back takes that back, without moving a row either time.
+#[gpui::test]
+async fn losing_the_server_moves_no_row(cx: &mut TestAppContext) {
+    let (mail, _server, cx) = live_inbox(cx).await;
+    let rows = [row_selector("thread-a"), row_selector("thread-b")];
+    let before = tops(cx, &rows);
+    for _ in 0..3 {
+        mail.update(cx, |view, cx| {
+            view.on_stream_message(SseMessage::Disconnected, cx);
+        });
+        cx.run_until_parked();
+        assert_tops(cx, &rows, &before);
+    }
+    let notice = cx
+        .debug_bounds("desktop-mail-live-unavailable")
+        .expect("the notice shows");
+    let window = cx.update(|window, _| window.viewport_size());
+    assert!(notice.size.width > px(0.0) && notice.right() <= window.width);
+    mail.update(cx, |view, cx| {
+        view.on_stream_message(SseMessage::Event(MailStreamEvent::StreamOpened), cx);
+    });
+    cx.condition(&mail, |view, _| !view.live.in_flight && !view.live.queued)
+        .await;
+    cx.run_until_parked();
+    assert_tops(cx, &rows, &before);
+    assert!(!unavailable_drawn(cx));
 }
 

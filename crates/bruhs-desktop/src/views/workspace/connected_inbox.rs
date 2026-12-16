@@ -1590,7 +1590,11 @@ impl Render for ConnectedInbox {
                     .border_b_1()
                     .border_color(theme::longan_800())
                     .child(
+                        // Its own width, not its text's, so either subtitle
+                        // wraps the header's buttons the same way.
                         div()
+                            .flex_1()
+                            .min_w(px(320.0))
                             .child(
                                 div()
                                     .font_family(theme::HEADING_FONT_FAMILY)
@@ -1598,7 +1602,9 @@ impl Render for ConnectedInbox {
                                     .text_color(theme::rambutan_100())
                                     .child("Email"),
                             )
-                            .child(meta("Connected Gmail and Outlook, saved on this server.")),
+                            .child(self.render_subtitle(
+                                "Connected Gmail and Outlook, saved on this server.",
+                            )),
                     )
                     .child(
                         div()
