@@ -1437,3 +1437,138 @@ async fn focus_stays_on_the_list_when_its_last_row_goes(cx: &mut TestAppContext)
     let focused = mail.update_in(cx, |view, window, _| view.list_focus.is_focused(window));
     assert!(focused, "the empty list has focus");
 }
+
+/// Page 2 of sixty threads in `pane`, scrolled so thread-20 is first, then
+/// a hint that changes it: "New mail" shows in view, above the rows, and
+/// no row in view moves.
+async fn new_mail_on_a_scrolled_page_two(cx: &mut TestAppContext, pane: Pane) {
+    let threads = sixty();
+    let window = match pane {
+        Pane::List => SPLIT,
+        Pane::Page => SINGLE,
+    };
+    let (mail, server, cx) = live_inbox_with(cx, window, &names(&threads)).await;
+    if matches!(pane, Pane::List) {
+        open_thread_a(&mail, cx).await;
+    }
+    server.live.rows.lock().unwrap().total_matches = 100;
+    mail.update(cx, |view, cx| view.action(Action::Page(1), cx));
+    cx.condition(&mail, |view, _| {
+        !view.test_loading() && view.rows.as_ref().is_some_and(|rows| rows.page == 1)
+    })
+    .await;
+    cx.run_until_parked();
+    scroll_row_to_top(&mail, cx, pane, "thread-20");
+    let view = cx.debug_bounds(pane.selector()).unwrap();
+    let in_view: Vec<_> = threads
+        .iter()
+        .filter_map(|id| {
+            let row = cx.debug_bounds(row_selector(id))?;
+            (row.bottom() > view.top() && row.top() < view.bottom()).then(|| (id.clone(), row))
+        })
+        .collect();
+    assert!(in_view.len() > 3, "{in_view:?}");
+
+    serve(&server, 2, &names(&with_new(&["new-0"], &threads)));
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| view.live.new_mail && !view.live.in_flight)
+        .await;
+    cx.run_until_parked();
+    for (id, before) in &in_view {
+        let after = cx.debug_bounds(row_selector(id)).unwrap();
+        assert_near(after.top(), before.top(), id);
+    }
+    let button = cx
+        .debug_bounds("desktop-mail-new-mail")
+        .expect("New mail is offered");
+    let pane_now = cx.debug_bounds(pane.selector()).unwrap();
+    let window = cx.update(|window, _| window.viewport_size());
+    assert!(
+        button.top() >= px(0.0) && button.bottom() <= pane_now.top(),
+        "New mail {button:?} shows above the rows in {pane_now:?}"
+    );
+    assert!(button.right() <= window.width);
+}
+
+#[gpui::test]
+async fn new_mail_on_page_two_moves_no_row_in_single_view(cx: &mut TestAppContext) {
+    new_mail_on_a_scrolled_page_two(cx, Pane::Page).await;
+}
+
+#[gpui::test]
+async fn new_mail_on_page_two_moves_no_row_in_split_view(cx: &mut TestAppContext) {
+    new_mail_on_a_scrolled_page_two(cx, Pane::List).await;
+}
+
+/// Tab reaches "New mail" before the account chips and the rows.
+#[gpui::test]
+async fn new_mail_comes_before_the_rows_by_keyboard(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox_with(cx, SINGLE, &names(&sixty())).await;
+    mail.update_in(cx, |view, window, cx| {
+        view.query
+            .update(cx, |input, cx| input.set_value("zoë", window, cx));
+        view.action(Action::Search, cx);
+    });
+    cx.condition(&mail, |view, _| !view.test_loading()).await;
+    serve(&server, 2, &names(&with_new(&["new-0"], &sixty())));
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| view.live.new_mail && !view.live.in_flight)
+        .await;
+    cx.run_until_parked();
+    cx.update(|window, _| window.activate_window());
+    // The header's last button, then Tab.
+    let sync = cx.debug_bounds("desktop-mail-sync-outlook").unwrap();
+    cx.simulate_mouse_down(sync.center(), MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    press(cx, "tab");
+    press(cx, "enter");
+    cx.condition(&mail, |view, _| !view.test_loading()).await;
+    mail.read_with(cx, |view, _| {
+        assert_eq!(view.applied_query, "", "Enter pressed New mail");
+        assert!(!view.live.new_mail);
+    });
+}
+
+/// The reader's notice for a removed thread moves nothing in the reader.
+async fn removed_notice_moves_nothing(cx: &mut TestAppContext, split: bool) {
+    let (mail, server, cx) =
+        live_inbox_with(cx, if split { SPLIT } else { SINGLE }, &names(&sixty())).await;
+    long_message(&server);
+    open_thread_a(&mail, cx).await;
+    let scroll = if split {
+        "desktop-mail-reader-scroll"
+    } else {
+        "desktop-mail-scroll"
+    };
+    wheel(cx, scroll, -200.0);
+    let body = cx.debug_bounds("desktop-mail-message-body").unwrap();
+
+    *server.live.thread.lock().unwrap() = None;
+    serve(&server, 2, &["thread-b"]);
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| {
+        view.live.removed_notice.is_some() && !view.live.in_flight
+    })
+    .await;
+    cx.run_until_parked();
+    let after = cx.debug_bounds("desktop-mail-message-body").unwrap();
+    assert_near(after.top(), body.top(), "the message");
+    let notice = cx
+        .debug_bounds("desktop-mail-thread-removed")
+        .expect("the notice shows");
+    let pane = cx.debug_bounds(scroll).unwrap();
+    assert!(
+        notice.top() >= px(0.0) && notice.bottom() <= pane.top(),
+        "the notice {notice:?} shows above the reader {pane:?}"
+    );
+}
+
+#[gpui::test]
+async fn the_removed_notice_moves_nothing_in_split_view(cx: &mut TestAppContext) {
+    removed_notice_moves_nothing(cx, true).await;
+}
+
+#[gpui::test]
+async fn the_removed_notice_moves_nothing_in_single_view(cx: &mut TestAppContext) {
+    removed_notice_moves_nothing(cx, false).await;
+}

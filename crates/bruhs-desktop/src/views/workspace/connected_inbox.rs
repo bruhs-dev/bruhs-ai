@@ -1175,7 +1175,6 @@ impl ConnectedInbox {
         let scroll = self.live.pane.map(|pane| self.pane_scroll(pane).clone());
         let mut focus = self.row_focus.borrow_mut();
         div().flex().flex_col().gap_2()
-            .children(self.render_new_mail(cx))
             .when(self.rows_loading, |el| {
                 el.child(status("Loading cached email…"))
             })
@@ -1332,7 +1331,7 @@ impl ConnectedInbox {
             return view;
         };
         let conversation = &thread.conversation;
-        view = view.children(self.render_removed_notice()).child(
+        view = view.child(
             div()
                 .text_size(px(18.0))
                 .font_family(theme::HEADING_FONT_FAMILY)
@@ -1434,6 +1433,7 @@ impl ConnectedInbox {
         }
         view.child(
             div()
+                .debug_selector(|| "desktop-mail-message-body".into())
                 .p_4()
                 .rounded(px(8.0))
                 .bg(theme::longan_900())
@@ -1554,6 +1554,7 @@ impl Render for ConnectedInbox {
         self.show_rows_in(pane);
         self.keep_row_focus(window, cx);
         let panes = pane == Some(live::Pane::List);
+        let strips = self.place_strips(pane, panes);
         let sync_status = if syncing {
             "Syncing mail…"
         } else if self.sync_error.is_some() {
@@ -1666,6 +1667,17 @@ impl Render for ConnectedInbox {
                     .relative()
                     .flex()
                     .flex_col()
+                    .when(strips.page, |el| {
+                        el.child(div().px_4().flex().justify_center().child(
+                            live::live_strip().w_full().max_w(px(1024.0)).map(|el| {
+                                if self.selected_thread.is_some() {
+                                    el.children(self.render_removed_notice())
+                                } else {
+                                    el.children(self.render_new_mail(cx))
+                                }
+                            }),
+                        ))
+                    })
                     .child(
                         div()
                             .id("desktop-mail-scroll")
@@ -1762,9 +1774,11 @@ impl ConnectedInbox {
     }
 
     /// Split view: the list column and the reader, each scrolling on its own
-    /// below the fixed account and browse controls. The footer ends the
-    /// reader, after the thread as before, so Tab keeps its order.
+    /// below the fixed account and browse controls, each under its own live
+    /// strip when it shows one. The footer ends the reader, after the thread
+    /// as before, so Tab keeps its order.
     fn render_panes(&self, footer: Div, cx: &Context<'_, Self>) -> Div {
+        let strips = self.live.strips.unwrap_or_default();
         div()
             .flex_1()
             .min_h_0()
@@ -1778,6 +1792,9 @@ impl ConnectedInbox {
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
+                    .when(strips.list, |el| {
+                        el.child(live::live_strip().children(self.render_new_mail(cx)))
+                    })
                     .child(
                         div()
                             .id("desktop-mail-list-scroll")
@@ -1796,22 +1813,32 @@ impl ConnectedInbox {
             )
             .child(
                 div()
-                    .id("desktop-mail-reader-scroll")
-                    .debug_selector(|| "desktop-mail-reader-scroll".into())
                     .flex_1()
                     .min_w_0()
-                    .track_scroll(&self.reader_scroll)
-                    .overflow_y_scroll()
-                    .restrict_scroll_to_axis()
                     .border_l_1()
                     .border_color(theme::longan_800())
                     .pl_4()
                     .flex()
                     .flex_col()
-                    .gap_4()
-                    .child(self.render_thread(cx).flex_shrink_0())
-                    .child(footer.flex_shrink_0())
-                    .vertical_scrollbar(&self.reader_scroll),
+                    .when(strips.reader, |el| {
+                        el.child(live::live_strip().children(self.render_removed_notice()))
+                    })
+                    .child(
+                        div()
+                            .id("desktop-mail-reader-scroll")
+                            .debug_selector(|| "desktop-mail-reader-scroll".into())
+                            .flex_1()
+                            .min_h_0()
+                            .track_scroll(&self.reader_scroll)
+                            .overflow_y_scroll()
+                            .restrict_scroll_to_axis()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(self.render_thread(cx).flex_shrink_0())
+                            .child(footer.flex_shrink_0())
+                            .vertical_scrollbar(&self.reader_scroll),
+                    ),
             )
     }
 
