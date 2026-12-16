@@ -24,6 +24,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 - The macOS and Windows installers now show the Sundown landscape from bruhs.ai.
 - Use the same local project in Chat, Tasks, Knowledge and Workbench. Tasks can open agent work in their own checkout, and you can check a run from the original task. Personal projects still work without a folder.
 - The desktop Apps popup now lists nine apps in one flat list. Find Calendar and Meetings under Agenda, Whiteboards under Knowledge, Crew and Workflows under Agents, and Terminal under Workbench.
+- Gmail and Outlook now check for new mail automatically while Bruhs's server runs. Checks come every minute or two while you use that Inbox, less often when you don't or on battery, and right away after your computer wakes. An account can be set to check only when you refresh it. Checks wait as long as Gmail or Outlook asks before retrying, and "new email" routines run as soon as new mail arrives. Dropped connections and expired sync recover without losing saved mail or drafts.
 
 ### Removed
 
