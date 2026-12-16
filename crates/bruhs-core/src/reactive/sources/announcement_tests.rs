@@ -100,21 +100,24 @@ async fn bursts_of_announcements_share_one_poll() {
     let started = Instant::now();
     advance(Duration::from_secs(5)).await;
     mail.runtime.announce_new_mail("m1");
-    let first = timeout(LIMIT, waiter.wait(Duration::from_secs(300), started)).await;
-    assert!(first.is_ok());
+    // More announcements arrive while that nudge sits out its spacing.
+    let announcer = mail.runtime.clone();
+    let during = tokio::spawn(async move {
+        tokio::time::sleep_until(started + Duration::from_secs(30)).await;
+        announcer.announce_new_mail("m1");
+        announcer.announce_new_mail("m1");
+    });
+    timeout(LIMIT, waiter.wait(Duration::from_secs(300), started))
+        .await
+        .unwrap();
+    during.await.unwrap();
     assert_eq!(started.elapsed(), Duration::from_secs(60));
-    // Announcements made during that wait are spent: the next wait runs its
-    // whole timer instead of polling again right away.
+    // They shared that poll: the same waiter's next wait runs its whole
+    // timer instead of polling again at once.
     let next = Instant::now();
-    mail.runtime.announce_new_mail("m1");
-    mail.runtime.announce_new_mail("m1");
-    let waited = timeout(LIMIT, async {
-        let mut spent = nudges(&mail.runtime, "m1");
-        spent.wait(Duration::from_secs(300), next).await
-    })
-    .await
-    .unwrap();
-    assert!(waited);
+    timeout(LIMIT, waiter.wait(Duration::from_secs(300), next))
+        .await
+        .unwrap();
     assert_eq!(next.elapsed(), Duration::from_secs(300));
 }
 
@@ -130,15 +133,56 @@ async fn other_mailboxes_and_sources_ignore_announcements() {
     assert_eq!(took, Duration::from_secs(300));
     assert!(open);
 
+    // With a mail runtime attached, only a mail source listens.
     let mail = ConnectedMail::gmail().await;
     let (_dir, runtime) = routine_on(&github("github-1")).await;
-    // Only a mail source with a mail runtime attached listens.
-    assert!(MailNudges::subscribe(&runtime, &github("github-1").kind).is_none());
     assert!(MailNudges::subscribe(&runtime, &mail_source("m1").kind).is_none());
-    drop(mail);
-    for kind in [SourceKind::Schedule { every_ms: 1_000 }, SourceKind::Other] {
+    runtime.attach_apps(host_with(&mail)).unwrap();
+    assert!(MailNudges::subscribe(&runtime, &mail_source("m1").kind).is_some());
+    for kind in [
+        github("github-1").kind,
+        SourceKind::Schedule { every_ms: 1_000 },
+        SourceKind::Other,
+    ] {
         assert!(MailNudges::subscribe(&runtime, &kind).is_none());
     }
+}
+
+/// Waits for real work (mailbox reads) on a paused clock, failing fast.
+async fn eventually(mut ready: impl AsyncFnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !ready().await {
+        assert!(std::time::Instant::now() < deadline, "never became ready");
+        tokio::time::sleep(Duration::from_micros(50)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_github_routine_keeps_its_timing_while_mail_is_announced() {
+    let mail = ConnectedMail::gmail().await;
+    let source = github("github-1");
+    let (_dir, runtime) = routine_on(&source).await;
+    runtime.attach_apps(host_with(&mail)).unwrap();
+    // Each poll ends by saving its status, which the runtime reports.
+    let mut polls = runtime.watch_changes();
+    let worker = tokio::spawn(drive(
+        runtime.clone(),
+        source.clone(),
+        reqwest::Client::new(),
+    ));
+    eventually(async || polls.has_changed().unwrap()).await;
+    polls.borrow_and_update();
+    // Announced for its own account name: a mail routine would poll at 60 s.
+    mail.runtime.announce_new_mail("v1-g");
+    advance(Duration::from_secs(100)).await;
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(!polls.has_changed().unwrap());
+    // It still polls on its own 300 s timer.
+    advance(Duration::from_secs(250)).await;
+    eventually(async || polls.has_changed().unwrap()).await;
+    worker.abort();
 }
 
 #[tokio::test(start_paused = true)]
@@ -153,6 +197,17 @@ async fn a_lagging_announcement_feed_still_wakes_the_routine() {
         .await
         .unwrap();
     assert_eq!(started.elapsed(), Duration::from_secs(60));
+}
+
+fn host_with(mail: &ConnectedMail) -> AppsHost {
+    let origin = "http://127.0.0.1:9";
+    AppsHost::new(
+        SecretManager::new(SecretStore::in_memory()).with_connections(mail.connections.clone()),
+        AppHttp::with_upstream(([127, 0, 0, 1], 9).into()).unwrap(),
+        Some(mail.runtime.clone()),
+        Arc::new(GmailClient::for_test_origin(origin).unwrap()),
+        Arc::new(OutlookClient::for_test_origin(origin).unwrap()),
+    )
 }
 
 fn github(id: &str) -> EventSource {
@@ -226,16 +281,7 @@ async fn saved(runtime: &ReactiveRuntime) -> Vec<(String, Value)> {
 
 /// Lets real mailbox reads finish; the virtual clock only creeps forward.
 async fn until(runtime: &ReactiveRuntime, ready: impl Fn(&[(String, Value)]) -> bool) {
-    timeout(LIMIT, async {
-        loop {
-            if ready(&saved(runtime).await) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_micros(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    eventually(async || ready(&saved(runtime).await)).await;
 }
 
 /// A running mail routine, polled once for its baseline, then given one new
@@ -282,18 +328,14 @@ async fn routine_events(nudged: bool, now: i64) -> Vec<(String, Value)> {
         reqwest::Client::new(),
     ));
     // The baseline poll.
-    timeout(LIMIT, async {
-        while runtime
+    eventually(async || {
+        runtime
             .cursor(&source.id, "app_poll")
             .await
             .unwrap()
-            .is_none()
-        {
-            tokio::time::sleep(Duration::from_micros(50)).await;
-        }
+            .is_some()
     })
-    .await
-    .unwrap();
+    .await;
 
     // One new thread arrives; an automatic check saved it.
     let later = now + 60_000;
