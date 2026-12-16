@@ -171,7 +171,7 @@ pub struct MailBrowseQuery {
     pub expected_revision: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailThreadRow {
     pub card: InboxCard,
     pub external_id: String,

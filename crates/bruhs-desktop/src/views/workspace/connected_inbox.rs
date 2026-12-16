@@ -8,6 +8,9 @@ use bruhs_ui::zoom::px;
 use std::future::Future;
 use std::sync::atomic::AtomicBool;
 
+mod live;
+#[cfg(test)]
+mod live_tests;
 #[cfg(test)]
 mod tests;
 
@@ -126,6 +129,7 @@ pub(super) struct ConnectedInbox {
     accounts_task: Option<Task<()>>,
     rows_task: Option<Task<()>>,
     detail_task: Option<Task<()>>,
+    live: live::LiveState,
     _input_subscription: Subscription,
 }
 
@@ -171,7 +175,7 @@ impl ConnectedInbox {
                 cx.notify();
             },
         );
-        Self {
+        let mut view = Self {
             client,
             composer,
             compose_visible: false,
@@ -209,8 +213,15 @@ impl ConnectedInbox {
             accounts_task: None,
             rows_task: None,
             detail_task: None,
+            live: live::LiveState::default(),
             _input_subscription: subscription,
+        };
+        // gpui's test scheduler rejects wake-ups from the tokio threads; tests
+        // start the stream against their own fixture server.
+        if !cfg!(test) {
+            view.start_live_updates(cx);
         }
+        view
     }
 
     #[cfg(test)]
@@ -263,6 +274,7 @@ impl ConnectedInbox {
             return;
         }
         self.accounts_loading = true;
+        self.live.new_mail = false;
         let client = self.client.clone();
         let operation = mail_request(cx, async move {
             let snapshot = client.mailboxes().await?;
@@ -301,6 +313,7 @@ impl ConnectedInbox {
                                 snapshot.mailboxes.first().map(|row| row.mailbox_id.clone());
                         }
                         this.snapshot = Some(snapshot);
+                        this.live.snapshot_stale = false;
                         this.error = None;
                         this.load_page(cx);
                         if let Some(id) = this.selected_thread.clone() {
@@ -326,6 +339,8 @@ impl ConnectedInbox {
         self.thread = None;
         self.selected_thread = None;
         self.page = 0;
+        self.live.removed_notice = None;
+        self.live.hinted = 0;
     }
 
     fn search(&mut self, cx: &mut Context<'_, Self>) {
@@ -352,6 +367,7 @@ impl ConnectedInbox {
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.rows_loading = true;
+        self.live.new_mail = false;
         self.error = None;
         let operation = mail_request(
             cx,
@@ -371,6 +387,7 @@ impl ConnectedInbox {
                     }
                     Err(error) => this.error = Some(mail_error(&error)),
                 }
+                this.live_settled(cx);
                 cx.notify();
             });
         }));
@@ -392,6 +409,7 @@ impl ConnectedInbox {
             .map(|message| message.id.clone());
         self.selected_thread = Some(external.clone());
         self.thread = None;
+        self.live.removed_notice = None;
         self.thread_loading = true;
         self.error = None;
         self.detail_generation = self.detail_generation.wrapping_add(1);
@@ -423,6 +441,7 @@ impl ConnectedInbox {
                     }
                     Err(error) => this.error = Some(mail_error(&error)),
                 }
+                this.live_settled(cx);
                 cx.notify();
             });
         }));
@@ -741,6 +760,7 @@ impl ConnectedInbox {
                 self.selected_thread = None;
                 self.thread = None;
                 self.thread_loading = false;
+                self.live.removed_notice = None;
                 self.error = None;
             }
             Action::Message(index) => self.message = index,
@@ -1027,6 +1047,7 @@ impl ConnectedInbox {
     fn render_rows(&self, cx: &Context<'_, Self>) -> Div {
         let has_mailbox = self.mailbox.is_some();
         div().flex().flex_col().gap_2()
+            .children(self.render_new_mail(cx))
             .when(self.rows_loading, |el| {
                 el.child(status("Loading cached email…"))
             })
@@ -1171,7 +1192,7 @@ impl ConnectedInbox {
             return view;
         };
         let conversation = &thread.conversation;
-        view = view.child(
+        view = view.children(self.render_removed_notice()).child(
             div()
                 .text_size(px(18.0))
                 .font_family(theme::HEADING_FONT_FAMILY)

@@ -16,10 +16,12 @@ use std::sync::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-struct Server {
+pub(super) struct Server {
     provider: ServiceProvider,
-    base: String,
-    requests: Arc<Mutex<Vec<String>>>,
+    pub(super) base: String,
+    pub(super) requests: Arc<Mutex<Vec<String>>>,
+    /// What the browse, thread and event stream routes serve.
+    pub(super) live: Arc<LiveFixture>,
     /// Every sync request body, in order.
     syncs: Arc<Mutex<Vec<GmailSyncRequest>>>,
     sync_mode: Arc<AtomicU8>,
@@ -28,6 +30,59 @@ struct Server {
     release_page: Arc<tokio::sync::Notify>,
     page_started: Arc<tokio::sync::Notify>,
     worker: tokio::task::JoinHandle<()>,
+}
+
+/// The switchable parts of the fixture that live updates read.
+pub(super) struct LiveFixture {
+    /// The page mailbox-a's browse route serves; its `page` follows the
+    /// request. Other mailboxes serve an empty page.
+    pub(super) rows: Mutex<MailThreadsPage>,
+    /// What thread-a's route serves; `None` answers 404.
+    pub(super) thread: Mutex<Option<ConnectedMailThread>>,
+    /// The next browse request reads its page, notifies `browse_held`, then
+    /// waits for `release_browse`.
+    pub(super) hold_browse: AtomicBool,
+    pub(super) browse_held: tokio::sync::Notify,
+    pub(super) release_browse: tokio::sync::Notify,
+    /// Frames written to every open event stream, after its `stream_opened`.
+    events: tokio::sync::broadcast::Sender<String>,
+}
+
+impl LiveFixture {
+    fn new(provider: ServiceProvider) -> Self {
+        let record = thread_for(provider);
+        let mut card =
+            bruhs_models::mail::connected_mail_card(&record.conversation, &record.connected_mail);
+        card.id = "canonical-thread".into();
+        Self {
+            rows: Mutex::new(MailThreadsPage {
+                host_id: "host-a".into(),
+                mailbox_id: "mailbox-a".into(),
+                revision: 1,
+                page: 0,
+                total_matches: 1,
+                rows: vec![MailThreadRow {
+                    card,
+                    external_id: "thread-a".into(),
+                }],
+            }),
+            thread: Mutex::new(Some(record)),
+            hold_browse: AtomicBool::new(false),
+            browse_held: tokio::sync::Notify::new(),
+            release_browse: tokio::sync::Notify::new(),
+            events: tokio::sync::broadcast::channel(64).0,
+        }
+    }
+
+    /// Writes `event` to every open event stream.
+    pub(super) fn push(&self, event: &MailStreamEvent) {
+        self.push_raw(&serde_json::to_string(event).unwrap());
+    }
+
+    /// Writes one `data:` payload as is.
+    pub(super) fn push_raw(&self, payload: &str) {
+        let _ = self.events.send(payload.to_owned());
+    }
 }
 
 fn thread_for(provider: ServiceProvider) -> ConnectedMailThread {
@@ -84,7 +139,7 @@ fn thread_for(provider: ServiceProvider) -> ConnectedMailThread {
 }
 
 impl Server {
-    fn new(runtime: &tokio::runtime::Runtime) -> Self {
+    pub(super) fn new(runtime: &tokio::runtime::Runtime) -> Self {
         Self::for_provider(runtime, ServiceProvider::Gmail)
     }
 
@@ -102,12 +157,15 @@ impl Server {
         let started = page_started.clone();
         let (captured, mode, release) = (requests.clone(), sync_mode.clone(), release_page.clone());
         let sync_bodies = syncs.clone();
+        let live = Arc::new(LiveFixture::new(provider));
+        let fixture = live.clone();
         let worker = runtime.spawn(async move {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
             while let Ok((mut stream, _)) = listener.accept().await {
                 let (captured, mode, release, started) = (captured.clone(), mode.clone(), release.clone(), started.clone());
                 let sync_bodies = sync_bodies.clone();
                 let listed = listed.clone();
+                let live = fixture.clone();
                 tokio::spawn(async move {
                     let mut bytes = Vec::new();
                     let header_end = loop {
@@ -128,6 +186,16 @@ impl Server {
                     }
                     captured.lock().unwrap().push(line.clone());
                     let path = line.split_whitespace().nth(1).unwrap();
+                    if path == MAIL_EVENTS_STREAM {
+                        let mut frames = live.events.subscribe();
+                        let opened = serde_json::to_string(&MailStreamEvent::StreamOpened).unwrap();
+                        let header = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\ndata: {opened}\n\n");
+                        if stream.write_all(header.as_bytes()).await.is_err() { return; }
+                        while let Ok(frame) = frames.recv().await {
+                            if stream.write_all(format!("data: {frame}\n\n").as_bytes()).await.is_err() { return; }
+                        }
+                        return;
+                    }
                     let prefix=if provider==ServiceProvider::Outlook{"/api/mail/outlook"}else{"/api/mail"};
                     if path.starts_with(&format!("{prefix}/mailboxes/mailbox-a/threads/thread-a/attachments/")) {
                         let url = reqwest::Url::parse(&format!("http://fixture{path}")).unwrap();
@@ -169,12 +237,23 @@ impl Server {
                         else if sync_mode == 3 { ("401 Unauthorized", json!({"error":"synthetic disconnected account"})) }
                         else { ("200 OK", serde_json::to_value(MailSyncResult { host_id: "host-a".into(), mailbox_id: "mailbox-a".into(), revision: 2, threads_updated: 1, full_scan_complete: true, caught_up: sync_mode != 1 }).unwrap()) }
                     } else if path.starts_with("/api/mail/mailboxes/mailbox-a/threads/thread-a?") {
-                        ("200 OK", serde_json::to_value(thread_for(provider)).unwrap())
-                    } else if path.starts_with("/api/mail/mailboxes/mailbox-a/threads?") {
-                        let record=thread_for(provider);
-                        let mut card = bruhs_models::mail::connected_mail_card(&record.conversation, &record.connected_mail);
-                        card.id = "canonical-thread".into();
-                        ("200 OK", serde_json::to_value(MailThreadsPage { host_id: "host-a".into(), mailbox_id: "mailbox-a".into(), revision: 1, page: 0, total_matches: 1, rows: vec![MailThreadRow { card, external_id: "thread-a".into() }] }).unwrap())
+                        let thread = live.thread.lock().unwrap().clone();
+                        match thread {
+                            Some(thread) => ("200 OK", serde_json::to_value(thread).unwrap()),
+                            None => ("404 Not Found", json!({"error":"synthetic removed thread"})),
+                        }
+                    } else if let Some(mailbox) = path.strip_prefix("/api/mail/mailboxes/").and_then(|rest| rest.split_once("/threads?")).map(|(mailbox, _)| mailbox.to_owned()) {
+                        let url = reqwest::Url::parse(&format!("http://fixture{path}")).unwrap();
+                        let page_number = url.query_pairs().find(|(key, _)| key == "page").map_or(0, |(_, value)| value.parse().unwrap());
+                        let mut page = if mailbox == "mailbox-a" { live.rows.lock().unwrap().clone() } else {
+                            MailThreadsPage { host_id: "host-a".into(), mailbox_id: mailbox, revision: 1, page: 0, total_matches: 0, rows: vec![] }
+                        };
+                        page.page = page_number;
+                        if live.hold_browse.swap(false, AtomicOrdering::AcqRel) {
+                            live.browse_held.notify_one();
+                            live.release_browse.notified().await;
+                        }
+                        ("200 OK", serde_json::to_value(page).unwrap())
                     } else { ("404 Not Found", json!({"error":"Unknown fixture route"})) };
                     let body = serde_json::to_string(&body).unwrap();
                     let response = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -191,8 +270,19 @@ impl Server {
             listed_connected,
             release_page,
             page_started,
+            live,
             worker,
         }
+    }
+
+    /// Browse requests for mailbox-a so far.
+    pub(super) fn browse_count(&self) -> usize {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.starts_with("GET /api/mail/mailboxes/mailbox-a/threads?"))
+            .count()
     }
 
     fn sync_count(&self) -> usize {

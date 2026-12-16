@@ -235,6 +235,12 @@ impl MailComposer {
             .any(|job| job.sequence != job.saved || !job.added.is_empty() || job.selecting_files)
     }
 
+    /// The message body field.
+    #[cfg(test)]
+    pub(super) fn test_body_field(&self) -> &TextField {
+        &self.inputs[4]
+    }
+
     #[cfg(test)]
     pub(super) fn set_test_store(&mut self, store: MailDeviceStore) {
         self.store = Some(store);
