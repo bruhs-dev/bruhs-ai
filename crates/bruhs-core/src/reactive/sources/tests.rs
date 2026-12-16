@@ -429,7 +429,7 @@ fn one_time_schedule_is_due_once_and_can_be_rescheduled_after_restart() {
 }
 
 /// A runtime with one enabled routine on `source`, so its polls are saved.
-async fn routine_on(source: &EventSource) -> (bruhs_os::temp::TempDir, ReactiveRuntime) {
+pub(super) async fn routine_on(source: &EventSource) -> (bruhs_os::temp::TempDir, ReactiveRuntime) {
     use bruhs_models::reactive::{ReactiveChange, ReactiveCommand};
     let dir = bruhs_os::temp::tempdir().unwrap();
     let runtime = ReactiveRuntime::open(dir.path().join("app-poll.sqlite3"))

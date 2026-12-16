@@ -112,6 +112,11 @@ impl AppsHost {
         self
     }
 
+    /// The mail runtime, when this server has one.
+    pub fn mail(&self) -> Option<&MailRuntime> {
+        self.mail.as_ref()
+    }
+
     pub fn http(&self) -> &AppHttp {
         &self.http
     }

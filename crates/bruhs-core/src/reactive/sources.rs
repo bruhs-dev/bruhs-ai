@@ -19,6 +19,7 @@ use tokio::{
 };
 
 mod app_poll;
+mod nudge;
 
 // A source can hold two 32 KiB process pipes or one HTTP body within the
 // 64 KiB event budget. Oversized encoded events fail before their cursor commits.
@@ -91,7 +92,13 @@ async fn drive(runtime: ReactiveRuntime, source: EventSource, client: reqwest::C
     let Some(interval) = polling_interval(&source.kind) else {
         return;
     };
+    let mut nudges: Option<nudge::MailNudges> = None;
     loop {
+        // Subscribed before the poll, so mail saved while it runs still nudges.
+        if nudges.is_none() {
+            nudges = nudge::MailNudges::subscribe(&runtime, &source.kind);
+        }
+        let started = tokio::time::Instant::now();
         let outcome = poll_once_next_deadline(&runtime, &source, &client)
             .await
             .and_then(|deadline| {
@@ -129,7 +136,14 @@ async fn drive(runtime: ReactiveRuntime, source: EventSource, client: reqwest::C
         if delay.is_zero() {
             return;
         }
-        tokio::time::sleep(delay).await;
+        match nudges.as_mut() {
+            Some(open) => {
+                if !open.wait(delay, started).await {
+                    nudges = None;
+                }
+            }
+            None => tokio::time::sleep(delay).await,
+        }
     }
 }
 
@@ -965,5 +979,7 @@ mod calendar_tests {
     }
 }
 
+#[cfg(test)]
+mod announcement_tests;
 #[cfg(test)]
 mod tests;
