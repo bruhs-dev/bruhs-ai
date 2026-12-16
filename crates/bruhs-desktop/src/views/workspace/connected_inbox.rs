@@ -300,6 +300,7 @@ impl ConnectedInbox {
         }
         self.accounts_loading = true;
         self.live.new_mail = false;
+        self.live.counts.cancel();
         let client = self.client.clone();
         let operation = mail_request(cx, async move {
             let snapshot = client.mailboxes().await?;
@@ -341,7 +342,6 @@ impl ConnectedInbox {
                                 snapshot.mailboxes.first().map(|row| row.mailbox_id.clone());
                         }
                         this.snapshot = Some(snapshot);
-                        this.live.snapshot_stale = false;
                         this.error = None;
                         this.load_page(cx);
                         if let Some(id) = this.selected_thread.clone() {

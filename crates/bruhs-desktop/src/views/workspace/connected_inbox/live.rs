@@ -6,6 +6,8 @@ use super::*;
 use crate::server_client::SseMessage;
 use bruhs_models::num::ToFloatLossy as _;
 use bruhs_ui::zoom::window_px;
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 /// What the Email view knows about mailbox changes it has not shown yet.
 #[derive(Default)]
@@ -29,9 +31,8 @@ pub(super) struct LiveState {
     shown_thread: Option<String>,
     /// The live strips the last frame drew.
     pub(super) strips: Option<Strips>,
-    /// Another mailbox changed: the account chips' thread counts are out of
-    /// date until the next Refresh reads the mailboxes again.
-    pub(super) snapshot_stale: bool,
+    /// The account chips' thread counts, read again after hints.
+    pub(super) counts: Counts,
     /// The newest revision a hint on this connection announced for the
     /// shown mailbox.
     pub(super) hinted: i64,
@@ -44,6 +45,49 @@ pub(super) struct LiveState {
     failures: u8,
     stream: Option<LiveStream>,
     task: Option<Task<()>>,
+}
+
+/// The account counts are read at most this often.
+const COUNTS_EVERY: Duration = Duration::from_secs(2);
+
+/// Reading the account chips' counts again after hints, at most once per
+/// interval and one read at a time.
+pub(super) struct Counts {
+    /// Mailboxes hinted since the last read began.
+    wanted: BTreeSet<String>,
+    /// A read is waiting for its interval or out.
+    busy: bool,
+    /// When the last read began.
+    last: Option<Instant>,
+    every: Duration,
+    task: Option<Task<()>>,
+}
+
+impl Default for Counts {
+    fn default() -> Self {
+        Self {
+            wanted: BTreeSet::new(),
+            busy: false,
+            last: None,
+            every: COUNTS_EVERY,
+            task: None,
+        }
+    }
+}
+
+impl Counts {
+    /// A Refresh reads every count: drop what is pending.
+    pub(super) fn cancel(&mut self) {
+        self.wanted.clear();
+        self.busy = false;
+        self.task = None;
+    }
+
+    /// Tests read the counts as soon as a hint asks.
+    #[cfg(test)]
+    pub(super) fn set_every(&mut self, every: Duration) {
+        self.every = every;
+    }
 }
 
 /// The scroll the rows move with.
@@ -275,10 +319,8 @@ impl ConnectedInbox {
                 self.live_change(cx);
             }
             MailStreamEvent::MailboxChanged(changed) => {
+                self.count_changed(&changed, cx);
                 if self.mailbox.as_deref() != Some(changed.mailbox_id.as_str()) {
-                    // No request per hint: the next Refresh reads the counts.
-                    self.live.snapshot_stale = true;
-                    cx.notify();
                     return;
                 }
                 if changed.revision <= self.shown_revision() {
@@ -287,6 +329,100 @@ impl ConnectedInbox {
                 self.live.hinted = changed.revision;
                 self.live_change(cx);
             }
+        }
+    }
+
+    /// `changed`'s chip count may be out of date, unless the snapshot
+    /// already has that revision. A mailbox the snapshot doesn't list waits
+    /// for a Refresh.
+    fn count_changed(&mut self, changed: &MailboxRevision, cx: &mut Context<'_, Self>) {
+        let listed = self
+            .snapshot
+            .iter()
+            .flat_map(|snapshot| &snapshot.mailboxes)
+            .find(|row| row.mailbox_id == changed.mailbox_id);
+        if listed.is_none_or(|row| changed.revision <= row.revision) {
+            return;
+        }
+        self.live.counts.wanted.insert(changed.mailbox_id.clone());
+        self.read_counts(cx);
+    }
+
+    /// Reads the mailboxes again for the hinted counts, an interval after
+    /// the last read began, unless a read is already waiting or out.
+    fn read_counts(&mut self, cx: &mut Context<'_, Self>) {
+        let counts = &mut self.live.counts;
+        if counts.busy || counts.wanted.is_empty() {
+            return;
+        }
+        counts.busy = true;
+        let wait = counts.last.map_or(Duration::ZERO, |last| {
+            (last + counts.every).saturating_duration_since(Instant::now())
+        });
+        let interval = mail_request(cx, async move {
+            tokio::time::sleep(wait).await;
+            Ok(())
+        });
+        counts.task = Some(cx.spawn(async move |this, cx| {
+            let _ = interval.await;
+            let Ok((reading, read)) = this.update(cx, |this, cx| {
+                this.live.counts.last = Some(Instant::now());
+                let client = this.client.clone();
+                (
+                    std::mem::take(&mut this.live.counts.wanted),
+                    mail_request(cx, async move { client.mailboxes().await }),
+                )
+            }) else {
+                return;
+            };
+            let result = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.live.counts.busy = false;
+                // A failed read waits for the next hint or Refresh.
+                if let Ok(fresh) = result {
+                    this.apply_counts(&reading, &fresh, cx);
+                }
+                this.read_counts(cx);
+            });
+        }));
+    }
+
+    /// The counts `fresh` has for the mailboxes in `reading`, the ones
+    /// hinted before it began. Rows and selection stay; the view redraws only
+    /// when a count changed.
+    fn apply_counts(
+        &mut self,
+        reading: &BTreeSet<String>,
+        fresh: &MailboxesSnapshot,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(snapshot) = self
+            .snapshot
+            .as_mut()
+            .filter(|snapshot| snapshot.host_id == fresh.host_id)
+        else {
+            return;
+        };
+        let mut changed = false;
+        for row in snapshot
+            .mailboxes
+            .iter_mut()
+            .filter(|row| reading.contains(&row.mailbox_id))
+        {
+            let Some(new) = fresh
+                .mailboxes
+                .iter()
+                .find(|new| new.mailbox_id == row.mailbox_id)
+            else {
+                continue;
+            };
+            changed |= (row.threads, row.drafts) != (new.threads, new.drafts);
+            row.threads = new.threads;
+            row.drafts = new.drafts;
+            row.revision = new.revision;
+        }
+        if changed {
+            cx.notify();
         }
     }
 

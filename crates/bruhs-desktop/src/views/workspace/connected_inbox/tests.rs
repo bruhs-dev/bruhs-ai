@@ -34,6 +34,8 @@ pub(super) struct Server {
 
 /// The switchable parts of the fixture that live updates read.
 pub(super) struct LiveFixture {
+    /// What `/api/mail` lists: mailbox-a, unless a test adds more.
+    pub(super) mailboxes: Mutex<MailboxesSnapshot>,
     /// The page mailbox-a's browse route serves; its `page` follows the
     /// request. Other mailboxes serve an empty page.
     pub(super) rows: Mutex<MailThreadsPage>,
@@ -74,6 +76,18 @@ impl LiveFixture {
             bruhs_models::mail::connected_mail_card(&record.conversation, &record.connected_mail);
         card.id = "canonical-thread".into();
         Self {
+            mailboxes: Mutex::new(MailboxesSnapshot {
+                host_id: "host-a".into(),
+                mailboxes: vec![MailboxSummary {
+                    mailbox_id: "mailbox-a".into(),
+                    provider,
+                    last_connection_id: "old-generation".into(),
+                    account_label: "you@example.test".into(),
+                    revision: 1,
+                    threads: 1,
+                    drafts: 0,
+                }],
+            }),
             rows: Mutex::new(MailThreadsPage {
                 host_id: "host-a".into(),
                 mailbox_id: "mailbox-a".into(),
@@ -113,6 +127,19 @@ impl LiveFixture {
             events: tokio::sync::broadcast::channel(64).0,
             stream_opened: tokio::sync::Notify::new(),
         }
+    }
+
+    /// Sets `mailbox`'s revision and thread count in `/api/mail`.
+    pub(super) fn set_counts(&self, mailbox: &str, revision: i64, threads: u64) {
+        let mut snapshot = self.mailboxes.lock().unwrap();
+        let row = snapshot
+            .mailboxes
+            .iter_mut()
+            .find(|row| row.mailbox_id == mailbox)
+            .expect("a listed mailbox");
+        row.revision = revision;
+        row.threads = threads;
+        drop(snapshot);
     }
 
     /// Writes `event` to every open event stream.
@@ -274,7 +301,7 @@ impl Server {
                             ("200 OK", serde_json::to_value(saved).unwrap())
                         }
                     } else if path == "/api/mail" {
-                        ("200 OK", serde_json::to_value(MailboxesSnapshot { host_id: "host-a".into(), mailboxes: vec![MailboxSummary { mailbox_id: "mailbox-a".into(), provider, last_connection_id: "old-generation".into(), account_label: "you@example.test".into(), revision: 1, threads: 1, drafts: 0 }] }).unwrap())
+                        ("200 OK", serde_json::to_value(&*live.mailboxes.lock().unwrap()).unwrap())
                     } else if path.split('?').next() == Some(&format!("/api/connections/{}",provider.id())) {
                         // Only the account that reads the cached mailbox answers for it.
                         let current = !path.contains("mailbox_id=") || path.ends_with("?mailbox_id=mailbox-a");
@@ -352,6 +379,16 @@ impl Server {
             .unwrap()
             .iter()
             .filter(|request| request.starts_with("GET /api/mail/mailboxes/mailbox-a/threads?"))
+            .count()
+    }
+
+    /// `GET /api/mail` reads so far: Refresh and the account counts.
+    pub(super) fn mailbox_reads(&self) -> usize {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.starts_with("GET /api/mail "))
             .count()
     }
 

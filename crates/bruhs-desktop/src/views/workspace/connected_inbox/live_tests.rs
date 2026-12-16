@@ -93,12 +93,23 @@ async fn open_thread_a(mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext
     cx.run_until_parked();
 }
 
-/// Waits until every frame written before it has been read: a hint for
-/// another mailbox only marks the snapshot stale.
+/// Waits until every frame written before it has been read. A hint for
+/// mailbox-b at a new revision reads the account counts again, and only a
+/// read that began after it applies mailbox-b's: once its new count shows,
+/// that frame and every one before it were read.
 async fn drain(server: &Server, mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext) {
-    mail.update(cx, |view, _| view.live.snapshot_stale = false);
-    server.live.push(&changed_in("mailbox-z", 1));
-    cx.condition(mail, |view, _| view.live.snapshot_stale).await;
+    let revision = mail.read_with(cx, |view, _| {
+        view.snapshot.as_ref().unwrap().mailboxes[1].revision + 1
+    });
+    let threads = revision.unsigned_abs() + 1000;
+    server.live.set_counts("mailbox-b", revision, threads);
+    server.live.push(&changed_in("mailbox-b", revision));
+    cx.condition(mail, move |view, _| {
+        view.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.mailboxes[1].threads == threads)
+    })
+    .await;
 }
 
 fn shown(mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext) -> (i64, Vec<String>) {
@@ -228,17 +239,18 @@ async fn a_hint_on_page_two_or_during_search_shows_new_mail_and_keeps_rows(
 #[gpui::test]
 async fn an_equal_or_older_revision_fetches_nothing(cx: &mut TestAppContext) {
     let (mail, server, cx) = live_inbox(cx).await;
-    let requests = server.requests.lock().unwrap().len();
+    // Not the account counts, which another mailbox's hint reads.
+    let others = || {
+        let all = server.requests.lock().unwrap().len();
+        all - server.mailbox_reads()
+    };
+    let requests = others();
     serve(&server, 2, &["thread-c", "thread-a", "thread-b"]);
     server.live.push(&changed(1));
     server.live.push(&changed(0));
     drain(&server, &mail, cx).await;
     cx.run_until_parked();
-    assert_eq!(
-        server.requests.lock().unwrap().len(),
-        requests,
-        "no browse request, and none for another mailbox's hint"
-    );
+    assert_eq!(others(), requests, "no browse or thread request");
     assert_eq!(shown(&mail, cx).0, 1);
 }
 
@@ -1238,10 +1250,10 @@ async fn a_failed_put_reverts_the_switch(cx: &mut TestAppContext) {
 async fn the_switch_works_by_keyboard(cx: &mut TestAppContext) {
     let (mail, server, cx) = live_inbox(cx).await;
     cx.update(|window, _| window.activate_window());
-    // Focus the account chip just before the switch, then Tab onto it.
+    // Focus the last account chip, just before the switch, then Tab onto it.
     let chip = cx
         .debug_bounds(Box::leak(
-            format!("mailbox-{}", element_key("mailbox-a")).into_boxed_str(),
+            format!("mailbox-{}", element_key("mailbox-b")).into_boxed_str(),
         ))
         .expect("the account chip");
     cx.simulate_mouse_down(chip.center(), MouseButton::Left, Modifiers::default());
@@ -1595,9 +1607,11 @@ async fn loaded_inbox_with<'a>(
     let server = workspace.update(cx, |workspace, cx| {
         let server = Server::new(&cx.global::<DesktopState>().runtime);
         serve(&server, 1, threads);
+        add_mailbox_b(&server);
         let client = ServerClient::new(&server.base, &server.base).unwrap();
         workspace.connected_inbox.update(cx, |view, cx| {
             view.set_test_client(client);
+            view.live.counts.set_every(std::time::Duration::ZERO);
             view.refresh(cx);
         });
         workspace.active_view = AppView::Inbox;
@@ -1610,6 +1624,15 @@ async fn loaded_inbox_with<'a>(
         .await;
     cx.run_until_parked();
     (mail, server, cx)
+}
+
+/// A second account, listed after mailbox-a, so mailbox-a stays chosen.
+fn add_mailbox_b(server: &Server) {
+    let mut snapshot = server.live.mailboxes.lock().unwrap();
+    let mut b = snapshot.mailboxes[0].clone();
+    b.mailbox_id = "mailbox-b".into();
+    b.account_label = "b@example.test".into();
+    snapshot.mailboxes.push(b);
 }
 
 /// A sync that commits while the stream is still connecting (the server
@@ -1753,4 +1776,95 @@ async fn a_thread_added_on_page_one_offers_new_mail_on_page_two(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(shown(&mail, cx), before, "the rows stay put");
     assert!(cx.debug_bounds("desktop-mail-new-mail").is_some());
+}
+
+fn threads_in(mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext, mailbox: &str) -> u64 {
+    mail.read_with(cx, |view, _| {
+        view.snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                snapshot
+                    .mailboxes
+                    .iter()
+                    .find(|row| row.mailbox_id == mailbox)
+            })
+            .map(|row| row.threads)
+            .unwrap()
+    })
+}
+
+/// A hint for another account updates its chip's count, and one for the
+/// shown account updates that chip; neither touches the rows or the
+/// selection.
+#[gpui::test]
+async fn hints_keep_the_account_chip_counts_current(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    open_thread_a(&mail, cx).await;
+    let rows = shown(&mail, cx);
+    let browses = server.browse_count();
+    server.live.set_counts("mailbox-b", 5, 7);
+    server.live.push(&changed_in("mailbox-b", 5));
+    cx.condition(&mail, |view, _| {
+        view.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .mailboxes
+                .iter()
+                .any(|row| row.mailbox_id == "mailbox-b" && row.threads == 7)
+        })
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(shown(&mail, cx), rows, "the rows stay");
+    assert_eq!(server.browse_count(), browses, "no rows are read");
+    mail.read_with(cx, |view, _| {
+        assert_eq!(view.mailbox.as_deref(), Some("mailbox-a"));
+        assert_eq!(view.selected_thread.as_deref(), Some("thread-a"));
+    });
+
+    server.live.set_counts("mailbox-a", 2, 9);
+    serve(&server, 2, &["thread-c", "thread-a", "thread-b"]);
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| {
+        view.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .mailboxes
+                .iter()
+                .any(|row| row.mailbox_id == "mailbox-a" && row.threads == 9)
+        })
+    })
+    .await;
+    assert_eq!(threads_in(&mail, cx, "mailbox-b"), 7);
+}
+
+/// Counts are read at most once per interval: a burst of hints makes one
+/// read at once and one more an interval later, which covers the rest.
+#[gpui::test]
+async fn account_counts_are_read_at_most_once_an_interval(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    let every = std::time::Duration::from_millis(300);
+    mail.update(cx, |view, _| view.live.counts.set_every(every));
+    let reads = server.mailbox_reads();
+    let start = std::time::Instant::now();
+    server.live.set_counts("mailbox-b", 10, 10);
+    server.live.push(&changed_in("mailbox-b", 10));
+    cx.condition(&mail, |view, _| {
+        view.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.mailboxes[1].threads == 10)
+    })
+    .await;
+    for revision in 11..=13 {
+        server
+            .live
+            .set_counts("mailbox-b", revision, revision.unsigned_abs());
+        server.live.push(&changed_in("mailbox-b", revision));
+    }
+    cx.condition(&mail, |view, _| {
+        view.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.mailboxes[1].threads == 13)
+    })
+    .await;
+    assert!(start.elapsed() >= every, "{:?}", start.elapsed());
+    assert_eq!(server.mailbox_reads() - reads, 2);
 }
