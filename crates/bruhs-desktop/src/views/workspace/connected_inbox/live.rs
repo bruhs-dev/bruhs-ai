@@ -479,12 +479,15 @@ impl ConnectedInbox {
 
     /// Reads the shown page (`rows`) and the open thread again, without a
     /// loading state. In live list mode the page replaces the shown rows;
-    /// elsewhere it is only compared with them. A newer reload, a page or a
-    /// mailbox change drops what it reads.
+    /// elsewhere it is only compared with them, until they differ. A newer
+    /// reload, a page or a mailbox change drops what it reads.
     fn live_fetch(&mut self, rows: bool, cx: &mut Context<'_, Self>) {
         let (Some(snapshot), Some(mailbox)) = (&self.snapshot, &self.mailbox) else {
             return;
         };
+        // A page that already offers New mail is not read again until the
+        // user loads one.
+        let rows = rows && (self.live_list_mode() || !self.live.new_mail);
         let browse = rows.then(|| MailBrowseQuery {
             host_id: snapshot.host_id.clone(),
             query: self.applied_query.clone(),

@@ -2051,3 +2051,23 @@ async fn losing_the_server_moves_no_row(cx: &mut TestAppContext) {
     assert!(!unavailable_drawn(cx));
 }
 
+/// Once page 2 offers New mail, later hints read page 2 no more.
+#[gpui::test]
+async fn page_two_is_compared_no_more_once_it_offers_new_mail(cx: &mut TestAppContext) {
+    let (mail, server, cx) = on_page_two(cx).await;
+    serve(&server, 2, &["thread-b", "thread-c"]);
+    server.live.rows.lock().unwrap().total_matches = 101;
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| view.live.new_mail && !view.live.in_flight)
+        .await;
+    let browses = server.browse_count();
+    serve(&server, 3, &["thread-c", "thread-d"]);
+    server.live.rows.lock().unwrap().total_matches = 102;
+    server.live.push(&changed(3));
+    drain(&server, &mail, cx).await;
+    cx.condition(&mail, |view, _| !view.live.in_flight && !view.live.queued)
+        .await;
+    cx.run_until_parked();
+    assert_eq!(server.browse_count(), browses);
+    assert!(cx.debug_bounds("desktop-mail-new-mail").is_some());
+}
