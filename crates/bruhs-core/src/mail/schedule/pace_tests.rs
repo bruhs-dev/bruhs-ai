@@ -1,0 +1,303 @@
+use super::pace::{classify, woke, Decision, Inputs, Outcome, Pace, StopReason};
+use crate::connections::ConnectionError;
+use crate::mail::{gmail::GmailError, outlook::OutlookError, CacheError, MailError, SyncError};
+use bruhs_models::mail::MailScanState;
+use std::time::Duration;
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+fn inputs(active: bool, on_battery: bool) -> Inputs {
+    Inputs {
+        active,
+        on_battery,
+        scan: MailScanState::Complete,
+        automatic: true,
+        jitter: 0.0,
+    }
+}
+
+fn caught_up() -> Outcome {
+    Outcome::CaughtUp { updated: 0 }
+}
+
+fn after(seconds: u64) -> Decision {
+    Decision::After(secs(seconds))
+}
+
+#[test]
+fn tiers_match_the_spec() {
+    for (active, battery, expected) in [
+        (true, false, 60),
+        (true, true, 120),
+        (false, false, 300),
+        (false, true, 900),
+    ] {
+        assert_eq!(
+            Pace::default().next(&caught_up(), &inputs(active, battery)),
+            after(expected)
+        );
+    }
+}
+
+#[test]
+fn jitter_stays_within_ten_percent() {
+    let mut low = inputs(false, false);
+    low.jitter = -0.1;
+    let mut high = inputs(false, false);
+    high.jitter = 0.1;
+    assert_eq!(Pace::default().next(&caught_up(), &low), after(270));
+    assert_eq!(Pace::default().next(&caught_up(), &high), after(330));
+    let mut wild = inputs(false, false);
+    wild.jitter = 5.0;
+    assert_eq!(Pace::default().next(&caught_up(), &wild), after(330));
+    wild.jitter = f64::NAN;
+    assert_eq!(Pace::default().next(&caught_up(), &wild), after(300));
+}
+
+#[test]
+fn network_backoff_doubles_from_30s_and_caps_at_the_tier() {
+    let mut pace = Pace::default();
+    let background = inputs(false, false);
+    let waits: Vec<_> = (0..6)
+        .map(|_| pace.next(&Outcome::Network, &background))
+        .collect();
+    assert_eq!(waits, [30, 60, 120, 240, 300, 300].map(after).to_vec());
+}
+
+#[test]
+fn success_resets_backoff() {
+    let mut pace = Pace::default();
+    let background = inputs(false, false);
+    for _ in 0..3 {
+        pace.next(&Outcome::Network, &background);
+    }
+    let throttle = Outcome::Throttled {
+        retry_after_seconds: None,
+    };
+    pace.next(&throttle, &background);
+    pace.next(&throttle, &background);
+    assert_eq!(pace.next(&caught_up(), &background), after(300));
+    assert_eq!(pace.next(&Outcome::Network, &background), after(30));
+    assert_eq!(pace.next(&throttle, &background), after(300));
+}
+
+#[test]
+fn unfinished_and_yielded_retry_soon_without_counting() {
+    let mut pace = Pace::default();
+    let background = inputs(false, false);
+    assert_eq!(pace.next(&Outcome::Network, &background), after(30));
+    assert_eq!(
+        pace.next(&Outcome::Unfinished { updated: 3 }, &background),
+        after(2)
+    );
+    assert_eq!(pace.next(&Outcome::Yielded, &background), after(5));
+    assert_eq!(pace.next(&Outcome::Network, &background), after(60));
+}
+
+#[test]
+fn throttle_honors_retry_after_floor_and_doubles_to_an_hour() {
+    let active = inputs(true, false);
+    let mut pace = Pace::default();
+    let asked = Outcome::Throttled {
+        retry_after_seconds: Some(600),
+    };
+    let waits: Vec<_> = (0..5).map(|_| pace.next(&asked, &active)).collect();
+    assert_eq!(waits, [600, 1200, 2400, 3600, 3600].map(after).to_vec());
+
+    let mut pace = Pace::default();
+    let unspecified = Outcome::Throttled {
+        retry_after_seconds: None,
+    };
+    assert_eq!(pace.next(&unspecified, &active), after(60));
+    // A small hint never undercuts the tier.
+    let mut pace = Pace::default();
+    let small = Outcome::Throttled {
+        retry_after_seconds: Some(5),
+    };
+    assert_eq!(pace.next(&small, &inputs(false, false)), after(300));
+}
+
+#[test]
+fn stop_reasons_stop() {
+    for reason in [
+        StopReason::SignIn,
+        StopReason::Permission,
+        StopReason::InvalidCheckpoint,
+        StopReason::MailboxChanged,
+    ] {
+        assert_eq!(
+            Pace::default().next(&Outcome::Stop(reason), &inputs(true, false)),
+            Decision::Stopped(reason)
+        );
+    }
+}
+
+#[test]
+fn manual_only_wins_over_everything() {
+    let mut manual = inputs(true, false);
+    manual.automatic = false;
+    manual.scan = MailScanState::NotStarted;
+    for outcome in [
+        caught_up(),
+        Outcome::Network,
+        Outcome::Stop(StopReason::SignIn),
+        Outcome::Yielded,
+    ] {
+        assert_eq!(
+            Pace::default().next(&outcome, &manual),
+            Decision::ManualOnly
+        );
+    }
+}
+
+#[test]
+fn first_scan_never_starts_automatically() {
+    let mut fresh = inputs(true, false);
+    fresh.scan = MailScanState::NotStarted;
+    assert_eq!(Pace::default().next(&caught_up(), &fresh), Decision::Paused);
+    assert_eq!(
+        Pace::default().next(&Outcome::Network, &fresh),
+        Decision::Paused
+    );
+    // A stop is still reported before the pause.
+    assert_eq!(
+        Pace::default().next(&Outcome::Stop(StopReason::Permission), &fresh),
+        Decision::Stopped(StopReason::Permission)
+    );
+}
+
+#[test]
+fn unfinished_scan_pauses_on_battery_unless_active() {
+    let mut scanning = inputs(false, true);
+    scanning.scan = MailScanState::Scanning;
+    assert_eq!(
+        Pace::default().next(&Outcome::Unfinished { updated: 1 }, &scanning),
+        Decision::Paused
+    );
+    scanning.active = true;
+    assert_eq!(
+        Pace::default().next(&Outcome::Unfinished { updated: 1 }, &scanning),
+        after(2)
+    );
+    scanning.active = false;
+    scanning.on_battery = false;
+    assert_eq!(
+        Pace::default().next(&Outcome::Unfinished { updated: 1 }, &scanning),
+        after(2)
+    );
+    // A completed scan on battery keeps checking.
+    let complete = inputs(false, true);
+    assert_eq!(Pace::default().next(&caught_up(), &complete), after(900));
+}
+
+#[test]
+fn wake_checks_once_not_once_per_missed_tick() {
+    assert!(woke(secs(2 * 3600), secs(30)));
+    assert!(!woke(secs(31), secs(30)));
+    assert!(!woke(secs(90), secs(30)));
+    assert!(woke(secs(91), secs(30)));
+    assert!(!woke(secs(10), secs(30)));
+}
+
+#[test]
+fn classify_maps_every_provider_error() {
+    let rate = |seconds| Outcome::Throttled {
+        retry_after_seconds: seconds,
+    };
+    let stop = Outcome::Stop;
+    let gmail = |error| classify(&SyncError::Gmail(error));
+    let outlook = |error| classify(&SyncError::Outlook(error));
+
+    assert_eq!(gmail(GmailError::Network), Outcome::Network);
+    assert_eq!(gmail(GmailError::InvalidResponse), Outcome::Network);
+    assert_eq!(gmail(GmailError::TooLarge), Outcome::Network);
+    assert_eq!(gmail(GmailError::UnsupportedEncoding), Outcome::Network);
+    assert_eq!(gmail(GmailError::NotFound), Outcome::Network);
+    assert_eq!(
+        gmail(GmailError::RateLimited {
+            retry_after_seconds: Some(7)
+        }),
+        rate(Some(7))
+    );
+    assert_eq!(gmail(GmailError::SignIn), stop(StopReason::SignIn));
+    assert_eq!(gmail(GmailError::DomainPolicy), stop(StopReason::SignIn));
+    assert_eq!(gmail(GmailError::Permission), stop(StopReason::Permission));
+    assert_eq!(
+        gmail(GmailError::InvalidCheckpoint),
+        stop(StopReason::InvalidCheckpoint)
+    );
+    assert_eq!(
+        gmail(GmailError::WrongProvider),
+        stop(StopReason::MailboxChanged)
+    );
+
+    assert_eq!(outlook(OutlookError::Network), Outcome::Network);
+    assert_eq!(outlook(OutlookError::InvalidResponse), Outcome::Network);
+    assert_eq!(outlook(OutlookError::TooLarge), Outcome::Network);
+    assert_eq!(outlook(OutlookError::NotFound), Outcome::Network);
+    assert_eq!(outlook(OutlookError::SyncExpired), Outcome::Network);
+    assert_eq!(
+        outlook(OutlookError::RateLimited {
+            retry_after_seconds: None
+        }),
+        rate(None)
+    );
+    assert_eq!(outlook(OutlookError::SignIn), stop(StopReason::SignIn));
+    assert_eq!(
+        outlook(OutlookError::UnsupportedAccount),
+        stop(StopReason::SignIn)
+    );
+    assert_eq!(
+        outlook(OutlookError::Permission),
+        stop(StopReason::Permission)
+    );
+    assert_eq!(
+        outlook(OutlookError::InvalidCheckpoint),
+        stop(StopReason::InvalidCheckpoint)
+    );
+
+    assert_eq!(
+        classify(&SyncError::WrongMailbox("Gmail")),
+        stop(StopReason::MailboxChanged)
+    );
+}
+
+#[test]
+fn classify_maps_mail_layer_errors() {
+    let mail = |error: MailError| classify(&SyncError::Mail(error));
+    assert_eq!(
+        mail(CacheError::RevisionConflict.into()),
+        Outcome::Unfinished { updated: 0 }
+    );
+    assert_eq!(
+        classify(&SyncError::Gmail(GmailError::Mail(
+            CacheError::RevisionConflict.into()
+        ))),
+        Outcome::Unfinished { updated: 0 }
+    );
+    assert_eq!(
+        mail(CacheError::AuthorizationChanged.into()),
+        Outcome::Stop(StopReason::MailboxChanged)
+    );
+    assert_eq!(
+        mail(CacheError::HostChanged.into()),
+        Outcome::Stop(StopReason::MailboxChanged)
+    );
+    assert_eq!(mail(CacheError::CorruptRecord.into()), Outcome::Network);
+    assert_eq!(mail(MailError::Storage), Outcome::Network);
+    assert_eq!(mail(ConnectionError::Network.into()), Outcome::Network);
+    assert_eq!(
+        mail(ConnectionError::SignIn.into()),
+        Outcome::Stop(StopReason::SignIn)
+    );
+    assert_eq!(
+        mail(ConnectionError::MissingMailPermissions.into()),
+        Outcome::Stop(StopReason::Permission)
+    );
+    assert_eq!(
+        mail(ConnectionError::AccountMismatch.into()),
+        Outcome::Stop(StopReason::MailboxChanged)
+    );
+}

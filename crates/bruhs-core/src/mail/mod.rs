@@ -14,6 +14,7 @@ mod ownership;
 mod recovery_tests;
 #[cfg(test)]
 mod restore_tests;
+pub mod schedule;
 mod sync;
 #[cfg(test)]
 mod tests;
