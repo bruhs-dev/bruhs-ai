@@ -60,11 +60,11 @@ struct Script {
     scan_pages: usize,
     /// Threads the next history or delta page reports as changed.
     changed: Vec<String>,
-    /// Answer history or delta with 429 and this `Retry-After`.
+    /// Answer history, delta and scan pages with 429 and this `Retry-After`.
     throttle: Option<u64>,
-    /// Answer history or delta with 401.
+    /// Answer history, delta and scan pages with 401.
     sign_in: bool,
-    /// How long history and delta pages take.
+    /// How long history, delta and scan pages take.
     delay: Duration,
 }
 
@@ -184,11 +184,13 @@ fn gmail(route: &str, query: &HashMap<String, String>, script: &Script) -> Respo
                 .and_then(|token| token.strip_prefix('p'))
                 .and_then(|n| n.parse::<usize>().ok())
                 .unwrap_or(1);
-            let mut body = json!({"threads":[{"id":format!("t{number}")}]});
-            if number < script.scan_pages {
-                body["nextPageToken"] = json!(format!("p{}", number + 1));
-            }
-            ok(body)
+            page(script, || {
+                let mut body = json!({"threads":[{"id":format!("t{number}")}]});
+                if number < script.scan_pages {
+                    body["nextPageToken"] = json!(format!("p{}", number + 1));
+                }
+                body
+            })
         }
         thread => match thread.strip_prefix("/threads/") {
             Some(id) => ok(gmail_thread(id)),
@@ -506,6 +508,17 @@ impl Rig {
                 "nothing happened within {limit:?}"
             );
             self.step().await;
+        }
+    }
+}
+
+impl Rig {
+    /// Waits in real time, without moving the clock, until a request lands.
+    async fn arrived(&self, what: &str, done: impl Fn(&Hits) -> bool) {
+        let started = std::time::Instant::now();
+        while !done(&self.hits().await) {
+            assert!(started.elapsed() < secs(10), "{what} never arrived");
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 }
@@ -1080,6 +1093,79 @@ async fn an_invalid_checkpoint_stops_until_a_restart_writes_a_new_cursor() {
             .await;
         let status = rig.status(0).unwrap();
         assert_eq!((status.state, status.last_error), (MailCheckState::Waiting, None));
+    })
+    .await;
+}
+
+/// One hour, as a provider's `Retry-After`.
+const HOUR: u64 = 3600;
+
+#[tokio::test]
+async fn a_retry_delay_survives_manual_only_set_during_the_throttled_page() {
+    bounded(120, async {
+        let mut rig = Rig::new(ServiceProvider::Gmail).await;
+        rig.seed(0).await;
+        let seeded = rig.hits().await.checks("token-0");
+        rig.script(0, |script| {
+            script.throttle = Some(HOUR);
+            script.delay = secs(1);
+        });
+        let scheduler = rig.start().await;
+        rig.clock.advance(secs(30));
+        rig.arrived("the throttled page", |hits| hits.checks("token-0") > seeded)
+            .await;
+        // Manual-only arrives while the 429 is in flight, then is undone.
+        rig.runtime
+            .set_automatic(rig.mailbox(0), false)
+            .await
+            .unwrap();
+        rig.settle().await;
+        assert_eq!(rig.status(0).unwrap().state, MailCheckState::ManualOnly);
+        rig.runtime
+            .set_automatic(rig.mailbox(0), true)
+            .await
+            .unwrap();
+        rig.settle().await;
+        scheduler.check_now(rig.mailbox(0));
+        rig.run_for(secs(HOUR - 10)).await;
+        assert_eq!(rig.hits().await.checks("token-0"), seeded + 1);
+        let status = rig.status(0).unwrap();
+        assert_eq!(status.state, MailCheckState::Waiting);
+        assert!(status.next_check_ms.unwrap() - rig.now_ms() >= 9_000);
+        rig.script(0, |script| script.throttle = None);
+        rig.run_for(secs(20)).await;
+        assert_eq!(rig.hits().await.checks("token-0"), seeded + 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_retry_delay_survives_a_first_scan_paused_on_battery_during_the_throttled_page() {
+    bounded(120, async {
+        let mut rig = Rig::new(ServiceProvider::Gmail).await;
+        rig.script(0, |script| script.scan_pages = 4);
+        rig.sync(0).await.unwrap();
+        rig.script(0, |script| {
+            script.throttle = Some(HOUR);
+            script.delay = secs(1);
+        });
+        let scheduler = rig.start().await;
+        rig.clock.advance(secs(30));
+        rig.arrived("the throttled page", |hits| hits.scan_pages("token-0") > 1)
+            .await;
+        // On battery and not in use, the unfinished scan pauses; then AC returns.
+        rig.power.0.store(true, SeqCst);
+        rig.settle().await;
+        assert_eq!(rig.status(0).unwrap().state, MailCheckState::Paused);
+        rig.power.0.store(false, SeqCst);
+        scheduler.check_now(rig.mailbox(0));
+        rig.run_for(secs(HOUR - 10)).await;
+        assert_eq!(rig.hits().await.scan_pages("token-0"), 2);
+        assert_eq!(rig.status(0).unwrap().state, MailCheckState::Waiting);
+        // The retried page is the only one before the next 2 s page pause.
+        rig.script(0, |script| script.throttle = None);
+        rig.run_for(secs(11)).await;
+        assert_eq!(rig.hits().await.scan_pages("token-0"), 3);
     })
     .await;
 }

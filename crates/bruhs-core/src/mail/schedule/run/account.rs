@@ -218,11 +218,19 @@ impl AccountTask {
                 cursor: self.cursor().await.unwrap_or_default(),
             };
         }
-        let inputs = self.inputs().await;
+        let mut inputs = self.inputs().await;
+        let floor = matches!(outcome, Outcome::Throttled { .. } | Outcome::Yielded);
+        if floor {
+            // A retry delay or busy yield outlasts the gates: decide it as if
+            // they passed, so the throttle count advances and the floor is
+            // kept. The loop's own gate still pauses until they do.
+            inputs.automatic = true;
+            inputs.scan = MailScanState::Complete;
+        }
         match pace.next(&outcome, &inputs) {
             Decision::After(wait) => Plan::Due {
                 at: now + wait,
-                skippable: !matches!(outcome, Outcome::Throttled { .. } | Outcome::Yielded),
+                skippable: !floor,
             },
             // Resume as soon as the setting, power or scan allows.
             Decision::Paused | Decision::ManualOnly => Plan::Due {
