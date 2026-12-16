@@ -1447,6 +1447,31 @@ async fn outlook_scan_state_follows_the_checkpoint() {
     drop(session);
 }
 
+#[tokio::test]
+async fn outlook_restart_keeps_an_unfinished_first_scan_scanning() {
+    use MailScanState::Scanning;
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    f.profile().await;
+    let mut checkpoint = f.delta(&session, "unused");
+    checkpoint["state"] = json!({"phase":"full","run_id":"run","next":null,"seen":[]});
+    f.seed(&session, "saved", Some(checkpoint)).await;
+    assert_eq!(f.scan(&session).await, Scanning);
+    f.reply(
+        "mailFolders",
+        &[],
+        json!({"value":[{"id":"folder-inbox","childFolderCount":0}]}),
+    )
+    .await;
+    // Restarting mid-scan begins a new first scan, not a rescan of a
+    // finished one: automatic checks must still treat it as unfinished.
+    f.client.restart_sync_page(&session).await.unwrap();
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_ne!(saved["state"]["run_id"], "run", "{saved}");
+    assert_eq!(f.scan(&session).await, Scanning);
+    drop(session);
+}
+
 #[test]
 fn outlook_scan_state_reads_checkpoints_saved_before_the_scanned_flag() {
     use MailScanState::{Complete, NotStarted, Scanning};

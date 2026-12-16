@@ -972,6 +972,27 @@ async fn gmail_scan_state_follows_the_checkpoint() {
 }
 
 #[tokio::test]
+async fn gmail_restart_keeps_an_unfinished_first_scan_scanning() {
+    use bruhs_models::mail::MailScanState::Scanning;
+    let f = Fixture::new().await;
+    let active = f.session().await;
+    reply(
+        &f.server,
+        "profile",
+        json!({"emailAddress":"you@example.test","historyId":"100"}),
+    )
+    .await;
+    two_page_scan(&f.server).await;
+    f.client.sync_page(&active).await.unwrap();
+    assert_eq!(scan(&f.runtime, &active).await, Scanning);
+    // Restarting mid-scan begins a new first scan, not a rescan of a
+    // finished one: automatic checks must still treat it as unfinished.
+    f.client.restart_sync_page(&active).await.unwrap();
+    assert_eq!(scan(&f.runtime, &active).await, Scanning);
+    drop(active);
+}
+
+#[tokio::test]
 async fn gmail_scan_state_survives_reauthorization_but_not_an_unfinished_first_scan() {
     use bruhs_models::mail::MailScanState::{Complete, Scanning};
     for (previous, expected) in [(true, Complete), (false, Scanning)] {
