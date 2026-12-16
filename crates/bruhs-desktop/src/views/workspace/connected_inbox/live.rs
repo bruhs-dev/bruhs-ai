@@ -25,6 +25,8 @@ pub(super) struct LiveState {
     pub(super) pane: Option<Pane>,
     /// Where the rows were last drawn.
     pub(super) drawn: Rc<RefCell<DrawnRows>>,
+    /// The thread open in the last frame drawn.
+    shown_thread: Option<String>,
     /// Another mailbox changed: the account chips' thread counts are out of
     /// date until the next Refresh reads the mailboxes again.
     pub(super) snapshot_stale: bool,
@@ -47,55 +49,115 @@ pub(super) enum Pane {
     List,
 }
 
-/// The rows as the last frame laid them out.
+/// The rows as the last frame laid them out, and the row the next frame
+/// keeps in place.
 #[derive(Default)]
 pub(super) struct DrawnRows {
     ids: Rc<[String]>,
     bounds: Vec<Bounds<Pixels>>,
+    /// A row the next frame shows at this window top, as near as its pane
+    /// allows.
+    keep: Option<(String, Pixels)>,
 }
 
-/// The first row in view, when the pane is scrolled more than one row
-/// down: its index and thread id, and its height.
-struct Anchor {
-    index: usize,
+/// A row in view, by thread id, and where the last frame drew it.
+struct Seen {
     id: String,
-    height: Pixels,
+    bounds: Bounds<Pixels>,
 }
 
 impl DrawnRows {
-    /// The first row fully in view that `kept` still has, unless `scroll`
-    /// is within one row of its top.
-    fn anchor(&self, scroll: &ScrollHandle, kept: impl Fn(&str) -> bool) -> Option<Anchor> {
-        let height = self.bounds.first()?.size.height;
-        if -scroll.offset().y <= height {
-            return None;
-        }
-        let view = scroll.bounds();
+    /// The first row fully inside `view` that `kept` accepts.
+    fn first_in(&self, view: Bounds<Pixels>, kept: impl Fn(&str) -> bool) -> Option<Seen> {
         let slack = window_px(0.5);
         self.ids
             .iter()
             .zip(&self.bounds)
-            .enumerate()
-            .find(|(_, (id, row))| {
+            .find(|(id, row)| {
                 row.top() >= view.top() - slack && row.bottom() <= view.bottom() + slack && kept(id)
             })
-            .map(|(index, (id, row))| Anchor {
-                index,
+            .map(|(id, row)| Seen {
                 id: id.clone(),
-                height: row.size.height,
+                bounds: *row,
             })
     }
 
-    /// A frame laid out `ids`' rows at `bounds`.
-    pub(super) fn prepainted(&mut self, ids: &Rc<[String]>, mut bounds: Vec<Bounds<Pixels>>) {
+    /// The first row fully in view that `kept` accepts, unless `scroll` is
+    /// within one row of its top.
+    fn anchor(&self, scroll: &ScrollHandle, kept: impl Fn(&str) -> bool) -> Option<Seen> {
+        let height = self.bounds.first()?.size.height;
+        if -scroll.offset().y <= height {
+            return None;
+        }
+        self.first_in(scroll.bounds(), kept)
+    }
+
+    /// The row to keep in place when the rows move to another pane:
+    /// `preferred` if it showed in `view`, else the first row in view.
+    fn moving(&self, view: Bounds<Pixels>, preferred: Option<&str>) -> Option<(String, Pixels)> {
+        preferred
+            .and_then(|preferred| {
+                self.ids
+                    .iter()
+                    .zip(&self.bounds)
+                    .find(|(id, row)| {
+                        id.as_str() == preferred
+                            && row.bottom() > view.top()
+                            && row.top() < view.bottom()
+                    })
+                    .map(|(id, row)| (id.clone(), row.top()))
+            })
+            .or_else(|| {
+                self.first_in(view, |_| true)
+                    .map(|seen| (seen.id, seen.bounds.top()))
+            })
+    }
+
+    /// A frame laid out `ids`' rows at `bounds`, scrolling with `scroll`.
+    /// A row to keep that it drew elsewhere scrolls back, and the next
+    /// frame draws it there.
+    pub(super) fn prepainted(
+        &mut self,
+        ids: &Rc<[String]>,
+        mut bounds: Vec<Bounds<Pixels>>,
+        scroll: Option<&ScrollHandle>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         bounds.truncate(ids.len());
         self.ids = ids.clone();
         self.bounds = bounds;
+        let (Some(scroll), Some((id, top))) = (scroll, self.keep.take()) else {
+            return;
+        };
+        let Some(row) = ids
+            .iter()
+            .position(|row| *row == id)
+            .and_then(|index| self.bounds.get(index))
+        else {
+            return;
+        };
+        // In view, below the pane's top and above its bottom.
+        let view = scroll.bounds();
+        let lowest = (view.bottom() - row.size.height).max(view.top());
+        let shift = top.max(view.top()).min(lowest) - row.top();
+        if shift.abs() > window_px(0.5) {
+            let scroll = scroll.clone();
+            window.defer(cx, move |window, _| {
+                let (offset, max) = (scroll.offset(), scroll.max_offset().y);
+                scroll.set_offset(point(
+                    offset.x,
+                    (offset.y + shift).clamp(-max, Pixels::ZERO),
+                ));
+                window.refresh();
+            });
+        }
     }
 
     fn clear(&mut self) {
         self.ids = Rc::from([]);
         self.bounds.clear();
+        self.keep = None;
     }
 }
 
@@ -321,28 +383,26 @@ impl ConnectedInbox {
             return;
         }
         if let (Some(pane), Some(shown)) = (self.live.pane, &self.rows) {
-            let shown: HashSet<&str> = shown
-                .rows
-                .iter()
-                .map(|row| row.external_id.as_str())
-                .collect();
-            let position = |id: &str| page.rows.iter().position(|row| row.external_id == id);
+            let old = |id: &str| shown.rows.iter().position(|row| row.external_id == id);
+            let new = |id: &str| page.rows.iter().position(|row| row.external_id == id);
             let scroll = self.pane_scroll(pane).clone();
-            let drawn = self.live.drawn.borrow();
-            if let Some((anchor, index)) = drawn
-                .anchor(&scroll, |id| position(id).is_some())
-                .and_then(|anchor| position(&anchor.id).map(|index| (anchor, index)))
+            let mut drawn = self.live.drawn.borrow_mut();
+            // The last frame may predate the shown rows (updates while the
+            // view is hidden), so indexes come from the rows, not the frame.
+            if let Some((from, to, seen)) = drawn
+                .anchor(&scroll, |id| old(id).is_some() && new(id).is_some())
+                .and_then(|seen| Some((old(&seen.id)?, new(&seen.id)?, seen)))
             {
-                self.live.new_above += page.rows[..index]
+                self.live.new_above += page.rows[..to]
                     .iter()
-                    .filter(|row| !shown.contains(row.external_id.as_str()))
+                    .filter(|row| old(&row.external_id).is_none())
                     .count();
-                // Every row is one height (three single lines), so the offset
-                // that keeps it in place is known before the next layout, and
-                // no frame draws the rows shifted.
-                let moved = anchor.height * (index.to_f32_lossy() - anchor.index.to_f32_lossy());
+                // Rows are one height (three single lines), so the offset is
+                // known before the next layout; that frame corrects a miss.
+                let moved = seen.bounds.size.height * (to.to_f32_lossy() - from.to_f32_lossy());
                 let offset = scroll.offset();
                 scroll.set_offset(point(offset.x, (offset.y - moved).min(Pixels::ZERO)));
+                drawn.keep = Some((seen.id, seen.bounds.top()));
             }
         }
         self.rows = Some(page);
@@ -357,17 +417,29 @@ impl ConnectedInbox {
     }
 
     /// The frame about to be drawn shows the rows in `pane`, or hides them.
-    /// Another pane, or its top, ends the marker.
+    /// Its top ends the marker, and so does hiding the rows.
     pub(super) fn show_rows_in(&mut self, pane: Option<Pane>) {
-        if self.live.pane != pane {
-            self.live.pane = pane;
-            self.live.new_above = 0;
-            if pane.is_none() {
+        let open = self.selected_thread.clone();
+        let was_open = std::mem::replace(&mut self.live.shown_thread, open.clone());
+        let old = std::mem::replace(&mut self.live.pane, pane);
+        match (old, pane) {
+            (old, new) if old == new => {
+                if new.is_some_and(|new| self.pane_scroll(new).offset().y >= -window_px(0.5)) {
+                    self.live.new_above = 0;
+                }
+            }
+            // Opening a thread in split view or going Back: the opened (or
+            // last open) row stays where it was on screen.
+            (Some(old), Some(_)) => {
+                let view = self.pane_scroll(old).bounds();
+                let mut drawn = self.live.drawn.borrow_mut();
+                drawn.keep = drawn.moving(view, open.or(was_open).as_deref());
+            }
+            (_, None) => {
+                self.live.new_above = 0;
                 self.live.drawn.borrow_mut().clear();
             }
-        }
-        if pane.is_some_and(|pane| self.pane_scroll(pane).offset().y >= -window_px(0.5)) {
-            self.live.new_above = 0;
+            (None, Some(_)) => self.live.new_above = 0,
         }
     }
 

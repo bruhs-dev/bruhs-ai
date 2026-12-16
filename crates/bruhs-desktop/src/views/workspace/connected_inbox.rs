@@ -116,6 +116,8 @@ pub(super) struct ConnectedInbox {
     notice: Option<String>,
     feedback_scroll: ScrollHandle,
     feedback_focus: FocusHandle,
+    /// Each row's focus, by thread id.
+    row_focus: RefCell<std::collections::HashMap<String, FocusHandle>>,
     /// `desktop-mail-scroll`: the whole page, unless split view is open.
     page_scroll: ScrollHandle,
     /// The row list beside an open thread in split view.
@@ -209,6 +211,7 @@ impl ConnectedInbox {
             notice: None,
             feedback_scroll: ScrollHandle::new(),
             feedback_focus: cx.focus_handle(),
+            row_focus: RefCell::default(),
             page_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
             reader_scroll: ScrollHandle::new(),
@@ -1071,6 +1074,9 @@ impl ConnectedInbox {
             .map(|row| row.external_id.clone())
             .collect();
         let drawn = self.live.drawn.clone();
+        let scroll = self.live.pane.map(|pane| self.pane_scroll(pane).clone());
+        let mut focus = self.row_focus.borrow_mut();
+        focus.retain(|id, _| ids.contains(id));
         div().flex().flex_col().gap_2()
             .children(self.render_new_mail(cx))
             .when(self.rows_loading, |el| {
@@ -1084,17 +1090,25 @@ impl ConnectedInbox {
                     .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .on_children_prepainted(move |bounds, _, _| {
-                        drawn.borrow_mut().prepainted(&ids, bounds);
+                    .on_children_prepainted(move |bounds, window, cx| {
+                        drawn
+                            .borrow_mut()
+                            .prepainted(&ids, bounds, scroll.as_ref(), window, cx);
                     })
                     .children(self.rows.iter().flat_map(|page| &page.rows).map(|row| {
                         let card = &row.card;
                         let id = row.external_id.clone();
                         let keyboard_id = id.clone();
+                        // Its own handle, not element state: split view moves
+                        // the rows to another parent, which would drop focus.
+                        let row_focus = focus
+                            .entry(id.clone())
+                            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                            .clone();
                         div()
                             .id(("mail-row", element_key(&card.id)))
                             .role(Role::Button)
-                            .tab_index(0)
+                            .track_focus(&row_focus)
                             .debug_selector(move || {
                                 format!("desktop-mail-row-{}", element_key(&keyboard_id))
                             })
@@ -1129,7 +1143,7 @@ impl ConnectedInbox {
                                             } else {
                                                 FontWeight::NORMAL
                                             })
-                                            .child(card.sender.clone()),
+                                            .child(one_line(&card.sender)),
                                     )
                                     .child(meta(inbox_ui::inbox_date(card.message_at_ms))),
                             )
@@ -1137,10 +1151,10 @@ impl ConnectedInbox {
                                 if card.subject.is_empty() {
                                     "No subject".into()
                                 } else {
-                                    card.subject.clone()
+                                    one_line(&card.subject)
                                 },
                             ))
-                            .child(meta(card.preview.clone()).truncate())
+                            .child(meta(one_line(&card.preview)).truncate())
                             .map(|el| {
                                 on_press_view(el, cx, move |this, _window, cx| {
                                     this.action(Action::Thread(id.clone()), cx)
@@ -1718,6 +1732,15 @@ impl ConnectedInbox {
                     .child(self.button("desktop-mail-remove-confirm", "Confirm remove", Action::ConfirmRemoveSaved, !syncing && !self.removing_mailbox, cx))
                     .child(self.button("desktop-mail-remove-cancel", "Cancel", Action::CancelRemoveSaved, !self.removing_mailbox, cx)))
             })
+    }
+}
+
+/// `text` on one line: gpui breaks a line at every `\n`, even truncated.
+fn one_line(text: &str) -> SharedString {
+    if text.contains(['\n', '\r']) {
+        text.replace(['\n', '\r'], " ").into()
+    } else {
+        SharedString::from(text.to_owned())
     }
 }
 

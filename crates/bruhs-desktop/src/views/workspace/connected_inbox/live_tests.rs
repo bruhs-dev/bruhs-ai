@@ -6,8 +6,8 @@ use crate::{app_state::DesktopState, server_client::ServerClient};
 use bruhs_models::{connections::ServiceProvider, mail::*, AppView, InboxFilter, InboxMessage};
 use bruhs_ui::zoom::px;
 use gpui::{
-    point, size, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext,
-    VisualTestContext,
+    point, size, Entity, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, ScrollHandle,
+    TestAppContext, VisualTestContext,
 };
 use std::{cell::Cell, rc::Rc, sync::atomic::Ordering as AtomicOrdering};
 
@@ -981,4 +981,189 @@ async fn loading_other_rows_clears_the_marker(cx: &mut TestAppContext) {
     cx.condition(&mail, |view, _| !view.test_loading()).await;
     cx.run_until_parked();
     assert_eq!(marker(&mail, cx), None);
+}
+
+/// A key press as the app gets it: gpui clicks a focused button on key up.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).expect("keystroke");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+}
+
+/// Sixty threads with thread-a, the one the fixture can open, at `at`.
+fn sixty_with_a(at: usize) -> Vec<String> {
+    let mut threads = sixty();
+    threads[at] = "thread-a".into();
+    threads
+}
+
+fn top_of(cx: &mut VisualTestContext, external: &str) -> Pixels {
+    cx.debug_bounds(row_selector(external)).unwrap().top()
+}
+
+fn assert_near(actual: Pixels, wanted: Pixels, what: &str) {
+    assert!(
+        (actual - wanted).abs() <= px(1.0),
+        "{what}: {actual:?}, wanted {wanted:?}"
+    );
+}
+
+/// The shown page with `added` in front, at `revision`.
+fn page_with(
+    mail: &Entity<ConnectedInbox>,
+    cx: &mut VisualTestContext,
+    revision: i64,
+    added: &[&str],
+) -> MailThreadsPage {
+    let mut page = mail.read_with(cx, |view, _| view.rows.clone().unwrap());
+    let base = page.rows[0].clone();
+    page.revision = revision;
+    page.rows = added
+        .iter()
+        .map(|id| row(&base, id))
+        .chain(page.rows)
+        .collect();
+    page.total_matches = u64::try_from(page.rows.len()).unwrap();
+    page
+}
+
+/// Two updates applied before any frame draws (the view hidden, say) move
+/// the list by both, not by the first twice.
+#[gpui::test]
+async fn updates_applied_between_frames_add_up(cx: &mut TestAppContext) {
+    let (mail, _server, cx) = live_inbox_with(cx, SPLIT, &names(&sixty())).await;
+    open_thread_a(&mail, cx).await;
+    scroll_row_to_top(&mail, cx, Pane::List, "thread-20");
+    let before = top_of(cx, "thread-20");
+    let height = cx
+        .debug_bounds(row_selector("thread-20"))
+        .unwrap()
+        .size
+        .height;
+    let list = |view: &ConnectedInbox| view.list_scroll.clone();
+    let offset = offset_of(&mail, cx, list);
+
+    let first = page_with(&mail, cx, 2, &["new-0"]);
+    let mut second = first.clone();
+    second.revision = 3;
+    second.rows.insert(0, row(&first.rows[0], "new-1"));
+    // Read inside the update: leaving it flushes effects, which draws.
+    let unframed = mail.update(cx, |view, cx| {
+        view.apply_live_rows(first, cx);
+        view.apply_live_rows(second, cx);
+        view.list_scroll.offset().y
+    });
+    assert_near(unframed, offset - height * 2.0, "the offset before a frame");
+    cx.run_until_parked();
+    assert_near(top_of(cx, "thread-20"), before, "thread-20");
+    assert_eq!(marker(&mail, cx).as_deref(), Some("2 new"));
+}
+
+/// A line break in a subject or sender keeps the row one line high.
+#[gpui::test]
+async fn a_line_break_in_a_subject_or_sender_stays_on_one_line(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox_with(cx, SPLIT, &["thread-a", "thread-b"]).await;
+    let page = {
+        let mut page = server.live.rows.lock().unwrap();
+        page.revision = 2;
+        page.rows[0].card.subject = "First line\nSecond line\r\nThird".into();
+        page.rows[0].card.sender = "Zoë\nZ".into();
+        page.clone()
+    };
+    mail.update(cx, |view, cx| view.apply_live_rows(page, cx));
+    cx.run_until_parked();
+    let (a, b) = (
+        cx.debug_bounds(row_selector("thread-a")).unwrap(),
+        cx.debug_bounds(row_selector("thread-b")).unwrap(),
+    );
+    assert_eq!(a.size.height, b.size.height);
+}
+
+/// New rows above whose subject would wrap onto two lines: the row in view
+/// still holds.
+#[gpui::test]
+async fn new_rows_with_two_line_subjects_keep_the_visible_row_in_place(cx: &mut TestAppContext) {
+    let threads = sixty();
+    let (mail, server, cx) = live_inbox_with(cx, SPLIT, &names(&threads)).await;
+    open_thread_a(&mail, cx).await;
+    scroll_row_to_top(&mail, cx, Pane::List, "thread-20");
+    let before = top_of(cx, "thread-20");
+    serve(&server, 2, &names(&with_new(&["new-0", "new-1"], &threads)));
+    for row in &mut server.live.rows.lock().unwrap().rows[..2] {
+        row.card.subject = "A subject\nthat breaks".into();
+    }
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| {
+        view.rows.as_ref().is_some_and(|rows| rows.revision == 2) && !view.live.in_flight
+    })
+    .await;
+    cx.run_until_parked();
+    assert_near(top_of(cx, "thread-20"), before, "thread-20");
+    assert_eq!(marker(&mail, cx).as_deref(), Some("2 new"));
+}
+
+/// Enter on a row opens its thread in split view, which moves the rows
+/// into their own column; focus stays on the row, so Tab goes on to the
+/// next one.
+#[gpui::test]
+async fn opening_a_thread_by_keyboard_keeps_focus_on_its_row(cx: &mut TestAppContext) {
+    let threads = sixty_with_a(5);
+    let (mail, _server, cx) = live_inbox_with(cx, SPLIT, &names(&threads)).await;
+    cx.update(|window, _| window.activate_window());
+    let row_four = cx.debug_bounds(row_selector("thread-04")).unwrap();
+    cx.simulate_mouse_down(row_four.center(), MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    press(cx, "tab");
+    press(cx, "enter");
+    cx.condition(&mail, |view, _| {
+        view.thread.is_some() && !view.thread_loading
+    })
+    .await;
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("desktop-mail-list-scroll").is_some(),
+        "split view"
+    );
+    press(cx, "tab");
+    press(cx, "enter");
+    mail.read_with(cx, |view, _| {
+        assert_eq!(view.selected_thread.as_deref(), Some("thread-06"));
+    });
+}
+
+/// Opening a thread from a scrolled list at 1280 px keeps the clicked row
+/// where it was; Back keeps it too, after scrolling the list column.
+#[gpui::test]
+async fn opening_and_closing_a_thread_keeps_the_list_in_place(cx: &mut TestAppContext) {
+    let threads = sixty_with_a(40);
+    let (mail, _server, cx) = live_inbox_with(cx, SPLIT, &names(&threads)).await;
+    scroll_row_to_top(&mail, cx, Pane::Page, "thread-36");
+    let before = top_of(cx, "thread-a");
+    let row = cx.debug_bounds(row_selector("thread-a")).unwrap();
+    cx.simulate_click(row.center(), Modifiers::default());
+    cx.condition(&mail, |view, _| {
+        view.thread.is_some() && !view.thread_loading
+    })
+    .await;
+    cx.run_until_parked();
+    let list = cx.debug_bounds("desktop-mail-list-scroll").unwrap();
+    let opened = cx.debug_bounds(row_selector("thread-a")).unwrap();
+    assert!(
+        opened.top() >= list.top() && opened.bottom() <= list.bottom(),
+        "the clicked row is in view"
+    );
+    assert_near(opened.top(), before, "after opening");
+
+    wheel(cx, "desktop-mail-list-scroll", -90.0);
+    let scrolled = top_of(cx, "thread-a");
+    let back = cx.debug_bounds("desktop-mail-back").unwrap();
+    cx.simulate_click(back.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("desktop-mail-list-scroll").is_none());
+    assert_near(top_of(cx, "thread-a"), scrolled, "after Back");
 }
