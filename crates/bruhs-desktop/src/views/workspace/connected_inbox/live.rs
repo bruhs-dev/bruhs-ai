@@ -83,6 +83,12 @@ impl Counts {
         self.task = None;
     }
 
+    /// No read is waiting or out.
+    #[cfg(test)]
+    pub(super) const fn idle(&self) -> bool {
+        !self.busy
+    }
+
     /// Tests read the counts as soon as a hint asks.
     #[cfg(test)]
     pub(super) fn set_every(&mut self, every: Duration) {
@@ -323,6 +329,7 @@ impl ConnectedInbox {
                 self.live.relaxed = true;
                 self.live.hinted = 0;
                 self.live_change(cx);
+                self.recount(cx);
             }
             MailStreamEvent::MailboxChanged(changed) => {
                 self.count_changed(&changed, cx);
@@ -351,6 +358,19 @@ impl ConnectedInbox {
             return;
         }
         self.live.counts.wanted.insert(changed.mailbox_id.clone());
+        self.read_counts(cx);
+    }
+
+    /// Every listed mailbox's chip count may be out of date, whatever its
+    /// revision: the server may have started over at lower ones. The read
+    /// stores its revisions, so later hints count from them.
+    fn recount(&mut self, cx: &mut Context<'_, Self>) {
+        let listed = self
+            .snapshot
+            .iter()
+            .flat_map(|snapshot| &snapshot.mailboxes)
+            .map(|row| row.mailbox_id.clone());
+        self.live.counts.wanted.extend(listed);
         self.read_counts(cx);
     }
 

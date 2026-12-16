@@ -78,8 +78,21 @@ async fn live_inbox_with<'a>(
         browses() == 2 && !view.live.in_flight && !view.live.queued
     })
     .await;
-    cx.run_until_parked();
+    counts_settled(&mail, cx);
     (mail, server, cx)
+}
+
+/// Waits for the account counts read the stream's opening began. A read
+/// that changes no count draws nothing, so this polls.
+fn counts_settled(mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext) {
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if mail.read_with(cx, |view, _| view.live.counts.idle()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the account counts were read");
 }
 
 async fn open_thread_a(mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext) {
@@ -2051,6 +2064,37 @@ async fn losing_the_server_moves_no_row(cx: &mut TestAppContext) {
     assert!(!unavailable_drawn(cx));
 }
 
+/// After a reconnect to a server whose revisions started over, the chips
+/// follow its counts, and later hints count from its revisions.
+#[gpui::test]
+async fn chip_counts_follow_a_server_that_started_over(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    server.live.set_counts("mailbox-b", 10, 10);
+    server.live.push(&changed_in("mailbox-b", 10));
+    cx.condition(&mail, |view, _| {
+        view.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.mailboxes[1].threads == 10)
+    })
+    .await;
+    server.live.set_counts("mailbox-b", 2, 3);
+    server.live.push(&MailStreamEvent::StreamOpened);
+    cx.condition(&mail, |view, _| {
+        view.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.mailboxes[1].threads == 3)
+    })
+    .await;
+    server.live.set_counts("mailbox-b", 3, 4);
+    server.live.push(&changed_in("mailbox-b", 3));
+    cx.condition(&mail, |view, _| {
+        view.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.mailboxes[1].threads == 4)
+    })
+    .await;
+}
+
 /// Once page 2 offers New mail, later hints read page 2 no more.
 #[gpui::test]
 async fn page_two_is_compared_no_more_once_it_offers_new_mail(cx: &mut TestAppContext) {
@@ -2071,3 +2115,4 @@ async fn page_two_is_compared_no_more_once_it_offers_new_mail(cx: &mut TestAppCo
     assert_eq!(server.browse_count(), browses);
     assert!(cx.debug_bounds("desktop-mail-new-mail").is_some());
 }
+
