@@ -2029,9 +2029,7 @@ async fn the_removed_notice_moves_nothing_in_a_short_thread_in_single_view(
 }
 
 #[gpui::test]
-async fn the_removed_notice_moves_nothing_in_a_short_thread_in_split_view(
-    cx: &mut TestAppContext,
-) {
+async fn the_removed_notice_moves_nothing_in_a_short_thread_in_split_view(cx: &mut TestAppContext) {
     removed_notice_in_a_short_thread(cx, true).await;
 }
 
@@ -2115,4 +2113,3 @@ async fn page_two_is_compared_no_more_once_it_offers_new_mail(cx: &mut TestAppCo
     assert_eq!(server.browse_count(), browses);
     assert!(cx.debug_bounds("desktop-mail-new-mail").is_some());
 }
-
