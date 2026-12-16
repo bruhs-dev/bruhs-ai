@@ -70,6 +70,7 @@ class Campaign:
             "BRUHS_CAPTURE_TOKEN_FILE": str(self.home / "missing-capture-token"),
             "BRUHS_SERVER_TOKEN_FILE": str(self.home / "owner-token"),
             "BRUHS_FIXTURE_LOG": str(self.calls),
+            "BRUHS_MAIL_AUTO_SYNC": "0",
             "RUST_LOG": "bruhs_server=info", "RUST_BACKTRACE": "1",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
         }
