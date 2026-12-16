@@ -29,8 +29,6 @@ pub(super) struct LiveState {
     pub(super) drawn: Rc<RefCell<DrawnRows>>,
     /// The thread open in the last frame drawn.
     shown_thread: Option<String>,
-    /// The live strips the last frame drew.
-    pub(super) strips: Option<Strips>,
     /// The account chips' thread counts, read again after hints.
     pub(super) counts: Counts,
     /// The newest revision a hint on this connection announced for the
@@ -101,14 +99,13 @@ pub(super) enum Pane {
 
 /// The height of a live strip: "New mail" above the rows, or the removed
 /// notice above the reader. A strip sits outside the scroll it heads, so
-/// Tab reaches it first and showing it moves nothing the reader sees.
+/// Tab reaches it first. Its slot is kept, empty, wherever it can show, so
+/// filling it moves nothing the reader sees.
 pub(super) const LIVE_STRIP_PX: f32 = 44.0;
 
-/// The scrolls a frame draws a live strip above.
+/// The scrolls a frame keeps a live strip's slot above.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(super) struct Strips {
-    /// Split view, where the rows and the reader scroll on their own.
-    split: bool,
     /// Above `desktop-mail-scroll`, which holds the rows or the thread.
     pub(super) page: bool,
     /// Above the split view's list column.
@@ -698,43 +695,19 @@ impl ConnectedInbox {
         focus.retain(|id, _| ids.contains(&id.as_str()));
     }
 
-    /// The strips the frame about to be drawn shows, for rows in `pane` (in
-    /// split view when `split`). A strip that appears takes its height from
-    /// the top of the scroll below it, so that scroll moves its content up as
-    /// much and nothing in view moves; one that goes moves it back. A layout
-    /// change between single and split view moves things anyway.
-    pub(super) fn place_strips(&mut self, pane: Option<Pane>, split: bool) -> Strips {
-        let new_mail = self.live.new_mail && pane.is_some();
-        let notice =
-            self.live.removed_notice.is_some() && self.thread.is_some() && !self.thread_loading;
+    /// The slots the frame about to be drawn keeps for live strips, in
+    /// split view when `split`. Only the user's own steps change them: "New
+    /// mail" can show on a later page or a search, the removed notice
+    /// whenever a thread is open.
+    pub(super) fn strips(&self, split: bool) -> Strips {
+        let new_mail = !self.live_list_mode();
+        let notice = self.selected_thread.is_some();
         // In single view the page shows the rows or the open thread.
-        let now = Strips {
-            split,
-            page: !split && (new_mail || notice),
+        Strips {
+            page: !split && (notice || new_mail),
             list: split && new_mail,
             reader: split && notice,
-        };
-        let Some(before) = self.live.strips.replace(now) else {
-            return now;
-        };
-        if before.split != now.split {
-            return now;
         }
-        let height = px(LIVE_STRIP_PX);
-        for (was, is, scroll) in [
-            (before.page, now.page, &self.page_scroll),
-            (before.list, now.list, &self.list_scroll),
-            (before.reader, now.reader, &self.reader_scroll),
-        ] {
-            let shift = match (was, is) {
-                (false, true) => -height,
-                (true, false) => height,
-                _ => continue,
-            };
-            let offset = scroll.offset();
-            scroll.set_offset(point(offset.x, (offset.y + shift).min(Pixels::ZERO)));
-        }
-        now
     }
 
     /// The marker's click: back to the top, where the new threads are.
@@ -857,7 +830,8 @@ impl ConnectedInbox {
     }
 
     pub(super) fn render_removed_notice(&self) -> Option<impl IntoElement> {
-        self.live.removed_notice.map(|provider| {
+        let shown = self.thread.is_some() && !self.thread_loading;
+        self.live.removed_notice.filter(|_| shown).map(|provider| {
             div()
                 .debug_selector(|| "desktop-mail-thread-removed".into())
                 .child(status(removed_notice(provider)))
@@ -865,7 +839,8 @@ impl ConnectedInbox {
     }
 }
 
-/// The fixed row a live strip's button or notice sits in.
+/// The fixed row a live strip's button or notice sits in, empty space of
+/// the same height while it has neither.
 pub(super) fn live_strip() -> Div {
     div()
         .flex_shrink_0()

@@ -1912,3 +1912,113 @@ async fn the_view_the_app_builds_follows_the_stream(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds(row_selector("thread-c")).is_some());
 }
+
+/// Tall windows, so a short page or thread doesn't fill its scroll.
+const SINGLE_TALL: (f32, f32) = (800.0, 1400.0);
+const SPLIT_TALL: (f32, f32) = (1280.0, 1400.0);
+
+/// Where the last frame drew each of `selectors`.
+fn tops(cx: &mut VisualTestContext, selectors: &[&'static str]) -> Vec<Pixels> {
+    selectors
+        .iter()
+        .map(|selector| {
+            cx.debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is drawn"))
+                .top()
+        })
+        .collect()
+}
+
+fn assert_tops(cx: &mut VisualTestContext, selectors: &[&'static str], before: &[Pixels]) {
+    for ((selector, before), after) in selectors.iter().zip(before).zip(tops(cx, selectors)) {
+        assert_near(after, *before, selector);
+    }
+}
+
+/// Applies a search; the fixture serves the same rows for it.
+async fn search(mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext) {
+    mail.update_in(cx, |view, window, cx| {
+        view.query
+            .update(cx, |input, cx| input.set_value("zoë", window, cx));
+        view.action(Action::Search, cx);
+    });
+    cx.condition(mail, |view, _| !view.test_loading()).await;
+    cx.run_until_parked();
+}
+
+/// A search with two results, too few to scroll, beside thread-a in split
+/// view: a hint that changes them offers New mail and moves no row.
+async fn new_mail_on_a_short_search(cx: &mut TestAppContext, split: bool) {
+    let window = if split { SPLIT_TALL } else { SINGLE_TALL };
+    let (mail, server, cx) = live_inbox_with(cx, window, &["thread-a", "thread-b"]).await;
+    search(&mail, cx).await;
+    if split {
+        open_thread_a(&mail, cx).await;
+        assert!(cx.debug_bounds("desktop-mail-list-scroll").is_some());
+    }
+    let rows = [row_selector("thread-a"), row_selector("thread-b")];
+    let before = tops(cx, &rows);
+    serve(&server, 2, &["thread-c", "thread-a", "thread-b"]);
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| view.live.new_mail && !view.live.in_flight)
+        .await;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("desktop-mail-new-mail").is_some());
+    assert_tops(cx, &rows, &before);
+}
+
+#[gpui::test]
+async fn new_mail_on_a_short_search_moves_no_row_in_single_view(cx: &mut TestAppContext) {
+    new_mail_on_a_short_search(cx, false).await;
+}
+
+#[gpui::test]
+async fn new_mail_on_a_short_search_moves_no_row_in_split_view(cx: &mut TestAppContext) {
+    new_mail_on_a_short_search(cx, true).await;
+}
+
+/// thread-a keeps only its newest message.
+fn one_message(server: &Server) {
+    let mut thread = server.live.thread.lock().unwrap();
+    let thread = thread.as_mut().unwrap();
+    let last = thread.conversation.messages.pop().unwrap();
+    thread.conversation.messages = vec![last];
+    let detail = thread.connected_mail.messages.pop().unwrap();
+    thread.connected_mail.messages = vec![detail];
+}
+
+/// A one-message thread, too short to scroll, removed upstream: its notice
+/// moves nothing in the reader.
+async fn removed_notice_in_a_short_thread(cx: &mut TestAppContext, split: bool) {
+    let window = if split { SPLIT_TALL } else { SINGLE_TALL };
+    let (mail, server, cx) = live_inbox_with(cx, window, &["thread-a", "thread-b"]).await;
+    one_message(&server);
+    open_thread_a(&mail, cx).await;
+    let shown = ["desktop-mail-message-body"];
+    let before = tops(cx, &shown);
+    *server.live.thread.lock().unwrap() = None;
+    serve(&server, 2, &["thread-b"]);
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| {
+        view.live.removed_notice.is_some() && !view.live.in_flight
+    })
+    .await;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("desktop-mail-thread-removed").is_some());
+    assert_tops(cx, &shown, &before);
+}
+
+#[gpui::test]
+async fn the_removed_notice_moves_nothing_in_a_short_thread_in_single_view(
+    cx: &mut TestAppContext,
+) {
+    removed_notice_in_a_short_thread(cx, false).await;
+}
+
+#[gpui::test]
+async fn the_removed_notice_moves_nothing_in_a_short_thread_in_split_view(
+    cx: &mut TestAppContext,
+) {
+    removed_notice_in_a_short_thread(cx, true).await;
+}
+

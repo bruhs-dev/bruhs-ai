@@ -1558,7 +1558,7 @@ impl Render for ConnectedInbox {
         self.show_rows_in(pane);
         self.keep_row_focus(window, cx);
         let panes = pane == Some(live::Pane::List);
-        let strips = self.place_strips(pane, panes);
+        let strips = self.strips(panes);
         let sync_status = if syncing {
             "Syncing mail…"
         } else if self.sync_error.is_some() {
@@ -1779,10 +1779,10 @@ impl ConnectedInbox {
 
     /// Split view: the list column and the reader, each scrolling on its own
     /// below the fixed account and browse controls, each under its own live
-    /// strip when it shows one. The footer ends the reader, after the thread
+    /// strip's slot when it keeps one. The footer ends the reader, after the thread
     /// as before, so Tab keeps its order.
     fn render_panes(&self, footer: Div, cx: &Context<'_, Self>) -> Div {
-        let strips = self.live.strips.unwrap_or_default();
+        let strips = self.strips(true);
         div()
             .flex_1()
             .min_h_0()
