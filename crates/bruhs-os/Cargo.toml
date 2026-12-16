@@ -1,7 +1,7 @@
 [package]
 name = "bruhs-os"
 version = "0.1.0"
-description = "Per-user directories, PATH lookup, preferred languages and temporary files for the native bruhs apps"
+description = "Per-user directories, PATH lookup, preferred languages, power source and temporary files for the native bruhs apps"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -12,7 +12,7 @@ publish = false
 workspace = true
 
 # Native only: each module reads the OS (environment, passwd, Known Folders,
-# CoreFoundation, the file system). The path rules themselves are pure
+# CoreFoundation, IOKit, the file system). The path rules themselves are pure
 # functions of their inputs (`dirs::rules`), so they are tested for every OS
 # on any host. No wasm build.
 
