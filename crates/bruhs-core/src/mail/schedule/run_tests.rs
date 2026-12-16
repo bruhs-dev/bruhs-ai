@@ -401,7 +401,8 @@ async fn throttling_and_sign_in_errors_follow_the_pace_rules() {
             script.throttle = None;
             script.sign_in = true;
         });
-        rig.run_until(secs(20), |hits| hits.checks("token-0") >= 3)
+        // The retry delay is jittered up to 10% past the hint.
+        rig.run_until(secs(80), |hits| hits.checks("token-0") >= 3)
             .await;
         let requests = rig.hits().await.all("token-0");
         let status = rig.status(0).unwrap();
