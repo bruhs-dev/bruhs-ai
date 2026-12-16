@@ -1992,12 +1992,12 @@ async fn new_mail_on_a_short_search_moves_no_row_in_split_view(cx: &mut TestAppC
 
 /// thread-a keeps only its newest message.
 fn one_message(server: &Server) {
-    let mut thread = server.live.thread.lock().unwrap();
-    let thread = thread.as_mut().unwrap();
+    let mut thread = server.live.thread.lock().unwrap().clone().unwrap();
     let last = thread.conversation.messages.pop().unwrap();
     thread.conversation.messages = vec![last];
     let detail = thread.connected_mail.messages.pop().unwrap();
     thread.connected_mail.messages = vec![detail];
+    *server.live.thread.lock().unwrap() = Some(thread);
 }
 
 /// A one-message thread, too short to scroll, removed upstream: its notice
