@@ -476,3 +476,104 @@ async fn an_unreadable_frame_says_live_updates_are_unavailable(cx: &mut TestAppC
         );
     });
 }
+
+/// A hint that arrives while a later page loads, when that load already
+/// returns its revision, shows no "New mail".
+#[gpui::test]
+async fn a_hint_a_page_load_already_covers_shows_no_new_mail(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    server.live.rows.lock().unwrap().total_matches = 100;
+    mail.update(cx, |view, cx| view.action(Action::Page(1), cx));
+    cx.condition(&mail, |view, _| {
+        !view.test_loading() && view.rows.as_ref().is_some_and(|rows| rows.page == 1)
+    })
+    .await;
+
+    // Page 3 is read at revision 5; the hint for 5 arrives before it answers.
+    serve(&server, 5, &["thread-c", "thread-a", "thread-b"]);
+    server.live.rows.lock().unwrap().total_matches = 100;
+    server.live.hold_browse.store(true, AtomicOrdering::Release);
+    mail.update(cx, |view, cx| view.action(Action::Page(2), cx));
+    server.live.browse_held.notified().await;
+    server.live.push(&changed(5));
+    drain(&server, &mail, cx).await;
+    server.live.release_browse.notify_one();
+    cx.condition(&mail, |view, _| {
+        !view.test_loading() && view.rows.as_ref().is_some_and(|rows| rows.page == 2)
+    })
+    .await;
+    cx.run_until_parked();
+    mail.read_with(cx, |view, _| {
+        assert_eq!(view.rows.as_ref().unwrap().revision, 5);
+        assert!(!view.live.new_mail, "the shown rows already have it");
+    });
+    assert!(cx.debug_bounds("desktop-mail-new-mail").is_none());
+}
+
+/// On page 1, a hint a Refresh read already covers reads nothing more.
+#[gpui::test]
+async fn a_hint_a_reload_already_covers_reads_nothing_more(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    serve(&server, 5, &["thread-c", "thread-a", "thread-b"]);
+    server.live.hold_browse.store(true, AtomicOrdering::Release);
+    mail.update(cx, |view, cx| view.refresh(cx));
+    server.live.browse_held.notified().await;
+    server.live.push(&changed(5));
+    drain(&server, &mail, cx).await;
+    let browses = server.browse_count();
+    server.live.release_browse.notify_one();
+    cx.condition(&mail, |view, _| {
+        !view.test_loading() && view.rows.as_ref().is_some_and(|rows| rows.revision == 5)
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(server.browse_count(), browses, "no second read");
+    mail.read_with(cx, |view, _| {
+        assert!(!view.live.in_flight && !view.live.queued)
+    });
+}
+
+/// A reconnect carries no revision, so one during a fetch still reads once
+/// more after it.
+#[gpui::test]
+async fn a_reconnect_during_a_fetch_still_reads_once_more(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    let browses = server.browse_count();
+    serve(&server, 2, &["thread-c", "thread-a", "thread-b"]);
+    server.live.hold_browse.store(true, AtomicOrdering::Release);
+    server.live.push(&changed(2));
+    server.live.browse_held.notified().await;
+    server.live.push(&MailStreamEvent::StreamOpened);
+    drain(&server, &mail, cx).await;
+    server.live.release_browse.notify_one();
+    cx.condition(&mail, |view, _| {
+        view.rows.as_ref().is_some_and(|rows| rows.revision == 2)
+            && !view.live.in_flight
+            && !view.live.queued
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(server.browse_count() - browses, 2);
+}
+
+/// A hint while a thread opens is not lost when Back cancels the open.
+#[gpui::test]
+async fn a_hint_while_a_thread_opens_survives_back(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    server.live.hold_thread.store(true, AtomicOrdering::Release);
+    mail.update(cx, |view, cx| {
+        view.action(Action::Thread("thread-a".into()), cx)
+    });
+    server.live.thread_held.notified().await;
+    serve(&server, 2, &["thread-c", "thread-a", "thread-b"]);
+    server.live.push(&changed(2));
+    drain(&server, &mail, cx).await;
+    mail.update(cx, |view, cx| view.action(Action::Back, cx));
+    server.live.release_thread.notify_one();
+    cx.condition(&mail, |view, _| {
+        view.rows.as_ref().is_some_and(|rows| rows.revision == 2) && !view.live.in_flight
+    })
+    .await;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(row_selector("thread-c")).is_some());
+}

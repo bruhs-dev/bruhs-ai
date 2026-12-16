@@ -25,6 +25,8 @@ pub(super) struct LiveState {
     pub(super) hinted: i64,
     /// The stream's first `stream_opened` arrived; a later one is a reconnect.
     pub(super) opened: bool,
+    /// A reconnect, which names no revision, still owes one pass.
+    pub(super) reconnect_pending: bool,
     stream: Option<LiveStream>,
     task: Option<Task<()>>,
 }
@@ -89,6 +91,7 @@ impl ConnectedInbox {
             MailStreamEvent::StreamOpened => {
                 // A reconnect or a lagged stream may have missed changes.
                 if std::mem::replace(&mut self.live.opened, true) {
+                    self.live.reconnect_pending = true;
                     self.live_change(cx);
                 }
             }
@@ -122,12 +125,14 @@ impl ConnectedInbox {
         self.page == 0 && self.applied_query.is_empty()
     }
 
-    /// The shown mailbox changed.
+    /// The shown mailbox changed. A thread that is still opening needs no
+    /// wait: its read returns the latest, and a live read skips it.
     fn live_change(&mut self, cx: &mut Context<'_, Self>) {
-        if self.live.in_flight || self.rows_loading || self.thread_loading {
+        if self.live.in_flight || self.rows_loading {
             self.live.queued = true;
             return;
         }
+        self.live.reconnect_pending = false;
         if !self.live_list_mode() {
             self.live.new_mail = true;
             cx.notify();
@@ -135,10 +140,22 @@ impl ConnectedInbox {
         self.live_refetch(cx);
     }
 
-    /// A fetch finished: run the one queued behind it.
+    /// A fetch finished: run the one queued behind it, unless the rows it
+    /// returned already have the hinted revision. Then only an open thread
+    /// is read again.
     pub(super) fn live_settled(&mut self, cx: &mut Context<'_, Self>) {
-        if std::mem::take(&mut self.live.queued) {
+        if !std::mem::take(&mut self.live.queued) {
+            return;
+        }
+        let shown = self
+            .rows
+            .as_ref()
+            .filter(|rows| self.mailbox.as_deref() == Some(rows.mailbox_id.as_str()))
+            .map_or(0, |rows| rows.revision);
+        if self.live.reconnect_pending || self.live.hinted > shown {
             self.live_change(cx);
+        } else {
+            self.live_fetch(false, cx);
         }
     }
 
@@ -146,10 +163,15 @@ impl ConnectedInbox {
     /// again, without a loading state. A newer reload, a page or a mailbox
     /// change drops what it reads.
     pub(super) fn live_refetch(&mut self, cx: &mut Context<'_, Self>) {
+        self.live_fetch(self.live_list_mode(), cx);
+    }
+
+    /// `rows`: read the first page too, not only the open thread.
+    fn live_fetch(&mut self, rows: bool, cx: &mut Context<'_, Self>) {
         let (Some(snapshot), Some(mailbox)) = (&self.snapshot, &self.mailbox) else {
             return;
         };
-        let browse = self.live_list_mode().then(|| MailBrowseQuery {
+        let browse = rows.then(|| MailBrowseQuery {
             host_id: snapshot.host_id.clone(),
             query: String::new(),
             filter: self.filter,

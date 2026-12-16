@@ -44,6 +44,10 @@ pub(super) struct LiveFixture {
     pub(super) hold_browse: AtomicBool,
     pub(super) browse_held: tokio::sync::Notify,
     pub(super) release_browse: tokio::sync::Notify,
+    /// The same for the next request for thread-a.
+    pub(super) hold_thread: AtomicBool,
+    pub(super) thread_held: tokio::sync::Notify,
+    pub(super) release_thread: tokio::sync::Notify,
     /// Frames written to every open event stream, after its `stream_opened`.
     events: tokio::sync::broadcast::Sender<String>,
 }
@@ -70,6 +74,9 @@ impl LiveFixture {
             hold_browse: AtomicBool::new(false),
             browse_held: tokio::sync::Notify::new(),
             release_browse: tokio::sync::Notify::new(),
+            hold_thread: AtomicBool::new(false),
+            thread_held: tokio::sync::Notify::new(),
+            release_thread: tokio::sync::Notify::new(),
             events: tokio::sync::broadcast::channel(64).0,
         }
     }
@@ -238,6 +245,10 @@ impl Server {
                         else { ("200 OK", serde_json::to_value(MailSyncResult { host_id: "host-a".into(), mailbox_id: "mailbox-a".into(), revision: 2, threads_updated: 1, full_scan_complete: true, caught_up: sync_mode != 1 }).unwrap()) }
                     } else if path.starts_with("/api/mail/mailboxes/mailbox-a/threads/thread-a?") {
                         let thread = live.thread.lock().unwrap().clone();
+                        if live.hold_thread.swap(false, AtomicOrdering::AcqRel) {
+                            live.thread_held.notify_one();
+                            live.release_thread.notified().await;
+                        }
                         match thread {
                             Some(thread) => ("200 OK", serde_json::to_value(thread).unwrap()),
                             None => ("404 Not Found", json!({"error":"synthetic removed thread"})),
