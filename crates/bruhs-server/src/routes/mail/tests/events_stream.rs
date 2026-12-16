@@ -132,3 +132,20 @@ async fn a_lagged_subscriber_gets_stream_opened_again() {
         Some(MailStreamEvent::StreamOpened)
     );
 }
+
+#[tokio::test]
+async fn coalescing_keeps_the_newest_revision_not_the_last_announced() {
+    let fixture = Fixture::new().await;
+    let mut frames = Frames::open(&fixture, true).await;
+    assert_eq!(
+        frames.next(Duration::from_secs(2)).await,
+        Some(MailStreamEvent::StreamOpened)
+    );
+    // A slower sync page can announce after a newer one within the window.
+    fixture.runtime.announce_mailbox_change_for_tests("m", 5);
+    fixture.runtime.announce_mailbox_change_for_tests("m", 3);
+    assert_eq!(
+        frames.within(Duration::from_millis(600)).await,
+        vec![changed("m", 5)]
+    );
+}

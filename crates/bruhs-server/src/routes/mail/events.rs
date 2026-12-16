@@ -11,7 +11,7 @@ use axum::{
     http::HeaderMap,
 };
 use bruhs_core::{mail::MailRuntime, AppState};
-use bruhs_models::mail::{MailStreamEvent, MAIL_EVENTS_STREAM};
+use bruhs_models::mail::{MailStreamEvent, MailboxRevision, MAIL_EVENTS_STREAM};
 use futures_core::Stream;
 use std::{
     collections::BTreeMap,
@@ -53,7 +53,7 @@ fn frame(event: &MailStreamEvent) -> Option<Event> {
     }
 }
 
-/// `stream_opened`, then the latest revision of each changed mailbox, sent
+/// `stream_opened`, then the newest revision of each changed mailbox, sent
 /// `window` after its first change since the last frame. A subscriber that
 /// fell behind gets a fresh `stream_opened`: it should refetch everything.
 pub(crate) fn mail_events(
@@ -69,7 +69,7 @@ pub(crate) fn mail_events(
         if let Some(opened) = frame(&MailStreamEvent::StreamOpened) {
             out.emit(Ok(opened)).await;
         }
-        // Mailbox -> latest revision and when it is sent.
+        // Mailbox -> newest revision and when it is sent.
         let mut pending: BTreeMap<String, (i64, Instant)> = BTreeMap::new();
         loop {
             let next_due = pending.values().map(|(_, due)| *due).min();
@@ -78,7 +78,9 @@ pub(crate) fn mail_events(
                     Ok(change) => {
                         pending
                             .entry(change.mailbox_id)
-                            .and_modify(|(revision, _)| *revision = change.revision)
+                            .and_modify(|(revision, _)| {
+                                *revision = (*revision).max(change.revision);
+                            })
                             .or_insert((change.revision, Instant::now() + window));
                     }
                     Err(RecvError::Lagged(skipped)) => {
@@ -104,9 +106,10 @@ pub(crate) fn mail_events(
                         .collect();
                     for mailbox in due {
                         if let Some((revision, _)) = pending.remove(&mailbox) {
-                            let event = MailStreamEvent::MailboxChanged(
-                                bruhs_models::mail::MailboxRevision { mailbox_id: mailbox, revision },
-                            );
+                            let event = MailStreamEvent::MailboxChanged(MailboxRevision {
+                                mailbox_id: mailbox,
+                                revision,
+                            });
                             if let Some(changed) = frame(&event) {
                                 out.emit(Ok(changed)).await;
                             }
