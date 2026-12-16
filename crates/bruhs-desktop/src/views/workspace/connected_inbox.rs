@@ -898,10 +898,17 @@ impl ConnectedInbox {
     }
 
     fn compose_entry(&self, reply: Option<bool>, cx: &Context<'_, Self>) -> Div {
-        let labels = if reply.is_some() {
-            [("Reply", Some(false)), ("Reply all", Some(true))]
+        // Split view draws both pairs, so each needs its own element ids.
+        let (id, labels) = if reply.is_some() {
+            (
+                "desktop-reply-entry",
+                [("Reply", Some(false)), ("Reply all", Some(true))],
+            )
         } else {
-            [("New email", None), ("Drafts", None)]
+            (
+                "desktop-compose-entry",
+                [("New email", None), ("Drafts", None)],
+            )
         };
         div()
             .flex()
@@ -909,7 +916,7 @@ impl ConnectedInbox {
             .children(labels.into_iter().enumerate().map(|(index, (label, all))| {
                 let enabled = self.mailbox.is_some() && !self.accounts_loading;
                 web_button(
-                    ("desktop-compose-entry", index),
+                    (id, index),
                     WebButtonVariant::Ghost,
                     WebButtonSize::Default,
                     if enabled {

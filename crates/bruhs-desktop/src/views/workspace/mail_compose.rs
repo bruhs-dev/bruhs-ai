@@ -241,6 +241,15 @@ impl MailComposer {
         &self.inputs[4]
     }
 
+    /// The thread and message the open draft replies to.
+    #[cfg(test)]
+    pub(super) fn test_reply_target(&self) -> Option<MailReplyTarget> {
+        self.active
+            .as_ref()
+            .and_then(|active| self.jobs.get(active))
+            .and_then(|job| job.value.reply.clone())
+    }
+
     #[cfg(test)]
     pub(super) fn set_test_store(&mut self, store: MailDeviceStore) {
         self.store = Some(store);

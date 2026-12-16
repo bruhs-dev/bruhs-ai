@@ -577,3 +577,34 @@ async fn a_hint_while_a_thread_opens_survives_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds(row_selector("thread-c")).is_some());
 }
+
+/// In split view the list's "New email" and "Drafts" and the reader's
+/// "Reply" and "Reply all" are drawn together; each answers its own click.
+#[gpui::test]
+async fn clicking_reply_in_split_view_opens_the_reply_composer(cx: &mut TestAppContext) {
+    let (mail, _server, cx) = live_inbox(cx).await;
+    open_thread_a(&mail, cx).await;
+    assert!(
+        cx.debug_bounds("desktop-compose-entry-New email").is_some(),
+        "split view shows the list's buttons too"
+    );
+    let reply = cx
+        .debug_bounds("desktop-compose-entry-Reply")
+        .expect("the reader offers Reply");
+    cx.simulate_click(reply.center(), Modifiers::default());
+    cx.run_until_parked();
+    let (visible, composer, message) = mail.read_with(cx, |view, _| {
+        let thread = view.thread.as_ref().unwrap();
+        (
+            view.compose_visible,
+            view.composer.clone(),
+            thread.conversation.messages[view.message].id.clone(),
+        )
+    });
+    assert!(visible, "Reply opens the composer");
+    let target = composer
+        .read_with(cx, |composer, _| composer.test_reply_target())
+        .expect("the draft replies to the open thread");
+    assert_eq!(target.external_thread_id, "thread-a");
+    assert_eq!(target.message_id, message);
+}
