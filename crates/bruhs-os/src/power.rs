@@ -10,7 +10,8 @@ pub fn on_battery() -> Option<bool> {
 }
 
 /// Reads `<root>/*/{type,online}` (`/sys/class/power_supply`): any online
-/// `Mains` supply means AC, otherwise any `Battery` means battery.
+/// supply that is not a `Battery` (`Mains`, `USB`, `USB_C`, `USB_PD`, ...)
+/// means AC, otherwise any `Battery` means battery.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn linux_on_battery(root: &Path) -> Option<bool> {
     let mut has_battery = false;
@@ -18,10 +19,10 @@ pub(crate) fn linux_on_battery(root: &Path) -> Option<bool> {
         let dir = entry.path();
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
         match read("type").as_deref().map(str::trim) {
-            Some("Mains") if read("online").as_deref().map(str::trim) == Some("1") => {
+            Some("Battery") => has_battery = true,
+            Some(_) if read("online").as_deref().map(str::trim) == Some("1") => {
                 return Some(false);
             }
-            Some("Battery") => has_battery = true,
             _ => {}
         }
     }
@@ -127,6 +128,33 @@ mod tests {
         supply(root.path(), "BAT0", "Battery", None);
         supply(root.path(), "AC", "Mains", Some("0"));
         assert_eq!(linux_on_battery(root.path()), Some(true));
+    }
+
+    #[test]
+    fn linux_usb_charger_online_is_ac() {
+        for kind in ["USB", "USB_C", "USB_PD"] {
+            let root = tempdir().unwrap();
+            supply(root.path(), "BAT0", "Battery", None);
+            supply(root.path(), "ucsi-source-psy-USBC000:001", kind, Some("1"));
+            assert_eq!(linux_on_battery(root.path()), Some(false), "{kind}");
+        }
+    }
+
+    #[test]
+    fn linux_unknown_supply_type_counts_only_when_online() {
+        let root = tempdir().unwrap();
+        supply(root.path(), "BAT0", "Battery", None);
+        supply(root.path(), "dock", "Wireless", Some("0"));
+        assert_eq!(linux_on_battery(root.path()), Some(true));
+        supply(root.path(), "dock", "Wireless", Some("1"));
+        assert_eq!(linux_on_battery(root.path()), Some(false));
+    }
+
+    #[test]
+    fn linux_offline_mains_without_battery_is_unknown() {
+        let root = tempdir().unwrap();
+        supply(root.path(), "AC", "Mains", Some("0"));
+        assert_eq!(linux_on_battery(root.path()), None);
     }
 
     #[test]
