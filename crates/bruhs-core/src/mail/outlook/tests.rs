@@ -171,6 +171,18 @@ impl Fixture {
             .unwrap()
     }
 
+    /// The Inbox's delta page for `token`, with no changes.
+    async fn quiet_inbox(&self, token: &str) {
+        let resource = "mailFolders/folder-inbox/messages/delta";
+        let query = format!("$deltatoken={token}");
+        self.reply(
+            resource,
+            &[("$deltatoken", token)],
+            json!({"value":[],"@odata.deltaLink":self.link(resource, &query)}),
+        )
+        .await;
+    }
+
     fn delta(&self, session: &MailSession, token: &str) -> Value {
         json!({"generation":session.authorization().connection_id(),"context":{"account":"you@example.test","inbox":"folder-inbox","sent":"folder-sent"},"folders":[{"id":"folder-inbox","cursor":self.link("mailFolders/folder-inbox/messages/delta", &format!("$deltatoken={token}"))}],"state":{"phase":"delta","index":0,"seen":[]}})
     }
@@ -1073,13 +1085,17 @@ async fn changed_folder_inventory_anchors_new_folders_before_global_reconciliati
     checkpoint["scanned"] = json!(true);
     f.seed(&session, "saved", Some(checkpoint)).await;
     assert_eq!(f.scan(&session).await, MailScanState::Complete);
+    f.quiet_inbox("old").await;
     f.reply(
         "mailFolders",
         &[],
         json!({"value":[{"id":"new-folder","childFolderCount":0}]}),
     )
     .await;
-    f.client.sync_page(&session).await.unwrap();
+    // The pass checks the Inbox, then lists the folders.
+    for _ in 0..2 {
+        f.client.sync_page(&session).await.unwrap();
+    }
     assert_eq!(f.scan(&session).await, MailScanState::Complete);
     assert!(f.saved(&session, "saved").await.is_some());
     let resource = "mailFolders/new-folder/messages/delta";
@@ -1395,13 +1411,17 @@ async fn outlook_scan_state_follows_the_checkpoint() {
     checkpoint["state"] = json!({"phase":"discover","pending":[{"parent":null,"next":null,"seen":[]}],"discovered":[],"require_full":false});
     f.seed(&session, "saved", Some(checkpoint)).await;
     assert_eq!(f.scan(&session).await, Complete);
+    f.quiet_inbox("old").await;
     f.reply(
         "mailFolders",
         &[],
         json!({"value":[{"id":"new-folder","childFolderCount":0}]}),
     )
     .await;
-    f.client.sync_page(&session).await.unwrap();
+    // The pass checks the Inbox, then lists the folders.
+    for _ in 0..2 {
+        f.client.sync_page(&session).await.unwrap();
+    }
     let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
     assert_eq!(saved["state"]["phase"], "anchor");
     assert_eq!(f.scan(&session).await, Complete);
@@ -1497,4 +1517,385 @@ fn outlook_scan_state_reads_checkpoints_saved_before_the_scanned_flag() {
     let mut invalid = legacy(json!({"phase":"anchor","index":9,"seen":[]}));
     invalid["generation"] = json!("");
     assert_eq!(state(&invalid), Complete);
+}
+
+/// `count` folders whose ids sort before the Inbox's, so id order reaches
+/// it last.
+fn others(count: usize) -> Vec<String> {
+    (1..=count).map(|n| format!("folder-{n:03}")).collect()
+}
+
+fn delta_resource(id: &str) -> String {
+    format!("mailFolders/{id}/messages/delta")
+}
+
+impl Fixture {
+    /// A pass that just caught up: the next page starts a new pass with
+    /// rediscovery. The Inbox is first, as discovery saves it, and 4 other
+    /// folders follow.
+    fn caught_up(&self, session: &MailSession) -> Value {
+        self.caught_up_with(session, &others(4))
+    }
+
+    fn caught_up_with(&self, session: &MailSession, others: &[String]) -> Value {
+        let folders: Vec<Value> = std::iter::once("folder-inbox")
+            .chain(others.iter().map(String::as_str))
+            .map(|id| json!({"id":id,"cursor":self.link(&delta_resource(id), "$deltatoken=old")}))
+            .collect();
+        json!({"generation":session.authorization().connection_id(),"context":{"account":"you@example.test","inbox":"folder-inbox","sent":"folder-sent"},"folders":folders,"state":{"phase":"discover","pending":[{"parent":null,"next":null,"seen":[]}],"discovered":[],"require_full":false,"inbox_checked":false},"scanned":true})
+    }
+
+    /// The listing and an empty delta page for every folder of `caught_up`,
+    /// the Inbox listed last.
+    async fn quiet_pass(&self) {
+        self.quiet_pass_with(&others(4)).await;
+    }
+
+    async fn quiet_pass_with(&self, others: &[String]) {
+        let ids: Vec<&str> = others
+            .iter()
+            .map(String::as_str)
+            .chain(["folder-inbox"])
+            .collect();
+        let listed: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({"id":id,"childFolderCount":0}))
+            .collect();
+        self.reply("mailFolders", &[], json!({ "value": listed }))
+            .await;
+        for id in ids {
+            let resource = delta_resource(id);
+            self.reply(
+                &resource,
+                &[("$deltatoken", "old")],
+                json!({"value":[],"@odata.deltaLink":self.link(&resource, "$deltatoken=old")}),
+            )
+            .await;
+        }
+    }
+
+    /// The path of every request so far, with `?` and its query.
+    async fn log(&self) -> Vec<String> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let path = request.url.path().trim_start_matches(API);
+                match request.url.query() {
+                    Some(query) => format!("{path}?{query}"),
+                    None => path.into(),
+                }
+            })
+            .collect()
+    }
+
+    async fn inbox_deltas(&self) -> usize {
+        self.log()
+            .await
+            .iter()
+            .filter(|request| request.starts_with("/mailFolders/folder-inbox/messages/delta"))
+            .count()
+    }
+}
+
+#[tokio::test]
+async fn discovery_puts_the_inbox_first() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    f.profile().await;
+    f.reply(
+        "mailFolders",
+        &[],
+        json!({"value":[{"id":"folder-archive","childFolderCount":0},{"id":"folder-inbox","childFolderCount":0},{"id":"folder-drafts","childFolderCount":0}]}),
+    )
+    .await;
+    f.client.sync_page(&session).await.unwrap();
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    let order: Vec<&str> = saved["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|folder| folder["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, ["folder-inbox", "folder-archive", "folder-drafts"]);
+    assert_eq!(saved["state"]["phase"], "anchor");
+    assert_eq!(saved["state"]["index"], 0);
+    drop(session);
+}
+
+#[tokio::test]
+async fn each_pass_checks_the_inbox_on_its_first_page() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    f.seed(&session, "saved", Some(f.caught_up(&session))).await;
+    let inbox = "mailFolders/folder-inbox/messages/delta";
+    f.reply(
+        inbox,
+        &[("$deltatoken", "old")],
+        json!({"value":[{"id":"new-message","conversationId":"thread-new"}],"@odata.deltaLink":f.link(inbox, "$deltatoken=new")}),
+    )
+    .await;
+    f.thread(
+        "thread-new",
+        vec![message(
+            "new-message",
+            "thread-new",
+            "folder-inbox",
+            "Just arrived",
+        )],
+    )
+    .await;
+    let progress = f.client.sync_page(&session).await.unwrap();
+    assert_eq!(progress.threads_updated, 1);
+    assert!(!progress.caught_up);
+    assert!(f.saved(&session, "thread-new").await.is_some());
+    let requests = f.server.received_requests().await.unwrap();
+    assert_eq!(requests[0].url.path(), format!("{API}/{inbox}"));
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["state"]["phase"], "discover");
+    assert_eq!(saved["state"]["inbox_checked"], true);
+    assert!(saved["folders"][0]["cursor"]
+        .as_str()
+        .unwrap()
+        .contains("$deltatoken=new"));
+    drop(session);
+}
+
+#[tokio::test]
+async fn the_inbox_is_not_checked_twice_in_one_pass() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    f.seed(&session, "saved", Some(f.caught_up(&session))).await;
+    f.quiet_pass().await;
+    // The Inbox check, the listing and a delta page for each other folder.
+    for page in 0..6 {
+        let progress = f.client.sync_page(&session).await.unwrap();
+        assert_eq!(progress.caught_up, page == 5, "page {page}");
+    }
+    assert_eq!(f.inbox_deltas().await, 1);
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["folders"][0]["id"], "folder-inbox");
+    assert_eq!(saved["state"]["phase"], "discover");
+    assert_eq!(saved["state"]["inbox_checked"], false);
+    drop(session);
+}
+
+#[tokio::test]
+async fn an_older_checkpoint_without_inbox_checked_still_reads() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    let mut checkpoint = f.caught_up(&session);
+    checkpoint["state"]
+        .as_object_mut()
+        .unwrap()
+        .remove("inbox_checked");
+    f.seed(&session, "saved", Some(checkpoint)).await;
+    f.quiet_pass().await;
+    f.client.sync_page(&session).await.unwrap();
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["state"]["phase"], "discover");
+    assert_eq!(saved["state"]["inbox_checked"], true);
+    assert_eq!(f.inbox_deltas().await, 1);
+    drop(session);
+}
+
+#[tokio::test]
+async fn a_long_pass_rechecks_the_inbox_every_15_pages() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    let others = others(39);
+    f.seed(&session, "saved", Some(f.caught_up_with(&session, &others)))
+        .await;
+    f.quiet_pass_with(&others).await;
+    // 40 pages of its own: the listing and 39 folders. The Inbox comes
+    // first, after every 15 of them, and before the last folder.
+    for page in 0..44 {
+        let progress = f.client.sync_page(&session).await.unwrap();
+        assert_eq!(progress.caught_up, page == 43, "page {page}");
+    }
+    let log = f.log().await;
+    let inbox: Vec<usize> = log
+        .iter()
+        .enumerate()
+        .filter(|(_, request)| request.starts_with("/mailFolders/folder-inbox/"))
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(inbox, [0, 16, 32, 42], "{log:#?}");
+    // Every other folder was checked once, in order.
+    let folders: Vec<&str> = log
+        .iter()
+        .filter_map(|request| request.strip_prefix("/mailFolders/folder-"))
+        .filter_map(|request| request.split('/').next())
+        .filter(|id| *id != "inbox")
+        .collect();
+    let expected: Vec<&str> = others
+        .iter()
+        .map(|id| id.trim_start_matches("folder-"))
+        .collect();
+    assert_eq!(folders, expected);
+    drop(session);
+}
+
+#[tokio::test]
+async fn an_interleaved_inbox_check_leaves_the_pass_position_unchanged() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    let mut checkpoint = f.caught_up(&session);
+    // Folder 2 is part way through its pages, and a recheck is due.
+    let second = f.link(&delta_resource("folder-002"), "$skiptoken=second");
+    checkpoint["folders"][2]["cursor"] = json!(second);
+    let first = f.link(&delta_resource("folder-002"), "$deltatoken=old");
+    checkpoint["state"] = json!({"phase":"delta","index":2,"seen":[first]});
+    checkpoint["inbox_pages"] = json!(15);
+    f.seed(&session, "saved", Some(checkpoint)).await;
+    let inbox = delta_resource("folder-inbox");
+    f.reply(
+        &inbox,
+        &[("$deltatoken", "old")],
+        json!({"value":[],"@odata.nextLink":f.link(&inbox, "$skiptoken=more")}),
+    )
+    .await;
+    f.reply(
+        &inbox,
+        &[("$skiptoken", "more")],
+        json!({"value":[],"@odata.deltaLink":f.link(&inbox, "$deltatoken=new")}),
+    )
+    .await;
+    f.reply(
+        &delta_resource("folder-002"),
+        &[("$skiptoken", "second")],
+        json!({"value":[],"@odata.deltaLink":f.link(&delta_resource("folder-002"), "$deltatoken=new")}),
+    )
+    .await;
+    let before: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    // The Inbox reports more pages, so its next page comes first too.
+    for _ in 0..2 {
+        f.client.sync_page(&session).await.unwrap();
+        let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+        assert_eq!(saved["state"], before["state"]);
+        assert_eq!(saved["folders"][2], before["folders"][2]);
+    }
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["inbox_pages"], 0);
+    assert_eq!(saved["inbox_seen"], json!([]));
+    f.client.sync_page(&session).await.unwrap();
+    assert_eq!(
+        f.log().await,
+        [
+            "/mailFolders/folder-inbox/messages/delta?$deltatoken=old",
+            "/mailFolders/folder-inbox/messages/delta?$skiptoken=more",
+            "/mailFolders/folder-002/messages/delta?$skiptoken=second",
+        ]
+    );
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["state"]["index"], 3);
+    drop(session);
+}
+
+#[tokio::test]
+async fn first_scans_never_interleave() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    f.profile().await;
+    // 16 listing pages of one folder each, the Inbox on the first, so the
+    // count passes a recheck before anything is anchored.
+    let ids: Vec<String> = std::iter::once("folder-inbox".to_owned())
+        .chain(others(15))
+        .collect();
+    for (n, id) in ids.iter().enumerate() {
+        let mut body = json!({"value":[{"id":id,"childFolderCount":0}]});
+        if n + 1 < ids.len() {
+            body["@odata.nextLink"] = json!(f.link("mailFolders", &format!("$skip={}", n + 1)));
+        }
+        let skip = n.to_string();
+        let query: &[(&str, &str)] = if n == 0 {
+            &[("includeHiddenFolders", "true")]
+        } else {
+            &[("$skip", &skip)]
+        };
+        f.reply("mailFolders", query, body).await;
+        let resource = delta_resource(id);
+        f.reply(
+            &resource,
+            &[("$select", "id,conversationId")],
+            json!({"value":[],"@odata.deltaLink":f.link(&resource, "$deltatoken=anchored")}),
+        )
+        .await;
+    }
+    f.reply(
+        "messages",
+        &[("$select", "id,conversationId")],
+        json!({"value":[]}),
+    )
+    .await;
+    // 16 listing pages, 16 anchors and the account scan.
+    for page in 0..33 {
+        let progress = f.client.sync_page(&session).await.unwrap();
+        assert_eq!(progress.full_scan_complete, page == 32, "page {page}");
+    }
+    assert_eq!(f.inbox_deltas().await, 1);
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["state"]["phase"], "delta");
+    assert_eq!(saved["state"]["index"], 0);
+    drop(session);
+
+    // Anchoring and the account scan never stop for the Inbox, even when a
+    // recheck is due.
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    let mut checkpoint = f.caught_up(&session);
+    checkpoint["folders"][4]["cursor"] = Value::Null;
+    checkpoint["state"] = json!({"phase":"anchor","index":4,"seen":[]});
+    checkpoint["inbox_pages"] = json!(99);
+    f.seed(&session, "saved", Some(checkpoint)).await;
+    let resource = delta_resource("folder-004");
+    f.reply(
+        &resource,
+        &[("$select", "id,conversationId")],
+        json!({"value":[],"@odata.deltaLink":f.link(&resource, "$deltatoken=anchored")}),
+    )
+    .await;
+    f.reply(
+        "messages",
+        &[("$select", "id,conversationId")],
+        json!({"value":[]}),
+    )
+    .await;
+    for _ in 0..2 {
+        f.client.sync_page(&session).await.unwrap();
+    }
+    assert_eq!(f.inbox_deltas().await, 0);
+    drop(session);
+}
+
+#[tokio::test]
+async fn an_inbox_check_whose_pages_loop_is_refused() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    let mut checkpoint = f.caught_up(&session);
+    checkpoint["state"] = json!({"phase":"delta","index":2,"seen":[]});
+    checkpoint["inbox_pages"] = json!(15);
+    f.seed(&session, "saved", Some(checkpoint)).await;
+    let inbox = delta_resource("folder-inbox");
+    f.reply(
+        &inbox,
+        &[("$deltatoken", "old")],
+        json!({"value":[],"@odata.nextLink":f.link(&inbox, "$skiptoken=more")}),
+    )
+    .await;
+    // The second page links back to the first.
+    f.reply(
+        &inbox,
+        &[("$skiptoken", "more")],
+        json!({"value":[],"@odata.nextLink":f.link(&inbox, "$deltatoken=old")}),
+    )
+    .await;
+    f.client.sync_page(&session).await.unwrap();
+    assert!(matches!(
+        f.client.sync_page(&session).await,
+        Err(OutlookError::InvalidResponse)
+    ));
+    drop(session);
 }

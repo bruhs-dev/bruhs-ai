@@ -52,6 +52,10 @@ const PAGE_PAUSE: Duration = Duration::from_secs(2);
 const SLICE: Duration = Duration::from_secs(30);
 /// Folders per listing page in the fake, as Graph pages them.
 const FOLDER_PAGE: usize = 10;
+/// Outlook checks the Inbox again after this many pages of a pass's own.
+const INBOX_RECHECK: usize = 15;
+/// And before a pass's last folder, when this many pages have passed since.
+const INBOX_TAIL: usize = 6;
 /// How long the machine sleeps before a wake sample.
 const SLEEP: Duration = Duration::from_secs(7200);
 
@@ -78,11 +82,18 @@ impl Mailbox {
     }
 
     /// Pages in one pass that finds nothing new: Gmail's history page, or
-    /// Outlook's folder listing and one delta page per folder.
+    /// Outlook's folder listing, a delta page per other folder and the
+    /// Inbox's: first, after every `INBOX_RECHECK` pages of the pass's own,
+    /// and before the last folder when `INBOX_TAIL` pages have passed since.
     fn pages(self) -> usize {
         match self {
             Self::Gmail => 1,
-            Self::Outlook { folders } => folders.div_ceil(FOLDER_PAGE) + folders,
+            Self::Outlook { folders } => {
+                let own = folders.div_ceil(FOLDER_PAGE) + folders - 1;
+                let rechecks = (own - 1) / INBOX_RECHECK;
+                let tail = usize::from(folders > 1 && (own - 1) % INBOX_RECHECK >= INBOX_TAIL);
+                own + 1 + rechecks + tail
+            }
         }
     }
 
@@ -305,6 +316,24 @@ async fn time_to_visible_mail_is_within_one_tier_plus_one_pass() {
                 tier.name
             );
         }
+    })
+    .await;
+}
+
+/// New Inbox mail in a 200-folder Outlook account, active on AC, wherever
+/// in a pass or the wait after it the mail arrives.
+const INBOX_FIRST_BOUND: Duration = Duration::from_secs(80);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn outlook_200_folders_shows_inbox_mail_within_one_check() {
+    bounded(300, async {
+        let mailbox = Mailbox::Outlook { folders: 200 };
+        let delays = visible(mailbox, TIERS[0], 3, false).await;
+        let (_, worst) = spread(&delays);
+        assert!(
+            worst <= INBOX_FIRST_BOUND,
+            "{delays:?} over {INBOX_FIRST_BOUND:?}"
+        );
     })
     .await;
 }

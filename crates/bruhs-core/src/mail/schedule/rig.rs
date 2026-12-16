@@ -72,7 +72,7 @@ pub(super) struct Script {
     /// How long history, delta and scan pages take.
     pub(super) delay: Duration,
     /// Mail folders in the account (Outlook). Changes arrive in the Inbox,
-    /// which sorts after every other folder, so a pass reaches it last.
+    /// whose id sorts after every other folder's; discovery moves it first.
     pub(super) folders: usize,
 }
 
