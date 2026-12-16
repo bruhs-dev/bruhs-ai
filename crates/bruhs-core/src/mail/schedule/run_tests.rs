@@ -414,6 +414,8 @@ async fn throttling_and_sign_in_errors_follow_the_pace_rules() {
         rig.run_for(secs(1800)).await;
         assert_eq!(rig.hits().await.all("token-0"), requests);
         assert_eq!(rig.scheduler.as_ref().unwrap().tasks(), 0);
+        // The account needs sign-in: its task is gone, its error stays.
+        assert_eq!(rig.status(0), Some(status));
         // A new connection generation starts a new task, which checks.
         rig.script_for("renewed-token", Script::new("you@example.test"));
         rig.connections
@@ -431,6 +433,28 @@ async fn throttling_and_sign_in_errors_follow_the_pace_rules() {
             (status.state, status.last_error),
             (MailCheckState::Waiting, None)
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stopped_status_stays_until_its_account_is_removed() {
+    bounded(120, async {
+        let mut rig = Rig::new(ServiceProvider::Gmail).await;
+        rig.seed(0).await;
+        rig.script(0, |script| script.sign_in = true);
+        rig.start().await;
+        rig.run_for(secs(91)).await;
+        assert_eq!(rig.scheduler.as_ref().unwrap().tasks(), 0);
+        let status = rig.status(0).unwrap();
+        assert_eq!(status.state, MailCheckState::Stopped);
+        assert!(status.last_error.is_some());
+        rig.connections
+            .disconnect(ServiceProvider::Gmail, "synthetic-connection")
+            .await
+            .unwrap();
+        rig.run_for(secs(61)).await;
+        assert_eq!(rig.status(0), None);
     })
     .await;
 }

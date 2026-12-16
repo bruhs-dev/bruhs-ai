@@ -11,7 +11,7 @@ use crate::mail::{gmail::GmailClient, outlook::OutlookClient, MailRuntime};
 use account::AccountTask;
 use bruhs_models::connections::{ConnectionState, ServiceProvider};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -168,6 +168,13 @@ async fn reconcile(
     let Ok(rows) = shared.connections.list().await else {
         return;
     };
+    // Accounts still saved, connected or not: a stopped check's status (its
+    // sign-in or permission error) stays until the account is removed.
+    let listed: HashSet<String> = rows
+        .iter()
+        .filter(|row| row.provider.multi_account())
+        .filter_map(|row| row.mailbox_id.clone())
+        .collect();
     let wanted: HashMap<(ServiceProvider, String), Account> = rows
         .into_iter()
         .filter(|row| row.provider.multi_account() && row.state == ConnectionState::Connected)
@@ -226,11 +233,15 @@ async fn reconcile(
         }
         lock(&shared.hurry).remove(&mailbox);
         // Under the reporters lock, so the cancelled task cannot report after.
-        let mut reporters = lock(&shared.reporters);
-        reporters.remove(&mailbox);
-        shared.runtime.forget_schedule_status(&mailbox);
-        drop(reporters);
+        lock(&shared.reporters).remove(&mailbox);
     }
+    let reporters = lock(&shared.reporters);
+    for status in shared.runtime.schedule_status() {
+        if !listed.contains(&status.mailbox_id) && !reporters.contains_key(&status.mailbox_id) {
+            shared.runtime.forget_schedule_status(&status.mailbox_id);
+        }
+    }
+    drop(reporters);
 }
 
 #[cfg(test)]
