@@ -76,7 +76,8 @@ pub(crate) enum Decision {
     ManualOnly,
 }
 
-fn tier(inputs: &Inputs) -> Duration {
+/// The caught-up interval for these inputs, before jitter.
+pub(crate) fn tier(inputs: &Inputs) -> Duration {
     match (inputs.active, inputs.on_battery) {
         (true, false) => ACTIVE_AC,
         (true, true) => ACTIVE_BATTERY,

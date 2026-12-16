@@ -62,6 +62,44 @@ async fn checks_follow_the_active_and_background_tiers() {
 }
 
 #[tokio::test]
+async fn opening_a_mailbox_brings_a_background_wait_in_to_the_active_tier() {
+    bounded(300, async {
+        // (on battery, the active tier there).
+        for provider in [ServiceProvider::Gmail, ServiceProvider::Outlook] {
+            for (on_battery, active) in [(false, 60), (true, 120)] {
+                let mut rig = Rig::new(provider).await;
+                rig.seed(0).await;
+                rig.power.0.store(on_battery, SeqCst);
+                let token = rig.token(0).to_owned();
+                let seeded = rig.hits().await.checks(&token);
+                rig.start().await;
+                // A background check, then a background wait of 5 or 15 min.
+                rig.run_until(secs(40), |hits| hits.checks(&token) > seeded)
+                    .await;
+                rig.run_for(secs(10)).await;
+                let first = rig.status(0).unwrap();
+                assert!(!first.active, "{provider:?} {first:?}");
+                // Opening the Inbox: the next check comes one active interval
+                // after the last one, not when the background wait ends.
+                rig.runtime.touch(rig.mailbox(0));
+                rig.run_until(secs(active + 30), |hits| hits.checks(&token) > seeded + 1)
+                    .await;
+                rig.run_for(secs(3)).await;
+                let second = rig.status(0).unwrap();
+                let gap = second.last_check_ms.unwrap() - first.last_check_ms.unwrap();
+                let tier = i64::try_from(active).unwrap() * 1000;
+                assert!(
+                    (tier..=tier + 5_000).contains(&gap),
+                    "{provider:?} battery={on_battery}: {gap} ms between checks"
+                );
+                assert!(second.active, "{provider:?} {second:?}");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_never_synced_mailbox_is_left_alone() {
     bounded(120, async {
         let mut rig = Rig::new(ServiceProvider::Gmail).await;
@@ -353,8 +391,10 @@ async fn throttling_and_sign_in_errors_follow_the_pace_rules() {
             status.last_error.as_deref(),
             Some("Gmail is limiting requests. Saved mail is unchanged; wait and retry sync.")
         );
-        // Neither asking nor waiting less than the retry delay checks.
+        // Neither asking, opening the mailbox nor waiting less than the
+        // retry delay checks.
         scheduler.check_now(rig.mailbox(0));
+        rig.runtime.touch(rig.mailbox(0));
         rig.run_for(secs(590)).await;
         assert_eq!(rig.hits().await.checks("token-0"), 2);
         rig.script(0, |script| {

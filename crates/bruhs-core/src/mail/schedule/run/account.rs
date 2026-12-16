@@ -3,7 +3,7 @@
 
 use super::{lock, Account, Shared};
 use crate::mail::{
-    schedule::pace::{classify, woke, Decision, Inputs, Outcome, Pace, StopReason},
+    schedule::pace::{classify, tier, woke, Decision, Inputs, Outcome, Pace, StopReason},
     MailError, SyncClient, SyncError,
 };
 use bruhs_models::{
@@ -26,21 +26,49 @@ const PAGE_PAUSE: Duration = Duration::from_secs(2);
 /// When the next check may run.
 enum Plan {
     /// Due at `at`. `skippable` waits may be cut short by `check_now` or a
-    /// wake; a retry-delay floor or a busy yield may not.
-    Due { at: Instant, skippable: bool },
+    /// wake; a retry-delay floor or a busy yield may not. `caught_up` is when
+    /// a check that caught up chose this wait, so opening the mailbox can
+    /// bring it in to the active tier; every other wait keeps its length.
+    Due {
+        at: Instant,
+        skippable: bool,
+        caught_up: Option<Instant>,
+    },
     /// Never checks again unless the saved cursor moves away from `cursor`:
     /// a manual refresh or explicit restart succeeded.
     Stopped { cursor: Option<String> },
 }
 
 impl Plan {
+    fn due(at: Instant) -> Self {
+        Self::Due {
+            at,
+            skippable: true,
+            caught_up: None,
+        }
+    }
+
     fn hurry(&mut self, now: Instant) {
         if let Self::Due {
             at,
             skippable: true,
+            ..
         } = self
         {
             *at = now;
+        }
+    }
+
+    /// The mailbox just became active: a caught-up wait chosen for the
+    /// background tier ends one active interval after that check instead.
+    fn activate(&mut self, inputs: &Inputs) {
+        if let Self::Due {
+            at,
+            caught_up: Some(since),
+            ..
+        } = self
+        {
+            *at = (*at).min(*since + tier(inputs));
         }
     }
 }
@@ -78,12 +106,10 @@ impl AccountTask {
         let clock = self.shared.clock.clone();
         let mut changes = self.shared.runtime.subscribe();
         let mut pace = Pace::default();
-        let mut plan = Plan::Due {
-            at: first,
-            skippable: true,
-        };
+        let mut plan = Plan::due(first);
         let mut history = History::default();
         let mut mark = (clock.wall(), clock.instant());
+        let mut was_active = false;
         loop {
             let (wall, now) = (clock.wall(), clock.instant());
             let slept = wall.duration_since(mark.0).unwrap_or_default();
@@ -92,13 +118,14 @@ impl AccountTask {
             }
             mark = (wall, now);
             let inputs = self.inputs().await;
+            if inputs.active && !was_active {
+                plan.activate(&inputs);
+            }
+            was_active = inputs.active;
             if let Plan::Stopped { cursor } = &plan {
                 if self.cursor().await.is_ok_and(|saved| saved != *cursor) {
                     pace = Pace::default();
-                    plan = Plan::Due {
-                        at: now,
-                        skippable: true,
-                    };
+                    plan = Plan::due(now);
                 }
             }
             let (state, next) = match &plan {
@@ -231,12 +258,10 @@ impl AccountTask {
             Decision::After(wait) => Plan::Due {
                 at: now + wait,
                 skippable: !floor,
+                caught_up: matches!(outcome, Outcome::CaughtUp { .. }).then_some(now),
             },
             // Resume as soon as the setting, power or scan allows.
-            Decision::Paused | Decision::ManualOnly => Plan::Due {
-                at: now,
-                skippable: true,
-            },
+            Decision::Paused | Decision::ManualOnly => Plan::due(now),
             Decision::Stopped(_) => Plan::Stopped {
                 cursor: self.cursor().await.unwrap_or_default(),
             },
