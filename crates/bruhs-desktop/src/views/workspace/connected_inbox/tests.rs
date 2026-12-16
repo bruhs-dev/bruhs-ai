@@ -528,6 +528,8 @@ async fn native_mail_navigation_reads_searches_and_stops_between_committed_pages
     // The reader below its notice's slot, which is kept while a thread is
     // open.
     assert!(reader.bottom() - feedback.bottom() >= px(120.0));
+    // The reader itself keeps its own floor: 114 px at this size.
+    assert!(reader.size.height >= px(110.0));
     mail.update_in(cx, |view, window, cx| view.feedback_focus.focus(window, cx));
     cx.simulate_keystrokes("end");
     cx.run_until_parked();
