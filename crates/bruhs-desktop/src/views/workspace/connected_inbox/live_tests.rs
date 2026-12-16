@@ -1116,7 +1116,13 @@ async fn opening_a_thread_by_keyboard_keeps_focus_on_its_row(cx: &mut TestAppCon
     let (mail, _server, cx) = live_inbox_with(cx, SPLIT, &names(&threads)).await;
     cx.update(|window, _| window.activate_window());
     let row_four = cx.debug_bounds(row_selector("thread-04")).unwrap();
-    cx.simulate_mouse_down(row_four.center(), MouseButton::Left, Modifiers::default());
+    // The switch above the rows leaves row four's centre below the window,
+    // so press its top.
+    cx.simulate_mouse_down(
+        row_four.origin + point(px(20.0), px(20.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
     cx.run_until_parked();
     press(cx, "tab");
     press(cx, "enter");
@@ -1166,4 +1172,139 @@ async fn opening_and_closing_a_thread_keeps_the_list_in_place(cx: &mut TestAppCo
     cx.run_until_parked();
     assert!(cx.debug_bounds("desktop-mail-list-scroll").is_none());
     assert_near(top_of(cx, "thread-a"), scrolled, "after Back");
+}
+
+fn auto_check_on(mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext) -> Option<bool> {
+    mail.read_with(cx, |view, _| {
+        view.schedules
+            .iter()
+            .find(|row| row.mailbox_id == "mailbox-a")
+            .map(|row| row.automatic)
+    })
+}
+
+fn puts(server: &Server) -> Vec<bool> {
+    server
+        .live
+        .schedule_puts
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|body| body["automatic"].as_bool().unwrap())
+        .collect()
+}
+
+#[gpui::test]
+async fn the_switch_reflects_and_sets_the_account_setting(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    cx.run_until_parked();
+    assert_eq!(auto_check_on(&mail, cx), Some(true));
+    let switch = cx
+        .debug_bounds("desktop-mail-auto-check")
+        .expect("the switch shows");
+    cx.simulate_click(switch.center(), Modifiers::default());
+    cx.condition(&mail, |view, _| !view.schedule_saving).await;
+    cx.run_until_parked();
+    assert_eq!(puts(&server), [false]);
+    assert_eq!(auto_check_on(&mail, cx), Some(false));
+    assert!(mail.read_with(cx, |view, _| view.error.is_none()));
+}
+
+#[gpui::test]
+async fn a_failed_put_reverts_the_switch(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    server
+        .live
+        .fail_schedule_put
+        .store(true, AtomicOrdering::Release);
+    let switch = cx.debug_bounds("desktop-mail-auto-check").unwrap();
+    cx.simulate_click(switch.center(), Modifiers::default());
+    cx.condition(&mail, |view, _| !view.schedule_saving).await;
+    cx.run_until_parked();
+    assert_eq!(puts(&server), [false]);
+    assert_eq!(auto_check_on(&mail, cx), Some(true), "the switch reverts");
+    mail.read_with(cx, |view, _| {
+        assert_eq!(
+            view.error.as_deref(),
+            Some(
+                "The mail server could not complete this request. Retry; already saved mail was retained."
+            )
+        );
+    });
+}
+
+#[gpui::test]
+async fn the_switch_works_by_keyboard(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    cx.update(|window, _| window.activate_window());
+    // Focus the account chip just before the switch, then Tab onto it.
+    let chip = cx
+        .debug_bounds(Box::leak(
+            format!("mailbox-{}", element_key("mailbox-a")).into_boxed_str(),
+        ))
+        .expect("the account chip");
+    cx.simulate_mouse_down(chip.center(), MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    press(cx, "tab");
+    press(cx, "space");
+    cx.condition(&mail, |view, _| !view.schedule_saving).await;
+    assert_eq!(puts(&server), [false], "Space on the focused switch saves");
+    assert_eq!(auto_check_on(&mail, cx), Some(false));
+}
+
+#[gpui::test]
+async fn the_switch_is_hidden_without_a_schedule(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (workspace, cx) = super::super::performance_tests::fixture(cx);
+    let server = workspace.update(cx, |workspace, cx| {
+        let server = Server::new(&cx.global::<DesktopState>().runtime);
+        *server.live.schedules.lock().unwrap() = None;
+        serve(&server, 1, &["thread-a"]);
+        let client = ServerClient::new(&server.base, &server.base).unwrap();
+        workspace.connected_inbox.update(cx, |view, cx| {
+            view.set_test_client(client);
+            view.refresh(cx);
+        });
+        workspace.active_view = AppView::Inbox;
+        workspace.inbox_mail_visible = true;
+        cx.notify();
+        server
+    });
+    let mail = workspace.read_with(cx, |workspace, _| workspace.connected_inbox.clone());
+    cx.condition(&mail, |view, _| view.rows.is_some() && !view.test_loading())
+        .await;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("desktop-mail-auto-check").is_none());
+    mail.read_with(cx, |view, _| {
+        assert!(view.error.is_none(), "the rest of the view loads");
+        assert!(view.schedules.is_empty());
+    });
+    drop(server);
+}
+
+/// A second toggle while a save is out is ignored: one PUT, and the answer
+/// of the first stays shown.
+#[gpui::test]
+async fn a_toggle_while_saving_is_ignored(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    server
+        .live
+        .hold_schedule_put
+        .store(true, AtomicOrdering::Release);
+    let switch = cx.debug_bounds("desktop-mail-auto-check").unwrap();
+    cx.simulate_click(switch.center(), Modifiers::default());
+    server.live.put_held.notified().await;
+    assert_eq!(auto_check_on(&mail, cx), Some(false), "it moves at once");
+    cx.simulate_click(switch.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        auto_check_on(&mail, cx),
+        Some(false),
+        "the second press does nothing"
+    );
+    server.live.release_put.notify_one();
+    cx.condition(&mail, |view, _| !view.schedule_saving).await;
+    cx.run_until_parked();
+    assert_eq!(puts(&server), [false], "one PUT");
+    assert_eq!(auto_check_on(&mail, cx), Some(false));
 }

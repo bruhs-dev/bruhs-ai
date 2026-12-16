@@ -133,6 +133,12 @@ pub(super) struct ConnectedInbox {
     /// connections couldn't be read: the server's refusal still holds.
     held_mailboxes: Option<Vec<String>>,
     removing_mailbox: bool,
+    /// Each mailbox's automatic-check setting. Empty when the server's
+    /// schedules couldn't be read, which hides the switch.
+    schedules: Vec<MailSyncSchedule>,
+    /// A schedule save is out; a second toggle waits for it.
+    schedule_saving: bool,
+    schedule_task: Option<Task<()>>,
     remove_task: Option<Task<()>>,
     accounts_task: Option<Task<()>>,
     rows_task: Option<Task<()>>,
@@ -221,6 +227,9 @@ impl ConnectedInbox {
             confirm_remove_mailbox: None,
             held_mailboxes: None,
             removing_mailbox: false,
+            schedules: Vec::new(),
+            schedule_saving: false,
+            schedule_task: None,
             remove_task: None,
             accounts_task: None,
             rows_task: None,
@@ -298,15 +307,18 @@ impl ConnectedInbox {
                     .filter_map(|row| row.mailbox_id)
                     .collect::<Vec<_>>()
             });
-            Ok((snapshot, held))
+            // A schedule failure only hides the switch.
+            let schedules = client.sync_schedule().await.unwrap_or_default();
+            Ok((snapshot, held, schedules))
         });
         self.accounts_task = Some(cx.spawn(async move |this, cx| {
             let result = operation.await;
             let _ = this.update(cx, |this, cx| {
                 this.accounts_loading = false;
                 match result {
-                    Ok((snapshot, held)) => {
+                    Ok((snapshot, held, schedules)) => {
                         this.held_mailboxes = held;
+                        this.schedules = schedules;
                         let changed_host = this
                             .snapshot
                             .as_ref()
@@ -338,6 +350,82 @@ impl ConnectedInbox {
             });
         }));
         cx.notify();
+    }
+
+    /// Turns automatic checks on or off for `mailbox`. The switch moves at
+    /// once and moves back if the server refuses. A toggle while a save is
+    /// out is ignored, so the last value the server accepted stays shown.
+    fn set_automatic(&mut self, mailbox: String, cx: &mut Context<'_, Self>) {
+        if self.schedule_saving {
+            return;
+        }
+        let Some(schedule) = self
+            .schedules
+            .iter_mut()
+            .find(|row| row.mailbox_id == mailbox)
+        else {
+            return;
+        };
+        let before = schedule.automatic;
+        schedule.automatic = !before;
+        self.schedule_saving = true;
+        let client = self.client.clone();
+        let wanted = !before;
+        let id = mailbox.clone();
+        let operation = mail_request(
+            cx,
+            async move { client.set_sync_schedule(&id, wanted).await },
+        );
+        self.schedule_task = Some(cx.spawn(async move |this, cx| {
+            let result = operation.await;
+            let _ = this.update(cx, |this, cx| {
+                this.schedule_saving = false;
+                if let Some(row) = this
+                    .schedules
+                    .iter_mut()
+                    .find(|row| row.mailbox_id == mailbox)
+                {
+                    match result {
+                        Ok(saved) => *row = saved,
+                        Err(error) => {
+                            row.automatic = before;
+                            this.error = Some(mail_error(&error));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// The "Check for new mail automatically" switch for the shown mailbox,
+    /// hidden when the server lists no schedule for it.
+    fn render_auto_check(&self, cx: &Context<'_, Self>) -> Option<Div> {
+        let mailbox = self.mailbox.clone()?;
+        let automatic = self
+            .schedules
+            .iter()
+            .find(|row| row.mailbox_id == mailbox)?
+            .automatic;
+        let switch = bruhs_ui::switch::switch(
+            "desktop-mail-auto-check",
+            "Check for new mail automatically",
+            automatic,
+            bruhs_ui::press::Interactivity::Enabled,
+        );
+        let switch = on_press_view(switch, cx, move |this, _window, cx| {
+            this.set_automatic(mailbox.clone(), cx);
+        });
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(switch)
+                .child(meta("Check for new mail automatically")),
+        )
     }
 
     fn clear_selection(&mut self) {
@@ -1591,6 +1679,7 @@ impl Render for ConnectedInbox {
                                     .flex_col()
                                     .gap_4()
                                     .child(self.render_accounts(syncing, sync_status, cx))
+                                    .children(self.render_auto_check(cx))
                                     .when(self.selected_thread.is_none() || split, |el| {
                                         el.child(self.render_browse_controls(cx).flex_shrink_0())
                                     })

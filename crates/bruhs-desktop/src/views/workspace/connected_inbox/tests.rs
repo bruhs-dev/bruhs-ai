@@ -48,6 +48,17 @@ pub(super) struct LiveFixture {
     pub(super) hold_thread: AtomicBool,
     pub(super) thread_held: tokio::sync::Notify,
     pub(super) release_thread: tokio::sync::Notify,
+    /// What `/api/mail/sync-schedule` lists; `None` answers 500.
+    pub(super) schedules: Mutex<Option<Vec<MailSyncSchedule>>>,
+    /// Every `PUT .../sync-schedule` body, in order.
+    pub(super) schedule_puts: Mutex<Vec<serde_json::Value>>,
+    /// The schedule PUTs answer 500.
+    pub(super) fail_schedule_put: AtomicBool,
+    /// The next schedule PUT is read, notifies `put_held`, then waits for
+    /// `release_put`.
+    pub(super) hold_schedule_put: AtomicBool,
+    pub(super) put_held: tokio::sync::Notify,
+    pub(super) release_put: tokio::sync::Notify,
     /// Frames written to every open event stream, after its `stream_opened`.
     events: tokio::sync::broadcast::Sender<String>,
 }
@@ -77,6 +88,23 @@ impl LiveFixture {
             hold_thread: AtomicBool::new(false),
             thread_held: tokio::sync::Notify::new(),
             release_thread: tokio::sync::Notify::new(),
+            schedules: Mutex::new(Some(vec![MailSyncSchedule {
+                mailbox_id: "mailbox-a".into(),
+                provider,
+                account: Some("you@example.test".into()),
+                automatic: true,
+                active: true,
+                scan: MailScanState::Complete,
+                state: MailCheckState::Waiting,
+                last_check_ms: None,
+                next_check_ms: None,
+                last_error: None,
+            }])),
+            schedule_puts: Mutex::new(Vec::new()),
+            fail_schedule_put: AtomicBool::new(false),
+            hold_schedule_put: AtomicBool::new(false),
+            put_held: tokio::sync::Notify::new(),
+            release_put: tokio::sync::Notify::new(),
             events: tokio::sync::broadcast::channel(64).0,
         }
     }
@@ -219,6 +247,25 @@ impl Server {
                         // Mode 4: the account is still connected.
                         if mode.load(AtomicOrdering::Acquire) == 4 { ("409 Conflict", json!({"error":"synthetic connected account"})) }
                         else { ("200 OK", json!(null)) }
+                    } else if path == "/api/mail/sync-schedule" {
+                        match live.schedules.lock().unwrap().clone() {
+                            Some(rows) => ("200 OK", serde_json::to_value(rows).unwrap()),
+                            None => ("500 Internal Server Error", json!({"error":"synthetic schedule failure"})),
+                        }
+                    } else if line.starts_with("PUT ") && path == "/api/mail/mailboxes/mailbox-a/sync-schedule" {
+                        let body: serde_json::Value = serde_json::from_slice(&bytes[header_end..header_end+length]).unwrap();
+                        live.schedule_puts.lock().unwrap().push(body.clone());
+                        if live.hold_schedule_put.swap(false, AtomicOrdering::AcqRel) {
+                            live.put_held.notify_one();
+                            live.release_put.notified().await;
+                        }
+                        if live.fail_schedule_put.load(AtomicOrdering::Acquire) {
+                            ("500 Internal Server Error", json!({"error":"synthetic schedule save failure"}))
+                        } else {
+                            let automatic = body["automatic"].as_bool().unwrap();
+                            let saved = live.schedules.lock().unwrap().as_mut().unwrap().iter_mut().find(|row| row.mailbox_id == "mailbox-a").map(|row| { row.automatic = automatic; row.clone() }).unwrap();
+                            ("200 OK", serde_json::to_value(saved).unwrap())
+                        }
                     } else if path == "/api/mail" {
                         ("200 OK", serde_json::to_value(MailboxesSnapshot { host_id: "host-a".into(), mailboxes: vec![MailboxSummary { mailbox_id: "mailbox-a".into(), provider, last_connection_id: "old-generation".into(), account_label: "you@example.test".into(), revision: 1, threads: 1, drafts: 0 }] }).unwrap())
                     } else if path.split('?').next() == Some(&format!("/api/connections/{}",provider.id())) {
