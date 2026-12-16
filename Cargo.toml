@@ -141,6 +141,22 @@ cast-precision-loss = "warn"
 cast-lossless = "warn"
 
 # Profile tuning common to all members.
+# Tests inherit dev. Keep file and line information for backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+# Keep full debugger builds in their own cache under target/debugger.
+[profile.debugger]
+inherits = "dev"
+debug = "full"
+
+# Fewer object files sped up warm builds of the framework and its views.
+# Leave Cargo's default parallelism in place for the larger desktop client.
+[profile.dev.package.peel-ui]
+codegen-units = 64
+[profile.dev.package.bruhs-peel]
+codegen-units = 64
+
 [profile.release]
 lto = true
 codegen-units = 1

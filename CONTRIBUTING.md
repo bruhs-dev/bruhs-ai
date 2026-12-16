@@ -38,6 +38,36 @@ The default gives advice. Add `--strict` to reject malformed headers and
 unknown types locally. Length stays advisory. Git-generated merge, revert,
 and autosquash subjects are accepted.
 
+## Development builds
+
+Ordinary builds and tests keep file names and line numbers for backtraces.
+Use `RUST_BACKTRACE=1` to see them on a panic. For breakpoints that need
+local variables or types, choose the full `debugger` profile.
+
+```sh
+cargo build --locked --profile debugger -p bruhs-desktop
+cargo test --locked --profile debugger -p peel-ui --no-default-features --test runtime
+```
+
+The first debugger build compiles into `target/debugger/`. Switching back
+to `cargo build` or `cargo test` reuses `target/debug/`. Leave incremental
+compilation enabled for repeated edits and keep the same features.
+
+Peel and its Bruhs views use 64 codegen units in development. To measure
+the effect on the sidebar tests, warm both commands first, then alternate
+equivalent small edits in `bruhs-peel` and time each rebuild.
+
+```sh
+cargo test --locked -p bruhs-peel --lib sidebar_streamed_markdown
+cargo test --locked -p bruhs-peel --lib --target-dir target/profile-baseline \
+  --config 'profile.dev.debug="full"' \
+  --config 'profile.dev.package.peel-ui.codegen-units=256' \
+  --config 'profile.dev.package.bruhs-peel.codegen-units=256' sidebar_streamed_markdown
+```
+
+Use Cargo's `--timings` to see which crates rebuild. Release settings and
+platform linkers are unchanged.
+
 ## Focused Rust checks
 
 With Python 3.11+ and cached Cargo dependencies, run these from the project root.
