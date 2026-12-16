@@ -1347,3 +1347,40 @@ fn one_line_maps_each_line_break_to_one_space() {
     );
     assert_eq!(super::one_line("Plain").as_ref(), "Plain");
 }
+
+/// Another thread opens at its top, not at the last thread's offset.
+#[gpui::test]
+async fn opening_another_thread_starts_its_reader_at_the_top(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox_with(cx, SPLIT, &names(&sixty())).await;
+    long_message(&server);
+    let mut other = server.live.thread.lock().unwrap().clone().unwrap();
+    other.connected_mail.external_thread_id = "thread-b".into();
+    server
+        .live
+        .others
+        .lock()
+        .unwrap()
+        .insert("thread-b".into(), other);
+    open_thread_a(&mail, cx).await;
+    let reader = |view: &ConnectedInbox| view.reader_scroll.clone();
+    wheel(cx, "desktop-mail-reader-scroll", -200.0);
+    assert_eq!(offset_of(&mail, cx, reader), px(-200.0));
+
+    // Read inside the update: a frame drawn while B loads is short enough
+    // to clamp the offset, but a fast reply leaves no such frame.
+    let opening = mail.update(cx, |view, cx| {
+        view.action(Action::Thread("thread-b".into()), cx);
+        view.reader_scroll.offset().y
+    });
+    assert_eq!(opening, px(0.0), "B opens at its top");
+    cx.condition(&mail, |view, _| {
+        !view.thread_loading
+            && view
+                .thread
+                .as_ref()
+                .is_some_and(|thread| thread.connected_mail.external_thread_id == "thread-b")
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(offset_of(&mail, cx, reader), px(0.0));
+}

@@ -508,6 +508,11 @@ impl ConnectedInbox {
             .filter(|thread| thread.connected_mail.external_thread_id == external)
             .and_then(|thread| thread.conversation.messages.get(self.message))
             .map(|message| message.id.clone());
+        // Another thread starts at its top; the same one (a Refresh) keeps
+        // the reader's place.
+        if self.selected_thread.as_deref() != Some(external.as_str()) {
+            self.reader_scroll.set_offset(Point::default());
+        }
         self.selected_thread = Some(external.clone());
         self.thread = None;
         self.live.removed_notice = None;

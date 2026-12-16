@@ -39,6 +39,8 @@ pub(super) struct LiveFixture {
     pub(super) rows: Mutex<MailThreadsPage>,
     /// What thread-a's route serves; `None` answers 404.
     pub(super) thread: Mutex<Option<ConnectedMailThread>>,
+    /// Other threads of mailbox-a, by id; any other id answers 404.
+    pub(super) others: Mutex<std::collections::HashMap<String, ConnectedMailThread>>,
     /// The next browse request reads its page, notifies `browse_held`, then
     /// waits for `release_browse`.
     pub(super) hold_browse: AtomicBool,
@@ -82,6 +84,7 @@ impl LiveFixture {
                 }],
             }),
             thread: Mutex::new(Some(record)),
+            others: Mutex::new(std::collections::HashMap::new()),
             hold_browse: AtomicBool::new(false),
             browse_held: tokio::sync::Notify::new(),
             release_browse: tokio::sync::Notify::new(),
@@ -299,6 +302,11 @@ impl Server {
                         match thread {
                             Some(thread) => ("200 OK", serde_json::to_value(thread).unwrap()),
                             None => ("404 Not Found", json!({"error":"synthetic removed thread"})),
+                        }
+                    } else if let Some(id) = path.strip_prefix("/api/mail/mailboxes/mailbox-a/threads/").and_then(|rest| rest.split_once('?')).map(|(id, _)| id.to_owned()) {
+                        match live.others.lock().unwrap().get(&id).cloned() {
+                            Some(thread) => ("200 OK", serde_json::to_value(thread).unwrap()),
+                            None => ("404 Not Found", json!({"error":"Unknown fixture thread"})),
                         }
                     } else if let Some(mailbox) = path.strip_prefix("/api/mail/mailboxes/").and_then(|rest| rest.split_once("/threads?")).map(|(mailbox, _)| mailbox.to_owned()) {
                         let url = reqwest::Url::parse(&format!("http://fixture{path}")).unwrap();
