@@ -525,7 +525,9 @@ async fn native_mail_navigation_reads_searches_and_stops_between_committed_pages
     let reader = cx.debug_bounds("desktop-mail-scroll").unwrap();
     assert!(feedback.size.height <= px(128.0));
     assert!(feedback.bottom() <= reader.top() + px(1.0));
-    assert!(reader.size.height >= px(120.0));
+    // The reader below its notice's slot, which is kept while a thread is
+    // open.
+    assert!(reader.bottom() - feedback.bottom() >= px(120.0));
     mail.update_in(cx, |view, window, cx| view.feedback_focus.focus(window, cx));
     cx.simulate_keystrokes("end");
     cx.run_until_parked();
