@@ -1794,6 +1794,59 @@ async fn an_interleaved_inbox_check_leaves_the_pass_position_unchanged() {
     drop(session);
 }
 
+/// A tombstone in an interleaved Inbox check starts the account scan, which
+/// replaces the pass: the folder the pass was on keeps its cursor for the
+/// scan's rediscovery, and the Inbox check's own count and pages start over.
+#[tokio::test]
+async fn a_tombstone_in_an_interleaved_inbox_check_starts_a_full_scan() {
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    let mut checkpoint = f.caught_up(&session);
+    let second = f.link(&delta_resource("folder-002"), "$skiptoken=second");
+    checkpoint["folders"][2]["cursor"] = json!(second);
+    let first = f.link(&delta_resource("folder-002"), "$deltatoken=old");
+    checkpoint["state"] = json!({"phase":"delta","index":2,"seen":[first]});
+    checkpoint["inbox_pages"] = json!(15);
+    f.seed(&session, "saved", Some(checkpoint)).await;
+    let inbox = delta_resource("folder-inbox");
+    f.reply(
+        &inbox,
+        &[("$deltatoken", "old")],
+        json!({"value":[],"@odata.nextLink":f.link(&inbox, "$skiptoken=more")}),
+    )
+    .await;
+    f.reply(
+        &inbox,
+        &[("$skiptoken", "more")],
+        json!({"value":[{"id":"message-a","@removed":{"reason":"deleted"}}],"@odata.deltaLink":f.link(&inbox, "$deltatoken=new")}),
+    )
+    .await;
+    let before: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    f.client.sync_page(&session).await.unwrap();
+    let midway: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_ne!(
+        midway["inbox_seen"],
+        json!([]),
+        "the Inbox check has a page to go"
+    );
+
+    let progress = f.client.sync_page(&session).await.unwrap();
+    assert!(!progress.caught_up && !progress.full_scan_complete);
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["state"]["phase"], "full");
+    assert_eq!(saved["folders"][2], before["folders"][2]);
+    assert_eq!(saved["inbox_pages"], 0);
+    assert_eq!(saved["inbox_seen"], json!([]));
+    assert_eq!(
+        f.log().await,
+        [
+            "/mailFolders/folder-inbox/messages/delta?$deltatoken=old",
+            "/mailFolders/folder-inbox/messages/delta?$skiptoken=more",
+        ]
+    );
+    drop(session);
+}
+
 #[tokio::test]
 async fn first_scans_never_interleave() {
     let f = Fixture::new().await;

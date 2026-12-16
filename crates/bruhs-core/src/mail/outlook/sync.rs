@@ -10,11 +10,11 @@ use std::collections::BTreeSet;
 
 /// A pass checks the Inbox again after this many pages of its own, so new
 /// mail waits about 30 s at most while a long pass runs.
-const INBOX_RECHECK_PAGES: u32 = 15;
+pub(crate) const INBOX_RECHECK_PAGES: u32 = 15;
 /// A pass ends at most this many pages after its last Inbox check: before
 /// its last folder it checks the Inbox again if this many pages have passed.
 /// The wait between passes is then the longest gap between Inbox checks.
-const INBOX_TAIL_PAGES: u32 = 6;
+pub(crate) const INBOX_TAIL_PAGES: u32 = 6;
 
 #[derive(Default)]
 struct PageStatus {

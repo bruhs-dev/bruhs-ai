@@ -4,6 +4,7 @@
 //! the full table.
 
 use super::rig::{bounded, secs, Rig};
+use crate::mail::outlook::{INBOX_RECHECK_PAGES, INBOX_TAIL_PAGES};
 use bruhs_models::{connections::ServiceProvider, mail::MailBrowseQuery, InboxFilter};
 use futures_util::{stream, StreamExt};
 use std::{fmt::Write as _, future::Future, sync::atomic::Ordering::SeqCst, time::Duration};
@@ -52,10 +53,6 @@ const PAGE_PAUSE: Duration = Duration::from_secs(2);
 const SLICE: Duration = Duration::from_secs(30);
 /// Folders per listing page in the fake, as Graph pages them.
 const FOLDER_PAGE: usize = 10;
-/// Outlook checks the Inbox again after this many pages of a pass's own.
-const INBOX_RECHECK: usize = 15;
-/// And before a pass's last folder, when this many pages have passed since.
-const INBOX_TAIL: usize = 6;
 /// How long the machine sleeps before a wake sample.
 const SLEEP: Duration = Duration::from_secs(7200);
 
@@ -83,15 +80,18 @@ impl Mailbox {
 
     /// Pages in one pass that finds nothing new: Gmail's history page, or
     /// Outlook's folder listing, a delta page per other folder and the
-    /// Inbox's: first, after every `INBOX_RECHECK` pages of the pass's own,
-    /// and before the last folder when `INBOX_TAIL` pages have passed since.
+    /// Inbox's: first, after every `INBOX_RECHECK_PAGES` pages of the pass's
+    /// own, and before the last folder when `INBOX_TAIL_PAGES` pages have
+    /// passed since.
     fn pages(self) -> usize {
         match self {
             Self::Gmail => 1,
             Self::Outlook { folders } => {
+                let recheck = usize::try_from(INBOX_RECHECK_PAGES).unwrap();
+                let tail_pages = usize::try_from(INBOX_TAIL_PAGES).unwrap();
                 let own = folders.div_ceil(FOLDER_PAGE) + folders - 1;
-                let rechecks = (own - 1) / INBOX_RECHECK;
-                let tail = usize::from(folders > 1 && (own - 1) % INBOX_RECHECK >= INBOX_TAIL);
+                let rechecks = (own - 1) / recheck;
+                let tail = usize::from(folders > 1 && (own - 1) % recheck >= tail_pages);
                 own + 1 + rechecks + tail
             }
         }

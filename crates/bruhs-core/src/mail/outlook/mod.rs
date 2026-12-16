@@ -13,6 +13,8 @@ mod wire;
 pub use super::SyncProgress;
 pub use attachments::OutlookAttachment;
 pub(crate) use sync::scan_state;
+#[cfg(test)]
+pub(crate) use sync::{INBOX_RECHECK_PAGES, INBOX_TAIL_PAGES};
 
 use super::{MailError, MailSession};
 use bruhs_models::{connections::ServiceProvider, mail::ConnectedMailThread};
