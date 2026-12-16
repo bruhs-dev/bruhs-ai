@@ -2,7 +2,10 @@
 //! fixture: the view reads `stream_opened` and `mailbox_changed` frames the
 //! test writes, and refetches over real HTTP.
 use super::{element_key, live::removed_notice, tests::Server, Action, ConnectedInbox};
-use crate::{app_state::DesktopState, server_client::ServerClient};
+use crate::{
+    app_state::DesktopState,
+    server_client::{ServerClient, SseMessage},
+};
 use bruhs_models::{connections::ServiceProvider, mail::*, AppView, InboxFilter, InboxMessage};
 use bruhs_ui::zoom::px;
 use gpui::{
@@ -53,32 +56,26 @@ async fn live_inbox(
 }
 
 /// The same in a `width` by `height` window, its first page `threads`.
+/// The stream's `stream_opened` reads the page once more, quietly.
 async fn live_inbox_with<'a>(
     cx: &'a mut TestAppContext,
-    (width, height): (f32, f32),
+    window: (f32, f32),
     threads: &[&str],
 ) -> (Entity<ConnectedInbox>, Server, &'a mut VisualTestContext) {
-    // HTTP and the stream use the real Tokio clock.
-    cx.executor().allow_parking();
-    let (workspace, cx) = super::super::performance_tests::fixture(cx);
-    cx.simulate_resize(size(px(width), px(height)));
-    let server = workspace.update(cx, |workspace, cx| {
-        let server = Server::new(&cx.global::<DesktopState>().runtime);
-        serve(&server, 1, threads);
-        let client = ServerClient::new(&server.base, &server.base).unwrap();
-        workspace.connected_inbox.update(cx, |view, cx| {
-            view.set_test_client(client);
-            view.refresh(cx);
-            view.start_live_updates(cx);
-        });
-        workspace.active_view = AppView::Inbox;
-        workspace.inbox_mail_visible = true;
-        cx.notify();
-        server
-    });
-    let mail = workspace.read_with(cx, |workspace, _| workspace.connected_inbox.clone());
-    cx.condition(&mail, |view, _| {
-        view.rows.is_some() && !view.test_loading() && view.live.opened
+    let (mail, server, cx) = loaded_inbox_with(cx, window, threads).await;
+    mail.update(cx, |view, cx| view.start_live_updates(cx));
+    server.live.stream_opened.notified().await;
+    let requests = server.requests.clone();
+    let browses = move || {
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.starts_with("GET /api/mail/mailboxes/mailbox-a/threads?"))
+            .count()
+    };
+    cx.condition(&mail, move |view, _| {
+        browses() == 2 && !view.live.in_flight && !view.live.queued
     })
     .await;
     cx.run_until_parked();
@@ -940,7 +937,7 @@ async fn identical_rows_change_nothing(cx: &mut TestAppContext) {
     let _watch = cx.update(|_, cx| cx.observe(&mail, move |_, _| count.set(count.get() + 1)));
     let mut page = mail.read_with(cx, |view, _| view.rows.clone().unwrap());
     page.revision = 3;
-    mail.update(cx, |view, cx| view.apply_live_rows(page, cx));
+    mail.update(cx, |view, cx| view.apply_live_rows(page, false, cx));
     cx.run_until_parked();
     assert_eq!(notified.get(), 0, "nothing to draw");
     assert_eq!(shown(&mail, cx).0, 3);
@@ -1054,8 +1051,8 @@ async fn updates_applied_between_frames_add_up(cx: &mut TestAppContext) {
     second.rows.insert(0, row(&first.rows[0], "new-1"));
     // Read inside the update: leaving it flushes effects, which draws.
     let unframed = mail.update(cx, |view, cx| {
-        view.apply_live_rows(first, cx);
-        view.apply_live_rows(second, cx);
+        view.apply_live_rows(first, false, cx);
+        view.apply_live_rows(second, false, cx);
         view.list_scroll.offset().y
     });
     assert_near(unframed, offset - height * 2.0, "the offset before a frame");
@@ -1075,7 +1072,7 @@ async fn a_line_break_in_a_subject_or_sender_stays_on_one_line(cx: &mut TestAppC
         page.rows[0].card.sender = "Zoë\nZ".into();
         page.clone()
     };
-    mail.update(cx, |view, cx| view.apply_live_rows(page, cx));
+    mail.update(cx, |view, cx| view.apply_live_rows(page, false, cx));
     cx.run_until_parked();
     let (a, b) = (
         cx.debug_bounds(row_selector("thread-a")).unwrap(),
@@ -1417,7 +1414,7 @@ async fn focus_on_a_removed_row_moves_to_the_row_in_its_place(cx: &mut TestAppCo
     cx.update(|window, _| window.activate_window());
     focus_row(&mail, cx, "thread-05");
     let page = page_without(&mail, cx, 2, &["thread-05"]);
-    mail.update(cx, |view, cx| view.apply_live_rows(page, cx));
+    mail.update(cx, |view, cx| view.apply_live_rows(page, false, cx));
     cx.run_until_parked();
     press(cx, "enter");
     mail.read_with(cx, |view, _| {
@@ -1432,7 +1429,7 @@ async fn focus_stays_on_the_list_when_its_last_row_goes(cx: &mut TestAppContext)
     cx.update(|window, _| window.activate_window());
     focus_row(&mail, cx, "thread-b");
     let page = page_without(&mail, cx, 2, &["thread-a", "thread-b"]);
-    mail.update(cx, |view, cx| view.apply_live_rows(page, cx));
+    mail.update(cx, |view, cx| view.apply_live_rows(page, false, cx));
     cx.run_until_parked();
     let focused = mail.update_in(cx, |view, window, _| view.list_focus.is_focused(window));
     assert!(focused, "the empty list has focus");
@@ -1571,4 +1568,120 @@ async fn the_removed_notice_moves_nothing_in_split_view(cx: &mut TestAppContext)
 #[gpui::test]
 async fn the_removed_notice_moves_nothing_in_single_view(cx: &mut TestAppContext) {
     removed_notice_moves_nothing(cx, false).await;
+}
+
+/// The Email view on mailbox-a with `threads` loaded and no event stream.
+async fn loaded_inbox<'a>(
+    cx: &'a mut TestAppContext,
+    threads: &[&str],
+) -> (Entity<ConnectedInbox>, Server, &'a mut VisualTestContext) {
+    loaded_inbox_with(cx, (1600.0, 1000.0), threads).await
+}
+
+/// The same in a `width` by `height` window.
+async fn loaded_inbox_with<'a>(
+    cx: &'a mut TestAppContext,
+    (width, height): (f32, f32),
+    threads: &[&str],
+) -> (Entity<ConnectedInbox>, Server, &'a mut VisualTestContext) {
+    // HTTP and the stream use the real Tokio clock.
+    cx.executor().allow_parking();
+    let (workspace, cx) = super::super::performance_tests::fixture(cx);
+    cx.simulate_resize(size(px(width), px(height)));
+    let server = workspace.update(cx, |workspace, cx| {
+        let server = Server::new(&cx.global::<DesktopState>().runtime);
+        serve(&server, 1, threads);
+        let client = ServerClient::new(&server.base, &server.base).unwrap();
+        workspace.connected_inbox.update(cx, |view, cx| {
+            view.set_test_client(client);
+            view.refresh(cx);
+        });
+        workspace.active_view = AppView::Inbox;
+        workspace.inbox_mail_visible = true;
+        cx.notify();
+        server
+    });
+    let mail = workspace.read_with(cx, |workspace, _| workspace.connected_inbox.clone());
+    cx.condition(&mail, |view, _| view.rows.is_some() && !view.test_loading())
+        .await;
+    cx.run_until_parked();
+    (mail, server, cx)
+}
+
+/// A sync that commits while the stream is still connecting (the server
+/// was not up yet) shows once the stream first opens.
+#[gpui::test]
+async fn a_change_before_the_stream_first_opens_shows_once_it_opens(cx: &mut TestAppContext) {
+    let (mail, server, cx) = loaded_inbox(cx, &["thread-a", "thread-b"]).await;
+    serve(&server, 2, &["thread-c", "thread-a", "thread-b"]);
+    mail.update(cx, |view, cx| view.start_live_updates(cx));
+    server.live.stream_opened.notified().await;
+    drain(&server, &mail, cx).await;
+    cx.condition(&mail, |view, _| !view.live.in_flight && !view.live.queued)
+        .await;
+    cx.run_until_parked();
+    assert_eq!(
+        shown(&mail, cx),
+        (
+            2,
+            ["thread-c", "thread-a", "thread-b"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
+    assert!(cx.debug_bounds(row_selector("thread-c")).is_some());
+}
+
+/// A server whose revisions start over (a new cache) is followed after a
+/// reconnect, and later hints count from its revisions.
+#[gpui::test]
+async fn a_server_whose_revisions_start_over_is_followed_after_a_reconnect(
+    cx: &mut TestAppContext,
+) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    let ten = ["thread-c", "thread-a", "thread-b"].map(String::from);
+    hint(&server, &mail, cx, 10, &ten).await;
+    serve(&server, 2, &["thread-d"]);
+    server.live.push(&MailStreamEvent::StreamOpened);
+    drain(&server, &mail, cx).await;
+    cx.condition(&mail, |view, _| !view.live.in_flight && !view.live.queued)
+        .await;
+    cx.run_until_parked();
+    assert_eq!(shown(&mail, cx), (2, vec!["thread-d".to_owned()]));
+    let three = ["thread-e", "thread-d"].map(String::from);
+    hint(&server, &mail, cx, 3, &three).await;
+    assert!(cx.debug_bounds(row_selector("thread-e")).is_some());
+}
+
+/// Three failed connections in a row say live updates are unavailable; the
+/// next `stream_opened` takes that back.
+#[gpui::test]
+async fn a_stream_that_keeps_failing_says_so_until_it_opens(cx: &mut TestAppContext) {
+    let (mail, _server, cx) = live_inbox(cx).await;
+    let unavailable = Some("Live updates are unavailable; press Refresh to see new mail.");
+    for _ in 0..2 {
+        mail.update(cx, |view, cx| {
+            view.on_stream_message(SseMessage::Disconnected, cx);
+        });
+    }
+    assert_eq!(mail.read_with(cx, |view, _| view.notice.clone()), None);
+    mail.update(cx, |view, cx| {
+        view.on_stream_message(SseMessage::Disconnected, cx);
+    });
+    assert_eq!(
+        mail.read_with(cx, |view, _| view.notice.clone()).as_deref(),
+        unavailable
+    );
+    mail.update(cx, |view, cx| {
+        view.on_stream_message(SseMessage::Event(MailStreamEvent::StreamOpened), cx);
+    });
+    assert_eq!(mail.read_with(cx, |view, _| view.notice.clone()), None);
+
+    // A connection that opened and dropped starts the count again.
+    for _ in 0..2 {
+        mail.update(cx, |view, cx| {
+            view.on_stream_message(SseMessage::Disconnected, cx);
+        });
+    }
+    assert_eq!(mail.read_with(cx, |view, _| view.notice.clone()), None);
 }

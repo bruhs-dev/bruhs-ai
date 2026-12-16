@@ -63,6 +63,8 @@ pub(super) struct LiveFixture {
     pub(super) release_put: tokio::sync::Notify,
     /// Frames written to every open event stream, after its `stream_opened`.
     events: tokio::sync::broadcast::Sender<String>,
+    /// An event stream subscribed and wrote its `stream_opened`.
+    pub(super) stream_opened: tokio::sync::Notify,
 }
 
 impl LiveFixture {
@@ -109,6 +111,7 @@ impl LiveFixture {
             put_held: tokio::sync::Notify::new(),
             release_put: tokio::sync::Notify::new(),
             events: tokio::sync::broadcast::channel(64).0,
+            stream_opened: tokio::sync::Notify::new(),
         }
     }
 
@@ -229,6 +232,7 @@ impl Server {
                         let opened = serde_json::to_string(&MailStreamEvent::StreamOpened).unwrap();
                         let header = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\ndata: {opened}\n\n");
                         if stream.write_all(header.as_bytes()).await.is_err() { return; }
+                        live.stream_opened.notify_one();
                         while let Ok(frame) = frames.recv().await {
                             if stream.write_all(format!("data: {frame}\n\n").as_bytes()).await.is_err() { return; }
                         }

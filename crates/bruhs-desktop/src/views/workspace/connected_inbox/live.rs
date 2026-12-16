@@ -32,12 +32,16 @@ pub(super) struct LiveState {
     /// Another mailbox changed: the account chips' thread counts are out of
     /// date until the next Refresh reads the mailboxes again.
     pub(super) snapshot_stale: bool,
-    /// The newest revision a hint announced for the shown mailbox.
+    /// The newest revision a hint on this connection announced for the
+    /// shown mailbox.
     pub(super) hinted: i64,
-    /// The stream's first `stream_opened` arrived; a later one is a reconnect.
-    pub(super) opened: bool,
-    /// A reconnect, which names no revision, still owes one pass.
+    /// A `stream_opened`, which names no revision, still owes one pass.
     pub(super) reconnect_pending: bool,
+    /// The next rows read is shown even at a lower revision: the stream
+    /// opened again, maybe on a server that started over.
+    relaxed: bool,
+    /// Connections that failed since the stream last opened.
+    failures: u8,
     stream: Option<LiveStream>,
     task: Option<Task<()>>,
 }
@@ -198,6 +202,10 @@ impl Drop for StreamWorker {
 
 const LIVE_UNAVAILABLE: &str = "Live updates are unavailable; press Refresh to see new mail.";
 
+/// Connections in a row that fail before the view says live updates are
+/// unavailable.
+const STREAM_FAILURES: u8 = 3;
+
 impl ConnectedInbox {
     /// Subscribes to the server's mail event stream, replacing any earlier
     /// subscription.
@@ -214,36 +222,57 @@ impl ConnectedInbox {
             runtime.spawn(client.run_sse::<MailStreamEvent>(MAIL_EVENTS_STREAM.to_string(), tx));
         let reader = cx.spawn(async move |this, cx| {
             while let Some(message) = rx.recv().await {
-                let applied = this.update(cx, |this, cx| match message {
-                    SseMessage::Event(event) => this.on_mail_event(event, cx),
-                    SseMessage::Undecodable => {
-                        this.notice = Some(LIVE_UNAVAILABLE.into());
-                        cx.notify();
-                    }
-                    // The stream reconnects on its own; its `stream_opened`
-                    // then catches up.
-                    SseMessage::Disconnected => {}
-                });
+                let applied = this.update(cx, |this, cx| this.on_stream_message(message, cx));
                 if applied.is_err() {
                     break;
                 }
             }
         });
-        self.live.opened = false;
         self.live.stream = Some(LiveStream {
             _worker: StreamWorker(worker),
             _reader: reader,
         });
     }
 
+    pub(super) fn on_stream_message(
+        &mut self,
+        message: SseMessage<MailStreamEvent>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match message {
+            SseMessage::Event(event) => self.on_mail_event(event, cx),
+            SseMessage::Undecodable => {
+                self.notice = Some(LIVE_UNAVAILABLE.into());
+                cx.notify();
+            }
+            // The stream reconnects on its own; its `stream_opened` then
+            // catches up.
+            SseMessage::Disconnected => {
+                self.live.failures = self.live.failures.saturating_add(1);
+                if self.live.failures == STREAM_FAILURES {
+                    self.notice = Some(LIVE_UNAVAILABLE.into());
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     pub(super) fn on_mail_event(&mut self, event: MailStreamEvent, cx: &mut Context<'_, Self>) {
         match event {
             MailStreamEvent::StreamOpened => {
-                // A reconnect or a lagged stream may have missed changes.
-                if std::mem::replace(&mut self.live.opened, true) {
-                    self.live.reconnect_pending = true;
-                    self.live_change(cx);
+                self.live.failures = 0;
+                if self.notice.as_deref() == Some(LIVE_UNAVAILABLE) {
+                    self.notice = None;
+                    cx.notify();
                 }
+                // Changes may have come before the stream first opened, while
+                // it reconnected or while it fell behind, and the server may
+                // have started over at lower revisions: read again, and
+                // count hints from this connection only.
+                self.live.reconnect_pending = true;
+                self.live.relaxed = true;
+                self.live.hinted = 0;
+                self.live_change(cx);
             }
             MailStreamEvent::MailboxChanged(changed) => {
                 if self.mailbox.as_deref() != Some(changed.mailbox_id.as_str()) {
@@ -276,9 +305,10 @@ impl ConnectedInbox {
     }
 
     /// The shown mailbox changed. A thread that is still opening needs no
-    /// wait: its read returns the latest, and a live read skips it.
+    /// wait: its read returns the latest, and a live read skips it. Rows or
+    /// accounts that are still loading are read again after they arrive.
     fn live_change(&mut self, cx: &mut Context<'_, Self>) {
-        if self.live.in_flight || self.rows_loading {
+        if self.live.in_flight || self.rows_loading || self.accounts_loading {
             self.live.queued = true;
             return;
         }
@@ -341,6 +371,7 @@ impl ConnectedInbox {
             mailbox.clone(),
         );
         let (generation, detail_generation) = (self.generation, self.detail_generation);
+        let relaxed = browse.is_some() && std::mem::take(&mut self.live.relaxed);
         self.live.in_flight = true;
         let operation = mail_request(cx, async move {
             let rows = async {
@@ -364,7 +395,7 @@ impl ConnectedInbox {
                 // Live reads stay quiet: a failure waits for the next change.
                 if let Ok((rows, thread)) = result {
                     if let Some(Ok(page)) = rows.filter(|_| this.generation == generation) {
-                        this.apply_live_rows(page, cx);
+                        this.apply_live_rows(page, relaxed, cx);
                     }
                     match thread.filter(|_| this.detail_generation == detail_generation) {
                         Some(Ok(thread)) => this.apply_live_thread(Some(thread), cx),
@@ -383,13 +414,19 @@ impl ConnectedInbox {
     /// Shows a newer first page in place, keeping the open thread selected.
     /// A reader scrolled down keeps the first row in view where it is, and
     /// the threads added above it are counted for the "{n} new" marker.
-    pub(super) fn apply_live_rows(&mut self, page: MailThreadsPage, cx: &mut Context<'_, Self>) {
+    /// `relaxed` (a read after the stream opened) and a page from another
+    /// host show even at a lower revision: the server started over.
+    pub(super) fn apply_live_rows(
+        &mut self,
+        page: MailThreadsPage,
+        relaxed: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.mailbox.as_deref() != Some(page.mailbox_id.as_str())
             || !self.live_list_mode()
-            || self
-                .rows
-                .as_ref()
-                .is_some_and(|rows| page.revision <= rows.revision)
+            || self.rows.as_ref().is_some_and(|rows| {
+                !relaxed && rows.host_id == page.host_id && page.revision <= rows.revision
+            })
         {
             return;
         }
