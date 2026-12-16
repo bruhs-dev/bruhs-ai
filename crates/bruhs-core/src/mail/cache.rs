@@ -157,6 +157,13 @@ pub struct SyncBatch {
     pub cursor: Option<(CursorScope, String)>,
 }
 
+impl SyncBatch {
+    /// Whether committing the batch changes saved threads, not just a cursor.
+    pub(crate) fn changes_threads(&self) -> bool {
+        !self.upserts.is_empty() || !self.confirmed_deleted.is_empty()
+    }
+}
+
 pub struct MailDraftRecord {
     pub reference: MailDraftRef,
     pub revision: i64,

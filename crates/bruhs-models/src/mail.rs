@@ -187,6 +187,24 @@ pub struct MailThreadsPage {
     pub rows: Vec<MailThreadRow>,
 }
 
+/// Route of the live mail event stream.
+pub const MAIL_EVENTS_STREAM: &str = "/api/mail/events/stream";
+
+/// A mailbox whose cached threads changed, with its revision after the change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailboxRevision {
+    pub mailbox_id: String,
+    pub revision: i64,
+}
+
+/// One frame of the live mail event stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MailStreamEvent {
+    StreamOpened,
+    MailboxChanged(MailboxRevision),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GmailSyncRequest {
     pub host_id: String,

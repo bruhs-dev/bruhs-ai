@@ -8,6 +8,8 @@ mod cache;
 pub mod compose;
 pub mod device;
 pub mod gmail;
+#[cfg(test)]
+mod live_tests;
 pub mod outlook;
 mod ownership;
 #[cfg(test)]
@@ -37,7 +39,7 @@ pub use sync::{SyncClient, SyncError, SyncProgress};
 use crate::connections::{ConnectionAccess, ConnectionError, Connections};
 use bruhs_models::mail::{
     ConnectedMailThread, MailBrowseQuery, MailScanState, MailSyncSchedule, MailThreadsPage,
-    MailboxesSnapshot,
+    MailboxRevision, MailboxesSnapshot,
 };
 use bruhs_models::{connections::ServiceProvider, EpochMs};
 use cache::MailCache;
@@ -51,6 +53,8 @@ use tokio::sync::{broadcast, watch, Mutex, OwnedMutexGuard};
 
 /// Buffered new-mail announcements per subscriber before it lags.
 const NEW_MAIL_CAPACITY: usize = 64;
+/// Hints buffered per subscriber before the slowest one lags.
+pub const MAILBOX_CHANGES_CAPACITY: usize = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MailError {
@@ -85,6 +89,7 @@ pub struct MailRuntime {
     // In-memory schedule state, shared by every clone. Never held across `.await`.
     activity: Arc<StdMutex<HashMap<String, Instant>>>,
     new_mail: broadcast::Sender<String>,
+    mailbox_changes: broadcast::Sender<MailboxRevision>,
     schedules: Arc<StdMutex<BTreeMap<String, MailSyncSchedule>>>,
 }
 
@@ -132,6 +137,7 @@ impl MailRuntime {
             pending_pages: Arc::default(),
             activity: Arc::default(),
             new_mail: broadcast::channel(NEW_MAIL_CAPACITY).0,
+            mailbox_changes: broadcast::channel(MAILBOX_CHANGES_CAPACITY).0,
             schedules: Arc::default(),
         })
     }
@@ -462,6 +468,26 @@ impl MailRuntime {
         self.new_mail.subscribe()
     }
 
+    /// Hints that a committed sync page changed a mailbox's threads.
+    pub fn subscribe_mailbox_changes(&self) -> broadcast::Receiver<MailboxRevision> {
+        self.mailbox_changes.subscribe()
+    }
+
+    fn announce_mailbox_change(&self, mailbox: &str, revision: i64) {
+        // Only a hint: nobody listening is fine.
+        let _ = self.mailbox_changes.send(MailboxRevision {
+            mailbox_id: mailbox.to_owned(),
+            revision,
+        });
+    }
+
+    /// Announces a change as a sync page would. For tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn announce_mailbox_change_for_tests(&self, mailbox: &str, revision: i64) {
+        self.announce_mailbox_change(mailbox, revision);
+    }
+
     pub(crate) fn announce_new_mail(&self, mailbox: &str) {
         // No subscriber is not an error: announcements are wake hints.
         let _ = self.new_mail.send(mailbox.to_owned());
@@ -557,20 +583,37 @@ impl MailSession {
         complete: bool,
     ) -> Result<i64, MailError> {
         let auth = self.authorization.clone();
-        self.runtime
+        let changes = complete || batch.changes_threads();
+        let revision = self
+            .runtime
             .call(true, move |cache| {
                 Ok(cache.apply_full_sync_page(&auth, revision, &batch, &run_id, complete)?)
             })
-            .await
+            .await?;
+        if changes {
+            self.announce(revision);
+        }
+        Ok(revision)
     }
 
     pub async fn apply_sync(&self, revision: i64, batch: SyncBatch) -> Result<i64, MailError> {
         let auth = self.authorization.clone();
-        self.runtime
+        let changes = batch.changes_threads();
+        let revision = self
+            .runtime
             .call(true, move |cache| {
                 Ok(cache.apply_sync(&auth, revision, &batch)?)
             })
-            .await
+            .await?;
+        if changes {
+            self.announce(revision);
+        }
+        Ok(revision)
+    }
+
+    fn announce(&self, revision: i64) {
+        self.runtime
+            .announce_mailbox_change(self.authorization.mailbox().as_str(), revision);
     }
 
     pub async fn save_draft(

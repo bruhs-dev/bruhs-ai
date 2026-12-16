@@ -45,7 +45,8 @@ enum Reply {
 
 /// What the scripted provider does next. Tests flip these between calls.
 #[derive(Default)]
-struct Script {
+pub(super) struct Script {
+    pub(super) no_changes: AtomicBool,
     cut_page: AtomicBool,
     cut_thread: AtomicBool,
     expired: AtomicBool,
@@ -204,6 +205,9 @@ fn gmail_script(script: Arc<Script>) -> impl Fn(&str, &str) -> Reply {
                 200,
                 json!({"emailAddress":"you@example.test","historyId":"100"}),
             ),
+            "history" if script.no_changes.load(SeqCst) => {
+                Reply::Json(200, json!({"historyId":"120"}))
+            }
             "history" if script.throttled.load(SeqCst) => Reply::Throttled,
             "history" if script.held.load(SeqCst) => Reply::Held(
                 200,
@@ -309,20 +313,20 @@ struct Saved {
     draft: Option<(i64, String)>,
 }
 
-struct Rig {
-    runtime: MailRuntime,
-    connections: Connections,
-    connection: &'static str,
-    mailbox: MailboxId,
+pub(super) struct Rig {
+    pub(super) runtime: MailRuntime,
+    pub(super) connections: Connections,
+    pub(super) connection: &'static str,
+    pub(super) mailbox: MailboxId,
     folder: bruhs_os::temp::TempDir,
     provider: ServiceProvider,
     server: Server,
-    script: Arc<Script>,
+    pub(super) script: Arc<Script>,
     client: Client,
 }
 
 impl Rig {
-    async fn new(provider: ServiceProvider) -> Self {
+    pub(super) async fn new(provider: ServiceProvider) -> Self {
         let folder = bruhs_os::temp::tempdir().unwrap();
         let runtime = MailRuntime::open(folder.path().join("mail.sqlite3"))
             .await
@@ -392,12 +396,12 @@ impl Rig {
             .await
     }
 
-    async fn sync(&self) -> Result<MailSyncResult, Arc<SyncError>> {
+    pub(super) async fn sync(&self) -> Result<MailSyncResult, Arc<SyncError>> {
         self.run(false).await
     }
 
     /// One saved thread "old" and a draft, with the cursor at its steady state.
-    async fn seed(&self) {
+    pub(super) async fn seed(&self) {
         self.script.no_folders.store(false, SeqCst);
         for _ in 0..12 {
             if self.sync().await.unwrap().full_scan_complete {
