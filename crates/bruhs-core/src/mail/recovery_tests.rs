@@ -14,9 +14,12 @@ use bruhs_models::{
     mail::{GmailSyncRequest, MailSyncResult},
 };
 use serde_json::{json, Value};
-use std::sync::{
-    atomic::{AtomicBool, Ordering::SeqCst},
-    Arc, Mutex, PoisonError,
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        Arc, Mutex, PoisonError,
+    },
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -661,7 +664,9 @@ async fn a_page_started_before_reconnect_cannot_commit_after_it() {
         let before = rig.saved(&["old", "new"]).await;
         rig.script.held.store(true, SeqCst);
         let reconnect = async {
-            rig.server.arrived.notified().await;
+            tokio::time::timeout(Duration::from_secs(10), rig.server.arrived.notified())
+                .await
+                .expect("the held page request never reached the provider");
             // A new connection generation for the same account takes the cache over.
             let renewed =
                 Connections::test_connected_with_id(provider, "renewed-token", "renewed").await;
@@ -766,14 +771,18 @@ async fn sync_never_touches_queued_or_uncertain_sends() {
         );
         rig.server.clear();
         let saved = rig.saved(&["old"]).await;
+        assert!(saved.draft.is_some(), "{provider:?}: no queued draft");
         rig.run(true).await.unwrap();
-        rig.script.two_pages.store(false, SeqCst);
         for _ in 0..3 {
             rig.sync().await.unwrap();
         }
         assert!(rig.page_requests() > 0, "{provider:?}: no sync ran");
         assert_eq!(states(&rig).await, before, "{provider:?}");
         assert_eq!(rig.server.sends(), Vec::<String>::new(), "{provider:?}");
-        assert!(rig.saved(&["old"]).await.revision >= saved.revision);
+        // The restart and the syncs after it keep saved mail and the queued
+        // send's draft exactly as they were.
+        let after = rig.saved(&["old"]).await;
+        assert_eq!(after.draft, saved.draft, "{provider:?}");
+        assert!(after.threads[0].is_some(), "{provider:?}");
     }
 }
