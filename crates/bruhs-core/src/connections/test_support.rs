@@ -76,4 +76,46 @@ impl Connections {
             .await
             .expect("save synthetic in-memory credentials");
     }
+
+    /// Replaces account `id` with a new connection generation `new_id` in
+    /// the same slot, as reconnecting the same account does.
+    #[doc(hidden)]
+    pub async fn test_reconnect(
+        &self,
+        provider: ServiceProvider,
+        id: &str,
+        new_id: &str,
+        value: &str,
+    ) {
+        let slot = self
+            .slot_of(provider, id)
+            .await
+            .expect("read the synthetic accounts")
+            .expect("a saved synthetic account");
+        let lease = self
+            .0
+            .store
+            .lease(provider, slot)
+            .await
+            .expect("lease the synthetic in-memory account");
+        let saved = lease
+            .metadata()
+            .await
+            .expect("read the synthetic account")
+            .expect("a saved synthetic account");
+        lease
+            .write(&Tokens {
+                id: new_id.into(),
+                access_token: value.into(),
+                refresh_token: Some("synthetic-refresh".into()),
+                expires_at_ms: None,
+                account_id: saved.account_id.expect("a synthetic subject"),
+                account: saved.account,
+                scopes: saved.scopes,
+                registration: saved.registration,
+            })
+            .await
+            .expect("save synthetic in-memory credentials");
+        drop(lease);
+    }
 }

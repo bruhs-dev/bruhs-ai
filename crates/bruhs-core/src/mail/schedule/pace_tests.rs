@@ -417,3 +417,58 @@ fn classify_maps_every_connection_and_cache_error() {
         changed
     );
 }
+
+#[test]
+fn gate_applies_the_outcome_free_rules_exactly_as_next_does() {
+    let outcomes = [
+        caught_up(),
+        Outcome::Unfinished { updated: 1 },
+        Outcome::Yielded,
+        Outcome::Network,
+        Outcome::Throttled {
+            retry_after_seconds: Some(5),
+        },
+    ];
+    let mut gated = 0;
+    for automatic in [true, false] {
+        for scan in [
+            MailScanState::NotStarted,
+            MailScanState::Scanning,
+            MailScanState::Complete,
+        ] {
+            for (active, on_battery) in [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let inputs = Inputs {
+                    automatic,
+                    scan,
+                    ..inputs(active, on_battery)
+                };
+                let gate = Pace::default().gate(&inputs);
+                gated += usize::from(gate.is_some());
+                for outcome in outcomes {
+                    let next = Pace::default().next(&outcome, &inputs);
+                    match gate {
+                        Some(decision) => assert_eq!(next, decision, "{inputs:?} {outcome:?}"),
+                        None => assert!(
+                            matches!(next, Decision::After(_)),
+                            "{inputs:?} {outcome:?}: {next:?}"
+                        ),
+                    }
+                }
+            }
+        }
+    }
+    // Manual-only (12), never-scanned (4 more) and a background scan on battery (1).
+    assert_eq!(gated, 17);
+    // Rule order: a stop is reported unless the mailbox is manual-only.
+    let stopped = Outcome::Stop(StopReason::SignIn);
+    let first = Inputs {
+        scan: MailScanState::NotStarted,
+        ..inputs(false, false)
+    };
+    assert_eq!(Pace::default().gate(&first), Some(Decision::Paused));
+    assert_eq!(
+        Pace::default().next(&stopped, &first),
+        Decision::Stopped(StopReason::SignIn)
+    );
+}

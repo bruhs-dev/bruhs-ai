@@ -162,7 +162,7 @@ impl Server {
     }
 }
 
-fn gmail_thread(id: &str) -> Value {
+pub(super) fn gmail_thread(id: &str) -> Value {
     let text = format!("Body of {id}");
     json!({"id": id, "messages": [{
         "id": format!("{id}-message"),
@@ -184,7 +184,7 @@ fn gmail_thread(id: &str) -> Value {
     }]})
 }
 
-fn graph_message(thread: &str) -> Value {
+pub(super) fn graph_message(thread: &str) -> Value {
     json!({"id":format!("{thread}-message"),"conversationId":thread,"parentFolderId":"folder-inbox","subject":"Café","body":{"contentType":"text","content":format!("Body of {thread}")},"from":{"emailAddress":{"name":null,"address":"sender@example.test"}},"sender":{"emailAddress":{"name":"Sender","address":"sender@example.test"}},"toRecipients":[{"emailAddress":{"name":"You","address":"you@example.test"}}],"ccRecipients":[],"bccRecipients":[],"replyTo":[],"internetMessageId":format!("<{thread}@example.test>"),"internetMessageHeaders":[],"receivedDateTime":"2026-11-14T00:00:00Z","sentDateTime":"2026-11-14T00:00:01Z","createdDateTime":"2026-11-14T00:00:00Z","isRead":false,"isDraft":false,"importance":"high","categories":[],"attachments":[]})
 }
 

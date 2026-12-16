@@ -428,6 +428,25 @@ impl MailRuntime {
         .await
     }
 
+    /// The mailbox's saved sync cursor exactly as stored, without a lease,
+    /// so the scheduler can tell when another caller has moved it.
+    pub(crate) async fn saved_cursor(
+        &self,
+        provider: ServiceProvider,
+        mailbox: &str,
+    ) -> Result<Option<String>, MailError> {
+        let scope = match provider {
+            ServiceProvider::Gmail => CursorScope::GmailHistory,
+            ServiceProvider::Outlook => CursorScope::OutlookMailbox,
+            _ => return Err(CacheError::Identity(MailIdentityError::NotMailProvider).into()),
+        };
+        let mailbox = mailbox.to_owned();
+        self.call(false, move |cache| {
+            Ok(cache.mailbox_cursor(provider, &mailbox, &scope)?)
+        })
+        .await
+    }
+
     /// Records that someone is using `mailbox` now.
     pub fn touch(&self, mailbox: &str) {
         lock(&self.activity).insert(mailbox.to_owned(), Instant::now());
@@ -443,7 +462,6 @@ impl MailRuntime {
         self.new_mail.subscribe()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the mail scheduler announces"))]
     pub(crate) fn announce_new_mail(&self, mailbox: &str) {
         // No subscriber is not an error: announcements are wake hints.
         let _ = self.new_mail.send(mailbox.to_owned());
@@ -454,13 +472,11 @@ impl MailRuntime {
         lock(&self.schedules).values().cloned().collect()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the mail scheduler reports"))]
     pub(crate) fn set_schedule_status(&self, status: MailSyncSchedule) {
         lock(&self.schedules).insert(status.mailbox_id.clone(), status);
     }
 
     /// Drops the status of a mailbox whose connection is gone.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the mail scheduler forgets"))]
     pub(crate) fn forget_schedule_status(&self, mailbox: &str) {
         lock(&self.schedules).remove(mailbox);
     }

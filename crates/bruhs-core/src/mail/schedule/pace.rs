@@ -1,9 +1,5 @@
 //! Decide when the next automatic check runs from the last outcome, whether
 //! the user is active, power and first-scan state.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "consumed by the scheduler loop in the next task")
-)]
 
 use crate::connections::ConnectionError;
 use crate::mail::{
@@ -83,6 +79,17 @@ fn doubled(base: Duration, failures: u32) -> Duration {
 }
 
 impl Pace {
+    /// The rules that hold whatever the last outcome was: manual-only and the
+    /// first-scan pauses. `None` when a check may run now.
+    pub(crate) fn gate(&self, inputs: &Inputs) -> Option<Decision> {
+        if !inputs.automatic {
+            return Some(Decision::ManualOnly);
+        }
+        let first_scan = inputs.scan == MailScanState::NotStarted
+            || (inputs.scan == MailScanState::Scanning && inputs.on_battery && !inputs.active);
+        first_scan.then_some(Decision::Paused)
+    }
+
     pub(crate) fn next(&mut self, last: &Outcome, inputs: &Inputs) -> Decision {
         if !inputs.automatic {
             return Decision::ManualOnly;
