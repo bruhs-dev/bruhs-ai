@@ -7,7 +7,7 @@ use bruhs_mock_http::{
     matchers::{header, headers, method, path, query_param},
     Mock, MockServer, ResponseTemplate,
 };
-use bruhs_models::mail::ConnectedMailThread;
+use bruhs_models::mail::{ConnectedMailThread, MailScanState};
 use serde_json::{json, Value};
 
 const API: &str = "/v1.0/me";
@@ -161,6 +161,16 @@ impl Fixture {
             .unwrap()
     }
 
+    async fn scan(&self, session: &MailSession) -> MailScanState {
+        self.runtime
+            .scan_state(
+                ServiceProvider::Outlook,
+                session.authorization().mailbox().as_str(),
+            )
+            .await
+            .unwrap()
+    }
+
     fn delta(&self, session: &MailSession, token: &str) -> Value {
         json!({"generation":session.authorization().connection_id(),"context":{"account":"you@example.test","inbox":"folder-inbox","sent":"folder-sent"},"folders":[{"id":"folder-inbox","cursor":self.link("mailFolders/folder-inbox/messages/delta", &format!("$deltatoken={token}"))}],"state":{"phase":"delta","index":0,"seen":[]}})
     }
@@ -283,10 +293,12 @@ async fn full_sync_anchors_nested_folders_before_scan_and_only_final_account_pag
         ],
     )
     .await;
+    assert_eq!(f.scan(&session).await, MailScanState::NotStarted);
     // Two discovery pages and three folder baselines precede the first scan page.
     for _ in 0..5 {
         let progress = f.client.sync_page(&session).await.unwrap();
         assert!(!progress.full_scan_complete);
+        assert_eq!(f.scan(&session).await, MailScanState::Scanning);
         assert!(f.saved(&session, "obsolete").await.is_some());
     }
     assert!(!f
@@ -304,6 +316,7 @@ async fn full_sync_anchors_nested_folders_before_scan_and_only_final_account_pag
             .full_scan_complete
     );
     assert!(f.saved(&session, "obsolete").await.is_some());
+    assert_eq!(f.scan(&session).await, MailScanState::Scanning);
     assert_eq!(
         f.saved(&session, "thread-a")
             .await
@@ -321,11 +334,15 @@ async fn full_sync_anchors_nested_folders_before_scan_and_only_final_account_pag
             .full_scan_complete
     );
     assert!(f.saved(&session, "obsolete").await.is_none());
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["scanned"], true);
+    assert_eq!(f.scan(&session).await, MailScanState::Complete);
     for index in 0..3 {
         assert_eq!(
             f.client.sync_page(&session).await.unwrap().caught_up,
             index == 2
         );
+        assert_eq!(f.scan(&session).await, MailScanState::Complete);
     }
     assert_eq!(
         f.runtime.cached_draft(draft).await.unwrap().unwrap().1,
@@ -1052,7 +1069,10 @@ async fn changed_folder_inventory_anchors_new_folders_before_global_reconciliati
     let session = f.session().await;
     let mut checkpoint = f.delta(&session, "old");
     checkpoint["state"] = json!({"phase":"discover","pending":[{"parent":null,"next":null,"seen":[]}],"discovered":[],"require_full":false});
+    // An earlier full pass finished; anchoring a new folder is not a first scan.
+    checkpoint["scanned"] = json!(true);
     f.seed(&session, "saved", Some(checkpoint)).await;
+    assert_eq!(f.scan(&session).await, MailScanState::Complete);
     f.reply(
         "mailFolders",
         &[],
@@ -1060,6 +1080,7 @@ async fn changed_folder_inventory_anchors_new_folders_before_global_reconciliati
     )
     .await;
     f.client.sync_page(&session).await.unwrap();
+    assert_eq!(f.scan(&session).await, MailScanState::Complete);
     assert!(f.saved(&session, "saved").await.is_some());
     let resource = "mailFolders/new-folder/messages/delta";
     f.reply(
@@ -1078,6 +1099,7 @@ async fn changed_folder_inventory_anchors_new_folders_before_global_reconciliati
     assert!(f.saved(&session, "saved").await.is_some());
     let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
     assert_eq!(saved["state"]["phase"], "full");
+    assert_eq!(f.scan(&session).await, MailScanState::Complete);
     assert_eq!(saved["folders"][0]["id"], "new-folder");
     f.reply("messages", &[], json!({"value":[]})).await;
     assert!(
@@ -1088,6 +1110,7 @@ async fn changed_folder_inventory_anchors_new_folders_before_global_reconciliati
             .full_scan_complete
     );
     assert!(f.saved(&session, "saved").await.is_none());
+    assert_eq!(f.scan(&session).await, MailScanState::Complete);
     drop(session);
 }
 
@@ -1358,4 +1381,95 @@ async fn a_slow_outlook_mailbox_does_not_hold_another_mailboxs_requests() {
         elapsed < Duration::from_millis(500),
         "another mailbox waited {elapsed:?} behind a slow mailbox"
     );
+}
+
+#[tokio::test]
+async fn outlook_scan_state_follows_the_checkpoint() {
+    use MailScanState::{Complete, NotStarted};
+    // A checkpoint saved before the flag existed keeps its finished scan
+    // through a changed folder inventory.
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    assert_eq!(f.scan(&session).await, NotStarted);
+    let mut checkpoint = f.delta(&session, "old");
+    checkpoint["state"] = json!({"phase":"discover","pending":[{"parent":null,"next":null,"seen":[]}],"discovered":[],"require_full":false});
+    f.seed(&session, "saved", Some(checkpoint)).await;
+    assert_eq!(f.scan(&session).await, Complete);
+    f.reply(
+        "mailFolders",
+        &[],
+        json!({"value":[{"id":"new-folder","childFolderCount":0}]}),
+    )
+    .await;
+    f.client.sync_page(&session).await.unwrap();
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["state"]["phase"], "anchor");
+    assert_eq!(f.scan(&session).await, Complete);
+    drop(session);
+
+    // An expired delta link restarts discovery, not the first scan.
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    f.profile().await;
+    f.seed(&session, "saved", Some(f.delta(&session, "expired")))
+        .await;
+    f.response(
+        "mailFolders/folder-inbox/messages/delta",
+        &[],
+        ResponseTemplate::new(410),
+    )
+    .await;
+    f.client.sync_page(&session).await.unwrap();
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["state"]["require_full"], true);
+    assert_eq!(f.scan(&session).await, Complete);
+    drop(session);
+
+    // Reauthorization and an explicit restart keep it too.
+    let f = Fixture::new().await;
+    let session = f.session().await;
+    f.profile().await;
+    let mut checkpoint = f.delta(&session, "do-not-replay");
+    checkpoint["generation"] = json!("previous-generation");
+    f.seed(&session, "saved", Some(checkpoint)).await;
+    f.reply(
+        "mailFolders",
+        &[],
+        json!({"value":[{"id":"folder-inbox","childFolderCount":0}]}),
+    )
+    .await;
+    f.client.sync_page(&session).await.unwrap();
+    assert_eq!(f.scan(&session).await, Complete);
+    f.client.restart_sync_page(&session).await.unwrap();
+    let saved: Value = serde_json::from_str(&f.cursor(&session).await).unwrap();
+    assert_eq!(saved["state"]["phase"], "anchor");
+    assert_eq!(f.scan(&session).await, Complete);
+    drop(session);
+}
+
+#[test]
+fn outlook_scan_state_reads_checkpoints_saved_before_the_scanned_flag() {
+    use MailScanState::{Complete, NotStarted, Scanning};
+    let legacy = |state: Value| json!({"generation":"g","context":{"account":"you@example.test","inbox":"folder-inbox","sent":"folder-sent"},"folders":[{"id":"folder-inbox","cursor":"https://graph.example.test/delta"},{"id":"folder-new","cursor":null}],"state":state});
+    let discover = |require_full: bool| json!({"phase":"discover","pending":[{"parent":null,"next":null,"seen":[]}],"discovered":[],"require_full":require_full});
+    let anchor = json!({"phase":"anchor","index":1,"seen":[]});
+    let full = json!({"phase":"full","run_id":"run","next":null,"seen":[]});
+    let delta = json!({"phase":"delta","index":0,"seen":[]});
+    let state = |value: &Value| scan_state(Some(&value.to_string()));
+    assert_eq!(scan_state(None), NotStarted);
+    assert_eq!(state(&legacy(delta)), Complete);
+    assert_eq!(state(&legacy(discover(false))), Complete);
+    assert_eq!(state(&legacy(discover(true))), Scanning);
+    assert_eq!(state(&legacy(anchor.clone())), Scanning);
+    assert_eq!(state(&legacy(full.clone())), Scanning);
+    for phase in [anchor, full, discover(true)] {
+        let mut scanned = legacy(phase);
+        scanned["scanned"] = json!(true);
+        assert_eq!(state(&scanned), Complete);
+    }
+    // Unreadable cursors surface InvalidCheckpoint on the next check.
+    assert_eq!(scan_state(Some("malformed-private-cursor")), Complete);
+    let mut invalid = legacy(json!({"phase":"anchor","index":9,"seen":[]}));
+    invalid["generation"] = json!("");
+    assert_eq!(state(&invalid), Complete);
 }

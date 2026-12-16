@@ -3,6 +3,7 @@ use super::{
     MAX_BYTES,
 };
 use crate::mail::{CursorScope, SyncBatch, ThreadWrite};
+use bruhs_models::mail::MailScanState;
 use futures_util::{stream, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -55,6 +56,10 @@ struct Checkpoint {
     context: MailboxContext,
     folders: Vec<FolderCursor>,
     state: Phase,
+    /// An account-wide full pass has finished. Older checkpoints lack it;
+    /// `scanned()` reads their phase instead.
+    #[serde(default)]
+    scanned: bool,
 }
 
 impl Checkpoint {
@@ -76,6 +81,21 @@ impl Checkpoint {
             next: None,
             seen: BTreeSet::new(),
         };
+    }
+
+    /// Whether an account-wide full pass has finished. Checkpoints saved
+    /// before the flag existed show it by their phase: only a finished pass
+    /// reaches delta checks or a rediscovery that doesn't require one.
+    fn scanned(&self) -> bool {
+        self.scanned
+            || matches!(
+                self.state,
+                Phase::Delta { .. }
+                    | Phase::Discover {
+                        require_full: false,
+                        ..
+                    }
+            )
     }
 
     fn valid(&self) -> bool {
@@ -104,12 +124,31 @@ impl Checkpoint {
     }
 }
 
+/// How far a mailbox's first scan has got, from its saved Outlook cursor.
+pub(crate) fn scan_state(cursor: Option<&str>) -> MailScanState {
+    let Some(cursor) = cursor else {
+        return MailScanState::NotStarted;
+    };
+    match serde_json::from_str::<Checkpoint>(cursor) {
+        Ok(checkpoint) if checkpoint.valid() && !checkpoint.scanned() => MailScanState::Scanning,
+        // An unreadable cursor counts as complete, so the next check reports
+        // InvalidCheckpoint instead of the mailbox pausing silently.
+        _ => MailScanState::Complete,
+    }
+}
+
 fn scope() -> CursorScope {
     CursorScope::OutlookMailbox
 }
 
 impl OutlookClient {
-    async fn begin(&self, session: &MailSession) -> Result<Checkpoint, OutlookError> {
+    /// A fresh discovery. `scanned` carries a finished first scan through a
+    /// restart, so only clearing the cursor makes it a first scan again.
+    async fn begin(
+        &self,
+        session: &MailSession,
+        scanned: bool,
+    ) -> Result<Checkpoint, OutlookError> {
         let context = self.context(session).await?;
         let mut checkpoint = Checkpoint {
             generation: session.authorization().connection_id().into(),
@@ -120,6 +159,7 @@ impl OutlookClient {
                 discovered: BTreeSet::new(),
                 require_full: true,
             },
+            scanned,
         };
         checkpoint.discovery(true);
         Ok(checkpoint)
@@ -132,7 +172,7 @@ impl OutlookClient {
             return Err(OutlookError::WrongProvider);
         }
         let (revision, saved) = session.sync_checkpoint(scope()).await?;
-        let checkpoint = saved
+        let mut checkpoint = saved
             .as_deref()
             .map(serde_json::from_str::<Checkpoint>)
             .transpose()
@@ -143,13 +183,21 @@ impl OutlookClient {
         {
             return Err(OutlookError::InvalidCheckpoint);
         }
+        // Record an older checkpoint's finished scan before its phase moves on.
+        if let Some(checkpoint) = &mut checkpoint {
+            checkpoint.scanned = checkpoint.scanned();
+        }
         let checkpoint = match checkpoint {
             Some(checkpoint)
                 if checkpoint.generation == session.authorization().connection_id() =>
             {
                 checkpoint
             }
-            _ => self.begin(session).await?,
+            // Reauthorization keeps the cursor, so a finished scan stays finished.
+            other => {
+                self.begin(session, other.is_some_and(|checkpoint| checkpoint.scanned))
+                    .await?
+            }
         };
         self.page(session, revision, checkpoint).await
     }
@@ -164,8 +212,9 @@ impl OutlookClient {
         {
             return Err(OutlookError::WrongProvider);
         }
-        let (revision, _) = session.sync_checkpoint(scope()).await?;
-        self.page(session, revision, self.begin(session).await?)
+        let (revision, saved) = session.sync_checkpoint(scope()).await?;
+        let scanned = scan_state(saved.as_deref()) == MailScanState::Complete;
+        self.page(session, revision, self.begin(session, scanned).await?)
             .await
     }
 
@@ -175,6 +224,7 @@ impl OutlookClient {
         revision: i64,
         checkpoint: Checkpoint,
     ) -> Result<SyncProgress, OutlookError> {
+        let scanned = checkpoint.scanned;
         let result = match checkpoint.state.clone() {
             Phase::Discover { .. } => self.discover(session, revision, checkpoint).await,
             Phase::Anchor { .. } => self.delta(session, revision, checkpoint, true).await,
@@ -188,7 +238,7 @@ impl OutlookClient {
                 self.commit(
                     session,
                     revision,
-                    self.begin(session).await?,
+                    self.begin(session, scanned).await?,
                     vec![],
                     None,
                     PageStatus::default(),
@@ -605,6 +655,7 @@ impl OutlookClient {
         }
         let caught_up = complete && checkpoint.folders.is_empty();
         if complete {
+            checkpoint.scanned = true;
             if caught_up {
                 checkpoint.discovery(false);
             } else {

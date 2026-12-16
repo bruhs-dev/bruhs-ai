@@ -13,7 +13,10 @@ mod wire;
 
 pub use super::SyncProgress;
 use super::{CursorScope, MailError, MailSession, SyncBatch, ThreadWrite};
-use bruhs_models::{connections::ServiceProvider, mail::ConnectedMailThread};
+use bruhs_models::{
+    connections::ServiceProvider,
+    mail::{ConnectedMailThread, MailScanState},
+};
 use reqwest::{Client, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
@@ -66,6 +69,10 @@ enum Checkpoint {
         run_id: String,
         account: String,
         generation: String,
+        /// A rescan of a mailbox whose first scan already finished. Older
+        /// checkpoints lack it and read as a first scan.
+        #[serde(default)]
+        scanned: bool,
     },
     History {
         baseline: String,
@@ -76,6 +83,14 @@ enum Checkpoint {
 }
 
 impl Checkpoint {
+    /// Whether the mailbox's first full scan has finished.
+    fn scanned(&self) -> bool {
+        match self {
+            Self::Full { scanned, .. } => *scanned,
+            Self::History { .. } => true,
+        }
+    }
+
     fn generation(&self) -> &str {
         match self {
             Self::Full { generation, .. } | Self::History { generation, .. } => generation,
@@ -90,6 +105,7 @@ impl Checkpoint {
                 run_id,
                 account,
                 generation,
+                ..
             } => (baseline, page_token, account, generation, Some(run_id)),
             Self::History {
                 baseline,
@@ -103,6 +119,19 @@ impl Checkpoint {
             && !account.is_empty()
             && !generation.is_empty()
             && run_id.is_none_or(|id| !id.is_empty())
+    }
+}
+
+/// How far a mailbox's first scan has got, from its saved Gmail cursor.
+pub(crate) fn scan_state(cursor: Option<&str>) -> MailScanState {
+    let Some(cursor) = cursor else {
+        return MailScanState::NotStarted;
+    };
+    match serde_json::from_str::<Checkpoint>(cursor) {
+        Ok(checkpoint) if checkpoint.valid() && !checkpoint.scanned() => MailScanState::Scanning,
+        // An unreadable cursor counts as complete, so the next check reports
+        // InvalidCheckpoint instead of the mailbox pausing silently.
+        _ => MailScanState::Complete,
     }
 }
 
@@ -364,7 +393,9 @@ impl GmailClient {
         Ok(())
     }
 
-    async fn begin(&self, session: &MailSession) -> Result<Checkpoint, GmailError> {
+    /// A fresh full scan. `scanned` carries a finished first scan through a
+    /// rescan, so only clearing the cursor makes it a first scan again.
+    async fn begin(&self, session: &MailSession, scanned: bool) -> Result<Checkpoint, GmailError> {
         let profile: wire::Profile = self.get(session, &["profile"], &[]).await?;
         if profile.email_address.is_empty()
             || profile.history_id.is_empty()
@@ -378,6 +409,7 @@ impl GmailClient {
             run_id: bruhs_models::Uuid::new_v4().to_string(),
             account: profile.email_address,
             generation: session.authorization().connection_id().to_owned(),
+            scanned,
         })
     }
 
@@ -400,14 +432,21 @@ impl GmailClient {
             {
                 checkpoint
             }
-            _ => self.begin(session).await?,
+            // Reauthorization keeps the cursor, so a finished scan stays finished.
+            other => {
+                self.begin(
+                    session,
+                    other.is_some_and(|checkpoint| checkpoint.scanned()),
+                )
+                .await?
+            }
         };
         match checkpoint {
             full @ Checkpoint::Full { .. } => self.full_page(session, revision, full).await,
             history @ Checkpoint::History { .. } => {
                 match self.history_page(session, revision, history).await {
                     Err(GmailError::NotFound) => {
-                        self.full_page(session, revision, self.begin(session).await?)
+                        self.full_page(session, revision, self.begin(session, true).await?)
                             .await
                     }
                     result => result,
@@ -421,8 +460,9 @@ impl GmailClient {
         &self,
         session: &MailSession,
     ) -> Result<SyncProgress, GmailError> {
-        let (revision, _) = session.sync_checkpoint(CursorScope::GmailHistory).await?;
-        self.full_page(session, revision, self.begin(session).await?)
+        let (revision, saved) = session.sync_checkpoint(CursorScope::GmailHistory).await?;
+        let scanned = scan_state(saved.as_deref()) == MailScanState::Complete;
+        self.full_page(session, revision, self.begin(session, scanned).await?)
             .await
     }
 
@@ -468,6 +508,7 @@ impl GmailClient {
             run_id,
             account,
             generation,
+            scanned,
         } = checkpoint
         else {
             return Err(GmailError::InvalidCheckpoint);
@@ -510,6 +551,7 @@ impl GmailClient {
                 run_id: run_id.clone(),
                 account,
                 generation,
+                scanned,
             }
         };
         batch.cursor = Some((

@@ -466,3 +466,91 @@ fn storage_diagnostics_redact_values_from_sqlite_errors() {
     assert!(!format!("{error:?}").contains("PRIVATE-TEST-BODY"));
     assert!(!error.to_string().contains("PRIVATE-TEST-BODY"));
 }
+
+#[tokio::test]
+async fn schedule_settings_signal_changes_and_reject_an_unknown_mailbox() {
+    let (_directory, runtime, connections) = fixture().await;
+    let active = session(&runtime, &connections).await;
+    let mailbox = active.authorization().mailbox().as_str().to_owned();
+    assert!(runtime.automatic(&mailbox).await.unwrap());
+    let mut changes = runtime.subscribe();
+    changes.mark_unchanged();
+    runtime.set_automatic(&mailbox, false).await.unwrap();
+    assert!(changes.has_changed().unwrap());
+    assert!(!runtime.clone().automatic(&mailbox).await.unwrap());
+    changes.mark_unchanged();
+    assert!(matches!(
+        runtime.set_automatic("mailbox-unknown", true).await,
+        Err(MailError::Cache(CacheError::UnknownMailbox))
+    ));
+    assert!(!changes.has_changed().unwrap());
+    drop(active);
+}
+
+/// Runs `work` on another thread with a clone, as a route or task would.
+fn on_clone(runtime: &MailRuntime, work: impl FnOnce(MailRuntime) + Send + 'static) {
+    let clone = runtime.clone();
+    std::thread::spawn(move || work(clone)).join().unwrap();
+}
+
+#[tokio::test]
+async fn touch_marks_a_mailbox_active() {
+    let (_directory, runtime, _) = fixture().await;
+    assert_eq!(runtime.active_since("mailbox-a"), None);
+    let before = std::time::Instant::now();
+    on_clone(&runtime, |clone| clone.touch("mailbox-a"));
+    let first = runtime.active_since("mailbox-a").unwrap();
+    assert!(first >= before);
+    assert_eq!(runtime.active_since("mailbox-b"), None);
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    runtime.touch("mailbox-a");
+    assert!(runtime.active_since("mailbox-a").unwrap() > first);
+}
+
+#[tokio::test]
+async fn new_mail_announcements_reach_subscribers() {
+    let (_directory, runtime, _) = fixture().await;
+    // Nobody is listening yet: the announcement is dropped, not an error.
+    runtime.announce_new_mail("mailbox-early");
+    let mut first = runtime.subscribe_new_mail();
+    let mut second = runtime.clone().subscribe_new_mail();
+    runtime.clone().announce_new_mail("mailbox-a");
+    assert_eq!(first.recv().await.unwrap(), "mailbox-a");
+    assert_eq!(second.recv().await.unwrap(), "mailbox-a");
+    assert!(first.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn schedule_status_is_shared_and_forgotten_per_mailbox() {
+    use bruhs_models::mail::{MailCheckState, MailScanState, MailSyncSchedule};
+    let (_directory, runtime, _) = fixture().await;
+    let status = |mailbox: &str, state| MailSyncSchedule {
+        mailbox_id: mailbox.into(),
+        provider: ServiceProvider::Gmail,
+        account: None,
+        automatic: true,
+        active: false,
+        scan: MailScanState::Complete,
+        state,
+        last_check_ms: None,
+        next_check_ms: Some(1),
+        last_error: None,
+    };
+    assert!(runtime.schedule_status().is_empty());
+    let waiting = status("mailbox-b", MailCheckState::Waiting);
+    on_clone(&runtime, move |clone| clone.set_schedule_status(waiting));
+    runtime.set_schedule_status(status("mailbox-a", MailCheckState::Waiting));
+    runtime.set_schedule_status(status("mailbox-a", MailCheckState::Checking));
+    assert_eq!(
+        runtime.schedule_status(),
+        vec![
+            status("mailbox-a", MailCheckState::Checking),
+            status("mailbox-b", MailCheckState::Waiting)
+        ]
+    );
+    on_clone(&runtime, |clone| clone.forget_schedule_status("mailbox-a"));
+    assert_eq!(
+        runtime.schedule_status(),
+        vec![status("mailbox-b", MailCheckState::Waiting)]
+    );
+}

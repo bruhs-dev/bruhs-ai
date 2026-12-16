@@ -206,6 +206,47 @@ pub struct MailSyncResult {
     pub caught_up: bool,
 }
 
+/// How far a mailbox's first full scan has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailScanState {
+    NotStarted,
+    Scanning,
+    Complete,
+}
+
+/// What automatic checks are doing for a mailbox right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailCheckState {
+    Waiting,
+    Checking,
+    Paused,
+    Stopped,
+    ManualOnly,
+}
+
+/// One mailbox's automatic-check setting and in-memory status.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailSyncSchedule {
+    pub mailbox_id: String,
+    pub provider: ServiceProvider,
+    pub account: Option<String>,
+    pub automatic: bool,
+    pub active: bool,
+    pub scan: MailScanState,
+    pub state: MailCheckState,
+    pub last_check_ms: Option<i64>,
+    pub next_check_ms: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MailSyncScheduleUpdate {
+    pub automatic: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::attachment_file_name;
@@ -221,5 +262,27 @@ mod tests {
         ] {
             assert_eq!(attachment_file_name(input), expected);
         }
+    }
+
+    #[test]
+    fn schedule_states_use_snake_case_and_updates_reject_unknown_fields() {
+        use super::{MailCheckState, MailScanState, MailSyncScheduleUpdate};
+        assert_eq!(
+            serde_json::to_value(MailScanState::NotStarted).unwrap(),
+            "not_started"
+        );
+        assert_eq!(
+            serde_json::to_value(MailCheckState::ManualOnly).unwrap(),
+            "manual_only"
+        );
+        assert!(
+            !serde_json::from_str::<MailSyncScheduleUpdate>(r#"{"automatic":false}"#)
+                .unwrap()
+                .automatic
+        );
+        assert!(serde_json::from_str::<MailSyncScheduleUpdate>(
+            r#"{"automatic":true,"interval":5}"#
+        )
+        .is_err());
     }
 }

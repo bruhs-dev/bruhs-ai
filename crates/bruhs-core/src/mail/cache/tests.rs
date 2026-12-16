@@ -656,3 +656,68 @@ fn schema_one_migrates_without_losing_host_threads_drafts_or_cursors() {
         5
     );
 }
+
+fn schedule_rows(cache: &MailCache) -> i64 {
+    cache
+        .connection
+        .query_row("SELECT count(*) FROM sync_schedule", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn schedule_settings_default_to_automatic_and_cascade_with_the_mailbox() {
+    let (folder, mut cache) = cache();
+    let auth = authorization("account", "auth-a");
+    cache.bind(&auth).unwrap();
+    let mailbox = auth.mailbox().as_str();
+    assert!(cache.automatic(mailbox).unwrap());
+    cache.set_automatic(mailbox, false).unwrap();
+    drop(cache);
+    let mut cache = MailCache::open(
+        &folder.path().join("mail.sqlite3"),
+        &MailCacheHostId::from_host_record("host-a").unwrap(),
+    )
+    .unwrap();
+    assert!(!cache.automatic(mailbox).unwrap());
+    assert_eq!(schedule_rows(&cache), 1);
+    cache.delete_mailbox(mailbox).unwrap();
+    assert_eq!(schedule_rows(&cache), 0);
+    assert!(cache.automatic(mailbox).unwrap());
+    assert!(matches!(
+        cache.set_automatic(mailbox, false),
+        Err(CacheError::UnknownMailbox)
+    ));
+    assert_eq!(schedule_rows(&cache), 0);
+}
+
+#[test]
+fn a_v5_cache_opens_with_the_schedule_table_and_keeps_its_version() {
+    let (folder, cache) = cache();
+    // A cache written by a build without schedule settings.
+    cache
+        .connection
+        .execute_batch("DROP TABLE sync_schedule")
+        .unwrap();
+    drop(cache);
+    let table = |connection: &Connection| -> bool {
+        connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_schedule')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let path = folder.path().join("mail.sqlite3");
+    assert!(!table(&Connection::open(&path).unwrap()));
+    let reopened =
+        MailCache::open(&path, &MailCacheHostId::from_host_record("host-a").unwrap()).unwrap();
+    assert!(table(&reopened.connection));
+    assert_eq!(
+        reopened
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        5
+    );
+}

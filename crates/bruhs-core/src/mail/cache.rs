@@ -8,6 +8,7 @@ mod compose;
 pub mod draft_attachments;
 pub mod identity;
 pub mod new_mail;
+mod schedule;
 pub mod send_journal;
 
 use bruhs_models::{connections::ServiceProvider, InboxConversation, InboxSource};
@@ -245,6 +246,7 @@ impl MailCache {
             compose::migrate(&tx)?;
             tx.pragma_update(None, "user_version", 5)?;
         }
+        schedule::ensure(&tx)?;
         let host: String = tx.query_row(
             "SELECT host_id FROM cache_meta WHERE singleton=1",
             [],

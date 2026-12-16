@@ -35,12 +35,21 @@ pub use sync::{SyncClient, SyncError, SyncProgress};
 
 use crate::connections::{ConnectionAccess, ConnectionError, Connections};
 use bruhs_models::mail::{
-    ConnectedMailThread, MailBrowseQuery, MailThreadsPage, MailboxesSnapshot,
+    ConnectedMailThread, MailBrowseQuery, MailScanState, MailSyncSchedule, MailThreadsPage,
+    MailboxesSnapshot,
 };
 use bruhs_models::{connections::ServiceProvider, EpochMs};
 use cache::MailCache;
-use std::{path::Path, sync::Arc};
-use tokio::sync::{watch, Mutex, OwnedMutexGuard};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError},
+    time::Instant,
+};
+use tokio::sync::{broadcast, watch, Mutex, OwnedMutexGuard};
+
+/// Buffered new-mail announcements per subscriber before it lags.
+const NEW_MAIL_CAPACITY: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MailError {
@@ -72,6 +81,15 @@ pub struct MailRuntime {
     host: MailCacheHostId,
     changes: watch::Sender<u64>,
     pending_pages: Arc<sync::PendingPages>,
+    // In-memory schedule state, shared by every clone. Never held across `.await`.
+    activity: Arc<StdMutex<HashMap<String, Instant>>>,
+    new_mail: broadcast::Sender<String>,
+    schedules: Arc<StdMutex<BTreeMap<String, MailSyncSchedule>>>,
+}
+
+/// A panic elsewhere never leaves the in-memory schedule state unreadable.
+fn lock<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct ActiveCall {
@@ -111,6 +129,9 @@ impl MailRuntime {
             host,
             changes,
             pending_pages: Arc::default(),
+            activity: Arc::default(),
+            new_mail: broadcast::channel(NEW_MAIL_CAPACITY).0,
+            schedules: Arc::default(),
         })
     }
 
@@ -368,6 +389,79 @@ impl MailRuntime {
         }
         self.call(true, move |cache| Ok(cache.delete_mailbox(&mailbox)?))
             .await
+    }
+
+    /// Whether automatic checks run for `mailbox`. True until turned off.
+    pub async fn automatic(&self, mailbox: &str) -> Result<bool, MailError> {
+        let mailbox = mailbox.to_owned();
+        self.call(false, move |cache| Ok(cache.automatic(&mailbox)?))
+            .await
+    }
+
+    /// Turns automatic checks on or off for a mailbox in this store.
+    pub async fn set_automatic(&self, mailbox: &str, automatic: bool) -> Result<(), MailError> {
+        let mailbox = mailbox.to_owned();
+        self.call(true, move |cache| {
+            Ok(cache.set_automatic(&mailbox, automatic)?)
+        })
+        .await
+    }
+
+    /// How far the mailbox's first full scan has got, from its saved cursor.
+    pub async fn scan_state(
+        &self,
+        provider: ServiceProvider,
+        mailbox: &str,
+    ) -> Result<MailScanState, MailError> {
+        let (scope, read): (CursorScope, fn(Option<&str>) -> MailScanState) = match provider {
+            ServiceProvider::Gmail => (CursorScope::GmailHistory, gmail::scan_state),
+            ServiceProvider::Outlook => (CursorScope::OutlookMailbox, outlook::scan_state),
+            _ => return Err(CacheError::Identity(MailIdentityError::NotMailProvider).into()),
+        };
+        let mailbox = mailbox.to_owned();
+        self.call(false, move |cache| {
+            Ok(read(
+                cache.mailbox_cursor(provider, &mailbox, &scope)?.as_deref(),
+            ))
+        })
+        .await
+    }
+
+    /// Records that someone is using `mailbox` now.
+    pub fn touch(&self, mailbox: &str) {
+        lock(&self.activity).insert(mailbox.to_owned(), Instant::now());
+    }
+
+    /// When `mailbox` was last used in this process.
+    pub fn active_since(&self, mailbox: &str) -> Option<Instant> {
+        lock(&self.activity).get(mailbox).copied()
+    }
+
+    /// Mailbox ids whose automatic check saved new or changed mail.
+    pub fn subscribe_new_mail(&self) -> broadcast::Receiver<String> {
+        self.new_mail.subscribe()
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "the mail scheduler announces"))]
+    pub(crate) fn announce_new_mail(&self, mailbox: &str) {
+        // No subscriber is not an error: announcements are wake hints.
+        let _ = self.new_mail.send(mailbox.to_owned());
+    }
+
+    /// Every mailbox's last reported schedule status, by mailbox id.
+    pub fn schedule_status(&self) -> Vec<MailSyncSchedule> {
+        lock(&self.schedules).values().cloned().collect()
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "the mail scheduler reports"))]
+    pub(crate) fn set_schedule_status(&self, status: MailSyncSchedule) {
+        lock(&self.schedules).insert(status.mailbox_id.clone(), status);
+    }
+
+    /// Drops the status of a mailbox whose connection is gone.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the mail scheduler forgets"))]
+    pub(crate) fn forget_schedule_status(&self, mailbox: &str) {
+        lock(&self.schedules).remove(mailbox);
     }
 
     /// While the returned guard lives, every cache call waits, as behind a

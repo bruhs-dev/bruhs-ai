@@ -11,7 +11,7 @@ use bruhs_mock_http::{
     matchers::{header, method, path, query_param},
     Mock, MockServer, ResponseTemplate,
 };
-use bruhs_models::base64::URL_SAFE_NO_PAD;
+use bruhs_models::{base64::URL_SAFE_NO_PAD, mail::MailScanState};
 use serde_json::{json, Value};
 
 const API: &str = "/gmail/v1/users/me";
@@ -880,5 +880,150 @@ fn inbox_cards_use_the_actual_counterparty_ahead_of_cc_recipients() {
     assert_eq!(
         bruhs_models::InboxCard::from(&projected.conversation).sender,
         "Unknown sender"
+    );
+}
+
+async fn scan(runtime: &MailRuntime, active: &MailSession) -> MailScanState {
+    runtime
+        .scan_state(
+            ServiceProvider::Gmail,
+            active.authorization().mailbox().as_str(),
+        )
+        .await
+        .unwrap()
+}
+
+/// Two full-scan pages: `first` then `second`.
+async fn two_page_scan(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/threads")))
+        .and(query_param("maxResults", "50"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"threads":[{"id":"first"}],"nextPageToken":"two"})),
+        )
+        .with_priority(2)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/threads")))
+        .and(query_param("pageToken", "two"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"threads":[{"id":"second"}]})),
+        )
+        .with_priority(1)
+        .mount(server)
+        .await;
+    reply(server, "threads/first", thread("first", "First page")).await;
+    reply(server, "threads/second", thread("second", "Second page")).await;
+}
+
+#[tokio::test]
+async fn gmail_scan_state_follows_the_checkpoint() {
+    use bruhs_models::mail::MailScanState::{Complete, NotStarted, Scanning};
+    let f = Fixture::new().await;
+    let active = f.session().await;
+    assert_eq!(scan(&f.runtime, &active).await, NotStarted);
+    reply(
+        &f.server,
+        "profile",
+        json!({"emailAddress":"you@example.test","historyId":"100"}),
+    )
+    .await;
+    two_page_scan(&f.server).await;
+    f.client.sync_page(&active).await.unwrap();
+    assert_eq!(scan(&f.runtime, &active).await, Scanning);
+    assert!(
+        f.client
+            .sync_page(&active)
+            .await
+            .unwrap()
+            .full_scan_complete
+    );
+    assert_eq!(scan(&f.runtime, &active).await, Complete);
+
+    // Expired history rescans the account, but its first scan is done.
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/history")))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&f.server)
+        .await;
+    assert!(
+        !f.client
+            .sync_page(&active)
+            .await
+            .unwrap()
+            .full_scan_complete
+    );
+    assert_eq!(scan(&f.runtime, &active).await, Complete);
+    assert!(
+        f.client
+            .sync_page(&active)
+            .await
+            .unwrap()
+            .full_scan_complete
+    );
+    assert_eq!(scan(&f.runtime, &active).await, Complete);
+
+    // So does an explicit restart from a finished scan.
+    f.client.restart_sync_page(&active).await.unwrap();
+    assert_eq!(scan(&f.runtime, &active).await, Complete);
+    drop(active);
+}
+
+#[tokio::test]
+async fn gmail_scan_state_survives_reauthorization_but_not_an_unfinished_first_scan() {
+    use bruhs_models::mail::MailScanState::{Complete, Scanning};
+    for (previous, expected) in [(true, Complete), (false, Scanning)] {
+        let f = Fixture::new().await;
+        let active = f.session().await;
+        let checkpoint = if previous {
+            Checkpoint::History {
+                baseline: "90".into(),
+                page_token: None,
+                account: "you@example.test".into(),
+                generation: "previous-generation".into(),
+            }
+        } else {
+            Checkpoint::Full {
+                baseline: "90".into(),
+                page_token: Some("two".into()),
+                run_id: "previous-run".into(),
+                account: "you@example.test".into(),
+                generation: "previous-generation".into(),
+                scanned: false,
+            }
+        };
+        seed(&active, "saved", "Saved mail", Some(checkpoint)).await;
+        reply(
+            &f.server,
+            "profile",
+            json!({"emailAddress":"you@example.test","historyId":"100"}),
+        )
+        .await;
+        two_page_scan(&f.server).await;
+        f.client.sync_page(&active).await.unwrap();
+        assert_eq!(scan(&f.runtime, &active).await, expected);
+        drop(active);
+    }
+}
+
+#[test]
+fn gmail_scan_state_reads_checkpoints_saved_before_the_scanned_flag() {
+    use bruhs_models::mail::MailScanState::{Complete, NotStarted, Scanning};
+    let full = r#"{"phase":"full","baseline":"100","page_token":"two","run_id":"run","account":"you@example.test","generation":"g"}"#;
+    let history = r#"{"phase":"history","baseline":"100","page_token":null,"account":"you@example.test","generation":"g"}"#;
+    let rescan = r#"{"phase":"full","baseline":"100","page_token":null,"run_id":"run","account":"you@example.test","generation":"g","scanned":true}"#;
+    assert_eq!(scan_state(None), NotStarted);
+    assert_eq!(scan_state(Some(full)), Scanning);
+    assert_eq!(scan_state(Some(history)), Complete);
+    assert_eq!(scan_state(Some(rescan)), Complete);
+    // Unreadable cursors surface InvalidCheckpoint on the next check.
+    assert_eq!(scan_state(Some("malformed-private-cursor")), Complete);
+    assert_eq!(
+        scan_state(Some(
+            &full.replace(r#""baseline":"100""#, r#""baseline":"x""#)
+        )),
+        Complete
     );
 }
