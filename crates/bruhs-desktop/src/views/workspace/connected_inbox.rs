@@ -241,9 +241,13 @@ impl ConnectedInbox {
             live: live::LiveState::default(),
             _input_subscription: subscription,
         };
-        // gpui's test scheduler rejects wake-ups from the tokio threads; tests
-        // start the stream against their own fixture server.
-        if !cfg!(test) {
+        // gpui's test scheduler rejects wake-ups from the tokio threads
+        // unless the test allows parking; such a test opts in.
+        #[cfg(test)]
+        let stream = cx.has_global::<live::StreamInTests>();
+        #[cfg(not(test))]
+        let stream = true;
+        if stream {
             view.start_live_updates(cx);
         }
         view

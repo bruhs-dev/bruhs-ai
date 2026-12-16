@@ -1868,3 +1868,47 @@ async fn account_counts_are_read_at_most_once_an_interval(cx: &mut TestAppContex
     assert!(start.elapsed() >= every, "{:?}", start.elapsed());
     assert_eq!(server.mailbox_reads() - reads, 2);
 }
+
+/// An Email view built the way the app builds it starts its own stream.
+#[gpui::test]
+async fn the_view_the_app_builds_follows_the_stream(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (workspace, cx) = super::super::performance_tests::fixture(cx);
+    cx.simulate_resize(size(px(1600.0), px(1000.0)));
+    let server = workspace.update_in(cx, |workspace, window, cx| {
+        use gpui::AppContext as _;
+        let server = Server::new(&cx.global::<DesktopState>().runtime);
+        serve(&server, 1, &["thread-a", "thread-b"]);
+        let client = ServerClient::new(&server.base, &server.base).unwrap();
+        cx.set_global(super::live::StreamInTests);
+        workspace.connected_inbox = cx.new(|cx| ConnectedInbox::new(client, window, cx));
+        workspace
+            .connected_inbox
+            .update(cx, |view, cx| view.refresh(cx));
+        workspace.active_view = AppView::Inbox;
+        workspace.inbox_mail_visible = true;
+        cx.notify();
+        server
+    });
+    let mail = workspace.read_with(cx, |workspace, _| workspace.connected_inbox.clone());
+    server.live.stream_opened.notified().await;
+    let requests = server.requests.clone();
+    cx.condition(&mail, move |view, _| {
+        let browses = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.starts_with("GET /api/mail/mailboxes/mailbox-a/threads?"))
+            .count();
+        browses == 2 && !view.test_loading() && !view.live.in_flight && !view.live.queued
+    })
+    .await;
+    serve(&server, 2, &["thread-c", "thread-a", "thread-b"]);
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| {
+        view.rows.as_ref().is_some_and(|rows| rows.revision == 2) && !view.live.in_flight
+    })
+    .await;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(row_selector("thread-c")).is_some());
+}

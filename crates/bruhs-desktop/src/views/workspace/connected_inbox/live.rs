@@ -244,6 +244,14 @@ impl Drop for StreamWorker {
     }
 }
 
+/// Set by a test whose executor allows parking: the views it builds start
+/// their event stream in the constructor, as the app's do.
+#[cfg(test)]
+pub(super) struct StreamInTests;
+
+#[cfg(test)]
+impl gpui::Global for StreamInTests {}
+
 const LIVE_UNAVAILABLE: &str = "Live updates are unavailable; press Refresh to see new mail.";
 
 /// Connections in a row that fail before the view says live updates are
