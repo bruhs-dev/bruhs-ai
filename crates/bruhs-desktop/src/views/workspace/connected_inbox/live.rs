@@ -443,6 +443,37 @@ impl ConnectedInbox {
         }
     }
 
+    /// Forgets the focus of rows no longer shown. If one of them had focus,
+    /// the row now at its place takes it (the last row past the end, the
+    /// list once it is empty), so the keyboard keeps working.
+    pub(super) fn keep_row_focus(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let ids: Vec<&str> = self
+            .rows
+            .iter()
+            .flat_map(|page| &page.rows)
+            .map(|row| row.external_id.as_str())
+            .collect();
+        let mut focus = self.row_focus.borrow_mut();
+        let lost = focus
+            .iter()
+            .find(|(id, handle)| !ids.contains(&id.as_str()) && handle.is_focused(window))
+            .map(|(id, _)| id.clone());
+        if let Some(lost) = lost {
+            let drawn = self.live.drawn.borrow();
+            let at = drawn.ids.iter().position(|id| *id == lost);
+            let next = at.and_then(|at| ids.get(at)).or(ids.last());
+            let handle = match next {
+                Some(id) => focus
+                    .entry((*id).to_owned())
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                    .clone(),
+                None => self.list_focus.clone(),
+            };
+            handle.focus(window, cx);
+        }
+        focus.retain(|id, _| ids.contains(&id.as_str()));
+    }
+
     /// The marker's click: back to the top, where the new threads are.
     fn show_new_above(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(pane) = self.live.pane {

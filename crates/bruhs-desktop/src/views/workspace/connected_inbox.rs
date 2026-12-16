@@ -118,6 +118,9 @@ pub(super) struct ConnectedInbox {
     feedback_focus: FocusHandle,
     /// Each row's focus, by thread id.
     row_focus: RefCell<std::collections::HashMap<String, FocusHandle>>,
+    /// The row list's own focus, which keeps the keyboard working when a
+    /// live update removes the last row.
+    list_focus: FocusHandle,
     /// `desktop-mail-scroll`: the whole page, unless split view is open.
     page_scroll: ScrollHandle,
     /// The row list beside an open thread in split view.
@@ -218,6 +221,7 @@ impl ConnectedInbox {
             feedback_scroll: ScrollHandle::new(),
             feedback_focus: cx.focus_handle(),
             row_focus: RefCell::default(),
+            list_focus: cx.focus_handle(),
             page_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
             reader_scroll: ScrollHandle::new(),
@@ -1170,7 +1174,6 @@ impl ConnectedInbox {
         let drawn = self.live.drawn.clone();
         let scroll = self.live.pane.map(|pane| self.pane_scroll(pane).clone());
         let mut focus = self.row_focus.borrow_mut();
-        focus.retain(|id, _| ids.contains(id));
         div().flex().flex_col().gap_2()
             .children(self.render_new_mail(cx))
             .when(self.rows_loading, |el| {
@@ -1178,6 +1181,7 @@ impl ConnectedInbox {
             })
             .child(
                 div()
+                    .track_focus(&self.list_focus)
                     .border_1()
                     .border_color(theme::longan_800())
                     .rounded(px(8.0))
@@ -1548,6 +1552,7 @@ impl Render for ConnectedInbox {
             None
         };
         self.show_rows_in(pane);
+        self.keep_row_focus(window, cx);
         let panes = pane == Some(live::Pane::List);
         let sync_status = if syncing {
             "Syncing mail…"

@@ -1384,3 +1384,56 @@ async fn opening_another_thread_starts_its_reader_at_the_top(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(offset_of(&mail, cx, reader), px(0.0));
 }
+
+/// Focuses `external`'s row.
+fn focus_row(mail: &Entity<ConnectedInbox>, cx: &mut VisualTestContext, external: &str) {
+    mail.update_in(cx, |view, window, cx| {
+        let handle = view.row_focus.borrow()[external].clone();
+        handle.focus(window, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// The shown page without `removed`, at `revision`.
+fn page_without(
+    mail: &Entity<ConnectedInbox>,
+    cx: &mut VisualTestContext,
+    revision: i64,
+    removed: &[&str],
+) -> MailThreadsPage {
+    let mut page = mail.read_with(cx, |view, _| view.rows.clone().unwrap());
+    page.revision = revision;
+    page.rows
+        .retain(|row| !removed.contains(&row.external_id.as_str()));
+    page.total_matches = u64::try_from(page.rows.len()).unwrap();
+    page
+}
+
+/// A live update that removes the focused row passes focus to the row now
+/// in its place, so the keyboard keeps working.
+#[gpui::test]
+async fn focus_on_a_removed_row_moves_to_the_row_in_its_place(cx: &mut TestAppContext) {
+    let (mail, _server, cx) = live_inbox_with(cx, SPLIT, &names(&sixty())).await;
+    cx.update(|window, _| window.activate_window());
+    focus_row(&mail, cx, "thread-05");
+    let page = page_without(&mail, cx, 2, &["thread-05"]);
+    mail.update(cx, |view, cx| view.apply_live_rows(page, cx));
+    cx.run_until_parked();
+    press(cx, "enter");
+    mail.read_with(cx, |view, _| {
+        assert_eq!(view.selected_thread.as_deref(), Some("thread-06"));
+    });
+}
+
+/// Once the last row goes, the list itself keeps focus.
+#[gpui::test]
+async fn focus_stays_on_the_list_when_its_last_row_goes(cx: &mut TestAppContext) {
+    let (mail, _server, cx) = live_inbox_with(cx, SPLIT, &["thread-a", "thread-b"]).await;
+    cx.update(|window, _| window.activate_window());
+    focus_row(&mail, cx, "thread-b");
+    let page = page_without(&mail, cx, 2, &["thread-a", "thread-b"]);
+    mail.update(cx, |view, cx| view.apply_live_rows(page, cx));
+    cx.run_until_parked();
+    let focused = mail.update_in(cx, |view, window, _| view.list_focus.is_focused(window));
+    assert!(focused, "the empty list has focus");
+}
