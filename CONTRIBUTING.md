@@ -60,6 +60,32 @@ saves logs and a report under `target/checks-*/`. Fix the first failed step and
 rerun if the checkout changed. These offline Cargo checks leave site, Expo,
 standalone benchmarks, tooling and platform validation to the merge gate.
 
+### Fast test iterations
+
+Use `--fast` between edits when you know the package and test name. It runs
+only `cargo test`, skipping architecture, formatting and Clippy. Run the
+usual focused or affected checks when the change is ready for verification.
+
+```sh
+# Framework behavior without the native backends
+scripts/check.sh --fast -p peel-ui --no-default-features --integration runtime --test viewport_scrollbar_reaches
+# Library unit tests
+scripts/check.sh --fast -p bruhs-models --lib --test coordination::board
+# The Peel desktop binary without GPUI
+scripts/check.sh --fast -p bruhs-desktop --no-default-features --features peel-client --bin bruhs-desktop-peel --test peel_project_panel
+```
+
+Choose one package with `-p` and a substring with `--test`. The filter alone
+still builds the package's usual test targets. Add `--lib`, `--bin NAME` or
+`--integration NAME` to narrow the build. For `tests/runtime.rs`, use
+`--integration runtime`. Keep the same feature selection between edits so
+Cargo can reuse the build. Use native features for platform behavior.
+
+Fast runs keep the offline lockfile, isolated server URLs, source checks
+and zero-test failure. The report records skipped steps and Cargo's elapsed
+time, including compilation. The same options work with
+`python3 scripts/engineering.py check` and its `--watch` mode.
+
 ## Rust regression checks
 
 Keep the shared models free of native I/O. The architecture check reads Cargo

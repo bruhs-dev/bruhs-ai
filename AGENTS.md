@@ -5,6 +5,8 @@ Keep machine-specific settings, credentials and private project notes out of Git
 
 - For a bug, reproduce the failure first and keep a regression test that fails on the old behavior.
 - Run `scripts/check.sh -p <crate> --test <substring>` while iterating.
+  Between edits, [`--fast`](CONTRIBUTING.md#fast-test-iterations) can run just
+  the selected tests. Keep the regular focused checks for verification.
   Check the number of tests that actually ran. For shared changes, inspect
   `scripts/check.sh --affected --plan` and run the affected checks.
   Use `--base <revision>` to include committed changes.

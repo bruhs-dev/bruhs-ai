@@ -1,7 +1,9 @@
 import contextlib
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -145,28 +147,92 @@ class EvidenceTests(unittest.TestCase):
 
 
 class FocusedCommandTests(unittest.TestCase):
-    def test_cargo_success_with_zero_matching_tests_is_a_failure(self):
-        # Use the real libtest output. A typo in a filter still exits zero in Cargo.
-        import os
-        import sys
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = root = Path(temp.name)
+        self.env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"),
+                        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        (root / ".gitignore").write_text("target/\n")
+        (root / "Cargo.toml").write_text(
+            '[package]\nname="fixture"\nversion="1.0.0"\nedition="2021"\n'
+            '[features]\ndefault=["native"]\nnative=[]\nreader=[]\n')
+        (root / "src").mkdir()
+        (root / "src/lib.rs").write_text("#[test]\nfn real_case() {}\n")
+        (root / "src/main.rs").write_text("fn main() {}\n#[test]\nfn binary_case() {}\n")
+        (root / "tests").mkdir()
+        (root / "tests/runtime.rs").write_text(
+            '#[cfg(all(feature = "reader", not(feature = "native")))]\n#[test]\nfn real_case() {}\n')
+        for command in [["git", "init", "-q"], ["cargo", "generate-lockfile", "--offline"],
+                        ["git", "add", "."], ["git", "-c", "user.name=test", "-c",
+                         "user.email=test@example.test", "commit", "-qm", "fixture"]]:
+            subprocess.run(command, cwd=root, env=self.env, check=True)
 
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"),
-                       GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-            (root / ".gitignore").write_text("target/\n")
-            (root / "Cargo.toml").write_text('[package]\nname="fixture"\nversion="1.0.0"\nedition="2021"\n')
-            (root / "src").mkdir()
-            (root / "src/lib.rs").write_text("#[test]\nfn real_case() {}\n")
-            for command in [["git", "init", "-q"], ["cargo", "generate-lockfile", "--offline"],
-                            ["git", "add", "."], ["git", "-c", "user.name=test", "-c",
-                             "user.email=test@example.test", "commit", "-qm", "fixture"]]:
-                subprocess.run(command, cwd=root, env=env, check=True)
+    def invoke(self, *args, expected=0):
+        run = subprocess.run([sys.executable, checks.__file__, "--json", *args], env=self.env,
+                             cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
+        return json.loads(run.stdout)
+
+    def test_cargo_success_with_zero_matching_tests_is_a_failure(self):
+        # Use real libtest output. A typo in a filter still exits zero in Cargo.
+        for extra in ([], ["--fast", "--lib"]):
             for name, expected, count in [("typo", 1, 0), ("real_case", 0, 1)]:
-                run = subprocess.run([sys.executable, checks.__file__, "-p", "fixture",
-                                      "--test", name, "--json"], env=env, cwd=root,
-                                     text=True, capture_output=True)
-                self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
-                step = json.loads(run.stdout)["steps"]["test"]
+                result = self.invoke("-p", "fixture", "--test", name, *extra, expected=expected)
+                self.assertIn("test", result["steps"], result)
+                step = result["steps"]["test"]
                 self.assertEqual(step["exit"], 0)
                 self.assertEqual(step["passed"], count)
+                if not extra:
+                    self.assertEqual(list(result["steps"]), ["architecture", "fmt", "clippy", "test"])
+
+    def test_fast_builds_only_the_selected_target_with_requested_features(self):
+        # Neither --all-targets Clippy nor a package-wide cargo test can pass this fixture.
+        (self.root / "tests/unrelated.rs").write_text('compile_error!("wrong target");\n')
+        args = ["--fast", "-p", "fixture", "--no-default-features", "--features", "reader",
+                "--integration", "runtime", "--test", "real_case"]
+        plan = self.invoke(*args, "--plan")
+        self.assertEqual(plan["status"], "plan")
+        self.assertEqual(plan["steps"], {})
+        self.assertEqual(plan["commands"], {"test": [
+            "cargo", "test", "--offline", "--locked", "-p", "fixture", "--no-default-features",
+            "--features", "reader", "--test", "runtime", "--no-fail-fast", "--", "real_case"]})
+        result = self.invoke(*args)
+        self.assertEqual(result["mode"], "fast")
+        self.assertEqual(result["skipped"], ["architecture", "fmt", "clippy"])
+        self.assertEqual(result["commands"], plan["commands"])
+        self.assertEqual(list(result["steps"]), ["test"])
+        self.assertEqual(result["steps"]["test"]["passed"], 1)
+        self.assertEqual(result, json.loads((self.root / result["report"]).read_text()))
+
+    def test_fast_rejects_ambiguous_scope_and_options_that_would_change_focused_checks(self):
+        base = ["--fast", "-p", "fixture", "--test", "real_case"]
+        for args in (["--fast"], ["--fast", "-p", "fixture"], ["--fast", "--test", "real_case"],
+                     [*base, "--affected"], [*base, "--changed"], [*base, "-p", "fixture"],
+                     [*base, "--integration", "*"], [*base, "--features=--all-features"],
+                     ["-p", "fixture", "--lib"], ["-p", "fixture", "--no-default-features"]):
+            with self.subTest(args=args):
+                self.assertIn("error", self.invoke(*args, "--plan", expected=1))
+        self.assertFalse((self.root / "target").exists())
+
+    def test_fast_fails_on_test_failure_or_changed_source(self):
+        args = ["--fast", "-p", "fixture", "--lib", "--test", "real_case"]
+        source = self.root / "src/lib.rs"
+        source.write_text('#[test]\nfn real_case() { panic!("failed"); }\n')
+        result = self.invoke(*args, expected=1)
+        self.assertNotEqual(result["steps"]["test"]["exit"], 0)
+        source.write_text('#[test]\nfn real_case() { std::fs::write("changed", "edit").unwrap(); }\n')
+        result = self.invoke(*args, expected=1)
+        self.assertEqual(result["steps"]["test"]["passed"], 1)
+        self.assertIn("Workspace changed", result["error"])
+
+    def test_history_runs_the_requested_binary_and_labels_fast_evidence(self):
+        run = subprocess.run([sys.executable, str(Path(checks.__file__).with_name("engineering.py")),
+                              "check", "--fast", "-p", "fixture", "--bin", "fixture", "--test", "binary_case"],
+                             cwd=self.root, env=self.env, text=True, capture_output=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        report = json.loads((self.root / run.stdout.splitlines()[0]).read_text())
+        self.assertIn("Fast test only", report["summary"])
+        self.assertIn("1 test passed (cargo test took", report["summary"])
+        self.assertEqual(report["checks"]["steps"]["test"]["passed"], 1)
+        self.assertIn("--bin", report["checks"]["commands"]["test"])

@@ -97,6 +97,52 @@ def passed_tests(log):
     return total + current
 
 
+def check_summary(report):
+    if "error" in report:
+        return report["error"]
+    step = report["steps"]["test"]
+    count = step["passed"]
+    timing = f' (cargo test took {step["seconds"]:.3f}s)' if report["mode"] == "fast" else ""
+    return f"{count} {'test' if count == 1 else 'tests'} passed{timing}"
+
+
+def add_fast_options(parser):
+    group = parser.add_argument_group("fast iteration", "Target and feature options require --fast.")
+    group.add_argument("--fast", action="store_true",
+                       help="only run cargo test for one -p PACKAGE and --test FILTER")
+    target = group.add_mutually_exclusive_group()
+    target.add_argument("--lib", action="store_true", help="library unit tests only")
+    target.add_argument("--bin", metavar="NAME", help="unit tests in one binary")
+    target.add_argument("--integration", metavar="NAME", help="one integration test target")
+    group.add_argument("--no-default-features", action="store_true")
+    group.add_argument("--features", metavar="LIST", help="comma-separated Cargo features")
+
+
+def fast_flags(args):
+    if not args.fast:
+        if (args.lib or args.bin is not None or args.integration is not None
+                or args.no_default_features or args.features is not None):
+            raise ValueError("Target and feature options require --fast.")
+        return []
+    if len(args.package) != 1 or not args.test or args.affected or args.changed:
+        raise ValueError("--fast requires one -p PACKAGE and --test FILTER without --changed or --affected.")
+    flags = []
+    if args.no_default_features:
+        flags.append("--no-default-features")
+    if args.features is not None:
+        if not args.features.strip() or args.features.startswith("-"):
+            raise ValueError("Supply a nonempty Cargo feature list.")
+        flags.extend(["--features", args.features])
+    if args.lib:
+        flags.append("--lib")
+    for flag, name in [("--bin", args.bin), ("--test", args.integration)]:
+        if name is not None:
+            if not name.strip() or name.startswith("-") or any(c in name for c in "*?[]"):
+                raise ValueError("Supply one literal Cargo target name.")
+            flags.extend([flag, name])
+    return flags
+
+
 def run(args):
     start = workspace()
     metadata = json.loads(subprocess.check_output([
@@ -109,9 +155,15 @@ def run(args):
         "architecture": [sys.executable, str(Path(__file__).with_name("architecture.py"))],
         "fmt": ["cargo", "fmt", *flags, "--check"],
         "clippy": ["cargo", "clippy", *cargo, "--all-targets", "--all-features", "--", "-D", "warnings"],
-        "test": ["cargo", "test", *cargo, "--no-fail-fast", *(["--", args.test] if args.test else [])],
+        "test": ["cargo", "test", *cargo, *args.test_flags, "--no-fail-fast",
+                 *(["--", args.test] if args.test else [])],
     }
+    skipped = []
+    if args.fast:
+        skipped = [name for name in commands if name != "test"]
+        commands = {"test": commands["test"]}
     report = {"source": start, "packages": packages, "outside_rust": outside,
+              "mode": "fast" if args.fast else "focused", "skipped": skipped,
               "commands": commands, "steps": {}, "status": "plan"}
     if args.plan:
         return report
@@ -121,6 +173,8 @@ def run(args):
     env = dict(os.environ, CARGO_TERM_COLOR="never", CARGO_NET_OFFLINE="true",
                BRUHS_SERVER_URL="http://127.0.0.1:0", BRUHS_CAPTURE_URL="http://127.0.0.1:0")
     report["status"] = "failed"
+    if skipped:
+        print("Fast test only. Skipping " + ", ".join(skipped) + ".", file=sys.stderr, flush=True)
     for name, command in commands.items():
         log = directory / f"{name}.log"
         print(f"{name}  {' '.join(packages)}  ({log})", file=sys.stderr, flush=True)
@@ -155,12 +209,14 @@ def main():
     source.add_argument("--base", help="compare the working tree against this commit (default HEAD)")
     source.add_argument("-p", "--package", action="append", default=[], help="choose a crate explicitly")
     parser.add_argument("--test", help="run tests matching a literal substring")
+    add_fast_options(parser)
     parser.add_argument("--plan", action="store_true", help="print selection and commands without running checks")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
         if args.test is not None and (not args.test.strip() or args.test.startswith("-")):
             raise ValueError("Provide a nonempty test name, without test-runner options.")
+        args.test_flags = fast_flags(args)
         report = run(args)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         report = {"status": "failed", "error": str(error)}
@@ -169,7 +225,7 @@ def main():
     else:
         if report.get("outside_rust"):
             print("Outside Rust checks:", ", ".join(report["outside_rust"]))
-        print(report.get("error") or f'{report["steps"]["test"]["passed"]} tests passed')
+        print(check_summary(report))
         if "report" in report:
             print(report["report"])
     return int(report["status"] == "failed")

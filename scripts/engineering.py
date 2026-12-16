@@ -15,7 +15,7 @@ import time
 
 from changed_coverage import changes
 from engineering_history import ROOT, begin, previous, record
-from local_checks import git, passed_tests, run as focused, workspace
+from local_checks import add_fast_options, check_summary, fast_flags, git, passed_tests, run as focused, workspace
 from rust_campaign import edits
 from rust_regressions import snapshot
 
@@ -173,27 +173,29 @@ def priority(packages):
 
 
 def check(args, folder, report):
-    selection = argparse.Namespace(package=args.package, base=args.base, affected=args.affected,
-                                   test=args.test, plan=True)
-    packages = focused(selection)["packages"]
-    report.update(packages=packages, filter=args.test, prioritized=[], failed_tests=[])
+    selection = argparse.Namespace(**vars(args), plan=True)
+    report.update(filter=args.test, prioritized=[], failed_tests=[])
     if not args.test:
+        packages = focused(selection)["packages"]
         for package, name in list(priority(packages))[:5]:
             report["prioritized"].append(run_test(folder, len(report["prioritized"]), package, name=name))
     # The full selected scope is always run, even if a prioritized test has gone away.
     selection.plan = False
     result = report["checks"] = focused(selection)
+    packages = report["packages"] = result["packages"]
     test = result["steps"].get("test", {})
     failed = failures(Path(test["log"])) if test else []
-    if len(packages) == 1:
+    # Priority reruns use the default package features and targets.
+    if len(packages) == 1 and not args.fast:
         report["failed_tests"] = [(packages[0], name) for name in failed]
     if failed:
         message = ", ".join(failed[:6])
     else:
-        message = result.get("error", f"{test.get('passed', 0)} tests passed")
+        message = check_summary(result)
     if result["status"] == "passed" and any(item["outcome"] == "failed" for item in report["prioritized"]):
         return "flaky", "A previously failing test failed in isolation but passed in the suite"
-    return result["status"], ", ".join(packages) + " · " + message
+    prefix = "Fast test only · " if args.fast else ""
+    return result["status"], prefix + ", ".join(packages) + " · " + message
 
 
 def deep(args, folder, report):
@@ -287,6 +289,8 @@ def main():
             source.add_argument("-p", "--package", action="append", default=[])
             source.add_argument("--base")
             cmd.add_argument("--affected", action="store_true")
+            cmd.set_defaults(changed=False)
+            add_fast_options(cmd)
             cmd.add_argument("--watch", action="store_true", help="check after Git-visible edits settle")
         if name in ("repeat", "mutate"):
             cmd.add_argument("-p", "--package", required=True)
@@ -302,6 +306,11 @@ def main():
         parser.error("Choose a Rust workspace package")
     if getattr(args, "test", None) is not None and (not args.test.strip() or args.test.startswith("-")):
         parser.error("Supply a nonempty test name")
+    if args.action == "check":
+        try:
+            args.test_flags = fast_flags(args)
+        except ValueError as error:
+            parser.error(str(error))
     if not 2 <= getattr(args, "runs", 2) <= 100 or not 1 <= getattr(args, "limit", 1) <= 100:
         parser.error("Use 2–100 repetitions or 1–100 mutation sites")
     if not getattr(args, "watch", False):
