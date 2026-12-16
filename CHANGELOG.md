@@ -25,7 +25,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 - Use the same local project in Chat, Tasks, Knowledge and Workbench. Tasks can open agent work in their own checkout, and you can check a run from the original task. Personal projects still work without a folder.
 - The desktop Apps popup now lists nine apps in one flat list. Find Calendar and Meetings under Agenda, Whiteboards under Knowledge, Crew and Workflows under Agents, and Terminal under Workbench.
 - Gmail and Outlook now check for new mail automatically while Bruhs is running. Checks come every minute or two while you use that Inbox, less often when you don't or on battery, and start again within about half a minute after your computer wakes. Checks wait as long as Gmail or Outlook asks before retrying, and "new email" routines run as soon as new mail arrives. Dropped connections and expired sync recover without losing saved mail or drafts.
-- New mail now appears in the open desktop Email view on its own, without moving what you're reading or touching a reply you're writing. Outlook mail shows up sooner, and each account has a "Check for new mail automatically" switch under the account chips in the Email view.
+- While automatic checks are on, new mail now appears in the open desktop Email view by itself, without moving what you're reading or touching a reply you're writing. Outlook checks your Inbox first, so new mail shows up sooner. Each account has a "Check for new mail automatically" switch under the account chips in the Email view.
 
 ### Removed
 
