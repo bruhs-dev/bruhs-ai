@@ -313,11 +313,7 @@ impl ConnectedInbox {
             return;
         }
         self.live.reconnect_pending = false;
-        if !self.live_list_mode() {
-            self.live.new_mail = true;
-            cx.notify();
-        }
-        self.live_refetch(cx);
+        self.live_fetch(true, cx);
     }
 
     /// A fetch finished: run the one queued behind it, unless the rows it
@@ -339,23 +335,19 @@ impl ConnectedInbox {
         }
     }
 
-    /// Reads the first page's rows (in live list mode) and the open thread
-    /// again, without a loading state. A newer reload, a page or a mailbox
-    /// change drops what it reads.
-    pub(super) fn live_refetch(&mut self, cx: &mut Context<'_, Self>) {
-        self.live_fetch(self.live_list_mode(), cx);
-    }
-
-    /// `rows`: read the first page too, not only the open thread.
+    /// Reads the shown page (`rows`) and the open thread again, without a
+    /// loading state. In live list mode the page replaces the shown rows;
+    /// elsewhere it is only compared with them. A newer reload, a page or a
+    /// mailbox change drops what it reads.
     fn live_fetch(&mut self, rows: bool, cx: &mut Context<'_, Self>) {
         let (Some(snapshot), Some(mailbox)) = (&self.snapshot, &self.mailbox) else {
             return;
         };
         let browse = rows.then(|| MailBrowseQuery {
             host_id: snapshot.host_id.clone(),
-            query: String::new(),
+            query: self.applied_query.clone(),
             filter: self.filter,
-            page: 0,
+            page: self.page,
             expected_revision: None,
         });
         let open = self
@@ -395,7 +387,11 @@ impl ConnectedInbox {
                 // Live reads stay quiet: a failure waits for the next change.
                 if let Ok((rows, thread)) = result {
                     if let Some(Ok(page)) = rows.filter(|_| this.generation == generation) {
-                        this.apply_live_rows(page, relaxed, cx);
+                        if this.live_list_mode() {
+                            this.apply_live_rows(page, relaxed, cx);
+                        } else {
+                            this.compare_live_rows(&page, relaxed, cx);
+                        }
                     }
                     match thread.filter(|_| this.detail_generation == detail_generation) {
                         Some(Ok(thread)) => this.apply_live_thread(Some(thread), cx),
@@ -464,6 +460,33 @@ impl ConnectedInbox {
         }
         self.rows = Some(page);
         cx.notify();
+    }
+
+    /// Outside live list mode the shown rows stay put. A page read again
+    /// that differs from them, in its rows or its total, offers "New mail";
+    /// the same page only records that its revision is shown.
+    fn compare_live_rows(
+        &mut self,
+        page: &MailThreadsPage,
+        relaxed: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(rows) = self
+            .rows
+            .as_mut()
+            .filter(|rows| rows.mailbox_id == page.mailbox_id)
+        else {
+            return;
+        };
+        if !relaxed && rows.host_id == page.host_id && page.revision <= rows.revision {
+            return;
+        }
+        if rows.rows == page.rows && rows.total_matches == page.total_matches {
+            rows.revision = page.revision;
+        } else if !self.live.new_mail {
+            self.live.new_mail = true;
+            cx.notify();
+        }
     }
 
     pub(super) fn pane_scroll(&self, pane: Pane) -> &ScrollHandle {

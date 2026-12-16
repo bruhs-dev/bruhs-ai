@@ -174,7 +174,11 @@ async fn a_hint_on_page_two_or_during_search_shows_new_mail_and_keeps_rows(
     cx.condition(&mail, |view, _| view.live.new_mail).await;
     cx.run_until_parked();
     assert_eq!(shown(&mail, cx), before, "page 2 keeps its rows");
-    assert_eq!(server.browse_count(), browses, "page 2 reads no rows");
+    assert_eq!(
+        server.browse_count(),
+        browses + 1,
+        "page 2 is read once to compare"
+    );
     assert!(cx.debug_bounds("desktop-mail-new-mail").is_some());
 
     // A search.
@@ -1684,4 +1688,69 @@ async fn a_stream_that_keeps_failing_says_so_until_it_opens(cx: &mut TestAppCont
         });
     }
     assert_eq!(mail.read_with(cx, |view, _| view.notice.clone()), None);
+}
+
+/// Page 2 of a hundred threads, the fixture's two shown.
+async fn on_page_two(
+    cx: &mut TestAppContext,
+) -> (Entity<ConnectedInbox>, Server, &mut VisualTestContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    server.live.rows.lock().unwrap().total_matches = 100;
+    mail.update(cx, |view, cx| view.action(Action::Page(1), cx));
+    cx.condition(&mail, |view, _| {
+        !view.test_loading() && view.rows.as_ref().is_some_and(|rows| rows.page == 1)
+    })
+    .await;
+    cx.run_until_parked();
+    (mail, server, cx)
+}
+
+/// On page 2 a reconnect, or a change that leaves page 2 as it was, reads
+/// page 2 once to compare and shows no "New mail".
+#[gpui::test]
+async fn a_check_that_leaves_page_two_as_it_was_shows_no_new_mail(cx: &mut TestAppContext) {
+    let (mail, server, cx) = on_page_two(cx).await;
+    let before = shown(&mail, cx);
+    let browses = server.browse_count();
+
+    server.live.push(&MailStreamEvent::StreamOpened);
+    drain(&server, &mail, cx).await;
+    assert!(
+        !mail.read_with(cx, |view, _| view.live.new_mail),
+        "a reconnect"
+    );
+    cx.condition(&mail, |view, _| !view.live.in_flight && !view.live.queued)
+        .await;
+    assert_eq!(server.browse_count() - browses, 1, "read once to compare");
+
+    // Another page changed: page 2's rows and total are the same.
+    server.live.rows.lock().unwrap().revision = 2;
+    server.live.push(&changed(2));
+    drain(&server, &mail, cx).await;
+    cx.condition(&mail, |view, _| !view.live.in_flight && !view.live.queued)
+        .await;
+    cx.run_until_parked();
+    assert_eq!(server.browse_count() - browses, 2);
+    mail.read_with(cx, |view, _| {
+        assert!(!view.live.new_mail, "page 2 is unchanged");
+        assert!(!view.test_loading());
+    });
+    assert_eq!(shown(&mail, cx).1, before.1);
+    assert!(cx.debug_bounds("desktop-mail-new-mail").is_none());
+}
+
+/// A thread added on page 1 moves page 2's rows along, so page 2 offers
+/// "New mail" and keeps the rows it shows.
+#[gpui::test]
+async fn a_thread_added_on_page_one_offers_new_mail_on_page_two(cx: &mut TestAppContext) {
+    let (mail, server, cx) = on_page_two(cx).await;
+    let before = shown(&mail, cx);
+    serve(&server, 2, &["thread-b", "thread-c"]);
+    server.live.rows.lock().unwrap().total_matches = 101;
+    server.live.push(&changed(2));
+    cx.condition(&mail, |view, _| view.live.new_mail && !view.live.in_flight)
+        .await;
+    cx.run_until_parked();
+    assert_eq!(shown(&mail, cx), before, "the rows stay put");
+    assert!(cx.debug_bounds("desktop-mail-new-mail").is_some());
 }
