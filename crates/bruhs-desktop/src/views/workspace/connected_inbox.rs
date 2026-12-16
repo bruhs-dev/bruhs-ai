@@ -304,6 +304,7 @@ impl ConnectedInbox {
         }
         self.accounts_loading = true;
         self.live.new_mail = false;
+        self.live.undecodable = false;
         self.live.counts.cancel();
         let client = self.client.clone();
         let operation = mail_request(cx, async move {

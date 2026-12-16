@@ -2113,3 +2113,25 @@ async fn page_two_is_compared_no_more_once_it_offers_new_mail(cx: &mut TestAppCo
     assert_eq!(server.browse_count(), browses);
     assert!(cx.debug_bounds("desktop-mail-new-mail").is_some());
 }
+
+/// An unreadable frame's notice outlasts a reconnect, which answers only
+/// failed connections; Refresh takes it back.
+#[gpui::test]
+async fn a_reconnect_keeps_the_unreadable_frame_notice(cx: &mut TestAppContext) {
+    let (mail, _server, cx) = live_inbox(cx).await;
+    mail.update(cx, |view, cx| {
+        view.on_stream_message(SseMessage::Undecodable, cx);
+        view.on_stream_message(SseMessage::Event(MailStreamEvent::StreamOpened), cx);
+    });
+    cx.condition(&mail, |view, _| !view.live.in_flight && !view.live.queued)
+        .await;
+    cx.run_until_parked();
+    assert!(unavailable_drawn(cx), "a reconnect leaves it");
+    mail.update(cx, |view, cx| view.refresh(cx));
+    cx.condition(&mail, |view, _| {
+        !view.accounts_loading && !view.test_loading()
+    })
+    .await;
+    cx.run_until_parked();
+    assert!(!unavailable_drawn(cx), "Refresh takes it back");
+}

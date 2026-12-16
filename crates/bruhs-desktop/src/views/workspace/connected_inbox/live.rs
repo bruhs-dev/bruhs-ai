@@ -41,8 +41,12 @@ pub(super) struct LiveState {
     relaxed: bool,
     /// Connections that failed since the stream last opened.
     failures: u8,
-    /// Live updates are unavailable: the header says so.
-    unavailable: bool,
+    /// The stream failed to connect too often: live updates are
+    /// unavailable until it opens again.
+    unreachable: bool,
+    /// The stream sent a frame this view can't read: live updates are
+    /// unavailable until a Refresh.
+    pub(super) undecodable: bool,
     stream: Option<LiveStream>,
     task: Option<Task<()>>,
 }
@@ -299,7 +303,7 @@ impl ConnectedInbox {
         match message {
             SseMessage::Event(event) => self.on_mail_event(event, cx),
             SseMessage::Undecodable => {
-                self.live.unavailable = true;
+                self.live.undecodable = true;
                 cx.notify();
             }
             // The stream reconnects on its own; its `stream_opened` then
@@ -307,7 +311,7 @@ impl ConnectedInbox {
             SseMessage::Disconnected => {
                 self.live.failures = self.live.failures.saturating_add(1);
                 if self.live.failures == STREAM_FAILURES {
-                    self.live.unavailable = true;
+                    self.live.unreachable = true;
                     cx.notify();
                 }
             }
@@ -318,7 +322,8 @@ impl ConnectedInbox {
         match event {
             MailStreamEvent::StreamOpened => {
                 self.live.failures = 0;
-                if std::mem::take(&mut self.live.unavailable) {
+                // An unreadable frame still waits for a Refresh.
+                if std::mem::take(&mut self.live.unreachable) {
                     cx.notify();
                 }
                 // Changes may have come before the stream first opened, while
@@ -736,7 +741,7 @@ impl ConnectedInbox {
 
     /// The header says live updates are unavailable.
     pub(super) const fn live_unavailable(&self) -> bool {
-        self.live.unavailable
+        self.live.unreachable || self.live.undecodable
     }
 
     /// The header's second line: `about` the view, or that live updates are
