@@ -1,6 +1,9 @@
 use super::pace::{classify, woke, Decision, Inputs, Outcome, Pace, StopReason};
 use crate::connections::ConnectionError;
-use crate::mail::{gmail::GmailError, outlook::OutlookError, CacheError, MailError, SyncError};
+use crate::mail::{
+    gmail::GmailError, outlook::OutlookError, CacheError, DraftAttachmentError, MailError,
+    MailIdentityError, OperationError, SyncError,
+};
 use bruhs_models::mail::MailScanState;
 use std::time::Duration;
 
@@ -299,5 +302,118 @@ fn classify_maps_mail_layer_errors() {
     assert_eq!(
         mail(ConnectionError::AccountMismatch.into()),
         Outcome::Stop(StopReason::MailboxChanged)
+    );
+}
+
+#[test]
+fn classify_maps_every_connection_and_cache_error() {
+    use ConnectionError as C;
+    let connection = |error: C| classify(&SyncError::Mail(error.into()));
+    let cache = |error: CacheError| classify(&SyncError::Mail(error.into()));
+    let operation = |error: OperationError| classify(&SyncError::Mail(error.into()));
+    let changed = Outcome::Stop(StopReason::MailboxChanged);
+    let sign_in = Outcome::Stop(StopReason::SignIn);
+
+    for error in [
+        C::Network,
+        C::Cancelled,
+        C::Storage,
+        C::InvalidResponse,
+        C::Listener,
+    ] {
+        assert_eq!(connection(error), Outcome::Network);
+    }
+    for error in [C::SignIn, C::NotConfigured, C::IdentityUnavailable] {
+        assert_eq!(connection(error), sign_in);
+    }
+    assert_eq!(
+        connection(C::MissingMailPermissions),
+        Outcome::Stop(StopReason::Permission)
+    );
+    assert_eq!(connection(C::AccountMismatch), changed);
+    assert_eq!(connection(C::RegistrationChanged), changed);
+
+    assert_eq!(
+        cache(CacheError::RevisionConflict),
+        Outcome::Unfinished { updated: 0 }
+    );
+    for error in [
+        CacheError::UnknownMailbox,
+        CacheError::AuthorizationChanged,
+        CacheError::HostChanged,
+    ] {
+        assert_eq!(cache(error), changed);
+    }
+    for error in [
+        CacheError::Storage(rusqlite::Error::QueryReturnedNoRows),
+        CacheError::InvalidInput,
+        CacheError::UnsupportedSchema,
+        CacheError::DraftConsumed,
+        CacheError::CorruptRecord,
+        CacheError::Identity(MailIdentityError::EmptyIdentifier),
+    ] {
+        assert_eq!(cache(error), Outcome::Network);
+    }
+    for error in [
+        MailIdentityError::MailboxChanged,
+        MailIdentityError::AuthorizationChanged,
+    ] {
+        assert_eq!(cache(CacheError::Identity(error)), changed);
+    }
+
+    assert_eq!(
+        operation(OperationError::Cache(CacheError::RevisionConflict)),
+        Outcome::Unfinished { updated: 0 }
+    );
+    assert_eq!(operation(OperationError::HostChanged), changed);
+    assert_eq!(
+        operation(OperationError::AcceptanceNotSaved(Box::new(
+            CacheError::HostChanged
+        ))),
+        changed
+    );
+    for error in [
+        OperationError::InvalidReview,
+        OperationError::ReviewChanged,
+        OperationError::OperationConflict,
+        OperationError::DuplicateDraftOperation {
+            operation_id: "op".into(),
+        },
+        OperationError::InvalidTransition,
+    ] {
+        assert_eq!(operation(error), Outcome::Network);
+    }
+
+    let attachment = |error: DraftAttachmentError| classify(&SyncError::Mail(error.into()));
+    assert_eq!(
+        attachment(DraftAttachmentError::Cache(CacheError::HostChanged)),
+        changed
+    );
+    assert_eq!(
+        attachment(DraftAttachmentError::UnknownDraft),
+        Outcome::Network
+    );
+
+    for error in [
+        MailError::AlreadyOwned,
+        MailError::Storage,
+        MailError::Worker,
+        MailError::AlreadyAttached,
+        MailError::InvalidPath,
+    ] {
+        assert_eq!(classify(&SyncError::Mail(error)), Outcome::Network);
+    }
+
+    assert_eq!(
+        classify(&SyncError::Outlook(OutlookError::WrongProvider)),
+        changed
+    );
+    assert_eq!(
+        classify(&SyncError::Outlook(OutlookError::UnsupportedAttachment)),
+        Outcome::Network
+    );
+    assert_eq!(
+        classify(&SyncError::Gmail(GmailError::WrongProvider)),
+        changed
     );
 }

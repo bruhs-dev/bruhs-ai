@@ -234,13 +234,14 @@ fn classify_cache(error: &CacheError) -> Outcome {
 
 fn classify_connection(error: &ConnectionError) -> Outcome {
     match error {
+        // Cancelled only arises when the spawned access task is lost; retry.
         ConnectionError::Network
+        | ConnectionError::Cancelled
         | ConnectionError::Storage
         | ConnectionError::InvalidResponse
         | ConnectionError::Listener => Outcome::Network,
         ConnectionError::SignIn
         | ConnectionError::NotConfigured
-        | ConnectionError::Cancelled
         | ConnectionError::IdentityUnavailable => Outcome::Stop(StopReason::SignIn),
         ConnectionError::MissingMailPermissions => Outcome::Stop(StopReason::Permission),
         ConnectionError::AccountMismatch | ConnectionError::RegistrationChanged => {
