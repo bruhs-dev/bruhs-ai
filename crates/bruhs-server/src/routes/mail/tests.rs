@@ -1,5 +1,6 @@
 use super::*;
 mod attachments;
+mod events_stream;
 mod isolation;
 mod sync_schedule;
 use bruhs_mock_http::{
@@ -17,6 +18,7 @@ struct Fixture {
     client: crate::desktop_server_client::ServerClient,
     http: reqwest::Client,
     base: String,
+    owner: (&'static str, String),
     provider: MockServer,
     server: tokio::task::JoinHandle<()>,
 }
@@ -52,6 +54,7 @@ impl Fixture {
         let config =
             crate::config::Config::from_settings(crate::config::Settings { port: Some("0") })
                 .unwrap();
+        let owner = config.access.owner_header();
         let app = crate::router(crate::config::ServerState {
             app: state,
             config: Arc::new(config),
@@ -74,6 +77,7 @@ impl Fixture {
             client,
             http: reqwest::Client::new(),
             base,
+            owner,
             provider,
             server,
         }

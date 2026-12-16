@@ -22,6 +22,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 mod compose;
+mod events;
 mod outlook;
 mod schedule;
 pub(crate) use schedule::auto_sync_enabled;
@@ -32,6 +33,7 @@ pub fn router() -> axum::Router<crate::config::ServerState> {
     use axum::routing::{delete, get, post};
     axum::Router::new()
         .merge(compose::router())
+        .merge(events::router())
         .merge(outlook::router())
         .merge(schedule::router())
         .route("/api/mail", get(mailboxes))
