@@ -71,8 +71,8 @@ impl OutlookClient {
         {
             return Err(problem(MailSendProblemKind::AccountChanged));
         }
-        let _permit = self
-            .requests
+        let permits = self.permits(session.authorization().mailbox().as_str());
+        let _permit = permits
             .acquire()
             .await
             .map_err(|_| problem(MailSendProblemKind::Unconfirmed))?;

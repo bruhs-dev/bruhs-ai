@@ -95,7 +95,8 @@ impl MailSendTransport for OutlookClient {
             let Ok(request) = request else {
                 return Rejected(problem(Kind::SignIn));
             };
-            let Ok(_permit) = self.requests.acquire().await else {
+            let permits = self.permits(session.authorization().mailbox().as_str());
+            let Ok(_permit) = permits.acquire().await else {
                 return Rejected(problem(Kind::Unavailable));
             };
             // The client disables redirects and transport retries. There is exactly

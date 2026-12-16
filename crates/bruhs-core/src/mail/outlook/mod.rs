@@ -19,10 +19,10 @@ use futures_util::{stream, StreamExt, TryStreamExt};
 use reqwest::{Client, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex, PoisonError, Weak,
     },
     time::Duration,
 };
@@ -31,7 +31,8 @@ use tokio::sync::Semaphore;
 // Reuse the canonical mail response/attachment budget. A whole thread or cache
 // batch is bounded too, rather than accepting individually bounded pages forever.
 const MAX_BYTES: usize = 64 << 20;
-// Graph's Outlook limit is four concurrent requests per application/mailbox.
+// Graph's Outlook limit is four concurrent requests per application/mailbox,
+// so each mailbox gets its own four permits and a slow one never delays another.
 const CONCURRENCY: usize = 4;
 const PREFER: &str =
     "IdType=\"ImmutableId\", outlook.body-content-type=\"text\", odata.maxpagesize=50";
@@ -76,7 +77,7 @@ pub enum OutlookError {
 pub struct OutlookClient {
     http: Client,
     base: Url,
-    requests: Arc<Semaphore>,
+    requests: Arc<Mutex<HashMap<String, Weak<Semaphore>>>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -132,8 +133,21 @@ impl OutlookClient {
         Ok(Self {
             http,
             base,
-            requests: Arc::new(Semaphore::new(CONCURRENCY)),
+            requests: Arc::default(),
         })
+    }
+
+    /// The request permits of one mailbox. Entries are weak, so a mailbox with
+    /// no request in flight leaves nothing behind once the next call prunes it.
+    fn permits(&self, mailbox: &str) -> Arc<Semaphore> {
+        let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        requests.retain(|_, permits| permits.strong_count() > 0);
+        if let Some(permits) = requests.get(mailbox).and_then(Weak::upgrade) {
+            return permits;
+        }
+        let permits = Arc::new(Semaphore::new(CONCURRENCY));
+        requests.insert(mailbox.into(), Arc::downgrade(&permits));
+        permits
     }
 
     fn url(&self, segments: &[&str]) -> Result<Url, OutlookError> {
@@ -235,11 +249,8 @@ impl OutlookClient {
         {
             return Err(OutlookError::InvalidResponse);
         }
-        let _permit = self
-            .requests
-            .acquire()
-            .await
-            .map_err(|_| OutlookError::Network)?;
+        let permits = self.permits(session.authorization().mailbox().as_str());
+        let _permit = permits.acquire().await.map_err(|_| OutlookError::Network)?;
         let mut response = self
             .http
             .get(url)

@@ -1285,3 +1285,77 @@ async fn sender_preserves_authorization_errors_and_provider_boundary() {
     assert_eq!(f.server.received_requests().await.unwrap().len(), 1);
     drop(gmail);
 }
+
+#[tokio::test]
+async fn a_slow_outlook_mailbox_does_not_hold_another_mailboxs_requests() {
+    let f = Fixture::new().await;
+    f.connections
+        .test_add_account(
+            ServiceProvider::Outlook,
+            "fast-token",
+            "fast-connection",
+            "fast-subject",
+            "fast@example.test",
+        )
+        .await;
+    let slow = f.session().await;
+    let fast = f
+        .runtime
+        .session(&f.connections, ServiceProvider::Outlook, "fast-connection")
+        .await
+        .unwrap();
+    assert_ne!(
+        slow.authorization().mailbox(),
+        fast.authorization().mailbox()
+    );
+    let mock = |token: &str, delay: Duration| {
+        Mock::given(method("GET"))
+            .and(path(format!("{API}/messages/slow/attachments")))
+            .and(header("authorization", format!("Bearer {token}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"value":[]}))
+                    .set_delay(delay),
+            )
+    };
+    mock(TOKEN, Duration::from_secs(2)).mount(&f.server).await;
+    Mock::given(method("GET"))
+        .and(path(API))
+        .and(header("authorization", "Bearer fast-token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id":"fast-subject","mail":"fast@example.test"})),
+        )
+        .mount(&f.server)
+        .await;
+    // Five slow requests fill the slow mailbox's four permits and queue a fifth.
+    let url = f.link("messages/slow/attachments", "");
+    let blocked = (0..5).map(|_| {
+        let (client, session, url) = (f.client.clone(), &slow, url.clone());
+        async move {
+            client
+                .bytes(session, Url::parse(&url).unwrap())
+                .await
+                .map(|_| ())
+        }
+    });
+    let blocked = futures_util::future::join_all(blocked);
+    let other = async {
+        // Let the slow mailbox take all of its permits first.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let started = std::time::Instant::now();
+        let sender = f.client.sender(&fast).await;
+        (sender.is_ok(), started.elapsed())
+    };
+    let (blocked, (fast_ok, elapsed)) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(blocked, other)
+    })
+    .await
+    .expect("requests must finish");
+    assert!(blocked.iter().all(Result::is_ok));
+    assert!(fast_ok);
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "another mailbox waited {elapsed:?} behind a slow mailbox"
+    );
+}
