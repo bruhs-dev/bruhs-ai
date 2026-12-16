@@ -59,6 +59,14 @@ fn jitter_stays_within_ten_percent() {
     assert_eq!(Pace::default().next(&caught_up(), &wild), after(300));
 }
 
+/// The wait in `decision`, which must be `After`.
+fn wait(decision: Decision) -> Duration {
+    match decision {
+        Decision::After(wait) => wait,
+        other => panic!("expected a wait, got {other:?}"),
+    }
+}
+
 #[test]
 fn network_backoff_doubles_from_30s_and_caps_at_the_tier() {
     let mut pace = Pace::default();
@@ -67,6 +75,92 @@ fn network_backoff_doubles_from_30s_and_caps_at_the_tier() {
         .map(|_| pace.next(&Outcome::Network, &background))
         .collect();
     assert_eq!(waits, [30, 60, 120, 240, 300, 300].map(after).to_vec());
+}
+
+#[test]
+fn network_backoff_is_jittered_by_up_to_ten_percent() {
+    let bases = [30, 60, 120, 240, 300, 300].map(secs);
+    for jitter in [-0.1, -0.05, 0.05, 0.1] {
+        let mut pace = Pace::default();
+        let background = Inputs {
+            jitter,
+            ..inputs(false, false)
+        };
+        for base in bases {
+            let waited = wait(pace.next(&Outcome::Network, &background));
+            assert!(
+                base.mul_f64(0.9) <= waited && waited <= base.mul_f64(1.1),
+                "{jitter}: {waited:?} for {base:?}"
+            );
+            assert_eq!(
+                waited < base,
+                jitter < 0.0,
+                "{jitter}: {waited:?} for {base:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn throttle_jitter_never_undercuts_the_retry_hint() {
+    let asked = Outcome::Throttled {
+        retry_after_seconds: Some(600),
+    };
+    let low = Inputs {
+        jitter: -0.1,
+        ..inputs(true, false)
+    };
+    let high = Inputs {
+        jitter: 0.1,
+        ..inputs(true, false)
+    };
+    let mut pace = Pace::default();
+    let waits: Vec<_> = (0..5).map(|_| wait(pace.next(&asked, &low))).collect();
+    assert_eq!(waits, [600, 1080, 2160, 3240, 3240].map(secs).to_vec());
+    let mut pace = Pace::default();
+    let waits: Vec<_> = (0..5).map(|_| wait(pace.next(&asked, &high))).collect();
+    // Never past the hour cap either.
+    assert_eq!(waits, [660, 1320, 2640, 3600, 3600].map(secs).to_vec());
+    // Nor under the tier when the tier is the floor.
+    let small = Outcome::Throttled {
+        retry_after_seconds: Some(5),
+    };
+    let background = Inputs {
+        jitter: -0.1,
+        ..inputs(false, false)
+    };
+    let mut pace = Pace::default();
+    let waits: Vec<_> = (0..2)
+        .map(|_| wait(pace.next(&small, &background)))
+        .collect();
+    assert_eq!(waits, [300, 540].map(secs).to_vec());
+}
+
+#[test]
+fn repeated_revision_conflicts_back_off_like_network_failures() {
+    let conflict = classify(&SyncError::Mail(CacheError::RevisionConflict.into()));
+    let background = inputs(false, false);
+    let mut pace = Pace::default();
+    let waits: Vec<_> = (0..8).map(|_| pace.next(&conflict, &background)).collect();
+    assert_eq!(waits, [2, 2, 2, 30, 60, 120, 240, 300].map(after).to_vec());
+    // Any other outcome resets the count.
+    for other in [
+        caught_up(),
+        Outcome::Unfinished { updated: 1 },
+        Outcome::Yielded,
+        Outcome::Network,
+        Outcome::Throttled {
+            retry_after_seconds: None,
+        },
+    ] {
+        let mut pace = Pace::default();
+        for _ in 0..5 {
+            pace.next(&conflict, &background);
+        }
+        pace.next(&other, &background);
+        let waits: Vec<_> = (0..4).map(|_| pace.next(&conflict, &background)).collect();
+        assert_eq!(waits, [2, 2, 2, 30].map(after).to_vec(), "{other:?}");
+    }
 }
 
 #[test]
@@ -270,15 +364,12 @@ fn classify_maps_every_provider_error() {
 #[test]
 fn classify_maps_mail_layer_errors() {
     let mail = |error: MailError| classify(&SyncError::Mail(error));
-    assert_eq!(
-        mail(CacheError::RevisionConflict.into()),
-        Outcome::Unfinished { updated: 0 }
-    );
+    assert_eq!(mail(CacheError::RevisionConflict.into()), Outcome::Conflict);
     assert_eq!(
         classify(&SyncError::Gmail(GmailError::Mail(
             CacheError::RevisionConflict.into()
         ))),
-        Outcome::Unfinished { updated: 0 }
+        Outcome::Conflict
     );
     assert_eq!(
         mail(CacheError::AuthorizationChanged.into()),
@@ -333,10 +424,7 @@ fn classify_maps_every_connection_and_cache_error() {
     assert_eq!(connection(C::AccountMismatch), changed);
     assert_eq!(connection(C::RegistrationChanged), changed);
 
-    assert_eq!(
-        cache(CacheError::RevisionConflict),
-        Outcome::Unfinished { updated: 0 }
-    );
+    assert_eq!(cache(CacheError::RevisionConflict), Outcome::Conflict);
     for error in [
         CacheError::UnknownMailbox,
         CacheError::AuthorizationChanged,
@@ -363,7 +451,7 @@ fn classify_maps_every_connection_and_cache_error() {
 
     assert_eq!(
         operation(OperationError::Cache(CacheError::RevisionConflict)),
-        Outcome::Unfinished { updated: 0 }
+        Outcome::Conflict
     );
     assert_eq!(operation(OperationError::HostChanged), changed);
     assert_eq!(
@@ -423,6 +511,7 @@ fn gate_applies_the_outcome_free_rules_exactly_as_next_does() {
     let outcomes = [
         caught_up(),
         Outcome::Unfinished { updated: 1 },
+        Outcome::Conflict,
         Outcome::Yielded,
         Outcome::Network,
         Outcome::Throttled {

@@ -18,6 +18,8 @@ const THROTTLE_DEFAULT: Duration = Duration::from_secs(60);
 const THROTTLE_CAP: Duration = Duration::from_secs(3600);
 const UNFINISHED_RETRY: Duration = Duration::from_secs(2);
 const YIELDED_RETRY: Duration = Duration::from_secs(5);
+/// Revision conflicts in a row retried at once before they back off.
+const CONFLICT_RETRIES: u32 = 3;
 const WAKE_GAP: Duration = Duration::from_secs(60);
 const MAX_JITTER: f64 = 0.1;
 /// Doubling past this only overflows; every cap is reached long before.
@@ -25,11 +27,19 @@ const MAX_DOUBLINGS: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Outcome {
-    CaughtUp { updated: usize },
-    Unfinished { updated: usize },
+    CaughtUp {
+        updated: usize,
+    },
+    Unfinished {
+        updated: usize,
+    },
+    /// Another writer saved first; the page is retried.
+    Conflict,
     Yielded,
     Network,
-    Throttled { retry_after_seconds: Option<u64> },
+    Throttled {
+        retry_after_seconds: Option<u64>,
+    },
     Stop(StopReason),
 }
 
@@ -47,7 +57,7 @@ pub(crate) struct Inputs {
     pub on_battery: bool,
     pub scan: MailScanState,
     pub automatic: bool,
-    /// Fraction in [-0.1, 0.1] applied to the caught-up wait.
+    /// Fraction in [-0.1, 0.1] applied to every interval and backoff.
     pub jitter: f64,
 }
 
@@ -55,6 +65,7 @@ pub(crate) struct Inputs {
 pub(crate) struct Pace {
     network_failures: u32,
     throttles: u32,
+    conflicts: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +89,15 @@ fn doubled(base: Duration, failures: u32) -> Duration {
     base.saturating_mul(1u32 << failures.saturating_sub(1).min(MAX_DOUBLINGS))
 }
 
+fn jittered(wait: Duration, inputs: &Inputs) -> Duration {
+    let jitter = if inputs.jitter.is_finite() {
+        inputs.jitter.clamp(-MAX_JITTER, MAX_JITTER)
+    } else {
+        0.0
+    };
+    wait.mul_f64(1.0 + jitter)
+}
+
 impl Pace {
     /// The rules that hold whatever the last outcome was: manual-only and the
     /// first-scan pauses. `None` when a check may run now.
@@ -91,6 +111,9 @@ impl Pace {
     }
 
     pub(crate) fn next(&mut self, last: &Outcome, inputs: &Inputs) -> Decision {
+        if *last != Outcome::Conflict {
+            self.conflicts = 0;
+        }
         if !inputs.automatic {
             return Decision::ManualOnly;
         }
@@ -106,10 +129,22 @@ impl Pace {
         let tier = tier(inputs);
         match last {
             Outcome::Unfinished { .. } => Decision::After(UNFINISHED_RETRY),
+            Outcome::Conflict => {
+                self.conflicts = self.conflicts.saturating_add(1);
+                match self.conflicts.checked_sub(CONFLICT_RETRIES) {
+                    None | Some(0) => Decision::After(UNFINISHED_RETRY),
+                    // A conflict that keeps coming back backs off like a
+                    // network failure.
+                    Some(backoffs) => {
+                        Decision::After(jittered(doubled(NETWORK_BASE, backoffs).min(tier), inputs))
+                    }
+                }
+            }
             Outcome::Yielded => Decision::After(YIELDED_RETRY),
             Outcome::Network => {
                 self.network_failures = self.network_failures.saturating_add(1);
-                Decision::After(doubled(NETWORK_BASE, self.network_failures).min(tier))
+                let backoff = doubled(NETWORK_BASE, self.network_failures).min(tier);
+                Decision::After(jittered(backoff, inputs))
             }
             Outcome::Throttled {
                 retry_after_seconds,
@@ -118,17 +153,16 @@ impl Pace {
                 let floor = retry_after_seconds
                     .map_or(THROTTLE_DEFAULT, Duration::from_secs)
                     .max(tier);
-                Decision::After(doubled(floor, self.throttles).min(THROTTLE_CAP))
+                let wait = doubled(floor, self.throttles).min(THROTTLE_CAP);
+                // Jitter never brings the wait under the retry hint or the
+                // tier, nor past the cap.
+                let jittered = jittered(wait, inputs).min(THROTTLE_CAP);
+                Decision::After(jittered.max(floor.min(wait)))
             }
             Outcome::CaughtUp { .. } => {
                 self.network_failures = 0;
                 self.throttles = 0;
-                let jitter = if inputs.jitter.is_finite() {
-                    inputs.jitter.clamp(-MAX_JITTER, MAX_JITTER)
-                } else {
-                    0.0
-                };
-                Decision::After(tier.mul_f64(1.0 + jitter))
+                Decision::After(jittered(tier, inputs))
             }
             Outcome::Stop(_) => unreachable!("handled before the scan rules"),
         }
@@ -221,7 +255,7 @@ fn classify_mail(error: &MailError) -> Outcome {
 
 fn classify_cache(error: &CacheError) -> Outcome {
     match error {
-        CacheError::RevisionConflict => Outcome::Unfinished { updated: 0 },
+        CacheError::RevisionConflict => Outcome::Conflict,
         CacheError::UnknownMailbox | CacheError::AuthorizationChanged | CacheError::HostChanged => {
             Outcome::Stop(StopReason::MailboxChanged)
         }
