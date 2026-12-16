@@ -4,6 +4,8 @@
 //! kept current either way, and the composer is never touched.
 use super::*;
 use crate::server_client::SseMessage;
+use bruhs_models::num::ToFloatLossy as _;
+use bruhs_ui::zoom::window_px;
 
 /// What the Email view knows about mailbox changes it has not shown yet.
 #[derive(Default)]
@@ -16,8 +18,13 @@ pub(super) struct LiveState {
     pub(super) new_mail: bool,
     /// The open thread is gone from this provider's mailbox.
     pub(super) removed_notice: Option<ServiceProvider>,
-    #[expect(dead_code, reason = "the new-rows marker above the list reads it")]
+    /// New threads a live update put above the row the reader kept in
+    /// view: the "{n} new" marker.
     pub(super) new_above: usize,
+    /// The scroll the rows were last drawn in; `None` while they are hidden.
+    pub(super) pane: Option<Pane>,
+    /// Where the rows were last drawn.
+    pub(super) drawn: Rc<RefCell<DrawnRows>>,
     /// Another mailbox changed: the account chips' thread counts are out of
     /// date until the next Refresh reads the mailboxes again.
     pub(super) snapshot_stale: bool,
@@ -29,6 +36,67 @@ pub(super) struct LiveState {
     pub(super) reconnect_pending: bool,
     stream: Option<LiveStream>,
     task: Option<Task<()>>,
+}
+
+/// The scroll the rows move with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pane {
+    /// The whole page (`desktop-mail-scroll`).
+    Page,
+    /// The list column beside the open thread in split view.
+    List,
+}
+
+/// The rows as the last frame laid them out.
+#[derive(Default)]
+pub(super) struct DrawnRows {
+    ids: Rc<[String]>,
+    bounds: Vec<Bounds<Pixels>>,
+}
+
+/// The first row in view, when the pane is scrolled more than one row
+/// down: its index and thread id, and its height.
+struct Anchor {
+    index: usize,
+    id: String,
+    height: Pixels,
+}
+
+impl DrawnRows {
+    /// The first row fully in view that `kept` still has, unless `scroll`
+    /// is within one row of its top.
+    fn anchor(&self, scroll: &ScrollHandle, kept: impl Fn(&str) -> bool) -> Option<Anchor> {
+        let height = self.bounds.first()?.size.height;
+        if -scroll.offset().y <= height {
+            return None;
+        }
+        let view = scroll.bounds();
+        let slack = window_px(0.5);
+        self.ids
+            .iter()
+            .zip(&self.bounds)
+            .enumerate()
+            .find(|(_, (id, row))| {
+                row.top() >= view.top() - slack && row.bottom() <= view.bottom() + slack && kept(id)
+            })
+            .map(|(index, (id, row))| Anchor {
+                index,
+                id: id.clone(),
+                height: row.size.height,
+            })
+    }
+
+    /// A frame laid out `ids`' rows at `bounds`.
+    pub(super) fn prepainted(&mut self, ids: &Rc<[String]>, mut bounds: Vec<Bounds<Pixels>>) {
+        bounds.truncate(ids.len());
+        self.ids = ids.clone();
+        self.bounds = bounds;
+    }
+
+    fn clear(&mut self) {
+        self.ids = Rc::from([]);
+        self.bounds.clear();
+    }
 }
 
 /// The stream reader and the task that applies its messages. Dropping it
@@ -231,6 +299,8 @@ impl ConnectedInbox {
     }
 
     /// Shows a newer first page in place, keeping the open thread selected.
+    /// A reader scrolled down keeps the first row in view where it is, and
+    /// the threads added above it are counted for the "{n} new" marker.
     pub(super) fn apply_live_rows(&mut self, page: MailThreadsPage, cx: &mut Context<'_, Self>) {
         if self.mailbox.as_deref() != Some(page.mailbox_id.as_str())
             || !self.live_list_mode()
@@ -241,7 +311,72 @@ impl ConnectedInbox {
         {
             return;
         }
+        if let Some(rows) = self
+            .rows
+            .as_mut()
+            .filter(|rows| rows.rows == page.rows && rows.total_matches == page.total_matches)
+        {
+            // Nothing to draw: only remember that this revision is shown.
+            rows.revision = page.revision;
+            return;
+        }
+        if let (Some(pane), Some(shown)) = (self.live.pane, &self.rows) {
+            let shown: HashSet<&str> = shown
+                .rows
+                .iter()
+                .map(|row| row.external_id.as_str())
+                .collect();
+            let position = |id: &str| page.rows.iter().position(|row| row.external_id == id);
+            let scroll = self.pane_scroll(pane).clone();
+            let drawn = self.live.drawn.borrow();
+            if let Some((anchor, index)) = drawn
+                .anchor(&scroll, |id| position(id).is_some())
+                .and_then(|anchor| position(&anchor.id).map(|index| (anchor, index)))
+            {
+                self.live.new_above += page.rows[..index]
+                    .iter()
+                    .filter(|row| !shown.contains(row.external_id.as_str()))
+                    .count();
+                // Every row is one height (three single lines), so the offset
+                // that keeps it in place is known before the next layout, and
+                // no frame draws the rows shifted.
+                let moved = anchor.height * (index.to_f32_lossy() - anchor.index.to_f32_lossy());
+                let offset = scroll.offset();
+                scroll.set_offset(point(offset.x, (offset.y - moved).min(Pixels::ZERO)));
+            }
+        }
         self.rows = Some(page);
+        cx.notify();
+    }
+
+    pub(super) fn pane_scroll(&self, pane: Pane) -> &ScrollHandle {
+        match pane {
+            Pane::Page => &self.page_scroll,
+            Pane::List => &self.list_scroll,
+        }
+    }
+
+    /// The frame about to be drawn shows the rows in `pane`, or hides them.
+    /// Another pane, or its top, ends the marker.
+    pub(super) fn show_rows_in(&mut self, pane: Option<Pane>) {
+        if self.live.pane != pane {
+            self.live.pane = pane;
+            self.live.new_above = 0;
+            if pane.is_none() {
+                self.live.drawn.borrow_mut().clear();
+            }
+        }
+        if pane.is_some_and(|pane| self.pane_scroll(pane).offset().y >= -window_px(0.5)) {
+            self.live.new_above = 0;
+        }
+    }
+
+    /// The marker's click: back to the top, where the new threads are.
+    fn show_new_above(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(pane) = self.live.pane {
+            self.pane_scroll(pane).set_offset(Point::default());
+        }
+        self.live.new_above = 0;
         cx.notify();
     }
 
@@ -318,6 +453,42 @@ impl ConnectedInbox {
                 |this, window, cx| this.show_new_mail(window, cx),
             )
         })
+    }
+
+    pub(super) fn new_marker_label(&self) -> Option<SharedString> {
+        (self.live.new_above > 0).then(|| format!("{} new", self.live.new_above).into())
+    }
+
+    /// "{n} new", floating at the top of the pane the rows scroll in.
+    pub(super) fn render_new_marker(&self, cx: &Context<'_, Self>) -> Option<impl IntoElement> {
+        let label = self.new_marker_label()?;
+        Some(
+            div()
+                .absolute()
+                .top_2()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .rounded(px(8.0))
+                        .bg(theme::longan_950())
+                        .child(on_press_view(
+                            web_button(
+                                "desktop-mail-new-marker",
+                                WebButtonVariant::Soft,
+                                WebButtonSize::Small,
+                                ButtonState::Enabled,
+                            )
+                            .aria_label(label.clone())
+                            .debug_selector(|| "desktop-mail-new-marker".into())
+                            .child(label),
+                            cx,
+                            |this, _window, cx| this.show_new_above(cx),
+                        )),
+                ),
+        )
     }
 
     pub(super) fn render_removed_notice(&self) -> Option<impl IntoElement> {

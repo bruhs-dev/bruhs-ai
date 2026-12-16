@@ -116,6 +116,12 @@ pub(super) struct ConnectedInbox {
     notice: Option<String>,
     feedback_scroll: ScrollHandle,
     feedback_focus: FocusHandle,
+    /// `desktop-mail-scroll`: the whole page, unless split view is open.
+    page_scroll: ScrollHandle,
+    /// The row list beside an open thread in split view.
+    list_scroll: ScrollHandle,
+    /// The open thread in split view.
+    reader_scroll: ScrollHandle,
     sync_stop: Option<Arc<AtomicBool>>,
     syncing_mailbox: Option<String>,
     sync_task: Option<Task<()>>,
@@ -203,6 +209,9 @@ impl ConnectedInbox {
             notice: None,
             feedback_scroll: ScrollHandle::new(),
             feedback_focus: cx.focus_handle(),
+            page_scroll: ScrollHandle::new(),
+            list_scroll: ScrollHandle::new(),
+            reader_scroll: ScrollHandle::new(),
             sync_stop: None,
             syncing_mailbox: None,
             sync_task: None,
@@ -1051,8 +1060,17 @@ impl ConnectedInbox {
             })
     }
 
+    /// The rows. Each frame records where it laid them out, for keeping the
+    /// reader's place when a live update changes them.
     fn render_rows(&self, cx: &Context<'_, Self>) -> Div {
         let has_mailbox = self.mailbox.is_some();
+        let ids: Rc<[String]> = self
+            .rows
+            .iter()
+            .flat_map(|page| &page.rows)
+            .map(|row| row.external_id.clone())
+            .collect();
+        let drawn = self.live.drawn.clone();
         div().flex().flex_col().gap_2()
             .children(self.render_new_mail(cx))
             .when(self.rows_loading, |el| {
@@ -1066,6 +1084,9 @@ impl ConnectedInbox {
                     .overflow_hidden()
                     .flex()
                     .flex_col()
+                    .on_children_prepainted(move |bounds, _, _| {
+                        drawn.borrow_mut().prepainted(&ids, bounds);
+                    })
                     .children(self.rows.iter().flat_map(|page| &page.rows).map(|row| {
                         let card = &row.card;
                         let id = row.external_id.clone();
@@ -1411,6 +1432,15 @@ impl Render for ConnectedInbox {
         let syncing = self.sync_stop.is_some();
         let held = self.selected_mailbox_held();
         let split = bruhs_ui::zoom::css_px(window.viewport_size().width) >= 1024.0;
+        let pane = if self.selected_thread.is_none() {
+            Some(live::Pane::Page)
+        } else if split {
+            Some(live::Pane::List)
+        } else {
+            None
+        };
+        self.show_rows_in(pane);
+        let panes = pane == Some(live::Pane::List);
         let sync_status = if syncing {
             "Syncing mail…"
         } else if self.sync_error.is_some() {
@@ -1420,56 +1450,274 @@ impl Render for ConnectedInbox {
         } else {
             "Choose an account"
         };
-        div().debug_selector(|| "desktop-connected-inbox".into()).size_full().min_w_0().flex().flex_col()
-            .font_family(theme::UI_FONT_FAMILY).text_size(px(13.0)).text_color(theme::rambutan_200()).bg(theme::longan_950())
-            .child(div().px_4().py_3().flex().flex_wrap().items_center().justify_between().gap_3().border_b_1().border_color(theme::longan_800())
-                .child(div().child(div().font_family(theme::HEADING_FONT_FAMILY).text_size(px(18.0)).text_color(theme::rambutan_100()).child("Email"))
-                    .child(meta("Connected Gmail and Outlook, saved on this server.")))
-                .child(div().flex().flex_wrap().gap_1()
-                    .child(self.button("desktop-mail-imports", "Imported conversations", Action::Imports, true, cx))
-                    .child(self.button("desktop-mail-connections", "Connections", Action::Connections, true, cx))
-                    .child(self.button("desktop-mail-refresh", "Refresh", Action::Refresh, !self.accounts_loading, cx))
-                    .child(self.button("desktop-mail-sync", if syncing { "Syncing…" } else { "Sync Gmail" }, Action::SyncProvider(ServiceProvider::Gmail), !syncing && self.snapshot.is_some() && !self.accounts_loading, cx))
-                    .child(self.button("desktop-mail-sync-outlook", "Sync Outlook", Action::SyncProvider(ServiceProvider::Outlook), !syncing && self.snapshot.is_some() && !self.accounts_loading, cx))
-                    .when(syncing, |el| el.child(self.button("desktop-mail-stop", "Stop sync", Action::Stop, true, cx)))))
-            .when(self.compose_pending(cx),|el|el.child(status("Email edits are waiting to be saved on this device.")))
-            .when(self.error.is_some() || self.sync_error.is_some() || self.download_error.is_some() || self.downloading.is_some() || self.notice.is_some(), |el| el.child(self.render_status(cx)))
-            .child(div().id("desktop-mail-scroll").debug_selector(|| "desktop-mail-scroll".into()).flex_1().min_h_0().overflow_y_scrollbar().p_4().flex().justify_center()
-                .child(div().w_full().max_w(px(1024.0)).min_w_0().flex().flex_col().gap_4()
-                    .child(div().id("desktop-mail-accounts").role(Role::Group).aria_label("Saved mail accounts").flex().flex_wrap().gap_1()
-                        .children(self.snapshot.iter().flat_map(|snapshot| &snapshot.mailboxes).map(|mailbox| {
-                            let label = if mailbox.account_label.is_empty() { mailbox.provider.name().to_string() } else { mailbox.account_label.clone() };
-                            self.button(("mailbox", element_key(&mailbox.mailbox_id)), format!("{label}: {} threads", mailbox.threads), Action::Mailbox(mailbox.mailbox_id.clone()), !syncing, cx)
-                                .aria_selected(self.mailbox.as_ref() == Some(&mailbox.mailbox_id))
-                                .when(self.mailbox.as_ref() == Some(&mailbox.mailbox_id), |el| el.bg(theme::selection()).text_color(theme::rambutan_100()))
-                        }))
-                        .child(div().self_center().px_2().child(meta(sync_status))))
-                    .when(self.selected_thread.is_none() || split, |el| el.child(self.render_browse_controls(cx)))
-                    .child(if self.selected_thread.is_some() && split {
-                        div().flex().gap_4().min_w_0()
-                            .child(div().w(px(320.0)).flex_shrink_0().child(self.render_rows(cx)))
-                            .child(div().flex_1().min_w_0().border_l_1().border_color(theme::longan_800()).pl_4().child(self.render_thread(cx)))
-                    } else if self.selected_thread.is_some() {
-                        self.render_thread(cx)
-                    } else {
-                        self.render_rows(cx)
-                    })
-                    .child(div().border_t_1().border_color(theme::longan_800()).pt_3().flex().flex_col().gap_2()
-                        .child(meta("Sync reads Gmail or Outlook into this server's private cache. Imported conversations remain on this device."))
-                        .child(div().flex().flex_wrap().gap_2()
-                            .child(self.button("desktop-mail-restart", "Restart sync", Action::Sync(true), !syncing && self.snapshot.is_some() && !self.accounts_loading, cx))
-                            .when(self.mailbox.is_some() && self.confirm_remove_mailbox.is_none(), |el| {
-                                el.child(self.button("desktop-mail-remove-saved", "Remove saved mail", Action::AskRemoveSaved, !syncing && !self.removing_mailbox && !self.accounts_loading && !held, cx))
-                            }))
-                        .when(held && self.confirm_remove_mailbox.is_none(), |el| {
-                            el.child(meta("Disconnect this account in Connections to remove its saved mail."))
+        div()
+            .debug_selector(|| "desktop-connected-inbox".into())
+            .size_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .font_family(theme::UI_FONT_FAMILY)
+            .text_size(px(13.0))
+            .text_color(theme::rambutan_200())
+            .bg(theme::longan_950())
+            .child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .border_b_1()
+                    .border_color(theme::longan_800())
+                    .child(
+                        div()
+                            .child(
+                                div()
+                                    .font_family(theme::HEADING_FONT_FAMILY)
+                                    .text_size(px(18.0))
+                                    .text_color(theme::rambutan_100())
+                                    .child("Email"),
+                            )
+                            .child(meta("Connected Gmail and Outlook, saved on this server.")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(self.button(
+                                "desktop-mail-imports",
+                                "Imported conversations",
+                                Action::Imports,
+                                true,
+                                cx,
+                            ))
+                            .child(self.button(
+                                "desktop-mail-connections",
+                                "Connections",
+                                Action::Connections,
+                                true,
+                                cx,
+                            ))
+                            .child(self.button(
+                                "desktop-mail-refresh",
+                                "Refresh",
+                                Action::Refresh,
+                                !self.accounts_loading,
+                                cx,
+                            ))
+                            .child(self.button(
+                                "desktop-mail-sync",
+                                if syncing { "Syncing…" } else { "Sync Gmail" },
+                                Action::SyncProvider(ServiceProvider::Gmail),
+                                !syncing && self.snapshot.is_some() && !self.accounts_loading,
+                                cx,
+                            ))
+                            .child(self.button(
+                                "desktop-mail-sync-outlook",
+                                "Sync Outlook",
+                                Action::SyncProvider(ServiceProvider::Outlook),
+                                !syncing && self.snapshot.is_some() && !self.accounts_loading,
+                                cx,
+                            ))
+                            .when(syncing, |el| {
+                                el.child(self.button(
+                                    "desktop-mail-stop",
+                                    "Stop sync",
+                                    Action::Stop,
+                                    true,
+                                    cx,
+                                ))
+                            }),
+                    ),
+            )
+            .when(self.compose_pending(cx), |el| {
+                el.child(status(
+                    "Email edits are waiting to be saved on this device.",
+                ))
+            })
+            .when(
+                self.error.is_some()
+                    || self.sync_error.is_some()
+                    || self.download_error.is_some()
+                    || self.downloading.is_some()
+                    || self.notice.is_some(),
+                |el| el.child(self.render_status(cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("desktop-mail-scroll")
+                            .debug_selector(|| "desktop-mail-scroll".into())
+                            .flex_1()
+                            .min_h_0()
+                            .p_4()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .when(!panes, |el| {
+                                el.track_scroll(&self.page_scroll)
+                                    .overflow_y_scroll()
+                                    .restrict_scroll_to_axis()
+                            })
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(1024.0))
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_4()
+                                    .child(self.render_accounts(syncing, sync_status, cx))
+                                    .when(self.selected_thread.is_none() || split, |el| {
+                                        el.child(self.render_browse_controls(cx).flex_shrink_0())
+                                    })
+                                    .map(|el| {
+                                        if panes {
+                                            el.flex_1().min_h_0().child(self.render_panes(
+                                                self.render_footer(syncing, held, cx),
+                                                cx,
+                                            ))
+                                        } else {
+                                            el.flex_shrink_0()
+                                                .child(if self.selected_thread.is_some() {
+                                                    self.render_thread(cx)
+                                                } else {
+                                                    self.render_rows(cx)
+                                                })
+                                                .child(self.render_footer(syncing, held, cx))
+                                        }
+                                    }),
+                            )
+                            .when(!panes, |el| el.vertical_scrollbar(&self.page_scroll)),
+                    )
+                    .when(pane == Some(live::Pane::Page), |el| {
+                        el.children(self.render_new_marker(cx))
+                    }),
+            )
+    }
+}
+
+impl ConnectedInbox {
+    fn render_accounts(
+        &self,
+        syncing: bool,
+        sync_status: &'static str,
+        cx: &Context<'_, Self>,
+    ) -> impl IntoElement {
+        div()
+            .id("desktop-mail-accounts")
+            .role(Role::Group)
+            .aria_label("Saved mail accounts")
+            .flex_shrink_0()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .children(
+                self.snapshot
+                    .iter()
+                    .flat_map(|snapshot| &snapshot.mailboxes)
+                    .map(|mailbox| {
+                        let label = if mailbox.account_label.is_empty() {
+                            mailbox.provider.name().to_string()
+                        } else {
+                            mailbox.account_label.clone()
+                        };
+                        self.button(
+                            ("mailbox", element_key(&mailbox.mailbox_id)),
+                            format!("{label}: {} threads", mailbox.threads),
+                            Action::Mailbox(mailbox.mailbox_id.clone()),
+                            !syncing,
+                            cx,
+                        )
+                        .aria_selected(self.mailbox.as_ref() == Some(&mailbox.mailbox_id))
+                        .when(self.mailbox.as_ref() == Some(&mailbox.mailbox_id), |el| {
+                            el.bg(theme::selection()).text_color(theme::rambutan_100())
                         })
-                        .when(self.confirm_remove_mailbox.is_some(), |el| {
-                            el.child(div().flex().flex_wrap().items_center().gap_2()
-                                .child(meta("Remove this account's saved mail and drafts from this computer? Nothing is deleted in Gmail or Outlook. A connected account has to be disconnected first."))
-                                .child(self.button("desktop-mail-remove-confirm", "Confirm remove", Action::ConfirmRemoveSaved, !syncing && !self.removing_mailbox, cx))
-                                .child(self.button("desktop-mail-remove-cancel", "Cancel", Action::CancelRemoveSaved, !self.removing_mailbox, cx)))
-                        }))))
+                    }),
+            )
+            .child(div().self_center().px_2().child(meta(sync_status)))
+    }
+
+    /// Split view: the list column and the reader, each scrolling on its own
+    /// below the fixed account and browse controls. The footer ends the
+    /// reader, after the thread as before, so Tab keeps its order.
+    fn render_panes(&self, footer: Div, cx: &Context<'_, Self>) -> Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .gap_4()
+            .child(
+                div()
+                    .relative()
+                    .w(px(320.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("desktop-mail-list-scroll")
+                            .debug_selector(|| "desktop-mail-list-scroll".into())
+                            .flex_1()
+                            .min_h_0()
+                            .track_scroll(&self.list_scroll)
+                            .overflow_y_scroll()
+                            .restrict_scroll_to_axis()
+                            .flex()
+                            .flex_col()
+                            .child(self.render_rows(cx).flex_shrink_0())
+                            .vertical_scrollbar(&self.list_scroll),
+                    )
+                    .children(self.render_new_marker(cx)),
+            )
+            .child(
+                div()
+                    .id("desktop-mail-reader-scroll")
+                    .debug_selector(|| "desktop-mail-reader-scroll".into())
+                    .flex_1()
+                    .min_w_0()
+                    .track_scroll(&self.reader_scroll)
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .border_l_1()
+                    .border_color(theme::longan_800())
+                    .pl_4()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(self.render_thread(cx).flex_shrink_0())
+                    .child(footer.flex_shrink_0())
+                    .vertical_scrollbar(&self.reader_scroll),
+            )
+    }
+
+    fn render_footer(&self, syncing: bool, held: bool, cx: &Context<'_, Self>) -> Div {
+        div().border_t_1().border_color(theme::longan_800()).pt_3().flex().flex_col().gap_2()
+            .child(meta("Sync reads Gmail or Outlook into this server's private cache. Imported conversations remain on this device."))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(self.button("desktop-mail-restart", "Restart sync", Action::Sync(true), !syncing && self.snapshot.is_some() && !self.accounts_loading, cx))
+                .when(self.mailbox.is_some() && self.confirm_remove_mailbox.is_none(), |el| {
+                    el.child(self.button("desktop-mail-remove-saved", "Remove saved mail", Action::AskRemoveSaved, !syncing && !self.removing_mailbox && !self.accounts_loading && !held, cx))
+                }))
+            .when(held && self.confirm_remove_mailbox.is_none(), |el| {
+                el.child(meta("Disconnect this account in Connections to remove its saved mail."))
+            })
+            .when(self.confirm_remove_mailbox.is_some(), |el| {
+                el.child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(meta("Remove this account's saved mail and drafts from this computer? Nothing is deleted in Gmail or Outlook. A connected account has to be disconnected first."))
+                    .child(self.button("desktop-mail-remove-confirm", "Confirm remove", Action::ConfirmRemoveSaved, !syncing && !self.removing_mailbox, cx))
+                    .child(self.button("desktop-mail-remove-cancel", "Cancel", Action::CancelRemoveSaved, !self.removing_mailbox, cx)))
+            })
     }
 }
 
