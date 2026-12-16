@@ -380,17 +380,18 @@ impl ConnectedInbox {
             let result = operation.await;
             let _ = this.update(cx, |this, cx| {
                 this.schedule_saving = false;
-                if let Some(row) = this
+                let row = this
                     .schedules
                     .iter_mut()
-                    .find(|row| row.mailbox_id == mailbox)
-                {
-                    match result {
-                        Ok(saved) => *row = saved,
-                        Err(error) => {
+                    .find(|row| row.mailbox_id == mailbox);
+                match (result, row) {
+                    (Ok(saved), Some(row)) => *row = saved,
+                    (Ok(_), None) => {}
+                    (Err(error), row) => {
+                        if let Some(row) = row {
                             row.automatic = before;
-                            this.error = Some(mail_error(&error));
                         }
+                        this.error = Some(mail_error(&error));
                     }
                 }
                 cx.notify();
@@ -1825,9 +1826,10 @@ impl ConnectedInbox {
 }
 
 /// `text` on one line: gpui breaks a line at every `\n`, even truncated.
+/// Each line break, `\r\n` included, becomes one space.
 fn one_line(text: &str) -> SharedString {
     if text.contains(['\n', '\r']) {
-        text.replace(['\n', '\r'], " ").into()
+        text.replace("\r\n", "\n").replace(['\n', '\r'], " ").into()
     } else {
         SharedString::from(text.to_owned())
     }

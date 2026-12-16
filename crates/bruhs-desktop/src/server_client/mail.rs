@@ -40,27 +40,11 @@ impl ServerClient {
     }
 
     /// Each connected mail account's automatic-check setting and status.
-    #[expect(
-        clippy::allow_attributes,
-        reason = "shared via #[path] between bruhs-desktop and bruhs-server tests"
-    )]
-    #[allow(
-        dead_code,
-        reason = "no screen calls this yet; the server route tests do"
-    )]
     pub async fn sync_schedule(&self) -> Result<Vec<MailSyncSchedule>, ServerError> {
         self.get_json("/api/mail/sync-schedule").await
     }
 
     /// Turns automatic checks on or off for one mailbox.
-    #[expect(
-        clippy::allow_attributes,
-        reason = "shared via #[path] between bruhs-desktop and bruhs-server tests"
-    )]
-    #[allow(
-        dead_code,
-        reason = "no screen calls this yet; the server route tests do"
-    )]
     pub async fn set_sync_schedule(
         &self,
         mailbox: &str,

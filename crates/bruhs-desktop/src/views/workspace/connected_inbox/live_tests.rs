@@ -1308,3 +1308,42 @@ async fn a_toggle_while_saving_is_ignored(cx: &mut TestAppContext) {
     assert_eq!(puts(&server), [false], "one PUT");
     assert_eq!(auto_check_on(&mail, cx), Some(false));
 }
+
+/// A save that fails after a Refresh dropped the account's schedule still
+/// says so.
+#[gpui::test]
+async fn a_failed_put_for_a_vanished_schedule_still_reports_the_error(cx: &mut TestAppContext) {
+    let (mail, server, cx) = live_inbox(cx).await;
+    server
+        .live
+        .fail_schedule_put
+        .store(true, AtomicOrdering::Release);
+    server
+        .live
+        .hold_schedule_put
+        .store(true, AtomicOrdering::Release);
+    let switch = cx.debug_bounds("desktop-mail-auto-check").unwrap();
+    cx.simulate_click(switch.center(), Modifiers::default());
+    server.live.put_held.notified().await;
+    mail.update(cx, |view, _| view.schedules.clear());
+    server.live.release_put.notify_one();
+    cx.condition(&mail, |view, _| !view.schedule_saving).await;
+    mail.read_with(cx, |view, _| {
+        assert_eq!(
+            view.error.as_deref(),
+            Some(
+                "The mail server could not complete this request. Retry; already saved mail was retained."
+            )
+        );
+    });
+}
+
+/// `\r\n` is one line break, so it becomes one space.
+#[test]
+fn one_line_maps_each_line_break_to_one_space() {
+    assert_eq!(
+        super::one_line("First\r\nSecond\nThird\rFourth").as_ref(),
+        "First Second Third Fourth"
+    );
+    assert_eq!(super::one_line("Plain").as_ref(), "Plain");
+}
