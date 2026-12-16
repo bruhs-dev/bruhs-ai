@@ -269,6 +269,15 @@ impl Store {
         Ok(saved)
     }
 
+    /// Whether a lease on `slot` is held or queued. Never creates the lock.
+    pub fn leased(&self, provider: ServiceProvider, slot: &Slot) -> bool {
+        self.locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(provider, slot.clone()))
+            .is_some_and(|lock| Arc::strong_count(lock) > 1)
+    }
+
     pub async fn lease(&self, provider: ServiceProvider, slot: Slot) -> Result<Lease, Error> {
         let lock = self
             .locks

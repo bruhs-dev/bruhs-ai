@@ -382,6 +382,15 @@ impl Connections {
         Ok(())
     }
 
+    /// Whether a lease on account `id` is held or awaited, so background
+    /// work can give way to interactive work. Unknown ids are not busy.
+    pub async fn busy(&self, provider: ServiceProvider, id: &str) -> bool {
+        match self.slot_of(provider, id).await {
+            Ok(Some(slot)) => self.0.store.leased(provider, &slot),
+            _ => false,
+        }
+    }
+
     pub(crate) async fn access(
         &self,
         provider: ServiceProvider,

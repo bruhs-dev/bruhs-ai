@@ -1433,3 +1433,42 @@ async fn cancelling_a_reconnect_without_saved_tokens_keeps_the_account_in_needs_
         .unwrap();
     assert!(saved.is_none());
 }
+
+#[tokio::test]
+async fn busy_reports_a_held_or_queued_lease() {
+    let provider = ServiceProvider::Google;
+    let manager = Connections::test_connected_with_id(provider, "token", "first").await;
+    manager
+        .test_add_account(
+            provider,
+            "token",
+            "other",
+            "other-subject",
+            "other@example.test",
+        )
+        .await;
+    assert!(!manager.busy(provider, "first").await);
+    assert!(!manager.busy(provider, "unknown").await);
+
+    let held = manager.access(provider, "first").await.unwrap();
+    assert!(manager.busy(provider, "first").await);
+    assert!(!manager.busy(provider, "other").await);
+
+    let waiter = {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.access(provider, "first").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    drop(held);
+    // The queued request now owns the lease, so the account stays busy.
+    let second = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+        .await
+        .expect("queued access acquires the lease")
+        .unwrap()
+        .unwrap();
+    assert!(manager.busy(provider, "first").await);
+    assert!(!manager.busy(provider, "other").await);
+    drop(second);
+    assert!(!manager.busy(provider, "first").await);
+    assert!(!manager.busy(provider, "other").await);
+}
