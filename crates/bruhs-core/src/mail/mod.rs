@@ -476,6 +476,13 @@ impl MailRuntime {
         lock(&self.schedules).insert(status.mailbox_id.clone(), status);
     }
 
+    /// Seeds a reported status, as the scheduler would. For tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn seed_schedule_status_for_tests(&self, status: MailSyncSchedule) {
+        self.set_schedule_status(status);
+    }
+
     /// Drops the status of a mailbox whose connection is gone.
     pub(crate) fn forget_schedule_status(&self, mailbox: &str) {
         lock(&self.schedules).remove(mailbox);

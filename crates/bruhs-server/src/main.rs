@@ -160,6 +160,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     reactive.attach_apps(apps.clone())?;
     let _reactive_worker = reactive.start(Arc::clone(&state))?;
+    // Checks every connected mail account on its own schedule, unless
+    // `BRUHS_MAIL_AUTO_SYNC=0`. Held so it runs for the whole process.
+    let _mail_scheduler = match state.mail().cloned() {
+        Some(mail)
+            if routes::mail::auto_sync_enabled(
+                std::env::var("BRUHS_MAIL_AUTO_SYNC").ok().as_deref(),
+            ) =>
+        {
+            Some(
+                bruhs_core::mail::schedule::MailScheduler::new(
+                    mail,
+                    state.secrets().connections().clone(),
+                    Arc::clone(&gmail),
+                    Arc::clone(&outlook),
+                    Arc::new(bruhs_core::mail::schedule::SystemClock),
+                    Arc::new(bruhs_core::mail::schedule::OsPower),
+                )
+                .start(),
+            )
+        }
+        _ => None,
+    };
     let _reactive_events = reactive_events::start(reactive.clone(), Arc::clone(&state));
     // Google Calendar sync (when BRUHS_GOOGLE_* is configured).
     state.start_background(&tokio::runtime::Handle::current());

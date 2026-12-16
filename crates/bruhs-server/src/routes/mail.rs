@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 mod compose;
 mod outlook;
+mod schedule;
+pub(crate) use schedule::auto_sync_enabled;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +33,7 @@ pub fn router() -> axum::Router<crate::config::ServerState> {
     axum::Router::new()
         .merge(compose::router())
         .merge(outlook::router())
+        .merge(schedule::router())
         .route("/api/mail", get(mailboxes))
         .route("/api/mail/mailboxes/{mailbox}", delete(delete_mailbox))
         .route("/api/mail/mailboxes/{mailbox}/threads", get(browse))
@@ -125,11 +128,13 @@ pub async fn browse(
     query: Result<Query<MailBrowseQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<MailThreadsPage>, AppError> {
     let Query(query) = query.map_err(|_| AppError::BadRequest("Invalid mailbox query.".into()))?;
-    runtime(&state)?
-        .browse(mailbox, query)
+    let runtime = runtime(&state)?;
+    let page = runtime
+        .browse(mailbox.clone(), query)
         .await
-        .map(Json)
-        .map_err(error)
+        .map_err(error)?;
+    runtime.touch(&mailbox);
+    Ok(Json(page))
 }
 
 #[derive(Deserialize)]
@@ -181,6 +186,7 @@ pub async fn attachment(
         }
     };
     drop(session);
+    runtime.touch(&mailbox);
     // No MIME or filename supplied by an email can turn this response into an
     // inline document or inject headers. Clients use the saved metadata to name
     // an explicitly downloaded file, after their own destination review.
@@ -203,16 +209,18 @@ pub async fn thread(
     let Query(query) = query.map_err(|_| {
         AppError::BadRequest("Choose the mail server that owns this thread.".into())
     })?;
-    runtime(&state)?
-        .connected_thread(query.host_id, mailbox, external)
+    let runtime = runtime(&state)?;
+    let thread = runtime
+        .connected_thread(query.host_id, mailbox.clone(), external)
         .await
         .map_err(error)?
-        .map(Json)
         .ok_or_else(|| {
             AppError::NotFound(
                 "This cached mail thread is not available. Refresh the mailbox.".into(),
             )
-        })
+        })?;
+    runtime.touch(&mailbox);
+    Ok(Json(thread))
 }
 
 pub enum MailApiError {
@@ -292,13 +300,15 @@ pub async fn sync_gmail(
 ) -> Result<Json<MailSyncResult>, MailApiError> {
     let Json(request) =
         body.map_err(|_| AppError::BadRequest("Invalid Gmail sync request.".into()))?;
-    runtime(&state)?
+    let runtime = runtime(&state)?;
+    let result = runtime
         .sync_page(
             state.secrets().connections(),
             SyncClient::Gmail(&client),
             &request,
         )
         .await
-        .map(Json)
-        .map_err(MailApiError::Provider)
+        .map_err(MailApiError::Provider)?;
+    runtime.touch(&result.mailbox_id);
+    Ok(Json(result))
 }

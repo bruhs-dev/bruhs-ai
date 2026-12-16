@@ -41,15 +41,17 @@ async fn sync(
 ) -> Result<Json<MailSyncResult>, MailApiError> {
     let Json(request) =
         body.map_err(|_| AppError::BadRequest("Invalid Outlook sync request.".into()))?;
-    runtime(&state)?
+    let runtime = runtime(&state)?;
+    let result = runtime
         .sync_page(
             state.secrets().connections(),
             SyncClient::Outlook(&client),
             &request,
         )
         .await
-        .map(Json)
-        .map_err(MailApiError::Provider)
+        .map_err(MailApiError::Provider)?;
+    runtime.touch(&result.mailbox_id);
+    Ok(Json(result))
 }
 
 async fn attachment(
@@ -90,6 +92,7 @@ async fn attachment(
         }
     };
     drop(session);
+    runtime.touch(&mailbox);
     let mut response = (
         [
             (CONTENT_TYPE, "application/octet-stream"),

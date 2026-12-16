@@ -157,11 +157,17 @@ async fn list(
     query: Result<Query<Page>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<MailDraftsPage>, Error> {
     let Query(query) = query.map_err(|_| invalid())?;
-    Ok(Json(
-        runtime(&state)?
-            .compose_drafts(query.host_id, mailbox, query.page, query.expected_revision)
-            .await?,
-    ))
+    let runtime = runtime(&state)?;
+    let drafts = runtime
+        .compose_drafts(
+            query.host_id,
+            mailbox.clone(),
+            query.page,
+            query.expected_revision,
+        )
+        .await?;
+    runtime.touch(&mailbox);
+    Ok(Json(drafts))
 }
 
 async fn create(
@@ -170,7 +176,10 @@ async fn create(
     body: Result<Json<MailDraftCreate>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<MailComposeDraft>, Error> {
     let Json(body) = body.map_err(|_| invalid())?;
-    Ok(Json(runtime(&state)?.compose_create(mailbox, body).await?))
+    let runtime = runtime(&state)?;
+    let draft = runtime.compose_create(mailbox.clone(), body).await?;
+    runtime.touch(&mailbox);
+    Ok(Json(draft))
 }
 
 async fn read(
@@ -179,7 +188,10 @@ async fn read(
     query: Result<Query<Host>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<MailComposeDraft>, Error> {
     let Query(query) = query.map_err(|_| invalid())?;
-    runtime(&state)?.compose_draft(query.host_id,mailbox,client).await?.map(Json).ok_or_else(||AppError::NotFound("This editable draft is no longer available. Open its send status or start a new email.".into()).into())
+    let runtime = runtime(&state)?;
+    let draft = runtime.compose_draft(query.host_id, mailbox.clone(), client).await?.ok_or_else(||AppError::NotFound("This editable draft is no longer available. Open its send status or start a new email.".into()))?;
+    runtime.touch(&mailbox);
+    Ok(Json(draft))
 }
 
 async fn save(
@@ -188,9 +200,10 @@ async fn save(
     body: Result<Json<MailDraftSave>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<MailComposeDraft>, Error> {
     let Json(body) = body.map_err(|_| invalid())?;
-    Ok(Json(
-        runtime(&state)?.compose_save(mailbox, client, body).await?,
-    ))
+    let runtime = runtime(&state)?;
+    let draft = runtime.compose_save(mailbox.clone(), client, body).await?;
+    runtime.touch(&mailbox);
+    Ok(Json(draft))
 }
 
 async fn provider(
@@ -245,6 +258,7 @@ async fn review(
         .review_compose_with_limit(&sender, client, body, provider.mime_limit_bytes())
         .await?;
     drop(session);
+    runtime.touch(&mailbox);
     Ok(Json(review))
 }
 
@@ -280,6 +294,7 @@ async fn send(
             AppError::Conflict("Choose the account that owns this reviewed email.".into()).into(),
         );
     }
+    runtime.touch(&mailbox);
     Ok(Json(
         runtime
             .send_reviewed_compose(session, provider, client, body)
@@ -356,20 +371,20 @@ async fn upload(
     {
         return Err(invalid().into());
     }
-    Ok(Json(
-        runtime
-            .compose_upload(
-                query.host_id,
-                mailbox,
-                client,
-                DraftAttachmentUpload {
-                    client_id: file,
-                    file_name: name,
-                    bytes,
-                },
-            )
-            .await?,
-    ))
+    let uploaded = runtime
+        .compose_upload(
+            query.host_id,
+            mailbox.clone(),
+            client,
+            DraftAttachmentUpload {
+                client_id: file,
+                file_name: name,
+                bytes,
+            },
+        )
+        .await?;
+    runtime.touch(&mailbox);
+    Ok(Json(uploaded))
 }
 
 async fn remove_file(

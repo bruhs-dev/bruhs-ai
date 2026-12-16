@@ -39,6 +39,54 @@ impl ServerClient {
         self.get_json("/api/mail").await
     }
 
+    /// Each connected mail account's automatic-check setting and status.
+    #[expect(
+        clippy::allow_attributes,
+        reason = "shared via #[path] between bruhs-desktop and bruhs-server tests"
+    )]
+    #[allow(
+        dead_code,
+        reason = "no screen calls this yet; the server route tests do"
+    )]
+    pub async fn sync_schedule(&self) -> Result<Vec<MailSyncSchedule>, ServerError> {
+        self.get_json("/api/mail/sync-schedule").await
+    }
+
+    /// Turns automatic checks on or off for one mailbox.
+    #[expect(
+        clippy::allow_attributes,
+        reason = "shared via #[path] between bruhs-desktop and bruhs-server tests"
+    )]
+    #[allow(
+        dead_code,
+        reason = "no screen calls this yet; the server route tests do"
+    )]
+    pub async fn set_sync_schedule(
+        &self,
+        mailbox: &str,
+        automatic: bool,
+    ) -> Result<MailSyncSchedule, ServerError> {
+        // Diagnostics use a static route label, never the mailbox.
+        let label = "PUT /api/mail/mailboxes/{mailbox}/sync-schedule";
+        let mut url = reqwest::Url::parse(&self.url("/api/mail/mailboxes/"))
+            .map_err(|_| ServerError::Invalid("Invalid mail server URL"))?;
+        url.path_segments_mut()
+            .map_err(|()| ServerError::Invalid("Invalid mail server URL"))?
+            .pop_if_empty()
+            .push(mailbox)
+            .push("sync-schedule");
+        let response = Self::check(
+            self.http()?
+                .put(url)
+                .json(&MailSyncScheduleUpdate { automatic })
+                .send()
+                .await,
+            label,
+        )
+        .await?;
+        Self::decode(response, label).await
+    }
+
     pub async fn delete_mailbox(&self, host_id: &str, mailbox: &str) -> Result<(), ServerError> {
         let label = "DELETE /api/mail/mailboxes/{mailbox}";
         let mut url = reqwest::Url::parse(&self.url("/api/mail/mailboxes/"))

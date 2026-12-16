@@ -64,6 +64,8 @@ struct Script {
     throttle: Option<u64>,
     /// Answer history, delta and scan pages with 401.
     sign_in: bool,
+    /// Answer history, delta and scan pages with 500 and this body.
+    fail_body: Option<String>,
     /// How long history, delta and scan pages take.
     delay: Duration,
 }
@@ -76,6 +78,7 @@ impl Script {
             changed: Vec::new(),
             throttle: None,
             sign_in: false,
+            fail_body: None,
             delay: Duration::ZERO,
         }
     }
@@ -156,6 +159,8 @@ impl Fake {
 fn page(script: &Script, body: impl FnOnce() -> Value) -> ResponseTemplate {
     let response = if script.sign_in {
         ResponseTemplate::new(401)
+    } else if let Some(body) = &script.fail_body {
+        ResponseTemplate::new(500).set_body_string(body.as_str())
     } else if let Some(seconds) = script.throttle {
         ResponseTemplate::new(429)
             .insert_header("retry-after", seconds.to_string().as_str())
@@ -911,6 +916,32 @@ async fn throttling_and_sign_in_errors_follow_the_pace_rules() {
             (status.state, status.last_error),
             (MailCheckState::Waiting, None)
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn schedule_errors_never_include_provider_bodies() {
+    const SENTINEL: &str = "PROVIDER-BODY-SENTINEL-4471";
+    bounded(120, async {
+        let mut rig = Rig::new(ServiceProvider::Gmail).await;
+        rig.seed(0).await;
+        rig.script(0, |script| {
+            script.fail_body = Some(format!(
+                "{{\"error\":{{\"message\":\"{SENTINEL} you@example.test\"}}}}"
+            ));
+        });
+        let _scheduler = rig.start().await;
+        rig.run_until(secs(30), |hits| hits.checks("token-0") >= 1)
+            .await;
+        rig.run_for(secs(60)).await;
+        assert!(rig.hits().await.checks("token-0") >= 1);
+        let error = rig.status(0).unwrap().last_error.unwrap();
+        assert!(!error.is_empty());
+        assert!(!error.contains(SENTINEL), "{error}");
+        assert!(!error.contains("example.test"), "{error}");
+        let shown = serde_json::to_string(&rig.runtime.schedule_status()).unwrap();
+        assert!(!shown.contains(SENTINEL), "{shown}");
     })
     .await;
 }

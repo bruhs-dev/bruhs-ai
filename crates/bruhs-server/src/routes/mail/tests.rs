@@ -1,6 +1,7 @@
 use super::*;
 mod attachments;
 mod isolation;
+mod sync_schedule;
 use bruhs_mock_http::{
     matchers::{header, method, path},
     Mock, MockServer, ResponseTemplate,
