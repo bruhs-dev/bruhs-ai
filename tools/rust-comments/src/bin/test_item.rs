@@ -2,10 +2,13 @@ use std::{env, fs, ops::Range};
 use syn::{Item, ItemFn};
 
 fn is_test(function: &ItemFn) -> bool {
-    function
-        .attrs
-        .iter()
-        .any(|attr| attr.path().is_ident("test"))
+    function.attrs.iter().any(|attr| {
+        let path = attr.path();
+        path.is_ident("test")
+            || (path.segments.len() == 2
+                && path.segments[0].ident == "tokio"
+                && path.segments[1].ident == "test")
+    })
 }
 
 fn span(function: &ItemFn) -> Range<usize> {
@@ -88,7 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut found = Vec::new();
     candidates(&syn::parse_file(&new)?.items, "", name, &mut found);
     let [(path, source)] = found.as_slice() else {
-        return Err(format!("Expected one #[test] function for {name}").into());
+        return Err(format!("Expected one #[test] or #[tokio::test] function for {name}").into());
     };
     let target = destination(&syn::parse_file(&old)?, old.len(), path)?;
     println!(
@@ -96,4 +99,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         target.start, target.end, source.start, source.end
     );
     Ok(())
+}
+
+#[test]
+fn recognizes_tokio_tests_without_matching_other_attributes() {
+    let file = syn::parse_file(
+        "#[tokio::test(flavor = \"current_thread\")] async fn restart() {}
+         #[other::test] fn restart() {}",
+    )
+    .unwrap();
+    let mut found = Vec::new();
+    candidates(&file.items, "", "tests::restart", &mut found);
+    assert_eq!(found.len(), 1);
+    assert_eq!(destination(&file, 0, "restart").unwrap(), found[0].1);
 }

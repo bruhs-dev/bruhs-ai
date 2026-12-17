@@ -98,7 +98,7 @@ async fn fixed_port_restart_handles_only_temporary_contention() {
     assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
 }
 
-async fn rebind_after_shutdown(contend: bool) -> std::io::Result<std::net::TcpListener> {
+async fn rebind_after_shutdown(contend: bool) -> std::io::Result<TcpListener> {
     let f = Fixture::new().await;
     let address = f.host.address();
     let worker = f.host.worker.abort_handle();
@@ -106,30 +106,24 @@ async fn rebind_after_shutdown(contend: bool) -> std::io::Result<std::net::TcpLi
     // Check the actual task before another turn of the executor. Port
     // availability alone cannot tell us whether this worker has exited.
     assert!(worker.is_finished(), "the listener task is still live");
-    let _competitor = contend
-        .then(|| std::net::TcpListener::bind(address))
-        .transpose()?;
-    std::net::TcpListener::bind(address)
+    let restart = bind_listener(address);
+    tokio::pin!(restart);
+    if contend {
+        let competitor = bind_listener(address).await?;
+        assert!(futures_util::poll!(&mut restart).is_pending());
+        drop(competitor);
+    }
+    let listener = restart.await?;
+    assert_eq!(listener.local_addr()?, address);
+    Ok(listener)
 }
 
 #[tokio::test]
 async fn shutdown_releases_the_phone_listener_before_returning() {
-    // Also exercise the case where another process claims the released port.
-    // An address collision gets one fresh fixture. Never wait on the old port.
     for contend in [false, true] {
-        let result = rebind_after_shutdown(contend).await;
-        if contend {
-            assert_eq!(
-                result.as_ref().unwrap_err().kind(),
-                std::io::ErrorKind::AddrInUse
-            );
-        }
-        if let Err(error) = result {
-            assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
-            rebind_after_shutdown(false)
-                .await
-                .expect("fresh phone listener failed to restart");
-        }
+        rebind_after_shutdown(contend)
+            .await
+            .expect("the phone listener should restart after temporary contention");
     }
 }
 
