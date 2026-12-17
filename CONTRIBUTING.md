@@ -617,6 +617,42 @@ Omit `--check` to regenerate `crates/bruhs-ui/src/theme/presets.rs`.
 The Rust build uses the checked-in values. The default palette and saved
 custom themes are independent of this generator.
 
+In the desktop theme editor, add this to **Custom CSS** to use Bruhs color
+roles. Put the opt-in inside `:root.dark` or `:root:not(.dark)` to limit
+it to one mode.
+
+```css
+:root {
+  --bruhs-palette: roles;
+  --role-accent: #015947;
+  --role-accent-fill: #003a33;
+}
+:root.dark {
+  --role-accent: #7cfacd;
+  --role-accent-fill: #37c99b;
+}
+```
+
+The editor reads these root properties after resolving each mode.
+
+| Bruhs property | Native color |
+| --- | --- |
+| `--role-canvas` | Workspace background |
+| `--role-surface` | Sidebar |
+| `--role-surface-card` | Raised panel |
+| `--role-text` | Main text |
+| `--role-text-secondary` | Muted text |
+| `--role-text-tertiary` | Supporting labels |
+| `--role-accent` | Focus |
+| `--role-accent-fill` | Primary action |
+| `--role-accent-soft-text` | Emphasis text |
+
+Use color literals or `var()` references to values defined in the theme.
+The editor does not load web stylesheets. Each missing or invalid role
+falls back to the existing CSS and saved swatch. The original `--accent`
+still controls the accent surface. Removing the opt-in restores the
+original bindings without rewriting the saved colors.
+
 Motion:
 
 - Typing, keyboard actions, search updates, streaming text and long lists

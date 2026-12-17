@@ -659,6 +659,68 @@ mod tests {
     }
 
     #[test]
+    fn theme_css_roles_survive_export_without_replacing_saved_swatches() {
+        let light = ThemeFamily::Grove.palette(ThemeMode::Light);
+        let dark = ThemeFamily::Grove.palette(ThemeMode::Dark);
+        let mut file = ThemeFile::seed("Orchard", light, dark);
+        let css = r#"
+            :root {
+                --bruhs-palette: roles;
+                --role-canvas: #fafafa;
+                --role-surface: #ebebeb;
+                --role-surface-card: #ffffff;
+                --role-text: #121212;
+                --role-text-secondary: #404040;
+                --role-text-tertiary: #525252;
+                --role-accent: #015947;
+                --role-accent-fill: #003a33;
+                --role-accent-soft-text: var(--role-text);
+            }
+            :root.dark {
+                --role-canvas: #101010;
+                --role-surface: #181818;
+                --role-surface-card: #282828;
+                --role-text: #ededed;
+                --role-text-secondary: #cfcfcf;
+                --role-text-tertiary: #ababab;
+                --role-accent: #7cfacd;
+                --role-accent-fill: #37c99b;
+            }
+        "#;
+        file.set_css(css);
+        let theme = InstalledTheme::try_from(file).unwrap();
+        let restored = InstalledTheme::parse(&theme.json()).unwrap();
+        assert_eq!(restored.file.css(), css);
+        for (mode, surfaces, text, focus, fill) in [
+            (
+                ThemeMode::Light,
+                [0xfafafa, 0xebebeb, 0xffffff],
+                [0x121212, 0x404040, 0x525252],
+                0x015947,
+                0x003a33,
+            ),
+            (
+                ThemeMode::Dark,
+                [0x101010, 0x181818, 0x282828],
+                [0xededed, 0xcfcfcf, 0xababab],
+                0x7cfacd,
+                0x37c99b,
+            ),
+        ] {
+            let p = restored.palette(mode).unwrap();
+            assert_eq!(p.surface[..3], surfaces);
+            assert_eq!([p.text[0], p.text[3], p.text[4]], text);
+            assert_eq!(p.accent[1], text[0]);
+            assert_eq!([p.accent[3], p.accent[4]], [focus, fill]);
+        }
+        let mut original = restored.file;
+        original.set_css("");
+        let reset = InstalledTheme::try_from(original).unwrap();
+        assert_eq!(reset.palette(ThemeMode::Light), Some(light));
+        assert_eq!(reset.palette(ThemeMode::Dark), Some(dark));
+    }
+
+    #[test]
     fn theme_file_round_trips_both_builtin_palettes() {
         for &family in ThemeFamily::ALL.iter() {
             let light = family.palette(ThemeMode::Light);

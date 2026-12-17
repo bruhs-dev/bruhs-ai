@@ -271,26 +271,38 @@ fn variable(role: &str) -> String {
     key
 }
 
-// Public CSS variables read by theme surfaces. Most use the underlying role's
-// kebab-case spelling. These names differ from their --app-theme-* role.
-fn public_variable(internal: &str) -> String {
-    let name = internal.trim_start_matches("--app-theme-");
-    let alias = match name {
-        "canvas" => "background",
-        "chrome" => "app-chrome-background",
-        "toolbar" => "toolbar-background",
-        "surface" => "card",
-        "surface-overlay" => "popover",
-        "text" => "foreground",
-        "focus" => "ring",
-        "error" => "destructive",
-        "error-foreground" => "destructive-foreground",
-        "accent-surface" => "accent",
-        "accent-surface-foreground" => "accent-foreground",
-        "accent" | "accent-foreground" => return internal.to_owned(),
-        other => other,
-    };
-    format!("--{alias}")
+fn design_variable(role: &str) -> Option<&'static str> {
+    Some(match role {
+        "canvas" => "--role-canvas",
+        "sidebar" => "--role-surface",
+        "surfaceRaised" => "--role-surface-card",
+        "text" => "--role-text",
+        "textMuted" => "--role-text-secondary",
+        "secondaryLabel" => "--role-text-tertiary",
+        "focus" => "--role-accent",
+        "accent" => "--role-accent-fill",
+        "accentSurfaceForeground" => "--role-accent-soft-text",
+        _ => return None,
+    })
+}
+
+fn compatibility_variable(role: &str, internal: &str) -> String {
+    match role {
+        "canvas" => "--background",
+        "chrome" => "--app-chrome-background",
+        "toolbar" => "--toolbar-background",
+        "surface" => "--card",
+        "surfaceOverlay" => "--popover",
+        "text" => "--foreground",
+        "focus" => "--ring",
+        "error" => "--destructive",
+        "errorForeground" => "--destructive-foreground",
+        "accentSurface" => "--accent",
+        "accentSurfaceForeground" => "--accent-foreground",
+        "accent" | "accentForeground" => internal,
+        _ => return internal.replacen("--app-theme-", "--", 1),
+    }
+    .to_owned()
 }
 
 pub(super) fn apply(
@@ -314,7 +326,7 @@ pub(super) fn apply(
     let roles = color_families::roles()
         .map(|role| {
             let internal = variable(role);
-            let alias = public_variable(&internal);
+            let alias = compatibility_variable(role, &internal);
             (role, internal, alias)
         })
         .collect::<Vec<_>>();
@@ -339,11 +351,17 @@ pub(super) fn apply(
             variables.insert(key.into(), value.into());
         }
     }
-    for (role, _, alias) in roles {
-        if let Some(color) = variables
-            .get(&alias)
+    let use_roles = variables
+        .get("--bruhs-palette")
+        .is_some_and(|v| v == "roles");
+    let read = |name: &str| {
+        variables
+            .get(name)
             .and_then(|v| resolve(v, &variables, &mut Vec::new()))
-        {
+    };
+    for (role, _, alias) in roles {
+        let preferred = design_variable(role).filter(|_| use_roles);
+        if let Some(color) = preferred.and_then(read).or_else(|| read(&alias)) {
             colors.insert(role.into(), color);
         }
     }
@@ -415,6 +433,42 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::{apply, BTreeMap, ThemeMode};
+
+    #[test]
+    fn theme_role_bindings_are_scoped_to_the_requested_mode() {
+        let css = r#"
+            :root {
+                --background: #010203;
+                --role-canvas: #040506;
+                --role-surface: var(--role-surface);
+                --sidebar: #070809;
+                --role-text: invalid;
+                --foreground: #0a0b0c;
+                --accent: #101112;
+                --role-accent-fill: var(--missing, #131415);
+                --role-Accent: red;
+                --ring: #161718;
+            }
+            :root.dark { --bruhs-palette: roles; }
+            [data-chat-header] { color: var(--role-text-secondary, #202122); }
+            [data-slot=sidebar] { --role-canvas: #232425; color: var(--role-canvas); }
+        "#;
+        for (mode, canvas, fill) in [
+            (ThemeMode::Light, [1, 2, 3, 255], [0, 0, 0, 255]),
+            (ThemeMode::Dark, [4, 5, 6, 255], [19, 20, 21, 255]),
+        ] {
+            let mut colors = BTreeMap::from([("accent".into(), [0, 0, 0, 255])]);
+            apply(css, mode, &mut colors);
+            assert_eq!(colors["canvas"], canvas);
+            assert_eq!(colors["accent"], fill);
+            assert_eq!(colors["sidebar"], [7, 8, 9, 255]);
+            assert_eq!(colors["text"], [10, 11, 12, 255]);
+            assert_eq!(colors["accentSurface"], [16, 17, 18, 255]);
+            assert_eq!(colors["focus"], [22, 23, 24, 255]);
+            assert_eq!(colors["cssHeaderForeground"], [32, 33, 34, 255]);
+            assert_eq!(colors["cssSidebarForeground"], [35, 36, 37, 255]);
+        }
+    }
 
     #[test]
     fn native_css_cascades_for_each_variant_and_surface() {
