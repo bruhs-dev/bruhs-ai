@@ -1,6 +1,7 @@
 use super::{
-    AppView, Connection, DesktopState, Message, MessageRole, MobileAuthority, MobileHost,
-    MobileHostConfig, MobileLaunch, MobileTransport, PermissionMode, TurnState, Workspace,
+    AppView, Connection, DesktopState, Message, MessageRole, MobileAuthority, MobileDispatch,
+    MobileHost, MobileHostConfig, MobileLaunch, MobileTransport, PermissionMode, TurnState,
+    Workspace,
 };
 use bruhs_models::mobile::*;
 use gpui::{Entity, TestAppContext, VisualTestContext};

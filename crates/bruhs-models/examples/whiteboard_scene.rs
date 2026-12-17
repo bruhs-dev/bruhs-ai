@@ -4,6 +4,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let count: usize = args.next().ok_or("pass shape count")?.parse()?;
     let path = args.next().ok_or("pass output path")?;
     let scene = benchmark_scene(count)?;
-    std::fs::write(path, serde_json::to_vec(&scene)?)?;
+    let bytes = serde_json::to_vec(&scene)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "This native example writes the requested output file outside the portable library"
+    )]
+    std::fs::write(path, bytes)?;
     Ok(())
 }
