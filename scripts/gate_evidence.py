@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+import engineering_flakes as flakes
 import engineering_history
 from local_checks import passed_tests, workspace
 
@@ -55,7 +56,8 @@ def finish(directory):
         errors.append("One or more steps failed.")
     if not tests:
         errors.append("No passing Rust tests recorded.")
-    if workspace() != report["source"] or toolchain() != report["tools"]:
+    unchanged = workspace() == report["source"] and toolchain() == report["tools"]
+    if not unchanged:
         errors.append("Source or toolchain changed during the gate. Run it again.")
     variants = directory / "feature-tests.log"
     feature_count = passed_tests(variants) if variants.exists() else 0
@@ -72,6 +74,14 @@ def finish(directory):
         summary = f"{report['mode']} · {tests} passing Rust tests · {len(steps)} steps"
         if failed or errors or skipped:
             summary += " · " + " ".join(failed + errors + skipped)
+        if unchanged:
+            for step in steps:
+                if step["name"] == "test":
+                    log = directory / "test.log"
+                    state, cases = flakes.parse(log.read_text(errors="replace"), step["exit"])
+                    entry["test_outcome"] = state
+                    flakes.observe(folder, entry, ["cargo", "test", "--workspace"], log, cases)
+            _, summary = flakes.review(entry, report["status"], summary)
         engineering_history.record(folder, entry, report["status"], summary)
     except (OSError, sqlite3.Error, ValueError, subprocess.SubprocessError) as error:
         print(f"Local history unavailable ({error})", file=sys.stderr)

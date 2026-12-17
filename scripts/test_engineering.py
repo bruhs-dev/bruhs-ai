@@ -1,14 +1,18 @@
 import argparse
 import contextlib
 import json
+import shlex
+import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import engineering as eng
+import engineering_flakes as flakes
 import engineering_history as history
 import engineering_perf as perf
 import rust_campaign as campaign
@@ -53,6 +57,50 @@ class RepairTests(unittest.TestCase):
                 campaign.ask("model", "ask", 2, 100)
 
 
+class ClassificationTests(unittest.TestCase):
+    def test_only_mixed_valid_observations_are_flaky(self):
+        for outcomes, expected in [
+            (["passed", "passed"], "passed"), (["failed", "failed"], "failed"),
+            (["failed", "passed"], "flaky"), (["passed", "invalid"], "invalid"),
+            (["passed", "failed", "invalid"], "invalid"), ([], "invalid"),
+        ]:
+            self.assertEqual(eng.classify(outcomes), expected)
+
+    def test_reconcile_actual_test_names_and_outer_summary(self):
+        passed = "running 1 test\ntest one ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n"
+        failed = "running 1 test\ntest one ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored;\n"
+        empty = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored;\n"
+        self.assertEqual(flakes.parse(passed, 0, "one")[0], "passed")
+        self.assertEqual(flakes.parse(failed, 101, "one")[0], "failed")
+        self.assertEqual(flakes.parse(empty, 0, "one")[0], "zero_matches")
+        self.assertEqual(flakes.parse(passed, 0, "another")[0], "ambiguous")
+        self.assertEqual(flakes.parse("     Running tests/a.rs\n" + passed +
+                                      "     Running tests/b.rs\n" + passed, 0, "one")[0], "ambiguous")
+        self.assertEqual(len(flakes.parse("running 1 test\n" + passed + passed, 0)[1]), 1)
+        for text, code in [(passed, 101), (failed, 0), (failed + "error[E0001]: bad", 101),
+                           (failed + "Caused by: aborted", 101), ("", 1), ("running 1 test", 0),
+                           (passed.replace("1 passed", "0 passed"), 0)]:
+            self.assertEqual(flakes.parse(text, code), ("infrastructure", []))
+
+    def test_history_partitions_source_platform_binary_features_and_test(self):
+        def run(status, *, source="rev", platform="mac", flags=(), binary="lib", name="one"):
+            return dict(status=status, source=source, platform=platform,
+                        observations=[dict(flags=["-p", "fixture", *flags], target=[],
+                                           cases=[[binary, name, status]])])
+        current = run("passed")
+        others = [run("failed", **change) for change in (
+            dict(source="pending"), dict(platform="linux"), dict(flags=["--no-default-features"]),
+            dict(flags=["--features", "extra"]), dict(binary="bin"), dict(name="another"))]
+        others.append(dict(run("failed"), status="stale"))
+        with patch.object(flakes, "previous", side_effect=lambda kind, source: others if kind == "check" else []):
+            self.assertEqual(flakes.review(current, "passed", "ok"), ("passed", "ok"))
+            others.append(run("failed"))
+            self.assertEqual(flakes.review(current, "passed", "ok")[0], "flaky")
+            self.assertEqual(current["failures"][0]["failed"], 1)
+        self.assertEqual(flakes.configuration(["cargo", "test", "-p", "a", "--features", "z,a,z"]),
+                         ["-p", "a", "--features", "a,z"])
+
+
 class HistoryTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -87,6 +135,45 @@ fn alternates() {
         history.record(folder, report, status, summary)
         self.assertEqual(next(history.previous("repeat"))["status"], "flaky")
         self.assertEqual(eng.run_test(folder, "missing", "fixture", name="absent")["outcome"], "invalid")
+
+    def test_isolated_reproduction_preserves_first_failure_and_feature_selection(self):
+        with Path("Cargo.toml").open("a") as manifest:
+            manifest.write('[features]\nextra=[]\n')
+        args = ["repeat", "-p", "fixture", "--lib", "--no-default-features", "--features", "extra",
+                "--test", "alternates", "--runs", "3", "--timeout", "60"]
+        cli = str(Path(eng.__file__).resolve())
+
+        def invoke(arguments):
+            result = subprocess.run([sys.executable, cli, *arguments], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            return json.loads(Path(result.stdout.splitlines()[0]).read_text())
+
+        first = invoke(args)
+        self.assertEqual(first["status"], "flaky")
+        evidence = Path(first["first_failure"])
+        self.assertIn("every second run", evidence.read_text())
+        self.assertEqual(evidence.read_bytes(), Path(first["runs"][1]["log"]).read_bytes())
+        command = shlex.split(first["failures"][0]["reproduce"])
+        self.assertIn("--isolated", command)
+        self.assertIn("--no-default-features", command)
+        self.assertIn("--lib", command)
+        self.assertEqual(command[command.index("--features") + 1], "extra")
+        self.assertIn(first["failures"][0]["reproduce"], first["summary"])
+        replay = invoke([*command[2:], "--runs", "2"])
+        self.assertEqual([run["outcome"] for run in replay["runs"]], ["passed", "passed"])
+        self.assertEqual(replay["status"], "flaky")
+        self.assertEqual(replay["failures"][0]["passed"], 4)
+        self.assertTrue(evidence.exists())
+        self.assertTrue(Path("target/previous").exists())
+
+    def test_timeout_and_missing_test_are_distinct_invalid_attempts(self):
+        folder, _ = history.begin("repeat")
+        absent = eng.run_test(folder, 0, "fixture", name="absent")
+        self.assertEqual(absent["reason"], "zero_matches")
+        timed = eng.run_test(folder, 1, "fixture", name="alternates", timeout=0.00001)
+        self.assertEqual(timed["reason"], "timeout")
+        self.assertEqual(timed["outcome"], "invalid")
+        self.assertTrue(Path(timed["log"]).is_file())
 
     def test_restore_preserves_pending_edits_and_rejects_corruption(self):
         Path("ignored").write_text("do not include")

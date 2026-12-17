@@ -36,10 +36,15 @@ def record(folder, report, status, summary):
     print(status, summary[:1600], flush=True)
 
 
-def previous(kind):
+def previous(kind, source=None):
     if DB.exists():
         with closing(sqlite3.connect(DB)) as db:
-            for (name,) in db.execute("SELECT id FROM runs WHERE kind=? ORDER BY rowid DESC LIMIT 100", (kind,)):
+            query = "SELECT id FROM runs WHERE kind=?"
+            params = [kind]
+            if source:
+                query += " AND revision=? AND pending=?"
+                params.extend([source["commit"], source["pending_sha256"]])
+            for (name,) in db.execute(query + " ORDER BY rowid DESC LIMIT 100", params):
                 if Path(name).name != name or not name.startswith(kind + "-"):
                     continue
                 path = ROOT / name / "report.json"

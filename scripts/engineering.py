@@ -2,20 +2,25 @@
 
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 
+import check_coordinator
+import engineering_flakes as flakes
 from changed_coverage import changes
 from engineering_history import ROOT, begin, previous, record
-from local_checks import add_fast_options, check_summary, fast_flags, git, passed_tests, run as focused, workspace
+from local_checks import (add_fast_options, add_test_options, check_summary, fast_flags, git,
+                          passed_tests, run as focused, test_flags, workspace)
 from rust_campaign import edits
 from rust_regressions import snapshot
 
@@ -31,9 +36,15 @@ def failures(log):
                                  log.read_text(errors="replace"), re.M)))
 
 
-def run_test(folder, label, package, *, name=None, root=None, substring=None):
-    command = ["cargo", "test", "--offline", "--locked", "-p", package, "--no-fail-fast",
-               "--", "--format", "pretty"]
+def run_test(folder, label, package, *, name=None, root=None, substring=None, flags=(), timeout=900,
+             isolate=False, report=None):
+    packages = [package] if isinstance(package, str) else package
+    command = ["cargo", "test", "--offline", "--locked"]
+    if not packages:
+        command.append("--workspace")
+    for selected in packages:
+        command += ["-p", selected]
+    command += [*flags, "--no-fail-fast", "--", "--format", "pretty"]
     if name:
         command += ["--exact", name]
     if substring:
@@ -44,20 +55,49 @@ def run_test(folder, label, package, *, name=None, root=None, substring=None):
         env.update(CARGO_TARGET_DIR=str(Path("target/regression-build").resolve()),
                    CARGO_PROFILE_TEST_DEBUG="0")
     log = folder / f"{label}.log"
-    with log.open("wb") as out:
-        run = subprocess.run(command, env=env, cwd=root, stdout=out, stderr=subprocess.STDOUT, timeout=900)
+    result = dict(outcome="invalid", exit=None, tests=0, failures=[], log=str(log), command=command)
+    with ExitStack() as stack, log.open("wb") as out:
+        if isolate:
+            check_coordinator.ROOT.mkdir(parents=True, exist_ok=True)
+            root = stack.enter_context(check_coordinator.snapshot(True, report["source"], workspace))
+            (root / "target").mkdir(exist_ok=True)
+            temp = stack.enter_context(tempfile.TemporaryDirectory())
+            env.update(TMPDIR=temp, TMP=temp, TEMP=temp, RUST_TEST_THREADS="1",
+                       CARGO_TARGET_DIR=str(Path(env.get("CARGO_TARGET_DIR", "target")).resolve()))
+        try:
+            with subprocess.Popen(command, env=env, cwd=root, stdout=out, stderr=subprocess.STDOUT,
+                                  start_new_session=True) as proc:
+                try:
+                    result["exit"] = proc.wait(timeout=timeout)
+                except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+                    if os.name == "posix":
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    else:
+                        proc.kill()
+                    if isinstance(error, KeyboardInterrupt):
+                        raise
+                    return dict(result, reason="timeout")
+        except OSError as error:
+            return dict(result, reason="infrastructure", error=str(error))
+        if isolate and workspace(root) != report["source"]:
+            return dict(result, reason="source_changed")
     failed = failures(log)
     count = passed_tests(log)
     text = log.read_text(errors="replace")
-    matching = not name or (count == 1 and f"test {name} ... ok" in text)
-    if run.returncode == 0 and count and matching and not failed:
-        outcome = "passed"
-    elif (run.returncode == 101 and failed and (not name or failed == [name])
-          and "test result: FAILED." in text and not re.search(r"^error(?:\[|: could not compile)", text, re.M)):
-        outcome = "failed"
-    else:
-        outcome = "invalid"
-    return dict(outcome=outcome, exit=run.returncode, tests=count, failures=failed, log=str(log))
+    result.update(tests=count, failures=failed)
+    if name:
+        state, cases = flakes.parse(text, result["exit"], name)
+        if not cases:
+            return dict(result, reason=state)
+        if report is not None:
+            flakes.observe(folder, report, command, log, cases)
+        return dict(result, outcome=state, binary=cases[0][0])
+    if result["exit"] == 0 and count and not failed:
+        result["outcome"] = "passed"
+    elif (result["exit"] == 101 and failed and "test result: FAILED." in text
+          and not re.search(r"^error(?:\[|: could not compile)", text, re.M)):
+        result["outcome"] = "failed"
+    return result
 
 
 def classify(outcomes):
@@ -69,13 +109,23 @@ def classify(outcomes):
 
 def repeat(args, folder, report):
     results = report["runs"] = []
-    report.update(package=args.package, test=args.test)
+    flags = getattr(args, "test_flags", [])
+    report.update(package=args.package, test=args.test, flags=flags,
+                  timeout=getattr(args, "timeout", 900), isolated=getattr(args, "isolated", False))
     for n in range(args.runs):
-        results.append(run_test(folder, n, args.package, name=args.test))
-        if results[-1]["outcome"] == "invalid":
+        result = run_test(folder, n, args.package, name=args.test, flags=flags,
+                          timeout=report["timeout"], isolate=report["isolated"], report=report)
+        results.append(result)
+        if workspace() != report["source"]:
+            return "stale", "Checkout changed between attempts. Repeat on the final source."
+        if result["outcome"] == "invalid":
             break
+    if len({item["binary"] for item in results if "binary" in item}) > 1:
+        return "invalid", "The matching binary changed between attempts. Select one test target."
     outcomes = [item["outcome"] for item in results]
-    return classify(outcomes), f"{args.package} · {args.test} · {dict(Counter(outcomes))}"
+    details = dict(Counter(item.get("reason", item["outcome"]) for item in results))
+    scope = args.package if isinstance(args.package, str) else ", ".join(args.package)
+    return classify(outcomes), f"{scope or 'workspace'} · {args.test} · {details}"
 
 
 def mutation_sites(package, revision):
@@ -178,7 +228,8 @@ def check(args, folder, report):
     if not args.test and not args.snapshot:
         packages = focused(selection)["packages"]
         for package, name in list(priority(packages))[:5]:
-            report["prioritized"].append(run_test(folder, len(report["prioritized"]), package, name=name))
+            attempt = run_test(folder, len(report["prioritized"]), package, name=name, report=report)
+            report["prioritized"].append(attempt)
     # The full selected scope is always run, even if a prioritized test has gone away.
     selection.plan = False
     result = report["checks"] = focused(selection)
@@ -187,15 +238,27 @@ def check(args, folder, report):
     packages = report["packages"] = result["packages"]
     test = result["steps"].get("test", {})
     failed = failures(Path(test["log"])) if test else []
+    for label, step in result["steps"].items():
+        if label == "test" or label.startswith("test-"):
+            log = Path(step["log"])
+            state, cases = flakes.parse(log.read_text(errors="replace"), step["exit"])
+            step["outcome"] = state
+            flakes.observe(folder, report, result["commands"][label], log, cases)
     # Priority reruns use the default package features and targets.
     if len(packages) == 1 and not args.fast:
         report["failed_tests"] = [(packages[0], name) for name in failed]
+    if result["status"] == "failed" and not failed:
+        states = {step.get("outcome") for step in result["steps"].values()}
+        if "infrastructure" in states or ("zero_matches" in states and not result.get("tests_passed")
+                                           and "failed" not in states):
+            reason = "infrastructure" if "infrastructure" in states else "zero_matches"
+            return "invalid", f"{reason} · {check_summary(result)}"
     if failed:
         message = ", ".join(failed[:6])
     else:
         message = check_summary(result)
     if result["status"] == "passed" and any(item["outcome"] == "failed" for item in report["prioritized"]):
-        return "flaky", "A previously failing test failed in isolation but passed in the suite"
+        return "failed", "A prioritized test failed before the selected suite passed"
     prefix = "Snapshot · " if args.snapshot else ""
     if args.fast:
         prefix += "Fast test only · "
@@ -275,6 +338,7 @@ def once(args):
             status, summary = "stale", "Checkout changed during the run. Repeat on the final source."
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         status, summary = ("inconclusive" if args.action == "prove" else "invalid"), str(error)
+    status, summary = flakes.review(report, status, summary)
     record(folder, report, status, summary)
     return int(status not in ("passed", "measured", "baseline"))
 
@@ -302,17 +366,30 @@ def main():
             cmd.set_defaults(changed=False)
             add_fast_options(cmd)
             cmd.add_argument("--watch", action="store_true", help="check after Git-visible edits settle")
-        if name in ("repeat", "mutate"):
+        if name == "mutate":
             cmd.add_argument("-p", "--package", required=True)
         if name in ("check", "repeat", "mutate"):
             cmd.add_argument("--test", required=name == "repeat")
         if name == "repeat":
+            scope = cmd.add_mutually_exclusive_group(required=True)
+            scope.add_argument("-p", "--package", action="append", default=[])
+            scope.add_argument("--workspace", action="store_true")
             cmd.add_argument("--runs", type=int, default=10)
+            cmd.add_argument("--timeout", type=int, default=900, help="seconds per Cargo invocation")
+            cmd.add_argument("--isolated", action="store_true", help="fresh checkout and temporary files per attempt")
+            add_test_options(cmd)
         if name == "mutate":
             cmd.add_argument("--limit", type=int, default=10)
             cmd.add_argument("--base", default="HEAD")
     args = parser.parse_args()
-    if args.action in ("mutate", "repeat") and args.package not in members():
+    if args.action == "repeat":
+        if set(args.package) - members().keys() or args.timeout <= 0:
+            parser.error("Choose workspace packages and a positive timeout")
+        try:
+            args.test_flags = test_flags(args)
+        except ValueError as error:
+            parser.error(str(error))
+    if args.action == "mutate" and args.package not in members():
         parser.error("Choose a Rust workspace package")
     if getattr(args, "test", None) is not None and (not args.test.strip() or args.test.startswith("-")):
         parser.error("Supply a nonempty test name")

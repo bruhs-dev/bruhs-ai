@@ -273,7 +273,12 @@ function renderChecks(){
   when.title=new Date(run.finished*1000).toLocaleString();
   const tone=run.status==='passed'?'success':['measured','baseline'].includes(run.status)?'muted':'error';
   heading.append(element('strong',run.kind),element('span',run.status,tone),when);
-  item.append(heading,element('p',run.summary),element('code',run.revision+' · '+run.pending,'muted'));
+  item.append(heading);
+  for(const line of run.summary.split('\n')){
+   const command=line.startsWith('python3 scripts/engineering.py repeat ');
+   item.append(element(command?'code':'p',line));
+  }
+  item.append(element('p',run.revision+' · '+run.pending,'muted'));
   item.append(element('p','target/engineering/'+run.id+'/report.json','muted'));
   list.append(item);
  }

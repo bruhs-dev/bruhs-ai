@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import check_coordinator as coordinator
+import engineering_history as history
 import feature_tests
 import gate_evidence as gate
 import local_checks as checks
@@ -184,6 +185,26 @@ class EvidenceTests(unittest.TestCase):
                 gate.finish(self.directory)
             with self.assertRaises(ValueError):
                 gate.verify_release()
+
+    def test_replay_cannot_replace_a_failed_gate(self):
+        self.prepare()
+        steps = self.directory / "steps"
+        steps.write_text(steps.read_text().replace("test 0 1\n", "test 101 1\n", 1))
+        log = self.directory / "test.log"
+        log.write_text("     Running unittests src/lib.rs (target/debug/deps/sample-0123456789abcdef)\n"
+                       "running 2 tests\ntest other ... ok\ntest case ... FAILED\n"
+                       "test result: FAILED. 1 passed; 1 failed; 0 ignored;\n")
+        with self.assertRaises(ValueError):
+            gate.finish(self.directory)
+        failed = next(history.previous("gate"))
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("repeat --workspace --test case --isolated", failed["summary"])
+        self.assertEqual(Path(failed["first_failure"]).read_bytes(), log.read_bytes())
+        folder, replay = history.begin("repeat")
+        history.record(folder, replay, "passed", "isolated run")
+        with self.assertRaises(ValueError):
+            gate.verify_release()
+        self.assertEqual(json.loads((self.directory / "report.json").read_text())["status"], "failed")
 
     def test_staged_unstaged_and_untracked_changes_are_bound_to_their_bytes(self):
         self.source.write_text("staged")
@@ -432,3 +453,26 @@ fn wait_for_release() {
         self.assertIn("1 test passed (cargo test took", report["summary"])
         self.assertEqual(report["checks"]["steps"]["test"]["passed"], 1)
         self.assertIn("--bin", report["checks"]["commands"]["test"])
+
+    def test_failed_feature_check_and_isolated_repeat_share_only_the_matching_test(self):
+        cli = str(Path(checks.__file__).with_name("engineering.py"))
+        source = self.root / "tests/runtime.rs"
+        source.write_text(source.read_text().replace("{}", '{ assert!(!std::path::Path::new("target/busy").exists()); }'))
+        (self.root / "target").mkdir(exist_ok=True)
+        (self.root / "target/busy").touch()
+
+        def invoke(action, *flags):
+            run = subprocess.run([sys.executable, cli, action, "-p", "fixture", "--test", "real_case", *flags],
+                                 cwd=self.root, env=self.env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            return json.loads((self.root / run.stdout.splitlines()[0]).read_text())
+
+        selected = ["--no-default-features", "--features", "reader", "--integration", "runtime"]
+        failure = invoke("check", "--fast", *selected)
+        self.assertEqual(failure["status"], "failed")
+        self.assertIn("--integration runtime", failure["failures"][0]["reproduce"])
+        self.assertIn("target/busy", (self.root / failure["first_failure"]).read_text())
+        replay = invoke("repeat", "--runs", "2", "--isolated", *selected)
+        self.assertEqual(replay["status"], "flaky")
+        self.assertEqual(replay["failures"][0]["failed"], 1)
+        self.assertEqual(replay["failures"][0]["passed"], 2)

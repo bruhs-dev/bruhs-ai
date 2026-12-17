@@ -343,9 +343,38 @@ The watcher selects packages from Git-visible edits, including agent edits,
 after a quiet second. Stop it with Ctrl-C. Shared inputs can select the
 whole workspace. For an unfiltered check it retries up to five previously
 failing names from single-package runs before running the selected suite.
-A mixed pass and failure is reported as flaky. An empty filter result or
-infrastructure failure cannot establish flakiness. Changes during a run
-invalidate its result.
+Changes during a live run invalidate its result.
+
+### Investigate an intermittent test
+
+In **Workbench → Tasks → Checks**, copy the isolated command from a failed
+or flaky entry. Use the recorded commit and pending state. For example,
+
+```sh
+python3 scripts/engineering.py repeat -p bruhs-core --lib --isolated --runs 5 --test mobile::server::tests::shutdown_releases_the_phone_listener_before_returning
+```
+
+`repeat` requires one exact test name. Select `--lib`, `--bin NAME` or
+`--integration NAME` if it occurs in more than one target. It accepts the
+same feature flags as a fast check. `--isolated` gives every attempt a fresh
+copy of Git-visible files, a private temporary directory and one test
+thread. Cargo's build cache is shared. External services and system
+resources such as TCP ports still need isolated fixtures.
+
+History compares named tests in the same binary, package selection,
+feature configuration, host OS, architecture and Cargo build target. It
+checks up to 100 recent reports per kind for the exact commit and pending
+hash. Reports without this information are excluded. A mix of passes and
+failures is flaky, even if every attempt in the latest repeat passed.
+Consistent failures stay failed. A timeout (`--timeout`, 900 seconds per
+attempt by default), build or harness error, ambiguous name or zero
+matches makes a repeat invalid. All three nonpassing outcomes exit nonzero.
+
+The report records the commands and individual outcomes. The first
+failing test log is copied to `first-failure.log` beside it. Local
+history includes focused `engineering.py check` runs, their feature
+variants, `repeat` runs and the gate's workspace test step. A diagnostic
+rerun never replaces the gate's original evidence or authorizes a release.
 
 Mutation checks flip supported operators on changed Rust lines in an
 isolated copy. Inspect each diff. The scanner uses line patterns, skips

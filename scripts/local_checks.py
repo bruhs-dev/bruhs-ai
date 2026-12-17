@@ -115,6 +115,10 @@ def add_fast_options(parser):
     group = parser.add_argument_group("fast iteration", "Target and feature options require --fast.")
     group.add_argument("--fast", action="store_true",
                        help="only run cargo test for one -p PACKAGE and --test FILTER")
+    add_test_options(group)
+
+
+def add_test_options(group):
     target = group.add_mutually_exclusive_group()
     target.add_argument("--lib", action="store_true", help="library unit tests only")
     target.add_argument("--bin", metavar="NAME", help="unit tests in one binary")
@@ -131,6 +135,10 @@ def fast_flags(args):
         return []
     if len(args.package) != 1 or not args.test or args.affected or args.changed:
         raise ValueError("--fast requires one -p PACKAGE and --test FILTER without --changed or --affected.")
+    return test_flags(args)
+
+
+def test_flags(args):
     flags = []
     if args.no_default_features:
         flags.append("--no-default-features")

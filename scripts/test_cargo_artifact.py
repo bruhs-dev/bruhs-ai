@@ -92,7 +92,8 @@ class PackagingTests(unittest.TestCase):
     def test_release_pins_checkout_across_native_workflow_wait(self):
         scripts = self.root / "scripts"
         scripts.mkdir()
-        for name in ["release.sh", "gate_evidence.py", "local_checks.py", "engineering_history.py"]:
+        for name in ["release.sh", "gate_evidence.py", "local_checks.py", "engineering_history.py",
+                     "engineering_flakes.py"]:
             shutil.copy(Path(__file__).with_name(name), scripts)
         (self.root / "CHANGELOG.md").write_text("## [1.2.3] - 2026-01-01\n\nFixture.\n")
         # Stand-ins record publishing calls but never contact a remote or sign.
