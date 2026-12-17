@@ -1,4 +1,3 @@
-//! Convert local VS Code workbench theme files into portable T3 version 1 themes.
 use super::{color, palette};
 
 use super::library::{identifier, reserved, ThemeFile};
@@ -307,7 +306,7 @@ mod tests {
         assert_eq!(theme.file.colors["canvas"], "#ccddee");
         let exported = theme.json();
         assert_eq!(InstalledTheme::parse(&exported).unwrap(), theme);
-        assert!(InstalledTheme::parse(&format!("/* invalid in a T3 file */ {exported}")).is_err());
+        assert!(InstalledTheme::parse(&format!("/* invalid JSON */ {exported}")).is_err());
         assert!(InstalledTheme::parse(r#"{"tokenColors":[]}"#)
             .unwrap_err()
             .contains("editor.background"));

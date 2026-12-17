@@ -28,7 +28,6 @@ struct Selector {
     specificity: u16,
 }
 
-// The same appearance qualifiers that T3 documents for a theme stylesheet.
 fn selector(source: &str) -> Option<Selector> {
     let s = source.trim();
     let (root, mode, mut specificity, s) = [
@@ -288,7 +287,6 @@ fn public_variable(internal: &str) -> String {
         "error-foreground" => "destructive-foreground",
         "accent-surface" => "accent",
         "accent-surface-foreground" => "accent-foreground",
-        // T3 uses --accent for an interaction surface, distinct from its seed color.
         "accent" | "accent-foreground" => return internal.to_owned(),
         other => other,
     };
