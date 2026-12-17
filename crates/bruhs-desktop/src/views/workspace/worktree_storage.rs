@@ -443,8 +443,7 @@ impl Workspace {
     }
 
     fn send_scratch_cleanup(&mut self, checkout: ScratchCleanup, cx: &mut Context<'_, Self>) {
-        let thread_id = checkout.thread_id.to_string();
-        let deleted = thread_id.clone();
+        let deleted = checkout.thread_id.to_string();
         let work = crate::app_state::spawn_tokio(cx, async move {
             crate::server_client::ServerClient::workbench_client()
                 .clean_deleted_scratch(&checkout)
