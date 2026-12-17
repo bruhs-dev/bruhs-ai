@@ -22,6 +22,16 @@ class EmbeddedNoticesTests(unittest.TestCase):
         platforms = {"gpui_linux", "gpui_macos", "gpui_windows"}
         self.assertFalse(platforms - {name for name, _ in notices})
 
+    def test_prompt_unicode_notice(self):
+        root = Path(__file__).resolve().parents[1]
+        with ZipFile(root / "crates/bruhs-desktop/assets/THIRD_PARTY_LICENSES.zip") as archive:
+            catalog = json.loads(archive.read("notices.json"))
+        entry, = (e for e in catalog["entries"] if e["name"] == "Unicode Character Database and Emoji")
+        self.assertEqual(entry["version"], "17.0.0")
+        notice, = entry["notices"]
+        self.assertEqual(notice["license"], "Unicode-3.0")
+        self.assertEqual(catalog["texts"][notice["text"]], (root / "third_party/unicode/LICENSE").read_text())
+
     def test_release_targets_are_included(self):
         root = Path(__file__).resolve().parents[1]
         with (root / "packaging/licenses/about.toml").open("rb") as handle:

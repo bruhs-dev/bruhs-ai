@@ -1,3 +1,5 @@
+import { hidden, joins, variants } from './promptUnicode.ts';
+
 export const HOSTED_PROMPT_URL = 'https://bruhs.ai/prompt';
 
 export type LinkedPrompt = Readonly<{
@@ -15,8 +17,6 @@ type PromptLinkResult =
   | { kind: 'invalid'; message: string }
   | { kind: 'prompt'; link: LinkedPrompt };
 
-const hidden = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/u;
-const emojiPart = /[\u2190-\u2bff\ufe0f\u{1f000}-\u{1faff}]/u;
 const tooLong = { kind: 'invalid', message: 'Prompt links support up to 8,000 characters.' } as const;
 const invalid = (message: string) => ({ kind: 'invalid', message } as const);
 
@@ -42,6 +42,22 @@ function parsePullRequest(value: string): LinkedPrompt['pullRequest'] {
 }
 
 // Keep the review text consistent with the desktop and browser link parser.
+function isPresentationSelector(c: string): boolean {
+  return c === '\ufe0e' || c === '\ufe0f';
+}
+
+function keepDraftCharacter(c: string, index: number, source: string[]): boolean {
+  if (c === '\n' || c === '\t') return true;
+  const previous = source[index - 1];
+  if (isPresentationSelector(c)) return previous !== undefined && variants.has(previous);
+  if (c !== '\u200d') return !hidden.test(c);
+
+  const right = source[index + 1];
+  if (!previous || !right) return false;
+  const left = /[\ufe0f\u{1f3fb}-\u{1f3ff}]/u.test(previous) ? source[index - 2] : previous;
+  return left !== undefined && joins.some(([from, to]) => from.includes(left) && to.includes(right));
+}
+
 export function parsePromptFragment(fragment: string): PromptLinkResult {
   const boundary = fragment.indexOf('?');
   const route = (boundary === -1 ? fragment : fragment.slice(0, boundary)).replace(/\/+$/, '');
@@ -76,7 +92,8 @@ export function parsePromptFragment(fragment: string): PromptLinkResult {
       const provider = params.get('provider')?.trim();
       const model = params.get('model')?.trim();
       if ((provider && !/^[a-z0-9._-]{1,64}$/i.test(provider)) || (model && (
-        new TextEncoder().encode(model).byteLength > 256 || /\s/.test(model) || hidden.test(model)
+        new TextEncoder().encode(model).byteLength > 256 || /\s/.test(model) ||
+        [...model].some((c) => !isPresentationSelector(c) && hidden.test(c))
       ))) return invalid('The link has an unreadable model preference.');
       target = {
         ...(repository ? { repository } : {}),
@@ -88,11 +105,7 @@ export function parsePromptFragment(fragment: string): PromptLinkResult {
   const raw = prompts[0] ?? '';
   if ([...raw].length > 8_000) return tooLong;
   const normalized = raw.replace(/\r\n?|[\u2028\u2029]/g, '\n');
-  const visible = [...normalized].filter((char) => /[\n\t\u200d]/.test(char) || !hidden.test(char));
-  const joined = visible.filter((char, index) =>
-    char !== '\u200d' ||
-    (emojiPart.test(visible[index - 1] ?? '') && emojiPart.test(visible[index + 1] ?? '')),
-  ).join('');
+  const joined = [...normalized].filter(keepDraftCharacter).join('');
   const removedHiddenCharacters = joined !== normalized;
   const text = joined.trim();
   if (!text && (removedHiddenCharacters || !target.pullRequest)) {

@@ -8,6 +8,7 @@ struct Vector {
     kind: String,
     thread_id: Option<String>,
     text: Option<String>,
+    removed: Option<bool>,
 }
 #[test]
 fn shared_prompt_links() {
@@ -19,6 +20,12 @@ fn shared_prompt_links() {
             Err(_) => ("invalid", None, None),
             Ok(None) => ("ignored", None, None),
             Ok(Some(link)) => {
+                assert_eq!(
+                    link.prompt.as_ref().map(|p| p.removed_hidden_characters),
+                    v.removed,
+                    "removal notice for {}",
+                    v.input
+                );
                 let id = match link.destination {
                     PromptDestination::Thread(id) => Some(id),
                     _ => None,

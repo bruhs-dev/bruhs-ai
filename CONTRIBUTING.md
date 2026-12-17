@@ -748,3 +748,30 @@ and opaque so the system can apply its own mask.
 
 - gpui comes from upstream [zed](https://github.com/zed-industries/zed), pinned
   to one rev, with no patches.
+
+### Unicode data for linked drafts
+
+The native and web parsers use the same [Unicode Emoji](https://www.unicode.org/reports/tr51/)
+data. Expo uses the web parser. Keep presentation selectors after registered
+bases and joiners between neighboring bases found in recommended emoji
+sequences. Check the original neighbors so removing hidden text cannot
+create a join. This rule checks each pair independently. The draft preview
+warns about removed controls, including subdivision flag tags and join
+controls that can affect spelling in some scripts.
+
+Download the pinned Unicode 17.0 files into one directory, keeping their names.
+
+- [DerivedCoreProperties.txt](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt)
+- [emoji-variation-sequences.txt](https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-variation-sequences.txt)
+- [emoji-zwj-sequences.txt](https://www.unicode.org/Public/17.0.0/emoji/emoji-zwj-sequences.txt)
+
+Run `python3 scripts/prompt_unicode.py <directory> --check` with the project
+Rust toolchain. Omit `--check` to regenerate both modules. For a new release,
+review the changed sequences, update the digests and [Unicode notice](third_party/unicode/LICENSE),
+and refresh the packaged catalog. Check the [shared cases](crates/bruhs-models/tests/fixtures/prompt-links.json)
+through all three entry points.
+
+```sh
+scripts/check.sh -p bruhs-models --test prompt_link
+node --test site/test/promptLink.test.ts mobile-expo/test/promptLink.test.ts
+```

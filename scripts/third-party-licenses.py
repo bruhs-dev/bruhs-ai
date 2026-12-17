@@ -79,6 +79,9 @@ def generate(destination):
     section("Monaspace fonts", "OFL-1.1", "Assets", "crates/bruhs-desktop/assets/fonts/LICENSE",
             "https://github.com/githubnext/monaspace")
 
+    section("Unicode Character Database and Emoji", "Unicode-3.0", "Assets", "third_party/unicode/LICENSE",
+            "https://www.unicode.org/Public/17.0.0/", "17.0.0")
+
     entries = sorted(components.values(), key=lambda e: (e["name"].casefold(), e["version"] or "", e["bundle"]))
     catalog = dict(entries=entries, texts=list(texts))
     destination.write_text("".join(sections))

@@ -52,16 +52,17 @@ test('pull request targets can stand alone and take precedence', () => {
   }
 });
 
-test('mobile and hosted links match the Rust parser vectors', async () => {
+test('hosted drafts and removal warnings match the shared link cases', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = new URL('../../crates/bruhs-models/tests/fixtures/prompt-links.json', import.meta.url);
   const vectors = JSON.parse(await readFile(source, 'utf8'));
-  for (const { input, repeat_x, kind, text, thread_id } of vectors) {
+  for (const { input, repeat_x, kind, text, thread_id, removed } of vectors) {
     const parsed = parseIncomingPromptLink(input + 'x'.repeat(repeat_x ?? 0));
     assert.equal(parsed.kind, kind, input);
     if (parsed.kind === 'prompt') {
       assert.equal(parsed.link.threadId, thread_id);
-      assert.equal(parsed.link.text, text);
+      assert.equal(parsed.link.text, text, input);
+      assert.equal(parsed.link.removedHiddenCharacters, removed, input);
     }
   }
 });

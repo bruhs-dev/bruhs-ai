@@ -1,9 +1,9 @@
 //! `bruhs://` links open a thread, a view by its web route, or a prompt draft.
 
-use crate::imports::is_hidden_char;
 use crate::AppView;
 
 mod targets;
+mod unicode;
 pub use targets::{PromptModel, PromptPullRequest, PromptRepository};
 
 /// A thread's link, which ⌘⇧C copies.
@@ -228,39 +228,38 @@ fn validate_prompt(raw: &str) -> Result<LinkedPrompt, PromptLinkError> {
     let normalized = raw
         .replace("\r\n", "\n")
         .replace(['\r', '\u{2028}', '\u{2029}'], "\n");
-    let mut removed = false;
-    let mut visible = normalized
-        .chars()
-        .filter(|&character| {
-            if matches!(character, '\n' | '\t' | '\u{200d}') {
-                return true;
-            }
-            let hidden = is_hidden_char(character)
-                || matches!(character,
-                '\u{034f}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
-                | '\u{180b}'..='\u{180f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0d}'
-                | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
-                | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}');
-            removed |= hidden;
-            !hidden
-        })
-        .peekable();
+    let mut chars = normalized.chars().peekable();
     let mut previous = None;
-    let mut removed_joiner = false;
-    let mut text = String::new();
-    while let Some(character) = visible.next() {
-        // An emoji joiner can change a visible glyph. In other contexts it can hide text.
-        if character != '\u{200d}'
-            || (previous.is_some_and(is_emoji_part)
-                && visible.peek().copied().is_some_and(is_emoji_part))
-        {
-            text.push(character);
+    let mut penultimate = None;
+    let mut text = String::with_capacity(normalized.len());
+    let mut removed_hidden_characters = false;
+    while let Some(c) = chars.next() {
+        let keep = match c {
+            '\t' | '\n' => true,
+            '\u{fe0e}' | '\u{fe0f}' => {
+                previous.is_some_and(|base| unicode::VARIANTS.contains(base))
+            }
+            '\u{200d}' => {
+                let left = match previous {
+                    Some('\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}') => penultimate,
+                    other => other,
+                };
+                left.zip(chars.peek().copied()).is_some_and(|(a, b)| {
+                    unicode::JOINS
+                        .iter()
+                        .any(|(from, to)| from.contains(a) && to.contains(b))
+                })
+            }
+            _ => !unicode::hidden(c),
+        };
+        if keep {
+            text.push(c);
         } else {
-            removed_joiner = true;
+            removed_hidden_characters = true;
         }
-        previous = Some(character);
+        penultimate = previous;
+        previous = Some(c);
     }
-    let removed_hidden_characters = removed || removed_joiner;
     let text = text.trim();
     if text.is_empty() {
         return Err(if removed_hidden_characters {
@@ -273,10 +272,6 @@ fn validate_prompt(raw: &str) -> Result<LinkedPrompt, PromptLinkError> {
         text: text.to_owned(),
         removed_hidden_characters,
     })
-}
-
-fn is_emoji_part(character: char) -> bool {
-    matches!(character, '\u{1f000}'..='\u{1faff}' | '\u{2190}'..='\u{2bff}' | '\u{fe0f}')
 }
 
 /// The link to the thread `id`.
@@ -341,6 +336,21 @@ mod tests {
             "https://bruhs.ai/#/inbox",
         ] {
             assert_eq!(parse_app_link(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn prompt_link_needs_visible_content_beside_presentation_selectors() {
+        for url in [
+            "bruhs://new?prompt=%EF%B8%8F",
+            "https://bruhs.ai/prompt#thread/notes?prompt=%EF%B8%8E",
+            "bruhs://new?pr=example%2Fpaper%237&prompt=%EF%B8%8F",
+        ] {
+            assert_eq!(
+                parse_prompt_link(url),
+                Err(PromptLinkError::HiddenOnly),
+                "presentation selector opened a blank draft"
+            );
         }
     }
 

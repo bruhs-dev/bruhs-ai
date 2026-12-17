@@ -3,13 +3,15 @@
     "input": "https://bruhs.ai/prompt#thread/id-1?prompt=Say%E2%80%8B+hello%0D%0A%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB+%26+reset%3F",
     "kind": "prompt",
     "thread_id": "id-1",
-    "text": "Say hello\n👩‍💻 & reset?"
+    "text": "Say hello\n👩‍💻 & reset?",
+    "removed": true
   },
   {
     "input": "bruhs://new?prompt=Review+the+notes&permissions=full",
     "kind": "prompt",
     "thread_id": null,
-    "text": "Review the notes"
+    "text": "Review the notes",
+    "removed": false
   },
   {
     "input": "bruhs://pair?url=x",
@@ -42,6 +44,169 @@
   {
     "input": "bruhs://new?prompt=",
     "repeat_x": 8001,
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%C4%90%E1%BB%8Dc+ghi+ch%C3%BA+%E2%80%94+%E6%97%A5%E6%9C%AC%E8%AA%9E%2C+%D8%A7%D9%84%D8%B9%D8%B1%D8%A8%D9%8A%D8%A9%2C+%E0%A4%B9%E0%A4%BF%E0%A4%A8%E0%A5%8D%E0%A4%A6%E0%A5%80%2C+%CE%95%CE%BB%CE%BB%CE%B7%CE%BD%CE%B9%CE%BA%CE%AC",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "Đọc ghi chú — 日本語, العربية, हिन्दी, Ελληνικά",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=Cafe%CC%81+%2B+50%25+%26+%2317%3F",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "Café + 50% & #17?",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%A7%91%F0%9F%8F%BD%E2%80%8D%F0%9F%94%A7+%F0%9F%91%A9%E2%80%8D%F0%9F%91%A9%E2%80%8D%F0%9F%91%A7%E2%80%8D%F0%9F%91%A6+%F0%9F%8F%B3%EF%B8%8F%E2%80%8D%F0%9F%8C%88+%F0%9F%90%A6%E2%80%8D%F0%9F%94%A5",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "🧑🏽‍🔧 👩‍👩‍👧‍👦 🏳️‍🌈 🐦‍🔥",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%E2%86%94%EF%B8%8E+%E2%86%94%EF%B8%8F+1%EF%B8%8F%E2%83%A3+%23%EF%B8%8F%E2%83%A3",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "↔︎ ↔️ 1️⃣ #️⃣",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%8F%83%F0%9F%8F%BD%E2%80%8D%E2%99%80%EF%B8%8F%E2%80%8D%E2%9E%A1%EF%B8%8F",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "🏃🏽‍♀️‍➡️",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%09line+1%0D%0Aline+2%0D3%E2%80%A84%E2%80%A95%096+",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "line 1\nline 2\n3\n4\n5\t6",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=book%EF%B8%8Fmark%EF%B8%8E",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "bookmark",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%EF%B8%8FRead%E2%80%8D+this",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "Read this",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%E2%88%91%E2%80%8D%E2%88%91+%2B+%E2%86%94%E2%80%8D%E2%86%94",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "∑∑ + ↔↔",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%E2%98%80%EF%B8%8F%EF%B8%8F+or+%E2%98%80%EF%B8%8E%EF%B8%8E",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "☀️ or ☀︎",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=x%E2%80%AEy%E2%81%A9z%00",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "xyz",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=12%CD%8F3%F3%A0%84%804%F3%A0%81%A1",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "1234",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=Check%E2%81%A0%EF%BB%BF%C2%AD%EF%BF%BA+dates",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "Check dates",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%91%A9%E2%80%8D%E2%80%8D%F0%9F%92%BB",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "👩💻",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%91%A9%E2%80%8B%E2%80%8D%F0%9F%92%BB",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "👩💻",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%E2%80%8D%F0%9F%A7%91%F0%9F%8F%BE%E2%80%8D%F0%9F%8D%B3%E2%80%8D",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "🧑🏾‍🍳",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%E2%9C%88%E2%80%8B%EF%B8%8F",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "✈",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%91%A9%F0%9F%8F%BF%E2%80%8D%F0%9F%94%A7%E2%80%8DA",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "👩🏿‍🔧A",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%EF%B8%8E",
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%EF%B8%8F",
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%09%E2%80%8D%EF%B8%8F%0A",
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%E2%81%A6%E2%81%A9%F3%A0%84%80",
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%E1%85%9F%E3%85%A4%EF%BE%A0",
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%00%C2%80",
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%E2%80%A9%E2%80%8B",
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?pr=example%2Fpaper%237&prompt=%EF%B8%8F",
+    "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%E2%80%8B",
+    "repeat_x": 8000,
     "kind": "invalid"
   }
 ]
