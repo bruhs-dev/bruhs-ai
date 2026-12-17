@@ -50,46 +50,162 @@ impl ThemeFamily {
                 text: [0xf5ede7, 0xede1d8, 0xdfcfc3, 0xc3afa1, 0xab998f, 0x8b7c74],
                 accent: [0xfbe1cc, 0xf7c194, 0xf29e58, 0xec7f2c, 0xdf6815, 0xbd5310],
             },
-            (Self::Grove, ThemeMode::Light) => &Palette {
-                surface: [0xf3f7f4, 0xe2ede7, 0xecefed, 0xcbd5d1, 0xbecbc5],
-                text: [0x241523, 0x2d1f2c, 0x3e323e, 0x59515a, 0x6c676d, 0x746c73],
-                accent: [0x22302f, 0x20493a, 0x1d6244, 0x1a784d, 0x1a784d, 0x166742],
-            },
-            (Self::Grove, ThemeMode::Dark) => &Palette {
-                surface: [0x1b2821, 0x21362b, 0x36413c, 0x415f4f, 0x4f725f],
-                text: [0xfffaff, 0xf3f0f4, 0xdddcde, 0xb8bdbc, 0xa5aca9, 0x919595],
-                accent: [0xd8f1e5, 0xb4e8cc, 0x90dfb4, 0x69d69a, 0x69d69a, 0x6eba90],
-            },
-            (Self::Ocean, ThemeMode::Light) => &Palette {
-                surface: [0xf5f7f8, 0xe4ecf2, 0xedeff1, 0xcdd4dc, 0xc0c9d4],
-                text: [0x241523, 0x2d1f2d, 0x3e323f, 0x5a515d, 0x6e6772, 0x746c75],
-                accent: [0x252d47, 0x254469, 0x255a8b, 0x246da8, 0x246da8, 0x1f5d90],
-            },
-            (Self::Ocean, ThemeMode::Dark) => &Palette {
-                surface: [0x17212b, 0x1e2d3b, 0x333b45, 0x405567, 0x4f677b],
-                text: [0xfffaff, 0xf2eff4, 0xdad9e0, 0xb3b6bf, 0x9fa5ae, 0x8d8f97],
-                accent: [0xdae9fb, 0xb8daf6, 0x95caf2, 0x70b9ee, 0x70b9ee, 0x78aacd],
-            },
-            (Self::Ember, ThemeMode::Light) => &Palette {
-                surface: [0xf9f7f5, 0xf3eae5, 0xf1efee, 0xddd2ce, 0xd4c6c1],
-                text: [0x241523, 0x2e1f2c, 0x40323e, 0x5e515a, 0x72666d, 0x766c74],
-                accent: [0x482625, 0x693526, 0x8a4428, 0xa75228, 0xa75228, 0x8f4622],
-            },
-            (Self::Ember, ThemeMode::Dark) => &Palette {
-                surface: [0x291e1a, 0x39281f, 0x433835, 0x664c3f, 0x7a5d4d],
-                text: [0xfffaff, 0xf4eef2, 0xe0d8da, 0xbeb4b3, 0xada29f, 0x968e8f],
-                accent: [0xfbe1d7, 0xf8cab2, 0xf4b38c, 0xf09a64, 0xf09a64, 0xd19875],
-            },
-            (Self::Iris, ThemeMode::Light) => &Palette {
-                surface: [0xf8f7f9, 0xedeaf4, 0xf0eff2, 0xd6d1de, 0xccc5d6],
-                text: [0x241523, 0x2d1f2d, 0x3f323f, 0x5c515d, 0x706672, 0x766c76],
-                accent: [0x38254a, 0x4b346e, 0x5e4392, 0x7253b9, 0x7253b9, 0x5d4498],
-            },
-            (Self::Iris, ThemeMode::Dark) => &Palette {
-                surface: [0x1d1929, 0x272139, 0x383443, 0x4d4366, 0x5d527b],
-                text: [0xfffaff, 0xf2edf4, 0xdad5de, 0xb3aebb, 0xa39dac, 0x8e8a95],
-                accent: [0xe6dafc, 0xcebcf8, 0xb69ef5, 0xab8ff4, 0xab8ff4, 0xa795d7],
-            },
+            (Self::Grove, ThemeMode::Light) => &const { preset(0xfafbed, 0x122c23, 0x41650b) },
+            (Self::Grove, ThemeMode::Dark) => &const { preset(0x0b1d19, 0xf6fbdc, 0xb4e45b) },
+            (Self::Ocean, ThemeMode::Light) => &const { preset(0xf0faff, 0x102442, 0x00528b) },
+            (Self::Ocean, ThemeMode::Dark) => &const { preset(0x061a30, 0xe2f8ff, 0x53d7fa) },
+            (Self::Ember, ThemeMode::Light) => &const { preset(0xfff6ec, 0x36151a, 0xaa263a) },
+            (Self::Ember, ThemeMode::Dark) => &const { preset(0x241013, 0xfff0dd, 0xff9f68) },
+            (Self::Iris, ThemeMode::Light) => &const { preset(0xfaf5ff, 0x291347, 0x5d32aa) },
+            (Self::Iris, ThemeMode::Dark) => &const { preset(0x14112b, 0xfbebff, 0xc5a2ff) },
+        }
+    }
+}
+
+const fn blend(base: u32, overlay: u32, percent: u32) -> u32 {
+    let mut color = 0;
+    let mut shift = 0;
+    while shift < 24 {
+        let from = (base >> shift) & 255;
+        let to = (overlay >> shift) & 255;
+        let channel = (from * (100 - percent) + to * percent + 50) / 100;
+        color |= channel << shift;
+        shift += 8;
+    }
+    color
+}
+
+const fn preset(canvas: u32, ink: u32, action: u32) -> Palette {
+    Palette {
+        surface: [
+            canvas,
+            blend(canvas, ink, 4),
+            blend(canvas, ink, 8),
+            blend(canvas, ink, 13),
+            blend(canvas, ink, 19),
+        ],
+        text: [
+            ink,
+            blend(canvas, ink, 94),
+            blend(canvas, ink, 87),
+            blend(canvas, ink, 80),
+            blend(canvas, ink, 72),
+            blend(canvas, ink, 65),
+        ],
+        accent: [
+            blend(action, ink, 80),
+            blend(action, ink, 60),
+            blend(action, ink, 43),
+            blend(action, ink, 24),
+            action,
+            blend(action, canvas, 14),
+        ],
+    }
+}
+
+#[test]
+fn theme_preset_primary_hover_changes_the_fill() {
+    for family in ThemeFamily::ALL {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let palette = family.palette(mode);
+            assert_ne!(
+                palette.accent[3], palette.accent[4],
+                "primary hover has no color change for {family:?} {mode:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ThemeFamily, ThemeMode};
+
+    fn luminance(rgb: u32) -> f64 {
+        let [_, r, g, b] = rgb.to_be_bytes();
+        let linear = |byte| {
+            let channel = f64::from(byte) / 255.;
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    fn contrast(a: u32, b: u32) -> f64 {
+        let a = luminance(a) + 0.05;
+        let b = luminance(b) + 0.05;
+        a.max(b) / a.min(b)
+    }
+
+    fn overlay(base: u32, color: u32, opacity: u32) -> u32 {
+        let channel = |n: usize| {
+            let a = u32::from(base.to_be_bytes()[n]);
+            let b = u32::from(color.to_be_bytes()[n]);
+            (a * (100 - opacity) + b * opacity + 50) / 100
+        };
+        channel(1) << 16 | channel(2) << 8 | channel(3)
+    }
+
+    #[test]
+    fn theme_preset_contrast_covers_text_and_interaction_states() {
+        for family in [
+            ThemeFamily::Grove,
+            ThemeFamily::Ocean,
+            ThemeFamily::Ember,
+            ThemeFamily::Iris,
+        ] {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let palette = family.palette(mode);
+                let [canvas, panel, card, ..] = palette.surface;
+                let [_, soft, _, hover, primary, active] = palette.accent;
+                let check = |ink, surface, minimum| {
+                    let ratio = contrast(ink, surface);
+                    assert!(
+                        ratio >= minimum,
+                        "{family:?} {mode:?} #{ink:06x} on #{surface:06x} ({ratio})"
+                    );
+                };
+                for surface in [canvas, panel, card] {
+                    for &ink in palette.text[..5].iter().chain(&palette.accent[..5]) {
+                        check(ink, surface, 4.5);
+                    }
+                    check(palette.text[5], surface, 3.);
+                }
+                check(palette.text[5], canvas, 4.5);
+                let pressed = overlay(primary, active, 50);
+                assert_ne!(pressed, primary);
+                assert_ne!(pressed, hover);
+                check(canvas, pressed, 4.5);
+                let (selection, soft_hover) = match mode {
+                    ThemeMode::Light => (18, 22),
+                    ThemeMode::Dark => (24, 25),
+                };
+                check(palette.text[3], overlay(panel, primary, selection), 4.5);
+                check(soft, overlay(card, primary, soft_hover), 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn theme_presets_have_distinct_choices_and_consistent_elevation() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let mut actions = std::collections::BTreeSet::new();
+            for family in ThemeFamily::ALL {
+                let p = family.palette(mode);
+                assert!(actions.insert(p.accent[4]));
+                if family != ThemeFamily::Bruhs {
+                    let levels = p.surface.map(luminance);
+                    assert!(
+                        levels.windows(2).all(|pair| match mode {
+                            ThemeMode::Dark => pair[1] > pair[0],
+                            ThemeMode::Light => pair[1] < pair[0],
+                        }),
+                        "{family:?} {mode:?}"
+                    );
+                }
+            }
         }
     }
 }
