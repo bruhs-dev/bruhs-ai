@@ -1,66 +1,309 @@
-//! A macOS Labs preference shared by the desktop and its local task host.
-//! Cache entries contain only a private checkout written from a Git tree.
+//! Reuse worktree files, a macOS Labs setting shared by the desktop and its
+//! local task host.
+//!
+//! `git worktree add` writes every tracked file. On APFS Bruhs can instead
+//! clone (clonefile(2)) a private copy of a checkout it wrote earlier and
+//! give Git an index that already describes the clone. One requirement
+//! governs every rule below: a reused worktree holds exactly the names, file
+//! bytes, symlinks and permission bits that `git worktree add` would have
+//! written, and the same hooks run with the same arguments. When Bruhs cannot
+//! show that, it runs `git worktree add` itself.
+//!
+//! # Layout
+//!
+//! `<cache>/worktree-reuse/<repository>/<profile>/<tree>/` holds `files/`
+//! (a checkout written by `git read-tree -u` into a private index), `index`
+//! and `fingerprint` (see `fingerprint`).
+//!
+//! * `<repository>` is a SHA-256 of the canonical common Git directory. Config
+//!   and objects belong to a repository, so copies are never shared across
+//!   repositories.
+//! * `<profile>` is the digest from `profile::profile` of everything outside
+//!   the tree that decides what Git writes. Copies are only reused inside one
+//!   profile, so a change to any of those inputs is a miss, never a wrong file.
+//! * `<tree>` is the tree object name. Bruhs keys on the tree, not the commit:
+//!   checkout output depends on the tree and the profile only.
+//!
+//! An exact tree match is cloned as is. Otherwise the copy in the same profile
+//! with the fewest changed paths is cloned and Git applies the difference with
+//! a two way `read-tree -m -u`, which writes only those paths.
+//!
+//! # What decides the files Git writes
+//!
+//! Derived item by item from the Git manual pages; `profile` holds the
+//! code.
+//!
+//! * The tree: names, blob contents and modes (`100644`, `100755`, `120000`,
+//!   `160000`).
+//! * Attributes. gitattributes(5) DESCRIPTION: `$GIT_DIR/info/attributes`,
+//!   the `.gitattributes` files, the global file (`core.attributesFile`) and
+//!   the system file. Their contents are in the profile (the paths come from
+//!   `git var GIT_ATTR_GLOBAL` and `GIT_ATTR_SYSTEM`); in-tree files are part
+//!   of the tree. Macros are defined only in those top level files
+//!   (gitattributes(5) DEFINING MACRO ATTRIBUTES). git-config(1) `attr.tree`
+//!   reads attributes from another tree: refused.
+//! * Checkout conversions. gitattributes(5) "Checking-out and checking-in":
+//!   `text`, `eol`, `working-tree-encoding` and `ident` are built into Git,
+//!   so a private `read-tree -u` with the same attributes, config and Git
+//!   build writes the same bytes. The Git build is in the profile because
+//!   `text=auto` detection and encodings belong to it. `filter` runs a smudge
+//!   or process program whose output Bruhs cannot reproduce; a path whose
+//!   filter names a driver with a smudge or process command, or a required
+//!   driver, is refused. A missing driver, or one with only a clean command,
+//!   passes content through (gitattributes(5) "filter"), so it is allowed.
+//!   `export-*`, `diff`, `merge`, `delta` and `whitespace` do not apply to a
+//!   checkout.
+//! * Config (git-config(1)), listed in `profile::CHECKOUT_KEYS`:
+//!   `core.autocrlf`, `core.eol` and `core.safecrlf` (line endings),
+//!   `core.symlinks`, `core.fileMode`, `core.ignoreCase`,
+//!   `core.precomposeUnicode`, `core.protectHFS`, `core.protectNTFS`,
+//!   `core.sharedRepository`, `core.attributesFile`, `attr.tree`,
+//!   `core.worktree`, `core.sparseCheckout`, `core.sparseCheckoutCone`,
+//!   `core.repositoryFormatVersion`, `extensions.*` and
+//!   `filter.<driver>.smudge`, `.process` and `.required`. Settings that only
+//!   tune speed (`checkout.workers`, `index.threads`), only affect check in
+//!   (`filter.<driver>.clean`, `core.checkRoundtripEncoding`), or never touch
+//!   files (`user.*`, `branch.*`, `remote.*`, `core.editor`) are left out so
+//!   they do not empty the cache.
+//! * Which paths are written. git-sparse-checkout(1): skip-worktree entries
+//!   stay out of the work tree, and git-worktree(1) notes the setting can be
+//!   shared with new worktrees: refused while `core.sparseCheckout` is on.
+//!   git-worktree(1): `core.worktree` should never be shared; when set the
+//!   files land elsewhere: refused.
+//! * Submodules. `git worktree add` leaves each gitlink an empty folder even
+//!   with `submodule.recurse` on, but git-config(1) lists `read-tree` among
+//!   the commands that setting recurses. Private builds pass
+//!   `--no-recurse-submodules`, and the index rewriter requires gitlink
+//!   folders to be empty.
+//! * Permission bits. Git creates files and folders with the process umask
+//!   applied, and clonefile(2) keeps the mode of the copy. The umask is in the
+//!   profile.
+//! * Names on APFS. APFS compares names without regard to Unicode
+//!   normalization, and the default variant without regard to case, while
+//!   keeping the spelling it was given. Two tree paths that share one APFS
+//!   name collide, and which spelling and bytes survive depends on write
+//!   order. A tree with such a pair is refused (`profile::fold`). A two way
+//!   update is refused when a path it removes or adds shares an APFS name
+//!   with a differently spelled path of the target, so a spelling change is
+//!   always written fresh by Git. Names must be UTF-8, which APFS requires.
+//! * Attribute changes. During checkout Git reads `.gitattributes` from the
+//!   index and then the work tree (gitattributes(5) DESCRIPTION). A two way
+//!   update rewrites only changed blobs, so when an attributes file changes
+//!   the unchanged files could keep bytes converted under the old rules. Any
+//!   changed path whose last component folds to `.gitattributes` makes that
+//!   copy unusable as a base.
+//! * Ownership and ACLs. clonefile(2) sets ownership as for a newly created
+//!   file and inherits the target folder's ACLs, as Git's own writes do.
+//!   Times are outside the requirement: a clone keeps the stored copy's
+//!   times, where files Git writes carry the time of the write.
+//!
+//! Checking every candidate by having Git write the target and comparing
+//! bytes would cost a full checkout, which is what the cache avoids. What is
+//! cheap is checking the index: after preparing a clone, `git write-tree` on
+//! the prepared index must name the target tree (see `prepare`).
+//!
+//! # A portable index
+//!
+//! The stored index is written for a private folder and used in another
+//! worktree. gitformat-index(5) and git-update-index(1) decide what that
+//! takes; `PRIVATE_INDEX` holds the settings and `index` the checks:
+//!
+//! * Stat data (times, device, inode, owner) describes the private files.
+//!   `index::retarget` checks each clone and records its identity.
+//! * Split index mode keeps entries in `$GIT_DIR/sharedindex.<hash>`, behind
+//!   a required `link` extension: turned off.
+//! * Version 4 compresses names; version 2 keeps the fixed layout the
+//!   rewriter edits in place.
+//! * The untracked cache, file system monitor data and offset tables are
+//!   optional extensions about the private folder. They are dropped, and Git
+//!   rebuilds what it needs. The cache tree is dropped too and rebuilt by
+//!   `git write-tree`, which doubles as the check of the prepared index.
+//! * Sparse directory entries and skip-worktree bits need sparse checkout,
+//!   which is refused.
+//!
+//! # Hooks
+//!
+//! githooks(5) `post-checkout` runs after `git worktree add` unless
+//! `--no-checkout` is used, with the null ref, the new HEAD and `1`.
+//! `post-index-change` runs when the index is written, with `1 0` when the
+//! work tree was updated. Bruhs registers the worktree with `--no-checkout`
+//! and writes the index itself, so neither runs; for trusted workspaces it
+//! runs `post-index-change 1 0` and then `post-checkout`, in the new
+//! worktree, as a stock checkout does. As with Git, a failing
+//! `post-checkout` fails the command and a failing `post-index-change` does
+//! not. `reference-transaction` also runs during a stock checkout, possibly
+//! several times and with updates on standard input that githooks(5) leaves
+//! open, so it cannot be replayed: when it would run, Git checks out.
+//! Untrusted workspaces run no hooks either way. Private builds disable hooks.
 mod index;
+mod profile;
 
 use super::{clone_fs, git, register_checkout, GitCommand, GitError};
 use bruhs_models::Uuid;
 use bruhs_os::temp::NamedTempFile;
+use profile::{AttributesFile, Inputs, Profile};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{self, Write},
     os::unix::{
         ffi::OsStrExt,
-        fs::{DirBuilderExt, MetadataExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, SystemTime},
 };
-use unicode_normalization::UnicodeNormalization;
 
-fn dirs() -> io::Result<bruhs_os::ProjectDirs> {
+/// The setting file in the data folder and the copies folder in the cache
+/// folder.
+const SETTING: &str = "worktree-reuse";
+const COPIES: &str = "worktree-reuse";
+/// Names an earlier release used. The setting is read once to keep the
+/// owner's choice; the old copies are only a cache and are deleted.
+const EARLIER_SETTING: &str = "fast-worktree-checkout";
+const EARLIER_COPIES: &str = "worktree-checkouts";
+const EARLIER_RETIRED: &str = "retired-checkouts-";
+
+const RETIRED: &str = ".worktree-reuse-retired-";
+const PARTIAL: &str = ".partial-";
+const BUILD_LOCK: &str = "build.lock";
+/// Copies kept per profile, profiles kept per repository, and how long an
+/// unused repository keeps its copies.
+const TREES_PER_PROFILE: usize = 4;
+const PROFILES_PER_REPOSITORY: usize = 2;
+const UNUSED_REPOSITORY: Duration = Duration::from_secs(21 * 24 * 60 * 60);
+/// After a checkout, Bruhs stores a new copy unless one in the same profile
+/// is at most this many paths away.
+const NEAR_ENOUGH: usize = 128;
+/// Bound on what Bruhs reads from one Git command or attributes file.
+const OUTPUT_LIMIT: usize = 64 * 1024 * 1024;
+
+/// Settings for Git commands that write a private copy and its index. The
+/// copy must work as the index of a different worktree, and building it must
+/// have no effects beyond its folder.
+const PRIVATE_INDEX: [&str; 10] = [
+    // githooks(5): hooks such as post-index-change belong to the owner's
+    // worktree. They run once, for the published worktree.
+    "-c",
+    "core.hooksPath=/dev/null",
+    // git-config(1): core.fsmonitor can name a hook program, and
+    // gitformat-index(5) FSMN stores a token from a monitor of this folder.
+    "-c",
+    "core.fsmonitor=false",
+    // git-update-index(1) SPLIT INDEX: entries would move to
+    // $GIT_DIR/sharedindex.<hash>, and gitformat-index(5) marks the `link`
+    // extension as required, so the index would not stand alone.
+    "-c",
+    "core.splitIndex=false",
+    // gitformat-index(5): version 2 entries have a fixed layout that
+    // `index::retarget` edits in place. Version 4 compresses names.
+    "-c",
+    "index.version=2",
+    // git-config(1) index.skipHash: keep the trailing checksum so a damaged
+    // copy is detected before use.
+    "-c",
+    "index.skipHash=false",
+];
+
+fn project_dirs() -> io::Result<bruhs_os::ProjectDirs> {
     bruhs_os::ProjectDirs::from("dev", "bruhs", "bruhs-ai")
-        .ok_or_else(|| io::Error::other("Worktree settings folder unavailable."))
+        .ok_or_else(|| io::Error::other("The Bruhs data folder is unavailable."))
 }
 
-struct Cache {
-    flag: PathBuf,
-    root: PathBuf,
+fn private_dir(path: &Path) -> io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
 }
 
-impl Cache {
+fn hex_name(name: &[u8], len: usize) -> bool {
+    name.len() == len && name.iter().all(u8::is_ascii_hexdigit)
+}
+
+/// Where the setting and the copies live.
+#[derive(Clone)]
+struct Store {
+    /// "off", or the epoch while reuse is on.
+    setting: PathBuf,
+    copies: PathBuf,
+}
+
+impl Store {
     fn local() -> io::Result<Self> {
-        let dirs = dirs()?;
+        let dirs = project_dirs()?;
         Ok(Self {
-            flag: dirs.data_dir().join("fast-worktree-checkout"),
-            root: dirs.cache_dir().join("worktree-checkouts"),
+            setting: dirs.data_dir().join(SETTING),
+            copies: dirs.cache_dir().join(COPIES),
         })
     }
 
-    fn data_dir(&self) -> io::Result<&Path> {
-        self.flag
-            .parent()
-            .ok_or_else(|| io::Error::other("missing cache data directory"))
+    fn parent(path: &Path) -> io::Result<&Path> {
+        path.parent()
+            .ok_or_else(|| io::Error::other("The worktree reuse folder has no parent."))
     }
 
-    fn pending_flag(&self, value: &str) -> io::Result<NamedTempFile> {
-        let mut pending = NamedTempFile::new_in(self.data_dir()?)?;
+    /// The epoch while reuse is on. Turning reuse on again picks a new one,
+    /// so a build that started under an earlier epoch never stores into the
+    /// emptied folder.
+    fn epoch(&self) -> Option<Uuid> {
+        match fs::read_to_string(&self.setting) {
+            Ok(text) => Uuid::parse_str(text.trim()).ok(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => self.earlier_choice(),
+            Err(_) => None,
+        }
+    }
+
+    /// The choice an earlier release recorded, consulted until this release
+    /// writes its own setting. Reuse defaults to on.
+    fn earlier_choice(&self) -> Option<Uuid> {
+        let earlier = Self::parent(&self.setting).ok()?.join(EARLIER_SETTING);
+        match fs::read_to_string(&earlier) {
+            Ok(text) => Uuid::parse_str(text.trim()).ok().map(|_| Uuid::nil()),
+            // A lock file without a setting file was how the oldest
+            // releases recorded that the owner turned reuse off.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                match earlier.with_extension("lock").try_exists() {
+                    Ok(false) => Some(Uuid::nil()),
+                    _ => None,
+                }
+            }
+            Err(_) => None,
+        }
+    }
+
+    fn write_setting(&self, value: &str, replace: bool) -> io::Result<()> {
+        let mut pending = NamedTempFile::new_in(Self::parent(&self.setting)?)?;
         pending.write_all(value.as_bytes())?;
         pending.as_file().sync_all()?;
-        Ok(pending)
+        if replace {
+            pending.persist(&self.setting)?;
+        } else if let Err(error) = pending.persist_noclobber(&self.setting) {
+            if error.error.kind() != io::ErrorKind::AlreadyExists {
+                return Err(error.error);
+            }
+        }
+        Ok(())
     }
 
+    /// The lock that orders turning reuse off against builds and clones.
+    /// Opening it records the current choice under this release's name and
+    /// deletes the earlier names.
     fn lock(&self) -> io::Result<File> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(self.data_dir()?)?;
-        let lock_path = self.flag.with_extension("lock");
-        if !lock_path.try_exists()? && !self.flag.try_exists()? {
-            let pending = self.pending_flag(&Uuid::nil().to_string())?;
-            if let Err(error) = pending.persist_noclobber(&self.flag) {
-                if error.error.kind() != io::ErrorKind::AlreadyExists {
-                    return Err(error.error);
+        let folder = Self::parent(&self.setting)?;
+        private_dir(folder)?;
+        if !self.setting.try_exists()? {
+            let value = self
+                .earlier_choice()
+                .map_or_else(|| "off".to_owned(), |epoch| epoch.to_string());
+            self.write_setting(&value, false)?;
+            let earlier = folder.join(EARLIER_SETTING);
+            for path in [earlier.with_extension("lock"), earlier] {
+                match fs::remove_file(path) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
                 }
             }
         }
@@ -69,576 +312,729 @@ impl Cache {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(lock_path)
+            .open(self.setting.with_extension("lock"))
     }
 
     fn set(&self, on: bool) -> io::Result<()> {
         let lock = self.lock()?;
         lock.lock()?;
         if on {
-            if self.generation().is_none() {
-                self.pending_flag(&Uuid::new_v4().to_string())?
-                    .persist(&self.flag)?;
+            if self.epoch().is_none() {
+                self.write_setting(&Uuid::new_v4().to_string(), true)?;
             }
-        } else {
-            self.pending_flag("off")?.persist(&self.flag)?;
-            // Hide the old generation before another process can enable caching.
-            if self.root.try_exists()? {
-                let parent = self
-                    .root
-                    .parent()
-                    .ok_or_else(|| io::Error::other("missing cache root parent directory"))?;
-                let retired = bruhs_os::temp::Builder::new()
-                    .prefix("retired-checkouts-")
-                    .tempdir_in(parent)?;
-                fs::rename(&self.root, retired.path().join("entries"))?;
-                drop(lock);
-                retired.close()?;
-            }
+            return Ok(());
         }
-        Ok(())
-    }
-
-    fn generation(&self) -> Option<Uuid> {
-        match fs::read_to_string(&self.flag) {
-            Ok(flag) => Uuid::parse_str(&flag).ok(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let legacy_opt_out = self.flag.with_extension("lock").try_exists().ok()?;
-                (!legacy_opt_out).then_some(Uuid::nil())
-            }
-            Err(_) => None,
+        self.write_setting("off", true)?;
+        // Move the copies aside while holding the lock, so turning reuse back
+        // on starts from an empty folder, and delete them after releasing it.
+        let retired = retire(&self.copies)?;
+        drop(lock);
+        if let Some(path) = retired {
+            clone_fs::remove_partial(&path)?;
         }
+        forget_earlier_copies(Self::parent(&self.copies)?)
     }
 }
+
+/// Move `path` into a fresh folder beside it and return that folder.
+fn retire(path: &Path) -> io::Result<Option<PathBuf>> {
+    if path.symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    let holder = bruhs_os::temp::Builder::new()
+        .prefix(RETIRED)
+        .tempdir_in(Store::parent(path)?)?
+        .keep();
+    fs::rename(path, holder.join("retired"))?;
+    Ok(Some(holder))
+}
+
+/// Delete copies stored by an earlier release under its own folder name, and
+/// folders it was deleting when it stopped. Nothing reads them any more. A
+/// symlink is removed, never followed.
+fn forget_earlier_copies(cache: &Path) -> io::Result<()> {
+    let mut doomed = vec![cache.join(EARLIER_COPIES)];
+    let listing = match fs::read_dir(cache) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for item in listing.flatten() {
+        let stale = item
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(24 * 60 * 60));
+        if stale
+            && item
+                .file_name()
+                .as_bytes()
+                .starts_with(EARLIER_RETIRED.as_bytes())
+        {
+            doomed.push(item.path());
+        }
+    }
+    for path in doomed {
+        if let Some(holder) = retire(&path)? {
+            clone_fs::remove_partial(&holder)?;
+        }
+    }
+    Ok(())
+}
+
+static EARLIER_COPIES_CHECKED: AtomicBool = AtomicBool::new(false);
 
 pub fn enabled() -> bool {
-    Cache::local().is_ok_and(|c| c.generation().is_some())
+    Store::local().is_ok_and(|store| store.epoch().is_some())
 }
 
-/// Finish outstanding cache operations before clearing their snapshots. The
-/// blocking file lock must leave the async executor free to finish those jobs.
+/// Turn reuse on or off. Turning it off waits for running builds and clones
+/// and then deletes every copy. The blocking file lock runs off the async
+/// executor so those jobs can finish.
 pub async fn set_enabled(on: bool) -> io::Result<()> {
-    tokio::task::spawn_blocking(move || Cache::local()?.set(on))
+    tokio::task::spawn_blocking(move || Store::local()?.set(on))
         .await
         .map_err(io::Error::other)?
 }
 
-const LIMIT: usize = 64 * 1024 * 1024;
-
-async fn output(repo: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = GitCommand::new(repo, args)
-        .respect_trusted_hooks()
-        .cap_stdout(LIMIT)
+async fn stdout(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let out = GitCommand::new(dir, args)
+        .cap_stdout(OUTPUT_LIMIT)
         .run()
         .await
         .ok()?;
     out.success().then_some(out.stdout)
 }
 
-async fn value(repo: &Path, args: &[&str]) -> Option<String> {
-    String::from_utf8(output(repo, args).await?)
-        .ok()
-        .map(|s| s.trim_end_matches('\n').to_owned())
+async fn text(dir: &Path, args: &[&str]) -> Option<String> {
+    let bytes = stdout(dir, args).await?;
+    let text = String::from_utf8(bytes).ok()?;
+    Some(text.trim_end_matches('\n').to_owned())
 }
 
-#[derive(PartialEq, Eq)]
-struct Tree {
-    id: String,
-    bucket: PathBuf,
-    profile: String,
-    checkout_hook: Option<PathBuf>,
+/// A Git command against a private copy: its own index and work tree, with
+/// [`PRIVATE_INDEX`] settings. Returns standard output on success.
+async fn private_git(repo: &Path, copy: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let mut all = PRIVATE_INDEX.to_vec();
+    all.extend_from_slice(args);
+    let out = GitCommand::new(repo, &all)
+        .env("GIT_INDEX_FILE", copy.join("index"))
+        .env("GIT_WORK_TREE", copy.join("files"))
+        .cap_stdout(OUTPUT_LIMIT)
+        .run()
+        .await
+        .ok()?;
+    out.success().then_some(out.stdout)
 }
 
-// Git can materialize different bytes for the same tree. Include checkout
-// configuration and non-versioned attribute files in the compatibility key.
-async fn describe(cache: &Cache, repo: &Path, start: &str) -> Option<Tree> {
+/// The permission bits the process umask clears. Git creates files with
+/// mode 0666 or 0777, minus these bits.
+fn creation_mask() -> io::Result<u32> {
+    let probe = bruhs_os::temp::tempdir()?;
+    let path = probe.path().join("probe");
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o777)
+        .open(&path)?;
+    Ok(!path.symlink_metadata()?.mode() & 0o777)
+}
+
+fn read_attributes(path: &Path) -> Option<AttributesFile> {
+    if !path.is_absolute() {
+        return None;
+    }
+    if path == Path::new("/dev/null") {
+        return Some(AttributesFile::Present(Vec::new()));
+    }
+    match fs::metadata(path) {
+        Ok(meta)
+            if meta.is_file()
+                && usize::try_from(meta.len()).is_ok_and(|len| len <= OUTPUT_LIMIT) =>
+        {
+            fs::read(path).ok().map(AttributesFile::Present)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(AttributesFile::Missing),
+        _ => None,
+    }
+}
+
+/// What a checkout of one tree in one environment needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Target {
+    tree: String,
+    /// `<copies>/<repository>`.
+    repository: PathBuf,
+    profile: Profile,
+}
+
+impl Target {
+    fn shelf(&self) -> PathBuf {
+        self.repository.join(&self.profile.digest)
+    }
+
+    fn entry(&self) -> PathBuf {
+        self.shelf().join(&self.tree)
+    }
+}
+
+/// Describe checking out `start` from the worktree at `dir`, or `None` when
+/// the environment is one the cache never serves.
+async fn describe(store: &Store, dir: &Path, start: &str) -> Option<Target> {
     let spec = format!("{start}^{{tree}}");
-    let desc = value(
-        repo,
+    let found = text(
+        dir,
         &[
             "rev-parse",
             "--path-format=absolute",
             "--git-common-dir",
-            "--git-path",
-            "hooks",
             "--git-path",
             "info/attributes",
             &spec,
         ],
     )
     .await?;
-    let mut lines = desc.lines();
+    let mut lines = found.lines();
     let common = Path::new(lines.next()?).canonicalize().ok()?;
-    let hooks = Path::new(lines.next()?);
-    if hooks != Path::new(super::EMPTY_HOOKS_PATH)
-        && hooks.join("post-index-change").try_exists().ok()?
+    let info = PathBuf::from(lines.next()?);
+    let tree = lines.next()?.to_owned();
+    // A SHA-1 tree name. profile() refuses other object formats too.
+    if lines.next().is_some() || !hex_name(tree.as_bytes(), 40) {
+        return None;
+    }
+    let (config, system, global, version) = tokio::join!(
+        stdout(dir, &["config", "--null", "--list"]),
+        text(dir, &["var", "GIT_ATTR_SYSTEM"]),
+        text(dir, &["var", "GIT_ATTR_GLOBAL"]),
+        stdout(dir, &["version"]),
+    );
+    let mut attributes = Vec::new();
+    for path in [
+        Some(info),
+        Some(PathBuf::from(global?)),
+        Some(PathBuf::from(system?)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|path| !path.as_os_str().is_empty())
     {
-        return None;
+        let file = read_attributes(&path)?;
+        attributes.push((path, file));
     }
-    let info_attrs = PathBuf::from(lines.next()?);
-    let id = lines.next()?.to_owned();
-    if lines.next().is_some() || id.len() != 40 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let config = output(repo, &["config", "--null", "--list"]).await?;
-    let mut checkout_hook = None;
-    for entry in config.split(|&b| b == 0) {
-        let mut pair = entry.splitn(2, |&b| b == b'\n');
-        let key = pair.next()?;
-        let setting = pair.next().unwrap_or_default();
-        if key == b"core.sparsecheckout" && !matches!(setting, b"false" | b"0" | b"off" | b"no") {
-            return None;
-        }
-        if key == b"core.hookspath" {
-            let folder = Path::new(std::ffi::OsStr::from_bytes(setting));
-            checkout_hook = if folder.is_absolute() {
-                None
-            } else {
-                if folder
-                    .components()
-                    .any(|c| matches!(c, std::path::Component::ParentDir))
-                {
-                    return None;
-                }
-                Some(folder.join("post-index-change"))
-            };
-        }
-    }
-    let mut hash = Sha256::new();
-    // Branch tracking and identity change routinely and do not affect checkout.
-    for entry in config.split(|&b| b == 0) {
-        let key = entry.split(|&b| b == b'\n').next()?;
-        if [
-            b"core.".as_slice(),
-            b"filter.",
-            b"lfs.",
-            b"extensions.",
-            b"checkout.",
-        ]
-        .iter()
-        .any(|prefix| key.starts_with(prefix))
-        {
-            hash.update(entry);
-            hash.update([0]);
-        }
-    }
-    let mut attrs = vec![info_attrs];
-    for key in ["GIT_ATTR_SYSTEM", "GIT_ATTR_GLOBAL"] {
-        let path = value(repo, &["var", key]).await?;
-        if !path.is_empty() {
-            attrs.push(PathBuf::from(path));
-        }
-    }
-    for p in attrs {
-        if !p.is_absolute() {
-            return None;
-        }
-        if p == Path::new("/dev/null") {
-            hash.update([0]);
-            continue;
-        }
-        match fs::metadata(&p) {
-            Ok(meta) if !meta.is_file() || meta.len() > LIMIT as u64 => return None,
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return None,
-            _ => {}
-        }
-        match fs::read(p) {
-            Ok(bytes) => hash.update(bytes),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return None,
-        }
-        hash.update([0]);
-    }
-    let bucket = cache.root.join(format!(
+    let inputs = Inputs {
+        git_version: version?,
+        creation_mask: creation_mask().ok()?,
+        config: config?,
+        attributes,
+    };
+    let profile = profile::profile(&inputs)?;
+    let repository = store.copies.join(format!(
         "{:x}",
         Sha256::digest(common.as_os_str().as_bytes())
     ));
-    Some(Tree {
-        id,
-        bucket,
-        profile: format!("{:x}", hash.finalize()),
-        checkout_hook,
+    Some(Target {
+        tree,
+        repository,
+        profile,
     })
 }
 
-impl Tree {
-    fn entry(&self) -> PathBuf {
-        self.bucket.join(format!("{}-{}", self.id, self.profile))
+/// The APFS spelling key of every path of the target tree, directories
+/// included, mapped to its spelling. `None` when the tree cannot be served:
+/// a name is not UTF-8, two names share an APFS name, or a path goes through
+/// a filter that runs a program.
+async fn spellings(repo: &Path, target: &Target) -> Option<HashMap<String, String>> {
+    let listing = stdout(
+        repo,
+        &["ls-tree", "--full-tree", "-r", "-t", "-z", &target.tree],
+    )
+    .await?;
+    let mut names = HashMap::new();
+    let mut files = Vec::new();
+    for line in listing.split(|&b| b == 0).filter(|line| !line.is_empty()) {
+        let tab = line.iter().position(|&b| b == b'\t')?;
+        let path = std::str::from_utf8(&line[tab + 1..]).ok()?;
+        if names.insert(profile::fold(path), path.to_owned()).is_some() {
+            return None;
+        }
+        if line.starts_with(b"100") || line.starts_with(b"120") {
+            files.extend_from_slice(path.as_bytes());
+            files.push(0);
+        }
     }
-    // Attribute transitions can change the checkout representation of an otherwise
-    // identical blob. Leave those transitions to a fresh Git checkout.
-    async fn changed_paths(&self, repo: &Path, base: &str) -> Option<usize> {
-        let list = output(
-            repo,
-            &[
-                "diff-tree",
-                "-r",
-                "--no-renames",
-                "--name-only",
-                "-z",
-                base,
-                &self.id,
-            ],
-        )
-        .await?;
-        let mut count = 0;
-        for path in list.split(|&b| b == 0).filter(|p| !p.is_empty()) {
-            if path.rsplit(|&b| b == b'/').next() == Some(b".gitattributes") {
+    if target.profile.active_filters.is_empty() {
+        return Some(names);
+    }
+    let source = format!("--source={}", target.tree);
+    let out = GitCommand::new(repo, &["check-attr", &source, "-z", "--stdin", "filter"])
+        .stdin(files)
+        .cap_stdout(OUTPUT_LIMIT)
+        .run()
+        .await
+        .ok()?;
+    // `-z` output is path, attribute and value, each NUL terminated.
+    let runs_program = out
+        .stdout
+        .split(|&b| b == 0)
+        .skip(2)
+        .step_by(3)
+        .any(|value| target.profile.active_filters.contains(value));
+    (out.success() && !runs_program).then_some(names)
+}
+
+/// How many paths a two way update from `base` to the target writes, or
+/// `None` when the copy of `base` cannot serve the target: an attributes file
+/// changes, or a removed or added path shares an APFS name with a
+/// differently spelled path of the target.
+async fn distance(
+    repo: &Path,
+    base: &str,
+    target: &Target,
+    names: &HashMap<String, String>,
+) -> Option<usize> {
+    let changed = stdout(
+        repo,
+        &[
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            base,
+            &target.tree,
+        ],
+    )
+    .await?;
+    let mut count = 0;
+    for path in changed.split(|&b| b == 0).filter(|path| !path.is_empty()) {
+        let path = std::str::from_utf8(path).ok()?;
+        if profile::is_attributes_file(path) {
+            return None;
+        }
+        let ends = path
+            .match_indices('/')
+            .map(|(at, _)| at)
+            .chain([path.len()]);
+        for end in ends {
+            let prefix = &path[..end];
+            if names
+                .get(&profile::fold(prefix))
+                .is_some_and(|spelling| spelling != prefix)
+            {
                 return None;
             }
-            count += 1;
         }
-        Some(count)
+        count += 1;
     }
+    Some(count)
+}
 
-    async fn eligible(&self, repo: &Path) -> bool {
-        let Some(list) = output(repo, &["ls-tree", "--full-tree", "-rtz", &self.id]).await else {
-            return false;
-        };
-        let mut names = vec![];
-        let mut spellings = std::collections::HashSet::new();
-        for line in list.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-            let Some(tab) = line.iter().position(|&b| b == b'\t') else {
-                return false;
-            };
-            let Ok(path) = std::str::from_utf8(&line[tab + 1..]) else {
-                return false;
-            };
-            if !spellings.insert(path.nfd().flat_map(char::to_lowercase).collect::<String>()) {
-                // Git decides how to handle colliding names on this filesystem.
-                return false;
-            }
-            if line.starts_with(b"040000 ") || line.starts_with(b"160000 ") {
-                continue;
-            }
-            names.extend_from_slice(path.as_bytes());
-            names.push(0);
+/// Stored copies in the target's profile, most recently used first.
+fn shelf_entries(shelf: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    for item in fs::read_dir(shelf)? {
+        let item = item?;
+        let name = item.file_name();
+        if hex_name(name.as_bytes(), 40) && item.file_type()?.is_dir() {
+            let used = item.metadata()?.modified()?;
+            found.push((used, name.to_string_lossy().into_owned(), item.path()));
         }
-        let source = format!("--source={}", self.id);
-        let Ok(out) = GitCommand::new(repo, &["check-attr", &source, "-z", "--stdin", "filter"])
-            .stdin(names)
-            .cap_stdout(LIMIT)
-            .run()
-            .await
-        else {
-            return false;
-        };
-        out.success()
-            && out
-                .stdout
-                .split(|&b| b == 0)
-                .skip(2)
-                .step_by(3)
-                .all(|v| v == b"unspecified" || v == b"unset")
+    }
+    found.sort_unstable_by_key(|item| std::cmp::Reverse(item.0));
+    Ok(found
+        .into_iter()
+        .map(|(_, tree, path)| (tree, path))
+        .collect())
+}
+
+fn touch(paths: &[&Path]) {
+    let now = SystemTime::now();
+    for path in paths {
+        let _ = File::open(path).and_then(|folder| folder.set_modified(now));
     }
 }
 
-// Bind the entire private tree and its index to their inode, permissions,
-// timestamps and size. This catches edits, replacements and added ignored files
-// without reading every blob on a cache hit. Never traverse symlinks.
-fn seal(entry: &Path) -> io::Result<String> {
+/// A digest of the type, identity, mode, size and times of everything under
+/// a stored copy. Any edit, replacement or added file changes it without
+/// reading file contents. Symlinks are recorded, never followed.
+fn fingerprint(entry: &Path) -> io::Result<String> {
     let mut hash = Sha256::new();
-    let mut paths = vec![entry.join("files"), entry.join("index")];
-    while let Some(path) = paths.pop() {
+    let mut queue = vec![PathBuf::from("files"), PathBuf::from("index")];
+    while let Some(relative) = queue.pop() {
+        let path = entry.join(&relative);
         let meta = path.symlink_metadata()?;
-        hash.update(
-            path.strip_prefix(entry)
-                .map_err(io::Error::other)?
-                .as_os_str()
-                .as_bytes(),
-        );
-        hash.update([0]);
-        for n in [
+        let name = relative.as_os_str().as_bytes();
+        hash.update(u64::try_from(name.len()).unwrap_or(u64::MAX).to_le_bytes());
+        hash.update(name);
+        for value in [
             meta.dev(),
             meta.ino(),
             u64::from(meta.mode()),
+            meta.nlink(),
             meta.size(),
             u64::from_ne_bytes(meta.mtime().to_ne_bytes()),
             u64::from_ne_bytes(meta.mtime_nsec().to_ne_bytes()),
             u64::from_ne_bytes(meta.ctime().to_ne_bytes()),
             u64::from_ne_bytes(meta.ctime_nsec().to_ne_bytes()),
         ] {
-            hash.update(n.to_le_bytes());
+            hash.update(value.to_le_bytes());
         }
         if meta.is_dir() {
-            let mut children = fs::read_dir(path)?
-                .map(|e| e.map(|e| e.path()))
+            let mut children = fs::read_dir(&path)?
+                .map(|item| item.map(|item| relative.join(item.file_name())))
                 .collect::<io::Result<Vec<_>>>()?;
             children.sort_unstable();
-            paths.extend(children);
+            queue.extend(children);
         }
     }
     Ok(format!("{:x}", hash.finalize()))
 }
 
-async fn indexed(repo: &Path, stage: &Path, args: &[&str]) -> bool {
-    let mut flags = vec![
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.splitIndex=false",
-        "-c",
-        "index.version=2",
-        "-c",
-        "index.skipHash=false",
-        "-c",
-        "core.untrackedCache=false",
-        "-c",
-        "core.trustctime=false",
-        "-c",
-        "core.checkStat=minimal",
-    ];
-    flags.extend_from_slice(args);
-    GitCommand::new(repo, &flags)
-        .env("GIT_INDEX_FILE", stage.join("index"))
-        .env("GIT_WORK_TREE", stage.join("files"))
-        .run()
-        .await
-        .is_ok_and(|out| out.success())
-}
-
-fn entries(tree: &Tree) -> io::Result<Vec<(SystemTime, String, PathBuf)>> {
-    let mut list = vec![];
-    for item in fs::read_dir(&tree.bucket)? {
-        let item = item?;
-        let name = item.file_name();
-        let Some((id, profile)) = name.to_str().and_then(|s| s.split_once('-')) else {
-            continue;
-        };
-        if id.len() == 40
-            && id.bytes().all(|b| b.is_ascii_hexdigit())
-            && profile.len() == 64
-            && profile.bytes().all(|b| b.is_ascii_hexdigit())
-            && item.file_type()?.is_dir()
-        {
-            list.push((item.metadata()?.modified()?, id.to_owned(), item.path()));
+/// Remove copies beyond the per profile limit, profiles beyond the per
+/// repository limit, and repositories unused for [`UNUSED_REPOSITORY`].
+fn prune(store: &Store, target: &Target) {
+    if let Ok(entries) = shelf_entries(&target.shelf()) {
+        for (_, path) in entries.into_iter().skip(TREES_PER_PROFILE) {
+            let _ = clone_fs::remove_partial(&path);
         }
     }
-    list.sort_unstable_by_key(|item| std::cmp::Reverse(item.0));
-    Ok(list)
+    let mut profiles = Vec::new();
+    for item in fs::read_dir(&target.repository)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if hex_name(item.file_name().as_bytes(), 64) {
+            if let Ok(used) = item.metadata().and_then(|meta| meta.modified()) {
+                profiles.push((used, item.path()));
+            }
+        }
+    }
+    profiles.sort_unstable_by_key(|item| std::cmp::Reverse(item.0));
+    for (_, path) in profiles.into_iter().skip(PROFILES_PER_REPOSITORY) {
+        if path != target.shelf() {
+            let _ = clone_fs::remove_partial(&path);
+        }
+    }
+    for item in fs::read_dir(&store.copies).into_iter().flatten().flatten() {
+        let unused = item
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.elapsed().ok())
+            .is_some_and(|age| age > UNUSED_REPOSITORY);
+        if !unused || !hex_name(item.file_name().as_bytes(), 64) {
+            continue;
+        }
+        // A repository whose build lock is held is being written.
+        let building = File::options()
+            .write(true)
+            .open(item.path().join(BUILD_LOCK))
+            .is_ok_and(|lock| lock.try_lock().is_err());
+        if !building {
+            let _ = clone_fs::remove_partial(&item.path());
+        }
+    }
 }
 
-async fn warm(cache: Cache, generation: Uuid, repo: PathBuf) -> Option<()> {
-    let lock = cache.lock().ok()?;
+/// Store a copy of the tree just checked out at `worktree`, unless a copy in
+/// the same profile already serves it closely.
+async fn store_copy(store: Store, epoch: Uuid, worktree: PathBuf) -> Option<()> {
+    let lock = store.lock().ok()?;
     lock.try_lock_shared().ok()?;
-    if cache.generation() != Some(generation) {
+    if store.epoch() != Some(epoch) {
         return None;
     }
-    let tree = describe(&cache, &repo, "HEAD").await?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&tree.bucket)
-        .ok()?;
-    // A single writer per repository. Readers use only atomically published entries.
+    let target = describe(&store, &worktree, "HEAD").await?;
+    let shelf = target.shelf();
+    private_dir(&shelf).ok()?;
+    // One writer per repository. Readers only see renamed, finished copies.
     let build = File::options()
         .create(true)
         .write(true)
         .truncate(false)
-        .open(tree.bucket.join("build.lock"))
+        .open(target.repository.join(BUILD_LOCK))
         .ok()?;
     build.try_lock().ok()?;
-    if tree.entry().is_dir() || !tree.eligible(&repo).await {
+    if target.entry().is_dir() {
+        touch(&[&target.entry(), &shelf, &target.repository]);
         return None;
     }
-    for (_, base, cached) in entries(&tree).ok()? {
-        if cached
-            .file_name()?
-            .as_bytes()
-            .ends_with(tree.profile.as_bytes())
-            && tree
-                .changed_paths(&repo, &base)
-                .await
-                .is_some_and(|count| count < 500)
+    let names = spellings(&worktree, &target).await?;
+    for (base, _) in shelf_entries(&shelf).ok()? {
+        if distance(&worktree, &base, &target, &names)
+            .await
+            .is_some_and(|count| count <= NEAR_ENOUGH)
         {
             return None;
         }
     }
-    // The build lock also covers recovery from an interrupted snapshot writer.
-    for child in fs::read_dir(&tree.bucket).ok()?.flatten() {
-        if child.file_name().as_bytes().starts_with(b".building-") {
-            let _ = fs::remove_dir_all(child.path());
+    // Partial copies left by a stopped build. The build lock is held.
+    for item in fs::read_dir(&shelf).ok()?.flatten() {
+        if item.file_name().as_bytes().starts_with(PARTIAL.as_bytes()) {
+            let _ = clone_fs::remove_partial(&item.path());
         }
     }
-    let stage = bruhs_os::temp::Builder::new()
-        .prefix(".building-")
-        .tempdir_in(&tree.bucket)
+    let partial = bruhs_os::temp::Builder::new()
+        .prefix(PARTIAL)
+        .tempdir_in(&shelf)
         .ok()?;
-    fs::create_dir(stage.path().join("files")).ok()?;
-    if !indexed(
-        &repo,
-        stage.path(),
-        &["read-tree", "--reset", "-u", &tree.id],
+    fs::create_dir(partial.path().join("files")).ok()?;
+    private_git(
+        &worktree,
+        partial.path(),
+        &[
+            "read-tree",
+            "--reset",
+            "-u",
+            "--no-recurse-submodules",
+            &target.tree,
+        ],
     )
-    .await
-    {
-        return None;
-    }
-    let built = stage.path().to_owned();
-    let stamp = tokio::task::spawn_blocking(move || seal(&built))
+    .await?;
+    let built = partial.path().to_owned();
+    let stamp = tokio::task::spawn_blocking(move || fingerprint(&built))
         .await
         .ok()?
         .ok()?;
-    fs::write(stage.path().join("seal"), stamp).ok()?;
-    fs::rename(stage.path(), tree.entry()).ok()?;
-    if let Ok(items) = entries(&tree) {
-        for (_, _, path) in items.into_iter().skip(3) {
-            let _ = fs::remove_dir_all(path);
-        }
-    }
-    let _ = File::open(&tree.bucket).and_then(|f| f.set_modified(SystemTime::now()));
-    for child in fs::read_dir(&cache.root).ok()?.flatten() {
-        if child.file_name().as_bytes().len() == 64
-            && child
-                .file_name()
-                .as_bytes()
-                .iter()
-                .all(u8::is_ascii_hexdigit)
-            && child
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age > Duration::from_secs(30 * 86400))
-        {
-            // Skip repositories currently building.
-            if let Ok(f) = File::options()
-                .write(true)
-                .open(child.path().join("build.lock"))
-            {
-                if f.try_lock().is_ok() {
-                    let _ = fs::remove_dir_all(child.path());
-                }
-            }
-        }
-    }
+    fs::write(partial.path().join("fingerprint"), stamp).ok()?;
+    fs::rename(partial.path(), target.entry()).ok()?;
+    let _ = partial.keep();
+    touch(&[&shelf, &target.repository]);
+    prune(&store, &target);
     Some(())
 }
 
-pub(super) fn warm_after_checkout(repo: &Path) {
-    let Ok(cache) = Cache::local() else { return };
-    let Some(generation) = cache.generation() else {
+pub(super) fn warm_after_checkout(worktree: &Path) {
+    let Ok(store) = Store::local() else { return };
+    if !EARLIER_COPIES_CHECKED.swap(true, Ordering::Relaxed) {
+        if let Ok(cache) = Store::parent(&store.copies).map(Path::to_owned) {
+            tokio::task::spawn_blocking(move || {
+                if let Err(error) = forget_earlier_copies(&cache) {
+                    tracing::debug!(%error, "Could not delete earlier worktree copies");
+                }
+            });
+        }
+    }
+    let Some(epoch) = store.epoch() else {
         return;
     };
-    let repo = repo.to_owned();
+    let worktree = worktree.to_owned();
     tokio::spawn(async move {
-        warm(cache, generation, repo).await;
+        store_copy(store, epoch, worktree).await;
     });
 }
 
-fn clone_verified(entry: &Path, stage: &Path) -> Option<()> {
-    let stamp = fs::read_to_string(entry.join("seal")).ok()?;
-    if stamp != seal(entry).ok()? {
-        let _ = fs::remove_dir_all(entry);
+/// Clone a stored copy into `stage` and give it an index that matches the
+/// clone. The fingerprint is checked before and after, so a copy changed
+/// while it was cloned is never used.
+fn clone_copy(entry: &Path, stage: &Path) -> Option<()> {
+    let stamp = fs::read_to_string(entry.join("fingerprint")).ok()?;
+    if stamp != fingerprint(entry).ok()? {
+        let _ = clone_fs::remove_partial(entry);
         return None;
     }
     clone_fs::clone_path(&entry.join("files"), &stage.join("files")).ok()?;
-    let index = index::for_clone(&entry.join("index"), &stage.join("files"))?;
+    let cached = fs::read(entry.join("index")).ok()?;
+    let index = index::retarget(&cached, &stage.join("files"))?;
     fs::write(stage.join("index"), index).ok()?;
-    (stamp == seal(entry).ok()?).then_some(())
+    (stamp == fingerprint(entry).ok()?).then_some(())
 }
 
-async fn prepare(repo: &Path, tree: &Tree, stage: &Path) -> Option<()> {
-    let mut candidates = entries(tree).ok()?;
-    candidates.sort_by_key(|(_, id, _)| id != &tree.id);
-    for (_, base, entry) in candidates {
-        if !entry
-            .file_name()?
-            .as_bytes()
-            .ends_with(tree.profile.as_bytes())
-        {
-            continue;
-        }
-        if base != tree.id
-            && (tree.changed_paths(repo, &base).await.is_none() || !tree.eligible(repo).await)
-        {
-            continue;
-        }
-        let source = entry.clone();
-        let target = stage.to_owned();
-        tokio::task::spawn_blocking(move || clone_verified(&source, &target))
-            .await
-            .ok()??;
-        if base != tree.id
-            && !indexed(repo, stage, &["read-tree", "-m", "-u", &base, &tree.id]).await
-        {
-            return None;
-        }
-        if let Some(hook) = &tree.checkout_hook {
-            if stage.join("files").join(hook).try_exists().ok()? {
-                return None;
+/// Fill `stage` with `files/` and `index` for the target: the exact copy, or
+/// the nearest usable copy brought to the target by Git.
+async fn prepare(repo: &Path, target: &Target, stage: &Path) -> Option<()> {
+    let exact = target.entry();
+    let (entry, base) = if exact.join("fingerprint").is_file() {
+        (exact, None)
+    } else {
+        let names = spellings(repo, target).await?;
+        let mut nearest: Option<(usize, PathBuf, String)> = None;
+        for (base, path) in shelf_entries(&target.shelf()).ok()? {
+            let Some(count) = distance(repo, &base, target, &names).await else {
+                continue;
+            };
+            if nearest.as_ref().is_none_or(|(best, ..)| count < *best) {
+                nearest = Some((count, path, base));
             }
         }
-        let now = SystemTime::now();
-        for p in [&entry, &tree.bucket] {
-            let _ = File::open(p).and_then(|f| f.set_modified(now));
-        }
-        return Some(());
+        let (_, path, base) = nearest?;
+        (path, Some(base))
+    };
+    let (source, into) = (entry.clone(), stage.to_owned());
+    tokio::task::spawn_blocking(move || clone_copy(&source, &into))
+        .await
+        .ok()??;
+    if let Some(base) = &base {
+        private_git(
+            repo,
+            stage,
+            &[
+                "read-tree",
+                "-m",
+                "-u",
+                "--no-recurse-submodules",
+                base,
+                &target.tree,
+            ],
+        )
+        .await?;
     }
-    None
+    // The index must describe exactly the target tree.
+    let written = private_git(repo, stage, &["write-tree"]).await?;
+    if written.trim_ascii_end() != target.tree.as_bytes() {
+        return None;
+    }
+    touch(&[&entry, &target.shelf(), &target.repository]);
+    Some(())
 }
 
-// Registration happens only after the cloned tree is ready. Construction stays
-// inside a private sibling of the destination until Git publishes the worktree.
+/// Hooks `git worktree add` runs during its checkout that [`publish`] cannot
+/// replay. githooks(5): reference-transaction runs for every reference
+/// update, possibly several times, and reads the updates on standard input;
+/// which updates a checkout makes is not documented.
+const UNREPLAYABLE_HOOKS: [&str; 1] = ["reference-transaction"];
+
+/// Whether `git worktree add` of the target would run a hook reuse cannot
+/// replay. Hooks only run in trusted workspaces. A relative core.hooksPath is
+/// resolved in the worktree the hook runs in (git-config(1)), so for a new
+/// worktree its hooks are files of the target tree.
+async fn runs_unreplayable_hook(repo: &Path, target: &Target) -> Option<bool> {
+    if !crate::workspace_trust::is_trusted(repo) {
+        return Some(false);
+    }
+    let configured = GitCommand::new(repo, &["config", "--get", "core.hooksPath"])
+        .respect_trusted_hooks()
+        .run()
+        .await
+        .ok()?;
+    let configured = String::from_utf8(configured.stdout)
+        .ok()?
+        .trim_end_matches('\n')
+        .to_owned();
+    let relative = Path::new(&configured);
+    if !configured.is_empty() && relative.is_relative() && !configured.starts_with('~') {
+        if relative.components().any(|part| {
+            !matches!(
+                part,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        }) {
+            return Some(true);
+        }
+        for hook in UNREPLAYABLE_HOOKS {
+            let path = relative.join(hook);
+            let listed = stdout(
+                repo,
+                &[
+                    "ls-tree",
+                    "--full-tree",
+                    "-z",
+                    &target.tree,
+                    "--",
+                    path.to_str()?,
+                ],
+            )
+            .await?;
+            if !listed.is_empty() {
+                return Some(true);
+            }
+        }
+        return Some(false);
+    }
+    let out = GitCommand::new(
+        repo,
+        &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+    )
+    .respect_trusted_hooks()
+    .run()
+    .await
+    .ok()?;
+    let folder = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim_end_matches('\n'));
+    // Git ignores hooks without the executable bit (githooks(5)).
+    Some(UNREPLAYABLE_HOOKS.iter().any(|hook| {
+        fs::metadata(folder.join(hook)).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
+    }))
+}
+
+/// Run a hook in the published worktree as `git worktree add` would. Only
+/// trusted workspaces run hooks at all.
+async fn run_hook(dest: &Path, hook: &str, args: &[&str]) -> Result<(), GitError> {
+    let mut all = vec!["hook", "run", "--ignore-missing", hook, "--"];
+    all.extend_from_slice(args);
+    let out = GitCommand::new(dest, &all)
+        .respect_trusted_hooks()
+        .run()
+        .await?;
+    if out.success() {
+        Ok(())
+    } else {
+        Err(out.failure())
+    }
+}
+
+/// Register the worktree in a private folder beside `dest`, swap the prepared
+/// files in, and move it to `dest`. Git only learns of `dest` once it is
+/// complete. On any failure the registration is removed and Git checks out
+/// `dest` itself.
 async fn publish(
-    cache: &Cache,
+    store: &Store,
     repo: &Path,
     dest: &Path,
     stage: &Path,
-    tree: &Tree,
+    target: &Target,
     new_branch: Option<&str>,
     start: &str,
 ) -> Result<(), GitError> {
     let parent = dest
         .parent()
-        .ok_or_else(|| GitError::Failed("Missing worktree parent.".into()))?;
+        .ok_or_else(|| GitError::Failed("The worktree folder has no parent.".into()))?;
     let name = dest
         .file_name()
-        .ok_or_else(|| GitError::Failed("Missing worktree name.".into()))?;
+        .ok_or_else(|| GitError::Failed("The worktree folder has no name.".into()))?;
     let private = stage.join("registration");
     fs::create_dir(&private)?;
     let registration = private.join(name);
     let registered = registration
         .to_str()
-        .ok_or_else(|| GitError::Failed("Invalid checkout path.".into()))?;
+        .ok_or_else(|| GitError::Failed("The worktree path is not valid text.".into()))?;
     register_checkout(repo, registered, new_branch, start, true).await?;
     let finish = async {
-        let actual = describe(cache, &registration, "HEAD").await;
-        if actual.as_ref() != Some(tree) {
+        // The branch, config or umask may have changed since `prepare`.
+        if describe(store, &registration, "HEAD").await.as_ref() != Some(target) {
             return Err(GitError::Failed(
-                "The checkout configuration or starting commit changed.".into(),
+                "The checkout settings or starting commit changed.".into(),
             ));
         }
-        let index = value(
+        let index = text(
             &registration,
             &["rev-parse", "--path-format=absolute", "--git-path", "index"],
         )
         .await
-        .ok_or_else(|| GitError::Failed("Git index unavailable.".into()))?;
-        // Swap whole directories so even top-level files keep the inode and
-        // ctime written into the prepared index. Both paths are private.
+        .ok_or_else(|| GitError::Failed("The Git index path is unavailable.".into()))?;
+        // Swap whole folders so every file keeps the inode and ctime the
+        // prepared index records. Both paths are private to this operation.
         let files = stage.join("files");
         fs::copy(registration.join(".git"), files.join(".git"))?;
         let from =
             std::ffi::CString::new(files.as_os_str().as_bytes()).map_err(io::Error::other)?;
         let to = std::ffi::CString::new(registration.as_os_str().as_bytes())
             .map_err(io::Error::other)?;
-        // SAFETY: both NUL-terminated filesystem paths live through the call.
+        // SAFETY: both NUL-terminated paths outlive the call.
         if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
             return Err(io::Error::last_os_error().into());
         }
-        // The index can be on another volume when the owner chooses a checkout folder.
+        // The Git directory can be on another volume than the worktree.
         fs::copy(stage.join("index"), index)?;
         if dest.symlink_metadata().is_ok() {
             return Err(GitError::Failed(
-                "Worktree destination already exists.".to_owned(),
+                "The worktree folder already exists.".to_owned(),
             ));
         }
-        // Git appends the source basename when its destination is a directory.
-        // Always name the existing parent, so a racing creator of the final
-        // directory gets an "already exists" error instead of a nested checkout.
+        // Name the parent: Git moves into an existing folder by appending the
+        // source name, so a folder created at `dest` meanwhile makes the move
+        // fail instead of nesting.
         let moved = git(
             repo,
             &[
@@ -658,14 +1054,12 @@ async fn publish(
     }
     .await;
     if let Err(error) = finish {
-        // Only the unpublished private directory belongs to this operation.
         let removed = git(repo, &["worktree", "remove", "--force", "--", registered]).await?;
         if !removed.success() || dest.symlink_metadata().is_ok() {
             return Err(error);
         }
-        // Registration already claimed the branch. Give stock Git the final
-        // destination, including its checkout filters and hooks, exactly once.
-        tracing::debug!(%error,"Falling back to ordinary Git worktree creation");
+        // The registration created the branch, so check it out by name.
+        tracing::debug!(%error, "Checking out the worktree with Git");
         return register_checkout(
             repo,
             &dest.to_string_lossy(),
@@ -675,367 +1069,80 @@ async fn publish(
         )
         .await;
     }
-    // --no-checkout defers the normal hook. Only run it for trusted workspaces.
     if !crate::workspace_trust::is_trusted(repo) {
         return Ok(());
     }
-    let head = value(dest, &["rev-parse", "HEAD"])
+    let head = text(dest, &["rev-parse", "HEAD"])
         .await
-        .ok_or_else(|| GitError::Failed("Git HEAD unavailable.".into()))?;
-    let out = GitCommand::new(
-        dest,
-        &[
-            "hook",
-            "run",
-            "--ignore-missing",
-            "post-checkout",
-            "--",
-            &"0".repeat(head.len()),
-            &head,
-            "1",
-        ],
-    )
-    .respect_trusted_hooks()
-    .run()
-    .await?;
-    if out.success() {
-        Ok(())
-    } else {
-        Err(out.failure())
+        .ok_or_else(|| GitError::Failed("Git HEAD is unavailable.".into()))?;
+    // A failing post-index-change does not fail `git worktree add`; a
+    // failing post-checkout does, and the worktree stays.
+    if let Err(error) = run_hook(dest, "post-index-change", &["1", "0"]).await {
+        tracing::debug!(%error, "post-index-change failed");
     }
+    run_hook(
+        dest,
+        "post-checkout",
+        &[&"0".repeat(head.len()), &head, "1"],
+    )
+    .await
 }
 
-async fn use_cache(
-    cache: &Cache,
+async fn use_copy(
+    store: &Store,
     repo: &Path,
     dest: &Path,
     new_branch: Option<&str>,
     start: &str,
 ) -> Result<bool, GitError> {
-    if !dest.is_absolute() || cache.generation().is_none() {
+    if !dest.is_absolute() || store.epoch().is_none() {
         return Ok(false);
     }
-    let Ok(lock) = cache.lock() else {
+    let Ok(lock) = store.lock() else {
         return Ok(false);
     };
-    if lock.try_lock_shared().is_err() || cache.generation().is_none() {
+    if lock.try_lock_shared().is_err() || store.epoch().is_none() {
         return Ok(false);
     }
     let Some(root) = super::cow::toplevel(repo).await else {
         return Ok(false);
     };
     let repo = root.as_path();
-    let Some(tree) = describe(cache, repo, start).await else {
+    let Some(target) = describe(store, repo, start).await else {
         return Ok(false);
     };
-    if !tree.bucket.is_dir() {
+    if !target.shelf().is_dir() || runs_unreplayable_hook(repo, &target).await != Some(false) {
         return Ok(false);
     }
     let Some(parent) = dest.parent() else {
         return Ok(false);
     };
     let Ok(stage) = bruhs_os::temp::Builder::new()
-        .prefix(".bruhs-checkout-")
+        .prefix(".bruhs-worktree-")
         .tempdir_in(parent)
     else {
         return Ok(false);
     };
-    if prepare(repo, &tree, stage.path()).await.is_none() {
+    if prepare(repo, &target, stage.path()).await.is_none() {
         return Ok(false);
     }
-    publish(cache, repo, dest, stage.path(), &tree, new_branch, start).await?;
+    publish(store, repo, dest, stage.path(), &target, new_branch, start).await?;
     Ok(true)
 }
 
+/// Create the worktree at `dest` from a stored copy. `Ok(false)` means no
+/// copy could serve it and nothing was created.
 pub(super) async fn try_checkout(
     repo: &Path,
     dest: &Path,
     new_branch: Option<&str>,
     start: &str,
 ) -> Result<bool, GitError> {
-    let Ok(cache) = Cache::local() else {
+    let Ok(store) = Store::local() else {
         return Ok(false);
     };
-    use_cache(&cache, repo, dest, new_branch, start).await
+    use_copy(&store, repo, dest, new_branch, start).await
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::git::tests::Repo;
-    use std::os::unix::fs::{symlink, PermissionsExt};
-
-    fn test_cache(dir: &Path) -> Cache {
-        Cache {
-            flag: dir.join("fast-worktree-checkout"),
-            root: dir.join("worktree-checkouts"),
-        }
-    }
-
-    #[test]
-    fn checkout_cache_defaults_on_and_remembers_opt_out() {
-        let dir = bruhs_os::temp::tempdir().unwrap();
-        let cache = test_cache(dir.path());
-        let initial = cache.generation().expect("enabled on a fresh Mac");
-        assert!(!cache.flag.exists());
-        cache.set(false).unwrap();
-        let reopened = test_cache(dir.path());
-        assert!(reopened.generation().is_none());
-        reopened.set(true).unwrap();
-        let generation = cache.generation().unwrap();
-        assert_ne!(generation, initial);
-        cache.set(true).unwrap();
-        assert_eq!(cache.generation(), Some(generation));
-        fs::write(&cache.flag, "invalid").unwrap();
-        assert!(cache.generation().is_none());
-    }
-
-    #[test]
-    fn checkout_cache_keeps_legacy_opt_out_until_reenabled() {
-        let dir = bruhs_os::temp::tempdir().unwrap();
-        let cache = test_cache(dir.path());
-        File::create(cache.flag.with_extension("lock")).unwrap();
-        assert!(cache.generation().is_none());
-        cache.set(true).unwrap();
-        assert!(cache.generation().is_some());
-    }
-
-    #[tokio::test]
-    async fn checkout_cache_reuses_untrusted_tree_without_running_hooks() {
-        let repo = Repo::new();
-        let project = repo.path();
-        let dir = bruhs_os::temp::tempdir().unwrap();
-        let cache = test_cache(dir.path());
-        let marker = dir.path().join("ran-hook");
-        for name in ["post-index-change", "post-checkout"] {
-            let hook = project.join(".git/hooks").join(name);
-            fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
-            fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        assert!(!crate::workspace_trust::is_trusted(project));
-        let generation = cache.generation().unwrap();
-        warm(test_cache(dir.path()), generation, project.to_owned())
-            .await
-            .expect("untrusted checkout should warm the cache");
-        let dest = dir.path().join("warm");
-        assert!(
-            use_cache(&cache, project, &dest, Some("bruhs/warm"), "main")
-                .await
-                .unwrap()
-        );
-        assert_eq!(
-            fs::read_to_string(dest.join("README.md")).unwrap(),
-            "hello\n"
-        );
-        assert_eq!(
-            value(&dest, &["status", "--porcelain"]).await.as_deref(),
-            Some("")
-        );
-        assert!(!marker.exists());
-    }
-
-    #[tokio::test]
-    async fn mac_checkout_cache_matches_git_and_keeps_live_files_private() {
-        const NAME: &str="git::checkout_cache::tests::mac_checkout_cache_matches_git_and_keeps_live_files_private";
-        if std::env::var_os("BRUHS_CHECKOUT_CACHE_FIXTURE").is_none() {
-            let home = bruhs_os::temp::tempdir().unwrap();
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", NAME, "--nocapture"])
-                .env("BRUHS_CHECKOUT_CACHE_FIXTURE", "1")
-                .env("HOME", home.path())
-                .env("CFFIXED_USER_HOME", home.path())
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .status()
-                .unwrap();
-            assert!(status.success());
-            return;
-        }
-        let cache = Cache::local().unwrap();
-        assert!(cache.flag.starts_with(std::env::var_os("HOME").unwrap()));
-        let repo = Repo::new();
-        let project = repo.path();
-        let dests = bruhs_os::temp::tempdir().unwrap();
-        fs::write(project.join("tracked.sh"), b"#!/bin/sh\n").unwrap();
-        fs::set_permissions(
-            project.join("tracked.sh"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-        symlink("tracked.sh", project.join("link")).unwrap();
-        fs::write(project.join(".gitignore"), "ignored\n").unwrap();
-        fs::write(project.join("ignored"), "private").unwrap();
-        // A gitlink stays an empty, uninitialized submodule in the snapshot.
-        let module_commit = repo.git(&["rev-parse", "HEAD"]);
-        repo.git(&[
-            "update-index",
-            "--add",
-            "--cacheinfo",
-            &format!("160000,{},module", module_commit.trim()),
-        ]);
-        fs::create_dir(project.join("module")).unwrap();
-        repo.git(&["add", "."]);
-        repo.git(&["commit", "-qm", "files"]);
-        fs::write(project.join("README.md"), "private edit").unwrap();
-        let hook = project.join(".git/hooks/post-checkout");
-        let hook_log = dests.path().join("hooks");
-        fs::write(
-            &hook,
-            format!(
-                "#!/bin/sh\nprintf '%s %s %s %s\\n' \"$PWD\" \"$1\" \"$2\" \"$3\" >> '{}'\n",
-                hook_log.display()
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
-        crate::workspace_trust::set_trusted(project, true).unwrap();
-        assert!(enabled());
-        let index_hook = project.join(".git/hooks/post-index-change");
-        fs::write(&index_hook, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&index_hook, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(describe(&cache, project, "main").await.is_none());
-        fs::remove_file(index_hook).unwrap();
-        let first = dests.path().join("first");
-        super::super::add_worktree(project, "main", &first, "bruhs/cold")
-            .await
-            .unwrap();
-        let tree = describe(&cache, project, "main").await.unwrap();
-        tokio::time::timeout(Duration::from_secs(12), async {
-            while !tree.entry().join("seal").is_file() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
-        let warm = dests.path().join("warm");
-        assert!(
-            use_cache(&cache, project, &warm, Some("bruhs/warm"), "main")
-                .await
-                .unwrap()
-        );
-        assert_eq!(
-            fs::read_to_string(warm.join("README.md")).unwrap(),
-            "hello\n"
-        );
-        assert!(!warm.join("ignored").exists());
-        assert!(fs::read_dir(warm.join("module")).unwrap().next().is_none());
-        assert_eq!(
-            fs::read_link(warm.join("link")).unwrap(),
-            Path::new("tracked.sh")
-        );
-        assert_ne!(
-            fs::metadata(warm.join("tracked.sh")).unwrap().mode() & 0o111,
-            0
-        );
-        let index_stat = value(&warm, &["ls-files", "--debug", "--", "README.md"])
-            .await
-            .unwrap();
-        let inode = u32::try_from(
-            warm.join("README.md").symlink_metadata().unwrap().ino() & u64::from(u32::MAX),
-        )
-        .unwrap();
-        assert!(
-            index_stat
-                .lines()
-                .any(|line| line.split_whitespace().last() == Some(inode.to_string().as_str())),
-            "Git should trust the cloned file on the first status: {index_stat}"
-        );
-        assert_eq!(
-            value(&warm, &["status", "--porcelain"]).await.as_deref(),
-            Some("")
-        );
-        assert_eq!(
-            value(&warm, &["branch", "--show-current"]).await.as_deref(),
-            Some("bruhs/warm")
-        );
-        let hooks = fs::read_to_string(&hook_log).unwrap();
-        assert_eq!(hooks.lines().count(), 2);
-        assert!(hooks
-            .lines()
-            .last()
-            .unwrap()
-            .starts_with(warm.canonicalize().unwrap().to_str().unwrap()));
-        assert!(hooks.lines().last().unwrap().ends_with(" 1"));
-        // A nearby commit reuses the snapshot while Git writes changed paths.
-        fs::write(project.join("new"), "second").unwrap();
-        repo.git(&["rm", "link"]);
-        repo.git(&["add", "new"]);
-        repo.git(&["commit", "-qm", "advance"]);
-        repo.git(&["branch", "existing"]);
-        let near = dests.path().join("near");
-        assert!(use_cache(&cache, project, &near, None, "existing")
-            .await
-            .unwrap());
-        assert_eq!(fs::read_to_string(near.join("new")).unwrap(), "second");
-        assert!(!near.join("link").exists());
-        assert_eq!(
-            value(&near, &["status", "--porcelain"]).await.as_deref(),
-            Some("")
-        );
-        assert_eq!(
-            value(&near, &["rev-parse", "HEAD"]).await,
-            value(project, &["rev-parse", "main"]).await
-        );
-        // A branch moving after the clone was prepared gets a stock checkout at
-        // the new commit. Its hook still sees the final path exactly once.
-        let pending = bruhs_os::temp::tempdir_in(dests.path()).unwrap();
-        let before = describe(&cache, project, "main").await.unwrap();
-        prepare(project, &before, pending.path()).await.unwrap();
-        fs::write(project.join("new"), "later").unwrap();
-        repo.git(&["add", "new"]);
-        repo.git(&["commit", "-qm", "advance again"]);
-        let moved = dests.path().join("moved-base");
-        let prior_hooks = fs::read_to_string(&hook_log).unwrap().lines().count();
-        publish(
-            &cache,
-            project,
-            &moved,
-            pending.path(),
-            &before,
-            Some("bruhs/moved"),
-            "main",
-        )
-        .await
-        .unwrap();
-        assert_eq!(fs::read_to_string(moved.join("new")).unwrap(), "later");
-        assert_eq!(
-            fs::read_to_string(&hook_log).unwrap().lines().count(),
-            prior_hooks + 1
-        );
-        // Local edits in one clone stay there. Altering the private cache invalidates it.
-        fs::write(warm.join("README.md"), "warm only").unwrap();
-        assert_eq!(
-            fs::read_to_string(near.join("README.md")).unwrap(),
-            "hello\n"
-        );
-        fs::write(tree.entry().join("files/README.md"), "bad").unwrap();
-        let bad = dests.path().join("bad");
-        assert!(!use_cache(&cache, project, &bad, Some("bruhs/bad"), "main")
-            .await
-            .unwrap());
-        assert!(!bad.exists());
-        // A checkout filter must run in the actual working directory.
-        fs::write(project.join(".gitattributes"), "*.md filter=custom\n").unwrap();
-        repo.git(&["add", ".gitattributes"]);
-        repo.git(&["commit", "-qm", "attributes"]);
-        assert!(
-            !describe(&cache, project, "main")
-                .await
-                .unwrap()
-                .eligible(project)
-                .await
-        );
-        repo.git(&["config", "filter.custom.smudge", "sed s/hello/filtered/g"]);
-        let filtered = dests.path().join("filtered");
-        super::super::add_worktree(project, "main", &filtered, "bruhs/filtered")
-            .await
-            .unwrap();
-        assert_eq!(
-            fs::read_to_string(filtered.join("README.md")).unwrap(),
-            "filtered\n"
-        );
-        set_enabled(false).await.unwrap();
-        assert!(!enabled() && !cache.root.exists());
-        assert!(warm.join("README.md").is_file() && project.join("ignored").is_file());
-    }
-}
+mod tests;
