@@ -18,7 +18,9 @@ if [[ "$mode" != sim ]]; then
     export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
     export CARGO_PROFILE_RELEASE_STRIP=none
 fi
-cargo build --locked -p bruhs-mobile --target "$triple" ${flags[@]+"${flags[@]}"}
+# Build and inventory the same dependency graph. Profile flags are build-only.
+cargo_args=(--locked --target "$triple")
+cargo build -p bruhs-mobile "${cargo_args[@]}" ${flags[@]+"${flags[@]}"}
 mkdir -p "$bundle"
 cp "$target/$triple/$profile/bruhs-mobile" "$bundle/"
 cp crates/bruhs-mobile/ios/Info.plist "$bundle/"
@@ -50,10 +52,10 @@ if [[ "$mode" != sim ]]; then
     rmdir "$staged"
     xcrun strip -x "$bundle/bruhs-mobile"
     notices="$target/mobile-device/THIRD_PARTY_LICENSES.txt"
-    cargo about generate --locked --fail --manifest-path crates/bruhs-mobile/Cargo.toml \
-        --target "$triple" --config packaging/licenses/about.toml \
+    cargo about generate --fail --manifest-path crates/bruhs-mobile/Cargo.toml \
+        "${cargo_args[@]}" --config packaging/licenses/about.toml \
         -o "$notices" crates/bruhs-mobile/ios/notices.hbs
-    for license in LICENSE third_party/gpui-ios/LICENSE-APACHE crates/bruhs-ui/assets/BRUHS-LICENSE \
+    for license in LICENSE third_party/unicode/LICENSE third_party/gpui-ios/LICENSE-APACHE crates/bruhs-ui/assets/BRUHS-LICENSE \
         crates/bruhs-ui/assets/icons/LICENSE-LUCIDE packaging/licenses/octicons-LICENSE \
         crates/bruhs-models/assets/app-logos/LICENSE crates/bruhs-desktop/assets/fonts/LICENSE; do
         printf '\n%s\n\n' "$license" >>"$notices"
