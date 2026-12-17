@@ -4,6 +4,8 @@ Read the [crate map](README.md#architecture) and [contribution guide](CONTRIBUTI
 Keep machine-specific settings, credentials and private project notes out of Git.
 
 - For a bug, reproduce the failure first and keep a regression test that fails on the old behavior.
+  For Rust fixes, use [`engineering.py prove`](CONTRIBUTING.md#prove-a-rust-fix)
+  to replay the same test against both versions and check the expected panic.
 - Run `scripts/check.sh -p <crate> --test <substring>` while iterating.
   Between edits, [`--fast`](CONTRIBUTING.md#fast-test-iterations) can run just
   the selected tests. Keep the regular focused checks for verification.

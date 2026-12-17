@@ -1,0 +1,99 @@
+use std::{env, fs, ops::Range};
+use syn::{Item, ItemFn};
+
+fn is_test(function: &ItemFn) -> bool {
+    function
+        .attrs
+        .iter()
+        .any(|attr| attr.path().is_ident("test"))
+}
+
+fn span(function: &ItemFn) -> Range<usize> {
+    let start = function.attrs[0].pound_token.span.byte_range().start;
+    start..function.block.brace_token.span.close().byte_range().end
+}
+
+fn candidates(items: &[Item], prefix: &str, name: &str, found: &mut Vec<(String, Range<usize>)>) {
+    for item in items {
+        match item {
+            Item::Mod(module) => {
+                if let Some((_, children)) = &module.content {
+                    candidates(
+                        children,
+                        &format!("{prefix}{}::", module.ident),
+                        name,
+                        found,
+                    );
+                }
+            }
+            Item::Fn(function) if is_test(function) => {
+                let path = format!("{prefix}{}", function.sig.ident);
+                if name == path || name.ends_with(&format!("::{path}")) {
+                    found.push((path, span(function)));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn destination(file: &syn::File, len: usize, path: &str) -> Result<Range<usize>, String> {
+    let mut items = &file.items;
+    let mut end = len;
+    let mut names: Vec<_> = path.split("::").collect();
+    let leaf = names.pop().ok_or("Empty test path")?;
+    for name in names {
+        let modules: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Mod(module) if module.ident == name => module.content.as_ref(),
+                _ => None,
+            })
+            .collect();
+        let [(braces, children)] = modules.as_slice() else {
+            return Err(format!(
+                "Expected one inline module {name} in the original file"
+            ));
+        };
+        end = braces.span.close().byte_range().start;
+        items = children;
+    }
+    let mut tests = items.iter().filter_map(|item| match item {
+        Item::Fn(function) if function.sig.ident == leaf && is_test(function) => {
+            Some(span(function))
+        }
+        _ => None,
+    });
+    let result = tests.next().unwrap_or(end..end);
+    if tests.next().is_some() {
+        return Err(format!("Ambiguous original test {path}"));
+    }
+    Ok(result)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let [original, proposed, name] = args.as_slice() else {
+        return Err("Expected original file, proposed file and full test name".into());
+    };
+    let old = fs::read_to_string(original)?;
+    let new = fs::read_to_string(proposed)?;
+    for source in [&old, &new] {
+        if source.starts_with('\u{feff}')
+            || (source.starts_with("#!") && !source.starts_with("#!["))
+        {
+            return Err("Unsupported byte order mark or shebang in test source".into());
+        }
+    }
+    let mut found = Vec::new();
+    candidates(&syn::parse_file(&new)?.items, "", name, &mut found);
+    let [(path, source)] = found.as_slice() else {
+        return Err(format!("Expected one #[test] function for {name}").into());
+    };
+    let target = destination(&syn::parse_file(&old)?, old.len(), path)?;
+    println!(
+        "[{}, {}, {}, {}]",
+        target.start, target.end, source.start, source.end
+    );
+    Ok(())
+}

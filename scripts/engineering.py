@@ -270,17 +270,23 @@ def once(args):
     folder, report = begin(args.action)
     try:
         status, summary = args.run(args, folder, report)
-        if not report.get("checks", {}).get("snapshot") and report["source"] != workspace():
+        replay = args.action == "prove" and args.fixed
+        if not replay and not report.get("checks", {}).get("snapshot") and report["source"] != workspace():
             status, summary = "stale", "Checkout changed during the run. Repeat on the final source."
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
-        status, summary = "invalid", str(error)
+        status, summary = ("inconclusive" if args.action == "prove" else "invalid"), str(error)
     record(folder, report, status, summary)
     return int(status not in ("passed", "measured", "baseline"))
 
 
 def main():
+    import regression_proof
+
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
+    proof = commands.add_parser("prove", description=regression_proof.prove.__doc__)
+    regression_proof.configure(proof)
+    proof.set_defaults(run=regression_proof.prove)
     for name, run in [("check", check), ("repeat", repeat), ("mutate", mutate),
                       ("dependencies", dependencies), ("deep", deep),
                       ("checkpoint", checkpoint), ("restore", restore)]:

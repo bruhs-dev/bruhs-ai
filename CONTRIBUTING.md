@@ -223,7 +223,48 @@ the original and fail on the corresponding fault. Stale fault sites, compiler
 errors, timeouts and unrelated failures earn no credit. See
 `target/regressions-*/report.json` and `target/coverage-*/report.json`.
 
-Use the same cases for a local repair exercise. Choose `calendar`, `workspace`,
+### Prove a Rust fix
+
+Use `python3 scripts/engineering.py prove` with an exact libtest name and a
+distinctive fragment of the expected panic. By default it compares `HEAD`
+with the current Git-visible files, including staged and untracked work.
+Use `--base` and `--fixed` to replay committed revisions. This example
+reproduces a calendar conflict where accepting the provider's event kept
+the local edit time of 150 instead of the provider time of 120.
+
+```sh
+python3 scripts/engineering.py prove -p bruhs-models \
+  --base 3d6f9ffe7^ --fixed 3d6f9ffe7 \
+  --test-file crates/bruhs-models/src/models/scheduling.rs \
+  --test models::scheduling::tests::remote_resolution_survives_restart_and_does_not_look_like_a_local_edit \
+  --expect 'left: 150'
+```
+
+Each side uses a private checkout and a fresh build directory. Run only
+trusted revisions with the locked dependencies already cached. The runner
+copies the proposed `#[test]` function into the original file's existing
+module. New helpers or changed APIs may prevent it from compiling. For a
+standalone integration test, pass `--integration NAME` and the target file
+under the package's `tests/` directory. The runner copies that whole file.
+Library tests are the default. Use `--bin NAME`, `--features LIST` and
+`--no-default-features` for other configurations.
+
+Exactly one named test must fail with the expected panic and then pass.
+Passing both times is `ineffective`. Missing, ignored or extra tests,
+unrelated failures, compilation errors and timeouts are `inconclusive`.
+Use `--timeout SECONDS` to adjust the 900-second limit per Cargo test.
+Optionally add `--mutate PATH:LINE` to flip one supported production
+operator in the proposed copy. The same test must catch that edit with
+the expected panic too. Only `passed` exits zero.
+
+The printed report in `target/engineering/prove-*/` records the revisions,
+pending state, test hash, command, counts, outcomes and log paths. The
+summary appears in local engineering history. Check the logs before
+deciding that the failure explains the reported bug.
+
+### Local repair exercises
+
+Use the seeded faults for a local repair exercise. Choose `calendar`, `workspace`,
 `request`, `specification` or `wav`. The calendar exercise is based on the
 conflict fixed in 3d6f9ffe. The other cases exercise review and audio invariants.
 

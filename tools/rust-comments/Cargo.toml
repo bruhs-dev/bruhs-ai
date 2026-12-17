@@ -1,5 +1,6 @@
 [package]
 name = "bruhs-rust-comments"
+default-run = "bruhs-rust-comments"
 version = "0.1.0"
 edition = "2021"
 publish = false
