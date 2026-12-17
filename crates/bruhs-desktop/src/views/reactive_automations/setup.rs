@@ -247,7 +247,7 @@ pub(super) fn with_agent_fields(
 }
 
 fn webhook_prompt_help() -> Div {
-    muted("Use {{body}} for the full text or {{body.action}} for a JSON or URL-encoded form field. {{headers.name}} and {{query.name}} select individual values. {{request}} includes the full request.")
+    muted("Choose a field with {{body.action}}, {{headers.name}} or {{query.name}}. Use {{body}} for the body or {{request}} for the request. Bruhs puts values in a separate numbered list and masks recognized credentials. Avoid including other private data.")
 }
 
 impl ReactiveAutomations {

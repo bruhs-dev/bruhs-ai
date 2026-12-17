@@ -638,10 +638,8 @@ async fn poll_failures_set_status_without_a_checkpoint() {
     assert!(!snapshot.contains(&token));
 }
 
-/// Ruling A Task 10 I1: text from an app can't close the `<event_data>`
-/// fence a run's prompt puts around it, so it never reads as the owner's.
 #[tokio::test]
-async fn event_text_can_not_close_the_event_fence() {
+async fn event_text_stays_in_the_json_record() {
     use crate::apps::{AppHttp, AppsHost};
     use crate::mail::{gmail::GmailClient, outlook::OutlookClient};
     use crate::secrets::{SecretManager, SecretStore};
@@ -698,13 +696,9 @@ async fn event_text_can_not_close_the_event_fence() {
     let [run] = snapshot.runs.as_slice() else {
         panic!("{:?}", snapshot.runs);
     };
-    assert_eq!(run.prompt.matches("</event_data>").count(), 1);
-    assert_eq!(run.prompt.matches("<event_data>").count(), 1);
-    assert!(run.prompt.ends_with("\n</event_data>"), "{}", run.prompt);
-    // The JSON between the fences still reads as the same title.
-    let start = run.prompt.find("<event_data>\n").unwrap() + "<event_data>\n".len();
-    let end = run.prompt.rfind("\n</event_data>").unwrap();
-    let payload: Value = serde_json::from_str(&run.prompt[start..end]).unwrap();
+    assert!(!run.prompt.contains("</event_data>"));
+    assert!(!run.prompt.contains("@evil.test"));
+    let payload: Value = serde_json::from_str(run.prompt.lines().last().unwrap()).unwrap();
     assert_eq!(payload["title"], title);
 }
 

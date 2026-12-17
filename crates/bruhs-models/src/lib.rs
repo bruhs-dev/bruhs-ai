@@ -60,6 +60,7 @@ pub mod mobile;
 pub mod models;
 pub mod num;
 pub mod ordered_map;
+pub mod prompt_data;
 pub mod qr;
 pub mod reactive;
 pub mod remote_hosts;

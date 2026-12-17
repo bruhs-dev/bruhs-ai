@@ -63,7 +63,7 @@ pub(super) fn hold(
     task: &Subscription,
     key: &[u8],
     event: &ReactiveEvent,
-    prompt: Option<&str>,
+    prompt: &str,
     receipt: &mut webhook_deliveries::Receipt,
 ) -> Result<String, ReactiveError> {
     let now = event.created_at.as_millis();
@@ -182,7 +182,11 @@ pub(in crate::reactive) fn flush_due(db: &mut Connection) -> Result<usize, React
             };
             let prompt = match prompt {
                 Some(prompt) => prompt,
-                None => event_prompt(&sub.source_id, &sub.instructions, &encode(&event.payload)?),
+                None => {
+                    let mut payload = event.payload.clone();
+                    webhook_deliveries::redact_json(&mut payload);
+                    event_prompt(&sub.source_id, &sub.instructions, &encode(&payload)?)
+                }
             };
             let mut run = new_run(db, &agent, prompt, Some(&event), Some(&sub), status, 0)?;
             run.trigger = Some(RunTrigger::WebhookWindow);

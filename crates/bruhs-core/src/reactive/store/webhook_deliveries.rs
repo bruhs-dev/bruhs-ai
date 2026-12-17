@@ -54,7 +54,7 @@ pub(super) fn same_body(
     Ok(saved.as_deref() == digest.map(|bytes| bytes.as_slice()))
 }
 
-fn redact_json(value: &mut Value) {
+pub(super) fn redact_json(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (name, field) in fields {
@@ -135,9 +135,36 @@ fn fields(values: &BTreeMap<String, Vec<String>>, token: &str) -> String {
     preview(&lines.join("\n").replace(token, "[redacted]"))
 }
 
+pub(super) fn task_prompt(
+    task: &Subscription,
+    safe_body: &Value,
+    safe_request: &WebhookMetadata,
+    token: Option<&str>,
+) -> Result<RenderedWebhookPrompt, &'static str> {
+    let mut rendered = if let Some(template) = &task.webhook_prompt {
+        render_webhook_prompt(
+            template,
+            safe_body,
+            safe_request,
+            bruhs_models::Uuid::new_v4(),
+        )?
+    } else {
+        RenderedWebhookPrompt {
+            text: event_prompt(&task.source_id, &task.instructions, &safe_body.to_string()),
+            missing: Vec::new(),
+        }
+    };
+    if let Some(token) = token {
+        rendered.text = rendered.text.replace(token, "[redacted]");
+    }
+    if rendered.text.encode_utf16().count() > MAX_WEBHOOK_PROMPT_UNITS {
+        return Err(WEBHOOK_PROMPT_TOO_LONG);
+    }
+    Ok(rendered)
+}
+
 pub(in crate::reactive) struct Receipt {
     detail: WebhookDelivery,
-    compact_body: String,
     safe_body: Value,
     safe_request: WebhookMetadata,
     token: String,
@@ -191,11 +218,10 @@ impl Receipt {
                     .map(|uri| uri.replace(token, "[redacted]")),
                 raw_body: Some(body.as_bytes().to_vec()),
             },
-            safe_body: safe_body.clone(),
+            safe_body,
             token: token.to_owned(),
             verified,
             prepared: None,
-            compact_body: preview(&encode(&safe_body)?.replace(token, "[redacted]")),
             detail: WebhookDelivery {
                 summary: WebhookDeliverySummary {
                     id: bruhs_models::Uuid::new_v4().to_string(),
@@ -220,25 +246,14 @@ impl Receipt {
         &self.detail.summary.id
     }
 
-    pub(super) fn prepare_prompt(
-        &mut self,
-        template: &str,
-        body: &Value,
-        request: &WebhookMetadata,
-    ) -> Result<String, &'static str> {
-        let frame = bruhs_models::Uuid::new_v4();
-        let run = render_webhook_prompt(template, body, request, frame)?;
-        // Render the preview from redacted fields. Deleting secrets from the final
-        // string would miss structured values selected through a wildcard.
-        let safe = render_webhook_prompt(template, &self.safe_body, &self.safe_request, frame);
+    pub(super) fn prepare_prompt(&mut self, task: &Subscription) -> Result<String, &'static str> {
+        let rendered = task_prompt(task, &self.safe_body, &self.safe_request, Some(&self.token))?;
+        let text = rendered.text;
         self.prepared = Some(RenderedWebhookPrompt {
-            text: safe.map_or_else(
-                |_| "The redacted preview exceeds the display limit.".into(),
-                |p| preview(&p.text.replace(&self.token, "[redacted]")),
-            ),
-            missing: run.missing,
+            text: preview(&text),
+            missing: rendered.missing,
         });
-        Ok(run.text.replace(&self.token, "[redacted]"))
+        Ok(text)
     }
 
     pub(super) fn replace_open_preview(
@@ -285,16 +300,11 @@ impl Receipt {
                 | WebhookOutcome::Coalesced
                 | WebhookOutcome::WindowOpened
         )
-        .then(|| {
-            if let Some(prepared) = prepared {
-                detail.missing_fields = prepared.missing;
-                return prepared.text;
-            }
-            preview(&event_prompt(
-                &task.source_id,
-                &task.instructions,
-                &self.compact_body,
-            ))
+        .then_some(prepared)
+        .flatten()
+        .map(|prompt| {
+            detail.missing_fields = prompt.missing;
+            prompt.text
         });
         db.execute(
             "INSERT INTO webhook_deliveries(task,id,summary,detail) VALUES(?1,?2,?3,?4)",
