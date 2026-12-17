@@ -11,6 +11,39 @@ use std::rc::Rc;
 
 const CUSTOM: &str = " ";
 
+fn choices(tag: &str, query: &str) -> Vec<DropdownOption> {
+    let query = query.trim();
+    let exact = if query.is_empty() {
+        None
+    } else {
+        language(query)
+    };
+    let mut rows = Vec::with_capacity(LANGUAGES.len() + 1);
+    if language(tag).is_none() {
+        rows.push(DropdownOption {
+            value: CUSTOM.into(),
+            label: tag.to_owned(),
+            description: None,
+        });
+    }
+    for item in LANGUAGES {
+        let mut row = DropdownOption {
+            value: item.id.into(),
+            label: item.label.to_owned(),
+            description: None,
+        };
+        if exact.is_some_and(|hit| hit.id == item.id) {
+            if !row.matches_search(None, query) {
+                row.description = Some(format!("Fence tag {query}"));
+            }
+            rows.insert(0, row);
+        } else {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
 pub(super) fn header(
     field: &Entity<TextareaState>,
     fence: &Fence,
@@ -23,27 +56,19 @@ pub(super) fn header(
     let tag = &state.core.text[fence.tag.clone()];
     let current = language(tag);
     let value = current.map_or(CUSTOM, |l| l.id);
-    let label = current.map_or(tag, |l| l.label);
+    let label = match current {
+        None => tag.to_owned(),
+        Some(item) if tag.eq_ignore_ascii_case(item.id) || tag.eq_ignore_ascii_case(item.tag) => {
+            item.label.to_owned()
+        }
+        Some(item) => format!("{} ({tag})", item.label),
+    };
     let content = if interactive {
         let query = state.language_query(start);
         let id = SharedString::from(format!("composer-code-language-{index}"));
-        let choices = if query.is_some() {
-            let custom = current.is_none().then(|| DropdownOption {
-                value: CUSTOM.into(),
-                label: tag.to_owned(),
-                description: None,
-            });
-            custom
-                .into_iter()
-                .chain(LANGUAGES.iter().map(|l| DropdownOption {
-                    value: l.id.into(),
-                    label: l.label.to_owned(),
-                    description: None,
-                }))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let choices = query.map_or_else(Vec::new, |input| {
+            choices(tag, input.read(cx).value().as_str())
+        });
         let toggle = field.downgrade();
         let select = field.downgrade();
         let mut menu = Dropdown::new(
@@ -73,7 +98,7 @@ pub(super) fn header(
         )
         .compact()
         .start_at_selection()
-        .selection_label(label.to_owned(), None)
+        .selection_label(label, None)
         .option_mark(mark)
         .empty_label("No matching languages.");
         if let Some(query) = query {
@@ -91,7 +116,7 @@ pub(super) fn header(
             .gap_1()
             .child(mark(value))
             .text_color(crate::theme::rambutan_400())
-            .child(label.to_owned())
+            .child(label)
             .into_any_element()
     };
     FenceHeader {
@@ -179,5 +204,32 @@ impl Element for FenceHeader {
         if *visible {
             self.content.paint(window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{choices, CUSTOM};
+    #[test]
+    fn fence_language_search_prioritizes_aliases_and_retains_custom_labels() {
+        for (query, id) in [
+            ("js", "javascript"),
+            ("  PATCH ", "diff"),
+            ("ts", "typescript"),
+            ("c#", "csharp"),
+            ("txt", ""),
+        ] {
+            let options = choices("MyDSL", query);
+            let first = options
+                .iter()
+                .find(|option| option.matches_search(None, query))
+                .unwrap();
+            assert_eq!(first.value.as_ref(), id, "{query}");
+        }
+        let rows = choices("MyDSL", "");
+        assert_eq!(rows[0].label, "MyDSL");
+        assert_eq!(rows[0].value.as_ref(), CUSTOM);
+        assert_eq!(rows[1].value.as_ref(), "");
+        assert_eq!(choices("rs", "")[0].value.as_ref(), "");
     }
 }

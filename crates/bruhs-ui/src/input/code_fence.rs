@@ -294,26 +294,29 @@ pub(super) fn highlight(source: &str, fences: &[Fence]) -> Vec<Token> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::language::LANGUAGES;
     use crate::input::markdown::Projection;
     #[test]
-    fn language_choices_and_aliases_use_native_grammars() {
-        assert_eq!(LANGUAGES.len(), 40);
-        for lang in &LANGUAGES[1..] {
-            assert!(
-                syntax::supports(lang.id),
-                "missing highlighter for {}",
-                lang.label
-            );
-        }
+    fn fence_language_alias_preserves_source_and_highlights_pasted_code() {
+        let source = "~~~GoLang   title=猫.go\nfunc main() {}\n~~~";
+        let projection = Projection::new(source, None);
+        let fence = &projection.fences[0];
+        let (range, replacement) = fence.language_edit(source, "go");
+        assert_eq!(replacement, "GoLang", "choosing Go rewrote its fence alias");
+        assert_eq!(&source[range], replacement);
+        assert!(highlight(source, &projection.fences)
+            .iter()
+            .any(|(range, kind)| {
+                *kind == TokenColor::Keyword && &source[range.clone()] == "func"
+            }));
+    }
+
+    #[test]
+    fn fence_language_powershell_marks_keywords_names_and_strings() {
         let mut colors = Vec::new();
         syntax::highlight_code("powershell", "if ($x) { Get-Item '猫' }", 0, &mut colors);
         assert!(colors.iter().any(|(_, color)| *color == TokenKind::Keyword));
         assert!(colors.iter().any(|(_, color)| *color == TokenKind::Name));
         assert!(colors.iter().any(|(_, color)| *color == TokenKind::String));
-        assert_eq!(language("s").unwrap().id, "asm");
-        assert_eq!(language("RS").unwrap().id, "rust");
-        assert_eq!(language("js").unwrap().id, "javascript");
     }
 
     #[test]

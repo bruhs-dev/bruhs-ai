@@ -3072,6 +3072,24 @@ fn rich_composer_edits_the_selected_fence_language(cx: &mut gpui::TestAppContext
         assert_eq!(c.input_state.read(cx).value().as_str(), source)
     });
 
+    let alias = "~~~GoLang  title=猫.go\nfunc main() {}\n~~~";
+    chat.update_in(cx, |c, w, cx| c.set_composer_draft(alias.into(), w, cx));
+    cx.run_until_parked();
+    for (query, expected) in [
+        ("golang", alias),
+        ("js", "~~~javascript  title=猫.go\nfunc main() {}\n~~~"),
+    ] {
+        click_debug_selector(cx, "composer-code-language-0");
+        cx.simulate_input(query);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        chat.read_with(cx, |c, cx| {
+            assert_eq!(c.input_state.read(cx).value().as_str(), expected);
+            assert!(!c.input_state.read(cx).code_language_menu_open());
+        });
+    }
+
     let custom = "~~~MyDSL extra\n1\n~~~";
     chat.update_in(cx, |c, w, cx| c.set_composer_draft(custom.into(), w, cx));
     cx.run_until_parked();
