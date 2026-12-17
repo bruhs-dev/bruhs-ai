@@ -58,94 +58,24 @@ fn read_json(zip: &mut Archive<'_>, path: &str) -> Result<Value, String> {
     jsonc(&buf)
 }
 
-// Open VSX packages contribute only the workbench keys used by the
-// extension importer. Standalone local theme files use the full converter.
-fn supported_color(key: &str) -> bool {
-    matches!(
-        key,
-        "activityBar.background"
-            | "activityBarBadge.background"
-            | "badge.background"
-            | "button.background"
-            | "button.foreground"
-            | "contrastBorder"
-            | "descriptionForeground"
-            | "disabledForeground"
-            | "dropdown.background"
-            | "dropdown.border"
-            | "editor.background"
-            | "editor.foreground"
-            | "editor.findMatchBackground"
-            | "editor.findMatchForeground"
-            | "editor.findMatchHighlightBackground"
-            | "editor.findMatchHighlightForeground"
-            | "editor.selectionBackground"
-            | "editorCursor.foreground"
-            | "editorError.foreground"
-            | "editorGroup.border"
-            | "editorPane.background"
-            | "editorWarning.foreground"
-            | "editorWidget.background"
-            | "errorForeground"
-            | "focusBorder"
-            | "foreground"
-            | "input.border"
-            | "input.placeholderForeground"
-            | "list.activeSelectionBackground"
-            | "list.hoverBackground"
-            | "list.inactiveSelectionBackground"
-            | "menu.background"
-            | "panel.background"
-            | "panel.border"
-            | "progressBar.background"
-            | "quickInput.background"
-            | "scrollbarSlider.background"
-            | "sideBar.background"
-            | "sideBar.border"
-            | "sideBar.foreground"
-            | "terminal.background"
-            | "terminal.foreground"
-            | "terminal.selectionBackground"
-            | "terminalCursor.foreground"
-            | "textCodeBlock.background"
-            | "textLink.foreground"
-    )
-}
-
-fn resolve_colors(
-    zip: &mut Archive<'_>,
-    path: &str,
-    cache: &mut HashMap<String, Map<String, Value>>,
-    parents: &mut Vec<String>,
-) -> Result<Map<String, Value>, String> {
-    if parents.len() >= 8 || parents.iter().any(|s| s == path) {
-        return Err("Theme includes are cyclic or nested too deeply.".into());
+fn color_layers(zip: &mut Archive<'_>, root: &str) -> Result<Vec<Map<String, Value>>, String> {
+    let mut path = root.to_owned();
+    let mut visited = HashSet::new();
+    let mut layers = Vec::new();
+    loop {
+        if visited.len() >= 8 || !visited.insert(path.clone()) {
+            return Err("Theme includes are cyclic or nested too deeply.".into());
+        }
+        let mut document = read_json(zip, &path)?;
+        if let Some(colors) = document.get_mut("colors").and_then(Value::as_object_mut) {
+            colors.retain(|_, value| value.as_str().is_some_and(|s| s.len() <= 128));
+            layers.push(std::mem::take(colors));
+        }
+        let Some(parent) = document["include"].as_str() else {
+            return Ok(layers);
+        };
+        path = relative_path(parent, &path)?;
     }
-    if let Some(value) = cache.get(path) {
-        return Ok(value.clone());
-    }
-    if cache.len() + parents.len() >= 320 {
-        return Err("The extension references too many files.".into());
-    }
-    let json = read_json(zip, path)?;
-    let mut colors = if let Some(include) = json["include"].as_str() {
-        parents.push(path.into());
-        let merged = resolve_colors(zip, &relative_path(include, path)?, cache, parents)?;
-        parents.pop();
-        merged
-    } else {
-        Map::new()
-    };
-    if let Some(child) = json["colors"].as_object() {
-        colors.extend(
-            child
-                .iter()
-                .filter(|(k, v)| supported_color(k) && v.as_str().is_some_and(|s| s.len() <= 128))
-                .map(|(k, v)| (k.clone(), v.clone())),
-        );
-    }
-    cache.insert(path.into(), colors.clone());
-    Ok(colors)
 }
 
 // Bound the central directory before the ZIP reader allocates its index.
@@ -211,7 +141,6 @@ pub(super) fn convert(ext: &Extension, bytes: &[u8]) -> Result<Vec<Arc<Installed
         return Err("The extension contains too many themes.".into());
     }
     let id = ext.id.to_lowercase();
-    let mut cache = HashMap::new();
     let mut seen_paths = HashMap::<String, usize>::new();
     let mut ids = Vec::new();
     let mut parsed = Vec::new();
@@ -220,7 +149,7 @@ pub(super) fn convert(ext: &Extension, bytes: &[u8]) -> Result<Vec<Arc<Installed
             item["path"].as_str().ok_or("Missing theme path.")?,
             "extension/",
         )?;
-        let colors = resolve_colors(&mut zip, &path, &mut cache, &mut Vec::new())?;
+        let layers = color_layers(&mut zip, &path)?;
         let label = item["label"]
             .as_str()
             .map(str::trim)
@@ -233,8 +162,10 @@ pub(super) fn convert(ext: &Extension, bytes: &[u8]) -> Result<Vec<Arc<Installed
             Some("hc-light") => "hc-light",
             _ => "",
         };
-        let source = serde_json::json!({"colors":colors,"type":mode,"displayName":label});
-        let theme = InstalledTheme::try_from(vscode::convert(&source)?)?;
+        let file = vscode::from_workbench(vscode::display_name(label), mode, |key| {
+            layers.iter().find_map(|colors| colors.get(key)?.as_str())
+        })?;
+        let theme = InstalledTheme::try_from(file)?;
         let count = seen_paths.entry(path.clone()).or_default();
         let key = if *count == 0 {
             path.clone()

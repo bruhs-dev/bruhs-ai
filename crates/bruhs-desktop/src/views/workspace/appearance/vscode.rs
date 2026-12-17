@@ -43,21 +43,28 @@ pub(super) fn display_name(raw: &str) -> String {
 }
 
 pub(super) fn convert(value: &Value) -> Result<ThemeFile, String> {
-    let colors = &value["colors"];
-    let source = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|key| source_color(colors[*key].as_str()?))
-    };
+    let name = ["displayName", "name"]
+        .iter()
+        .filter_map(|key| value[*key].as_str())
+        .map(display_name)
+        .find(|n| !n.is_empty())
+        .unwrap_or_default();
+    from_workbench(name, value["type"].as_str().unwrap_or_default(), |key| {
+        value["colors"][key].as_str()
+    })
+}
+
+pub(super) fn from_workbench<'a>(
+    name: String,
+    kind: &str,
+    color: impl Fn(&str) -> Option<&'a str>,
+) -> Result<ThemeFile, String> {
+    let source = |keys: &[&str]| keys.iter().find_map(|key| source_color(color(key)?));
     let over = |bg: Rgb, keys: &[&str]| source(keys).map(|(fg, alpha)| bg.mix(fg, alpha).rounded());
     let (canvas, _) = source(&["editor.background", "editorPane.background"])
         .ok_or("The VS Code theme needs an editor.background color.")?;
     let canvas = canvas.rounded();
-    let mode = match value["type"]
-        .as_str()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    let mode = match kind.to_ascii_lowercase().as_str() {
         "light" | "hc-light" => ThemeMode::Light,
         "dark" | "hc-black" => ThemeMode::Dark,
         _ if canvas.dark() => ThemeMode::Dark,
@@ -242,12 +249,11 @@ pub(super) fn convert(value: &Value) -> Result<ThemeFile, String> {
             .unwrap_or(roles[role]);
         roles.insert(role, color.lch().ink_on(canvas, 4.5, canvas.dark()));
     }
-    let name = ["displayName", "name"]
-        .iter()
-        .filter_map(|key| value[*key].as_str())
-        .map(display_name)
-        .find(|n| !n.is_empty())
-        .unwrap_or_else(|| "VS Code theme".into());
+    let name = if name.is_empty() {
+        "VS Code theme".into()
+    } else {
+        name
+    };
     let mut id = identifier(&name);
     if reserved(&id) {
         id.push_str("-vscode");
