@@ -9,6 +9,7 @@ from pathlib import Path
 import random
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -227,7 +228,11 @@ def run(args, folder, report):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["held-out"]:
+        import held_out_repairs
+        sys.exit(held_out_repairs.main(sys.argv[2:], api))
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog="For multi-file repairs run rust_campaign.py held-out --help.")
     parser.add_argument("--model", action="append", required=True, help="installed local Ollama tag")
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--repeats", type=int, choices=range(1, 21), default=2)

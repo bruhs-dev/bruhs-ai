@@ -1,0 +1,38 @@
+--- a/account.rs
++++ b/account.rs
+@@ -2,6 +2,7 @@
+
+ pub struct Plan {
+     at: u64,
++    caught_up: Option<u64>,
+     inputs: Inputs,
+ }
+
+@@ -9,11 +10,17 @@
+     pub fn new(now: u64, outcome: Outcome, inputs: Inputs) -> Self {
+         Self {
+             at: now.saturating_add(pace::wait(outcome, &inputs)),
++            caught_up: matches!(outcome, Outcome::CaughtUp).then_some(now),
+             inputs,
+         }
+     }
+
+     pub fn inputs_changed(&mut self, inputs: Inputs) {
++        if inputs.active && !self.inputs.active {
++            if let Some(since) = self.caught_up {
++                self.at = self.at.min(since.saturating_add(pace::tier(&inputs)));
++            }
++        }
+         self.inputs = inputs;
+     }
+
+--- a/pace.rs
++++ b/pace.rs
+@@ -1,6 +1,6 @@
+ use crate::{Inputs, Outcome};
+
+-fn tier(inputs: &Inputs) -> u64 {
++pub(crate) fn tier(inputs: &Inputs) -> u64 {
+     match (inputs.active, inputs.on_battery) {
+         (true, false) => 60,
+         (true, true) => 120,

@@ -1,0 +1,7 @@
+{
+  "fix": "91b695ce509ddd2267ac732606018271616581c5",
+  "task": "Opening a background mailbox can leave it waiting for the entire background interval. On an inactive-to-active transition, shorten a caught-up deadline to at most one active tier after the last successful check, using the current power state and the shared tier policy. Never postpone an earlier deadline or shorten a throttled retry. Do not reschedule on other input changes. Preserve the public constructor, inputs_changed and deadline methods. All times are synthetic seconds.",
+  "scope": ["account.rs", "pace.rs"],
+  "broken": ["opening_on_ac", "opening_on_battery", "reactivation"],
+  "guards": ["throttle_floor", "keep_earlier", "background_tiers", "already_active"]
+}

@@ -1,0 +1,50 @@
+--- a/notifications.rs
++++ b/notifications.rs
+@@ -2,7 +2,6 @@
+
+ pub struct NotificationForm {
+     pub base: NotificationSettings,
+-    pub dirty: bool,
+     pub system_notify: bool,
+     pub system_ask: bool,
+     pub quiet: bool,
+@@ -22,7 +21,6 @@
+             system_ask: base.system_ask,
+             quiet: base.quiet_hours.is_some(),
+             base,
+-            dirty: false,
+             start,
+             end,
+             time_zone,
+@@ -31,7 +29,6 @@
+
+     pub fn toggle_updates(&mut self) {
+         self.system_notify = !self.system_notify;
+-        self.dirty = true;
+     }
+
+     pub fn settings(&self) -> NotificationSettings {
+@@ -46,7 +43,11 @@
+         }
+     }
+
++    pub fn has_changes(&self) -> bool {
++        self.settings() != self.base
++    }
++
+     pub fn can_save(&self, busy: bool) -> bool {
+-        !busy
++        !busy && self.has_changes()
+     }
+ }
+--- a/reactive_automations.rs
++++ b/reactive_automations.rs
+@@ -9,7 +9,7 @@
+         if self
+             .notify_form
+             .as_ref()
+-            .is_some_and(|form| !form.dirty && Some(&form.base) != settings)
++            .is_some_and(|form| Some(&form.base) != settings && !form.has_changes())
+         {
+             self.notify_form = None;
+         }

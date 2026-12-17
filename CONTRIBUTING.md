@@ -459,6 +459,12 @@ workflow results, chosen edits, grades, false claims, tokens and inference
 time. Local inference has no provider fee. Record hardware and energy costs
 separately if needed. Use held-out tasks before changing a default model.
 
+For [held-out multi-file repairs](bench/repairs/README.md), start with
+`python3 scripts/rust_campaign.py held-out --verify`. It reproduces three
+historical bugs, checks the reference fixes and exports the author tasks.
+Use `held-out --submission FILE` to grade recorded answers offline. Live
+inference requires explicit approval and `--approve-live`.
+
 ### Performance checks
 
 ```sh

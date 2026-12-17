@@ -1,0 +1,7 @@
+{
+  "fix": "0672da9c19151b4639d45fdd37505f1d57984bbe",
+  "task": "Refreshing notification preferences loses pending text edits and keeps reverted edits. Save should only be enabled for effective changes when idle. On refresh discard a form only when the server's settings differ from its base and it has no effective changes. Preserve trimming, quiet-hours behavior and the existing public methods. The internal dirty flag may be removed.",
+  "scope": ["notifications.rs", "reactive_automations.rs"],
+  "broken": ["pending_text", "reverted_toggle", "normalized_changes"],
+  "guards": ["busy_guard", "retain_toggle", "refresh_clean"]
+}

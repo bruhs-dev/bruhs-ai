@@ -1,0 +1,7 @@
+{
+  "fix": "3d6f9ffe71a0dce5cda4b351c689e7a032441982",
+  "task": "An accepted calendar change reappears as a local edit at the next sync. Preserve the provider update time from detection and cap it at the last completed sync for that event's calendar. For older conflicts without a remote stamp use the completed sync or, if missing, creation time. A successful acceptance must invalidate search exactly once. Preserve event matching, times, titles and notes. Keep the signatures of detected and accept_remote_event.",
+  "scope": ["scheduling.rs", "meetings_hub.rs"],
+  "broken": ["unfinished_sync", "provider_stamp", "legacy_conflict", "refresh_search"],
+  "guards": ["apply_fields", "unknown_event"]
+}

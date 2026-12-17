@@ -1,0 +1,57 @@
+--- a/scheduling.rs
++++ b/scheduling.rs
+@@ -10,6 +10,7 @@
+ pub struct RemoteEventDetail {
+     pub title: String,
+     pub notes: Option<String>,
++    pub updated_at: Option<i64>,
+ }
+
+ impl SchedulingConflict {
+@@ -21,17 +22,24 @@
+             remote: Some(RemoteEventDetail {
+                 title: remote.title.clone(),
+                 notes: remote.notes.clone(),
++                updated_at: Some(remote.updated_at),
+             }),
+         }
+     }
+
+-    pub fn apply_remote(&self, event: &mut CalendarEvent, now_ms: i64) {
++    pub fn apply_remote(&self, event: &mut CalendarEvent, last_synced_at: Option<i64>) {
+         event.start_at_ms = self.remote_start_at_ms;
+         event.end_at_ms = self.remote_end_at_ms;
+         if let Some(remote) = &self.remote {
+             event.title.clone_from(&remote.title);
+             event.notes.clone_from(&remote.notes);
+         }
+-        event.updated_at = now_ms;
++        let stamp = self.remote.as_ref().and_then(|remote| remote.updated_at);
++        event.updated_at = match (stamp, last_synced_at) {
++            (Some(stamp), Some(synced)) => stamp.min(synced),
++            (Some(stamp), None) => stamp,
++            (None, Some(synced)) => synced,
++            (None, None) => event.created_at,
++        };
+     }
+ }
+--- a/meetings_hub.rs
++++ b/meetings_hub.rs
+@@ -8,13 +8,15 @@
+ }
+
+ impl MeetingsHub {
+-    pub fn accept_remote_event(&mut self, conflict: &SchedulingConflict, now_ms: i64) {
++    pub fn accept_remote_event(&mut self, conflict: &SchedulingConflict, _now_ms: i64) {
+         if let Some(event) = self
+             .google_events
+             .iter_mut()
+             .find(|event| event.id == conflict.event_id)
+         {
+-            conflict.apply_remote(event, now_ms);
++            let synced = self.completed_syncs.get(&event.calendar_id).copied();
++            conflict.apply_remote(event, synced);
++            self.search_revision += 1;
+         }
+     }
+ }
