@@ -507,7 +507,6 @@ impl Live {
                 if self.can_change_project(thread.key) {
                     "Folder unavailable · Choose a project folder to continue"
                 } else if !self.switchable {
-                    // A fixed launcher owns its directory, so only restoring it helps.
                     "Folder unavailable · Restore the folder to continue"
                 } else if running {
                     "Folder unavailable · Interrupt the reply to change folders"

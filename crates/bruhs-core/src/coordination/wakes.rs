@@ -44,9 +44,7 @@ fn categories(event: &WatchEvent) -> Vec<WakeKind> {
 
 pub(super) fn event_prompt(event: &WatchEvent) -> Result<(String, String), CoordinationError> {
     let raw=serde_json::json!({"id":event.id,"watch_id":event.watch_id,"number":event.number,"title":event.title,"reasons":event.reasons,"url":event.url,"created_at_ms":event.created_at_ms}).to_string();
-    // Stored digests predate escaping, so redelivery compares the raw JSON.
     let digest = format!("{:x}", Sha256::digest(raw.as_bytes()));
-    // PR titles come from the forge, so escape what an agent could treat as syntax.
     let reference = bruhs_models::prompt_data::escape_json(&raw);
     // This notification is metadata, not a comment-body or patch transport.
     if reference.len() > bruhs_models::mobile::TEXT_BYTES {

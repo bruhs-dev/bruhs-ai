@@ -51,7 +51,6 @@ fn wake_prompt_encodes_pr_metadata_without_agent_syntax_and_keeps_the_stored_dig
         "title": notice.title, "reasons": notice.reasons, "url": notice.url,
         "created_at_ms": notice.created_at_ms,
     });
-    // Redelivered events are compared with digests saved by earlier versions.
     assert_eq!(
         digest,
         format!("{:x}", Sha256::digest(raw.to_string().as_bytes()))
