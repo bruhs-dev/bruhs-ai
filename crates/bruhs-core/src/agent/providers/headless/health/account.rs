@@ -1,4 +1,9 @@
 //! Explicit sign-in for a saved ACP provider on this device.
+//!
+//! Methods, `authenticate` and `logout` follow the ACP authentication spec
+//! (<https://agentclientprotocol.com/protocol/v1/authentication>). Whether the
+//! user signed in is Bruhs's own record; the `confirmation` module says what it is
+//! bound to.
 use bruhs_models::agent_extensions::{valid_environment_name, AcpInstance};
 use serde_json::{json, Value};
 use std::{io, path::Path, process::Stdio, time::Duration};
@@ -382,101 +387,57 @@ async fn terminal(
         .await
         .map_err(|_| io::Error::other("Sign-in closed."))?;
     if !exit.await.unwrap_or(false) {
-        return Err(io::Error::other(
-            "The provider login command did not finish successfully.",
-        ));
+        return Err(login_unfinished(&instance.name));
     }
     Ok(())
 }
 
-// A successful session alone can also mean that the provider allows anonymous access.
-struct Confirmation {
-    path: std::path::PathBuf,
-    binding: String,
+mod confirmation;
+use confirmation::Confirmation;
+
+/// The terminal sign-in method ran the agent's own command, which exited
+/// without success: the user closed it, or the command failed.
+fn login_unfinished(name: &str) -> io::Error {
+    io::Error::other(format!(
+        "The {name} sign-in command exited before sign-in finished. Choose the method again and complete the steps in the terminal."
+    ))
 }
-impl Confirmation {
-    fn new(instance: &AcpInstance) -> io::Result<Self> {
-        use sha2::{Digest, Sha256};
-        let id = Sha256::digest(instance.id.as_bytes());
-        let profiles = [
-            "HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "XDG_STATE_HOME",
-            "APPDATA",
-            "LOCALAPPDATA",
-        ]
-        .map(std::env::var_os);
-        let secrets = crate::secret_sources::load()?;
-        let target = format!("acp/{}", instance.id);
-        let bindings: Vec<_> = secrets
-            .bindings
-            .iter()
-            .filter(|b| b.target == target)
-            .map(|b| (b, secrets.sources.get(&b.source)))
-            .collect();
-        let binding = Sha256::digest(serde_json::to_vec(&(
-            instance.executable(),
-            &instance.args,
-            &instance.environment,
-            &instance.registry,
-            bindings,
-            profiles,
-        ))?);
-        let path = crate::agent_extensions::directory()?
-            .join("acp-auth")
-            .join(format!("{id:x}"));
-        Ok(Self {
-            path,
-            binding: format!("{binding:x}"),
-        })
+/// Account actions apply only to an agent Bruhs starts itself and that is
+/// turned on.
+fn startable(instance: &AcpInstance) -> io::Result<()> {
+    let name = &instance.name;
+    if instance.driver.is_some() {
+        return Err(io::Error::other(format!(
+            "{name} signs in through its own command line tool. Sign in there, then reopen Manage sign-in."
+        )));
     }
-    fn lock(&self) -> io::Result<std::fs::File> {
-        crate::agent_extensions::private_directory(self.path.parent().expect("auth directory"))?;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.path.with_extension("lock"))?;
-        file.try_lock().map_err(|e| match e {
-            std::fs::TryLockError::WouldBlock => {
-                io::Error::other("Another sign-in operation is running for this provider.")
-            }
-            std::fs::TryLockError::Error(e) => e,
-        })?;
-        Ok(file)
+    if !instance.enabled {
+        return Err(io::Error::other(format!(
+            "{name} is turned off. Turn it on in the Providers settings, then sign in."
+        )));
     }
-    fn confirmed(&self) -> bool {
-        std::fs::read_to_string(&self.path).is_ok_and(|v| v == self.binding)
-    }
-    fn set(&self, value: bool) -> io::Result<()> {
-        if !value {
-            if self.confirmed() {
-                std::fs::remove_file(&self.path)?;
-            }
-            return Ok(());
-        }
-        use std::io::Write;
-        let dir = self.path.parent().expect("auth directory");
-        crate::agent_extensions::private_directory(dir)?;
-        let mut file = bruhs_os::temp::NamedTempFile::new_in(dir)?;
-        file.write_all(self.binding.as_bytes())?;
-        file.persist(&self.path)?;
-        Ok(())
-    }
+    Ok(())
 }
+/// The chosen method was listed when the page opened but not by this launch.
+fn method_gone(name: &str) -> io::Error {
+    io::Error::other(format!(
+        "{name} stopped offering this sign-in method. Reopen Manage sign-in to see the methods it offers now."
+    ))
+}
+/// What to save after an account action, or `None` to keep what is saved.
+/// Discovery never saves a sign-in: its session may be anonymous. It clears
+/// one only when the agent refuses the session outright.
+fn saved_state(explicit: bool, ready: bool, notice: bool) -> Option<bool> {
+    (explicit || (!ready && !notice)).then_some(ready)
+}
+
 pub async fn run(id: &str, action: Action, events: mpsc::Sender<Event>) -> io::Result<Account> {
     let instance = crate::agent_extensions::load_config()?
         .acp
         .into_iter()
         .find(|i| i.id == id)
         .ok_or_else(|| io::Error::other("This provider was removed."))?;
-    if instance.driver.is_some() || !instance.enabled {
-        return Err(io::Error::other(
-            "Enable this ACP provider before signing in.",
-        ));
-    }
+    startable(&instance)?;
     let dir = bruhs_os::temp::tempdir()?;
     let cwd = dir.path();
     let marker = Confirmation::new(&instance)?;
@@ -504,17 +465,16 @@ pub async fn run(id: &str, action: Action, events: mpsc::Sender<Event>) -> io::R
             false
         }
         Action::SignIn(id) => {
-            let method = advertised.iter().find(|m| m.id == id).ok_or_else(|| {
-                io::Error::other("The agent no longer advertises this sign-in method.")
-            })?;
+            let method = advertised
+                .iter()
+                .find(|m| m.id == id)
+                .ok_or_else(|| method_gone(&instance.name))?;
             match method.kind {
                 Kind::Terminal => {
                     let raw = conn.initialized["authMethods"]
                         .as_array()
                         .and_then(|methods| methods.iter().find(|m| m["id"] == id))
-                        .ok_or_else(|| {
-                            io::Error::other("The agent no longer advertises this sign-in method.")
-                        })?
+                        .ok_or_else(|| method_gone(&instance.name))?
                         .clone();
                     drop(conn);
                     terminal(&instance, cwd, &raw, &events).await?;
@@ -545,8 +505,8 @@ pub async fn run(id: &str, action: Action, events: mpsc::Sender<Event>) -> io::R
             true
         }
     };
-    if explicit || (!ready && notice.is_none()) {
-        marker.set(ready)?;
+    if let Some(value) = saved_state(explicit, ready, notice.is_some()) {
+        marker.set(value)?;
     }
     let website = if advertised.is_empty() {
         instance
@@ -564,4 +524,74 @@ pub async fn run(id: &str, action: Action, events: mpsc::Sender<Event>) -> io::R
         logout,
         ready,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent() -> AcpInstance {
+        let mut agent = AcpInstance::kiro("demo".into(), "Demo Agent".into(), "demo-agent");
+        agent.driver = None;
+        agent
+    }
+
+    fn plain(text: &str) {
+        for mark in ['\u{2014}', '\u{2013}', '\u{2022}', '\u{00b7}'] {
+            assert!(!text.contains(mark), "{text:?} uses {mark:?}");
+        }
+        assert!(text.ends_with('.'), "{text:?}");
+    }
+
+    #[test]
+    fn a_turned_off_provider_says_where_to_turn_it_on() {
+        let mut off = agent();
+        off.enabled = false;
+        let text = startable(&off).expect_err("off").to_string();
+        assert_eq!(
+            text,
+            "Demo Agent is turned off. Turn it on in the Providers settings, then sign in."
+        );
+        plain(&text);
+        assert!(startable(&agent()).is_ok());
+    }
+
+    #[test]
+    fn a_built_in_driver_points_to_its_own_sign_in() {
+        let kiro = AcpInstance::kiro("kiro".into(), "Kiro".into(), "");
+        let text = startable(&kiro).expect_err("driver").to_string();
+        assert_eq!(
+            text,
+            "Kiro signs in through its own command line tool. Sign in there, then reopen Manage sign-in."
+        );
+        plain(&text);
+    }
+
+    #[test]
+    fn sign_in_failures_say_what_happened_and_what_to_do() {
+        let unfinished = login_unfinished("Demo Agent").to_string();
+        assert_eq!(
+            unfinished,
+            "The Demo Agent sign-in command exited before sign-in finished. Choose the method again and complete the steps in the terminal."
+        );
+        plain(&unfinished);
+        let gone = method_gone("Demo Agent").to_string();
+        assert_eq!(
+            gone,
+            "Demo Agent stopped offering this sign-in method. Reopen Manage sign-in to see the methods it offers now."
+        );
+        plain(&gone);
+    }
+
+    #[test]
+    fn only_an_explicit_sign_in_saves_a_confirmation() {
+        // A session that opens on discovery may be anonymous: keep what is saved.
+        assert_eq!(saved_state(false, true, false), None);
+        // A refused session on discovery clears an old confirmation.
+        assert_eq!(saved_state(false, false, false), Some(false));
+        // A discovery that failed for another reason proves nothing either way.
+        assert_eq!(saved_state(false, false, true), None);
+        assert_eq!(saved_state(true, true, false), Some(true));
+        assert_eq!(saved_state(true, false, false), Some(false));
+    }
 }
