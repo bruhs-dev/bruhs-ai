@@ -60,6 +60,40 @@ impl Syntax {
         }
     }
 
+    fn macro_docs(&mut self, rules: TokenStream) {
+        let mut tokens = rules.into_iter();
+        while let Some(token) = tokens.next() {
+            if !matches!(token, TokenTree::Punct(p) if p.as_char() == '=')
+                || !matches!(tokens.next(), Some(TokenTree::Punct(p)) if p.as_char() == '>')
+            {
+                continue;
+            }
+            let Some(TokenTree::Group(body)) = tokens.next() else {
+                continue;
+            };
+            let mut attrs = Vec::new();
+            let mut body = body.stream().into_iter().peekable();
+            while let Some(token) = body.next() {
+                match token {
+                    TokenTree::Punct(p) if p.as_char() == '#' => {
+                        if let Some(TokenTree::Group(group)) = body.next() {
+                            if matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(id)) if id == "doc")
+                            {
+                                attrs.push(p.span().byte_range().start);
+                            }
+                        }
+                    }
+                    TokenTree::Ident(id)
+                        if id == "pub" && matches!(body.peek(), Some(TokenTree::Ident(_))) =>
+                    {
+                        self.public_docs.extend(attrs.drain(..));
+                    }
+                    _ => attrs.clear(),
+                }
+            }
+        }
+    }
+
     fn items(&mut self, items: &[Item]) {
         let private_types: HashSet<_> = items
             .iter()
@@ -79,8 +113,11 @@ impl Syntax {
                 Item::Type(i) if public(&i.vis) => self.docs(&i.attrs),
                 Item::Use(i) if public(&i.vis) => self.docs(&i.attrs),
                 Item::TraitAlias(i) if public(&i.vis) => self.docs(&i.attrs),
-                Item::Macro(i) if i.attrs.iter().any(|a| a.path().is_ident("macro_export")) => {
-                    self.docs(&i.attrs)
+                Item::Macro(i) if i.mac.path.is_ident("macro_rules") => {
+                    if i.attrs.iter().any(|a| a.path().is_ident("macro_export")) {
+                        self.docs(&i.attrs);
+                    }
+                    self.macro_docs(i.mac.tokens.clone());
                 }
                 Item::Mod(i) if public(&i.vis) => {
                     self.docs(&i.attrs);

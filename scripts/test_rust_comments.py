@@ -110,6 +110,25 @@ impl Internal {
 """)
         self.assertIn("src/lib.rs:3:", self.lint("--base", self.base))
 
+    def test_macro_rules_allows_docs_on_public_items_only(self):
+        self.write("src/lib.rs", """macro_rules! catalog {
+    ($($name:ident),*) => {
+        /// Shared icons.
+        #[derive(Clone)]
+        pub enum Icon { $($name),* }
+        /// Local details.
+        pub(crate) fn internal() {}
+        /// Private.
+        fn private() {}
+        // TODO change this
+    };
+}
+""")
+        errors = self.lint("--base", self.base)
+        self.assertNotIn("src/lib.rs:3:", errors)
+        for line in (6, 8, 10):
+            self.assertIn(f"src/lib.rs:{line}:", errors)
+
     def test_public_api_legal_safety_and_literals(self):
         self.write("src/lib.rs", r'''//! Library API.
 // SPDX-License-Identifier: MIT
