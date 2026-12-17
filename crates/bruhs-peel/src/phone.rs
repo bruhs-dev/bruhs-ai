@@ -56,6 +56,7 @@ pub enum Command {
     PairPrompts,
     PairApprovals,
     PairReviews,
+    PairDiff,
     PairTerminal { input: bool },
     Copy,
     Cancel,
@@ -77,6 +78,7 @@ pub struct Status {
     pub remote: bool,
     pub offering_prompts: bool,
     pub offering_approvals: bool,
+    pub offering_diff: bool,
     pub offering_terminal: Option<bool>,
     pub available: bool,
     pub busy: bool,
@@ -122,6 +124,10 @@ impl Workspace<'_> {
         let thread = self.sidebar.threads.get(id)?;
         (self.sidebar.phone_visible(id) && self.sidebar.live.as_ref()?.phone_ready(thread))
             .then(|| thread.reply.project_path())
+    }
+
+    pub fn diff_project(&self, thread: &str) -> Option<&str> {
+        self.project(thread)
     }
 
     pub fn load_models(

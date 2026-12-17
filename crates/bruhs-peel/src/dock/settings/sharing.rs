@@ -341,6 +341,7 @@ impl Page {
                     | Command::PairPrompts
                     | Command::PairApprovals
                     | Command::PairReviews
+                    | Command::PairDiff
                     | Command::PairTerminal { .. } => false,
                     Command::Stop => status.running,
                     Command::Copy | Command::Cancel => status.running && status.offering,
