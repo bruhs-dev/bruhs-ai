@@ -11,7 +11,7 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
-- On macOS, new worktrees reuse cached copies of committed files by default, including in untrusted projects with Git hooks disabled. Turn off **Fast worktree checkout** in Settings → Labs to clear the cache.
+- On macOS, new worktrees start as copies of files Bruhs already checked out, when the copy matches what Git would write: same files, permissions and hooks. Turn off **Reuse worktree files** in Settings → Labs to use plain Git and delete the copies. Copies kept by earlier builds are deleted.
 
 - On desktop, check the project and branch above your draft, adjust reasoning effort beside the model, and see what each access mode allows for the selected provider. Thread titles come first in the sidebar. Change summaries show two files up front, with the full list and diff a click away.
 

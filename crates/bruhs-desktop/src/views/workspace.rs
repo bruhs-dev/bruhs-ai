@@ -1832,7 +1832,7 @@ pub struct Workspace {
     settings_advanced: std::collections::BTreeSet<&'static str>,
     location_busy: bool,
     #[cfg(target_os = "macos")]
-    fast_checkout: labs::FastCheckout,
+    worktree_reuse: labs::WorktreeReuse,
     branch_prefix_input: Entity<InputState>,
     branch_instructions_input: Entity<TextareaState>,
     branch_editor_scope: String,
@@ -3315,7 +3315,7 @@ impl Workspace {
                 .map(|s| s.worktree_retention)
                 .unwrap_or_default(),
             #[cfg(target_os = "macos")]
-            fast_checkout: Default::default(),
+            worktree_reuse: Default::default(),
             worktree_location: None,
             location_error: None,
             location_busy: false,

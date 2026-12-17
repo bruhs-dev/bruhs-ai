@@ -47,16 +47,21 @@ pub(super) fn folder<'a>(thread: &'a DesktopThread, cx: &'a App) -> &'a str {
     }
 }
 
+/// The "Reuse worktree files" switch. The setting lives in bruhs-core so the
+/// task host reads the same choice.
+#[cfg(target_os = "macos")]
+const WORKTREE_REUSE: &str = "Reuse worktree files";
+
 #[cfg(target_os = "macos")]
 #[derive(Default)]
-pub(super) struct FastCheckout {
+pub(super) struct WorktreeReuse {
     enabled: bool,
     saving: bool,
     error: Option<String>,
 }
 
 #[cfg(target_os = "macos")]
-impl FastCheckout {
+impl WorktreeReuse {
     pub(super) fn refresh(&mut self) {
         if !self.saving {
             self.enabled = bruhs_core::git::checkout_cache::enabled();
@@ -67,13 +72,13 @@ impl FastCheckout {
 
 impl Workspace {
     #[cfg(target_os = "macos")]
-    fn toggle_fast_checkout(&mut self, cx: &mut Context<'_, Self>) {
-        if self.fast_checkout.saving {
+    fn toggle_worktree_reuse(&mut self, cx: &mut Context<'_, Self>) {
+        if self.worktree_reuse.saving {
             return;
         }
-        let enabled = !self.fast_checkout.enabled;
-        self.fast_checkout.saving = true;
-        self.fast_checkout.error = None;
+        let enabled = !self.worktree_reuse.enabled;
+        self.worktree_reuse.saving = true;
+        self.worktree_reuse.error = None;
         let save = crate::app_state::spawn_tokio(
             cx,
             bruhs_core::git::checkout_cache::set_enabled(enabled),
@@ -81,13 +86,14 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = save.await;
             let _ = this.update(cx, |this, cx| {
-                this.fast_checkout.saving = false;
+                let reuse = &mut this.worktree_reuse;
+                reuse.saving = false;
                 match result {
-                    Ok(()) => this.fast_checkout.enabled = enabled,
+                    Ok(()) => reuse.enabled = enabled,
                     Err(error) => {
-                        this.fast_checkout.enabled = bruhs_core::git::checkout_cache::enabled();
-                        this.fast_checkout.error =
-                            Some(format!("Could not change fast checkout. {error}"));
+                        reuse.enabled = bruhs_core::git::checkout_cache::enabled();
+                        reuse.error =
+                            Some(format!("Could not change worktree file reuse. {error}"));
                     }
                 }
                 cx.notify();
@@ -184,24 +190,23 @@ impl Workspace {
             ),
         );
         #[cfg(target_os = "macos")]
-        rows.push(
-            self.settings_row(
-                "labs-worktree-fast-checkout",
-                "Fast worktree checkout",
-                self.fast_checkout
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "Clone new worktrees from a local APFS cache.".to_owned()),
-                settings_ui::switch(
-                    "labs-toggle-fast-checkout",
-                    self.fast_checkout.enabled,
-                    self.fast_checkout.saving,
-                    "Fast worktree checkout",
-                    cx,
-                    |this, _, cx| this.toggle_fast_checkout(cx),
-                ),
+        rows.push(self.settings_row(
+            "labs-worktree-reuse",
+            WORKTREE_REUSE,
+            self.worktree_reuse.error.clone().unwrap_or_else(|| {
+                "New worktrees start as copies of files Bruhs already checked out. \
+                     Turning this off deletes the copies."
+                    .to_owned()
+            }),
+            settings_ui::switch(
+                "labs-toggle-worktree-reuse",
+                self.worktree_reuse.enabled,
+                self.worktree_reuse.saving,
+                WORKTREE_REUSE,
+                cx,
+                |this, _, cx| this.toggle_worktree_reuse(cx),
             ),
-        );
+        ));
         rows
     }
 }
@@ -301,5 +306,24 @@ mod tests {
             assert_eq!(w.settings_section, SettingsSection::Devices);
             assert!(w.settings_search_anchor.is_some());
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn labs_search_finds_the_worktree_file_reuse_switch(cx: &mut gpui::TestAppContext) {
+        use super::super::SettingsSection;
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(&super::super::OpenSettings, window, cx);
+            w.settings_search.update(cx, |input, cx| {
+                input.set_value("reuse worktree files", window, cx)
+            });
+            w.refresh_settings_search(cx);
+            assert!(!w.settings_search_results.is_empty());
+            w.open_settings_hit(0, window, cx);
+            assert_eq!(w.settings_section, SettingsSection::Labs);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("labs-toggle-worktree-reuse").is_some());
     }
 }

@@ -645,7 +645,7 @@ impl Workspace {
         }
         #[cfg(target_os = "macos")]
         if section == SettingsSection::Labs {
-            self.fast_checkout.refresh();
+            self.worktree_reuse.refresh();
         }
         if section == SettingsSection::Keyboard {
             self.refresh_keymap_file(cx);
