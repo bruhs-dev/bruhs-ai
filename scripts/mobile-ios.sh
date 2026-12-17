@@ -66,7 +66,8 @@ if [[ "$mode" != sim ]]; then
         -o "$notices" crates/bruhs-mobile/ios/notices.hbs
     for license in LICENSE third_party/unicode/LICENSE third_party/gpui-ios/LICENSE-APACHE crates/bruhs-ui/assets/BRUHS-LICENSE \
         crates/bruhs-ui/assets/icons/LICENSE-LUCIDE packaging/licenses/octicons-LICENSE \
-        crates/bruhs-models/assets/app-logos/LICENSE crates/bruhs-desktop/assets/fonts/LICENSE; do
+        crates/bruhs-models/assets/app-logos/LICENSE crates/bruhs-desktop/assets/fonts/LICENSE \
+        packaging/licenses/t3code-LICENSE; do
         printf '\n%s\n\n' "$license" >>"$notices"
         cat "$license" >>"$notices"
     done

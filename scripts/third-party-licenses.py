@@ -94,6 +94,12 @@ def generate(destination):
     section("Fluent UI System Icons", "MIT", "Assets", "packaging/licenses/fluentui-system-icons-LICENSE",
             "https://github.com/microsoft/fluentui-system-icons")
 
+    sections.append("\nAdapted source\n--------------\n")
+    # Parts of Bruhs were adapted from T3 Code; BNLE-123 tracks rebuilding them
+    # independently. Keep this notice while any adapted material ships.
+    section("T3 Code", "MIT", "Source", "packaging/licenses/t3code-LICENSE",
+            "https://github.com/pingdotgg/t3code")
+
     entries = sorted(components.values(), key=lambda e: (e["name"].casefold(), e["version"] or "", e["bundle"]))
     catalog = dict(entries=entries, texts=list(texts))
     destination.write_text("".join(sections))

@@ -52,6 +52,22 @@ class EmbeddedNoticesTests(unittest.TestCase):
                 self.assertEqual(catalog["texts"][notice["text"]], (root / path).read_text())
                 self.assertIn(path, mobile)
 
+    def test_adapted_source_notice(self):
+        # BNLE-123: keep T3 Code's MIT notice in every bundle while adapted parts ship.
+        root = Path(__file__).resolve().parents[1]
+        with ZipFile(root / "crates/bruhs-desktop/assets/THIRD_PARTY_LICENSES.zip") as archive:
+            catalog = json.loads(archive.read("notices.json"))
+        entry, = (e for e in catalog["entries"] if e["name"] == "T3 Code")
+        self.assertEqual(entry["bundle"], "Source")
+        self.assertIn("pingdotgg/t3code", entry["source"])
+        notice, = entry["notices"]
+        self.assertEqual(notice["license"], "MIT")
+        path = "packaging/licenses/t3code-LICENSE"
+        text = catalog["texts"][notice["text"]]
+        self.assertIn("Copyright (c) 2026 T3 Tools Inc.", text)
+        self.assertEqual(text, (root / path).read_text())
+        self.assertIn(path, (root / "scripts/mobile-ios.sh").read_text())
+
     def test_inbox_calendar_notice(self):
         root = Path(__file__).resolve().parents[1]
         with ZipFile(root / "crates/bruhs-desktop/assets/THIRD_PARTY_LICENSES.zip") as archive:
