@@ -4,7 +4,7 @@ use bruhs_core::mobile::{
     MobileResult, MobileTransport, CONNECT_PORT, PAIRING_LIFETIME,
 };
 use bruhs_desktop::phone_access::{load_bruhs_relay_token, RELAY_UNAVAILABLE};
-use bruhs_models::mobile::{MobileAction, MobileRead, MobileScope};
+use bruhs_models::mobile::{MobileAction, MobileRead, MobileScope, MobileScopes};
 use bruhs_peel::phone::{Command, Dispatch, Host, Lifetime, Status, Workspace};
 
 use std::{
@@ -23,6 +23,8 @@ use tokio::{
 
 #[path = "phone/catalog.rs"]
 mod catalog;
+#[path = "phone/diffs.rs"]
+mod diffs;
 #[cfg(test)]
 #[path = "phone/tests.rs"]
 mod tests;
@@ -56,9 +58,7 @@ type Watch = Pin<Box<dyn Future<Output = ()> + Send>>;
 struct Offer {
     link: MobilePairingOffer,
     deadline: Pin<Box<tokio::time::Sleep>>,
-    prompts: bool,
-    approvals: bool,
-    terminal: Option<bool>,
+    scopes: MobileScopes,
 }
 
 struct Online {
@@ -68,6 +68,7 @@ struct Online {
     changes: Watch,
     offer: Option<Offer>,
     models: catalog::Models,
+    diffs: diffs::Diffs,
     observers: Vec<watch::Sender<()>>,
     terminals: Vec<watch::Sender<()>>,
     revocation: Option<JoinHandle<MobileResult<()>>>,
@@ -132,6 +133,7 @@ impl Online {
                 changes: watch_devices(&authority),
                 offer: None,
                 models: catalog::Models::default(),
+                diffs: diffs::Diffs::default(),
                 observers: Vec::new(),
                 terminals: Vec::new(),
                 revocation: None,
@@ -158,34 +160,33 @@ impl Online {
             | Command::PairPrompts
             | Command::PairApprovals
             | Command::PairReviews
+            | Command::PairDiff
             | Command::PairTerminal { .. }
                 if self.offer.is_none() =>
             {
-                let prompts = matches!(command, Command::PairPrompts | Command::PairReviews);
-                let approvals = matches!(command, Command::PairApprovals | Command::PairReviews);
-                let mut scopes = bruhs_models::mobile::MobileScopes::from([MobileScope::Read]);
-                if prompts {
+                let mut scopes = MobileScopes::from([MobileScope::Read]);
+                if matches!(command, Command::PairPrompts | Command::PairReviews) {
                     scopes.insert(MobileScope::Prompt);
                 }
-                if approvals {
+                if matches!(command, Command::PairApprovals | Command::PairReviews) {
                     scopes.insert(MobileScope::Approve);
                 }
-                let terminal = if let Command::PairTerminal { input } = command {
+                if matches!(command, Command::PairDiff) {
+                    scopes.insert(MobileScope::Diff);
+                }
+                if let Command::PairTerminal { input } = command {
                     scopes.insert(MobileScope::Terminal);
                     if input {
                         scopes.insert(MobileScope::TerminalInput);
                     }
-                    Some(input)
-                } else {
-                    None
-                };
-                let link = self.host.begin_pairing(scopes, lifetime.duration())?;
+                }
+                let link = self
+                    .host
+                    .begin_pairing(scopes.clone(), lifetime.duration())?;
                 let _guard = runtime.enter();
                 self.offer = Some(Offer {
                     link,
-                    prompts,
-                    approvals,
-                    terminal,
+                    scopes,
                     deadline: Box::pin(tokio::time::sleep(PAIRING_LIFETIME)),
                 });
             }
@@ -201,6 +202,7 @@ impl Online {
                     self.answer(runtime, request, workspace);
                 } else {
                     self.models.finish(workspace);
+                    self.diffs.finish(workspace);
                 }
             }
             _ => {}
@@ -213,6 +215,13 @@ impl Online {
             return;
         }
         match request {
+            MobilePending::Read {
+                lease,
+                read: read @ MobileRead::Diff { .. },
+                respond,
+            } => {
+                self.diffs.start(runtime, workspace, lease, read, respond);
+            }
             MobilePending::Read {
                 lease,
                 read:
@@ -327,7 +336,7 @@ impl Online {
             self.changes = watch_devices(&authority);
             return Poll::Ready(authority.healthy());
         }
-        if self.models.poll(cx).is_ready() {
+        if self.models.poll(cx).is_ready() || self.diffs.poll(cx).is_ready() {
             return Poll::Ready(Ok(()));
         }
         let Some(request) = ready!(self.requests.poll_recv(cx)) else {
@@ -446,10 +455,15 @@ impl Host for Desktop {
                 }
                 status.running = true;
                 status.offering = online.offer.is_some();
-                status.offering_prompts = online.offer.as_ref().is_some_and(|offer| offer.prompts);
-                status.offering_approvals =
-                    online.offer.as_ref().is_some_and(|offer| offer.approvals);
-                status.offering_terminal = online.offer.as_ref().and_then(|offer| offer.terminal);
+                if let Some(offer) = &online.offer {
+                    status.offering_prompts = offer.scopes.contains(&MobileScope::Prompt);
+                    status.offering_approvals = offer.scopes.contains(&MobileScope::Approve);
+                    status.offering_diff = offer.scopes.contains(&MobileScope::Diff);
+                    status.offering_terminal = offer
+                        .scopes
+                        .contains(&MobileScope::Terminal)
+                        .then(|| offer.scopes.contains(&MobileScope::TerminalInput));
+                }
                 status.busy = online.revocation.is_some();
                 match authority.devices() {
                     Ok(devices) => status.devices = devices,
