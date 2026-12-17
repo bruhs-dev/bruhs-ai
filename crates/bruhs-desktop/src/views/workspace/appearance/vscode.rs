@@ -70,165 +70,53 @@ pub(super) fn from_workbench<'a>(
         _ if canvas.dark() => ThemeMode::Dark,
         _ => ThemeMode::Light,
     };
-    let raised = over(canvas, &["editorWidget.background", "dropdown.background"]);
-    let visible =
-        |c: Rgb| c.contrast(canvas) >= 1.1 && raised.is_none_or(|bg| c.contrast(bg) >= 1.1);
-    let fallback = if mode == ThemeMode::Dark {
-        Rgb::hex(0x346bf1)
-    } else {
-        Rgb::hex(0x1b4ed8)
-    };
-    let accent = [
-        "focusBorder",
-        "button.background",
-        "textLink.foreground",
-        "activityBarBadge.background",
-        "progressBar.background",
-        "badge.background",
-    ]
-    .iter()
-    .filter_map(|key| source(&[key]))
-    .find(|(c, alpha)| visible(canvas.mix(*c, *alpha).rounded()));
-    let (tint, accent) = match accent {
-        Some((c, alpha)) => (canvas.mix(c, 0.2).rounded(), canvas.mix(c, alpha).rounded()),
-        None => {
-            let c = [fallback, Rgb::hex(0xffffff), Rgb::hex(0)]
-                .into_iter()
-                .find(|c| visible(*c))
-                .unwrap_or(fallback);
-            (canvas.mix(c, 0.2).rounded(), c)
-        }
-    };
-    let mut roles = palette::derived(canvas, tint);
-    let raised = raised.unwrap_or(roles["surfaceRaised"]);
-    let sidebar =
-        over(canvas, &["sideBar.background", "activityBar.background"]).unwrap_or(roles["sidebar"]);
-    let terminal = over(canvas, &["terminal.background", "panel.background"])
-        .unwrap_or(roles["terminalBackground"]);
-    let action = over(canvas, &["button.background"])
-        .filter(|c| c.contrast(canvas) >= 1.1 && c.contrast(raised) >= 1.1)
-        .unwrap_or(accent);
-    let input = over(canvas, &["input.background"]).unwrap_or(roles["input"]);
-    roles.extend([
-        ("accent", accent),
-        ("focus", accent),
-        ("messageAction", action),
-        ("input", input),
-        ("surfaceRaised", raised),
-        ("sidebar", sidebar),
-        ("terminalBackground", terminal),
-    ]);
-    for (role, bg, keys) in [
-        ("surface", canvas, &["editorWidget.background"][..]),
-        (
-            "surfaceOverlay",
-            canvas,
-            &[
+    let accent = over(
+        canvas,
+        &["textLink.foreground", "focusBorder", "button.background"],
+    )
+    .unwrap_or_else(|| Rgb::hex(super::ThemeFamily::Bruhs.palette(mode).accent[4]));
+    let roles = palette::generate(canvas, accent, |role, parent| {
+        let keys: &[&str] = match role {
+            "text" => &["editor.foreground", "foreground"],
+            "textMuted" => &["descriptionForeground"],
+            "focus" => &["focusBorder"],
+            "border" => &["contrastBorder", "editorGroup.border", "panel.border"],
+            "surface" => &["editorWidget.background"],
+            "surfaceRaised" => &["editorWidget.background", "dropdown.background"],
+            "surfaceOverlay" => &[
                 "menu.background",
                 "quickInput.background",
                 "dropdown.background",
             ],
-        ),
-        (
-            "border",
-            canvas,
-            &["panel.border", "editorGroup.border", "contrastBorder"],
-        ),
-        (
-            "accentSurface",
-            canvas,
-            &["list.activeSelectionBackground", "list.hoverBackground"],
-        ),
-        ("codeBackground", canvas, &["textCodeBlock.background"]),
-        (
-            "searchMatchBackground",
-            canvas,
-            &["editor.findMatchHighlightBackground"],
-        ),
-        (
-            "searchMatchActiveBackground",
-            canvas,
-            &["editor.findMatchBackground"],
-        ),
-        ("sidebarBorder", sidebar, &["sideBar.border"]),
-        ("sidebarRowHover", sidebar, &["list.hoverBackground"]),
-        (
-            "sidebarRowActive",
-            sidebar,
-            &["list.inactiveSelectionBackground", "list.hoverBackground"],
-        ),
-        (
-            "sidebarRowSelected",
-            sidebar,
-            &["list.activeSelectionBackground"],
-        ),
-        (
-            "terminalCursor",
-            terminal,
-            &["terminalCursor.foreground", "editorCursor.foreground"],
-        ),
-        (
-            "terminalSelection",
-            terminal,
-            &["terminal.selectionBackground", "editor.selectionBackground"],
-        ),
-        (
-            "terminalScrollbar",
-            terminal,
-            &["scrollbarSlider.background"],
-        ),
-    ] {
-        if let Some(c) = over(bg, keys) {
-            roles.insert(role, c);
-        }
-    }
-    for (role, bg, keys) in [
-        ("text", canvas, &["editor.foreground", "foreground"][..]),
-        (
-            "textMuted",
-            canvas,
-            &["descriptionForeground", "disabledForeground"],
-        ),
-        ("placeholder", input, &["input.placeholderForeground"]),
-        ("sidebarForeground", sidebar, &["sideBar.foreground"]),
-        ("terminalForeground", terminal, &["terminal.foreground"]),
-        ("messageActionForeground", action, &["button.foreground"]),
-        ("accentForeground", accent, &["button.foreground"]),
-        (
-            "searchMatchForeground",
-            roles["searchMatchBackground"],
-            &[
-                "editor.findMatchHighlightForeground",
-                "editor.foreground",
-                "foreground",
-            ],
-        ),
-        (
-            "searchMatchActiveForeground",
-            roles["searchMatchActiveBackground"],
-            &[
-                "editor.findMatchForeground",
-                "editor.foreground",
-                "foreground",
-            ],
-        ),
-    ] {
-        let ink = over(bg, keys)
-            .into_iter()
-            .chain([roles[role].rounded()])
-            .find(|c| c.contrast(bg) >= 4.5)
-            .unwrap_or_else(|| Rgb::hex(if bg.dark() { 0xffffff } else { 0 }));
-        roles.insert(role, ink);
-    }
-    for (role, keys) in [
-        ("error", &["editorError.foreground", "errorForeground"][..]),
-        ("warning", &["editorWarning.foreground"][..]),
-    ] {
-        let color = over(canvas, keys)
-            .filter(|c| c.contrast(canvas) >= 1.1)
-            .unwrap_or(roles[role]);
-        roles.insert(role, color.lch().ink_on(canvas, 4.5, canvas.dark()));
-    }
+            "input" => &["input.background"],
+            "placeholder" => &["input.placeholderForeground"],
+            "codeBackground" => &["textCodeBlock.background"],
+            "messageAction" => &["button.background"],
+            "messageActionForeground" => &["button.foreground"],
+            "messageActionHover" => &["button.hoverBackground"],
+            "accentSurface" | "sidebarRowSelected" => &["list.activeSelectionBackground"],
+            "accentSurfaceForeground" => &["list.activeSelectionForeground"],
+            "sidebar" => &["sideBar.background", "activityBar.background"],
+            "sidebarBorder" => &["sideBar.border"],
+            "sidebarForeground" => &["sideBar.foreground"],
+            "sidebarRowHover" => &["list.hoverBackground"],
+            "sidebarRowActive" => &["list.inactiveSelectionBackground"],
+            "terminalBackground" => &["terminal.background", "panel.background"],
+            "terminalForeground" => &["terminal.foreground"],
+            "terminalCursor" => &["terminalCursor.foreground", "editorCursor.foreground"],
+            "terminalSelection" => &["terminal.selectionBackground", "editor.selectionBackground"],
+            "terminalScrollbar" => &["scrollbarSlider.background"],
+            "terminalScrollbarHover" => &["scrollbarSlider.hoverBackground"],
+            "searchMatchBackground" => &["editor.findMatchHighlightBackground"],
+            "searchMatchForeground" => &["editor.findMatchHighlightForeground"],
+            "searchMatchActiveBackground" => &["editor.findMatchBackground"],
+            "searchMatchActiveForeground" => &["editor.findMatchForeground"],
+            "error" => &["errorForeground", "editorError.foreground"],
+            "warning" => &["editorWarning.foreground"],
+            _ => return None,
+        };
+        over(parent, keys)
+    });
     let name = if name.is_empty() {
         "VS Code theme".into()
     } else {

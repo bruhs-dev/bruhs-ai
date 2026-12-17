@@ -2400,7 +2400,7 @@ async fn theme_editor_previews_filters_and_restores_the_saved_palette(
         );
         assert_eq!(
             cx.theme().color_role("terminalForeground"),
-            Some(gpui::rgb(0x241523).into())
+            Some(gpui::black())
         );
     });
     click_debug_selector(cx, "theme-advanced-colors");

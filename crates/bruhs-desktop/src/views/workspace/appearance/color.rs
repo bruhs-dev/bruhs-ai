@@ -1,5 +1,3 @@
-//! The converter uses sRGB for alpha composition and WCAG contrast, and OKLCH
-//! for lightness adjustments that retain the source palette's hue.
 use bruhs_models::num::ToIntSaturating;
 
 fn linear(v: f64) -> f64 {
@@ -47,166 +45,46 @@ impl Rgb {
     }
 
     fn luminance(self) -> f64 {
-        let [r, g, b] = self.0.map(|v| {
-            let v = v / 255.;
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        });
+        let [r, g, b] = self.0.map(|channel| linear(channel / 255.));
         0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
-    pub(super) fn dark(self) -> bool {
-        self.luminance() < 0.179
+    pub(super) fn contrast(self, other: Self) -> f64 {
+        let a = self.luminance() + 0.05;
+        let b = other.luminance() + 0.05;
+        a.max(b) / a.min(b)
     }
 
-    pub(super) fn contrast(self, other: Self) -> f64 {
-        let a = self.luminance();
-        let b = other.luminance();
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    pub(super) fn dark(self) -> bool {
+        let level = self.luminance() + 0.05;
+        1.05 / level >= level / 0.05
     }
 
     pub(super) fn readable_ink(self) -> Self {
-        let light = Self::hex(0xfffaff);
-        let dark = Self::hex(0x241523);
-        let a = self.contrast(light);
-        let b = self.contrast(dark);
-        if a.max(b) >= 4.5 {
-            if a >= b {
-                light
-            } else {
-                dark
-            }
-        } else if self.dark() {
-            Self::hex(0xffffff)
-        } else {
-            Self::hex(0)
-        }
+        Self::hex(if self.dark() { 0xffffff } else { 0 })
     }
 
-    pub(super) fn muted_ink(self, ink: Self, ratio: f64) -> Self {
-        if self.contrast(ink) < ratio {
-            return ink;
+    pub(super) fn contrasting(self, background: Self, minimum: f64) -> Self {
+        let background = background.rounded();
+        let requested = self.rounded();
+        if requested.contrast(background) >= minimum {
+            return requested;
         }
-        let mut lo = 0.;
-        let mut hi = 1.;
-        for _ in 0..12 {
-            let mid = (lo + hi) * 0.5;
-            if self.contrast(ink.mix(self, mid)) >= ratio {
-                lo = mid
+        let endpoint = background.readable_ink();
+        let shade = |step: u8| requested.mix(endpoint, f64::from(step) / 255.).rounded();
+        let (mut fail, mut pass) = (0u8, 255u8);
+        while pass - fail > 1 {
+            let mid = fail.midpoint(pass);
+            if shade(mid).contrast(background) >= minimum {
+                pass = mid;
             } else {
-                hi = mid
+                fail = mid;
             }
         }
-        ink.mix(self, lo)
-    }
-
-    pub(super) fn lch(self) -> Lch {
-        // OKLab's forward transform. Keep double precision here: even very
-        // small chroma changes the derived surface hue on a neutral canvas.
-        let [r, g, b] = self.0.map(|v| linear(v / 255.));
-        let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-        let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-        let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-        let lightness = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
-        let x = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-        let y = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-        Lch {
-            l: lightness,
-            c: x.hypot(y),
-            h: y.atan2(x),
-        }
+        shade(pass)
     }
 }
 
-#[derive(Copy, Clone)]
-pub(super) struct Lch {
-    pub l: f64,
-    pub c: f64,
-    pub h: f64,
-}
-
-impl Lch {
-    fn linear_rgb(self) -> [f64; 3] {
-        let chroma = self.c;
-        let a = chroma * self.h.cos();
-        let b = chroma * self.h.sin();
-        let l = (self.l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
-        let m = (self.l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
-        let s = (self.l - 0.0894841775 * a - 1.291485548 * b).powi(3);
-        [
-            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-            -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-        ]
-    }
-
-    fn fit(self) -> Self {
-        let in_gamut = |channels: [f64; 3]| {
-            channels
-                .into_iter()
-                .all(|v| (-0.0001..=1.0001).contains(&v))
-        };
-        if in_gamut(self.linear_rgb()) {
-            return self;
-        }
-        let (mut lo, mut hi) = (0., self.c);
-        while hi - lo > 0.000001 {
-            let mid = (lo + hi) * 0.5;
-            if in_gamut((Self { c: mid, ..self }).linear_rgb()) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        Self { c: lo, ..self }
-    }
-
-    pub(super) fn rgb(self) -> Rgb {
-        Rgb(self.fit().linear_rgb().map(|v| encoded(v) * 255.)).rounded()
-    }
-
-    // Theme files serialize OKLCH with six decimal places for lightness and
-    // chroma and three for hue before resolving them to display colors.
-    pub(super) fn serialized_rgb(self) -> Rgb {
-        let c = self.fit();
-        let precision = |value: f64, scale: f64| (value * scale).round() / scale;
-        Self {
-            l: precision(c.l, 1e6),
-            c: precision(c.c, 1e6),
-            h: precision(c.h.to_degrees().rem_euclid(360.), 1e3).to_radians(),
-        }
-        .rgb()
-    }
-
-    pub(super) fn ink_on(self, surface: Rgb, ratio: f64, lighter: bool) -> Rgb {
-        self.ink(surface, ratio, lighter).rgb()
-    }
-
-    pub(super) fn ink(self, surface: Rgb, ratio: f64, lighter: bool) -> Self {
-        if self.rgb().contrast(surface) >= ratio {
-            return self;
-        }
-        let (mut lo, mut hi) = if lighter { (self.l, 1.) } else { (0., self.l) };
-        for _ in 0..18 {
-            let l = (lo + hi) * 0.5;
-            let passes = (Self { l, ..self }).rgb().contrast(surface) >= ratio;
-            if passes == lighter {
-                hi = l
-            } else {
-                lo = l
-            }
-        }
-        Self {
-            l: if lighter { hi } else { lo },
-            ..self
-        }
-    }
-}
-
-// VS Code workbench colors accept hex and color(srgb ...) / color(display-p3 ...).
 pub(super) fn source_color(value: &str) -> Option<(Rgb, f64)> {
     let value = value.trim();
     let hex = value.strip_prefix('#').unwrap_or(value);

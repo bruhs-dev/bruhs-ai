@@ -247,7 +247,9 @@ impl Render for Stylesheet {
         } else {
             "Tab to leave"
         };
+        let code_ink = cx.theme().color_role("codeForeground");
         let input = form_textarea(Textarea::new(&self.input).appearance(false), 148.)
+            .when_some(code_ink, |field, ink| field.text_color(ink))
             .text_size(px(13.))
             .aria_label(label);
         let source = div()
@@ -276,7 +278,7 @@ impl Render for Stylesheet {
                     .gap_2()
                     .font_family(theme::CODE_FONT_FAMILY)
                     .text_xs()
-                    .text_color(theme::rambutan_400())
+                    .text_color(code_ink.unwrap_or_else(theme::rambutan_400))
                     .child(format!("Ln {}, Col {}", self.position.0, self.position.1))
                     .when(focused, |el| el.child(hint));
                 el.child(
@@ -297,6 +299,7 @@ impl Render for Stylesheet {
                                 ButtonState::Enabled,
                             )
                             .debug_selector(|| "theme-css-clear".into())
+                            .when_some(code_ink, |button, ink| button.text_color(ink))
                             .aria_label("Clear CSS")
                             .child("Clear");
                             row.child(on_press_view(clear, cx, |view, w, cx| {

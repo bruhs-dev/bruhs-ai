@@ -186,8 +186,6 @@ impl ThemeLibrary {
     }
 }
 
-pub(super) const ROLES: &str = "canvas chrome toolbar toolbarForeground toolbarBorder toolbarControl toolbarControlForeground toolbarControlHover surface surfaceRaised surfaceOverlay text textMuted border input focus accent accentForeground secondary secondaryForeground muted mutedForeground placeholder secondaryLabel iconMuted error errorForeground errorSurface warning warningForeground warningSurface update updateForeground updateSurface accentSurface accentSurfaceForeground messageSurface messageForeground messageAction messageActionForeground messageActionHover codeBackground codeForeground searchMatchBackground searchMatchForeground searchMatchActiveBackground searchMatchActiveForeground sidebar sidebarForeground sidebarMutedForeground sidebarControlSurface sidebarRowHover sidebarRowActive sidebarRowSelected sidebarBorder terminalBackground terminalForeground terminalCursor terminalSelection terminalScrollbar terminalScrollbarHover";
-
 pub(super) fn reserved(id: &str) -> bool {
     matches!(
         id,
@@ -235,7 +233,7 @@ pub(super) fn native_palette(
     }
     let mut parsed = BTreeMap::new();
     for (role, literal) in colors {
-        if !ROLES.split_ascii_whitespace().any(|key| key == role) {
+        if !super::color_families::roles().any(|key| key == role) {
             return Err(format!("Unknown theme color role “{role}”."));
         }
         let rgba = bruhs_models::css_color::parse(literal)
@@ -285,6 +283,18 @@ pub(super) fn native_palette(
     ]) {
         *value = resolve(roles, *value, canvas);
     }
+    let contrast = |ink| color::Rgb::hex(ink).contrast(color::Rgb::hex(canvas));
+    let workspace_text = palette.text[0];
+    let keep_readable = |surface: &str, slot: &mut u32| {
+        if parsed.contains_key(surface) && contrast(*slot) < 4.5 && contrast(workspace_text) >= 4.5
+        {
+            *slot = workspace_text;
+        }
+    };
+    keep_readable("secondary", &mut palette.text[1]);
+    keep_readable("codeBackground", &mut palette.text[2]);
+    keep_readable("updateSurface", &mut palette.accent[0]);
+    keep_readable("accentSurface", &mut palette.accent[1]);
     Ok(InstalledPalette {
         images,
         palette,

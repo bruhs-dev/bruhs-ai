@@ -1,6 +1,6 @@
 //! Resolve native theme colors and stable workspace surface selectors from author CSS.
 //! Keep the source intact in ThemeFile so other clients can render their own selectors.
-use super::library::ROLES;
+use super::color_families;
 use bruhs_ui::theme::ThemeMode;
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser,
@@ -311,8 +311,7 @@ pub(super) fn apply(
     for (role, [r, g, b, a]) in &*colors {
         variables.insert(variable(role), format!("#{r:02x}{g:02x}{b:02x}{a:02x}"));
     }
-    let roles = ROLES
-        .split_ascii_whitespace()
+    let roles = color_families::roles()
         .map(|role| {
             let internal = variable(role);
             let alias = public_variable(&internal);

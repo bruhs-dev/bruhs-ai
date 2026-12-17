@@ -153,6 +153,13 @@ pub(super) const GROUPS: &[(&str, &[Family])] = &[
     ),
 ];
 
+pub(super) fn roles() -> impl Iterator<Item = &'static str> {
+    GROUPS
+        .iter()
+        .flat_map(|(_, families)| families.iter())
+        .flat_map(|family| family.roles.split_ascii_whitespace())
+}
+
 fn parse(value: &str) -> Option<(Rgb, f64)> {
     let [r, g, b, a] = bruhs_models::css_color::parse(value).ok()?.to_rgba8();
     Some((Rgb([r, g, b].map(f64::from)), f64::from(a) / 255.))
@@ -168,8 +175,14 @@ fn color(colors: &Colors, role: &str, fallback: Rgb) -> Rgb {
 pub(super) fn guided(colors: &Colors, mode: ThemeMode) -> Colors {
     let base = ThemeFamily::Bruhs.palette(mode);
     let canvas = color(colors, "canvas", Rgb::hex(base.surface[0]));
-    let accent = color(colors, "accent", Rgb::hex(base.accent[4]));
-    palette::derived(canvas, accent)
+    let accent = colors
+        .get("accent")
+        .and_then(|literal| parse(literal))
+        .map_or_else(
+            || Rgb::hex(base.accent[4]),
+            |(rgb, alpha)| canvas.mix(rgb, alpha).rounded(),
+        );
+    palette::generate(canvas, accent, |_, _| None)
         .into_iter()
         .map(|(key, rgb)| (key.to_owned(), rgb.css()))
         .collect()
@@ -240,7 +253,7 @@ pub(super) fn edit(
                 }
             };
             set(surface, bg.css());
-            set(fg, rgb.lch().ink_on(bg, 4.6, bg.dark()).css());
+            set(fg, rgb.contrasting(bg, 4.5).css());
         }
         "secondary" => {
             for key in ["muted", "toolbarControl"] {
