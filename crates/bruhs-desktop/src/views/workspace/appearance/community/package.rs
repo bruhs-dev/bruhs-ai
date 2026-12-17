@@ -275,3 +275,6 @@ pub(super) fn convert(ext: &Extension, bytes: &[u8]) -> Result<Vec<Arc<Installed
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
