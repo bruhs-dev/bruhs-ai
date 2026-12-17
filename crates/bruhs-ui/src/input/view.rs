@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, rems, AnyElement, App, Edges, ElementId, Entity, Focusable, Font, Pixels, Role,
+    div, px, rems, AnyElement, App, Edges, ElementId, Entity, Focusable, Font, Hsla, Pixels, Role,
     SharedString, StyleRefinement, StyledText, TextRun, UnderlineStyle, Window,
 };
 
@@ -121,17 +121,75 @@ impl Default for Chrome {
     }
 }
 
+fn luminance(color: gpui::Rgba) -> f32 {
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+struct FieldInk {
+    value: Hsla,
+    hint: Hsla,
+    caret: Hsla,
+}
+
 impl Chrome {
+    fn field_color(&self, role: &str, cx: &App) -> Option<Hsla> {
+        if !self.appearance || self.invalid || self.style.background.is_some() {
+            return None;
+        }
+        cx.try_global::<theme::Theme>()?.color_role(role)
+    }
+
+    fn ink(&self, cx: &App) -> FieldInk {
+        let hint = self.field_color("placeholder", cx);
+        let fill = self
+            .field_color("input", cx)
+            .or_else(|| hint.map(|_| theme::control_surface()));
+        let background = fill.map(|fill| {
+            let rgb = theme::longan_950().to_rgb().blend(fill.to_rgb());
+            (rgb, luminance(rgb) + 0.05)
+        });
+        let readable = |ink: Hsla, minimum| {
+            let Some((rgb, surface)) = background else {
+                return ink;
+            };
+            let foreground = luminance(rgb.blend(ink.to_rgb())) + 0.05;
+            if foreground.max(surface) / foreground.min(surface) >= minimum {
+                ink
+            } else if surface / 0.05 > 1.05 / surface {
+                gpui::black()
+            } else {
+                gpui::white()
+            }
+        };
+        FieldInk {
+            value: self
+                .style
+                .text
+                .color
+                .unwrap_or_else(|| readable(theme::rambutan_100(), 4.5)),
+            hint: readable(hint.unwrap_or_else(theme::rambutan_500), 4.5),
+            caret: readable(theme::persimmon_400(), 3.0),
+        }
+    }
+
     fn editor<K: FieldKind>(
         &self,
         state: &Entity<EditorState<K>>,
         window: &Window,
         cx: &App,
     ) -> EditorElement<K> {
+        let ink = self.ink(cx);
         EditorElement {
             state: state.clone(),
-            text: text_element(state, self, window, cx),
-            caret_color: theme::persimmon_400(),
+            text: text_element(state, self, &ink, window, cx),
+            caret_color: ink.caret,
             disabled: self.disabled,
             readonly: self.readonly,
         }
@@ -151,6 +209,7 @@ const BUTTON_ICON_PX: f32 = 14.0;
 fn text_element<K: FieldKind>(
     state: &Entity<EditorState<K>>,
     chrome: &Chrome,
+    ink: &FieldInk,
     window: &Window,
     cx: &App,
 ) -> EditorText {
@@ -164,7 +223,7 @@ fn text_element<K: FieldKind>(
         // dropdown's field trigger is.
         font.family = theme::FontFace::Code.into();
     }
-    let color = chrome.style.text.color.unwrap_or(theme::rambutan_100());
+    let color = ink.value;
     if s.core.text.is_empty() && s.inline_completion.is_none() {
         let placeholder = if s.placeholder.is_empty() {
             SharedString::from(" ")
@@ -175,7 +234,7 @@ fn text_element<K: FieldKind>(
         return EditorText::Flow(StyledText::new(placeholder).with_runs(vec![TextRun {
             len,
             font,
-            color: theme::rambutan_500(),
+            color: ink.hint,
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -277,7 +336,7 @@ fn text_element<K: FieldKind>(
                 len: b - a,
                 font,
                 color: if in_ghost || face.muted {
-                    theme::rambutan_500()
+                    ink.hint
                 } else {
                     syntax_color.unwrap_or(color)
                 },
@@ -366,7 +425,9 @@ fn frame<K: FieldKind>(
             el.bg(if chrome.invalid {
                 theme::status_critical().opacity(INVALID_FILL_OPACITY)
             } else {
-                theme::control_surface()
+                chrome
+                    .field_color("input", cx)
+                    .unwrap_or_else(theme::control_surface)
             })
             .rounded(css_px(RADIUS_PX))
             .when(chrome.bordered, |el| {
@@ -850,3 +911,137 @@ impl RenderOnce for Textarea {
 #[cfg(test)]
 #[path = "../../../../bench/ui-replay/desktop.rs"]
 mod replay;
+
+#[test]
+fn theme_input_frame_uses_the_named_field_surface() {
+    let mut app = gpui::TestAppContext::single();
+    app.update(crate::init);
+    app.add_empty_window().update(|window, cx| {
+        let mode = theme::ThemeMode::Dark;
+        theme::Theme::use_color_roles(
+            *theme::ThemeFamily::Bruhs.palette(mode),
+            Some(std::sync::Arc::new(
+                [("input".to_string(), [0x23, 0x35, 0x47, 255])].into(),
+            )),
+            mode,
+            None,
+            cx,
+        );
+        let state = cx.new(|cx| crate::input::InputState::new(window, cx));
+        let field = Input::new(&state);
+        let mut el = frame("themed".into(), &field.state, &field.chrome, window, cx);
+        assert_eq!(
+            el.style().background,
+            div().bg(gpui::rgb(0x233547)).style().background,
+            "input frame ignored its selected fill"
+        );
+    });
+    app.quit();
+}
+
+#[gpui::test]
+fn theme_input_preserves_frame_states_and_caller_styles(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::init);
+    cx.add_empty_window().update(|window, cx| {
+        let state = cx.new(|cx| crate::input::TextareaState::new(window, cx));
+        let background = |field: Textarea, window: &mut Window, cx: &mut App| {
+            let mut el = frame("area".into(), &field.state, &field.chrome, window, cx);
+            el.style().refine(&field.chrome.style);
+            el.style().background.clone()
+        };
+        let area = || Textarea::new(&state);
+        let original = background(area(), window, cx);
+        let invalid = background(area().invalid(true), window, cx);
+        let mode = theme::ThemeMode::Dark;
+        theme::Theme::use_color_roles(
+            *theme::ThemeFamily::Bruhs.palette(mode),
+            Some(std::sync::Arc::new(
+                [("input".to_string(), [255, 255, 255, 255])].into(),
+            )),
+            mode,
+            None,
+            cx,
+        );
+        assert_eq!(
+            background(area(), window, cx),
+            div().bg(gpui::white()).style().background
+        );
+        assert_eq!(background(area().invalid(true), window, cx), invalid);
+        assert_eq!(background(area().appearance(false), window, cx), None);
+        assert_eq!(
+            background(area().bg(gpui::black()), window, cx),
+            div().bg(gpui::black()).style().background
+        );
+        assert_eq!(
+            area().text_color(gpui::white()).chrome.ink(cx).value,
+            gpui::white()
+        );
+        assert_eq!(
+            area().bg(gpui::black()).chrome.ink(cx).value,
+            theme::rambutan_100()
+        );
+        theme::Theme::use_family(theme::ThemeFamily::Bruhs, mode, None, cx);
+        assert_eq!(background(area(), window, cx), original);
+    });
+}
+
+#[gpui::test]
+fn theme_input_ink_checks_effective_fill_and_preserves_readable_colors(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(crate::init);
+    cx.update(|cx| {
+        let mode = theme::ThemeMode::Dark;
+        let mut palette = *theme::ThemeFamily::Bruhs.palette(mode);
+        palette.surface[0] = 0;
+        palette.text[0] = 0x767676;
+        palette.text[4] = 0x777777;
+        for (alpha, value, hint) in [
+            (255, gpui::rgb(0x767676).into(), gpui::black()),
+            (0, gpui::rgb(0x767676).into(), gpui::rgb(0x777777).into()),
+            (80, gpui::white(), gpui::white()),
+            (200, gpui::black(), gpui::black()),
+        ] {
+            theme::Theme::use_color_roles(
+                palette,
+                Some(std::sync::Arc::new(
+                    [("input".to_string(), [255, 255, 255, alpha])].into(),
+                )),
+                mode,
+                None,
+                cx,
+            );
+            let ink = Chrome::default().ink(cx);
+            assert_eq!(ink.value, value);
+            assert_eq!(ink.hint, hint);
+        }
+        theme::Theme::use_family(theme::ThemeFamily::Bruhs, mode, None, cx);
+    });
+}
+
+#[gpui::test]
+fn theme_input_hint_is_local_to_the_field(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::init);
+    cx.update(|cx| {
+        let mode = theme::ThemeMode::Dark;
+        let mut palette = *theme::ThemeFamily::Bruhs.palette(mode);
+        palette.surface[0] = 0;
+        palette.text[4] = 0xcccccc;
+        theme::Theme::use_color_roles(
+            palette,
+            Some(std::sync::Arc::new(
+                [("placeholder".to_string(), [255, 238, 170, 255])].into(),
+            )),
+            mode,
+            None,
+            cx,
+        );
+        assert_eq!(
+            Chrome::default().ink(cx).hint,
+            Hsla::from(gpui::rgb(0xffeeaa)),
+            "field did not read its own hint"
+        );
+        assert_eq!(theme::rambutan_500(), Hsla::from(gpui::rgb(0xcccccc)));
+        theme::Theme::use_family(theme::ThemeFamily::Bruhs, mode, None, cx);
+    });
+}

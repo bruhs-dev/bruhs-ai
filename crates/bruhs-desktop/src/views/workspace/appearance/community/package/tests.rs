@@ -114,10 +114,11 @@ fn vscode_theme_package_keeps_the_same_input_surface_as_local_import() {
     let local = super::InstalledTheme::parse(&theme).unwrap();
     let packaged = convert(&selection(), &archive(&theme, "{}")).unwrap();
     let mode = ThemeMode::Dark;
-    assert_eq!(local.palette(mode).unwrap().surface[4], 0x81aa43);
+    let expected = local.installed_palette(mode).unwrap().roles["input"];
+    assert_eq!(expected, [0x81, 0xaa, 0x43, 255]);
     assert_eq!(
-        packaged[0].palette(mode).unwrap().surface[4],
-        local.palette(mode).unwrap().surface[4],
+        packaged[0].installed_palette(mode).unwrap().roles["input"],
+        expected,
         "packaged input lost its workbench color"
     );
     assert_eq!(packaged[0].file.colors, local.file.colors);

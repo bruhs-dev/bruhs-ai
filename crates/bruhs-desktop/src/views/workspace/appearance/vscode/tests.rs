@@ -102,6 +102,7 @@ fn vscode_theme_supplies_readable_text_even_for_invisible_source_ink() {
         for (text, surface) in [
             ("text", "canvas"),
             ("textMuted", "canvas"),
+            ("placeholder", "input"),
             ("sidebarForeground", "sidebar"),
             ("terminalForeground", "terminalBackground"),
             ("messageActionForeground", "messageAction"),
@@ -187,4 +188,39 @@ fn vscode_accepts_comments_and_trailing_commas() {
         .unwrap_err()
         .contains("editor.background"));
     assert!(InstalledTheme::parse("{\"colors\":{}, /* unterminated }").is_err());
+}
+
+#[test]
+fn theme_input_fill_is_independent_of_buttons_and_outlines() {
+    let mut source = json!({"colors": {
+        "editor.background": "#000",
+        "input.background": "#fff",
+        "input.placeholderForeground": "#222",
+        "button.background": "#fff",
+        "input.border": "#c30"
+    }});
+    let theme = import(source.clone());
+    assert_eq!(
+        theme.file.colors["input"], "#ffffff",
+        "button color displaced the input fill"
+    );
+    assert_eq!(theme.file.colors["placeholder"], "#222222");
+    source["colors"]["input.background"] = json!("#fff0");
+    let transparent = import(source.clone());
+    assert_eq!(transparent.file.colors["input"], "#000000");
+    assert_ne!(transparent.file.colors["placeholder"], "#222222");
+    assert_eq!(
+        theme.palette(ThemeMode::Dark).unwrap().text,
+        transparent.palette(ThemeMode::Dark).unwrap().text
+    );
+    source["colors"]
+        .as_object_mut()
+        .unwrap()
+        .remove("input.background");
+    let absent = import(source.clone());
+    source["colors"]
+        .as_object_mut()
+        .unwrap()
+        .remove("input.border");
+    assert_eq!(absent, import(source));
 }

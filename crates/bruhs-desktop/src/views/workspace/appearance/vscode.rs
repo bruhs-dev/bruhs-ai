@@ -108,27 +108,7 @@ pub(super) fn from_workbench<'a>(
     let action = over(canvas, &["button.background"])
         .filter(|c| c.contrast(canvas) >= 1.1 && c.contrast(raised) >= 1.1)
         .unwrap_or(accent);
-    let input_visible = |c: &Rgb| c.contrast(canvas) >= 1.1 && c.contrast(action) >= 1.1;
-    let input = ["input.background", "input.border"]
-        .iter()
-        .filter_map(|key| over(canvas, &[key]))
-        .find(input_visible)
-        .or_else(|| {
-            [
-                roles["input"],
-                roles["surfaceRaised"],
-                Rgb::hex(if mode == ThemeMode::Dark {
-                    0x1e1e1e
-                } else {
-                    0xd4d4d8
-                }),
-                Rgb::hex(0),
-                Rgb::hex(0xffffff),
-            ]
-            .into_iter()
-            .find(input_visible)
-        })
-        .unwrap_or(Rgb::hex(0x808080));
+    let input = over(canvas, &["input.background"]).unwrap_or(roles["input"]);
     roles.extend([
         ("accent", accent),
         ("focus", accent),
@@ -209,7 +189,7 @@ pub(super) fn from_workbench<'a>(
             canvas,
             &["descriptionForeground", "disabledForeground"],
         ),
-        ("placeholder", raised, &["input.placeholderForeground"]),
+        ("placeholder", input, &["input.placeholderForeground"]),
         ("sidebarForeground", sidebar, &["sideBar.foreground"]),
         ("terminalForeground", terminal, &["terminal.foreground"]),
         ("messageActionForeground", action, &["button.foreground"]),

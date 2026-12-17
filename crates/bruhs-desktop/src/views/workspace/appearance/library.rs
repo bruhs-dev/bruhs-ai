@@ -261,7 +261,7 @@ pub(super) fn native_palette(
         &["sidebar", "surface", "chrome"][..],
         &["surfaceRaised", "surface"][..],
         &["border", "surfaceOverlay"][..],
-        &["input", "border"][..],
+        &["toolbarControlHover", "border"][..],
     ]) {
         *value = resolve(roles, *value, canvas);
     }
@@ -270,7 +270,7 @@ pub(super) fn native_palette(
         &["secondaryForeground", "text"],
         &["codeForeground", "text"],
         &["textMuted", "mutedForeground"],
-        &["placeholder", "textMuted"],
+        &["secondaryLabel", "textMuted"],
         &["iconMuted", "textMuted"],
     ]) {
         *value = resolve(roles, *value, canvas);
@@ -494,11 +494,13 @@ impl ThemeFile {
                 ("sidebar", p.surface[1]),
                 ("surfaceRaised", p.surface[2]),
                 ("border", p.surface[3]),
-                ("input", p.surface[4]),
+                ("toolbarControlHover", p.surface[4]),
+                ("input", p.surface[2]),
                 ("text", p.text[0]),
                 ("secondaryForeground", p.text[1]),
                 ("codeForeground", p.text[2]),
                 ("textMuted", p.text[3]),
+                ("secondaryLabel", p.text[4]),
                 ("placeholder", p.text[4]),
                 ("iconMuted", p.text[5]),
                 ("updateForeground", p.accent[0]),
@@ -625,6 +627,26 @@ fn strip_jsonc(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{parse_jsonc, InstalledTheme, ThemeFamily, ThemeFile, ThemeLibrary, ThemeMode};
+
+    #[test]
+    fn theme_input_edits_leave_hover_colors_alone() {
+        let hover = |fill: &str| {
+            let json = serde_json::json!({
+                "version": 1, "name": "Sea", "appearance": "dark",
+                "colors": {"input": fill, "toolbarControlHover": "#357084"}
+            });
+            let theme = InstalledTheme::parse(&json.to_string()).unwrap();
+            let restored = InstalledTheme::parse(&theme.json()).unwrap();
+            assert_eq!(restored.file.colors["input"], fill);
+            restored.palette(ThemeMode::Dark).unwrap().surface[4]
+        };
+        assert_eq!(
+            hover("#aaffaa"),
+            hover("#111111"),
+            "changing the input fill changed hover colors"
+        );
+        assert_eq!(hover("#aaffaa"), 0x357084);
+    }
 
     #[test]
     fn theme_file_round_trips_both_builtin_palettes() {
