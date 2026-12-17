@@ -65,7 +65,7 @@ async fn paired_simulator() {
         },
     )
     .unwrap();
-    serve(app, None).await;
+    serve(app, Scenario::Reviews).await;
     assert_eq!(*decisions.lock().unwrap(), ["allowed", "pear"]);
     assert_eq!(
         launched.borrow().as_slice(),
@@ -133,7 +133,7 @@ async fn paired_terminal() {
     tx.send("Synthetic console ready".into()).unwrap();
     serve(
         app,
-        Some(Console {
+        Scenario::Terminal(Console {
             session,
             tx,
             events,
@@ -143,7 +143,35 @@ async fn paired_terminal() {
     .await;
 }
 
-async fn serve(app: impl App, mut console: Option<Console>) {
+#[tokio::test]
+#[ignore = "driven by scripts/peel_phone.py --diff with a disposable iOS simulator"]
+async fn paired_diff() {
+    assert_eq!(
+        std::env::var("BRUHS_PHONE_SIMULATOR").as_deref(),
+        Ok("loopback")
+    );
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let repo = diff::repository(dir.path());
+    let app = chat::desktop_with_files(
+        Some(dir.path()),
+        Some(&repo),
+        "codex/test".into(),
+        models,
+        None,
+        local_services(),
+        |_| panic!("unexpected prompt"),
+    )
+    .unwrap();
+    serve(app, Scenario::Diff).await;
+}
+
+enum Scenario {
+    Reviews,
+    Terminal(Console),
+    Diff,
+}
+
+async fn serve(app: impl App, mut scenario: Scenario) {
     use std::io::Write;
     let mut ui = Session::new(app, 1180., 820.);
     ui.set_clipboard_writer(|link| {
@@ -158,7 +186,7 @@ async fn serve(app: impl App, mut console: Option<Console>) {
     assert!(ui.input("threads", Input::DoubleClick(0)));
     assert!(ui.input("rename", Input::Edit("Orchard planning".into())));
     assert!(ui.input("rename", Input::Activate));
-    if console.is_some() {
+    if matches!(scenario, Scenario::Terminal(_)) {
         assert!(ui.input("terminal-toggle", Input::Activate));
         ui.poll_local(|| {});
         assert!(ui.input("terminal-hide", Input::Activate));
@@ -169,10 +197,13 @@ async fn serve(app: impl App, mut console: Option<Console>) {
     assert!(ui.input("settings-sharing", Input::Activate));
     assert!(ui.input("sharing-start", Input::Activate));
     wait(&mut ui, |ui| ui.node("sharing-pair-prompts").is_some()).await;
-    if console.is_some() {
+    if matches!(scenario, Scenario::Terminal(_)) {
         assert!(ui.input("sharing-pair-terminal", Input::Activate));
         assert!(ui.input("sharing-terminal-input", Input::Activate));
         assert!(ui.input("sharing-terminal-confirm", Input::Activate));
+    } else if matches!(scenario, Scenario::Diff) {
+        assert!(ui.input("sharing-diff", Input::Activate));
+        assert!(ui.input("sharing-diff-confirm", Input::Activate));
     } else {
         assert!(ui.input("sharing-pair-approvals", Input::Activate));
         assert!(ui.input("sharing-approvals-prompts", Input::Activate));
@@ -188,7 +219,7 @@ async fn serve(app: impl App, mut console: Option<Console>) {
     let finished = tokio::time::timeout(Duration::from_secs(510), async {
         loop {
             ui.poll_local(|| {});
-            if let Some(console) = &mut console {
+            if let Scenario::Terminal(console) = &mut scenario {
                 console.update();
             }
             tokio::select! {
@@ -203,7 +234,7 @@ async fn serve(app: impl App, mut console: Option<Console>) {
     wait(&mut ui, |ui| ui.node("sharing-start").is_some()).await;
     assert!(ui.dismiss_dialog());
     assert_eq!(finished.trim(), "done");
-    if let Some(console) = console {
+    if let Scenario::Terminal(console) = scenario {
         assert_eq!(console.handled, 3);
     }
     assert!(

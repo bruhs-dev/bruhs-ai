@@ -28,7 +28,7 @@ impl Diffs {
         workspace: &Workspace<'_>,
         lease: MobileLease,
         read: MobileRead,
-        respond: MobileResponder<MobileReadReply>,
+        mut respond: MobileResponder<MobileReadReply>,
     ) {
         let MobileRead::Diff {
             thread_id: thread,
@@ -57,7 +57,13 @@ impl Diffs {
         };
         self.tasks.spawn_on(
             async move {
-                let result = diff::read(project.as_ref(), offset, revision.as_deref()).await;
+                let result = respond
+                    .run_read(
+                        &lease,
+                        MobileScope::Diff,
+                        diff::read(project.as_ref(), offset, revision.as_deref()),
+                    )
+                    .await;
                 Page {
                     lease,
                     respond,

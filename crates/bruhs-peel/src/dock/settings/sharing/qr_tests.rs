@@ -15,6 +15,7 @@ struct Probe {
     pending: Cell<bool>,
     prompts: Cell<bool>,
     approvals: Cell<bool>,
+    diff: Cell<bool>,
     terminal: Cell<Option<bool>>,
 }
 
@@ -27,8 +28,10 @@ impl Host for Local {
             | Command::PairPrompts
             | Command::PairApprovals
             | Command::PairReviews
+            | Command::PairDiff
             | Command::PairTerminal { .. } => {
                 self.0.pending.set(true);
+                self.0.diff.set(matches!(command, Command::PairDiff));
                 self.0.terminal.set(match command {
                     Command::PairTerminal { input } => Some(input),
                     _ => None,
@@ -49,6 +52,7 @@ impl Host for Local {
             available: true,
             running: !matches!(command, Command::Stop),
             offering: self.0.pending.get(),
+            offering_diff: self.0.pending.get() && self.0.diff.get(),
             offering_terminal: self.0.terminal.get().filter(|_| self.0.pending.get()),
             offering_prompts: self.0.pending.get() && self.0.prompts.get(),
             offering_approvals: self.0.pending.get() && self.0.approvals.get(),
@@ -66,6 +70,51 @@ impl Host for Local {
     }
 
     fn changed(&mut self) {}
+}
+
+#[test]
+fn diff_disclosure_follows_the_confirmed_offer_only() {
+    let probe = Rc::new(Probe::default());
+    let mut app = Sidebar::fixture();
+    app.dock.host = Some(Rc::new(RefCell::new(Box::new(Local(probe.clone())))));
+    app.dock.phone.available = true;
+    let mut ui = Session::new(app, 1100., 800.);
+    for key in ["settings", LINK, "sharing-start", diff::LINK] {
+        assert!(ui.input(key, Input::Activate));
+    }
+    assert_eq!(probe.reads.get(), 0);
+    assert!(ui.input(diff::CONFIRM, Input::Activate));
+    assert!(probe.diff.get());
+    assert!(!probe.prompts.get() && !probe.approvals.get() && probe.terminal.get().is_none());
+    let code = scene(&ui).clone();
+    ui.set_clipboard_writer(|value| value == SAMPLE);
+    assert!(ui.input("sharing-copy", Input::Activate));
+    ui.resize(315., 480.);
+    assert!(code.same_snapshot(scene(&ui)));
+    assert_eq!(
+        ui.node("sharing-title").unwrap().control.name(),
+        "Read + diffs"
+    );
+    assert!(ui.node(diff::LINK).is_none());
+    assert!(ui.input("sharing-cancel", Input::Activate));
+    assert!(ui.node("sharing-qr").is_none());
+    assert!(ui.input("sharing-pair", Input::Activate));
+    assert!(!probe.diff.get());
+    assert_eq!(ui.node("sharing-title").unwrap().control.name(), READ_ONLY);
+
+    let ui = tests::page(Status {
+        available: true,
+        running: true,
+        offering: true,
+        offering_diff: true,
+        ..Status::default()
+    });
+    assert!(ui.node("sharing-qr").is_none());
+    assert_eq!(
+        ui.node("sharing-title").unwrap().control.name(),
+        "Read + diffs"
+    );
+    assert!(ui.node("sharing-copy").is_some());
 }
 
 fn scene(ui: &Session<Sidebar>) -> &Scene {

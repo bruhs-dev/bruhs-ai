@@ -442,6 +442,8 @@ async fn peel_phone_prompts_require_opt_in_and_replay_receipts_without_repeating
     wait(&mut ui, |ui| ui.node("sharing-start").is_some()).await;
 }
 
+#[path = "tests/diff.rs"]
+mod diff;
 #[path = "tests/lifetime.rs"]
 mod lifetime;
 #[path = "reviews.rs"]

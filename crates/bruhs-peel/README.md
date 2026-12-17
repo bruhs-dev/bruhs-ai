@@ -358,6 +358,12 @@ or deny requests, choose **Pair with approvals…**. Select **Add prompts
 and questions** to grant both kinds of access and answer questions.
 Existing pairings keep their original permissions.
 
+Choose **Pair with diffs…** to let a new phone read project chats and
+view Git changes. **Allow diffs** shares the entire Git working tree for
+each eligible chat, even if the project is a subfolder. Untracked files
+can contain secrets. This grant excludes prompts, approvals and terminal
+access. A changed revision requires a fresh first page.
+
 Choose **Pair with terminal…** to share the active terminal and project
 chats. Review the sensitive output warning, then choose **Allow viewing**.
 **Add terminal input** permits commands on this computer after you choose

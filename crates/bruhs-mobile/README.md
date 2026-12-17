@@ -43,6 +43,13 @@ can choose options, type answers or skip. If you start answering on the desktop,
 finish there. File and photo uploads to the Peel desktop
 are unavailable.
 
+To review Git changes, choose **Pair with diffs…** on the desktop and
+confirm **Allow diffs**. On the phone, open a project thread and choose
+**View diff**. This grants read access to project chats and changes in
+their entire Git working trees. Even a project in a subfolder can reveal
+changes outside that folder, including sensitive data in untracked files.
+Use ordinary read-only pairing if you only want to share chats.
+
 To see the active terminal, choose **Pair with terminal…** on the desktop.
 Select **Allow viewing** to share project chats and the active terminal
 screen. The phone follows tab switches, even when you hide the terminal
@@ -390,6 +397,10 @@ after relaunch. The desktop verifies the model, both decisions and its
 private draft. Add `--rollback` to reopen the conversation in GPUI,
 type an unsent phone draft and restore it in Peel. The test works
 without a provider or personal account.
+
+Run `python3 scripts/peel_phone.py --diff` to read changes from a temporary
+Git repository through the Peel desktop. The simulator checks tracked
+and untracked changes, exclusion of an ignored file, and draft isolation.
 
 Run `python3 scripts/peel_phone.py --terminal` to pair with a separate
 desktop fixture, view its simulated terminal and send text, Enter and

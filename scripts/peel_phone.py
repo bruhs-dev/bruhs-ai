@@ -70,9 +70,12 @@ def switch(uid, output, identifier, app, *, type_draft):
     check(uid, flow, "", output)
 
 
-def drive(uid, binary, output, identifier, app, fallback, terminal):
-    test = "paired_terminal" if terminal else "paired_simulator"
-    flow = "peel-phone-terminal.yaml" if terminal else "peel-phone.yaml"
+def drive(uid, binary, output, identifier, app, fallback, scenario):
+    test, flow = {
+        "reviews": ("paired_simulator", "peel-phone.yaml"),
+        "terminal": ("paired_terminal", "peel-phone-terminal.yaml"),
+        "diff": ("paired_diff", "peel-phone-diff.yaml"),
+    }[scenario]
     with subprocess.Popen(
         [binary, "--ignored", "--exact", f"phone::tests::simulator::{test}", "--nocapture"],
         cwd=ROOT / "crates/bruhs-desktop", env={**os.environ, "BRUHS_PHONE_SIMULATOR": "loopback"},
@@ -99,7 +102,10 @@ def drive(uid, binary, output, identifier, app, fallback, terminal):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--terminal", action="store_true",
+    parser.set_defaults(scenario="reviews")
+    mode.add_argument("--diff", dest="scenario", action="store_const", const="diff",
+                      help="read a temporary Git working tree through an explicit diff grant")
+    mode.add_argument("--terminal", dest="scenario", action="store_const", const="terminal",
                       help="send text and explicit keys to an inert desktop terminal fixture")
     mode.add_argument("--rollback", action="store_true",
                         help="install the GPUI fallback and return to Peel with an unsent phone draft")
@@ -125,8 +131,10 @@ def main():
         try:
             simctl("bootstatus", uid, "-b", timeout=240)
             simctl("install", uid, str(app))
-            drive(uid, binary, output, identifier, app, fallback, args.terminal)
-            if args.terminal:
+            drive(uid, binary, output, identifier, app, fallback, args.scenario)
+            if args.scenario == "diff":
+                print("Peel desktop and iOS read-only Git diff and draft isolation passed")
+            elif args.scenario == "terminal":
                 print("Peel desktop and iOS synthetic terminal input, output and draft isolation passed")
             else:
                 print("Peel desktop and iOS prompt, model, tool approval, question, draft isolation and reconnect passed")

@@ -1,3 +1,4 @@
+mod diff;
 mod lifetime;
 mod mode;
 mod qr;
@@ -22,6 +23,7 @@ const BACK: Key = "sharing-prompts-back";
 const CONFIRM: Key = "sharing-prompts-confirm";
 const READ_ONLY: &str = "Read only";
 const WITH_PROMPTS: &str = "Read + prompts";
+const WITH_DIFFS: &str = "Read + diffs";
 
 fn grant(prompts: bool, approvals: bool) -> &'static str {
     match (prompts, approvals) {
@@ -43,6 +45,7 @@ fn terminal_grant(input: bool) -> &'static str {
 fn offer_title(status: &Status) -> View<Action> {
     let access = match status.offering_terminal {
         Some(input) => terminal_grant(input),
+        None if status.offering_diff => WITH_DIFFS,
         None => grant(status.offering_prompts, status.offering_approvals),
     };
     let title = heading("sharing-title", access);
@@ -62,6 +65,9 @@ fn access(device: &MobileDevice) -> String {
     let scopes = &device.scopes;
     if scopes.is_empty() {
         return "No permissions".into();
+    }
+    if scopes.len() == 2 && scopes.contains(&Read) && scopes.contains(&Diff) {
+        return WITH_DIFFS.into();
     }
     if scopes.contains(&Read)
         && scopes.contains(&Terminal)
@@ -105,6 +111,9 @@ pub(crate) enum Change {
     ConfirmSwitch(ButtonBinding),
     ReviewTerminal,
     ReviewApprovals,
+    ReviewDiff(ButtonBinding, Lifetime),
+    ConfirmDiff(ButtonBinding),
+    BackDiff(ButtonBinding),
     ToggleExtra(ButtonBinding),
     ConfirmReview(ButtonBinding),
     ReviewPrompts,
@@ -116,14 +125,21 @@ pub(crate) enum Change {
 enum Review {
     Switch(mode::Switch),
     Lifetime(lifetime::Picker),
+    Diff(diff::Panel),
     Prompts(ButtonBinding, Lifetime),
     Options(review::Panel),
 }
 
 #[derive(Default)]
+struct PairButtons {
+    read: ButtonBinding,
+    diff: ButtonBinding,
+}
+
+#[derive(Default)]
 pub(super) struct Page {
     start: ButtonBinding,
-    read: ButtonBinding,
+    pair: PairButtons,
     revoke: Option<Uuid>,
     review: Option<Review>,
     code: Option<qr::PairingQr>,
@@ -133,7 +149,7 @@ impl Sidebar {
     pub(crate) fn set_pairing_qr(&mut self, link: Option<&str>) {
         if let Some(page) = &mut self.dock.settings.sharing {
             page.review = None;
-            page.read = ButtonBinding::default();
+            page.pair = PairButtons::default();
             page.code = link.and_then(qr::PairingQr::encode);
         }
     }
@@ -178,13 +194,22 @@ impl Page {
 
     pub(super) fn update(&mut self, event: Change, status: &Status, cx: &mut Context<Action>) {
         match event {
-            Change::Keep => {
+            Change::Keep | Change::BackDiff(_) => {
+                if let Change::BackDiff(binding) = event {
+                    let Some(Review::Diff(panel)) = &self.review else {
+                        return;
+                    };
+                    if panel.binding != binding {
+                        return;
+                    }
+                }
                 self.revoke = None;
                 cx.focus(match self.review.take() {
                     Some(Review::Switch(_)) if status.busy || status.offering => LINK,
                     Some(Review::Switch(_)) => mode::SWITCH,
                     Some(Review::Lifetime(_)) if status.busy => LINK,
                     Some(Review::Lifetime(_)) => lifetime::LINK,
+                    Some(Review::Diff(_)) => diff::LINK,
                     Some(Review::Prompts(..)) => PROMPTS,
                     Some(Review::Options(panel)) => panel.origin(),
                     None => DEVICES,
@@ -194,7 +219,7 @@ impl Page {
             Change::ReviewSwitch => {
                 if !status.offering && !self.confirming(status) {
                     self.start = ButtonBinding::default();
-                    self.read = ButtonBinding::default();
+                    self.pair = PairButtons::default();
                     self.review = Some(Review::Switch(mode::Switch::new(status)));
                     cx.focus(mode::BACK);
                 }
@@ -249,24 +274,30 @@ impl Page {
                 if !status.running
                     || status.offering
                     || self.confirming(status)
-                    || self.read != binding
+                    || self.pair.read != binding
                     || period != status.lifetime
                 {
                     return;
                 }
-                self.read = ButtonBinding::default();
+                self.pair = PairButtons::default();
                 cx.focus(LINK);
                 cx.emit(Action::Phone(Command::Pair));
             }
             Change::ReviewLifetime
+            | Change::ReviewDiff(..)
             | Change::ReviewApprovals
             | Change::ReviewPrompts
             | Change::ReviewTerminal => {
                 if !status.running || status.offering || self.confirming(status) {
                     return;
                 }
-                self.read = ButtonBinding::default();
                 let (page, back) = match event {
+                    Change::ReviewDiff(binding, period) => {
+                        if self.pair.diff != binding || period != status.lifetime {
+                            return;
+                        }
+                        (Review::Diff(diff::Panel::new(status)), diff::BACK)
+                    }
                     Change::ReviewLifetime => (
                         Review::Lifetime(lifetime::Picker::new(status.lifetime)),
                         lifetime::BACK,
@@ -292,14 +323,23 @@ impl Page {
                         BACK,
                     ),
                 };
+                self.pair = PairButtons::default();
                 self.review = Some(page);
                 cx.focus(back);
             }
-            Change::ToggleExtra(_) | Change::ConfirmReview(_) | Change::ConfirmPrompts(_) => {
+            Change::ToggleExtra(_)
+            | Change::ConfirmReview(_)
+            | Change::ConfirmPrompts(_)
+            | Change::ConfirmDiff(_) => {
                 if !status.running || status.offering {
                     return;
                 }
                 let command = match (event, &mut self.review) {
+                    (Change::ConfirmDiff(binding), Some(Review::Diff(panel)))
+                        if panel.binding == binding && panel.current(status) =>
+                    {
+                        Command::PairDiff
+                    }
                     (Change::ConfirmPrompts(binding), Some(Review::Prompts(current, period)))
                         if *current == binding && *period == status.lifetime =>
                     {
@@ -325,7 +365,7 @@ impl Page {
             _ if self.review.is_some() && status.running && !status.offering => {}
             Change::Device(key) => {
                 if let Some((_, device)) = active(status).find(|(row, _)| *row == key) {
-                    self.read = ButtonBinding::default();
+                    self.pair = PairButtons::default();
                     self.revoke = Some(device.id);
                     cx.focus(KEEP);
                 }
@@ -350,7 +390,7 @@ impl Page {
                     }
                 };
                 if allowed {
-                    self.read = ButtonBinding::default();
+                    self.pair = PairButtons::default();
                     if !matches!(command, Command::Copy) {
                         cx.focus(LINK);
                     }
@@ -375,6 +415,7 @@ impl Page {
             let (binding, period) = match review {
                 Review::Switch(panel) => return panel.view(status, width),
                 Review::Lifetime(picker) => return picker.view(status, width),
+                Review::Diff(panel) => return panel.view(status, width),
                 Review::Options(panel) => {
                     return panel.view(width, status.busy || panel.period != status.lifetime)
                 }
@@ -421,6 +462,7 @@ impl Page {
             && width < 380.
             && height < 520.
             && self.selected(status).is_none();
+        let brief = tight || (status.running && !offering && width < 520. && height < 370.);
         let stop = || action("sharing-stop", "Stop phone access", Command::Stop);
         let choose_period =
             status.running && !status.offering && !status.busy && self.selected(status).is_none();
@@ -541,7 +583,7 @@ impl Page {
         } else {
             inbox::message(
                 "sharing-description",
-                if tight {
+                if brief {
                     format!(
                         "Read only. Each use renews access for {}.",
                         status.lifetime.label()
@@ -559,7 +601,7 @@ impl Page {
                 },
             )
         };
-        content.push(description.height(if tight {
+        let description_height = if brief {
             36
         } else if status.remote && !status.running {
             if width < 340. {
@@ -573,7 +615,12 @@ impl Page {
             80
         } else {
             64
-        }));
+        };
+        let notice_replaces_hint =
+            tight && width < 340. && height < 370. && status.notice.is_some();
+        if !notice_replaces_hint {
+            content.push(description.height(description_height));
+        }
         if choose_period && !tight && width < 380. {
             content.push(lifetime::button_for(status.lifetime, width).height(32));
         }
@@ -603,9 +650,9 @@ impl Page {
                 let read = button(
                     "sharing-pair",
                     "Show pairing QR",
-                    change(Change::Read(self.read.clone(), status.lifetime)),
+                    change(Change::Read(self.pair.read.clone(), status.lifetime)),
                 )
-                .button_binding(&self.read)
+                .button_binding(&self.pair.read)
                 .enabled(!status.busy);
                 let prompts = button(PROMPTS, "Pair with prompts…", change(Change::ReviewPrompts))
                     .enabled(!status.busy);
@@ -621,14 +668,23 @@ impl Page {
                     change(Change::ReviewTerminal),
                 )
                 .enabled(!status.busy);
-                if width >= 680. {
-                    content.push(row([read, prompts, approvals, terminal]).gap(8).height(34));
+                let diffs = button(
+                    diff::LINK,
+                    "Pair with diffs…",
+                    change(Change::ReviewDiff(self.pair.diff.clone(), status.lifetime)),
+                )
+                .button_binding(&self.pair.diff)
+                .enabled(!status.busy);
+                if width >= 520. {
+                    content.push(row([read, prompts, approvals]).gap(8).height(34));
+                    content.push(row([terminal, diffs]).gap(8).height(34));
                 } else if width >= 340. {
                     content.push(row([read, prompts]).gap(8).height(34));
                     content.push(row([approvals, terminal]).gap(8).height(34));
+                    content.push(diffs.height(34));
                 } else {
                     content.extend(
-                        [read, prompts, approvals, terminal]
+                        [read, prompts, approvals, terminal, diffs]
                             .map(|button| button.height(if tight { 30 } else { 32 })),
                     );
                 }
@@ -674,7 +730,7 @@ impl Page {
                 ));
             }
         }
-        column(content).gap(if tight {
+        column(content).gap(if brief {
             2
         } else if height < 400. {
             4

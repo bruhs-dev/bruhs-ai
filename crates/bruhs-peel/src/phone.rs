@@ -127,7 +127,9 @@ impl Workspace<'_> {
     }
 
     pub fn diff_project(&self, thread: &str) -> Option<&str> {
-        self.project(thread)
+        self.sidebar
+            .phone_visible(thread)
+            .then(|| self.sidebar.threads[thread].reply.project_path())
     }
 
     pub fn load_models(

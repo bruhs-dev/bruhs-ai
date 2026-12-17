@@ -26,6 +26,33 @@ impl<T> MobileResponder<T> {
     }
 }
 
+impl MobileResponder<MobileReadReply> {
+    /// Drop a cancellable read when the caller leaves or the grant stops authorizing it.
+    /// The native caller still revalidates its project before sending a result.
+    pub async fn run_read<T>(
+        &mut self,
+        lease: &MobileLease,
+        scope: MobileScope,
+        work: impl std::future::Future<Output = MobileResult<T>>,
+    ) -> MobileResult<T> {
+        let mut changes = lease.changes();
+        let mut failures = lease.failures();
+        tokio::pin!(work);
+        loop {
+            lease.with_scope(scope, || ())?;
+            let remaining = lease.remaining()?;
+            tokio::select! {
+                biased;
+                () = self.sender.closed() => return Err(MobileError::Unavailable),
+                update = failures.changed() => update.map_err(|_| MobileError::Disabled)?,
+                update = changes.changed() => update.map_err(|_| MobileError::Disabled)?,
+                () = tokio::time::sleep(remaining) => {},
+                result = &mut work => return result,
+            }
+        }
+    }
+}
+
 pub enum MobilePending {
     Read {
         lease: MobileLease,

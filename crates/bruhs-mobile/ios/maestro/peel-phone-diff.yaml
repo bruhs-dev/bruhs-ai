@@ -1,0 +1,35 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn:
+    id: "paste"
+- assertVisible: "Review"
+- inputText: "${MAESTRO_BRUHS_OFFER}"
+- tapOn: "Review"
+- assertVisible: "Pair with this computer[?]"
+- assertVisible: ".*localhost:[0-9]+.*"
+- assertNotVisible: ".*#pair=.*"
+- tapOn:
+    id: "pair"
+- extendedWaitUntil:
+    visible: ".*Orchard planning.*"
+    timeout: 20000
+- tapOn: ".*Orchard planning.*"
+- assertNotVisible: ".*Private desktop draft.*"
+- assertNotVisible: "View active terminal"
+- assertNotVisible: "Message Bruhs"
+- tapOn:
+    id: "view-diff"
+- extendedWaitUntil:
+    visible: "Copy diff page"
+    timeout: 20000
+- assertVisible: "(?s).*trees[.]txt.*"
+- assertVisible: "(?s).*apple.*"
+- assertVisible: "(?s).*cherry.*"
+- assertNotVisible: "(?s).*ignored secret.*"
+- assertNotVisible: "(?s).*Private desktop draft.*"
+- tapOn:
+    id: "back"
+- assertVisible:
+    id: "view-diff"
+- assertVisible: ".*Orchard planning.*"

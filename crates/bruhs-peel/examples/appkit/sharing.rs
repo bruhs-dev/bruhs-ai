@@ -1,11 +1,14 @@
 use super::mac::{
-    control, draft, find_control, press, schedule_driver, send_key, shortcut, test_window,
+    control, draft, enter, find_control, press, schedule_driver, send_key, shortcut, test_window,
 };
 use bruhs_peel::{
     chat::{desktop_with_files, DesktopServices, FileStore},
     phone::{Command, Host, Lifetime, Status, Workspace},
 };
-use objc2_app_kit::{NSButton, NSEventModifierFlags, NSTextField, NSTextInputClient, NSWindow};
+use objc2_app_kit::{
+    NSAccessibility, NSButton, NSEventModifierFlags, NSTextField, NSTextInputClient, NSTextView,
+    NSWindow,
+};
 use objc2_foundation::{NSRange, NSSize, NSString};
 use std::task::{Context, Poll};
 
@@ -43,6 +46,7 @@ impl Host for Fixture {
             | Command::PairPrompts
             | Command::PairApprovals
             | Command::PairReviews
+            | Command::PairDiff
             | Command::PairTerminal { .. } => {
                 assert!(self.running && self.offer.is_none());
                 self.offer = Some(command);
@@ -57,6 +61,7 @@ impl Host for Fixture {
             remote: self.remote,
             running: self.running,
             offering: self.offer.is_some(),
+            offering_diff: matches!(self.offer, Some(Command::PairDiff)),
             offering_terminal: match self.offer {
                 Some(Command::PairTerminal { input }) => Some(input),
                 _ => None,
@@ -133,6 +138,7 @@ fn mode(window: &NSWindow, remote: bool, running: bool) {
     assert!(find_control(window, "sharing-copy").is_none());
     assert_eq!(find_control(window, "sharing-stop").is_some(), running);
     assert_eq!(find_control(window, "sharing-pair").is_some(), running);
+    assert_eq!(find_control(window, "sharing-diff").is_some(), running);
     if running {
         assert!(find_control(window, "sharing-start").is_none());
         reachable(window, "sharing-pair");
@@ -226,6 +232,66 @@ fn lifetime_picker(window: &NSWindow) {
     inactivity(window, "7 days");
 }
 
+fn diff_pairing(window: &NSWindow, period: &str) {
+    assert_eq!(reachable(window, "sharing-diff"), "Pair with diffs…");
+    press(window, "sharing-diff");
+    focused(window, "sharing-diff-back");
+    assert_eq!(title(window), "View Git diffs?");
+    assert_eq!(reachable(window, "sharing-diff-back"), "Back");
+    assert_eq!(reachable(window, "sharing-diff-confirm"), "Allow diffs");
+    let warning = control(window, "sharing-diff-warning")
+        .downcast::<NSTextView>()
+        .expect("diff disclosure");
+    let area = warning.visibleRect().size;
+    assert!(!warning.isHiddenOrHasHiddenAncestor() && area.width > 100. && area.height >= 30.);
+    let text = warning.string().to_string();
+    for phrase in [
+        "eligible project chats",
+        "untracked files",
+        "read-only",
+        period,
+    ] {
+        assert!(text.contains(phrase), "missing {phrase} in {text:?}");
+    }
+    let stale = control(window, "sharing-diff-confirm")
+        .downcast::<NSButton>()
+        .expect("diff confirmation");
+    assert!(find_control(window, "sharing-qr").is_none());
+    assert!(find_control(window, "sharing-copy").is_none());
+    send_key(window, "\t", 48, NSEventModifierFlags::empty());
+    focused(window, "sharing-diff-confirm");
+    escape(window);
+    focused(window, "sharing-diff");
+    inactivity(window, period);
+
+    enter(window);
+    focused(window, "sharing-diff-back");
+    assert!(stale.window().is_none() && !stale.isEnabled());
+    stale.accessibilityPerformPress();
+    focused(window, "sharing-diff-back");
+    assert!(find_control(window, "sharing-qr").is_none());
+    enter(window);
+    focused(window, "sharing-diff");
+    inactivity(window, period);
+
+    enter(window);
+    focused(window, "sharing-diff-back");
+    send_key(window, "\t", 48, NSEventModifierFlags::empty());
+    focused(window, "sharing-diff-confirm");
+    assert!(find_control(window, "sharing-qr").is_none());
+    enter(window);
+    focused(window, "settings-sharing");
+    assert_eq!(title(window), "Read + diffs");
+    offer_inactivity(window, period);
+    assert!(find_control(window, "sharing-diff").is_none());
+    let qr = control(window, "sharing-qr");
+    reachable(window, "sharing-copy");
+    reachable(window, "sharing-cancel");
+    press(window, "sharing-cancel");
+    assert!(qr.window().is_none());
+    inactivity(window, period);
+}
+
 fn switch_modes(window: &NSWindow) {
     window.setContentSize(NSSize::new(410., 650.));
     mode(window, false, false);
@@ -245,6 +311,7 @@ fn switch_modes(window: &NSWindow) {
     press(window, "sharing-start");
     mode(window, true, true);
     lifetime_picker(window);
+    diff_pairing(window, "7 days");
     reachable(window, "sharing-pair-prompts");
     press(window, "sharing-pair-prompts");
     reachable(window, "sharing-prompts-confirm");
@@ -299,6 +366,7 @@ fn check() {
     press(&window, "settings-sharing");
     press(&window, "sharing-start");
     inactivity(&window, "30 days");
+    diff_pairing(&window, "30 days");
     press(&window, "sharing-pair-prompts");
     assert!(find_control(&window, "sharing-qr").is_none());
     focused(&window, "sharing-prompts-back");

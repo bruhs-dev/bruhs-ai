@@ -167,3 +167,54 @@ async fn mobile_broker_rechecks_revocation_after_native_read_before_release() {
         Err(MobileError::Unauthorized)
     ));
 }
+
+#[tokio::test]
+async fn mobile_broker_cancels_native_reads_on_disconnect_or_revocation() {
+    for revoke in [false, true] {
+        let (_root, lease) = lease().await;
+        let (broker, mut receiver) = MobileBroker::new();
+        let queued = lease.clone();
+        let caller =
+            tokio::spawn(
+                async move { broker.read(queued, MobileRead::Threads { offset: 0 }).await },
+            );
+        let MobilePending::Read { mut respond, .. } = receiver.recv().await.unwrap() else {
+            panic!("missing read")
+        };
+        let (started, running) = oneshot::channel();
+        let worker_lease = lease.clone();
+        let job = tokio::spawn(async move {
+            let result = respond
+                .run_read(&worker_lease, MobileScope::Read, async move {
+                    started.send(()).unwrap();
+                    std::future::pending::<MobileResult<MobileReadReply>>().await
+                })
+                .await;
+            let cancelled = if revoke {
+                matches!(result, Err(MobileError::Unauthorized))
+            } else {
+                matches!(result, Err(MobileError::Unavailable))
+            };
+            let _ = respond.send(result);
+            cancelled
+        });
+        running.await.unwrap();
+        if revoke {
+            lease.authority().revoke_now(lease.id()).unwrap();
+        } else {
+            caller.abort();
+        }
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(2), job)
+            .await
+            .expect("abandoned read stayed active")
+            .unwrap());
+        if revoke {
+            assert!(matches!(
+                caller.await.unwrap(),
+                Err(MobileError::Unauthorized)
+            ));
+        } else {
+            assert!(caller.await.unwrap_err().is_cancelled());
+        }
+    }
+}
