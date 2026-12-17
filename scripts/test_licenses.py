@@ -52,6 +52,20 @@ class EmbeddedNoticesTests(unittest.TestCase):
                 self.assertEqual(catalog["texts"][notice["text"]], (root / path).read_text())
                 self.assertIn(path, mobile)
 
+    def test_inbox_calendar_notice(self):
+        root = Path(__file__).resolve().parents[1]
+        with ZipFile(root / "crates/bruhs-desktop/assets/THIRD_PARTY_LICENSES.zip") as archive:
+            catalog = json.loads(archive.read("notices.json"))
+        assets = {e["name"]: e for e in catalog["entries"] if e["bundle"] == "Assets"}
+        self.assertIn("Fluent UI System Icons", assets)
+        entry = assets["Fluent UI System Icons"]
+        self.assertIn("microsoft/fluentui-system-icons", entry["source"])
+        notice, = entry["notices"]
+        self.assertEqual(notice["license"], "MIT")
+        text = catalog["texts"][notice["text"]]
+        self.assertIn("Copyright (c) 2020 Microsoft Corporation", text)
+        self.assertEqual(text, (root / "packaging/licenses/fluentui-system-icons-LICENSE").read_text())
+
     def test_release_targets_are_included(self):
         root = Path(__file__).resolve().parents[1]
         with (root / "packaging/licenses/about.toml").open("rb") as handle:

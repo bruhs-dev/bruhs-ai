@@ -91,6 +91,9 @@ def generate(destination):
     section("Simple Icons", "CC0-1.0", "Assets", "crates/bruhs-models/assets/app-logos/LICENSE",
             "https://simpleicons.org", "13.0.0")
 
+    section("Fluent UI System Icons", "MIT", "Assets", "packaging/licenses/fluentui-system-icons-LICENSE",
+            "https://github.com/microsoft/fluentui-system-icons")
+
     entries = sorted(components.values(), key=lambda e: (e["name"].casefold(), e["version"] or "", e["bundle"]))
     catalog = dict(entries=entries, texts=list(texts))
     destination.write_text("".join(sections))
