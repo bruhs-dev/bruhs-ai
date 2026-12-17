@@ -1,4 +1,9 @@
 use super::*;
+use bruhs_os::state_file::{acquire_lock, lock_path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 struct Fixture(PathBuf);
 
@@ -115,19 +120,6 @@ fn held_lock_rejects_a_second_handle_without_running_the_write() {
         fs::write(&path, bytes)
     })
     .unwrap();
-}
-
-#[test]
-fn releasing_writer_does_not_leave_its_lock_on_an_inherited_descriptor() {
-    let fixture = Fixture::new();
-    let path = fixture.state();
-    let held = acquire_lock(&path).unwrap();
-    // Model a descriptor duplicated during another thread's process spawn.
-    let inherited = held.file.try_clone().unwrap();
-    drop(held);
-    let next = acquire_lock(&path).expect("completed writer must release its lock explicitly");
-    drop(next);
-    drop(inherited);
 }
 
 #[test]

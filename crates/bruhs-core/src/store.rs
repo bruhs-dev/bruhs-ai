@@ -374,6 +374,19 @@ impl AppState {
             .await
     }
 
+    /// Resolve the exact locally reviewed request. A stale choice must
+    /// never fall through to another provider with a matching request ID.
+    pub async fn resolve_reviewed_permission(
+        &self,
+        request_id: &str,
+        ticket: &crate::agent::PermissionTicket,
+        decision: PermissionDecision,
+    ) -> Result<(), PermissionResolveError> {
+        self.orchestrator
+            .resolve_tool(request_id, Some(ticket), decision)
+            .await
+    }
+
     pub async fn answer_question(
         &self,
         thread_id: &ThreadId,
@@ -385,6 +398,19 @@ impl AppState {
             .await
     }
 
+    /// Only the live local request shown by the desktop may receive the reply.
+    pub async fn answer_reviewed_question(
+        &self,
+        thread_id: &ThreadId,
+        request_id: &str,
+        ticket: &crate::agent::PermissionTicket,
+        reply: bruhs_models::logic::user_question::QuestionReply,
+    ) -> Result<(), PermissionResolveError> {
+        self.orchestrator
+            .answer_question_from(thread_id, request_id, reply, None, Some(ticket))
+            .await
+    }
+
     pub async fn answer_question_from_device(
         &self,
         thread_id: &ThreadId,
@@ -393,7 +419,7 @@ impl AppState {
         device: bruhs_models::Uuid,
     ) -> Result<(), PermissionResolveError> {
         self.orchestrator
-            .answer_question_from(thread_id, request_id, reply, Some(device))
+            .answer_question_from(thread_id, request_id, reply, Some(device), None)
             .await
     }
 

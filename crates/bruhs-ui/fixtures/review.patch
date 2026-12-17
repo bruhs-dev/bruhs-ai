@@ -1,0 +1,12 @@
+diff --git a/demo.rs b/demo.rs
+--- a/demo.rs
++++ b/demo.rs
+@@ -1 +1 @@
+-fn original() {}
++fn changed() { /* 🍊 long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value long_value THE_LINE_END */ }
+@@ -14,3 +14,4 @@ fn next()
+ fn next() {
+-    return;
++    run();
++    finish();
+ }

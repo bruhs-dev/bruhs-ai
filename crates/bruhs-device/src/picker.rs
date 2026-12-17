@@ -186,21 +186,56 @@ type ScanCompletion =
     block2::DynBlock<dyn Fn(*const objc2_foundation::NSString, *const objc2_foundation::NSString)>;
 unsafe extern "C" {
     fn bruhs_scan(root: &UIViewController, completion: &ScanCompletion);
+    fn bruhs_enter_task_token(root: &UIViewController, completion: &ScanCompletion);
+    fn bruhs_enter_relay_token(root: &UIViewController, completion: &ScanCompletion);
     fn bruhs_enter_link(root: &UIViewController, completion: &ScanCompletion);
 }
 
+pub enum PairingInput {
+    Scan,
+    Paste,
+    TaskToken,
+    RelayToken,
+}
+
+/// Only presentation needs the main thread. The receiver holds no UIKit objects.
+pub struct PendingPairing(async_channel::Receiver<ClientResult<Option<String>>>);
+
+impl PendingPairing {
+    /// Only call from a worker after the main thread has presented the sheet.
+    pub fn wait(self) -> ClientResult<Option<String>> {
+        if MainThreadMarker::new().is_some() {
+            return Err(error("Waiting for input would block the active window."));
+        }
+        self.0
+            .recv_blocking()
+            .map_err(|_| error("Pairing was interrupted. Try again."))?
+    }
+
+    async fn receive(self) -> ClientResult<Option<String>> {
+        self.0
+            .recv()
+            .await
+            .map_err(|_| error("Pairing was interrupted. Try again."))?
+    }
+}
+
 pub async fn scan_pairing_code() -> ClientResult<Option<String>> {
-    pairing_input(bruhs_scan).await
+    start_pairing_input(PairingInput::Scan)?.receive().await
 }
 
 pub async fn enter_pairing_link() -> ClientResult<Option<String>> {
-    pairing_input(bruhs_enter_link).await
+    start_pairing_input(PairingInput::Paste)?.receive().await
 }
 
-async fn pairing_input(
-    present: unsafe extern "C" fn(&UIViewController, &ScanCompletion),
-) -> ClientResult<Option<String>> {
+pub fn start_pairing_input(kind: PairingInput) -> ClientResult<PendingPairing> {
     use objc2_foundation::NSString;
+    let present = match kind {
+        PairingInput::Scan => bruhs_scan,
+        PairingInput::Paste => bruhs_enter_link,
+        PairingInput::TaskToken => bruhs_enter_task_token,
+        PairingInput::RelayToken => bruhs_enter_relay_token,
+    };
     let mtm = MainThreadMarker::new().ok_or_else(|| error("Open Bruhs to pair."))?;
     let root = presenter(mtm)?;
     let (tx, rx) = async_channel::bounded(1);
@@ -218,7 +253,5 @@ async fn pairing_input(
     // SAFETY: presentation runs on the main thread. UIKit copies the block until dismissal.
     unsafe { present(&root, &completion) };
     drop(completion);
-    rx.recv()
-        .await
-        .map_err(|_| error("Pairing was interrupted. Try again."))?
+    Ok(PendingPairing(rx))
 }

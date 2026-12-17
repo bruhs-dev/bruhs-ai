@@ -290,11 +290,14 @@ impl ChatView {
                     preferences
                         .transcribe(
                             audio,
-                            project.as_deref(),
-                            project_name.as_deref(),
-                            &cleanup_model,
-                            nearby,
-                            control,
+                            crate::voice_capture::Transcription {
+                                project: project.as_deref(),
+                                project_name: project_name.as_deref(),
+                                text_model: &cleanup_model,
+                                draft: nearby,
+                                cleanup_started: control,
+                            },
+                            crate::server_client::ServerClient::dictation_dictionaries,
                         )
                         .await
                 }))

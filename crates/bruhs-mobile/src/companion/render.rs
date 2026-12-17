@@ -168,19 +168,7 @@ fn note_text(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn thread_age(updated: i64, now: i64) -> String {
-    if updated <= 0 {
-        return String::new();
-    }
-    let mins = now.saturating_sub(updated) / 60_000;
-    match mins {
-        ..=0 => "Now".into(),
-        1..=59 => format!("{mins}m"),
-        60..=1439 => format!("{}h", mins / 60),
-        1440..=10079 => format!("{}d", mins / 1440),
-        _ => format!("{}w", mins / 10080),
-    }
-}
+use bruhs_models::logic::mobile_directory::thread_age;
 
 impl Companion {
     pub(super) fn can_compose(&self) -> bool {
@@ -492,44 +480,25 @@ impl Companion {
             .min_w_0()
             .gap_1()
             .when(user, |r| r.items_end().pl(px(44.)));
-        let notice = message.notice.as_deref();
-        let has_text = !message.text.trim().is_empty() && notice != Some(message.text.as_str());
-        if has_text {
-            if !user && message.role == "assistant" && !message.streaming {
-                if let Some(ms) = message.duration_ms.filter(|ms| *ms >= 1000) {
-                    let seconds = ms / 1000;
-                    let span = if seconds < 60 {
-                        format!("{seconds}s")
-                    } else {
-                        format!("{}m {}s", seconds / 60, seconds % 60)
-                    };
-                    row = row.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .mb_1()
-                            .child(
-                                note_text(format!("Worked for {span}"))
-                                    .text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX)),
-                            )
-                            .child(div().flex_1().h(px(1.)).bg(theme::longan_800())),
-                    );
-                }
+        let display = bruhs_models::logic::mobile_reply::present(message);
+        if display.has_text {
+            if let Some(worked) = display.worked {
+                row = row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .mb_1()
+                        .child(note_text(worked).text_size(scaled(theme::APP_SMALL_TEXT_SIZE_PX)))
+                        .child(div().flex_1().h(px(1.)).bg(theme::longan_800())),
+                );
             }
             let body = div()
                 .id(("message", index))
                 .role(Role::Button)
                 .aria_label(format!(
                     "{}, {}. Message actions",
-                    if user {
-                        "You"
-                    } else if message.role == "assistant" {
-                        "Bruhs"
-                    } else {
-                        "Tool"
-                    },
-                    message.text
+                    display.author, message.text
                 ))
                 .aria_expanded(self.message_actions == Some(index))
                 .min_w_0()
@@ -547,14 +516,11 @@ impl Companion {
                 .when(message.role == "tool", |m| {
                     m.font_family(theme::FontFace::Code).text_size(scaled(14.))
                 })
-                .child(
-                    if message.role == "assistant" && message.byte_offset == 0 && !message.streaming
-                    {
-                        super::reply::body(&message.text)
-                    } else {
-                        message.text.clone().into_any_element()
-                    },
-                );
+                .child(if let Some(blocks) = display.rich {
+                    super::reply::body(blocks)
+                } else {
+                    message.text.clone().into_any_element()
+                });
             let view = cx.entity().downgrade();
             let toggle = move |_: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |s, cx| {
@@ -658,10 +624,7 @@ impl Companion {
                 row = row.child(actions);
             }
         }
-        if let Some(problem) = notice.or_else(|| {
-            (!has_text && !message.streaming && message.role == "assistant")
-                .then_some("No reply received. Check the agent on your computer.")
-        }) {
+        if let Some(problem) = display.notice {
             row = row.child(
                 div()
                     .flex()
@@ -843,14 +806,9 @@ impl Companion {
                         s.run(
                             cx,
                             async move { c.thread(&id, Some(before)).await },
-                            |s, mut page, _, _| {
+                            |s, page, _, _| {
                                 if let Some(current) = &mut s.thread {
-                                    page.messages.retain(|m| {
-                                        current.messages.first().is_none_or(|f| m.index < f.index)
-                                    });
-                                    page.messages.append(&mut current.messages);
-                                    current.messages = page.messages;
-                                    current.next_before = page.next_before;
+                                    bruhs_models::logic::mobile_reply::prepend(current, page);
                                 }
                             },
                         );

@@ -1,0 +1,126 @@
+use crate::Rgb;
+
+#[derive(Default, Clone, Copy)]
+pub enum Font {
+    #[default]
+    System,
+    Bold,
+    Monospace,
+    /// A single OpenType or TrueType face owned by the application.
+    Embedded(&'static [u8]),
+}
+
+impl PartialEq for Font {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Embedded(a), Self::Embedded(b)) => std::ptr::eq(*a, *b),
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+impl Eq for Font {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TextStyle {
+    pub font: Font,
+    pub size: u16,
+    pub foreground: Option<Rgb>,
+    pub background: Option<Rgb>,
+    pub underline: bool,
+    pub strikethrough: bool,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            font: Font::System,
+            size: 14,
+            foreground: None,
+            background: None,
+            underline: false,
+            strikethrough: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Theme {
+    pub dark: bool,
+    pub window: Rgb,
+    pub surface: Rgb,
+    pub body: TextStyle,
+    pub secondary: TextStyle,
+    pub selection: Rgb,
+    /// Palette for checkable lists and row transfers. None keeps host defaults.
+    pub checks: Option<crate::CheckStyle>,
+    pub heading: TextStyle,
+}
+
+impl Rgb {
+    pub const fn from_hex(value: u32) -> Self {
+        let [_, r, g, b] = value.to_be_bytes();
+        Self(r, g, b)
+    }
+}
+
+/// Embedded PNG and its number of pixels per logical point.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Raster {
+    pub png: &'static [u8],
+    pub scale: std::num::NonZeroU8,
+}
+
+/// An opt-in UIKit document shortcut shown beyond a distance from the end.
+#[derive(PartialEq)]
+pub struct ScrollToEnd {
+    pub name: &'static str,
+    pub icon: Raster,
+    pub distance: u16,
+}
+
+/// Native presentation hints for UIKit. Desktop hosts support centered labels.
+/// AppKit also supports editor padding, corner radius and border.
+#[derive(Default, PartialEq)]
+pub struct ControlStyle {
+    pub text: TextStyle,
+    pub centered: bool,
+    /// Allow desktop labels to wrap within the height reserved by the view.
+    pub wrap_label: bool,
+    /// Desktop documents normally soft-wrap at the viewport edge. Opt into
+    /// horizontal scrolling for wide source lines without replacing the text.
+    pub horizontal_scroll: bool,
+    /// Reveal a desktop document match without focusing the document.
+    /// Offsets count Unicode scalars in the displayed text.
+    pub search_match: Option<std::ops::Range<usize>>,
+    /// Line height on UIKit labels and minimum numbered row height on AppKit.
+    pub line_height: Option<f64>,
+    /// Maximum visible lines of a UIKit or AppKit table label. Defaults to one.
+    pub cell_lines: Option<u8>,
+    pub scroll_to_end: Option<&'static ScrollToEnd>,
+    /// Horizontal and vertical text padding in points for editors and documents.
+    pub text_padding: Option<(u16, u16)>,
+    pub fill: Option<Rgb>,
+    /// A one-point outline on UIKit and on AppKit editors.
+    pub border: Option<Rgb>,
+    pub radius: u16,
+    pub image: Option<Raster>,
+    /// AppKit renders an SVG label or a leading image beside a
+    /// button's title. With a foreground the image is a tinted template.
+    /// Without one the original colors are retained. Untinted button
+    /// artwork scales to the title's point size.
+    pub svg: Option<&'static [u8]>,
+    /// Point size of a leading or standalone button image on AppKit.
+    pub svg_size: Option<u16>,
+    /// Extra points between a leading SVG and its button title on AppKit.
+    pub svg_spacing: u16,
+    /// A decorative trailing template, in points. AppKit uses horizontal
+    /// text padding on both sides of a leading image and trailing accessory.
+    pub accessory: Option<(&'static [u8], u16)>,
+    pub trailing: bool,
+    /// Hide the visual title when the native control can render its icon.
+    pub icon_only: bool,
+    pub accessibility_label: Option<String>,
+    pub leading: bool,
+    /// Pin the title to the other end of a button with a trailing icon.
+    pub leading_caption: Option<String>,
+}

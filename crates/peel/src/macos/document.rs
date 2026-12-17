@@ -1,0 +1,356 @@
+use super::{apple_text, gutter::Gutter, style::color};
+use crate::{ControlStyle, Rgb, TextSnapshot, Theme};
+use objc2::{define_class, msg_send, rc::Retained, ClassType, MainThreadOnly};
+use objc2_app_kit::{NSAccessibility, NSScrollView, NSText, NSTextView};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
+use std::cell::{Cell, RefCell};
+
+define_class!(
+    // SAFETY: A read-only AppKit document. Size changes occur on the main thread.
+    #[unsafe(super=NSTextView)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelDocumentView"]
+    struct DocumentView;
+
+    impl DocumentView {
+        #[unsafe(method(setFrameSize:))]
+        fn resize(&self, size: NSSize) {
+            let pin_top = self.frame().size.width != size.width && {
+                let before = self.visibleRect();
+                before.size.height > 0. && before.origin.y == 0.
+                    && self.bounds().size.height > before.size.height
+            };
+            // SAFETY: Forward the original size to the superclass exactly once.
+            unsafe { let _: () = msg_send![super(self), setFrameSize: size]; }
+            if pin_top && self.visibleRect().origin.y > 0. {
+                self.scrollPoint(NSPoint::new(0., 0.));
+            }
+        }
+    }
+);
+
+pub(super) fn is_document(responder: &objc2_app_kit::NSResponder) -> bool {
+    responder.downcast_ref::<DocumentView>().is_some()
+}
+
+pub(super) fn key_input(event: &objc2_app_kit::NSEvent) -> Option<crate::DocumentKey> {
+    use crate::DocumentKey;
+    use objc2_app_kit::{NSEventModifierFlags as Mod, NSPasteboard, NSPasteboardTypeString};
+    let flags = event.modifierFlags();
+    let control = flags.contains(Mod::Control);
+    let alt = flags.contains(Mod::Option);
+    let shift = flags.contains(Mod::Shift);
+    let chars = event.charactersIgnoringModifiers()?.to_string();
+    if flags.contains(Mod::Command) {
+        if !control && !alt && !shift && chars == "v" {
+            // SAFETY: AppKit exports this pasteboard string constant. Read
+            // only on explicit Paste into a focused, opted-in document.
+            let text = NSPasteboard::generalPasteboard()
+                .stringForType(unsafe { NSPasteboardTypeString })?;
+            return Some(DocumentKey::Paste(text.to_string()));
+        }
+        return None;
+    }
+    let mut scratch = [0; 4];
+    let name = if let Some(key) = super::named_key(event.keyCode()) {
+        key.name(&mut scratch)?
+    } else if event.keyCode() == 49 && control {
+        "space"
+    } else if control || alt {
+        &chars
+    } else {
+        let text = event.characters()?.to_string();
+        return (!text.is_empty()).then_some(DocumentKey::Text(text));
+    };
+    Some(DocumentKey::Key {
+        name: name.into(),
+        shift,
+        control,
+        alt,
+    })
+}
+
+pub(super) struct Document {
+    pub scroll: Retained<NSScrollView>,
+    pub view: Retained<NSTextView>,
+    links: RefCell<Vec<(u64, std::ops::Range<usize>)>>,
+    shown: RefCell<Option<TextSnapshot>>,
+    search: RefCell<crate::search::Selection>,
+    gutter: RefCell<Option<Retained<Gutter>>>,
+    fill: Cell<Option<Rgb>>,
+    padding: Cell<(u16, u16)>,
+    line_height: Cell<Option<f64>>,
+}
+
+impl Document {
+    pub fn new(_mtm: MainThreadMarker) -> Self {
+        // SAFETY: Use AppKit's text view factory on the subclass, on the main thread.
+        let scroll: Retained<NSScrollView> =
+            unsafe { msg_send![DocumentView::class(), scrollableTextView] };
+        let view = scroll
+            .documentView()
+            .and_then(|v| v.downcast::<NSTextView>().ok())
+            .expect("AppKit scrollable text view");
+        debug_assert!(view.downcast_ref::<DocumentView>().is_some());
+        // SAFETY: This is the new scroll view's attached document view.
+        if let Some(layout) = unsafe { view.layoutManager() } {
+            layout.setAllowsNonContiguousLayout(true);
+        }
+        view.setEditable(false);
+        view.setSelectable(true);
+        view.setRichText(true);
+        view.setDisplaysLinkToolTips(false);
+        // SAFETY: An empty link style preserves the document's styled runs.
+        unsafe { view.setLinkTextAttributes(Some(&objc2_foundation::NSDictionary::new())) };
+
+        view.setTextContainerInset(NSSize::new(12., 10.));
+        Self {
+            scroll,
+            view,
+            links: RefCell::default(),
+            shown: RefCell::default(),
+            search: RefCell::default(),
+            gutter: RefCell::default(),
+            fill: Cell::default(),
+            padding: Cell::new((12, 10)),
+            line_height: Cell::default(),
+        }
+    }
+
+    fn line_y(&self, at: usize) -> Option<f64> {
+        // SAFETY: This attached text view owns both objects and is only
+        // accessed on the main thread, outside a storage edit.
+        let (layout, container) =
+            unsafe { (self.view.layoutManager()?, self.view.textContainer()?) };
+        if at >= self.view.string().length() {
+            return None;
+        }
+        let glyph = layout.glyphIndexForCharacterAtIndex(at);
+        let rect =
+            layout.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container);
+        Some(self.view.textContainerOrigin().y + rect.origin.y)
+    }
+
+    fn reveal(&self, next: &TextSnapshot, style: Option<&ControlStyle>, replaced: bool) {
+        let text: &NSText = &self.view;
+        let target = self.search.borrow_mut().update(next, style, replaced, || {
+            let selection = text.selectedRange();
+            selection.location..selection.location + selection.length
+        });
+        if let Some(target) = target {
+            let range = NSRange::new(target.start, target.len());
+            text.setSelectedRange(range);
+            text.scrollRangeToVisible(range);
+        }
+    }
+
+    pub fn sync<A>(
+        &self,
+        name: &NSString,
+        next: &TextSnapshot,
+        actions: &[crate::TextAction<A>],
+        theme: Option<Theme>,
+        style: Option<&ControlStyle>,
+        frame: NSRect,
+    ) {
+        self.view.setAccessibilityLabel(Some(name));
+        let mut shown = self.shown.borrow_mut();
+        let text: &NSText = &self.view;
+        let delta = shown.as_ref().and_then(|prev| {
+            next.appended_since(prev)
+                .map(|start| (start, prev.utf16_len()))
+        });
+        let fill = style
+            .and_then(|s| s.fill)
+            .or_else(|| theme.map(|theme| theme.surface));
+        if self.fill.replace(fill) != fill {
+            let background = fill.map_or_else(objc2_app_kit::NSColor::textBackgroundColor, color);
+            self.view.setBackgroundColor(&background);
+            self.scroll.setBackgroundColor(&background);
+        }
+        let padding = style.and_then(|s| s.text_padding).unwrap_or((12, 10));
+        let inset_changed = self.padding.get() != padding;
+        let horizontal = style.is_some_and(|s| s.horizontal_scroll);
+        let wrap_changed = text.isHorizontallyResizable() != horizontal;
+        let line_height = style.and_then(|s| s.line_height);
+        let height_changed =
+            self.line_height.replace(line_height) != line_height && next.line_numbers().is_some();
+        let resize =
+            self.scroll.frame() != frame || inset_changed || wrap_changed || height_changed;
+        let unchanged = delta.is_some_and(|(_, units)| units == next.utf16_len());
+        let mut links = self.links.borrow_mut();
+        let anchors = actions.iter().map(|a| (a.id(), a.utf16.clone()));
+        let relink = (!links.is_empty() || !actions.is_empty())
+            && (delta.is_none() || !links.iter().cloned().eq(anchors.clone()));
+        if unchanged && !resize && !relink {
+            self.reveal(next, style, false);
+            return;
+        }
+        let previous = shown.as_ref().filter(|prev| next.same_document(prev));
+        let visible = self.view.visibleRect();
+        let selection = text.selectedRange();
+        let follow = selection.length == 0
+            && visible.origin.y + visible.size.height >= self.view.bounds().size.height - 1.;
+        let anchor = previous.and_then(|prev| {
+            if follow || (delta.is_some() && !resize) || prev.utf16_len() == 0 {
+                return None;
+            }
+            if selection.length > 0 {
+                if let Some(y) = self.line_y(selection.location) {
+                    if y >= visible.origin.y && y < visible.origin.y + visible.size.height {
+                        return Some((selection.location, y - visible.origin.y));
+                    }
+                }
+            }
+            let x = f64::from(self.padding.get().0) + 1.;
+            let at = self
+                .view
+                .characterIndexForInsertionAtPoint(NSPoint::new(x, visible.origin.y + 8.));
+            if at >= prev.utf16_len() {
+                return None;
+            }
+            Some((at, self.line_y(at)? - visible.origin.y))
+        });
+        if inset_changed {
+            self.view
+                .setTextContainerInset(NSSize::new(padding.0.into(), padding.1.into()));
+            self.padding.set(padding);
+        }
+        if resize {
+            self.scroll.setFrame(frame);
+        }
+        if wrap_changed {
+            self.scroll.setHasHorizontalScroller(horizontal);
+            text.setHorizontallyResizable(horizontal);
+            // SAFETY: The attached view owns this container on the main thread.
+            if let Some(container) = unsafe { self.view.textContainer() } {
+                container.setWidthTracksTextView(!horizontal);
+                if horizontal {
+                    let limit = text.maxSize().height;
+                    let size = NSSize::new(limit, limit);
+                    text.setMaxSize(size);
+                    container.setContainerSize(size);
+                } else {
+                    self.view.setFrameSize(NSSize::new(
+                        self.scroll.contentSize().width,
+                        self.view.frame().size.height,
+                    ));
+                }
+            }
+        }
+        let mut selected = selection;
+        let mut restore = anchor;
+        if !unchanged || height_changed || relink {
+            if let Some(gutter) = self.gutter.take() {
+                gutter.removeFromSuperview();
+            }
+            // SAFETY: The retained scroll view owns the AppKit text system.
+            let storage = unsafe { self.view.textStorage() }.expect("native document storage");
+            if !unchanged {
+                if let Some(prev) = previous.filter(|_| delta.is_none()) {
+                    let start = selection.location;
+                    selected = next
+                        .remap_utf16(prev, start..start.saturating_add(selection.length))
+                        .map_or(NSRange::new(0, 0), |r| NSRange::new(r.start, r.len()));
+                    restore = anchor
+                        .and_then(|(at, dy)| Some((next.remap_utf16(prev, at..at)?.start, dy)));
+                    if let Some(part) = next
+                        .retained_fragment(prev)
+                        .filter(|_| next.line_numbers().is_none() && prev.line_numbers().is_none())
+                    {
+                        let (end, replace) = (part.new.0, part.old.1);
+                        if end != part.old.0
+                            || *next.range(0..end) != *prev.range(0..end)
+                            || *next.runs_in(0..end) != *prev.runs_in(0..end)
+                        {
+                            apple_text::replace(
+                                &storage,
+                                next,
+                                0..end,
+                                NSRange::new(0, replace),
+                                theme,
+                            );
+                        }
+                        let tail = part.new.0 + part.bytes;
+                        let remove = prev.utf16_len() - (part.old.1 + part.units);
+                        if tail < next.byte_len() || remove != 0 {
+                            apple_text::replace(
+                                &storage,
+                                next,
+                                tail..next.byte_len(),
+                                NSRange::new(part.new.1 + part.units, remove),
+                                theme,
+                            );
+                        }
+                    } else {
+                        apple_text::update(&storage, next, None, theme);
+                    }
+                } else {
+                    if previous.is_none() {
+                        selected = NSRange::new(0, 0);
+                    }
+                    apple_text::update(&storage, next, delta, theme);
+                }
+            }
+            if !unchanged && next.introduces_fragment(previous) {
+                storage.ensureAttributesAreFixedInRange(NSRange::new(0, storage.length()));
+            }
+            if relink {
+                links.clear();
+                links.extend(anchors);
+                // SAFETY: Text storage and document actions both use UTF-16 offsets.
+                unsafe {
+                    let key = objc2_app_kit::NSLinkAttributeName;
+                    storage.beginEditing();
+                    storage.removeAttribute_range(key, NSRange::new(0, storage.length()));
+                    for (id, range) in links.iter() {
+                        if !range.is_empty() && range.end <= storage.length() {
+                            storage.addAttribute_value_range(
+                                key,
+                                &NSString::from_str(&format!("peel:{id}")),
+                                NSRange::new(range.start, range.len()),
+                            );
+                        }
+                    }
+                    storage.endEditing();
+                }
+            }
+            if let Some(numbers) = next.line_numbers() {
+                self.gutter.replace(Some(Gutter::attach(
+                    &self.view,
+                    &storage,
+                    numbers,
+                    line_height,
+                )));
+            }
+            text.setSelectedRange(selected);
+        }
+        if let Some(gutter) = self.gutter.borrow().as_ref() {
+            gutter.layout_dividers(&self.view, self.scroll.contentSize().width);
+        }
+        if horizontal {
+            text.sizeToFit();
+        }
+        let x = if horizontal && previous.is_some() {
+            visible.origin.x
+        } else {
+            0.
+        };
+        let keep_top = unchanged && visible.origin.y == 0. && selection.length == 0;
+        if next.starts_at_top() && (previous.is_none() || keep_top) {
+            text.scrollRangeToVisible(NSRange::new(0, 0));
+            self.view.scrollPoint(NSPoint::new(x, 0.));
+        } else if previous.is_none() || follow {
+            text.scrollRangeToVisible(NSRange::new(next.utf16_len(), 0));
+            let bottom = self.view.bounds().size.height - self.view.visibleRect().size.height;
+            self.view.scrollPoint(NSPoint::new(x, bottom.max(0.)));
+        } else if let Some((at, offset)) = restore {
+            text.scrollRangeToVisible(NSRange::new(at, 0));
+            if let Some(y) = self.line_y(at) {
+                self.view.scrollPoint(NSPoint::new(x, y - offset));
+            }
+        }
+        self.reveal(next, style, !unchanged);
+        *shown = Some(next.clone());
+    }
+}

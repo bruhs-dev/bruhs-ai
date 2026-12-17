@@ -137,12 +137,14 @@ pub(super) async fn stream_claude(
                 id,
                 input,
                 can_answer,
+                ticket: Some(ticket),
                 ..
             } => {
                 permissions.write().await.insert(
                     id.clone(),
                     PendingPermission {
                         owner: turn.owner.clone(),
+                        ticket: ticket.clone(),
                         input: input.clone(),
                         can_answer: *can_answer,
                         question_files: Vec::new(),
@@ -335,6 +337,7 @@ pub(in crate::agent) fn map_claude_event(
             ..
         } => QueryEvent::PermissionRequest {
             id,
+            ticket: Some(crate::agent::PermissionTicket(std::sync::Arc::new(()))),
             can_answer: interactive_questions
                 && tool == bruhs_models::logic::user_question::TOOL_NAME
                 && bruhs_models::logic::user_question::questions(&input).is_some(),

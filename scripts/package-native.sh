@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=${1:?release version}
 run=${2:?release-native.yml workflow run ID}
-repo=bryantleft/bruhs-ai
+repo=bruhs-dev/bruhs-ai
 commit=$(git rev-parse HEAD)
 [[ $commit == "${BRUHS_RELEASE_COMMIT:-$commit}" ]] || { echo "Release checkout changed" >&2; exit 1; }
 run_info=$(gh run view "$run" --repo "$repo" --json headSha,workflowName,conclusion --jq '[.headSha,.workflowName,.conclusion] | join("|")')

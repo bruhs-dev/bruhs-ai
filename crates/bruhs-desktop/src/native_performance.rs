@@ -8,6 +8,7 @@ pub(crate) use auth_fixture::{
 };
 
 #[cfg(target_os = "macos")]
+#[path = "../../../bench/peel/clock.rs"]
 mod clocks;
 #[cfg(target_os = "macos")]
 mod runner;

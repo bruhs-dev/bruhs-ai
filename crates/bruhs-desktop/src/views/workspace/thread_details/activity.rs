@@ -1,5 +1,4 @@
 use super::*;
-use bruhs_models::num::ToFloatLossy as _;
 
 impl Workspace {
     fn detail_tasks_row(&self, running_tasks: usize, cx: &Context<'_, Self>) -> AnyElement {
@@ -215,44 +214,7 @@ impl Workspace {
         let folder = path.clone();
         let thread = bruhs_models::ids::ThreadId::try_from(id.as_str()).ok();
         let request = cx.background_spawn(async move {
-            let process = thread
-                .as_ref()
-                .and_then(|thread| app.thread_process(thread));
-            let usage = process.and_then(|(_, pid)| diagnostics::process_snapshot(pid));
-            let mut text = match (process, usage) {
-                (None, _) => "No active local CLI".to_owned(),
-                (Some(_), Some(usage))
-                    if thread
-                        .as_ref()
-                        .and_then(|thread| app.thread_process(thread))
-                        == process =>
-                {
-                    usage
-                }
-                _ => "CLI sample unavailable".to_owned(),
-            };
-            if let Some(folder) = folder {
-                // du reports allocated storage and accounts for hard links and sparse files.
-                let kib = std::process::Command::new("/usr/bin/du")
-                    .args(["-sk", "."])
-                    .current_dir(folder)
-                    .output()
-                    .ok()
-                    .filter(|r| r.status.success())
-                    .and_then(|r| String::from_utf8(r.stdout).ok())
-                    .and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok());
-                text.push_str(&kib.map_or_else(
-                    || "\nCheckout size unavailable".to_owned(),
-                    |n| {
-                        if n < 1024 {
-                            format!("\nCheckout size: {n} KiB")
-                        } else {
-                            format!("\nCheckout size: {:.1} MiB", n.to_f64_lossy() / 1024.)
-                        }
-                    },
-                ));
-            }
-            text
+            bruhs_desktop::resources::thread_usage(&app, thread.as_ref(), folder.as_deref())
         });
         cx.spawn(async move |this, cx| {
             let text = request.await;

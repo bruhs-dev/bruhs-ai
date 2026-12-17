@@ -1,6 +1,6 @@
 use bruhs_device::DeviceStore;
 use bruhs_mobile_client::{
-    client::{pair_desktop, HostClient, TextSource},
+    client::{pair_desktop, paired_host, HostClient, TextSource},
     delivery::{self, Recovery},
     host::{origin_of, parse_pairing, Authority, Host, Pairing},
     transport::HttpsTransport,
@@ -487,18 +487,8 @@ impl Companion {
         self.run(
             cx,
             async move {
-                let r = pair_desktop(&transport, &p, "Bruhs mobile", DEVELOPMENT).await?;
-                Ok(Host {
-                    id: r.device.id,
-                    name: p.origin.clone(),
-                    origin: p.origin.clone(),
-                    authority: Authority::Desktop,
-                    token: r.token,
-                    expires_at_ms: Some(r.device.expires_at_ms),
-                    pin: p.pin.map(|pin| pin.to_string()),
-                    addresses: p.addresses.clone(),
-                    peer: p.paired_peer(r.relay_token)?,
-                })
+                let result = pair_desktop(&transport, &p, "Bruhs mobile", DEVELOPMENT).await?;
+                paired_host(&p, result)
             },
             Self::save_host,
         );
@@ -748,20 +738,7 @@ impl Companion {
     }
     fn merge_snapshot(&mut self, mut snapshot: MobileThreadSnapshot) {
         if let Some(old) = &self.thread {
-            let first = snapshot.messages.first().map(|m| m.index);
-            if let Some(first) = first {
-                let mut earlier: Vec<_> = old
-                    .messages
-                    .iter()
-                    .filter(|m| m.index < first)
-                    .cloned()
-                    .collect();
-                if !earlier.is_empty() {
-                    earlier.append(&mut snapshot.messages);
-                    snapshot.messages = earlier;
-                    snapshot.next_before = old.next_before;
-                }
-            }
+            bruhs_models::logic::mobile_reply::retain_earlier(&mut snapshot, old);
         }
         self.thread = Some(snapshot);
     }

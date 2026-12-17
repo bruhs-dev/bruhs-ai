@@ -6,11 +6,15 @@
 
 mod app_state;
 mod assets;
-mod clock_format;
+use bruhs_ui::clock_format;
 mod editors;
 mod helpers;
 #[cfg(unix)]
 mod instance_lock;
+#[cfg(test)]
+#[path = "peel/knowledge.rs"]
+mod knowledge;
+mod knowledge_storage;
 mod launcher;
 mod logging;
 mod motion;
@@ -26,8 +30,7 @@ mod smoke;
 #[cfg(debug_assertions)]
 mod synthetic_dock;
 mod theme;
-mod views;
-mod voice_capture;
+use bruhs_desktop::voice_capture;
 mod webview_platform;
 #[cfg(feature = "whiteboard-benchmark")]
 mod whiteboard_performance;
@@ -105,70 +108,7 @@ fn main() {
     if let Some(code) = launcher::cli() {
         std::process::exit(code);
     }
-    if bruhs_core::workbench_tools::is_mcp_helper() {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .and_then(|runtime| runtime.block_on(bruhs_core::workbench_tools::run_mcp_helper()));
-        if let Err(error) = result {
-            eprintln!("Workbench helper failed: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if bruhs_core::api_client_tools::is_mcp_helper() {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .and_then(|runtime| runtime.block_on(bruhs_core::api_client_tools::run_mcp_helper()));
-        if let Err(error) = result {
-            eprintln!("API client helper failed: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if bruhs_core::database_tools::is_mcp_helper() {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .and_then(|runtime| runtime.block_on(bruhs_core::database_tools::run_mcp_helper()));
-        if let Err(error) = result {
-            eprintln!("Database helper failed: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if bruhs_core::website_reader::is_mcp_helper() {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .and_then(|runtime| runtime.block_on(bruhs_core::website_reader::run_mcp_helper()));
-        if let Err(error) = result {
-            eprintln!("Local website reader failed: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if bruhs_core::artifact_tools::is_mcp_helper() {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .and_then(|runtime| runtime.block_on(bruhs_core::artifact_tools::run_mcp_helper()));
-        if let Err(error) = result {
-            eprintln!("Local artifact helper failed: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if bruhs_core::reactive_tools::is_mcp_helper() {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .and_then(|runtime| runtime.block_on(bruhs_core::reactive_tools::run_mcp_helper()));
-        if let Err(error) = result {
-            eprintln!("Reactive automation helper failed: {error}");
-            std::process::exit(1);
-        }
+    if launcher::run_helper() {
         return;
     }
     #[cfg(feature = "whiteboard-benchmark")]
@@ -184,26 +124,6 @@ fn main() {
         if let Err(error) = native_performance::run() {
             eprintln!("NATIVE_PERFORMANCE_ERROR {error}");
             std::process::exit(2);
-        }
-        return;
-    }
-    if bruhs_core::secrets::is_mcp_helper() {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .and_then(|runtime| runtime.block_on(bruhs_core::secrets::run_mcp_helper()));
-        if result.is_err() {
-            std::process::exit(1);
-        }
-        return;
-    }
-    if bruhs_core::thread_link::is_mcp_helper() {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .and_then(|runtime| runtime.block_on(bruhs_core::thread_link::run_mcp_helper()));
-        if result.is_err() {
-            std::process::exit(1);
         }
         return;
     }

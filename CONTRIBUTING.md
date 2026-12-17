@@ -23,12 +23,16 @@ cd site && npm test                 # landing page (Node 22.23.4+)
 
 Peel is the default for both desktop and mobile clients. Peel can
 [share project chats](crates/bruhs-mobile/README.md#read-project-chats-on-the-same-network)
-with a phone on the same network; use the GPUI fallback for remote or writable
-access, embedded web previews and the full Whiteboard toolset.
-[Project boards on macOS](crates/bruhs-peel/README.md#project-boards-on-macos)
-use the same files in both clients — close the other client before switching.
-The [desktop history copy](crates/bruhs-peel/README.md#desktop-chat) is one-way;
-changes in Peel chat stay in its own checkpoint.
+with a phone on the same network or through the
+[relay pilot](crates/bruhs-mobile/README.md#connect-away-from-home).
+Use the GPUI fallback for linked drafts,
+browser profile management, interactive widgets or the previous workspace.
+[Preview](crates/bruhs-peel/README.md#preview-a-web-page) embeds web pages
+on macOS and opens them in the external browser on Windows and Linux.
+[Project boards](crates/bruhs-peel/README.md#project-boards)
+use the same files in both clients. Close the other client before switching.
+The [desktop history copy](crates/bruhs-peel/README.md#desktop-chat) is one-way.
+Changes in Peel chat stay in its own checkpoint.
 
 ```sh
 cargo run --locked -p bruhs-desktop --features gpui
@@ -631,7 +635,7 @@ bruhs uses the [bruhs design system](https://design.bruhs.dev/llms.txt).
 - Make state, feedback and recovery explicit; never report a save that did
   not happen.
 
-The optional native presets use the [Bruhs design tokens](https://github.com/bryantleft/bruhs/tree/03fae952315698d004b3e1d177f0c3c05528215f/packages/ui).
+The optional native presets use the [Bruhs design tokens](https://github.com/bruhs-dev/bruhs/tree/03fae952315698d004b3e1d177f0c3c05528215f/packages/ui).
 With Node 22.18 or later and a checkout of that revision, run
 `node scripts/theme-presets.mjs <bruhs-checkout>/packages/ui --check`.
 Omit `--check` to regenerate `crates/bruhs-ui/src/theme/presets.rs`.

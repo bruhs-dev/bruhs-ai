@@ -1,31 +1,19 @@
 use super::navigation::icon_button;
 use super::render::{activate_control, button};
 use super::*;
+pub(super) use bruhs_models::logic::mobile_directory::Filter;
+use bruhs_models::logic::mobile_directory::{Directory, Section};
 use bruhs_ui::{icons, zoom::px as scaled};
-use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Filter {
-    Recent,
-    Active,
-    Projects,
-    Usage,
-    Context,
-}
 impl Companion {
-    fn matches_project(&self, t: &MobileThread) -> bool {
-        self.inbox
-            .project
-            .as_ref()
-            .is_none_or(|name| *name == t.project)
-    }
-
-    fn in_working_section(&self, t: &MobileThread) -> bool {
-        self.filter == Filter::Recent
-            && !self.inbox.search_open
-            && !self.inbox.choosing_project
-            && matches!(super::inbox::Status::of(t), super::inbox::Status::Working)
-            && self.matches_project(t)
+    fn directory_options(&self) -> Directory<'_> {
+        Directory {
+            filter: self.filter,
+            pinned: &self.workspace.pinned,
+            project: self.inbox.project.as_deref(),
+            search_open: self.inbox.search_open,
+            choosing_project: self.inbox.choosing_project,
+        }
     }
 
     pub(super) fn working_section(
@@ -33,21 +21,10 @@ impl Companion {
         max_height: Option<Pixels>,
         cx: &Context<'_, Self>,
     ) -> Option<Div> {
-        let mut rows: Vec<_> = self
-            .threads
-            .iter()
-            .filter(|t| self.in_working_section(t))
-            .collect();
+        let rows = self.directory_options().working(&self.threads);
         if rows.is_empty() {
             return None;
         }
-        rows.sort_by_key(|t| {
-            (
-                !self.workspace.pinned.contains(&t.id),
-                std::cmp::Reverse(t.updated_at_ms),
-                &t.id,
-            )
-        });
         let collapsed = self.inbox.working_collapsed;
         let header = web_button(
             "working",
@@ -110,78 +87,26 @@ impl Companion {
         if context {
             pane = pane.child(super::render::section("context-section", "Context window"));
         }
-        let mut has_working = false;
-        let query = self.search.value(cx).trim().to_lowercase();
-        let mut groups = BTreeMap::new();
-        for t in &self.threads {
-            if !self.matches_project(t) {
-                continue;
-            }
-            if self.in_working_section(t) {
-                has_working = true;
-                continue;
-            }
-            if active_only && t.state == MobileThreadState::Idle && !t.needs_answer {
-                continue;
-            }
-            let pinned = self.workspace.pinned.contains(&t.id);
-            let state = Self::thread_state(t);
-            if !query.split_whitespace().all(|word| {
-                [
-                    t.title.as_str(),
-                    t.project.as_str(),
-                    t.model.as_str(),
-                    if t.model.is_empty() {
-                        ""
-                    } else {
-                        bruhs_models::agent::AgentProvider::for_model(&t.model).label()
-                    },
-                    t.branch.as_str(),
-                    state,
-                    if pinned { "pinned" } else { "" },
-                ]
-                .iter()
-                .any(|part| part.to_lowercase().contains(word))
-            }) {
-                continue;
-            }
-            let group = if pinned {
-                (0, "Pinned")
-            } else if !by_project {
-                (1, "Recent")
-            } else if t.project.is_empty() {
-                (2, "Without project")
-            } else {
-                (1, t.project.as_str())
-            };
-            groups.entry(group).or_insert_with(Vec::new).push(t);
-        }
+        let groups = self
+            .directory_options()
+            .groups(&self.threads, &self.search.value(cx));
+        let has_working = groups.has_working;
         let mut shown = 0;
         let mut list = div().flex().flex_col();
-        let mut total: usize = groups.values().map(Vec::len).sum();
-        let groups_empty = groups.is_empty();
-        let mut groups: Vec<_> = groups.into_iter().collect();
-        // Within the project section, keep the most recently used projects first.
-        groups.sort_by_key(|((order, _), rows)| {
-            (
-                *order,
-                std::cmp::Reverse(rows.iter().map(|t| t.updated_at_ms).max()),
-            )
-        });
-        for ((order, group), mut rows) in groups {
+        let mut total: usize = groups
+            .sections
+            .iter()
+            .map(|section| section.rows.len())
+            .sum();
+        let groups_empty = groups.sections.is_empty();
+        for Section {
+            order,
+            name: group,
+            rows,
+        } in groups.sections
+        {
             if shown >= self.thread_limit {
                 break;
-            }
-            rows.sort_by_key(|t| (std::cmp::Reverse(t.updated_at_ms), &t.id));
-            if context {
-                rows.sort_by(|a, b| {
-                    let percent = |t: &MobileThread| {
-                        t.context
-                            .filter(|r| r.window > 0)
-                            .map_or(-1., |r| r.percent())
-                    };
-                    percent(b).total_cmp(&percent(a))
-                });
             }
             if !by_project {
                 for t in rows.into_iter().take(self.thread_limit - shown) {
@@ -280,7 +205,7 @@ impl Companion {
             }));
         } else if self.online && groups_empty && !has_working {
             pane = pane.child(super::render::empty_state("empty-list").heading(
-                if self.inbox.project.is_some() || !query.is_empty() {
+                if self.inbox.project.is_some() || searching {
                     "No matching threads."
                 } else if active_only {
                     "No active threads."

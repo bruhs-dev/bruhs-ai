@@ -1,0 +1,580 @@
+use super::{Action, FileStore, Sidebar};
+use peel::{
+    button, column, document, label, row, ButtonBinding, Context, Dialog, Rect, Shortcut,
+    ShortcutPress, TextBuffer,
+};
+use std::{cell::RefCell, future::poll_fn, ops::Range, rc::Rc, task, time::Duration};
+
+#[derive(Clone)]
+pub enum Speech {
+    Recording,
+    Preview(String),
+    Transcribing,
+    Cleaning,
+    Text(String),
+    Warning { text: String, message: String },
+    Failed(String),
+    Denied(String),
+}
+
+/// Dropping the handle cancels pending permission, capture and transcription.
+/// A stop request finishes the recording and asks for its transcript.
+pub trait Recording {
+    fn stop(&mut self);
+    fn skip_cleanup(&mut self) {}
+    fn poll(&mut self, cx: &mut task::Context<'_>) -> task::Poll<Speech>;
+}
+
+pub struct DictationInput<'a> {
+    pub project: Option<&'a str>,
+    pub model: &'a str,
+    pub draft: &'a str,
+    pub selection: Range<usize>,
+}
+
+type Start = dyn Fn(DictationInput<'_>) -> Box<dyn Recording>;
+
+pub struct Dictation {
+    pub(crate) label: &'static str,
+    pub(crate) compact_label: &'static str,
+    pub(crate) enabled: bool,
+    start: Box<Start>,
+    stop_on_release: Rc<dyn Fn(Duration) -> bool>,
+    settings: Option<Box<dyn Fn()>>,
+    dialog: Option<Prompt>,
+}
+
+impl Dictation {
+    pub fn local(start: impl Fn(Option<String>) -> Box<dyn Recording> + 'static) -> Self {
+        Self::new("Dictate locally", "Mic", true, move |input| {
+            start(input.project.map(str::to_owned))
+        })
+    }
+
+    pub fn new(
+        label: &'static str,
+        compact_label: &'static str,
+        enabled: bool,
+        start: impl Fn(DictationInput<'_>) -> Box<dyn Recording> + 'static,
+    ) -> Self {
+        Self {
+            label,
+            compact_label,
+            enabled,
+            start: Box::new(start),
+            stop_on_release: Rc::new(|_| false),
+            settings: None,
+            dialog: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_stop_on_release(mut self, rule: impl Fn(Duration) -> bool + 'static) -> Self {
+        self.stop_on_release = Rc::new(rule);
+        self
+    }
+
+    #[must_use]
+    pub fn with_settings(mut self, open: impl Fn() + 'static) -> Self {
+        self.settings = Some(Box::new(open));
+        self
+    }
+
+    pub(crate) fn visible(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    pub(crate) fn press(
+        &self,
+        chord: Shortcut,
+        read: &dyn Fn(peel::Key) -> Option<Range<usize>>,
+    ) -> Option<ShortcutPress<Action>> {
+        if !self.enabled {
+            return None;
+        }
+        if let Some(prompt) = &self.dialog {
+            if prompt.shortcut != Some(chord) {
+                return None;
+            }
+            return Some(ShortcutPress::Hold {
+                action: Action::Dictate(Command::Finish(prompt.binding.clone())),
+                release: Box::new(|_| None),
+            });
+        }
+        let range = read("draft")?;
+        let binding = ButtonBinding::default();
+        let stop = self.stop_on_release.clone();
+        Some(ShortcutPress::Hold {
+            action: Action::Dictate(Command::Start(Some(range), Some((chord, binding.clone())))),
+            release: Box::new(move |duration| {
+                stop(duration).then_some(Action::Dictate(Command::Finish(binding)))
+            }),
+        })
+    }
+}
+
+pub struct DesktopServices {
+    pub(super) boards: Option<std::sync::Arc<dyn super::BoardStorage>>,
+    pub(super) about: Option<super::About>,
+    pub(super) phone: Option<crate::phone::Factory>,
+    pub(super) desktop_history: Option<std::path::PathBuf>,
+    pub(super) edit_library: bool,
+    pub(super) knowledge_storage: Option<std::sync::Arc<dyn crate::KnowledgeStorage>>,
+    pub(super) inbox: Option<super::InboxService>,
+    pub(crate) diagnostics: Option<crate::dock::settings::diagnostics::Read>,
+    pub(super) usage: Option<crate::dock::Load>,
+    pub(super) panel: Option<std::sync::Arc<dyn crate::panel::Backend>>,
+    pub(super) terminal: Option<crate::terminal::Launch>,
+    pub(super) sampler: Option<super::ResourceSampler>,
+    pub(super) files: FileStore,
+    pub(super) dictation: Option<Dictation>,
+    pub(super) shortcuts: Option<Vec<bruhs_models::logic::keybindings::Keybinding>>,
+}
+
+impl DesktopServices {
+    /// Attach the project board catalog to a desktop with an interactive drawing surface.
+    #[must_use]
+    pub fn with_boards(mut self, storage: impl super::BoardStorage + 'static) -> Self {
+        self.boards = Some(std::sync::Arc::new(storage));
+        self
+    }
+
+    /// Enable About and load the installed license catalog only on request.
+    #[must_use]
+    pub fn with_about(mut self, about: super::About) -> Self {
+        self.about = Some(about);
+        self
+    }
+
+    /// Attach an opt-in host to this workspace's private checkpoint.
+    #[must_use]
+    pub fn with_phone_host(
+        mut self,
+        build: impl FnOnce(std::path::PathBuf) -> Box<dyn crate::phone::Host> + 'static,
+    ) -> Self {
+        self.phone = Some(Box::new(build));
+        self
+    }
+
+    pub fn new(files: FileStore, dictation: Dictation) -> Self {
+        Self {
+            files,
+            dictation: Some(dictation),
+            shortcuts: None,
+            usage: None,
+            boards: None,
+            about: None,
+            diagnostics: None,
+            phone: None,
+            desktop_history: None,
+            edit_library: false,
+            knowledge_storage: None,
+            inbox: None,
+            sampler: None,
+            terminal: None,
+            panel: None,
+        }
+    }
+
+    /// Browse a read-only library and import transcript text once into an empty general chat workspace.
+    #[must_use]
+    pub fn with_desktop_history(mut self, path: std::path::PathBuf) -> Self {
+        self.desktop_history = Some(path);
+        self.edit_library = false;
+        self
+    }
+
+    /// Enable explicit Knowledge saves to the same desktop workspace used for history.
+    #[must_use]
+    pub fn with_desktop_workspace(mut self, path: std::path::PathBuf) -> Self {
+        self.desktop_history = Some(path);
+        self.edit_library = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_knowledge_storage(
+        mut self,
+        storage: impl crate::KnowledgeStorage + 'static,
+    ) -> Self {
+        self.knowledge_storage = Some(std::sync::Arc::new(storage));
+        self
+    }
+
+    #[must_use]
+    pub fn with_inbox(mut self, service: super::InboxService) -> Self {
+        self.inbox = Some(service);
+        self
+    }
+
+    /// Read local usage on demand on a worker.
+    #[must_use]
+    pub fn with_usage_history(
+        mut self,
+        load: impl Fn(
+                bruhs_models::agent_extensions::UsageDashboardRequest,
+            ) -> Result<bruhs_models::agent_extensions::UsageDashboardReport, String>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.usage = Some(std::sync::Arc::new(load));
+        self
+    }
+
+    /// Install the desktop project reader and background task registry.
+    #[must_use]
+    pub fn with_panel(mut self, backend: impl crate::panel::Backend) -> Self {
+        self.panel = Some(std::sync::Arc::new(backend));
+        self
+    }
+
+    /// Provide a local desktop shell. No process starts until the user opens it.
+    #[must_use]
+    pub fn with_terminal(
+        mut self,
+        launch: impl Fn(crate::terminal::Location) -> Box<dyn crate::terminal::Shell> + 'static,
+    ) -> Self {
+        self.terminal = Some(Box::new(launch));
+        self
+    }
+
+    /// Measure a thread on a worker only when requested. A general chat
+    /// has no project to measure even though its CLI has a working directory.
+    #[must_use]
+    pub fn with_resource_sampler(
+        mut self,
+        sample: impl Fn(&str, Option<&str>) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.sampler = Some(std::sync::Arc::new(sample));
+        self
+    }
+
+    #[must_use]
+    pub fn with_shortcuts(
+        mut self,
+        rules: Vec<bruhs_models::logic::keybindings::Keybinding>,
+    ) -> Self {
+        self.shortcuts = Some(rules);
+        self
+    }
+}
+
+impl From<FileStore> for DesktopServices {
+    fn from(files: FileStore) -> Self {
+        Self {
+            files,
+            dictation: None,
+            shortcuts: None,
+            usage: None,
+            boards: None,
+            about: None,
+            diagnostics: None,
+            phone: None,
+            desktop_history: None,
+            edit_library: false,
+            knowledge_storage: None,
+            inbox: None,
+            sampler: None,
+            terminal: None,
+            panel: None,
+        }
+    }
+}
+
+type Handle = Rc<RefCell<Box<dyn Recording>>>;
+struct Prompt {
+    thread: u64,
+    original: String,
+    selection: Range<usize>,
+    handle: Option<Handle>,
+    phase: Phase,
+    preview: Option<TextBuffer>,
+    binding: ButtonBinding,
+    shortcut: Option<Shortcut>,
+}
+
+enum Phase {
+    Starting,
+    Recording,
+    Transcribing,
+    Cleaning,
+    Warning(String),
+    Error(String),
+    Denied(String),
+}
+
+#[derive(Clone)]
+pub(crate) enum Command {
+    Start(Option<Range<usize>>, Option<(Shortcut, ButtonBinding)>),
+    Finish(ButtonBinding),
+    Cancel,
+    Stop,
+    SkipCleanup,
+    Settings,
+    Update(Speech),
+}
+
+const LISTEN: &str = "dictation";
+fn listen(handle: Handle, cx: &mut Context<Action>) {
+    cx.local(LISTEN, async move {
+        let event = poll_fn(|cx| handle.borrow_mut().poll(cx)).await;
+        Action::Dictate(Command::Update(event))
+    });
+}
+
+impl Prompt {
+    fn advance(&mut self, event: Speech, cx: &mut Context<Action>) {
+        match event {
+            Speech::Recording if matches!(self.phase, Phase::Starting) => {
+                self.phase = Phase::Recording
+            }
+            Speech::Preview(text) if matches!(self.phase, Phase::Recording) => {
+                let preview = self.preview.get_or_insert_with(TextBuffer::default);
+                let previous = preview.snapshot().text();
+                if let Some(suffix) = text.strip_prefix(&previous) {
+                    preview.push(suffix);
+                } else {
+                    *preview = TextBuffer::default();
+                    preview.push(&text);
+                }
+            }
+            Speech::Transcribing => {
+                self.phase = Phase::Transcribing;
+                cx.focus("dictation-dismiss");
+            }
+            Speech::Cleaning => self.phase = Phase::Cleaning,
+            _ => {}
+        }
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn dictation(&self) -> Option<&Dictation> {
+        self.live.as_ref()?.dictation.as_ref()
+    }
+
+    pub(crate) fn dictate(&mut self, command: Command, cx: &mut Context<Action>) {
+        let Some(service) = self.live.as_mut().and_then(|l| l.dictation.as_mut()) else {
+            return;
+        };
+        let current = &self.threads[&self.current];
+        if let Command::Start(range, press) = command {
+            if !service.enabled || service.visible() {
+                return;
+            }
+            let original = current.draft.clone();
+            let selection = range.unwrap_or(original.len()..original.len());
+            if original.get(selection.clone()).is_none() {
+                return;
+            }
+            let project = current.reply.project_path();
+            let recording = (service.start)(DictationInput {
+                project: current
+                    .project
+                    .and((!project.is_empty()).then_some(project)),
+                model: &current.model.id,
+                draft: &original,
+                selection: selection.clone(),
+            });
+            let handle = Rc::new(RefCell::new(recording));
+            listen(handle.clone(), cx);
+            let (shortcut, binding) = press.unzip();
+            service.dialog = Some(Prompt {
+                thread: current.key,
+                original,
+                selection,
+                handle: Some(handle),
+                phase: Phase::Starting,
+                preview: None,
+                binding: binding.unwrap_or_default(),
+                shortcut,
+            });
+            cx.focus("dictation-dismiss");
+            return;
+        }
+        let Some(prompt) = service.dialog.as_mut() else {
+            return;
+        };
+        if current.key != prompt.thread {
+            cx.cancel(LISTEN);
+            service.dialog = None;
+            return;
+        }
+        let command = match command {
+            Command::Finish(id) if id == prompt.binding => match prompt.phase {
+                Phase::Starting => Command::Cancel,
+                Phase::Recording => Command::Stop,
+                _ => return,
+            },
+            Command::Finish(_) => return,
+            other => other,
+        };
+        match command {
+            Command::Start(..) | Command::Finish(_) => unreachable!(),
+            Command::Cancel => {
+                cx.cancel(LISTEN);
+                service.dialog = None;
+                cx.focus("draft");
+            }
+            Command::Stop if matches!(prompt.phase, Phase::Recording) => {
+                if let Some(handle) = &prompt.handle {
+                    handle.borrow_mut().stop();
+                    prompt.phase = Phase::Transcribing;
+                    cx.focus("dictation-dismiss");
+                }
+            }
+            Command::SkipCleanup if matches!(prompt.phase, Phase::Cleaning) => {
+                if let Some(handle) = &prompt.handle {
+                    handle.borrow_mut().skip_cleanup();
+                    prompt.phase = Phase::Transcribing;
+                    cx.focus("dictation-dismiss");
+                }
+            }
+            Command::Settings if matches!(prompt.phase, Phase::Denied(_)) => {
+                if let Some(open) = &service.settings {
+                    open();
+                }
+            }
+            Command::Stop | Command::SkipCleanup | Command::Settings => {}
+            Command::Update(event) => {
+                let Some(handle) = prompt.handle.take() else {
+                    return;
+                };
+                let warning = match &event {
+                    Speech::Warning { message, .. } => Some(message.clone()),
+                    _ => None,
+                };
+                match event {
+                    Speech::Recording
+                    | Speech::Preview(_)
+                    | Speech::Transcribing
+                    | Speech::Cleaning => {
+                        prompt.advance(event, cx);
+                        listen(handle.clone(), cx);
+                        prompt.handle = Some(handle);
+                    }
+                    Speech::Failed(message) => prompt.phase = Phase::Error(message),
+                    Speech::Denied(message) => prompt.phase = Phase::Denied(message),
+                    Speech::Text(text) | Speech::Warning { text, .. } => {
+                        match bruhs_models::local_tools::insert_dictation(
+                            &current.draft,
+                            &prompt.original,
+                            prompt.selection.clone(),
+                            &text,
+                        ) {
+                            Ok(draft) => {
+                                if draft != current.draft {
+                                    cx.emit(Action::Draft(draft));
+                                }
+                                if let Some(message) = warning {
+                                    prompt.phase = Phase::Warning(message);
+                                    cx.focus("dictation-dismiss");
+                                } else {
+                                    service.dialog = None;
+                                    cx.focus("draft");
+                                }
+                            }
+                            Err(error) => {
+                                prompt.phase = Phase::Error(format!("{error} Transcript: {text}"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn dictation_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let service = self.dictation()?;
+        let prompt = service.dialog.as_ref()?;
+        let (title, detail) = match &prompt.phase {
+            Phase::Starting => (
+                "Starting microphone…",
+                "Allow microphone access if prompted.",
+            ),
+            Phase::Recording => ("Recording", ""),
+            Phase::Transcribing => ("Transcribing…", ""),
+            Phase::Cleaning => ("Cleaning up transcript…", ""),
+            Phase::Warning(message) => ("Transcript inserted", message.as_str()),
+            Phase::Error(message) => ("Dictation couldn’t finish", message.as_str()),
+            Phase::Denied(message) => ("Microphone access", message.as_str()),
+        };
+        let close = Action::Dictate(Command::Cancel);
+        let mut buttons = vec![button(
+            "dictation-dismiss",
+            if prompt.handle.is_some() {
+                "Cancel"
+            } else {
+                "Done"
+            },
+            close.clone(),
+        )
+        .button_binding(&prompt.binding)
+        .width(88)];
+        match prompt.phase {
+            Phase::Recording => buttons.push(
+                button(
+                    "dictation-stop",
+                    "Stop and insert",
+                    Action::Dictate(Command::Stop),
+                )
+                .button_binding(&prompt.binding)
+                .width(150),
+            ),
+            Phase::Cleaning => buttons.push(
+                button(
+                    "dictation-skip",
+                    "Skip cleanup",
+                    Action::Dictate(Command::SkipCleanup),
+                )
+                .button_binding(&prompt.binding)
+                .width(150),
+            ),
+            Phase::Denied(_) if service.settings.is_some() => buttons.push(
+                button(
+                    "dictation-settings",
+                    "Open System Settings",
+                    Action::Dictate(Command::Settings),
+                )
+                .button_binding(&prompt.binding)
+                .width(180),
+            ),
+            _ => {}
+        }
+        let width = (bounds.width - 16.).clamp(0., 400.);
+        let mut body = vec![label("dictation-title", title).height(24)];
+        let height =
+            if let Some(preview) = prompt.preview.as_ref().filter(|_| prompt.handle.is_some()) {
+                body.push(document(
+                    "dictation-preview",
+                    "Live transcript",
+                    preview.snapshot(),
+                ));
+                200.
+            } else {
+                body.push(label("dictation-detail", detail));
+                if detail.is_empty() {
+                    114.
+                } else {
+                    188.
+                }
+            };
+        body.push(row(buttons).gap(4).height(36));
+        let height = (bounds.height - 16.).clamp(0., height);
+        Some(Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) / 2.,
+                y: (bounds.height - height) / 2.,
+                width,
+                height,
+            },
+            dismiss: close,
+            body: column(body)
+                .padding(14)
+                .gap(6)
+                .background(crate::appearance::theme().surface)
+                .corner_radius(14),
+        })
+    }
+}

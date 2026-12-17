@@ -1,0 +1,2006 @@
+#[path = "apple_text.rs"]
+mod apple_text;
+mod cells;
+mod divider;
+mod document;
+mod drawing;
+mod editor;
+mod gutter;
+mod metal;
+mod rows;
+mod style;
+#[cfg(feature = "webview")]
+pub(super) mod web;
+use crate::{App, Completion, Control, Input, Key, Node, Role, Rows, Session};
+use crate::{Shortcut, ShortcutKey, ShortcutRelease, Theme};
+
+use objc2::{
+    define_class, msg_send,
+    rc::Retained,
+    runtime::{ProtocolObject, Sel},
+    sel, DefinedClass, MainThreadOnly,
+};
+use objc2_app_kit::*;
+use objc2_foundation::{
+    MainThreadMarker, NSIndexSet, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
+    NSSize, NSString,
+};
+use std::{any::Any, cell::RefCell, collections::HashMap, io, rc::Rc};
+
+enum Event {
+    Row(crate::RowPointer),
+    Range(Retained<NSEvent>),
+    CancelRange,
+    ScrollbarHover(Key, bool),
+    Wheel(Retained<NSEvent>),
+    DocumentKey(Retained<NSEvent>),
+    Shortcut(Shortcut, u16, bool),
+    Release(ShortcutRelease),
+    Character(char),
+    DialogButton(DialogKey),
+    Input(Key, Input),
+    Drawing(Key, crate::DrawEvent),
+    Resize,
+    Local,
+    Dismiss,
+    Ready(Box<dyn Any>),
+}
+enum DialogKey {
+    Move(Input),
+    Tab { reverse: bool },
+    Activate,
+    Cancel,
+}
+
+fn dialog_key(event: &NSEvent) -> Option<DialogKey> {
+    let flags = event.modifierFlags();
+    if event.r#type() != NSEventType::KeyDown
+        || flags.intersects(
+            NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option,
+        )
+    {
+        return None;
+    }
+    let reverse = flags.contains(NSEventModifierFlags::Shift);
+    match event.keyCode() {
+        48 => Some(DialogKey::Tab { reverse }),
+        126 if !reverse => Some(DialogKey::Move(Input::Up)),
+        125 if !reverse => Some(DialogKey::Move(Input::Down)),
+        115 if !reverse => Some(DialogKey::Move(Input::Home)),
+        119 if !reverse => Some(DialogKey::Move(Input::End)),
+        36 | 76 if !reverse && !event.isARepeat() => Some(DialogKey::Activate),
+        53 if !reverse && !event.isARepeat() => Some(DialogKey::Cancel),
+        _ => None,
+    }
+}
+type Handler = Rc<dyn Fn(Event) -> bool>;
+thread_local! {
+    static HANDLER: RefCell<Option<Handler>> = const {RefCell::new(None)};
+}
+
+fn send(event: Event) -> bool {
+    let handler = HANDLER.with_borrow(Clone::clone);
+    handler.is_some_and(|handle| handle(event))
+}
+
+fn named_key(code: u16) -> Option<ShortcutKey> {
+    Some(match code {
+        36 | 76 => ShortcutKey::Enter,
+        48 => ShortcutKey::Tab,
+        53 => ShortcutKey::Escape,
+        51 => ShortcutKey::Backspace,
+        115 => ShortcutKey::Home,
+        119 => ShortcutKey::End,
+        114 => ShortcutKey::Insert,
+        117 => ShortcutKey::Delete,
+        126 => ShortcutKey::Up,
+        125 => ShortcutKey::Down,
+        123 => ShortcutKey::Left,
+        124 => ShortcutKey::Right,
+        116 => ShortcutKey::PageUp,
+        121 => ShortcutKey::PageDown,
+        122 => ShortcutKey::Function(1),
+        120 => ShortcutKey::Function(2),
+        99 => ShortcutKey::Function(3),
+        118 => ShortcutKey::Function(4),
+        96 => ShortcutKey::Function(5),
+        97 => ShortcutKey::Function(6),
+        98 => ShortcutKey::Function(7),
+        100 => ShortcutKey::Function(8),
+        101 => ShortcutKey::Function(9),
+        109 => ShortcutKey::Function(10),
+        103 => ShortcutKey::Function(11),
+        111 => ShortcutKey::Function(12),
+        105 => ShortcutKey::Function(13),
+        107 => ShortcutKey::Function(14),
+        113 => ShortcutKey::Function(15),
+        106 => ShortcutKey::Function(16),
+        64 => ShortcutKey::Function(17),
+        79 => ShortcutKey::Function(18),
+        80 => ShortcutKey::Function(19),
+        90 => ShortcutKey::Function(20),
+        _ => return None,
+    })
+}
+
+fn shortcut(event: &NSEvent) -> Option<Shortcut> {
+    let flags = event.modifierFlags();
+    if event.r#type() != NSEventType::KeyDown
+        || !flags.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Option)
+        || flags.contains(NSEventModifierFlags::Control)
+    {
+        return None;
+    }
+    let primary = flags.contains(NSEventModifierFlags::Command);
+    let shift = flags.contains(NSEventModifierFlags::Shift);
+    let alt = flags.contains(NSEventModifierFlags::Option);
+    let key = if let Some(key) = named_key(event.keyCode()) {
+        key
+    } else {
+        let chars = event.charactersIgnoringModifiers()?.to_string();
+        let mut chars = chars.chars();
+        let ch = chars.next()?;
+        if chars.next().is_some() || ch.is_control() {
+            return None;
+        }
+        match ch {
+            '\u{f704}'..='\u{f71b}' => {
+                ShortcutKey::Function(u8::try_from(u32::from(ch) - 0xf704).ok()? + 1)
+            }
+            '\u{f700}'..='\u{f8ff}' => return None,
+            _ => {
+                return Some(Shortcut {
+                    primary,
+                    ..Shortcut::character(ch, shift, alt)
+                })
+            }
+        }
+    };
+    Some(Shortcut {
+        primary,
+        key,
+        shift,
+        alt,
+    })
+}
+
+fn release(event: &NSEvent) {
+    match event.r#type() {
+        NSEventType::KeyUp => {
+            send(Event::Release(ShortcutRelease::Key(event.keyCode())));
+        }
+        NSEventType::FlagsChanged => {
+            let flags = event.modifierFlags();
+            for (flag, release) in [
+                (NSEventModifierFlags::Command, ShortcutRelease::Primary),
+                (NSEventModifierFlags::Option, ShortcutRelease::Alt),
+                (NSEventModifierFlags::Shift, ShortcutRelease::Shift),
+            ] {
+                if !flags.contains(flag) {
+                    send(Event::Release(release));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Default)]
+struct Surface {
+    fills: RefCell<Vec<crate::Background>>,
+    dialog: std::cell::Cell<Option<crate::Rect>>,
+    backdrop: std::cell::Cell<Option<(crate::Rgb, u8)>>,
+}
+
+define_class!(
+    // SAFETY: AppKit dispatches events on the main thread. Modifiers belong to
+    // this dispatch only, including during nested tracking or input methods.
+    #[unsafe(super=NSWindow)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelWindow"]
+    #[ivars=std::cell::Cell<bool>]
+    struct PeelWindow;
+
+    impl PeelWindow {
+        #[unsafe(method(sendEvent:))]
+        fn deliver(&self, event:&NSEvent) {
+            release(event);
+            if event.r#type()==NSEventType::KeyDown && self.firstResponder().as_deref().and_then(|v| v.downcast_ref::<drawing::Canvas>()).is_some_and(|view| view.key(event)) { return; }
+            if matches!(event.r#type(),NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged | NSEventType::LeftMouseUp)
+                && send(Event::Range(objc2::Message::retain(event))) {return;}
+            if event.r#type()==NSEventType::KeyDown && event.keyCode()==53 && send(Event::CancelRange) {return;}
+            if event.r#type()==NSEventType::ScrollWheel && send(Event::Wheel(objc2::Message::retain(event))) {return;}
+            if event.r#type()==NSEventType::KeyDown &&
+                self.firstResponder().as_deref().is_some_and(document::is_document) &&
+                send(Event::DocumentKey(objc2::Message::retain(event))) {return;}
+            if !event.modifierFlags().contains(NSEventModifierFlags::Command)
+                && event.modifierFlags().contains(NSEventModifierFlags::Option)
+                && shortcut(event).is_some_and(|key|send(Event::Shortcut(key,event.keyCode(),event.isARepeat()))) {return;}
+            if dialog_key(event).is_some_and(|key| send(Event::DialogButton(key))) {
+                return;
+            }
+            let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Shift
+                | NSEventModifierFlags::Control | NSEventModifierFlags::Option;
+            if event.r#type() == NSEventType::KeyDown && !event.isARepeat()
+                && !event.modifierFlags().intersects(modifiers)
+                && event.characters().is_some_and(|s| {
+                    if s.length() != 1 { return false; }
+                    let c = char::from_u32(u32::from(s.characterAtIndex(0)));
+                    c.is_some_and(|c| c.is_ascii_graphic() && send(Event::Character(c)))
+                }) { return; }
+            let previous=self.ivars().replace(event.modifierFlags().contains(NSEventModifierFlags::Shift));
+            // SAFETY: Forward AppKit's original event without retaining it.
+            unsafe {let _: ()=msg_send![super(self), sendEvent:event];}
+            self.ivars().set(previous);
+        }
+    }
+);
+
+fn shifted(view: &NSView) -> bool {
+    view.window()
+        .and_then(|window| window.downcast::<PeelWindow>().ok())
+        .is_some_and(|window| window.ivars().get())
+}
+
+define_class!(
+    // SAFETY: AppKit invokes drawRect: on the main thread inside a graphics context.
+    #[unsafe(super=NSView)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelContentView"]
+    #[ivars=Surface]
+    struct Content;
+
+    impl Content {
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_shortcut(&self, event: &NSEvent) -> bool {
+            event.modifierFlags().contains(NSEventModifierFlags::Command) && shortcut(event).is_some_and(|key| send(Event::Shortcut(key, event.keyCode(), event.isARepeat())))
+                // SAFETY: Forward the same event to the inherited NSView method.
+                || unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn click(&self,event:&NSEvent) {
+            if let Some(b)=self.ivars().dialog.get() {
+                let p=self.convertPoint_fromView(event.locationInWindow(),None);
+                let y=self.bounds().size.height-p.y;
+                if p.x<b.x || p.x>=b.x+b.width || y<b.y || y>=b.y+b.height {
+                    send(Event::Dismiss);
+                }
+                return;
+            }
+            // SAFETY: The event was supplied to this view by AppKit.
+            unsafe {let _: ()=msg_send![super(self),mouseDown:event];}
+        }
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, dirty: NSRect) {
+            if let Some((color, alpha)) = self.ivars().backdrop.get() {
+                style::color(color).colorWithAlphaComponent(f64::from(alpha) / 255.).setFill();
+                NSRectFillUsingOperation(dirty, NSCompositingOperation::SourceOver);
+            } else if let Some(window) = self.window() {
+                window.backgroundColor().setFill();
+                NSRectFill(dirty);
+            }
+            paint_fills(&self.ivars().fills.borrow(),self.bounds().size.height);
+        }
+    }
+);
+
+define_class!(
+    // SAFETY: The key is immutable and AppKit delivers keyDown: on the main thread.
+    #[unsafe(super=NSTableView)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelListView"]
+    #[ivars=Retained<Target>]
+    struct ListView;
+
+    impl ListView {
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Control | NSEventModifierFlags::Shift;
+            let press = &self.ivars().ivars().press;
+            press.take();
+            if !event.modifierFlags().intersects(modifiers) {
+                if let Some(input) = self.row_hit(event) {
+                    if let Some(window) = self.window() {
+                        window.makeFirstResponder(Some(self));
+                    }
+                    if let Input::Open(id) = input {
+                        if let Some((x,y)) = self.pointer(event) {
+                            send(Event::Row(crate::RowPointer::Press(self.ivars().ivars().key,id,x,y)));
+                        }
+                    }
+                    press.replace(Some(input));
+                    return;
+                }
+            }
+            if event.clickCount() == 2 && !event.modifierFlags().intersects(modifiers) {
+                let point = self.convertPoint_fromView(event.locationInWindow(), None);
+                if let Some(id) = self.ivars().id_at(self.rowAtPoint(point)) {
+                    if send(Event::Input(self.ivars().ivars().key, Input::DoubleClick(id))) {
+                        return;
+                    }
+                }
+            }
+            // SAFETY: Pass unhandled native clicks to the NSTableView implementation.
+            unsafe { let _: () = msg_send![super(self), mouseDown: event]; }
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            let press = &self.ivars().ivars().press;
+            if let Some(input) = press.take() {
+                let title = matches!(input,Input::Open(_));
+                press.set(Some(input));
+                if title {
+                    if let Some((x,y)) = self.pointer(event) {
+                        send(Event::Row(crate::RowPointer::Move(x,y)));
+                    }
+                }
+                return;
+            }
+            // SAFETY: Standard native rows keep NSTableView tracking.
+            unsafe { let _: () = msg_send![super(self), mouseDragged: event]; }
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let target = self.ivars().ivars();
+            if let Some(input) = target.press.take() {
+                if matches!(input,Input::Open(_)) && self.pointer(event).is_some_and(|(x,y)|
+                    send(Event::Row(crate::RowPointer::Release(x,y)))) {return;}
+                if self.row_hit(event).as_ref() == Some(&input) {
+                    send(Event::Input(target.key, input));
+                }
+                return;
+            }
+            // SAFETY: Forward native tracking for standard rows.
+            unsafe { let _: () = msg_send![super(self), mouseUp: event]; }
+        }
+
+        #[unsafe(method_id(menuForEvent:))]
+        fn row_menu(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            self.ivars().menu_at(self.rowAtPoint(point))
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if event.keyCode() == 53 && send(Event::Row(crate::RowPointer::Cancel)) { return; }
+            let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Control;
+            if self.ivars().ivars().wrap.get()
+                && matches!(event.keyCode(), 125 | 126)
+                && !event.modifierFlags().intersects(modifiers | NSEventModifierFlags::Shift)
+                && send(Event::Input(self.ivars().ivars().key, if event.keyCode()==125 {Input::Down} else {Input::Up})) {
+                return;
+            }
+            if event.keyCode() == 49
+                && !event.modifierFlags().intersects(modifiers | NSEventModifierFlags::Shift)
+                && send(Event::Input(self.ivars().ivars().key, Input::ToggleCheck)) {
+                return;
+            }
+            if event.keyCode() == 120
+                && !event.modifierFlags().intersects(modifiers | NSEventModifierFlags::Shift)
+                && send(Event::Input(self.ivars().ivars().key, Input::EditRow)) {
+                return;
+            }
+            if event.keyCode() == 109 && event.modifierFlags().contains(NSEventModifierFlags::Shift)
+                && !event.modifierFlags().intersects(modifiers) {
+                let row = self.selectedRow();
+                if let Some(menu) = self.ivars().menu_at(row) {
+                    let rect = self.rectOfRow(row);
+                    menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(12., rect.origin.y + rect.size.height), Some(self));
+                    return;
+                }
+            }
+            if event.keyCode()==53 && send(Event::Input(self.ivars().ivars().key,Input::Cancel)) {return;}
+            let enter=if event.modifierFlags().contains(NSEventModifierFlags::Shift) {Input::Extend} else {Input::Activate};
+            if matches!(event.keyCode(), 36 | 76)
+                && !event.modifierFlags().intersects(modifiers)
+                && send(Event::Input(self.ivars().ivars().key, enter)) {
+                return;
+            }
+            // SAFETY: Unhandled events retain NSTableView keyboard behavior.
+            unsafe { let _: () = msg_send![super(self), keyDown: event]; }
+        }
+    }
+);
+
+impl ListView {
+    fn pointer(&self, event: &NSEvent) -> Option<(f64, f64)> {
+        let root = self.window()?.contentView()?;
+        let p = root.convertPoint_fromView(event.locationInWindow(), None);
+        Some((p.x, root.bounds().size.height - p.y))
+    }
+
+    fn row_hit(&self, event: &NSEvent) -> Option<Input> {
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        let index = self.rowAtPoint(point);
+        let rows = self.ivars().ivars().rows.borrow();
+        let item = rows.items().get(usize::try_from(index).ok()?)?;
+
+        let rect = self.rectOfRow(index);
+        if !self.mouse_inRect(point, rect) {
+            return None;
+        }
+        match item.checked {
+            Some(checked)
+                if self.mouse_inRect(
+                    point,
+                    rows::check_rect(rect, item, rows.check_style.is_some()),
+                ) =>
+            {
+                Some(Input::Check(item.id, !checked))
+            }
+            Some(_) => Some(Input::Open(item.id)),
+            None => self
+                .ivars()
+                .ivars()
+                .transfer
+                .get()
+                .then_some(Input::Open(item.id)),
+        }
+    }
+}
+
+fn paint_fills(fills: &[crate::Background], height: f64) {
+    for fill in fills.iter().flat_map(crate::Background::layers) {
+        let b = fill.bounds;
+        style::color(fill.color).setFill();
+        let rect = NSRect::new(
+            NSPoint::new(b.x, height - b.y - b.height),
+            NSSize::new(b.width, b.height),
+        );
+        if fill.radius == 0 {
+            NSRectFill(rect);
+        } else {
+            let radius = f64::from(fill.radius).min(b.width / 2.).min(b.height / 2.);
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
+        }
+    }
+}
+
+struct TargetState {
+    transfer: std::cell::Cell<bool>,
+    press: std::cell::Cell<Option<Input>>,
+    theme: Option<Theme>,
+    key: Key,
+    rows: RefCell<Rows>,
+    wrap: std::cell::Cell<bool>,
+}
+
+define_class!(
+    // SAFETY: Plain NSObject subclass with main-thread-only UI state.
+    #[unsafe(super=NSObject)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelControlTarget"]
+    #[ivars=TargetState]
+    struct Target;
+
+    // SAFETY: NSObject implements its base protocol.
+    unsafe impl NSObjectProtocol for Target {}
+    // SAFETY: All callbacks use AppKit's declared signatures on its main thread.
+    unsafe impl NSApplicationDelegate for Target {
+        #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
+        fn last_window(&self,_:&NSApplication)->bool {true}
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn terminating(&self, _: &NSNotification) {
+            HANDLER.take();
+        }
+    }
+    // SAFETY: The window delegate has no extra invariants.
+    unsafe impl NSWindowDelegate for Target {
+        #[unsafe(method(windowDidResignKey:))]
+        fn resign_key(&self,_:&NSNotification) {
+            send(Event::CancelRange);
+            send(Event::Row(crate::RowPointer::Cancel));
+            send(Event::Release(ShortcutRelease::Deactivated));
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn resize(&self,_:&NSNotification) {send(Event::Resize);}
+
+        #[unsafe(method(windowDidChangeBackingProperties:))]
+        fn scale_changed(&self,_:&NSNotification) {send(Event::Resize);}
+    }
+    // SAFETY: Each control retains a matching target through its Mounted value.
+    unsafe impl NSControlTextEditingDelegate for Target {
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn blur(&self, _: &NSNotification) {
+            send(Event::Input(self.ivars().key, Input::Blur));
+        }
+
+        #[unsafe(method(controlTextDidChange:))]
+        fn edit(&self, note:&NSNotification) {
+            let Some(object)=note.object() else {return};
+            if let Ok(field)=object.downcast::<NSTextField>() {
+                send(Event::Input(self.ivars().key,Input::Edit(field.stringValue().to_string())));
+            }
+        }
+
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        unsafe fn command(&self,_:&NSControl,editor:&NSTextView,command:Sel)->bool{
+            self.forward(editor,command)
+        }
+    }
+    // SAFETY: The document is read-only. AppKit delivers its link callbacks
+    // on the main thread and Mounted retains the target for its lifetime.
+    unsafe impl NSTextDelegate for Target {}
+    unsafe impl NSTextViewDelegate for Target {
+        #[unsafe(method(textView:clickedOnLink:atIndex:))]
+        unsafe fn clicked(&self, _: &NSTextView, link: &objc2::runtime::AnyObject, _: usize) -> bool {
+            if let Some(id) = link.downcast_ref::<NSString>()
+                .and_then(|value| value.to_string().strip_prefix("peel:")?.parse().ok()) {
+                send(Event::Input(self.ivars().key, Input::Open(id)));
+            }
+            true
+        }
+    }
+    // SAFETY: Editing callbacks are provided by NSControlTextEditingDelegate.
+    unsafe impl NSTextFieldDelegate for Target {}
+    // SAFETY: This data source reads from the snapshot installed before reload.
+    unsafe impl NSTableViewDataSource for Target {
+        #[unsafe(method(numberOfRowsInTableView:))]
+        fn count(&self,_:&NSTableView)->isize {
+            isize::try_from(self.ivars().rows.borrow().items().len()).expect("row count")
+        }
+    }
+    // SAFETY: The sender is checked before accessing table state.
+    unsafe impl NSTableViewDelegate for Target {
+        #[unsafe(method_id(tableView:rowViewForRow:))]
+        fn row_view(&self, table:&NSTableView, _:isize)->Option<Retained<NSTableRowView>> {
+            let rows = self.ivars().rows.borrow();
+            self.ivars().theme.map(|theme| rows::row(table, theme.selection, rows.check_style.is_some()))
+        }
+
+        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
+        fn table_cell(&self, table:&NSTableView, _:Option<&NSTableColumn>, index:isize)->Option<Retained<NSView>> {
+            self.cell(table, index)
+        }
+        #[unsafe(method(tableViewColumnDidResize:))]
+        fn column_resized(&self, note: &NSNotification) {
+            let Some(object) = note.object() else { return };
+            if let Ok(table) = object.downcast::<NSTableView>() {
+                rows::refresh_visible(&table, |_| true);
+            }
+        }
+        #[unsafe(method(tableViewSelectionDidChange:))]
+        fn selected(&self,note:&NSNotification) {
+            let Some(object)=note.object() else {return};
+            if let Ok(table)=object.downcast::<NSTableView>() {
+                if let Some(id)=self.id_at(table.selectedRow()) {
+                    send(Event::Input(self.ivars().key,Input::Select(id)));
+                }
+            }
+        }
+    }
+    impl Target {
+        #[unsafe(method(mouseEntered:))]
+        fn enter_scrollbar(&self,_:&NSEvent){send(Event::ScrollbarHover(self.ivars().key,true));}
+
+        #[unsafe(method(mouseExited:))]
+        fn exit_scrollbar(&self,_:&NSEvent){send(Event::ScrollbarHover(self.ivars().key,false));}
+
+        #[unsafe(method(peelPress:))]
+        fn press(&self,_:&NSButton){send(Event::Input(self.ivars().key,Input::Activate));}
+
+        #[unsafe(method(peelCheck:))]
+        fn check(&self, button: &NSButton) {
+            let id = u64::from_ne_bytes(button.tag().to_ne_bytes());
+            send(Event::Input(self.ivars().key, Input::Check(id, button.state() == NSControlStateValueOn)));
+        }
+
+        #[unsafe(method(peelInline:))]
+        fn inline(&self,button:&NSButton){
+            let Some(key)=button.identifier() else{return};
+            let id=u64::from_ne_bytes(button.tag().to_ne_bytes());
+            let key=key.to_string();
+            let command=self.ivars().rows.borrow().buttons().iter().find(|b|b.key==key).map(|b|b.key);
+            if let Some(key)=command{send(Event::Input(self.ivars().key,Input::ContextMenu(id,key)));}
+        }
+
+        #[unsafe(method(peelOpen:))]
+        fn open(&self,table:&NSTableView) {
+            if let Some(id)=self.id_at(table.clickedRow()) {
+                send(Event::Input(self.ivars().key,if shifted(table){Input::ExtendOpen(id)}else{Input::Open(id)}));
+            }
+        }
+    }
+);
+
+impl Target {
+    fn forward(&self, editor: &NSTextView, command: Sel) -> bool {
+        if NSTextInputClient::hasMarkedText(editor) {
+            return false;
+        }
+        let event = if command == sel!(moveDown:) {
+            Input::Down
+        } else if command == sel!(moveUp:) {
+            Input::Up
+        } else if command == sel!(insertNewline:)
+            || command == sel!(insertNewlineIgnoringFieldEditor:)
+        {
+            if shifted(editor) || command == sel!(insertNewlineIgnoringFieldEditor:) {
+                Input::Extend
+            } else {
+                Input::Activate
+            }
+        } else if command == sel!(cancelOperation:) {
+            Input::Cancel
+        } else {
+            return false;
+        };
+        send(Event::Input(self.ivars().key, event))
+    }
+    fn make(mtm: MainThreadMarker, key: Key, theme: Option<Theme>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(TargetState {
+            theme,
+            key,
+            rows: RefCell::default(),
+            transfer: Default::default(),
+            wrap: Default::default(),
+            press: Default::default(),
+        });
+        // SAFETY: The superclass initializer takes no arguments.
+        unsafe { msg_send![super(this), init] }
+    }
+    fn id_at(&self, index: isize) -> Option<u64> {
+        self.ivars()
+            .rows
+            .borrow()
+            .items()
+            .get(usize::try_from(index).ok()?)
+            .map(|item| item.id)
+    }
+}
+
+enum Widget {
+    Divider(Retained<divider::Divider>),
+    Editor(editor::Editor),
+    Document(document::Document),
+    Canvas(metal::Surface),
+    Drawing(Retained<drawing::Canvas>),
+    #[cfg(feature = "webview")]
+    Web(crate::WebSession),
+    Unavailable(Retained<NSTextField>),
+    Label(Retained<NSTextField>),
+    Image(Retained<NSImageView>),
+    Button(Retained<NSButton>),
+    Field(Retained<NSTextField>, Option<Retained<NSView>>),
+    List(Retained<NSScrollView>, Retained<NSTableView>),
+}
+
+fn framed_field<A>(control: &Control<A>) -> bool {
+    matches!(control, Control::Field { style: Some(style), .. }
+        if style.fill.is_some() || style.border.is_some() || style.text_padding.is_some() || style.radius > 0)
+}
+
+fn is_image<A>(control: &Control<A>) -> bool {
+    matches!(control,Control::Label{style:Some(style),..} if style.svg.is_some())
+}
+
+define_class!(
+    // SAFETY: Decoration belongs to its native button. All pointer input
+    // passes through to that button, including presses on the icon.
+    #[unsafe(super=NSImageView)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelButtonAccessory"]
+    struct Accessory;
+    impl Accessory {
+        #[unsafe(method_id(hitTest:))]
+        fn hit(&self,_:NSPoint)->Option<Retained<NSView>>{None}
+    }
+);
+
+struct Mounted {
+    presentation: Option<u64>,
+    hover_area: Option<Retained<NSTrackingArea>>,
+    accessory: Option<Retained<Accessory>>,
+    binding: Option<crate::ButtonBinding>,
+    widget: Widget,
+    target: Retained<Target>,
+    role: Role,
+}
+
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        if let Some(area) = self.hover_area.take() {
+            self.view().removeTrackingArea(&area);
+        }
+    }
+}
+
+impl Mounted {
+    fn make<A>(
+        mtm: MainThreadMarker,
+        key: Key,
+        control: &Control<A>,
+        theme: Option<Theme>,
+    ) -> Self {
+        let role = control.role();
+        let target = Target::make(mtm, key, theme);
+        let widget = match role {
+            #[cfg(feature = "webview")]
+            Role::WebView => {
+                let Control::WebView { session, .. } = control else {
+                    unreachable!()
+                };
+                session.mount(mtm);
+                Widget::Web(session.clone())
+            }
+            Role::Divider => Widget::Divider(divider::Divider::make(mtm, key)),
+            Role::Editor => Widget::Editor(editor::Editor::new(mtm, key, theme)),
+            Role::Document => {
+                let doc = document::Document::new(mtm);
+                doc.view
+                    .setDelegate(Some(ProtocolObject::from_ref(&*target)));
+                Widget::Document(doc)
+            }
+            Role::Canvas
+                if matches!(
+                    control,
+                    Control::Canvas {
+                        drawing: Some(_),
+                        ..
+                    }
+                ) =>
+            {
+                Widget::Drawing(drawing::Canvas::make(mtm, key))
+            }
+            Role::Canvas => match metal::Surface::new(mtm) {
+                Ok(surface) => Widget::Canvas(surface),
+                Err(error) => {
+                    eprintln!("Peel canvas: {error}");
+                    Widget::Unavailable(NSTextField::labelWithString(&NSString::new(), mtm))
+                }
+            },
+            Role::Label if is_image(control) => {
+                let image = NSImageView::new(mtm);
+                image.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+                Widget::Image(image)
+            }
+            Role::Label => Widget::Label(NSTextField::labelWithString(&NSString::new(), mtm)),
+            Role::Button => {
+                // SAFETY: The retained target implements peelPress: for NSButton.
+                Widget::Button(unsafe {
+                    NSButton::buttonWithTitle_target_action(
+                        &NSString::new(),
+                        Some(&target),
+                        Some(sel!(peelPress:)),
+                        mtm,
+                    )
+                })
+            }
+            Role::Field => {
+                let field = NSTextField::textFieldWithString(&NSString::new(), mtm);
+                field.setUsesSingleLineMode(true);
+                // SAFETY: The target is retained alongside the field.
+                unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
+                let frame = framed_field(control).then(|| {
+                    let frame = NSView::new(mtm);
+                    frame.setWantsLayer(true);
+                    field.setBezeled(false);
+                    field.setDrawsBackground(false);
+                    field.setFocusRingType(NSFocusRingType::None);
+                    frame.addSubview(&field);
+                    frame
+                });
+                Widget::Field(field, frame)
+            }
+            Role::List => {
+                let scroll = NSScrollView::new(mtm);
+                let table = ListView::alloc(mtm).set_ivars(target.clone());
+                // SAFETY: The allocated subclass has initialized Rust ivars.
+                let table: Retained<ListView> =
+                    unsafe { msg_send![super(table), initWithFrame: NSRect::default()] };
+                let table = Retained::into_super(table);
+                let column = NSTableColumn::initWithIdentifier(
+                    NSTableColumn::alloc(mtm),
+                    &NSString::from_str(key),
+                );
+                column.setEditable(false);
+                table.addTableColumn(&column);
+                table.setHeaderView(None);
+                table.setRowHeight(28.);
+                table.setUsesAutomaticRowHeights(false);
+                table.setIntercellSpacing(NSSize::new(0., 2.));
+                table.setAllowsMultipleSelection(false);
+                table.setUsesAlternatingRowBackgroundColors(true);
+                // SAFETY: The target implements the protocols and peelOpen:,
+                // and outlives the table's membership in the window.
+                unsafe {
+                    table.setDataSource(Some(ProtocolObject::from_ref(&*target)));
+                    table.setDelegate(Some(ProtocolObject::from_ref(&*target)));
+                    table.setTarget(Some(&target));
+                    table.setAction(Some(sel!(peelOpen:)));
+                }
+                scroll.setHasVerticalScroller(true);
+                scroll.setDocumentView(Some(&table));
+                Widget::List(scroll, table)
+            }
+        };
+        if let Some(theme) = theme {
+            let font = style::font(theme.body);
+            let surface = style::color(theme.surface);
+            match &widget {
+                Widget::Button(button) => button.setFont(Some(&font)),
+                Widget::Field(field, _) => {
+                    field.setFont(Some(&font));
+                    field.setBackgroundColor(Some(&surface));
+                    if let Some(ink) = theme.body.foreground {
+                        field.setTextColor(Some(&style::color(ink)));
+                    }
+                }
+                Widget::List(scroll, table) => {
+                    scroll.setBackgroundColor(&surface);
+                    table.setUsesAlternatingRowBackgroundColors(false);
+                    table.setBackgroundColor(&surface);
+                    table.setStyle(NSTableViewStyle::Plain);
+                }
+                _ => {}
+            }
+        }
+        let hover_area = if control.is_scrollbar() {
+            use objc2::AllocAnyThread;
+            use NSTrackingAreaOptions as Options;
+            let Widget::Button(button) = &widget else {
+                unreachable!()
+            };
+            // SAFETY: The target implements both selectors. Mounted removes
+            // the tracking area before releasing the target and button.
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    NSRect::default(),
+                    Options::ActiveInKeyWindow
+                        | Options::MouseEnteredAndExited
+                        | Options::InVisibleRect,
+                    Some(&target),
+                    None,
+                )
+            };
+            button.addTrackingArea(&area);
+            Some(area)
+        } else {
+            None
+        };
+        let mounted = Self {
+            presentation: None,
+            hover_area,
+            accessory: None,
+            binding: control.button_binding().cloned(),
+            role,
+            widget,
+            target,
+        };
+        mounted
+            .responder()
+            .setAccessibilityIdentifier(Some(&NSString::from_str(key)));
+        mounted
+    }
+
+    fn view(&self) -> &NSView {
+        match &self.widget {
+            Widget::Divider(v) => v,
+            Widget::Drawing(v) => v,
+            #[cfg(feature = "webview")]
+            Widget::Web(session) => session.view(),
+            Widget::Canvas(s) => &s.view,
+            Widget::Editor(e) => &e.frame,
+            Widget::Document(d) => &d.scroll,
+            Widget::Unavailable(v) => v,
+            Widget::Button(v) => v,
+            Widget::Image(v) => v,
+            Widget::Field(_, Some(frame)) => frame,
+            Widget::Field(v, None) | Widget::Label(v) => v,
+            Widget::List(v, _) => v,
+        }
+    }
+    fn responder(&self) -> &NSView {
+        match &self.widget {
+            Widget::Field(field, _) => field,
+            Widget::List(_, table) => table,
+            Widget::Editor(e) => &e.view,
+            Widget::Document(d) => &d.view,
+            _ => self.view(),
+        }
+    }
+
+    fn focused(&self, first: Option<&NSResponder>) -> bool {
+        #[cfg(feature = "webview")]
+        if let Widget::Web(session) = &self.widget {
+            return first
+                .and_then(|responder| responder.downcast_ref::<NSView>())
+                .is_some_and(|view| view == session.view() || view.isDescendantOf(session.view()));
+        }
+        let responder: &NSResponder = self.responder();
+        first == Some(responder)
+            || matches!(&self.widget, Widget::Field(field, _) if field.currentEditor().is_some())
+    }
+
+    fn select(
+        table: &NSTableView,
+        rows: &Rows,
+        selected: Option<u64>,
+        changed: bool,
+        preserve_scroll: bool,
+    ) {
+        if let Some(position) = selected.and_then(|id| rows.position(id)) {
+            let index = isize::try_from(position).expect("valid table index");
+            if changed || table.selectedRow() != index {
+                table.selectRowIndexes_byExtendingSelection(
+                    &NSIndexSet::indexSetWithIndex(position),
+                    false,
+                );
+                if !preserve_scroll {
+                    table.scrollRowToVisible(index);
+                }
+            }
+        } else if table.selectedRow() >= 0 {
+            // SAFETY: This mounted table is on the main thread. There is no sender.
+            unsafe { table.deselectAll(None) };
+        }
+    }
+
+    fn sync<A>(
+        &mut self,
+        node: &Node<A>,
+        frame: NSRect,
+        theme: Option<Theme>,
+        fills: &[crate::Background],
+        fills_changed: bool,
+    ) {
+        if let (
+            Widget::Document(d),
+            Control::Document {
+                text,
+                style,
+                actions,
+                ..
+            },
+        ) = (&self.widget, &node.control)
+        {
+            d.sync(
+                &NSString::from_str(node.control.name()),
+                text,
+                actions,
+                theme,
+                style.as_deref(),
+                frame,
+            );
+            return;
+        }
+        #[cfg(feature = "webview")]
+        if let (
+            Widget::Web(session),
+            Control::WebView {
+                url,
+                revision,
+                name,
+                ..
+            },
+        ) = (&self.widget, &node.control)
+        {
+            session
+                .view()
+                .setAccessibilityLabel(Some(&NSString::from_str(name)));
+            session.place(frame);
+            session.sync(url, *revision);
+            return;
+        }
+        let resized = self.view().frame() != frame;
+        if !resized
+            && self.presentation == Some(node.presentation_revision)
+            && matches!(
+                node.control,
+                Control::Label { rich: None, .. } | Control::Button { .. }
+            )
+        {
+            return;
+        }
+        self.presentation = Some(node.presentation_revision);
+        if resized {
+            self.view().setFrame(frame);
+        }
+        let name = NSString::from_str(node.control.name());
+        match (&self.widget, &node.control) {
+            (
+                Widget::Editor(e),
+                Control::Editor {
+                    style,
+                    value,
+                    document_id,
+                    command,
+                    ..
+                },
+            ) => e.sync(&name, *document_id, value, *command, style.as_deref()),
+            (Widget::Divider(view), Control::Divider { .. }) => {
+                view.setAccessibilityElement(true);
+                // SAFETY: AppKit declares this process-lifetime accessibility role.
+                view.setAccessibilityRole(Some(unsafe { NSAccessibilitySplitterRole }));
+                view.setAccessibilityLabel(Some(&name));
+            }
+            (
+                Widget::Drawing(view),
+                Control::Canvas {
+                    drawing: Some(layer),
+                    ..
+                },
+            ) => {
+                view.setAccessibilityLabel(Some(&name));
+                view.sync(&layer.drawing);
+            }
+            (Widget::Canvas(surface), Control::Canvas { scene, .. }) => {
+                surface.view.setAccessibilityElement(true);
+                // SAFETY: This immutable AppKit role is available on every supported macOS.
+                surface
+                    .view
+                    .setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));
+                surface.view.setAccessibilityLabel(Some(&name));
+                if let Err(error) = surface.paint(scene) {
+                    eprintln!("Peel draw: {error}");
+                }
+            }
+            (Widget::Unavailable(fallback), Control::Canvas { .. }) => {
+                fallback.setStringValue(&name)
+            }
+            (
+                Widget::Image(widget),
+                Control::Label {
+                    style: Some(hints), ..
+                },
+            ) => {
+                let tint = hints.text.foreground.map(style::color);
+                let image = hints
+                    .svg
+                    .and_then(|bytes| style::svg(bytes, tint.is_some(), 16, 0, 0));
+                widget.setImage(image.as_deref());
+                widget.setContentTintColor(tint.as_deref());
+                widget.setAccessibilityElement(!name.is_empty());
+                widget.setAccessibilityLabel(Some(&name));
+            }
+            (
+                Widget::Label(widget),
+                Control::Label {
+                    heading,
+                    style: hints,
+                    ..
+                },
+            ) => {
+                let fallback = theme.map(|t| if *heading { t.heading } else { t.body });
+                let wrap = hints.as_ref().is_some_and(|s| s.wrap_label);
+                widget.setLineBreakMode(if wrap {
+                    NSLineBreakMode::ByWordWrapping
+                } else {
+                    NSLineBreakMode::ByClipping
+                });
+                widget.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
+                    NSTextAlignment::Center
+                } else {
+                    NSTextAlignment::Natural
+                });
+                let label = hints.as_ref().map(|s| s.text).or(fallback);
+                let ink = label
+                    .and_then(|s| s.foreground)
+                    .or_else(|| fallback.and_then(|s| s.foreground))
+                    .map(style::color);
+                widget.setTextColor(ink.as_deref());
+                let font = if let Some(label) = label {
+                    style::font(label)
+                } else if *heading {
+                    NSFont::boldSystemFontOfSize(19.)
+                } else {
+                    NSFont::systemFontOfSize(13.)
+                };
+                widget.setFont(Some(&font));
+                if widget.stringValue() != name {
+                    widget.setStringValue(&name);
+                }
+            }
+            (
+                Widget::Button(widget),
+                Control::Button {
+                    enabled,
+                    icon,
+                    style: hints,
+                    ..
+                },
+            ) => {
+                let image = if let Some(bytes) = icon {
+                    style::template(bytes)
+                } else {
+                    hints.as_ref().and_then(|style| {
+                        let bytes = style.svg?;
+                        let template = style.text.foreground.is_some();
+                        let size =
+                            style
+                                .svg_size
+                                .unwrap_or(if template { 16 } else { style.text.size });
+                        let spacing = if style.icon_only {
+                            0
+                        } else {
+                            style.svg_spacing
+                        };
+                        style::svg(
+                            bytes,
+                            template,
+                            size,
+                            spacing,
+                            style.text_padding.unwrap_or_default().0,
+                        )
+                    })
+                };
+                let compact = image.is_some()
+                    && (icon.is_some() || hints.as_ref().is_some_and(|s| s.icon_only));
+                if compact {
+                    widget.setTitle(&NSString::new());
+                } else {
+                    widget.setTitle(&name);
+                }
+                widget.setAlignment(if !compact && hints.as_ref().is_some_and(|s| s.leading) {
+                    NSTextAlignment::Left
+                } else {
+                    NSTextAlignment::Center
+                });
+                widget.setImage(image.as_deref());
+                widget.setImagePosition(if compact {
+                    NSCellImagePosition::ImageOnly
+                } else if image.is_some() {
+                    NSCellImagePosition::ImageLeft
+                } else {
+                    NSCellImagePosition::NoImage
+                });
+                widget.setBordered(image.is_none() && hints.is_none());
+                let description = node.control.accessibility_label().map(NSString::from_str);
+                let accessible = description.as_deref().unwrap_or(&name);
+                widget.setToolTip((image.is_some() || description.is_some()).then_some(accessible));
+                widget.setAccessibilityLabel(Some(accessible));
+                if let Some(text) = hints
+                    .as_ref()
+                    .map(|s| s.text)
+                    .or_else(|| theme.map(|t| t.body))
+                {
+                    widget.setFont(Some(&style::font(text)));
+                }
+                widget.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+                let tint = hints
+                    .as_ref()
+                    .and_then(|s| s.text.foreground)
+                    .or_else(|| image.as_ref().and_then(|_| theme?.secondary.foreground))
+                    .map(style::color);
+                widget.setContentTintColor(tint.as_deref());
+                if let Some((bytes, size)) = hints.as_ref().and_then(|s| s.accessory) {
+                    let accessory=self.accessory.get_or_insert_with(||{
+                        // SAFETY: Accessory inherits the designated NSImageView initializer.
+                        let icon:Retained<Accessory>=unsafe{
+                            msg_send![super(Accessory::alloc(widget.mtm()).set_ivars(())),initWithFrame:NSRect::default()]
+                        };
+                        icon.setAccessibilityElement(false);
+                        widget.addSubview(&icon);
+                        icon
+                    });
+                    let side = f64::from(size);
+                    let inset = hints
+                        .as_ref()
+                        .and_then(|s| s.text_padding)
+                        .unwrap_or_default()
+                        .0;
+                    let x = frame.size.width - f64::from(inset) - side;
+                    accessory.setFrame(NSRect::new(
+                        NSPoint::new(x, (frame.size.height - side) * 0.5),
+                        NSSize::new(side, side),
+                    ));
+                    accessory.setImage(style::svg(bytes, true, size, 0, 0).as_deref());
+                    accessory.setContentTintColor(tint.as_deref());
+                } else if let Some(icon) = self.accessory.take() {
+                    icon.removeFromSuperview();
+                }
+                if let Some(stroke) = hints.as_ref().and_then(|s| s.border) {
+                    widget.setWantsLayer(true);
+                    if let Some(layer) = widget.layer() {
+                        layer.setCornerRadius(f64::from(hints.as_ref().map_or(0, |s| s.radius)));
+                        layer.setBorderColor(Some(&style::color(stroke).CGColor()));
+                        layer.setBorderWidth(1.);
+                    }
+                } else if let Some(layer) = widget.layer() {
+                    if layer.borderWidth() != 0. {
+                        layer.setBorderWidth(0.);
+                    }
+                }
+                widget.setEnabled(*enabled);
+            }
+            (
+                Widget::Field(widget, wrapper),
+                Control::Field {
+                    value,
+                    plain,
+                    style: hints,
+                    ..
+                },
+            ) => {
+                if let (Some(style), Some(wrapper)) = (hints, wrapper) {
+                    let (x, y) = style.text_padding.unwrap_or_default();
+                    let (x, y) = (f64::from(x), f64::from(y));
+                    let inner = NSRect::new(
+                        NSPoint::new(x, y),
+                        NSSize::new(
+                            (frame.size.width - 2. * x).max(0.),
+                            (frame.size.height - 2. * y).max(0.),
+                        ),
+                    );
+                    if widget.frame() != inner {
+                        widget.setFrame(inner);
+                    }
+                    if let Some(layer) = wrapper.layer() {
+                        let fill = style.fill.map(|color| style::color(color).CGColor());
+                        layer.setBackgroundColor(fill.as_deref());
+                        layer.setCornerRadius(style.radius.into());
+                        layer.setMasksToBounds(style.radius != 0);
+                        layer.setBorderWidth(if style.border.is_some() { 1. } else { 0. });
+                        if let Some(stroke) = style.border {
+                            layer.setBorderColor(Some(&style::color(stroke).CGColor()));
+                        }
+                    }
+                } else if widget.isBezeled() == *plain {
+                    widget.setBezeled(!*plain);
+                    widget.setDrawsBackground(!*plain);
+                }
+                if widget.placeholderString().as_deref() != Some(&*name) {
+                    if let Some(ink) = theme
+                        .and_then(|t| t.secondary.foreground)
+                        .filter(|_| *plain)
+                    {
+                        use objc2::AnyThread;
+                        use objc2_foundation::{NSMutableAttributedString, NSRange};
+                        let hint = NSMutableAttributedString::initWithString(
+                            NSMutableAttributedString::alloc(),
+                            &name,
+                        );
+                        // SAFETY: The color and font use their declared AppKit types.
+                        // The range covers the entire UTF-16 placeholder.
+                        unsafe {
+                            if let Some(font) = widget.font() {
+                                hint.addAttribute_value_range(
+                                    NSFontAttributeName,
+                                    &font,
+                                    NSRange::new(0, name.length()),
+                                );
+                            }
+                            hint.addAttribute_value_range(
+                                NSForegroundColorAttributeName,
+                                &style::color(ink),
+                                NSRange::new(0, name.length()),
+                            );
+                        }
+                        widget.setPlaceholderAttributedString(Some(&hint));
+                    } else {
+                        widget.setPlaceholderString(Some(&name));
+                    }
+                }
+                let description = node.control.accessibility_label().map(NSString::from_str);
+                widget.setAccessibilityLabel(Some(description.as_deref().unwrap_or(&name)));
+                if widget.stringValue().to_string() != *value {
+                    widget.setStringValue(&NSString::from_str(value));
+                }
+            }
+            (
+                Widget::List(scroll, table),
+                Control::List {
+                    rows,
+                    wrap,
+                    transfer,
+                    ..
+                },
+            ) => {
+                self.target.ivars().transfer.set(transfer.is_some());
+                if resized || fills_changed {
+                    let b = node.bounds;
+                    let painted = fills.iter().rev().any(|fill| {
+                        let r = fill.bounds;
+                        fill.scroll == node.scroll
+                            && r.x <= b.x
+                            && r.y <= b.y
+                            && r.x + r.width >= b.x + b.width
+                            && r.y + r.height >= b.y + b.height
+                    });
+                    if scroll.drawsBackground() == painted {
+                        scroll.setDrawsBackground(!painted);
+                        let color = if painted {
+                            NSColor::clearColor()
+                        } else {
+                            scroll.backgroundColor()
+                        };
+                        table.setBackgroundColor(&color);
+                        table.setUsesAlternatingRowBackgroundColors(
+                            !painted && theme.is_none() && !rows.has_details(),
+                        );
+                    }
+                }
+                self.target.ivars().wrap.set(*wrap);
+                table.setAccessibilityLabel(Some(&name));
+                if resized {
+                    table.sizeLastColumnToFit();
+                }
+                let changed = !self.target.ivars().rows.borrow().same_snapshot(rows);
+                let template = rows.fixed_cell_height().filter(|_| theme.is_some());
+                if changed {
+                    let height = if let Some(height) = template {
+                        f64::from(height)
+                    } else if rows.has_details() {
+                        68.
+                    } else if rows.check_style.is_some() {
+                        f64::from(crate::Rows::CHECK_ROW_HEIGHT) - table.intercellSpacing().height
+                    } else {
+                        28.
+                    };
+                    let height_changed = table.rowHeight() != height;
+                    if height_changed {
+                        table.setRowHeight(height);
+                        table.setUsesAlternatingRowBackgroundColors(
+                            theme.is_none() && scroll.drawsBackground() && !rows.has_details(),
+                        );
+                    }
+                    self.target.sync_rows(table, rows, height_changed);
+                }
+                Self::select(table, rows, node.selected, changed, node.preserve_scroll);
+            }
+            _ => unreachable!("control kind changed without remount"),
+        }
+    }
+}
+
+struct Covered {
+    content: Retained<Content>,
+    controls: HashMap<Key, Mounted>,
+}
+
+struct Host<M: App> {
+    preview: Option<(Retained<NSView>, f64)>,
+    suspended: crate::runtime::SuspendedEditors<Mounted>,
+    covered: Option<Covered>,
+    theme: Option<Theme>,
+    window: Retained<NSWindow>,
+    content: Retained<Content>,
+    mounted: HashMap<Key, Mounted>,
+    ui: Session<M>,
+}
+
+impl<M: App> Host<M> {
+    fn dialog_keys(&self) -> Vec<&NSView> {
+        self.ui
+            .nodes()
+            .iter()
+            .filter_map(|node| {
+                let control = &self.mounted[node.key];
+                let view = control.responder();
+                let focusable = match &control.widget {
+                    Widget::Button(button) => button.isEnabled(),
+                    _ => view.acceptsFirstResponder(),
+                };
+                focusable.then_some(view)
+            })
+            .collect()
+    }
+
+    fn dialog_button(&mut self, key: DialogKey) -> bool {
+        let first = self.window.firstResponder();
+        if matches!(key, DialogKey::Cancel) {
+            if let Some((&id, _)) = self.mounted.iter().find(|(_, control)| {
+                control.focused(first.as_deref())
+                    && match &control.widget {
+                        Widget::Editor(editor) => {
+                            self.covered.is_some()
+                                && !NSTextInputClient::hasMarkedText(&*editor.view)
+                        }
+                        _ => matches!(control.role, Role::Document | Role::List | Role::Button),
+                    }
+            }) {
+                return self.event(Event::Input(id, Input::Cancel));
+            }
+            return false;
+        }
+        if self.covered.is_none() && !matches!(key, DialogKey::Move(_)) {
+            return false;
+        }
+        let Some((&id, control)) = self.mounted.iter().find(|(_, control)| {
+            matches!(&control.widget, Widget::Button(button) if button.isEnabled())
+                && control.focused(first.as_deref())
+        }) else {
+            return false;
+        };
+        match key {
+            DialogKey::Move(direction) => {
+                if !self.ui.input(id, direction) {
+                    return false;
+                }
+                self.ui
+                    .take_focus()
+                    .and_then(|key| self.mounted.get(key))
+                    .is_some_and(|target| self.window.makeFirstResponder(Some(target.responder())))
+            }
+            DialogKey::Activate => self.event(Event::Input(id, Input::Activate)),
+            DialogKey::Cancel => unreachable!(),
+            DialogKey::Tab { reverse } => {
+                let keys = self.dialog_keys();
+                let Some(index) = keys.iter().position(|view| *view == control.responder()) else {
+                    return false;
+                };
+                let step = if reverse { keys.len() - 1 } else { 1 };
+                self.window
+                    .makeFirstResponder(Some(keys[(index + step) % keys.len()]))
+            }
+        }
+    }
+
+    fn menu_anchor(&self, key: Key, id: u64) -> Option<crate::Rect> {
+        let Control::List { rows, .. } = &self.ui.node(key)?.control else {
+            return None;
+        };
+        let Widget::List(_, table) = &self.mounted.get(key)?.widget else {
+            return None;
+        };
+        let row = table.rectOfRow(isize::try_from(rows.position(id)?).ok()?);
+        let viewport = table.visibleRect();
+        if row.origin.y + row.size.height <= viewport.origin.y
+            || row.origin.y >= viewport.origin.y + viewport.size.height
+        {
+            return None;
+        }
+        let rect = table.convertRect_toView(row, Some(&self.content));
+        Some(crate::Rect {
+            x: rect.origin.x,
+            y: self.content.bounds().size.height - rect.origin.y - rect.size.height,
+            width: rect.size.width,
+            height: rect.size.height,
+        })
+    }
+
+    fn event(&mut self, event: Event) -> bool {
+        let handled = match event {
+            Event::ScrollbarHover(key, over) => {
+                if self.ui.hover_scrollbar(key, over) {
+                    self.sync_fills();
+                }
+                return true;
+            }
+            Event::Range(_) | Event::CancelRange => {
+                use crate::ViewportPointer::*;
+                let pointer = if let Event::Range(event) = event {
+                    let point = self
+                        .content
+                        .convertPoint_fromView(event.locationInWindow(), None);
+                    let y = self.content.bounds().size.height - point.y;
+                    match event.r#type() {
+                        NSEventType::LeftMouseDown => Press(point.x, y),
+                        NSEventType::LeftMouseDragged => Move(point.x, y),
+                        _ => Release(point.x, y),
+                    }
+                } else {
+                    Cancel
+                };
+                let revision = self.ui.revision();
+                if !self.ui.viewport_pointer(pointer) {
+                    return false;
+                }
+                if self.ui.revision() == revision {
+                    self.sync_fills();
+                    return true;
+                }
+                true
+            }
+            Event::Row(pointer) => {
+                let revision = self.ui.revision();
+                let previous = self.ui.row_drop_target();
+                let consumed = self.ui.row_pointer(pointer);
+                self.sync_preview();
+                if revision == self.ui.revision() {
+                    if previous != self.ui.row_drop_target() {
+                        self.sync_fills();
+                    }
+                    return consumed;
+                }
+                true
+            }
+            Event::Wheel(event) => {
+                let point = self
+                    .content
+                    .convertPoint_fromView(event.locationInWindow(), None);
+                let precise = event.hasPreciseScrollingDeltas();
+                let delta = event.scrollingDeltaY();
+                if self.ui.scroll_at(
+                    point.x,
+                    self.content.bounds().size.height - point.y,
+                    -delta * if precise { 1. } else { 40. },
+                ) {
+                    true
+                } else if let Some(key) = self.mounted.iter().find_map(|(&key, m)| {
+                    (m.role == Role::Document && self.content.mouse_inRect(point, m.view().frame()))
+                        .then_some(key)
+                }) {
+                    self.ui.scroll_document(key, delta, precise)
+                } else {
+                    false
+                }
+            }
+            Event::DialogButton(key) => return self.dialog_button(key),
+            Event::Release(key) => self.ui.release_shortcut(key),
+            Event::DocumentKey(_) | Event::Character(_) | Event::Shortcut(..) => {
+                let first = self.window.firstResponder();
+                if first
+                    .as_deref()
+                    .and_then(|v| v.downcast_ref::<NSTextView>())
+                    .is_some_and(NSTextInputClient::hasMarkedText)
+                {
+                    return false;
+                }
+                let focus = self
+                    .mounted
+                    .iter()
+                    .find_map(|(&key, control)| control.focused(first.as_deref()).then_some(key));
+                match event {
+                    Event::DocumentKey(event) => {
+                        let Some(key) = focus else { return false };
+                        if !matches!(
+                            self.ui.node(key).map(|n| &n.control),
+                            Some(Control::Document {
+                                key_input: Some(_),
+                                ..
+                            })
+                        ) {
+                            return false;
+                        }
+                        document::key_input(&event)
+                            .is_some_and(|input| self.ui.input(key, Input::DocumentKey(input)))
+                    }
+                    Event::Character(ch) => self.ui.character(ch, focus),
+                    Event::Shortcut(shortcut, code, repeat) => {
+                        self.ui
+                            .press_shortcut(shortcut, focus, code, repeat, |editor| {
+                                let Widget::Editor(e) = &self.mounted.get(editor)?.widget else {
+                                    return None;
+                                };
+                                (!NSTextInputClient::hasMarkedText(&*e.view))
+                                    .then(|| editor::selection(&e.view))
+                            })
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            Event::Input(key, Input::ContextMenu(id, command)) => {
+                if let Some(anchor) = self.menu_anchor(key, id) {
+                    self.ui.context_menu_at(key, id, command, anchor)
+                } else {
+                    self.ui.input(key, Input::ContextMenu(id, command))
+                }
+            }
+            Event::Drawing(key, event) => self.ui.draw_input(key, event),
+            Event::Input(key, input) => {
+                let revision = self.ui.revision();
+                if !self.ui.input_with_selection(key, input, |editor| {
+                    let Widget::Editor(e) = &self.mounted.get(editor)?.widget else {
+                        return None;
+                    };
+                    (!NSTextInputClient::hasMarkedText(&*e.view))
+                        .then(|| editor::selection(&e.view))
+                }) {
+                    return false;
+                }
+                if revision == self.ui.revision() {
+                    for node in self.ui.nodes() {
+                        if let Control::List { rows, .. } = &node.control {
+                            if let Widget::List(_, table) = &self.mounted[node.key].widget {
+                                Mounted::select(table, rows, node.selected, false, false);
+                            }
+                        }
+                    }
+                    return true;
+                }
+                true
+            }
+            Event::Resize => {
+                let size = self.content.bounds().size;
+                self.ui.resize(size.width, size.height);
+                true
+            }
+            Event::Local => true,
+            Event::Dismiss => self.ui.dismiss_dialog(),
+            Event::Ready(result) => result.downcast::<Completion<M::Action>>().is_ok_and(|v| {
+                self.ui.complete_with_focus(*v, |key| {
+                    self.mounted.get(key).is_some_and(|control| {
+                        control.focused(self.window.firstResponder().as_deref())
+                    })
+                })
+            }),
+        };
+        if handled {
+            self.sync(false);
+        }
+        handled
+    }
+
+    fn sync_dialog(&mut self) {
+        if let Some(bounds) = self.ui.dialog_bounds() {
+            if self.covered.is_none() {
+                let layer = Content::alloc(self.window.mtm()).set_ivars(Surface::default());
+                // SAFETY: This allocated NSView subclass has initialized Rust ivars.
+                let layer: Retained<Content> =
+                    unsafe { msg_send![super(layer),initWithFrame:self.content.bounds()] };
+                layer.setAutoresizingMask(
+                    NSAutoresizingMaskOptions::ViewWidthSizable
+                        | NSAutoresizingMaskOptions::ViewHeightSizable,
+                );
+                layer.setWantsLayer(true);
+                layer.setAccessibilityModal(true);
+                layer.setAccessibilityIdentifier(Some(&NSString::from_str("peel-dialog")));
+                for control in self.mounted.values() {
+                    control.view().setAccessibilityHidden(true);
+                }
+                self.content.addSubview(&layer);
+                self.covered = Some(Covered {
+                    content: std::mem::replace(&mut self.content, layer),
+                    controls: std::mem::take(&mut self.mounted),
+                });
+            }
+            self.content.ivars().dialog.set(Some(bounds));
+            let backdrop = Some(
+                self.ui
+                    .model()
+                    .dialog_backdrop()
+                    .unwrap_or((crate::Rgb(0, 0, 0), 107)),
+            );
+            if self.content.ivars().backdrop.replace(backdrop) != backdrop {
+                self.content.setNeedsDisplay(true);
+            }
+        } else if let Some(previous) = self.covered.take() {
+            self.content.removeFromSuperview();
+            self.content = previous.content;
+            self.mounted = previous.controls;
+            for control in self.mounted.values() {
+                control.view().setAccessibilityHidden(false);
+            }
+        }
+    }
+
+    fn sync_fills(&self) -> bool {
+        let fills_changed = self.content.ivars().fills.borrow().as_slice() != self.ui.backgrounds();
+        if fills_changed {
+            self.ui
+                .backgrounds()
+                .clone_into(&mut self.content.ivars().fills.borrow_mut());
+            self.content.setNeedsDisplay(true);
+        }
+        fills_changed
+    }
+
+    fn sync(&mut self, initial: bool) {
+        self.ui.poll_frame(|| {
+            dispatch2::DispatchQueue::main().exec_async(|| {
+                send(Event::Local);
+            });
+        });
+        self.sync_dialog();
+        self.sync_preview();
+        let mtm = self.window.mtm();
+        let fills_changed = self.sync_fills();
+        self.ui.sync_suspended_editor(
+            &mut self.suspended,
+            &mut self.mounted,
+            |m| match &m.widget {
+                Widget::Editor(e) => e.id.get(),
+                _ => None,
+            },
+            |m| m.view().removeFromSuperview(),
+            |m| self.content.addSubview(m.view()),
+        );
+        self.mounted.retain(|key, mounted| {
+            let keep =
+                self.ui
+                    .node(key)
+                    .is_some_and(|node| match (&mounted.widget, &node.control) {
+                        (Widget::Button(_), Control::Button { binding, .. }) => {
+                            mounted.binding == *binding
+                                && mounted.hover_area.is_some() == node.control.is_scrollbar()
+                        }
+                        #[cfg(feature = "webview")]
+                        (Widget::Web(current), Control::WebView { session, .. }) => {
+                            current.same(session)
+                        }
+                        (widget, Control::Canvas { drawing, .. }) => {
+                            mounted.role == Role::Canvas
+                                && matches!(widget, Widget::Drawing(_)) == drawing.is_some()
+                        }
+                        (Widget::Field(_, wrapper), Control::Field { .. }) => {
+                            wrapper.is_some() == framed_field(&node.control)
+                        }
+                        (Widget::Editor(e), Control::Editor { document_id, .. }) => {
+                            e.id.get() == Some(*document_id)
+                        }
+                        (Widget::Image(_) | Widget::Label(_), Control::Label { .. }) => {
+                            matches!(mounted.widget, Widget::Image(_)) == is_image(&node.control)
+                        }
+                        _ => node.control.role() == mounted.role,
+                    });
+            if !keep {
+                if let Widget::Button(button) = &mounted.widget {
+                    button.setEnabled(false);
+                }
+                mounted.view().removeFromSuperview();
+            }
+            keep
+        });
+        for node in self.ui.nodes() {
+            let row = match &node.control {
+                Control::Field {
+                    row_title: Some((key, id)),
+                    ..
+                } => self.mounted.get(key).and_then(|m| m.title_frame(*id)),
+                _ => None,
+            };
+            let (parent, frame): (&NSView, NSRect) = if let Some((table, frame)) = &row {
+                (table, *frame)
+            } else {
+                let b = node.bounds;
+                (
+                    &self.content,
+                    NSRect::new(
+                        NSPoint::new(b.x, self.content.bounds().size.height - b.y - b.height),
+                        NSSize::new(b.width, b.height),
+                    ),
+                )
+            };
+            let control = self.mounted.entry(node.key).or_insert_with(|| {
+                let mounted = Mounted::make(mtm, node.key, &node.control, self.theme);
+                parent.addSubview(mounted.view());
+                mounted
+            });
+            control.sync(
+                node,
+                frame,
+                self.theme,
+                self.ui.backgrounds(),
+                fills_changed,
+            );
+        }
+        if self.covered.is_some() {
+            let keys = self.dialog_keys();
+            for (i, v) in keys.iter().enumerate() {
+                // SAFETY: Each responder is retained by the current dialog.
+                unsafe {
+                    v.setNextKeyView(Some(keys[(i + 1) % keys.len()]));
+                }
+            }
+        }
+        let focus = self.ui.take_focus().or_else(|| {
+            if !initial {
+                return None;
+            }
+            self.ui
+                .nodes()
+                .iter()
+                .find(|n| matches!(n.control.role(), Role::Field | Role::Editor))
+                .map(|n| n.key)
+        });
+        if let Some(control) = focus.and_then(|k| self.mounted.get(k)) {
+            self.window.makeFirstResponder(Some(control.responder()));
+            if let Widget::Field(field, _) = &control.widget {
+                if matches!(
+                    focus
+                        .and_then(|k| self.ui.node(k))
+                        .map(|node| &node.control),
+                    Some(Control::Field {
+                        select_on_focus: true,
+                        ..
+                    })
+                ) {
+                    // SAFETY: A focused native field accepts a nil sender.
+                    unsafe { field.selectText(None) };
+                }
+            }
+        }
+        if let Some(prompt) = self.ui.take_file_prompt() {
+            let (panel, open) = if let Some(name) = prompt.suggested_name {
+                let panel = NSSavePanel::savePanel(self.window.mtm());
+                panel.setNameFieldStringValue(&NSString::from_str(name));
+                (panel, None)
+            } else {
+                let panel = NSOpenPanel::openPanel(self.window.mtm());
+                panel.setCanChooseDirectories(false);
+                panel.setCanChooseFiles(true);
+                panel.setAllowsMultipleSelection(true);
+                (Retained::into_super(panel.clone()), Some(panel))
+            };
+            panel.setPrompt(Some(&NSString::from_str(prompt.title)));
+            let save = panel.clone();
+            let pending = RefCell::new(Some(prompt));
+            let done = block2::RcBlock::new(move |response: NSModalResponse| {
+                let Some(prompt) = pending.take() else { return };
+                let paths = if response == NSModalResponseOK {
+                    open.as_ref()
+                        .map_or_else(
+                            || save.URL().into_iter().collect::<Vec<_>>(),
+                            |open| open.URLs().to_vec(),
+                        )
+                        .iter()
+                        .map(|url| {
+                            url.to_file_path()
+                                .ok_or_else(|| io::Error::other("Expected a local file"))
+                        })
+                        .collect()
+                } else if response == NSModalResponseCancel {
+                    Ok(Vec::new())
+                } else {
+                    Err(io::Error::other("File chooser unavailable"))
+                };
+                dispatch2::DispatchQueue::main().exec_async(move || {
+                    if let Some(result) = prompt.finish(paths) {
+                        send(Event::Ready(Box::new(result)));
+                    }
+                });
+            });
+            panel.beginSheetModalForWindow_completionHandler(&self.window, &done);
+        }
+        for req in self.ui.take_requests() {
+            req.dispatch_on_apple(|result| {
+                send(Event::Ready(Box::new(result)));
+            });
+        }
+    }
+}
+
+fn copy_text(board: &NSPasteboard, text: &str) -> bool {
+    let text = NSString::from_str(text);
+    board.clearContents();
+    // SAFETY: The string type is a constant supplied by AppKit.
+    board.setString_forType(&text, unsafe { NSPasteboardTypeString })
+}
+
+#[test]
+fn clipboard_round_trip_on_a_private_pasteboard() {
+    objc2::rc::autoreleasepool(|_| {
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let value = "Example 🍊\n選択";
+        assert!(copy_text(&board, value));
+        // SAFETY: The string type is a constant supplied by AppKit.
+        let read = board.stringForType(unsafe { NSPasteboardTypeString });
+        assert_eq!(read.unwrap().to_string(), value);
+        board.clearContents();
+    });
+}
+
+fn menu(app: &NSApplication, mtm: MainThreadMarker) {
+    let bar = NSMenu::new(mtm);
+    let file = NSMenuItem::new(mtm);
+    let edit = NSMenuItem::new(mtm);
+    let actions = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Edit"));
+    let system = NSMenu::new(mtm);
+    // SAFETY: Standard single-sender actions resolved via AppKit's responder chain.
+    unsafe {
+        system.addItemWithTitle_action_keyEquivalent(
+            &NSString::from_str("Quit"),
+            Some(sel!(terminate:)),
+            &NSString::from_str("q"),
+        );
+        for (title, action, key) in [
+            ("Undo", sel!(undo:), "z"),
+            ("Redo", sel!(redo:), "Z"),
+            ("Cut", sel!(cut:), "x"),
+            ("Copy", sel!(copy:), "c"),
+            ("Paste", sel!(paste:), "v"),
+            ("Select All", sel!(selectAll:), "a"),
+        ] {
+            actions.addItemWithTitle_action_keyEquivalent(
+                &NSString::from_str(title),
+                Some(action),
+                &NSString::from_str(key),
+            );
+        }
+    }
+    bar.addItem(&file);
+    bar.addItem(&edit);
+    file.setSubmenu(Some(&system));
+    edit.setSubmenu(Some(&actions));
+    app.setMainMenu(Some(&bar));
+}
+
+pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io::Result<()> {
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| io::Error::other("run must be called on the main thread"))?;
+    if HANDLER.with_borrow(Option::is_some) {
+        return Err(io::Error::other("Peel is already running"));
+    }
+    let app = NSApplication::sharedApplication(mtm);
+    let delegate = Target::make(mtm, "window", None);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    menu(&app, mtm);
+    let size = NSSize::new(width.into(), height.into());
+    // SAFETY: Created on the main thread and retained by Host. Disable
+    // AppKit's default self-release on close before displaying it.
+    let window = unsafe {
+        let window = PeelWindow::alloc(mtm).set_ivars(std::cell::Cell::new(false));
+        let frame = NSRect::new(NSPoint::new(0., 0.), size);
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Resizable
+            | NSWindowStyleMask::Miniaturizable;
+        let window: Retained<PeelWindow> = msg_send![super(window),initWithContentRect:frame, styleMask:style, backing:NSBackingStoreType::Buffered, defer:false];
+        let window = window.into_super();
+        window.setReleasedWhenClosed(false);
+        window
+    };
+    window.setContentMinSize(NSSize::new(size.width.min(340.), size.height.min(250.)));
+    let theme = model.theme();
+    if let Some(theme) = theme {
+        // SAFETY: Both immutable AppKit appearance names exist on supported macOS releases.
+        let appearance = unsafe {
+            if theme.dark {
+                NSAppearanceNameDarkAqua
+            } else {
+                NSAppearanceNameAqua
+            }
+        };
+        let appearance = NSAppearance::appearanceNamed(appearance);
+        window.setAppearance(appearance.as_deref());
+        window.setBackgroundColor(Some(&style::color(theme.window)));
+    }
+    window.setTitle(&NSString::from_str(title));
+    window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    window.center();
+    let content = Content::alloc(mtm).set_ivars(Surface::default());
+    // SAFETY: The initialized Rust ivars belong to this allocated NSView subclass.
+    let content: Retained<Content> = unsafe {
+        msg_send![super(content), initWithFrame: NSRect::new(NSPoint::new(0., 0.), size)]
+    };
+    window.setContentView(Some(&content));
+    content.setWantsLayer(true);
+    let mut ui = Session::new(model, size.width, size.height);
+    ui.set_clipboard_reader(|| {
+        // SAFETY: AppKit supplies this immutable pasteboard type constant.
+        NSPasteboard::generalPasteboard()
+            .stringForType(unsafe { NSPasteboardTypeString })
+            .map(|s| s.to_string())
+    });
+    ui.set_clipboard_writer(|value| copy_text(&NSPasteboard::generalPasteboard(), value));
+    let mut host = Host {
+        preview: None,
+        suspended: Default::default(),
+        covered: None,
+        theme,
+        window: window.clone(),
+        content,
+        mounted: HashMap::new(),
+        ui,
+    };
+    host.sync(true);
+    let host = RefCell::new(host);
+    HANDLER.replace(Some(Rc::new(move |event| {
+        host.try_borrow_mut()
+            .is_ok_and(|mut host| host.event(event))
+    })));
+    window.makeKeyAndOrderFront(None);
+    app.activate();
+    let monitor = block2::RcBlock::new(|event: std::ptr::NonNull<NSEvent>| {
+        // SAFETY: AppKit supplies a live event for the duration of this callback.
+        release(unsafe { event.as_ref() });
+        event.as_ptr()
+    });
+    // SAFETY: The callback always returns the original event unmodified.
+    let observer = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+            NSEventMask::KeyUp | NSEventMask::FlagsChanged,
+            &monitor,
+        )
+    };
+    app.run();
+    if let Some(observer) = observer {
+        // SAFETY: The token came from this monitor and is removed once.
+        unsafe { NSEvent::removeMonitor(&observer) };
+    }
+    HANDLER.take();
+    app.setDelegate(None);
+    Ok(())
+}

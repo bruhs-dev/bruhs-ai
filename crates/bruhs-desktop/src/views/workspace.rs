@@ -1,5 +1,5 @@
 use crate::views::page_header::PAGE_GUTTER_PX;
-use bruhs_time::{Date, DateTime, Span, Time, Timestamp, Zone, Zoned};
+use bruhs_time::{Date, DateTime, Span, Time, Timestamp, Zoned};
 use bruhs_ui::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use bruhs_ui::resizable::{
     h_resizable, resizable_panel, v_resizable, ResizablePanelEvent, ResizableState,
@@ -119,7 +119,7 @@ mod environments;
 mod font_settings;
 mod keybinding_file;
 mod kiro_options;
-mod knowledge_storage;
+use crate::knowledge_storage;
 mod knowledge_ui;
 mod labs;
 mod library_pages_ui;
@@ -765,13 +765,7 @@ fn desktop_model_provider_groups_like_web() -> Vec<ProviderModels> {
     groups.into_values().collect()
 }
 
-pub(crate) fn provider_label(provider: AgentProvider) -> &'static str {
-    match provider {
-        AgentProvider::Claude => "Anthropic",
-        AgentProvider::Codex => "OpenAI Codex",
-        _ => provider.label(),
-    }
-}
+pub(crate) use bruhs_models::runtime_models::provider_label;
 
 pub(crate) fn accent_dot(color: u32) -> Div {
     div()
@@ -1393,24 +1387,7 @@ struct PersistedWorkItem {
     updated_at: EpochMs,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct PersistedCalendarEvent {
-    id: String,
-    title: String,
-    /// The wall-clock start in the zone at save time. Older builds stored
-    /// only these floating times; they still read them.
-    start_at: String,
-    end_at: String,
-    all_day: bool,
-    color: Option<String>,
-    notes: Option<String>,
-    /// The UTC instants, as the web stores them. Missing in files written
-    /// before CAL-13; such times are read in the current zone once.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    start_at_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    end_at_ms: Option<i64>,
-}
+use bruhs_ui::calendar::PersistedCalendarEvent;
 
 const DESKTOP_DATE_FORMAT: &str = "%Y-%m-%d";
 const DESKTOP_DATETIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
@@ -1688,7 +1665,7 @@ pub struct Workspace {
     /// workspace could not be read, so Calendar offers "Retry day-plan
     /// recovery" (web `DayPlanState::loaded`).
     day_plan_loaded: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "visual-reference"))]
     day_plan_test_now: Option<Zoned>,
     persistence: Arc<PersistenceCoordinator>,
     save_queue: save_queue::SaveQueue,
@@ -3033,7 +3010,7 @@ impl Workspace {
             day_plan_saving: false,
             day_plan_reading: false,
             day_plan_loaded,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "visual-reference"))]
             day_plan_test_now: None,
             persistence: Arc::new(PersistenceCoordinator {
                 write_lock: Mutex::new(disk_version),

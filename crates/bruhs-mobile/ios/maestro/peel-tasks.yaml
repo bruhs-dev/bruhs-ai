@@ -1,0 +1,37 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn:
+    id: "advanced"
+- tapOn:
+    id: "task-host"
+- assertVisible: "Connect to tasks"
+- tapOn:
+    id: "back"
+- tapOn:
+    id: "task-host"
+- tapOn:
+    id: "task-address"
+- inputText: "${MAESTRO_TASK_HOST}"
+- tapOn:
+    id: "task-enter-token"
+- tapOn:
+    id: "task-token"
+- inputText: "${MAESTRO_BRUHS_OFFER}"
+- tapOn: "Review"
+- assertVisible: "Connect to this task host[?]"
+- assertVisible: ".*127.0.0.1:[0-9]+.*"
+- tapOn:
+    id: "pair"
+- tapOn: ".*Review task.*"
+- tapOn:
+    id: "task-review"
+- assertVisible: "Request 1 of 2"
+- tapOn:
+    id: "task-next-approval"
+- assertVisible: "Request 2 of 2"
+- tapOn:
+    id: "task-deny"
+- assertVisible:
+    id: "task-pending"
+- stopApp

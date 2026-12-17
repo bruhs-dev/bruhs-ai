@@ -37,44 +37,11 @@ const MIN_ROWS: usize = 1;
 const FALLBACK_CELL_WIDTH_PX: f32 = 7.2;
 const CURSOR_BAR_PX: f32 = 2.0;
 
-// bruhs tones for the 16 ANSI slots.
-const ANSI_NORMAL: [u32; 8] = [
-    0x2a241d, 0xe57373, 0x8fcf8f, 0xe9c46a, 0x7fa7ff, 0xc99be0, 0x7fd1d1, 0xd9cdb9,
-];
-const ANSI_BRIGHT: [u32; 8] = [
-    0x8a7b68, 0xff9a9a, 0xa8e6a8, 0xf5d78a, 0xa7cbff, 0xdbb9ec, 0xa0e6e6, 0xf6efe3,
-];
-const ANSI_DIM: [u32; 8] = [
-    0x1f1a15, 0x9e5050, 0x628f62, 0xa08748, 0x5773b0, 0x8a6b9b, 0x579090, 0x968d80,
-];
-// The light terminal uses the reference palette for the first sixteen slots.
-const LIGHT_ANSI_NORMAL: [u32; 8] = [
-    0x000000, 0xcd3131, 0x107c10, 0x949800, 0x0451a5, 0xbc05bc, 0x0598bc, 0x555555,
-];
-const LIGHT_ANSI_BRIGHT: [u32; 8] = [
-    0x666666, 0xcd3131, 0x14ce14, 0xb5ba00, 0x0451a5, 0xbc05bc, 0x0598bc, 0xa5a5a5,
-];
-const DEFAULT_FOREGROUND: u32 = 0xd9cdb9;
-const CUBE_STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
-
-/// Grid size handed to alacritty.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TermSize {
-    pub cols: usize,
-    pub rows: usize,
-}
-
-impl Dimensions for TermSize {
-    fn total_lines(&self) -> usize {
-        self.rows
-    }
-    fn screen_lines(&self) -> usize {
-        self.rows
-    }
-    fn columns(&self) -> usize {
-        self.cols
-    }
-}
+pub use bruhs_terminal::input::TermSize;
+use bruhs_terminal::input::{
+    ANSI_BRIGHT, ANSI_DIM, ANSI_NORMAL, CUBE_STEPS, DEFAULT_FOREGROUND, LIGHT_ANSI_BRIGHT,
+    LIGHT_ANSI_NORMAL,
+};
 
 /// Columns × rows that fit in `size` with the given cell metrics.
 pub fn grid_size_for(size: Size<Pixels>, cell_width: Pixels, line_height: Pixels) -> TermSize {
@@ -445,142 +412,21 @@ fn rows_from_term<T: EventListener>(
     (out, cursor)
 }
 
-fn modifier_param(m: &Modifiers) -> u8 {
-    1 + u8::from(m.shift) + (u8::from(m.alt) << 1) + (u8::from(m.control) << 2)
-}
+pub use bruhs_terminal::input::paste_bytes;
 
-/// Bytes to send for a keystroke, or `None` when the terminal has no use for
-/// it (⌘-chords, bare modifiers) and the workspace should see it instead.
 pub fn keystroke_to_bytes(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
     let m = &keystroke.modifiers;
     if m.platform || m.function {
         return None;
     }
-    let key = keystroke.key.as_str();
-    let app_cursor = mode.contains(TermMode::APP_CURSOR);
-    let plain = !m.shift && !m.alt && !m.control;
-    let csi = |suffix: &str| {
-        if plain {
-            format!("\x1b[{suffix}").into_bytes()
-        } else {
-            let (num, letter) = suffix.split_at(suffix.len() - 1);
-            let num = if num.is_empty() { "1" } else { num };
-            format!("\x1b[{num};{}{letter}", modifier_param(m)).into_bytes()
-        }
-    };
-    let tilde = |code: u8| {
-        if plain {
-            format!("\x1b[{code}~").into_bytes()
-        } else {
-            format!("\x1b[{code};{}~", modifier_param(m)).into_bytes()
-        }
-    };
-    let arrow = |letter: &str| {
-        if plain && app_cursor {
-            format!("\x1bO{letter}").into_bytes()
-        } else {
-            csi(letter)
-        }
-    };
-    let bytes = match key {
-        "enter" => b"\r".to_vec(),
-        "backspace" => {
-            if m.alt {
-                b"\x1b\x7f".to_vec()
-            } else {
-                b"\x7f".to_vec()
-            }
-        }
-        "tab" => {
-            if m.shift {
-                b"\x1b[Z".to_vec()
-            } else {
-                b"\t".to_vec()
-            }
-        }
-        "escape" => b"\x1b".to_vec(),
-        "space" => {
-            if m.control {
-                vec![0]
-            } else {
-                b" ".to_vec()
-            }
-        }
-        "up" => arrow("A"),
-        "down" => arrow("B"),
-        "right" => arrow("C"),
-        "left" => arrow("D"),
-        "home" => arrow("H"),
-        "end" => arrow("F"),
-        "insert" => tilde(2),
-        "delete" => tilde(3),
-        "pageup" => tilde(5),
-        "pagedown" => tilde(6),
-        "f1" => b"\x1bOP".to_vec(),
-        "f2" => b"\x1bOQ".to_vec(),
-        "f3" => b"\x1bOR".to_vec(),
-        "f4" => b"\x1bOS".to_vec(),
-        "f5" => tilde(15),
-        "f6" => tilde(17),
-        "f7" => tilde(18),
-        "f8" => tilde(19),
-        "f9" => tilde(20),
-        "f10" => tilde(21),
-        "f11" => tilde(23),
-        "f12" => tilde(24),
-        _ => {
-            let mut chars = key.chars();
-            let single = match (chars.next(), chars.next()) {
-                (Some(c), None) => Some(c),
-                _ => None,
-            };
-            if m.control {
-                let c = single?;
-                let byte = match c.to_ascii_lowercase() {
-                    c @ 'a'..='z' => c as u8 - b'a' + 1,
-                    '[' | '3' => 0x1b,
-                    '\\' | '4' => 0x1c,
-                    ']' | '5' => 0x1d,
-                    '^' | '6' => 0x1e,
-                    '_' | '7' | '/' => 0x1f,
-                    '@' | '2' => 0x00,
-                    '?' | '8' => 0x7f,
-                    _ => return None,
-                };
-                if m.alt {
-                    vec![0x1b, byte]
-                } else {
-                    vec![byte]
-                }
-            } else if m.alt {
-                let c = single?;
-                let mut out = vec![0x1b];
-                let typed = if m.shift { c.to_ascii_uppercase() } else { c };
-                let mut buf = [0u8; 4];
-                out.extend_from_slice(typed.encode_utf8(&mut buf).as_bytes());
-                out
-            } else if let Some(text) = keystroke.key_char.as_deref().filter(|t| !t.is_empty()) {
-                text.as_bytes().to_vec()
-            } else {
-                let c = single?;
-                let typed = if m.shift { c.to_ascii_uppercase() } else { c };
-                let mut buf = [0u8; 4];
-                typed.encode_utf8(&mut buf).as_bytes().to_vec()
-            }
-        }
-    };
-    Some(bytes)
-}
-
-/// Pasted text as the shell expects it: CR line endings, bracketed when the
-/// program asked for it.
-pub fn paste_bytes(text: &str, mode: TermMode) -> Vec<u8> {
-    let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
-    if mode.contains(TermMode::BRACKETED_PASTE) {
-        format!("\x1b[200~{normalized}\x1b[201~").into_bytes()
-    } else {
-        normalized.into_bytes()
-    }
+    bruhs_terminal::input::key_bytes(
+        &keystroke.key,
+        keystroke.key_char.as_deref(),
+        m.shift,
+        m.alt,
+        m.control,
+        mode,
+    )
 }
 
 pub struct TerminalView {
@@ -1259,6 +1105,10 @@ impl Render for TerminalView {
 }
 
 #[cfg(test)]
+#[path = "../peel/terminal_screen.rs"]
+mod peel_screen;
+
+#[cfg(test)]
 mod tests {
     use super::{
         ansi_color, grid_size_for, keystroke_to_bytes, paste_bytes, rows_from_term, CellStyle,
@@ -1521,6 +1371,73 @@ mod tests {
             );
             Theme::change(ThemeMode::Dark, None, cx);
         });
+    }
+
+    #[test]
+    fn terminal_view_matches_peel_on_split_output_resize_and_scrollback() {
+        use alacritty_terminal::grid::Scroll;
+        let mut term = term_with(b"", 24, 4);
+        let mut parser: Processor = Processor::new();
+        let identity = peel::DocumentId::default();
+        let compare = |term: &Term<PtyBridge>| {
+            let (rows, cursor) = rows_from_term(
+                term,
+                &super::TerminalColors::resolve(&crate::theme::Theme::default(), term.colors()),
+            );
+            let screen = super::peel_screen::render(term, &identity);
+            let text = screen.text();
+            let lines: Vec<_> = text.split('\n').collect();
+            assert_eq!(lines.len(), rows.len());
+            for (line, row) in lines.iter().zip(&rows) {
+                assert_eq!(line.trim_end_matches(' '), row.text.trim_end_matches(' '));
+            }
+            if let Some(cursor) = cursor {
+                let line = lines[cursor.row];
+                let start = lines[..cursor.row]
+                    .iter()
+                    .map(|s| s.len() + 1)
+                    .sum::<usize>();
+                let pos = start + line.char_indices().nth(cursor.col).unwrap().0;
+                assert!(
+                    screen
+                        .runs()
+                        .iter()
+                        .any(|r| r.bytes.contains(&pos) && r.style.background.is_some()),
+                    "missing cursor at {pos} in {text:?}"
+                );
+            }
+            if let Some(pos) = text.find("red") {
+                let runs = screen.runs();
+                let run = runs.iter().find(|r| r.bytes.contains(&pos)).unwrap();
+                assert_eq!(
+                    run.style.foreground,
+                    Some(peel::Rgb::from_hex(ANSI_NORMAL[1]))
+                );
+                assert!(rows.iter().any(|row| row
+                    .runs
+                    .iter()
+                    .any(|(_, style)| style.fg == hex(ANSI_NORMAL[1]))));
+            }
+        };
+        for bytes in [
+            b"head\r\n\x1b[3".as_slice(),
+            b"1mred\x1b[0m\r\n",
+            "wide 🍊\r\n".as_bytes(),
+            b"progress 0%\rprogress 100%\r\n",
+            b"more\r\nlast",
+            b"\x1b[?1049h\x1b[Halt",
+            b"\x1b[?1049l",
+        ] {
+            parser.advance(&mut term, bytes);
+            compare(&term);
+        }
+        term.resize(TermSize { cols: 18, rows: 3 });
+        compare(&term);
+        term.scroll_display(Scroll::Top);
+        compare(&term);
+        term.scroll_display(Scroll::Bottom);
+        parser.advance(&mut term, b"\x1b[?25l");
+        compare(&term);
     }
 
     #[test]

@@ -16,7 +16,12 @@ workspace = true
 # functions of their inputs (`dirs::rules`), so they are tested for every OS
 # on any host. No wasm build.
 
+[features]
+state-file = ["dep:sha2", "dep:tracing"]
+
 [dependencies]
+sha2 = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 # Random temporary file and folder names.
 bruhs-random = { workspace = true }
 

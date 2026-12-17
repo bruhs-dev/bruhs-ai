@@ -40,6 +40,18 @@ class RustComments(unittest.TestCase):
         self.assertEqual(run.returncode, status, run.stderr + run.stdout)
         return run.stderr
 
+    def test_respects_shared_cargo_cache(self):
+        from unittest import mock
+        with mock.patch.object(sys, "path", [str(LINT.parent), *sys.path]):
+            import rust_comments
+        shared = str(self.root / "shared cache")
+        with mock.patch.dict(os.environ, CARGO_TARGET_DIR=shared), mock.patch.object(subprocess, "run") as cargo:
+            cargo.return_value.stdout = b"[]"
+            list(rust_comments.parse([(self.root / "file.rs", None, "fn main() {}")]))
+            command = cargo.call_args.args[0]
+            if "--target-dir" in command:
+                self.assertEqual(command[command.index("--target-dir") + 1], shared)
+
     def test_additions_in_dirty_and_clean_trees(self):
         self.write("src/lib.rs", "// legacy\nfn renamed() {} // old label\n/* existing\n   added\n   block */\n")
         self.write("tests/with space.rs", "// TODO remove\nfn test() {} // label\n")

@@ -132,6 +132,157 @@ fn the_sidebar_docks_from_sm_and_the_right_panel_from_md_like_web(cx: &mut TestA
     });
 }
 
+#[gpui::test]
+fn peel_matches_right_panel_and_sidebar_across_resizes(cx: &mut TestAppContext) {
+    use bruhs_peel::{
+        chat::{desktop_with_files, DesktopServices, FileStore},
+        panel::{Backend, Page, Read, Snapshot},
+    };
+    use peel::{Input, Session};
+    struct Empty;
+    impl Backend for Empty {
+        fn read(&self, _: &str, _: Read) -> Result<Page, String> {
+            panic!("unexpected read")
+        }
+        fn tasks(
+            &self,
+            after: Option<u64>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Snapshot>>> {
+            Box::pin(async move {
+                if after.is_some() {
+                    std::future::pending::<()>().await;
+                }
+                Snapshot {
+                    version: 1,
+                    tasks: Vec::new(),
+                }
+            })
+        }
+        fn stop(&self, _: &str) -> Result<(), String> {
+            panic!("unexpected stop")
+        }
+        fn dismiss(&self, _: &str) -> Result<(), String> {
+            panic!("unexpected dismissal")
+        }
+    }
+    let root = bruhs_os::temp::tempdir().expect("test project");
+    let model = desktop_with_files(
+        None,
+        Some(root.path()),
+        "codex/fixture".into(),
+        |_| panic!("catalog"),
+        None,
+        DesktopServices::from(FileStore::new(|_, _| panic!("upload"), |_| false)).with_panel(Empty),
+        |_| panic!("send"),
+    )
+    .expect("Peel desktop");
+    let mut ui = Session::new(model, 1280., 740.);
+    let (workspace, cx) = workspace(cx);
+    workspace.update_in(cx, |w, window, cx| {
+        w.active_view = AppView::Chat;
+        w.sidebar_visible = true;
+        w.toggle_panel(&super::TogglePanel, window, cx);
+        assert!(w.panel_launcher_visible);
+        w.toggle_tasks(&super::ToggleTasks, window, cx);
+    });
+    assert!(ui.input("panel-toggle", Input::Activate));
+    let focus = ui.take_focus();
+    assert!(ui.character('t', focus));
+    ui.poll_local(|| {});
+    assert!(ui.node("panel-no-tasks").is_some());
+    for width in [1280u16, 800, 768, 767, 680, 640, 639, 1440] {
+        cx.simulate_resize(size(px(f32::from(width)), px(740.)));
+        cx.run_until_parked();
+        ui.resize(f64::from(width), 740.);
+        let overlay = shown(cx, "desktop-compact-right-panel-backdrop");
+        let panel = bounds(
+            cx,
+            if overlay {
+                "desktop-compact-tasks-panel"
+            } else {
+                "desktop-right-panel"
+            },
+        );
+        assert_eq!(ui.dialog_bounds().is_some(), overlay, "overlay at {width}");
+        let rect = ui.dialog_bounds().unwrap_or_else(|| {
+            ui.backgrounds()
+                .iter()
+                .map(|bg| bg.bounds)
+                .find(|r| r.x > 0. && r.height == 740. && r.x + r.width == f64::from(width))
+                .expect("docked panel background")
+        });
+        let gpui = (
+            f64::from(f32::from(panel.left())),
+            f64::from(f32::from(panel.size.width)),
+        );
+        eprintln!(
+            "panel {width} GPUI {gpui:?} Peel {:?} overlay {overlay}",
+            (rect.x, rect.width)
+        );
+        assert_eq!((rect.x, rect.width), gpui, "right panel at {width}");
+        assert!(ui.node("panel-no-tasks").is_some());
+        workspace.update_in(cx, |w, window, cx| {
+            w.close_panel(&super::ClosePanel, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(ui.input("panel-close", Input::Activate));
+        assert_eq!(
+            ui.node("filter").is_some() && ui.node("draft").is_some(),
+            shown(cx, "desktop-workspace-sidebar"),
+            "sidebar at {width}"
+        );
+        workspace.update_in(cx, |w, window, cx| {
+            w.toggle_panel(&super::TogglePanel, window, cx);
+            assert!(w.tasks_panel_visible);
+        });
+        assert!(ui.input("panel-toggle", Input::Activate));
+        ui.poll_local(|| {});
+        assert!(
+            ui.node("panel-no-tasks").is_some(),
+            "reopen tasks at {width}"
+        );
+    }
+    cx.run_until_parked();
+    let start = gpui::point(px(902.), px(306.));
+    let end = gpui::point(px(782.), px(306.));
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_move(start, None, gpui::Modifiers::default());
+    cx.simulate_mouse_down(start, left, gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(end, Some(left), gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(end, left, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let expected = bounds(cx, "desktop-right-panel");
+    assert_eq!(expected.size.width, px(660.));
+    let handle = ui
+        .node("panel-resize")
+        .expect("docked panel has a resize handle");
+    assert_eq!((handle.bounds.x, handle.bounds.width), (896., 9.));
+    use peel::DividerEvent::*;
+    for event in [Press(902), Move(782), Release] {
+        assert!(ui.input("panel-resize", Input::Divider(event)));
+    }
+    for width in [1440., 800., 639., 1280., 1440.] {
+        cx.simulate_resize(size(px(width), px(740.)));
+        cx.run_until_parked();
+        ui.resize(f64::from(width), 740.);
+        if width < 768. {
+            assert!(ui.node("panel-resize").is_none());
+            assert!(shown(cx, "desktop-compact-right-panel-backdrop"));
+        } else {
+            let handle = ui.node("panel-resize").unwrap().bounds;
+            let gp = bounds(cx, "desktop-right-panel");
+            assert_eq!(
+                handle.x + 4.,
+                f64::from(f32::from(gp.left())),
+                "after drag at {width}"
+            );
+        }
+        assert!(ui.node("panel-no-tasks").is_some());
+    }
+}
+
 /// The Tasks page: the projects sit in the app's sidebar while it docks,
 /// from `sm` ("Projects" opens them below), and the task detail docks from
 /// `sm` too (a drawer below).

@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 mod markdown;
 mod pin;
+pub mod tasks;
 pub use markdown::*;
 pub use pin::*;
 
@@ -22,6 +23,34 @@ pub const TEXT_BYTES: usize = RESPONSE_BYTES / 8;
 pub const PAGE_SIZE: usize = crate::reactive::HISTORY_LIMIT;
 /// Matches the desktop client's initial SSE network cadence. One snapshot per tick.
 pub const REFRESH_MS: u64 = 1000;
+
+/// A local reply in the paired device's workspace. Its ID becomes the
+/// command ID when the computer can reserve a sequence number.
+#[derive(Clone, Deserialize, Serialize, Debug, PartialEq, Eq)]
+pub struct MobileQueuedPrompt {
+    pub id: Uuid,
+    pub thread_id: String,
+    pub text: String,
+    /// Terminal failures stay visible without blocking later replies.
+    pub issue: Option<String>,
+}
+
+impl MobileQueuedPrompt {
+    pub fn matches(&self, thread: &str, text: &str) -> bool {
+        self.thread_id == thread && self.text == text.trim() && self.issue.is_none()
+    }
+
+    pub fn action(&self) -> MobileAction {
+        MobileAction::Prompt {
+            thread_id: self.thread_id.clone(),
+            text: self.text.clone(),
+        }
+    }
+}
+
+pub fn valid_mobile_prompt(text: &str) -> bool {
+    !text.trim().is_empty() && text.len() <= RESPONSE_BYTES && !text.trim_start().starts_with('/')
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -389,6 +418,31 @@ pub struct MobileThreadSnapshot {
     pub queued_prompts: usize,
     pub laptop_action_required: bool,
 }
+
+impl MobileThreadSnapshot {
+    /// Check a decision against the visible request or a fresh read before
+    /// submitting it. Device access and final authorization belong to the host.
+    pub fn matches_permission(&self, action: &MobileAction) -> bool {
+        let MobileAction::Permission {
+            thread_id,
+            turn_generation,
+            request_id,
+            review_hash,
+            decision,
+        } = action
+        else {
+            return false;
+        };
+        self.thread.id == *thread_id
+            && self.permission.as_ref().is_some_and(|request| {
+                request.turn_generation == *turn_generation
+                    && request.request_id == *request_id
+                    && request.review_hash == *review_hash
+                    && (*decision == MobileDecision::Deny || request.can_allow)
+            })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MobileTextPage {
     pub text: String,

@@ -697,6 +697,7 @@ fn desktop_permission_summary_should_match_web_supported_tools() {
 #[test]
 fn clear_permission_if_matches_should_only_drop_the_named_request() {
     let mut pending = Some(DesktopPermissionRequest {
+        ticket: None,
         can_answer: false,
         id: "perm-1".to_string(),
         tool: "Bash".to_string(),
@@ -742,11 +743,18 @@ fn desktop_permission_request_from_raw_should_read_direct_or_wrapped_payload() {
 fn desktop_permission_prompt_approve_should_clear_inline_banner_like_web(
     cx: &mut gpui::TestAppContext,
 ) {
+    let runtime = std::sync::Arc::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+    );
     cx.update(|cx| {
         bruhs_ui::init(cx);
         bruhs_ui::Theme::change(bruhs_ui::ThemeMode::Dark, None, cx);
         theme::apply_bruhs_theme(cx);
-        let state = DesktopState::new().expect("desktop state should initialize");
+        let mut state = DesktopState::new().expect("desktop state should initialize");
+        state.runtime = runtime.clone();
         cx.set_global(state);
     });
 
@@ -764,6 +772,7 @@ fn desktop_permission_prompt_approve_should_clear_inline_banner_like_web(
 
     chat.update(cx, |chat, cx| {
         chat.pending_permission = Some(DesktopPermissionRequest {
+            ticket: None,
             can_answer: false,
             id: "perm-1".to_string(),
             tool: "Bash".to_string(),
@@ -788,7 +797,20 @@ fn desktop_permission_prompt_approve_should_clear_inline_banner_like_web(
         );
     });
 
+    let notices = Rc::new(std::cell::Cell::new(0));
+    let received = notices.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&chat, move |_, event: &super::ChatViewEvent, _| {
+            if matches!(event, super::ChatViewEvent::Notice(text) if text.contains("permission perm-1 not delivered")) {
+                received.set(received.get() + 1);
+            }
+        })
+        .detach();
+    });
     click_chat_debug_selector(cx, "desktop-permission-approve");
+    runtime.block_on(tokio::task::yield_now());
+    cx.run_until_parked();
+    assert_eq!(notices.get(), 1);
 
     chat.update(cx, |chat, _cx| {
         assert!(

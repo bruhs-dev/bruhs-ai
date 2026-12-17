@@ -66,11 +66,14 @@ impl Workspace {
                             let reply = prefs
                                 .transcribe(
                                     wav,
-                                    project.as_deref(),
-                                    project_name.as_deref(),
-                                    &cleanup_model,
-                                    Default::default(),
-                                    None,
+                                    crate::voice_capture::Transcription {
+                                        project: project.as_deref(),
+                                        project_name: project_name.as_deref(),
+                                        text_model: &cleanup_model,
+                                        draft: Default::default(),
+                                        cleanup_started: None,
+                                    },
+                                    crate::server_client::ServerClient::dictation_dictionaries,
                                 )
                                 .await?;
                             Ok::<_, String>(if reply.text.trim().is_empty() {

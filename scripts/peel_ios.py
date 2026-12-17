@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Build the offline Peel UIKit probe and run it on fresh iPhone and iPad simulators."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUNDLE = "dev.bruhs.peel.checks"
+TRIPLE = "aarch64-apple-ios-sim"
+
+
+def simctl(*args, timeout=90):
+    return subprocess.check_output(
+        ["xcrun", "simctl", *args], text=True, timeout=timeout
+    ).strip()
+
+
+def build(bundle):
+    env = {**os.environ, "IPHONEOS_DEPLOYMENT_TARGET": "15.0"}
+    subprocess.run(
+        ["cargo", "build", "--locked", "-p", "bruhs-peel", "--example", "uikit",
+         "--target", TRIPLE],
+        check=True, cwd=ROOT, env=env,
+    )
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT
+    )
+    target = Path(json.loads(metadata)["target_directory"])
+    bundle.mkdir()
+    shutil.copy2(target / TRIPLE / "debug/examples/uikit", bundle / "PeelChecks")
+    scene = {"UISceneConfigurationName": "Default Configuration",
+             "UISceneDelegateClassName": "PeelSceneDelegate"}
+    info = {
+        "CFBundleIdentifier": BUNDLE,
+        "CFBundleExecutable": "PeelChecks",
+        "CFBundleName": "PeelChecks",
+        "CFBundlePackageType": "APPL",
+        "CFBundleVersion": "1",
+        "CFBundleShortVersionString": "0.1.0",
+        "MinimumOSVersion": "15.0",
+        "UIDeviceFamily": [1, 2],
+        "UILaunchScreen": {},
+        "UIApplicationSceneManifest": {
+            "UIApplicationSupportsMultipleScenes": False,
+            "UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [scene]},
+        },
+    }
+    (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
+    subprocess.run(["codesign", "--force", "--sign", "-", str(bundle)], check=True)
+
+
+def check_controls(uid, bundle, device, layout):
+    simctl("install", uid, str(bundle))
+    flows = (
+        (layout, []),
+        ("checks", ["--checks"]),
+        ("companion", ["--companion"]),
+        ("paired", ["--paired"]),
+        ("paired-follow", ["--paired", "--follow"]),
+        ("pairing", ["--pairing"]),
+    )
+    # The console bridge can lose the final line of a short-lived process.
+    # Use fresh paths for each launch so a previous success cannot count.
+    data = Path(simctl("get_app_container", uid, BUNDLE, "data"))
+    for expected, args in flows:
+        with tempfile.TemporaryDirectory(dir=data / "tmp") as tmp:
+            out, err = Path(tmp) / "stdout", Path(tmp) / "stderr"
+            launch = simctl("launch", f"--stdout={out}", f"--stderr={err}", uid, BUNDLE, *args)
+            pid = int(launch.rsplit(":", 1)[-1])
+            deadline = time.monotonic() + 60
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"{device} did not exit after {expected} checks")
+                time.sleep(0.1)
+            lines = out.read_text(errors="replace").splitlines() if out.exists() else []
+            if err.exists():
+                print(err.read_text(errors="replace"), end="", file=sys.stderr)
+            if f"PEEL_UIKIT_PASS {expected}" not in lines:
+                raise RuntimeError(f"{device} did not finish its {expected} checks")
+            print(f"{device} passed ({expected})", flush=True)
+
+
+def run(bundle, device, layout, runtime):
+    # Always allocate a new device. Never install into or reset an existing simulator.
+    uid = simctl("create", "Peel UI checks", device, runtime)
+    try:
+        simctl("bootstatus", uid, "-b", timeout=240)
+        check_controls(uid, bundle, device, layout)
+    finally:
+        subprocess.run(["xcrun", "simctl", "shutdown", uid], check=False)
+        simctl("delete", uid)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", default="com.apple.CoreSimulator.SimRuntime.iOS-26-5")
+    parser.add_argument("--phone", default="com.apple.CoreSimulator.SimDeviceType.iPhone-17")
+    parser.add_argument("--tablet", default="com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="peel-uikit-") as tmp:
+        bundle = Path(tmp) / "PeelChecks.app"
+        build(bundle)
+        run(bundle, args.phone, "compact", args.runtime)
+        run(bundle, args.tablet, "wide", args.runtime)
+
+
+if __name__ == "__main__":
+    main()

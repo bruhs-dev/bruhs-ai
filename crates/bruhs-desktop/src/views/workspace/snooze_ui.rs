@@ -1,7 +1,7 @@
 //! The thread menu's "Custom…" snooze (web: the sidebar's "Snooze until"
 //! dialog): pick a date and time, or a duration from now.
 
-use super::date_picker_ui::{parse_iso_datetime, DatePickerTarget};
+use super::date_picker_ui::DatePickerTarget;
 use super::*;
 use bruhs_models::logic::sidebar::{custom_snooze_until, SnoozeUnit, SNOOZE_CUSTOM_TITLE};
 use bruhs_ui::press::on_press_view;
@@ -32,14 +32,7 @@ impl SnoozeInputs {
     }
 }
 
-/// Epoch ms of a local `YYYY-MM-DDTHH:MM`, as the web reads its picker.
-pub(super) fn local_datetime_ms(value: &str) -> Option<i64> {
-    let (year, month, day, hour, minute) = parse_iso_datetime(value)?;
-    let naive = Date::new(year, month, day)?.and_hms(hour, minute, 0)?;
-    Zone::local()
-        .resolve_compatible(naive)
-        .map(|at| at.as_millis())
-}
+pub(super) use bruhs_ui::snooze::local_datetime_ms;
 
 impl Workspace {
     /// Open the dialog for thread `id` with empty fields and hours, like web.

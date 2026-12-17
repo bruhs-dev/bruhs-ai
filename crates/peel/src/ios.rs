@@ -1,0 +1,393 @@
+#[path = "apple_text.rs"]
+mod apple_text;
+mod cells;
+mod controls;
+mod editor;
+mod style;
+
+use crate::{App, Completion, Input, Key, Session};
+use controls::Mounted;
+
+use objc2::{define_class, msg_send, rc::Retained, ClassType, MainThreadOnly};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSSet, NSString};
+use objc2_ui_kit::*;
+use std::{any::Any, cell::RefCell, collections::HashMap, io, rc::Rc};
+
+enum Event {
+    Layout,
+    Input(Key, Input),
+    Local,
+    Ready(Box<dyn Any>),
+    Active(bool),
+    OpenUrl(String),
+    Disconnect,
+}
+type Handler = Rc<dyn Fn(Event) -> bool>;
+thread_local! {
+    static WINDOW: RefCell<Option<Retained<UIWindow>>> = const { RefCell::new(None) };
+    static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
+}
+fn open_urls(urls: &NSSet<UIOpenURLContext>) {
+    for context in urls.iter() {
+        if let Some(url) = context.URL().absoluteString() {
+            send(Event::OpenUrl(url.to_string()));
+        }
+    }
+}
+
+fn send(event: Event) -> bool {
+    HANDLER.with_borrow(Clone::clone).is_some_and(|f| f(event))
+}
+
+define_class!(
+    // SAFETY: Stateless main-thread application delegate.
+    #[unsafe(super=NSObject)]
+    #[thread_kind=MainThreadOnly]
+    #[name = "PeelApplicationDelegate"]
+    struct Application;
+    // SAFETY: NSObject provides the required methods.
+    unsafe impl NSObjectProtocol for Application {}
+    // SAFETY: UIKit obtains the scene configuration from the app bundle.
+    unsafe impl UIApplicationDelegate for Application {}
+);
+
+define_class!(
+    // SAFETY: Stateless controller using the default UIViewController lifecycle.
+    #[unsafe(super=UIViewController)]
+    #[name="PeelViewController"]
+    struct Controller;
+
+    impl Controller {
+        #[unsafe(method(traitCollectionDidChange:))]
+        fn traits_changed(&self, previous: Option<&UITraitCollection>) {
+            // SAFETY: Forward UIKit's original collection to the superclass.
+            let _: () = unsafe { msg_send![super(self), traitCollectionDidChange: previous] };
+            send(Event::Layout);
+        }
+
+        #[unsafe(method(viewDidLoad))]
+        fn loaded(&self) {
+            // SAFETY: Forward UIKit's lifecycle callback before accessing the view.
+            let _: () = unsafe { msg_send![super(self), viewDidLoad] };
+            let Some(root) = self.view() else { return };
+            let marker = UIView::new(self.mtm());
+            marker.setUserInteractionEnabled(false);
+            marker.setTranslatesAutoresizingMaskIntoConstraints(false);
+            root.addSubview(&marker);
+            marker.leadingAnchor().constraintEqualToAnchor(&root.leadingAnchor()).setActive(true);
+            marker.widthAnchor().constraintEqualToConstant(0.).setActive(true);
+            marker.heightAnchor().constraintEqualToConstant(0.).setActive(true);
+            marker.topAnchor().constraintEqualToAnchor(&root.keyboardLayoutGuide().topAnchor()).setActive(true);
+        }
+
+        #[unsafe(method(viewDidLayoutSubviews))]
+        fn layout(&self) {
+            // SAFETY: Forward this lifecycle message to its standard implementation.
+            let _: () = unsafe { msg_send![super(self), viewDidLayoutSubviews] };
+            send(Event::Layout);
+        }
+    }
+);
+
+define_class!(
+    // SAFETY: This delegate is only created by UIKit on its main thread.
+    #[unsafe(super=NSObject)]
+    #[thread_kind=MainThreadOnly]
+    #[name = "PeelSceneDelegate"]
+    struct SceneDelegate;
+
+    // SAFETY: NSObject implements the base protocol.
+    unsafe impl NSObjectProtocol for SceneDelegate {}
+    // SAFETY: The single scene owns its window between connection and disconnection.
+    unsafe impl UISceneDelegate for SceneDelegate {
+        #[unsafe(method(scene:willConnectToSession:options:))]
+        fn connect(&self, scene: &UIScene, _: &UISceneSession, options: &UISceneConnectionOptions) {
+            let Some(scene) = scene.downcast_ref::<UIWindowScene>() else {
+                return;
+            };
+            let mtm = self.mtm();
+            let window = UIWindow::initWithWindowScene(UIWindow::alloc(mtm), scene);
+            // SAFETY: Controller inherits UIViewController's zero-argument initializer.
+            let controller: Retained<Controller> =
+                unsafe { msg_send![Controller::alloc(mtm), init] };
+            window.setRootViewController(Some(&controller));
+            WINDOW.replace(Some(window.clone()));
+            window.makeKeyAndVisible();
+            send(Event::Layout);
+            // SAFETY: UIKit returns an NSSet of UIOpenURLContext objects or nil on a plain launch.
+            let urls: Option<Retained<NSSet<UIOpenURLContext>>> =
+                unsafe { msg_send![options, URLContexts] };
+            if let Some(urls) = urls {
+                open_urls(&urls);
+            }
+        }
+
+        #[unsafe(method(scene:openURLContexts:))]
+        fn open(&self, _: &UIScene, urls: &NSSet<UIOpenURLContext>) {
+            open_urls(urls);
+        }
+
+        #[unsafe(method(sceneDidBecomeActive:))]
+        fn active(&self, _: &UIScene) {
+            send(Event::Active(true));
+        }
+
+        #[unsafe(method(sceneWillResignActive:))]
+        fn inactive(&self, _: &UIScene) {
+            send(Event::Active(false));
+        }
+
+        #[unsafe(method(sceneDidDisconnect:))]
+        fn disconnect(&self, _: &UIScene) {
+            send(Event::Disconnect);
+            WINDOW.take();
+        }
+    }
+    // SAFETY: The Info.plist opts in to a single window.
+    unsafe impl UIWindowSceneDelegate for SceneDelegate {
+        #[unsafe(method_id(window))]
+        fn window(&self) -> Option<Retained<UIWindow>> {
+            WINDOW.with_borrow(Clone::clone)
+        }
+    }
+);
+
+struct Host<M: App> {
+    ui: Session<M>,
+    mounted: HashMap<Key, Mounted>,
+    fills: Vec<(Option<Key>, Retained<UIView>)>,
+    scrolls: HashMap<Key, Retained<UIScrollView>>,
+    bounds: Option<CGRect>,
+}
+
+impl<M: App> Host<M> {
+    fn handle(&mut self, event: Event) -> bool {
+        let Some(root) = WINDOW
+            .with_borrow(Clone::clone)
+            .and_then(|w| w.rootViewController())
+            .and_then(|c| c.view())
+        else {
+            return false;
+        };
+        let mtm = root.mtm();
+        let old_limit = self.ui.model().bottom_safe_area_limit();
+        match event {
+            Event::Active(active) => self.ui.set_active(active),
+            Event::OpenUrl(url) => {
+                if !self.ui.open_url(&url) {
+                    return false;
+                }
+            }
+            Event::Disconnect => {
+                self.ui.set_active(false);
+                self.mounted.clear();
+                self.fills.clear();
+                self.scrolls.clear();
+                self.bounds = None;
+                return true;
+            }
+            Event::Layout => {
+                let area = root.bounds();
+                let inset = root.safeAreaInsets();
+                let safe =
+                    old_limit.map_or(inset.bottom, |limit| inset.bottom.min(f64::from(limit)));
+                let mut bottom = area.size.height - safe;
+                let keyboard = root.keyboardLayoutGuide().layoutFrame();
+                if keyboard.size.height > 0.
+                    && keyboard.origin.y > 0.
+                    && keyboard.origin.y < area.size.height - inset.bottom - 0.5
+                {
+                    bottom = bottom.min(keyboard.origin.y);
+                }
+                let bounds = CGRect::new(
+                    CGPoint::new(inset.left, inset.top),
+                    CGSize::new(
+                        (area.size.width - inset.left - inset.right).max(0.),
+                        (bottom - inset.top).max(0.),
+                    ),
+                );
+                // SAFETY: Read the active scene's traits on UIKit's main thread.
+                let style = unsafe { root.traitCollection().userInterfaceStyle() };
+                let changed = style != UIUserInterfaceStyle::Unspecified
+                    && self.ui.set_system_dark(style == UIUserInterfaceStyle::Dark);
+                if !changed && self.bounds == Some(bounds) {
+                    return true;
+                }
+                self.bounds = Some(bounds);
+                self.ui.resize(bounds.size.width, bounds.size.height);
+            }
+            Event::Local => {}
+            Event::Ready(result) => {
+                if !result.downcast::<Completion<M::Action>>().is_ok_and(|r| {
+                    self.ui.complete_with_focus(*r, |key| {
+                        self.mounted
+                            .get(key)
+                            .is_some_and(|control| control.view().isFirstResponder())
+                    })
+                }) {
+                    return false;
+                }
+            }
+            Event::Input(key, input) => {
+                if !self.ui.input(key, input) {
+                    return false;
+                }
+            }
+        }
+        self.ui.poll_frame(|| {
+            dispatch2::DispatchQueue::main().exec_async(|| {
+                send(Event::Local);
+            });
+        });
+        if old_limit != self.ui.model().bottom_safe_area_limit() {
+            root.setNeedsLayout();
+        }
+        let Some(bounds) = self.bounds else {
+            return false;
+        };
+        let theme = self.ui.model().theme();
+        if let Some(t) = theme {
+            root.setBackgroundColor(Some(&style::color(t.window)));
+        }
+        self.scrolls.retain(|key, scroll| {
+            let keep = self.ui.scroll_areas().iter().any(|area| area.key == *key);
+            if !keep {
+                scroll.removeFromSuperview();
+            }
+            keep
+        });
+        for area in self.ui.scroll_areas() {
+            let view = self.scrolls.entry(area.key).or_insert_with(|| {
+                let view = UIScrollView::new(mtm);
+                view.setContentInsetAdjustmentBehavior(
+                    UIScrollViewContentInsetAdjustmentBehavior::Never,
+                );
+                view.setKeyboardDismissMode(UIScrollViewKeyboardDismissMode::OnDrag);
+                view.setClipsToBounds(true);
+                root.addSubview(&view);
+                view
+            });
+            let b = area.viewport;
+            let frame = CGRect::new(
+                CGPoint::new(bounds.origin.x + b.x, bounds.origin.y + b.y),
+                CGSize::new(b.width, b.height),
+            );
+            if view.frame() != frame {
+                view.setFrame(frame);
+            }
+            let size = CGSize::new(b.width, area.content_height);
+            if view.contentSize() != size {
+                view.setContentSize(size);
+            }
+        }
+        let container = |key: Option<Key>| -> (&UIView, CGPoint) {
+            match key {
+                Some(k) => (&self.scrolls[k], CGPoint::new(0., 0.)),
+                None => (&root, bounds.origin),
+            }
+        };
+        let retained = self
+            .fills
+            .iter()
+            .zip(self.ui.backgrounds())
+            .take_while(|((parent, _), fill)| *parent == fill.scroll)
+            .count();
+        for (_, old) in self.fills.drain(retained..) {
+            old.removeFromSuperview();
+        }
+        for (index, fill) in self.ui.backgrounds().iter().enumerate() {
+            let (parent, origin) = container(fill.scroll);
+            if index == self.fills.len() {
+                let view = UIView::new(mtm);
+                view.setUserInteractionEnabled(false);
+                let slot = self
+                    .fills
+                    .iter()
+                    .filter(|(key, _)| *key == fill.scroll)
+                    .count();
+                parent.insertSubview_atIndex(
+                    &view,
+                    isize::try_from(slot).expect("background count fits NSInteger"),
+                );
+                self.fills.push((fill.scroll, view));
+            }
+            let view = &self.fills[index].1;
+            let b = fill.bounds;
+            view.setFrame(CGRect::new(
+                CGPoint::new(origin.x + b.x, origin.y + b.y),
+                CGSize::new(b.width, b.height),
+            ));
+            view.layer().setCornerRadius(fill.radius.into());
+            view.setBackgroundColor(Some(&style::color(fill.color)));
+        }
+        self.mounted.retain(|key, mounted| {
+            let keep = self
+                .ui
+                .node(key)
+                .is_some_and(|node| mounted.matches(&node.control));
+            if !keep {
+                mounted.view().removeFromSuperview();
+            }
+            keep
+        });
+        for node in self.ui.nodes() {
+            let (parent, origin) = container(node.scroll);
+            let control = self
+                .mounted
+                .entry(node.key)
+                .or_insert_with(|| Mounted::new(mtm, node.key, &node.control));
+            let view = control.view();
+            if view
+                .superview()
+                .as_deref()
+                .is_none_or(|current| !std::ptr::eq(current, parent))
+            {
+                parent.addSubview(view);
+            }
+            control.sync(node, origin, theme);
+            if let Some(key) = node.scroll.filter(|_| view.isFirstResponder()) {
+                self.scrolls[key].scrollRectToVisible_animated(view.frame(), false);
+            }
+        }
+        if let Some(control) = self.ui.take_focus().and_then(|key| self.mounted.get(&key)) {
+            control.view().becomeFirstResponder();
+        }
+        for request in self.ui.take_requests() {
+            request.dispatch_on_apple(|result| {
+                send(Event::Ready(Box::new(result)));
+            });
+        }
+        true
+    }
+}
+
+pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Result<()> {
+    let mtm =
+        MainThreadMarker::new().ok_or_else(|| io::Error::other("UIKit needs the main thread"))?;
+    if HANDLER.with_borrow(Option::is_some) {
+        return Err(io::Error::other("Peel is already running"));
+    }
+    let mut ui = Session::with_scroll_areas(model, width.into(), height.into());
+    ui.set_clipboard_writer(|text| {
+        crate::copy_text(text);
+        true
+    });
+    let host = RefCell::new(Host {
+        ui,
+        mounted: HashMap::new(),
+        fills: Vec::new(),
+        scrolls: HashMap::new(),
+        bounds: None,
+    });
+    HANDLER.replace(Some(Rc::new(move |event| {
+        host.try_borrow_mut().is_ok_and(|mut h| h.handle(event))
+    })));
+    Application::class();
+    SceneDelegate::class();
+    UIApplication::main(
+        None,
+        Some(&NSString::from_str("PeelApplicationDelegate")),
+        mtm,
+    )
+}

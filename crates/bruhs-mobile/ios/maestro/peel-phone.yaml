@@ -1,0 +1,55 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn:
+    id: "paste"
+- assertVisible: "Review"
+- inputText: "${MAESTRO_BRUHS_OFFER}"
+- tapOn: "Review"
+- assertVisible: "Pair with this computer[?]"
+- assertVisible: ".*localhost:[0-9]+.*"
+- assertNotVisible: ".*#pair=.*"
+- tapOn:
+    id: "pair"
+- extendedWaitUntil:
+    visible: ".*Orchard planning.*"
+    timeout: 20000
+- tapOn: ".*Orchard planning.*"
+- assertNotVisible: ".*Private desktop draft.*"
+- tapOn: "Thread model.*"
+- tapOn: "Use codex/next, .*"
+- extendedWaitUntil:
+    visible: "Thread model, .*next.*"
+    timeout: 15000
+- tapOn: "Message Bruhs"
+- inputText: "Check the orchard"
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "(?i)approval requested"
+    timeout: 20000
+- assertVisible: "(?s).*orchard[.]txt.*"
+- assertVisible: "Deny"
+- tapOn: "Allow"
+- extendedWaitUntil:
+    visible: "(?s).*Which tree should we inspect[?].*"
+    timeout: 20000
+- assertNotVisible: "Attach file for question 1"
+- assertVisible: "Skip question"
+- tapOn: ".*Pear.*"
+- tapOn: "Submit answers"
+- extendedWaitUntil:
+    visible: ".*The fixture is ready.*"
+    timeout: 20000
+- assertVisible: ".*Check the orchard.*"
+- assertNotVisible: ".*Private desktop draft.*"
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: ".*Orchard planning.*"
+    timeout: 20000
+- tapOn: ".*Orchard planning.*"
+- extendedWaitUntil:
+    visible: ".*The fixture is ready.*"
+    timeout: 20000
+- assertVisible: "Thread model, .*next.*"
+- assertNotVisible: ".*Private desktop draft.*"

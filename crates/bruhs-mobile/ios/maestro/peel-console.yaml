@@ -1,0 +1,21 @@
+appId: dev.bruhs.mobile.development
+---
+- tapOn: ".*Check phone access.*"
+- tapOn: "Thread options"
+- tapOn: "View active terminal"
+- assertVisible: ".*Synthetic console ready.*"
+- tapOn:
+    id: "terminal-input"
+- inputText: "orchard"
+- tapOn:
+    id: "terminal-send"
+- assertVisible: ".*Text received without Enter.*"
+- tapOn:
+    id: "terminal-enter"
+- assertVisible: ".*Enter received, switched session.*"
+- tapOn:
+    id: "terminal-interrupt"
+- assertVisible: ".*Interrupt received in second session.*"
+- tapOn:
+    id: "terminal-back"
+- assertVisible: "Thread options"

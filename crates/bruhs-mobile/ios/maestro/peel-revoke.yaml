@@ -1,0 +1,29 @@
+appId: dev.bruhs.mobile.development
+---
+- tapOn: "Back"
+- tapOn:
+    id: "disconnect"
+- tapOn:
+    id: "advanced"
+- tapOn:
+    id: "computers"
+- tapOn:
+    id: "manage-connections"
+- tapOn: ".*localhost:[0-9]+.*"
+- tapOn:
+    id: "forget-connection"
+- assertVisible: ".*drafts and queued work.*"
+- tapOn:
+    id: "cancel-remove"
+- tapOn:
+    id: "revoke-pairing"
+- assertVisible: ".*localhost:[0-9]+.*"
+- tapOn:
+    id: "confirm-remove"
+- assertVisible: "No paired computers on this device."
+- assertNotVisible:
+    id: "manage-connections"
+- stopApp
+- launchApp
+- assertVisible:
+    id: "advanced"

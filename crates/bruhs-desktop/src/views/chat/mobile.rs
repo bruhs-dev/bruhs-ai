@@ -470,6 +470,7 @@ impl ChatView {
         });
         self.turn_generation = 17;
         self.pending_permission = Some(DesktopPermissionRequest {
+            ticket: None,
             can_answer: false,
             id: "fixture-permission".into(),
             tool: "Read".into(),
@@ -500,6 +501,7 @@ impl ChatView {
     }
     pub(crate) fn mobile_fixture_change_permission(&mut self, large: bool) {
         self.pending_permission = Some(DesktopPermissionRequest {
+            ticket: None,
             can_answer: false,
             id: "fixture-permission".into(),
             tool: "Read".into(),

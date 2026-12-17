@@ -1,0 +1,355 @@
+use crate::{Font, Rgb, TextStyle};
+use objc2::rc::Retained;
+use objc2_core_foundation::CFData;
+use objc2_core_text::CTFontManagerCreateFontDescriptorFromData;
+use objc2_ui_kit::UITextInput;
+use objc2_ui_kit::{UIColor, UIFont, UIFontDescriptor};
+use std::{cell::RefCell, collections::HashMap};
+
+thread_local! {
+    static FACES: RefCell<HashMap<(usize,usize,u16),Retained<UIFont>>> = RefCell::default();
+}
+pub fn color(Rgb(r, g, b): Rgb) -> Retained<UIColor> {
+    UIColor::colorWithRed_green_blue_alpha(
+        f64::from(r) / 255.,
+        f64::from(g) / 255.,
+        f64::from(b) / 255.,
+        1.,
+    )
+}
+pub fn font(style: TextStyle) -> Retained<UIFont> {
+    let size = f64::from(style.size.max(1));
+    match style.font {
+        Font::System => UIFont::systemFontOfSize(size),
+        Font::Bold => UIFont::boldSystemFontOfSize(size),
+        Font::Monospace => UIFont::monospacedSystemFontOfSize_weight(size, 0.),
+        Font::Embedded(bytes) => FACES.with_borrow_mut(|faces| {
+            faces
+                .entry((bytes.as_ptr() as usize, bytes.len(), style.size))
+                .or_insert_with(|| {
+                    let data = CFData::from_bytes(bytes);
+                    // SAFETY: The data is a live immutable copy of the app's font.
+                    let descriptor = unsafe { CTFontManagerCreateFontDescriptorFromData(&data) };
+                    descriptor.map_or_else(
+                        || UIFont::systemFontOfSize(size),
+                        |descriptor| {
+                            let face: &UIFontDescriptor = (*descriptor).as_ref();
+                            UIFont::fontWithDescriptor_size(face, size)
+                        },
+                    )
+                })
+                .clone()
+        }),
+    }
+}
+
+use crate::{TextSnapshot, Theme};
+use objc2_core_foundation::CGPoint;
+use objc2_foundation::NSRange;
+use objc2_ui_kit::{UITextPosition, UITextView};
+
+fn position(view: &UITextView, units: usize) -> Option<Retained<UITextPosition>> {
+    view.positionFromPosition_offset(&view.beginningOfDocument(), isize::try_from(units).ok()?)
+}
+
+struct Reading {
+    selection: Option<std::ops::Range<usize>>,
+    anchor: Option<(usize, f64)>,
+    offset: CGPoint,
+}
+
+impl Reading {
+    fn capture(view: &UITextView, old: &TextSnapshot, next: &TextSnapshot) -> Self {
+        let offset = view.contentOffset();
+        let start = view.beginningOfDocument();
+        let index = |pos: &UITextPosition| {
+            usize::try_from(view.offsetFromPosition_toPosition(&start, pos)).ok()
+        };
+        let selection = view.selectedTextRange().filter(|s| !s.isEmpty());
+        let range = selection
+            .as_ref()
+            .and_then(|s| next.remap_utf16(old, index(&s.start())?..index(&s.end())?));
+        let anchor = selection
+            .as_ref()
+            .and_then(|s| {
+                let y = view.caretRectForPosition(&s.start()).origin.y - offset.y;
+                (0.0..view.bounds().size.height)
+                    .contains(&y)
+                    .then_some((range.as_ref()?.start, y))
+            })
+            .or_else(|| {
+                let pos =
+                    view.closestPositionToPoint(CGPoint::new(offset.x + 12., offset.y + 8.))?;
+                let at = index(&pos)?;
+                let mapped = next.remap_utf16(old, at..at)?;
+                Some((
+                    mapped.start,
+                    view.caretRectForPosition(&pos).origin.y - offset.y,
+                ))
+            });
+        Self {
+            selection: range,
+            anchor,
+            offset,
+        }
+    }
+
+    fn restore(self, view: &UITextView) {
+        let selection = self.selection.and_then(|range| {
+            let start = position(view, range.start)?;
+            let end = position(view, range.end)?;
+            view.textRangeFromPosition_toPosition(&start, &end)
+        });
+        view.setSelectedTextRange(selection.as_deref());
+        view.layoutIfNeeded();
+        let mut offset = self.offset;
+        if let Some((at, dy)) = self.anchor {
+            if let Some(pos) = position(view, at) {
+                offset.y = view.caretRectForPosition(&pos).origin.y - dy;
+            }
+        }
+        let bottom = (view.contentSize().height - view.bounds().size.height).max(0.);
+        offset.y = offset.y.clamp(0., bottom);
+        view.setContentOffset(offset);
+    }
+}
+
+pub fn document(
+    view: &UITextView,
+    next: &TextSnapshot,
+    shown: &mut Option<TextSnapshot>,
+    theme: Option<Theme>,
+    restyle: bool,
+) {
+    let previous = shown.as_ref().filter(|old| next.same_document(old));
+    let preserve = restyle && previous.is_some_and(|prev| prev.same_text(next));
+    let offset = view.contentOffset();
+    let delta = shown.as_ref().filter(|_| !restyle).and_then(|prev| {
+        next.appended_since(prev)
+            .map(|start| (start, prev.utf16_len()))
+    });
+    if delta.is_some_and(|(_, units)| units == next.utf16_len()) {
+        return;
+    }
+    let selection = view.selectedTextRange();
+    let storage = view.textStorage();
+    let visible = view.contentOffset().y + view.bounds().size.height;
+    let at_bottom = visible >= view.contentSize().height - 1.;
+    let follow = at_bottom && selection.as_ref().is_none_or(|s| s.isEmpty());
+    let reading = previous
+        .filter(|_| !preserve && !follow && delta.is_none())
+        .map(|old| Reading::capture(view, old, next));
+    let start = if let Some(old) = previous.filter(|_| delta.is_none() && !restyle) {
+        let (bytes, units) = next.matching_prefix(old);
+        super::apple_text::replace(
+            &storage,
+            next,
+            bytes..next.byte_len(),
+            NSRange::new(units, old.utf16_len() - units),
+            theme,
+        );
+        bytes
+    } else {
+        super::apple_text::update(&storage, next, delta, theme);
+        delta.map_or(0, |d| d.0)
+    };
+    for run in next.suffix_runs(start).iter() {
+        let Some(mut p) = run
+            .paragraph
+            .filter(|p| p.right_aligned && p.decoration.is_some())
+        else {
+            continue;
+        };
+        let y = |offset| position(view, offset).map(|pos| view.caretRectForPosition(&pos).origin.y);
+        if y(run.utf16.start) != y(run.utf16.end) {
+            p.right_aligned = false;
+            super::apple_text::apply_paragraph(
+                &storage,
+                NSRange::new(run.utf16.start, run.utf16.len()),
+                p,
+                run.style,
+            );
+        }
+    }
+    if preserve || delta.is_some() {
+        view.setSelectedTextRange(selection.as_deref());
+    }
+    if preserve {
+        view.setContentOffset(offset);
+    } else if let Some(reading) = reading {
+        reading.restore(view);
+    } else if delta.is_none() || follow {
+        view.layoutIfNeeded();
+        let bottom = (view.contentSize().height - view.bounds().size.height).max(0.);
+        let y = if delta.is_none() && next.starts_at_top() {
+            0.
+        } else {
+            bottom
+        };
+        view.setContentOffset(CGPoint::new(0., y));
+    }
+    *shown = Some(next.clone());
+}
+
+use crate::{ControlStyle, Raster};
+use objc2_foundation::{NSData, NSString};
+use objc2_ui_kit::{
+    NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment,
+    NSTextStorage, UIButton, UIControlState, UIImage, UIImageRenderingMode, UILabel,
+    UISemanticContentAttribute, UIView,
+};
+
+pub fn image(raster: Raster) -> Option<Retained<UIImage>> {
+    type Images = HashMap<(usize, usize, u8), Retained<UIImage>>;
+    thread_local! { static IMAGES: RefCell<Images> = RefCell::default(); }
+    let scale = raster.scale.get();
+    let key = (raster.png.as_ptr() as usize, raster.png.len(), scale);
+    IMAGES.with_borrow_mut(|images| {
+        if let Some(image) = images.get(&key) {
+            return Some(image.clone());
+        }
+        let data = NSData::with_bytes(raster.png);
+        let image = UIImage::imageWithData_scale(&data, scale.into())?;
+        images.insert(key, image.clone());
+        Some(image)
+    })
+}
+
+pub(super) fn surface(view: &UIView, style: &ControlStyle) {
+    view.setOpaque(false);
+    view.setBackgroundColor(Some(&style.fill.map_or_else(UIColor::clearColor, color)));
+    view.layer().setCornerRadius(style.radius.into());
+    if let Some(border) = style.border {
+        // SAFETY: The color is created and read on the UIKit thread.
+        let stroke = unsafe { color(border).CGColor() };
+        view.layer().setBorderColor(Some(&stroke));
+        view.layer().setBorderWidth(1.);
+    } else {
+        view.layer().setBorderWidth(0.);
+    }
+    view.setClipsToBounds(style.radius > 0);
+}
+
+pub fn label(
+    view: &UILabel,
+    name: &NSString,
+    rich: Option<&TextSnapshot>,
+    style: &ControlStyle,
+    theme: Option<Theme>,
+) {
+    surface(view, style);
+    let alignment = if style.centered {
+        NSTextAlignment::Center
+    } else {
+        NSTextAlignment::Left
+    };
+    view.setNumberOfLines(0);
+    view.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+    view.setTextAlignment(alignment);
+    // SAFETY: The font and ink remain alive through their retaining setters.
+    unsafe {
+        view.setFont(Some(&font(style.text)));
+        view.setTextColor(Some(
+            &style
+                .text
+                .foreground
+                .map_or_else(UIColor::labelColor, color),
+        ));
+    }
+    if let Some(text) = rich {
+        let storage = NSTextStorage::new();
+        super::apple_text::update(&storage, text, None, theme);
+        let paragraph = NSMutableParagraphStyle::new();
+        paragraph.setAlignment(alignment);
+        if let Some(height) = style.line_height {
+            paragraph.setMinimumLineHeight(height);
+            paragraph.setMaximumLineHeight(height);
+            // SAFETY: The live UIFont supplies its natural line height. The
+            // numeric offset applies to the entire attributed string.
+            unsafe {
+                let extra = (height - font(style.text).lineHeight()).max(0.);
+                storage.addAttribute_value_range(
+                    objc2_ui_kit::NSBaselineOffsetAttributeName,
+                    &objc2_foundation::NSNumber::numberWithDouble(extra / 2.),
+                    NSRange::new(0, storage.length()),
+                );
+            }
+        }
+        // SAFETY: The paragraph style covers the full UTF-16 storage.
+        unsafe {
+            storage.addAttribute_value_range(
+                NSParagraphStyleAttributeName,
+                &paragraph,
+                NSRange::new(0, storage.length()),
+            );
+        }
+        view.setAttributedText(Some(&storage));
+    } else {
+        view.setText(Some(name));
+    }
+}
+
+pub fn button(view: &UIButton, name: &str, style: &ControlStyle) {
+    surface(view, style);
+    let ink = style
+        .text
+        .foreground
+        .map_or_else(UIColor::labelColor, color);
+    let normal = UIControlState::Normal;
+    view.setTitleColor_forState(Some(&ink), normal);
+    // SAFETY: The label belongs to this button and both setters retain their values.
+    unsafe {
+        view.setTintColor(Some(&ink));
+        if let Some(label) = view.titleLabel() {
+            label.setFont(Some(&font(style.text)));
+        }
+    }
+    let icon = style
+        .image
+        .and_then(image)
+        .map(|i| i.imageWithRenderingMode(UIImageRenderingMode::AlwaysTemplate));
+    view.setImage_forState(icon.as_deref(), normal);
+    view.setSemanticContentAttribute(if style.trailing {
+        UISemanticContentAttribute::ForceRightToLeft
+    } else {
+        UISemanticContentAttribute::Unspecified
+    });
+    use objc2_ui_kit::UIControlContentHorizontalAlignment as Alignment;
+    view.setContentHorizontalAlignment(if style.leading {
+        Alignment::Leading
+    } else {
+        Alignment::Center
+    });
+    let text = match (icon, style.trailing) {
+        (Some(_), _) if style.icon_only => NSString::from_str(""),
+        (None, _) => NSString::from_str(name),
+        (_, true) => NSString::from_str(&format!("{name} ")),
+        (_, false) => NSString::from_str(&format!(" {name}")),
+    };
+    view.setTitle_forState(Some(&text), normal);
+    let caption = view.viewWithTag(102);
+    if let Some(value) = &style.leading_caption {
+        use objc2::MainThreadOnly;
+        use objc2_ui_kit::NSObjectUIAccessibility;
+        let caption = caption
+            .and_then(|v| v.downcast::<UILabel>().ok())
+            .unwrap_or_else(|| {
+                let caption = UILabel::new(view.mtm());
+                caption.setTag(102);
+                caption.setIsAccessibilityElement(false, view.mtm());
+                view.addSubview(&caption);
+                caption
+            });
+        let mut frame = view.bounds();
+        frame.size.width = (frame.size.width - 64.).max(0.);
+        caption.setFrame(frame);
+        caption.setText(Some(&NSString::from_str(value)));
+        // SAFETY: The UIKit setters retain the font and foreground.
+        unsafe {
+            caption.setFont(Some(&font(style.text)));
+            caption.setTextColor(Some(&ink));
+        }
+    } else if let Some(caption) = caption {
+        caption.removeFromSuperview();
+    }
+}

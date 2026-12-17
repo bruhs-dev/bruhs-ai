@@ -51,7 +51,7 @@ impl Workspace {
     }
 
     pub(super) fn planning_now(&self) -> Zoned {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "visual-reference"))]
         if let Some(now) = self.day_plan_test_now {
             return now;
         }

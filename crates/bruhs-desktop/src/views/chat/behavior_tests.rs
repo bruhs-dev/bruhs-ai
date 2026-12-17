@@ -9,6 +9,8 @@ use std::rc::Rc;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio::task::JoinHandle;
 
+mod peel;
+mod peel_stream;
 mod prompt_suggestion;
 mod rich_responses;
 mod streaming_costs;

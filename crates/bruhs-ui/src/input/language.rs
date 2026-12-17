@@ -1,23 +1,37 @@
 //! Language names, fence aliases, and theme-aware marks for the code picker.
+#[cfg(feature = "gpui")]
 use crate::{
     badge::{badge, BadgeTone},
     theme,
     zoom::px,
 };
 use bruhs_models::syntax;
+#[cfg(feature = "gpui")]
 use gpui::*;
 
-pub(super) struct Language {
+pub struct Language {
     pub id: &'static str,
     pub label: &'static str,
     pub tag: &'static str,
+}
+
+impl Language {
+    pub fn badge(&self, dark: bool) -> (&'static str, u32) {
+        use crate::tokens::{ThemeFamily, ThemeMode};
+        let mode = if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        (self.tag, ThemeFamily::Bruhs.palette(mode).text[0])
+    }
 }
 
 const fn choice(id: &'static str, label: &'static str, tag: &'static str) -> Language {
     Language { id, label, tag }
 }
 
-pub(super) const LANGUAGES: &[Language] = &[
+pub const LANGUAGES: &[Language] = &[
     choice("", "Plain text", "txt"),
     choice("asm", "Assembly", "asm"),
     choice("bash", "Bash", "sh"),
@@ -60,7 +74,7 @@ pub(super) const LANGUAGES: &[Language] = &[
     choice("zig", "Zig", "zig"),
 ];
 
-pub(super) fn language(tag: &str) -> Option<&'static Language> {
+pub fn language(tag: &str) -> Option<&'static Language> {
     if tag.is_empty()
         || ["txt", "text", "plaintext"]
             .iter()
@@ -72,7 +86,8 @@ pub(super) fn language(tag: &str) -> Option<&'static Language> {
     LANGUAGES.iter().find(|item| item.id == id)
 }
 
-pub(super) fn mark(id: &str) -> AnyElement {
+#[cfg(feature = "gpui")]
+pub fn mark(id: &str) -> AnyElement {
     let tag = language(id).map_or("?", |item| item.tag);
     badge(tag, BadgeTone::Neutral)
         .px(px(4.))

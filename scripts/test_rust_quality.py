@@ -4,12 +4,60 @@ import subprocess
 import tempfile
 import unittest
 
-from architecture import violations
+from architecture import renderer_dependencies, violations
 from changed_coverage import added_lines, changes, summarize
 from rust_regressions import CASES, inject, outcome, split_source
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_ui_can_resolve_local_dates_without_opening_other_foundation_edges(self):
+        def package(name, *deps):
+            return dict(name=name, id=name, dependencies=[dict(name=d) for d in deps],
+                        manifest_path=f"{name}/Cargo.toml")
+
+        packages = [
+            package("bruhs-ui", "bruhs-time", "bruhs-os"),
+            package("peel-ui", "bruhs-time"),
+            package("bruhs-time"),
+            package("bruhs-os"),
+        ]
+        errors = list(violations(dict(packages=packages, workspace_members=[p["id"] for p in packages])))
+        self.assertEqual([e.split(":")[0] for e in errors],
+                         ["bruhs-ui -> bruhs-os", "peel-ui -> bruhs-time"])
+
+    def test_desktop_peel_edges_must_be_optional(self):
+        packages = [
+            dict(name="bruhs-desktop", id="desktop", manifest_path="desktop/Cargo.toml",
+                 dependencies=[dict(name="peel-ui", optional=True),
+                               dict(name="bruhs-peel", optional=False)]),
+            dict(name="bruhs-peel", id="views", dependencies=[]),
+            dict(name="peel-ui", id="framework", dependencies=[]),
+        ]
+        errors = list(violations(dict(packages=packages, workspace_members=[p["id"] for p in packages])))
+        self.assertEqual([e.split(":")[0] for e in errors], ["bruhs-desktop -> bruhs-peel"])
+
+    def test_trial_checks_transitive_renderers_including_platform_backends(self):
+        tree = "bruhs-ui v0.1.0\npeel-ui v0.1.0\ngpui v0.2.2\ngpui_ios v0.2.2 (*)\n"
+        self.assertEqual(list(renderer_dependencies(tree)), ["gpui", "gpui_ios"])
+
+    def test_peel_is_independent_and_trial_can_use_portable_toolkit(self):
+        def package(name, *deps):
+            return dict(name=name, id=name, dependencies=deps, manifest_path=f"{name}/Cargo.toml")
+
+        packages = [
+            package("peel-ui", dict(name="gpui", rename="old", kind="dev"),
+                    dict(name="bruhs-models", optional=True)),
+            package("bruhs-ui", dict(name="peel-ui", rename="peel")),
+            package("bruhs-peel", dict(name="peel-ui"), dict(name="bruhs-models"),
+                    dict(name="bruhs-ui"), dict(name="gpui", rename="platform"),
+                    dict(name="bruhs-ui", uses_default_features=False)),
+            package("bruhs-models"),
+        ]
+        errors = list(violations(dict(packages=packages, workspace_members=[p["id"] for p in packages])))
+        self.assertEqual([e.split(":")[0] for e in errors],
+                         ["peel-ui -> gpui", "peel-ui -> bruhs-models", "bruhs-peel -> bruhs-ui",
+                          "bruhs-peel -> gpui"])
+
     def test_production_aliases_optional_edges_and_dev_fixtures(self):
         def package(name, *deps):
             return dict(name=name, id=name, dependencies=deps, manifest_path=f"{name}/Cargo.toml")

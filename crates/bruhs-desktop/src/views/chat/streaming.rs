@@ -1,6 +1,7 @@
 //! A turn's life: submitting, the agent stream task, applying its events, stopping, and permission replies.
 
 use super::*;
+use bruhs_desktop::turn::{queued_delta, stream_agent_response};
 use bruhs_models::logic::attachments::{UploadedFile, SEND_WAITS};
 use bruhs_models::logic::commands::{classify_command, prepare_command, CommandKind, GoalWrite};
 use bruhs_models::logic::compact::{
@@ -32,44 +33,6 @@ pub(super) struct PreparedPastes {
 pub(super) const DESKTOP_SMOKE_LOG_ENV: &str = "BRUHS_DESKTOP_SMOKE_LOG";
 #[cfg(debug_assertions)]
 pub(super) const DESKTOP_SMOKE_PROMPT_ENV: &str = "BRUHS_DESKTOP_SMOKE_PROMPT";
-
-/// Combine adjacent deltas already in the channel without waiting for more.
-/// Leave the first unlike event for the next update so tool byte offsets,
-/// permission requests and terminal events retain their exact ordering.
-fn queued_delta(
-    mut event: AgentUiEvent,
-    rx: &mut UnboundedReceiver<AgentUiEvent>,
-    pending: &mut Option<AgentUiEvent>,
-) -> AgentUiEvent {
-    const MAX_EVENTS: usize = 64;
-    const MAX_BYTES: usize = 64 * 1024;
-    for _ in 1..MAX_EVENTS {
-        match &event {
-            AgentUiEvent::Text(s) | AgentUiEvent::Thinking(s) if s.len() < MAX_BYTES => {}
-            _ => break,
-        }
-        let Ok(next) = rx.try_recv() else { break };
-        match (&mut event, next) {
-            (AgentUiEvent::Text(text), AgentUiEvent::Text(more))
-            | (AgentUiEvent::Thinking(text), AgentUiEvent::Thinking(more))
-                if text.len() + more.len() <= MAX_BYTES =>
-            {
-                text.push_str(&more)
-            }
-            (_, other) => {
-                *pending = Some(other);
-                break;
-            }
-        }
-    }
-    event
-}
-
-impl AgentUiEvent {
-    pub(super) fn is_terminal(&self) -> bool {
-        matches!(self, Self::Done | Self::Error(_))
-    }
-}
 
 /// The saved session a `provider` turn resumes: only one that provider
 /// owns. Another provider's id would be meaningless to its CLI.
@@ -143,9 +106,6 @@ pub(super) fn mark_streaming_message_stopped_like_web(message: &mut Message) {
     }
 }
 
-/// Reason sent back to the CLI when the user clicks Deny.
-pub(super) const PERMISSION_DENIED_REASON: &str = "Denied by the user in bruhs-desktop";
-
 pub(crate) fn pasted_image_name(format: ImageFormat) -> &'static str {
     match format {
         ImageFormat::Jpeg => "paste.jpg",
@@ -209,38 +169,6 @@ pub(super) fn clear_permission_if_matches(
     }
 }
 
-pub(super) fn desktop_permission_request_from_raw(
-    value: &serde_json::Value,
-) -> Option<DesktopPermissionRequest> {
-    let payload =
-        if value.get("type").and_then(serde_json::Value::as_str) == Some("permission_request") {
-            value
-        } else {
-            value.get("data")?
-        };
-    if payload.get("type").and_then(serde_json::Value::as_str) != Some("permission_request") {
-        return None;
-    }
-
-    let id = payload
-        .get("id")
-        .or_else(|| payload.get("request_id"))
-        .and_then(serde_json::Value::as_str)?
-        .to_string();
-    let tool = payload
-        .get("tool")
-        .and_then(serde_json::Value::as_str)?
-        .to_string();
-    let input = payload.get("input").cloned().unwrap_or_default();
-
-    Some(DesktopPermissionRequest {
-        id,
-        tool,
-        input,
-        can_answer: false,
-    })
-}
-
 #[cfg(debug_assertions)]
 pub fn desktop_smoke_prompt() -> Option<String> {
     let prompt = std::env::var(DESKTOP_SMOKE_PROMPT_ENV).ok()?;
@@ -261,253 +189,6 @@ pub(super) fn smoke_log(event: &str, payload: &str) {
 
 #[cfg(not(debug_assertions))]
 pub(super) fn smoke_log(_event: &str, _payload: &str) {}
-
-/// Run `turn` once `previous_turn` (already aborted) has unwound, so the
-/// thread is free again, and forward its events to the chat view.
-///
-/// A turn that resumed a saved session and failed before the provider
-/// announced one is retried once as a fresh session (the saved id is
-/// stale: the CLI no longer has it), like the web's cold retry.
-///
-/// `retry_prompt` replaces the prompt on that retry: the new session has
-/// none of the conversation, so it carries it.
-pub(super) async fn stream_agent_response(
-    app: Arc<bruhs_core::AppState>,
-    previous_turn: Option<JoinHandle<()>>,
-    turn: Result<AgentTurn, IdError>,
-    mut retry_prompt: Option<String>,
-    required_session: Option<super::restart::Continuation>,
-    run: super::restart::Run,
-    tx: UnboundedSender<AgentUiEvent>,
-) {
-    if let Some(previous_turn) = previous_turn {
-        // Only its completion matters; an aborted task reports `Cancelled`.
-        let _ = previous_turn.await;
-    }
-    let mut turn = match turn {
-        Ok(turn) => turn,
-        Err(e) => {
-            let _ = tx.send(AgentUiEvent::Error(format!("invalid thread id: {e}")));
-            return;
-        }
-    };
-    let resuming = required_session.is_some();
-    if required_session.as_ref().is_some_and(|required| {
-        turn.fresh_session || turn.session_id.as_ref() != Some(&required.session)
-    }) {
-        let _ = tx.send(AgentUiEvent::Error(
-            "The interrupted session changed before it could resume.".into(),
-        ));
-        return;
-    }
-    let claim = required_session.and_then(|r| r.claim);
-    let desktop_turn = match claim.map_or_else(
-        || bruhs_core::reactive::desktop_turn_lock(&turn.thread_id),
-        Ok,
-    ) {
-        Ok(lock) => Arc::new(lock),
-        Err(error) => {
-            let message = if error.kind() == std::io::ErrorKind::WouldBlock {
-                "This conversation is running a turn in another process. Try again when it finishes.".to_owned()
-            } else {
-                format!("Could not open the conversation: {error}")
-            };
-            let _ = tx.send(AgentUiEvent::Error(message));
-            return;
-        }
-    };
-    if !run.attach(&desktop_turn) {
-        return;
-    }
-    let mut cold_retried = false;
-    loop {
-        let resumed = turn.session_id.is_some() && !turn.fresh_session;
-        let mut stream = match app.send_message(turn.clone()).await {
-            Ok(stream) => stream,
-            Err(error) => {
-                let _ = tx.send(AgentUiEvent::Error(error.to_string()));
-                return;
-            }
-        };
-        let mut saw_session = false;
-        let mut limited = false;
-        let Some(message) =
-            forward_turn_events(&mut stream, &tx, &mut saw_session, &mut limited, &run).await
-        else {
-            break;
-        };
-        if resumed && !resuming && !saw_session && !cold_retried && !limited {
-            // Dropping the stream frees the thread for the retry.
-            drop(stream);
-            cold_retried = true;
-            let _ = tx.send(AgentUiEvent::SessionRejected);
-            turn = turn.fresh();
-            if let Some(prompt) = retry_prompt.take() {
-                turn.prompt = prompt;
-            }
-            continue;
-        }
-        run.retire();
-        let _ = tx.send(AgentUiEvent::Error(message));
-        return;
-    }
-
-    run.retire();
-    let _ = tx.send(AgentUiEvent::Done);
-}
-
-// A textual error only triggers a quota metadata check. It cannot supply a reset time.
-fn quota_error(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    [
-        "usage limit",
-        "quota exceeded",
-        "exceeded your quota",
-        "rate limit",
-        "rate_limit_exceeded",
-    ]
-    .iter()
-    .any(|s| message.contains(s))
-}
-
-/// Forward one attempt's events until it ends. Returns the error that ended
-/// it, if one did; `saw_session` records whether the provider announced a
-/// session first.
-async fn forward_turn_events(
-    stream: &mut bruhs_core::OrchestratorEventStream,
-    tx: &UnboundedSender<AgentUiEvent>,
-    saw_session: &mut bool,
-    limited: &mut bool,
-    run: &super::restart::Run,
-) -> Option<String> {
-    while let Some(event) = stream.next().await {
-        match event {
-            OrchestratorEvent::Query(QueryEvent::SecretRequest(request)) => {
-                run.wait_for(&request.id);
-                let _ = tx.send(AgentUiEvent::SecretRequest(request));
-            }
-            OrchestratorEvent::Query(QueryEvent::SecretResolved { id }) => {
-                run.answered(&id);
-                let _ = tx.send(AgentUiEvent::SecretResolved(id));
-            }
-            OrchestratorEvent::Query(QueryEvent::ThreadRequest(request)) => {
-                let _ = tx.send(AgentUiEvent::ThreadRequest(request));
-            }
-            OrchestratorEvent::Query(QueryEvent::Text(text)) => {
-                let _ = tx.send(AgentUiEvent::Text(text));
-            }
-            OrchestratorEvent::Query(QueryEvent::Thinking(text)) => {
-                let _ = tx.send(AgentUiEvent::Thinking(text));
-            }
-            OrchestratorEvent::Query(QueryEvent::ToolCall { id, tool, input }) => {
-                let _ = tx.send(AgentUiEvent::ToolCall { id, tool, input });
-            }
-            OrchestratorEvent::Query(QueryEvent::ToolResult {
-                tool_use_id,
-                content,
-                is_error,
-            }) => {
-                let _ = tx.send(AgentUiEvent::ToolResult {
-                    tool_use_id,
-                    content,
-                    is_error,
-                });
-            }
-            OrchestratorEvent::Query(QueryEvent::Usage(usage)) => {
-                let _ = tx.send(AgentUiEvent::Usage(usage));
-            }
-            OrchestratorEvent::Query(QueryEvent::Result {
-                result,
-                duration_ms,
-                usage,
-                ..
-            }) => {
-                let _ = tx.send(AgentUiEvent::Result {
-                    result,
-                    duration_ms,
-                    usage,
-                });
-            }
-            OrchestratorEvent::Query(QueryEvent::Init { session_id, .. }) => {
-                if !session_id.is_empty() {
-                    *saw_session = true;
-                    run.confirm(&session_id);
-                    let _ = tx.send(AgentUiEvent::Session(session_id));
-                }
-            }
-            OrchestratorEvent::ExecutionBudgetExceeded { seconds } => {
-                return Some(bruhs_core::agent::execution_budget_message(seconds));
-            }
-            OrchestratorEvent::Query(QueryEvent::Error(message)) => {
-                if !*limited && quota_error(&message) {
-                    *limited = true;
-                    let _ = tx.send(AgentUiEvent::QuotaBlocked(None));
-                }
-                return Some(message);
-            }
-            OrchestratorEvent::Query(QueryEvent::PermissionRequest {
-                id,
-                tool,
-                input,
-                can_answer,
-                ..
-            }) => {
-                run.wait_for(&id);
-                let _ = tx.send(AgentUiEvent::PermissionRequest(DesktopPermissionRequest {
-                    id,
-                    tool,
-                    input,
-                    can_answer,
-                }));
-            }
-            OrchestratorEvent::Query(QueryEvent::QuestionFiles(files)) => {
-                let _ = tx.send(AgentUiEvent::QuestionFiles(files));
-            }
-            OrchestratorEvent::Query(QueryEvent::PermissionCancelled { id }) => {
-                run.answered(&id);
-                let _ = tx.send(AgentUiEvent::PermissionCancelled(id));
-            }
-            OrchestratorEvent::Query(QueryEvent::Raw(value)) => {
-                if value["type"] == "rate_limit_event"
-                    && value["rate_limit_info"]["status"] == "rejected"
-                {
-                    *limited = true;
-                    let reset = value["rate_limit_info"]["resetsAt"]
-                        .as_i64()
-                        .and_then(|s| s.checked_mul(1000));
-                    run.retire();
-                    let _ = tx.send(AgentUiEvent::QuotaBlocked(reset));
-                }
-                if value.get("type").and_then(serde_json::Value::as_str) == Some("response_media") {
-                    if let Some(bindings) = value
-                        .get("bindings")
-                        .cloned()
-                        .and_then(|value| serde_json::from_value(value).ok())
-                    {
-                        let _ = tx.send(AgentUiEvent::ResponseMedia(bindings));
-                    }
-                }
-                if let Some(request) = desktop_permission_request_from_raw(&value) {
-                    run.wait_for(&request.id);
-                    let _ = tx.send(AgentUiEvent::PermissionRequest(request));
-                }
-            }
-            OrchestratorEvent::BackgroundTaskRegistered(task) => {
-                if task.kind == bruhs_core::TaskKind::Shell {
-                    let _ = tx.send(AgentUiEvent::ToolCall {
-                        id: format!("background-{}", task.id),
-                        tool: "Background task".to_string(),
-                        input: serde_json::json!({
-                            "command": task.label,
-                        }),
-                    });
-                }
-            }
-        }
-    }
-
-    None
-}
 
 impl ChatView {
     /// The working row displays elapsed seconds. Its dot is static and
@@ -2552,7 +2233,8 @@ impl ChatView {
                     if message.state.is_streaming() {
                         message.state = TurnState::Finished;
                         if message.content.is_empty() {
-                            message.content = "Agent completed without text output.".into();
+                            message.content =
+                                bruhs_models::logic::transcript::EMPTY_COMPLETION.into();
                         }
                         if message.completed_at_ms.is_none() {
                             message.completed_at_ms = Some(EpochMs::now().as_millis());
@@ -2600,21 +2282,15 @@ impl ChatView {
         if let Some(desktop_state) = cx.try_global::<DesktopState>() {
             let app = Arc::clone(&desktop_state.app);
             let runtime = Arc::clone(&desktop_state.runtime);
-            let request_id = request.id;
             let run = self.restart_turn.clone();
             let delivery = runtime.spawn(async move {
-                let decision = if approved {
-                    PermissionDecision::Allow
-                } else {
-                    PermissionDecision::Deny {
-                        reason: Some(PERMISSION_DENIED_REASON.to_string()),
-                    }
-                };
-                app.resolve_permission(&request_id, decision)
+                let request_id = &request.id;
+                request
+                    .respond(&app, approved)
                     .await
                     .map(|()| {
                         if let Some(run) = run {
-                            run.answered(&request_id);
+                            run.answered(request_id);
                         }
                     })
                     .map_err(|err| format!("permission {request_id} not delivered: {err}"))

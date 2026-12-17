@@ -153,6 +153,7 @@ fn query_event_to_json(event: &QueryEvent) -> Value {
             input,
             tool_use_id,
             can_answer,
+            ..
         } => json!({
             "type": "permission_request",
             "id": id,
@@ -772,6 +773,7 @@ mod tests {
             ),
             (
                 QueryEvent::PermissionRequest {
+                    ticket: None,
                     id: "p-1".into(),
                     tool: "Edit".into(),
                     input: json!({ "file_path": "a.rs" }),
@@ -789,6 +791,7 @@ mod tests {
             ),
             (
                 QueryEvent::PermissionRequest {
+                    ticket: None,
                     id: "p-2".into(),
                     tool: "Edit".into(),
                     input: Value::Null,

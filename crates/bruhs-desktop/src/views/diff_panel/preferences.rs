@@ -1,4 +1,5 @@
 use super::*;
+use bruhs_ui::diff::split_rows;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,69 +103,9 @@ impl DiffPanelView {
     }
 }
 
-/// Pair removals with additions within each change block. Both sides share
-/// context lines. Indices refer to the unified hunk so search still finds them.
-fn split_rows(lines: &[DiffLine]) -> Vec<(Option<usize>, Option<usize>)> {
-    let mut rows = Vec::new();
-    let mut at = 0;
-    while at < lines.len() {
-        if lines[at].kind == LineKind::Context {
-            rows.push((Some(at), Some(at)));
-            at += 1;
-            continue;
-        }
-        let mut old = Vec::new();
-        let mut new = Vec::new();
-        while at < lines.len() && lines[at].kind != LineKind::Context {
-            if lines[at].kind == LineKind::Remove {
-                old.push(at);
-            } else {
-                new.push(at);
-            }
-            at += 1;
-        }
-        rows.extend(
-            (0..old.len().max(new.len())).map(|i| (old.get(i).copied(), new.get(i).copied())),
-        );
-    }
-    rows
-}
-
-/// Recompare the two sides of an agent edit using whitespace-free keys. Keep
-/// the original display text and line numbers of every substantive change.
 pub(super) fn ignore_turn_whitespace(turns: &mut [DesktopTurnFiles]) {
     for turn in turns {
-        for file in &mut turn.files {
-            if file.added || file.deleted || file.is_binary {
-                continue;
-            }
-            file.hunks.retain_mut(|hunk| {
-                let old: Vec<_> = hunk.lines.iter().filter(|l| l.old_no.is_some()).collect();
-                let new: Vec<_> = hunk.lines.iter().filter(|l| l.new_no.is_some()).collect();
-                let keys = |rows: &[&DiffLine]| {
-                    // A terminating newline distinguishes an empty line from no lines.
-                    rows.iter().fold(String::new(), |mut text, row| {
-                        text.extend(row.text.chars().filter(|c| !c.is_whitespace()));
-                        text.push('\n');
-                        text
-                    })
-                };
-                let mut lines = lcs_diff(&keys(&old), &keys(&new));
-                for line in &mut lines {
-                    if let Some(original) = line
-                        .new_no
-                        .map(|n| new[n - 1])
-                        .or_else(|| line.old_no.map(|n| old[n - 1]))
-                    {
-                        line.text.clone_from(&original.text);
-                    }
-                }
-                hunk.lines = lines;
-                hunk.lines.iter().any(|l| l.kind != LineKind::Context)
-            });
-        }
-        turn.files
-            .retain(|f| f.added || f.deleted || f.is_binary || !f.hunks.is_empty());
+        bruhs_ui::diff::ignore_whitespace(&mut turn.files);
     }
 }
 

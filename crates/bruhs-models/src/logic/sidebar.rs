@@ -4,6 +4,35 @@
 //! settled. Ranks are local. A missing rank means the
 //! thread has not been dragged into a spot.
 
+/// Index of the thread `delta` steps from `active` in `order`, wrapping at
+/// both ends; with no active thread, ↓ starts at the top and ↑ at the bottom.
+pub fn step_thread_index(order: &[&str], active: Option<&str>, delta: isize) -> Option<usize> {
+    if order.is_empty() {
+        return None;
+    }
+    let len = order.len();
+    let current = active.and_then(|id| order.iter().position(|t| *t == id));
+    Some(match current {
+        Some(i) => {
+            let step = delta.unsigned_abs() % len;
+            if delta >= 0 {
+                (i + step) % len
+            } else {
+                (i + len - step) % len
+            }
+        }
+        None if delta >= 0 => 0,
+        None => len - 1,
+    })
+}
+
+/// Sidebar search: a case-insensitive match on the title or the project
+/// name, so typing a project's name lists its threads.
+pub fn thread_matches(project_name: &str, title: &str, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    q.is_empty() || title.to_lowercase().contains(&q) || project_name.to_lowercase().contains(&q)
+}
+
 /// Idle threads older than this fold into Settled.
 pub const SETTLED_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 

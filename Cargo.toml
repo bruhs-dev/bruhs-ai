@@ -21,7 +21,7 @@ exclude = ["third_party/gpui-windows", "third_party/gpui-ios"]
 [workspace.package]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/bryantleft/bruhs-ai"
+repository = "https://github.com/bruhs-dev/bruhs-ai"
 # Matches rust-toolchain.toml: the zed gpui pin needs a recent compiler, so the
 # MSRV is the pinned toolchain rather than something older we do not test.
 rust-version = "1.98"
@@ -31,6 +31,7 @@ rust-version = "1.98"
 # on top (features are additive across the workspace).
 [workspace.dependencies]
 # Internal crates
+peel = { package = "peel-ui", path = "crates/peel", default-features = false }
 bruhs-connect = { path = "crates/bruhs-connect" }
 bruhs-sync = { path = "crates/bruhs-sync" }
 bruhs-terminal = { path = "crates/bruhs-terminal" }
@@ -45,7 +46,7 @@ bruhs-random = { path = "crates/bruhs-random" }
 bruhs-sherpa = { path = "crates/bruhs-sherpa" }
 bruhs-stream = { path = "crates/bruhs-stream" }
 bruhs-time = { path = "crates/bruhs-time" }
-bruhs-ui = { path = "crates/bruhs-ui" }
+bruhs-ui = { path = "crates/bruhs-ui", default-features = false }
 
 # Async runtime and futures
 tokio = "1"

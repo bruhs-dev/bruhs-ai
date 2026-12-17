@@ -1,6 +1,6 @@
 import { detectChip } from "./chip.js";
 
-const repo = "https://github.com/bryantleft/bruhs-ai";
+const repo = "https://github.com/bruhs-dev/bruhs-ai";
 const source = document.querySelector<HTMLElement>("#source");
 if (source?.showPopover) {
   source.popover = "auto";

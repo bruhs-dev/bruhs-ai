@@ -453,6 +453,15 @@ fn header_paths(header: &str) -> (Option<String>, Option<String>) {
 /// up, so removing a line that starts with `-- ` (it shows as `--- …`) is a
 /// removal, not a new file header.
 pub fn parse_unified(text: &str) -> Vec<FileDiff> {
+    parse_unified_with_rows(text, |_, _| {})
+}
+
+/// Like [`parse_unified`], also reporting each body row's zero-based input
+/// line. Metadata and missing-newline markers do not consume source lines.
+pub fn parse_unified_with_rows(
+    text: &str,
+    mut on_row: impl FnMut(usize, &DiffLine),
+) -> Vec<FileDiff> {
     let mut files: Vec<FileDiff> = Vec::new();
     let mut cur: Option<FileDiff> = None;
     let mut hunk: Option<Hunk> = None;
@@ -465,11 +474,15 @@ pub fn parse_unified(text: &str) -> Vec<FileDiff> {
         }
     }
 
-    for line in text.lines() {
+    for (index, line) in text.lines().enumerate() {
+        let mut push = |h: &mut Hunk, row: DiffLine| {
+            on_row(index, &row);
+            h.lines.push(row);
+        };
         if let Some(h) = hunk.as_mut() {
             if old_left > 0 {
                 if let Some(t) = line.strip_prefix('-') {
-                    h.lines.push(removed(old_no, t));
+                    push(h, removed(old_no, t));
                     old_no += 1;
                     old_left -= 1;
                     continue;
@@ -477,7 +490,7 @@ pub fn parse_unified(text: &str) -> Vec<FileDiff> {
             }
             if new_left > 0 {
                 if let Some(t) = line.strip_prefix('+') {
-                    h.lines.push(added(new_no, t));
+                    push(h, added(new_no, t));
                     new_no += 1;
                     new_left -= 1;
                     continue;
@@ -547,15 +560,15 @@ pub fn parse_unified(text: &str) -> Vec<FileDiff> {
             });
         } else if let Some(h) = hunk.as_mut() {
             if let Some(t) = line.strip_prefix('+') {
-                h.lines.push(added(new_no, t));
+                push(h, added(new_no, t));
                 new_no += 1;
                 new_left = new_left.saturating_sub(1);
             } else if let Some(t) = line.strip_prefix('-') {
-                h.lines.push(removed(old_no, t));
+                push(h, removed(old_no, t));
                 old_no += 1;
                 old_left = old_left.saturating_sub(1);
             } else if let Some(t) = line.strip_prefix(' ') {
-                h.lines.push(context(old_no, new_no, t));
+                push(h, context(old_no, new_no, t));
                 old_no += 1;
                 new_no += 1;
                 old_left = old_left.saturating_sub(1);

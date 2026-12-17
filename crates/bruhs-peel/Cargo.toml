@@ -1,0 +1,49 @@
+[package]
+name = "bruhs-peel"
+version = "0.1.0"
+description = "Bruhs workspace and companion views for Peel"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+bruhs-models.workspace = true
+bruhs-ui = { workspace = true, features = ["device-clock"] }
+peel = { workspace = true, features = ["native", "webview"] }
+url = "2"
+
+serde = { workspace = true, features = ["rc"] }
+serde_json = { workspace = true, features = ["raw_value"] }
+bruhs-os = { workspace = true, features = ["state-file"] }
+
+sha2.workspace = true
+
+[dev-dependencies]
+bruhs-ui = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc = "0.2"
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink"] }
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSGraphicsContext", "NSBitmapImageRep", "NSImageRep", "NSApplication", "NSWindow", "NSView", "NSScrollView", "NSScroller", "NSButton", "NSLayoutConstraint", "NSTextInputClient", "NSTextView", "NSTableView", "NSAccessibilityProtocols", "objc2-quartz-core"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSUndoManager", "NSData", "NSDictionary", "NSRunLoop"] }
+
+[target.'cfg(target_os = "ios")'.dev-dependencies]
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2"] }
+objc2 = "0.6"
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIApplication", "UIWindowScene", "UITextField", "UITextView", "UITableView", "UIControl", "UIView", "UIAccessibilityIdentification", "NSIndexPath_UIKitAdditions"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSSet", "NSIndexPath"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gtk = "0.18"
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_SystemServices"] }

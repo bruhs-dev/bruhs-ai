@@ -1,0 +1,39 @@
+# scripts/peel_ios_pair.py supplies a disposable loopback offer.
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn:
+    id: "paste"
+- assertVisible: "Review"
+- tapOn: "Cancel"
+- tapOn:
+    id: "paste"
+- assertVisible: "Review"
+- inputText: "${MAESTRO_BRUHS_OFFER}"
+- tapOn: "Review"
+- assertVisible: "Pair with this computer[?]"
+- assertVisible: ".*localhost:[0-9]+.*"
+- assertNotVisible: ".*#pair=.*"
+- tapOn:
+    id: "pair"
+- extendedWaitUntil:
+    visible: ".*Check phone access.*"
+    timeout: 20000
+- tapOn: ".*Check phone access.*"
+- assertVisible:
+    id: "history"
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: ".*Check phone access.*"
+    timeout: 20000
+- tapOn:
+    id: "disconnect"
+- tapOn:
+    id: "advanced"
+- tapOn:
+    id: "computers"
+- tapOn: ".*localhost:[0-9]+.*"
+- extendedWaitUntil:
+    visible: ".*Check phone access.*"
+    timeout: 20000

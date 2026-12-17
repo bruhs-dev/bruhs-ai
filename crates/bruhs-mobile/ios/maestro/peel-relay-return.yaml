@@ -1,0 +1,30 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn:
+    id: "advanced"
+- tapOn:
+    id: "private-relay"
+- tapOn:
+    id: "relay-remove"
+- assertVisible: ".*orchard[.]invalid.*"
+- tapOn:
+    id: "relay-cancel"
+- tapOn:
+    id: "relay-remove"
+- tapOn:
+    id: "relay-confirm-remove"
+- assertVisible:
+    id: "private-relay"
+- stopApp
+- launchApp
+- tapOn:
+    id: "advanced"
+- tapOn:
+    id: "private-relay"
+- assertVisible:
+    id: "relay-address"
+- assertNotVisible:
+    id: "relay-remove"
+- assertNotVisible: ".*orchard[.]invalid.*"
+- stopApp

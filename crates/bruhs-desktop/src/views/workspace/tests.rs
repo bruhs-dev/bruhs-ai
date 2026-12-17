@@ -168,6 +168,7 @@ mod inbox_records;
 mod inbox_restart;
 mod inbox_settings;
 mod keys;
+mod knowledge_exchange;
 pub(super) mod launch;
 mod meeting_delete;
 mod meetings_sidebar;
@@ -3280,7 +3281,12 @@ fn settings_records_a_dictation_shortcut_and_applies_the_voice_model_to_chats(
         workspace.set_settings_section(super::SettingsSection::Voice, cx);
         workspace.select_settings_option("settings-voice-model", "large_v3_turbo", window, cx);
         workspace.select_settings_option("settings-voice-language", "fr", window, cx);
-        let saved = workspace.snapshot(cx).dictation_prefs.unwrap();
+        let snapshot = workspace.snapshot(cx);
+        let launcher: bruhs_desktop::capture_preferences::Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        assert_eq!(launcher.dictation_prefs, snapshot.dictation_prefs);
+        assert_eq!(launcher.snapshots, snapshot.snapshots);
+        let saved = snapshot.dictation_prefs.unwrap();
         assert_eq!(saved.model, bruhs_models::WhisperModel::LargeV3Turbo);
         assert_eq!(saved.options().language.as_deref(), Some("fr"));
         for thread in &workspace.threads {
@@ -3311,8 +3317,12 @@ fn settings_records_a_dictation_shortcut_and_applies_the_voice_model_to_chats(
     click_debug_selector(cx, "keybinding-edit-save");
     cx.run_until_parked();
     workspace.update_in(cx, |workspace, _, cx| {
-        let rule = workspace
-            .snapshot(cx)
+        let snapshot = workspace.snapshot(cx);
+        let launcher: bruhs_desktop::capture_preferences::Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        assert_eq!(launcher.keybindings, snapshot.keybindings);
+        assert_eq!(launcher.keybinding_schema, snapshot.keybinding_schema);
+        let rule = launcher
             .keybindings
             .into_iter()
             .find(|rule| rule.command == "voice.dictate")

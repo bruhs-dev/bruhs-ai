@@ -1,0 +1,557 @@
+//! The window owns the tabs. Hiding the drawer keeps the shells alive.
+//! Closing a tab cancels its wakeup and drops the shell, even during startup.
+use super::{appearance, icons, Action, Sidebar};
+use bruhs_models::{
+    mobile::{MobileConsole, TerminalInput, RESPONSE_BYTES},
+    Uuid,
+};
+use peel::{
+    button, column, document, label, row, spacer, Context, ControlStyle, DocumentKey, Rect,
+    TextSnapshot, View,
+};
+use std::{
+    cell::RefCell,
+    future::poll_fn,
+    rc::Rc,
+    task::{self, Poll},
+};
+
+#[derive(Clone, Default)]
+pub struct Location {
+    pub cwd: Option<String>,
+    pub project: Option<String>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Starting,
+    Live,
+    Ended,
+}
+
+/// The desktop provides a nonblocking shell backed by its own PTY manager.
+/// A pending poll must register the current waker. Dropping a shell closes it.
+pub trait Shell {
+    fn poll(&mut self, cx: &mut task::Context<'_>) -> Poll<Result<Status, String>>;
+    fn input(&mut self, key: DocumentKey) -> Result<(), String>;
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<(), String>;
+    fn scroll(&mut self, _lines: i32) -> Result<(), String> {
+        Ok(())
+    }
+    /// Return only the bounded visible viewport of the current live PTY.
+    fn phone_console(&self) -> Option<MobileConsole> {
+        None
+    }
+    /// Write to this exact live PTY, without buffering input during startup.
+    fn phone_input(&mut self, _session: Uuid, _input: &TerminalInput) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+    fn screen(&self) -> TextSnapshot;
+    fn title(&self) -> String;
+}
+
+pub(crate) type Launch = Box<dyn Fn(Location) -> Box<dyn Shell>>;
+const STREAM: &str = "terminal-output";
+const UNAVAILABLE: &str =
+    "The terminal changed or is unavailable. Check the screen before sending.";
+
+struct Tab {
+    id: u64,
+    location: Location,
+    shell: Rc<RefCell<Box<dyn Shell>>>,
+    status: Status,
+    error: Option<String>,
+}
+
+impl Tab {
+    fn listen(&self, cx: &mut Context<Action>) {
+        let id = self.id;
+        let shell = self.shell.clone();
+        cx.local_for(
+            STREAM,
+            id,
+            poll_fn(move |w| {
+                shell
+                    .borrow_mut()
+                    .poll(w)
+                    .map(|result| Action::Terminal(Event::Update(id, result)))
+            }),
+        );
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Event {
+    Toggle,
+    Show,
+    Hide,
+    New,
+    Repeat,
+    Close(u64),
+    Select(u64),
+    Input(DocumentKey),
+    Scroll(i32),
+    Update(u64, Result<Status, String>),
+}
+
+#[derive(Default)]
+pub(super) struct Drawer {
+    pub launch: Option<Launch>,
+    pub open: bool,
+    tabs: Vec<Tab>,
+    active: usize,
+    serial: u64,
+    grid: (u16, u16),
+    side: bool,
+}
+
+impl Drawer {
+    pub fn available(&self) -> bool {
+        self.launch.is_some()
+    }
+
+    fn live_tab(&self) -> Option<&Tab> {
+        self.tabs
+            .get(self.active)
+            .filter(|tab| tab.status == Status::Live)
+    }
+
+    pub(crate) fn phone_console(&self) -> Option<MobileConsole> {
+        let shell = self.live_tab()?.shell.try_borrow().ok()?;
+        let frame = shell.phone_console()?;
+        let budget = RESPONSE_BYTES - 128;
+        if frame.session.is_nil() || frame.text.len() > budget {
+            return None;
+        }
+        let mut extra = budget - frame.text.len();
+        for ch in frame.text.chars() {
+            match ch {
+                '\n' | '"' | '\\' => extra = extra.checked_sub(1)?,
+                c if c.is_control() => return None,
+                _ => {}
+            }
+        }
+        Some(frame)
+    }
+
+    pub(crate) fn phone_input(
+        &mut self,
+        session: Uuid,
+        input: &TerminalInput,
+    ) -> Result<(), String> {
+        if !input.valid()
+            || self
+                .phone_console()
+                .is_none_or(|frame| frame.session != session)
+        {
+            return Err(UNAVAILABLE.into());
+        }
+        let tab = self.live_tab().ok_or(UNAVAILABLE)?;
+        tab.shell
+            .try_borrow_mut()
+            .map_err(|_| UNAVAILABLE)?
+            .phone_input(session, input)
+    }
+
+    fn event(
+        &mut self,
+        event: Event,
+        location: impl FnOnce() -> Location,
+        cx: &mut Context<Action>,
+    ) {
+        let Some(launch) = &self.launch else { return };
+        match event {
+            Event::Hide | Event::Toggle if self.open => {
+                self.open = false;
+                cx.focus("draft");
+                return;
+            }
+            Event::Hide => return,
+            Event::Toggle | Event::Show if !self.tabs.is_empty() => {}
+            Event::New | Event::Repeat | Event::Toggle | Event::Show => {
+                let mut location = if matches!(event, Event::Repeat) {
+                    self.tabs
+                        .get(self.active)
+                        .map_or_else(location, |t| t.location.clone())
+                } else {
+                    location()
+                };
+                (location.cols, location.rows) = self.grid;
+                self.serial += 1;
+                let tab = Tab {
+                    id: self.serial,
+                    shell: Rc::new(RefCell::new(launch(location.clone()))),
+                    location,
+                    status: Status::Starting,
+                    error: None,
+                };
+                tab.listen(cx);
+                self.active = self.tabs.len();
+                self.tabs.push(tab);
+            }
+            Event::Update(id, result) => {
+                let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+                    return;
+                };
+                match result {
+                    Ok(status) => tab.status = status,
+                    Err(reason) => {
+                        tab.error = Some(reason);
+                        tab.status = Status::Ended;
+                    }
+                }
+                if tab.status != Status::Ended {
+                    tab.listen(cx);
+                }
+                return;
+            }
+            Event::Input(_) | Event::Scroll(_) => {
+                if self.open {
+                    if let Some(tab) = self
+                        .tabs
+                        .get_mut(self.active)
+                        .filter(|t| t.status != Status::Ended)
+                    {
+                        let mut shell = tab.shell.borrow_mut();
+                        tab.error = match event {
+                            Event::Input(key) => shell.input(key),
+                            Event::Scroll(lines) => shell.scroll(lines),
+                            _ => unreachable!(),
+                        }
+                        .err();
+                    }
+                }
+                return;
+            }
+            Event::Select(id) => {
+                let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
+                    return;
+                };
+                self.active = index;
+            }
+            Event::Close(id) => {
+                let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
+                    return;
+                };
+                cx.cancel_local_for(STREAM, id);
+                self.tabs.remove(index);
+                if index < self.active || self.active == self.tabs.len() {
+                    self.active = self.active.saturating_sub(1);
+                }
+            }
+        }
+        self.open = true;
+        cx.focus(if self.tabs.is_empty() {
+            "terminal-new"
+        } else {
+            "terminal"
+        });
+    }
+
+    fn height(&self, bounds: Rect) -> u16 {
+        use bruhs_models::num::ToIntSaturating;
+        if self.side {
+            (bounds.height - 44.).max(56.).to_u16_saturating()
+        } else {
+            (bounds.height - 260.).clamp(120., 300.).to_u16_saturating()
+        }
+    }
+
+    pub fn chat_bounds(&self, mut bounds: Rect) -> Rect {
+        if self.open && !self.side {
+            bounds.height = (bounds.height - f64::from(self.height(bounds))).max(0.);
+        }
+        bounds
+    }
+
+    pub fn prepare(&mut self, bounds: Rect, width: f64, side: bool) -> bool {
+        self.side = side;
+        use bruhs_models::num::ToIntSaturating;
+        let cols = ((width - 48.) / 7.2)
+            .floor()
+            .clamp(2., 1000.)
+            .to_u16_saturating();
+        let rows = ((self.height(bounds) - 54) / 17).max(1);
+        self.grid = (cols, rows);
+        if !self.open {
+            return false;
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        let changed = (tab.location.cols, tab.location.rows) != self.grid;
+        (tab.location.cols, tab.location.rows) = self.grid;
+        if let Err(error) = tab.shell.borrow_mut().resize(cols, rows) {
+            tab.error = Some(error);
+        }
+        changed && tab.status == Status::Live
+    }
+
+    pub fn panel(&self, bounds: Rect, width: f64) -> Option<View<Action>> {
+        if !self.open {
+            return None;
+        }
+        let theme = appearance::theme();
+        let action = Action::Terminal;
+        let mut header = Vec::new();
+        let mut contents = Vec::new();
+        if let Some(tab) = self.tabs.get(self.active) {
+            let shell = tab.shell.borrow();
+            let keys = [
+                "terminal-tab",
+                "terminal-tab-2",
+                "terminal-tab-3",
+                "terminal-tab-4",
+            ];
+            let count = if width >= 960. {
+                4
+            } else if width >= 680. {
+                2
+            } else {
+                1
+            };
+            let start = (self.active + 1).saturating_sub(count);
+            if self.active > 0 {
+                header.push(
+                    button(
+                        "terminal-before",
+                        "Previous terminal",
+                        action(Event::Select(self.tabs[self.active - 1].id)),
+                    )
+                    .width(72)
+                    .height(24)
+                    .icon(appearance::icon(icons::CHEVRON_LEFT, "").bytes),
+                );
+            }
+            for (key, item) in keys
+                .into_iter()
+                .zip(self.tabs.iter().skip(start).take(count))
+            {
+                let mut b = button(
+                    key,
+                    item.shell.borrow().title(),
+                    action(Event::Select(item.id)),
+                )
+                .height(24);
+                if item.id == tab.id {
+                    b = b.background(theme.selection).corner_radius(4);
+                }
+                header.push(b);
+            }
+            if self.active + 1 < self.tabs.len() {
+                header.push(
+                    button(
+                        "terminal-after",
+                        "Next terminal",
+                        action(Event::Select(self.tabs[self.active + 1].id)),
+                    )
+                    .width(52)
+                    .height(24)
+                    .icon(appearance::icon(icons::CHEVRON_RIGHT, "").bytes),
+                );
+            }
+            header.push(
+                button(
+                    "terminal-close",
+                    "Close terminal",
+                    action(Event::Close(tab.id)),
+                )
+                .width(62)
+                .height(24)
+                .icon(appearance::icon(icons::CLOSE, "").bytes),
+            );
+            if width >= 580. {
+                header.push(
+                    label(
+                        "terminal-status",
+                        match tab.status {
+                            Status::Live => "Live",
+                            Status::Starting => "Starting…",
+                            Status::Ended => "Session ended",
+                        },
+                    )
+                    .width(116)
+                    .control_style(ControlStyle {
+                        text: theme.secondary,
+                        ..Default::default()
+                    }),
+                );
+            }
+            if let Some(reason) = &tab.error {
+                contents.push(label("terminal-error", reason.as_str()).height(24));
+            }
+            contents.push(
+                document("terminal", "Terminal", shell.screen())
+                    .on_document_key(|key| Action::Terminal(Event::Input(key)))
+                    .on_document_scroll(17, |lines| Action::Terminal(Event::Scroll(lines))),
+            );
+        } else {
+            header.push(label("terminal-title", "Terminal"));
+            contents.push(spacer());
+            contents.push(button("terminal-start", "New terminal", action(Event::New)).height(32));
+            contents.push(spacer());
+        }
+        header.push(
+            button("terminal-new", "New terminal here", action(Event::Repeat))
+                .width(62)
+                .height(24)
+                .icon(appearance::icon(icons::PLUS, "").bytes),
+        );
+        header.push(
+            button("terminal-hide", "Hide terminal", action(Event::Hide))
+                .width(54)
+                .height(24)
+                .icon(appearance::icon(icons::CHEVRON_DOWN, "").bytes),
+        );
+        Some(
+            column([
+                spacer().height(1).background(theme.surface),
+                row(header).padding(4).gap(4).center_items().height(32),
+                column(contents).gap(0),
+            ])
+            .gap(0)
+            .height(self.height(bounds))
+            .background(theme.window),
+        )
+    }
+}
+
+impl Sidebar {
+    pub(super) fn terminal_event(&mut self, event: Event, cx: &mut Context<Action>) {
+        if self.panel.side_terminal() && matches!(event, Event::Toggle | Event::Hide) {
+            self.close_panel(cx);
+            self.prepare_panel(self.panel.bounds);
+            if matches!(event, Event::Hide) {
+                return;
+            }
+        }
+        let location = || {
+            self.threads[&self.current]
+                .project
+                .map(|index| {
+                    let p = &self.projects[index];
+                    Location {
+                        cwd: Some(p.path.clone()),
+                        project: Some(p.name.clone()),
+                        ..Location::default()
+                    }
+                })
+                .unwrap_or_default()
+        };
+        self.terminal.event(event, location, cx);
+        self.phone_terminal_changed();
+    }
+}
+
+#[cfg(test)]
+mod phone_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::{desktop_with_files, DesktopServices, FileStore};
+    use peel::{Control, Input, Session, TextBuffer};
+    use std::{cell::Cell, task::Waker};
+
+    #[derive(Default)]
+    struct Port {
+        next: RefCell<Option<Result<Status, String>>>,
+        ready: RefCell<Option<Waker>>,
+        received: RefCell<Vec<DocumentKey>>,
+        closed: Cell<bool>,
+    }
+
+    struct Pending(Rc<Port>);
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            self.0.closed.set(true);
+        }
+    }
+    impl Shell for Pending {
+        fn poll(&mut self, cx: &mut task::Context<'_>) -> Poll<Result<Status, String>> {
+            if let Some(next) = self.0.next.take() {
+                return Poll::Ready(next);
+            }
+            self.0.ready.replace(Some(cx.waker().clone()));
+            Poll::Pending
+        }
+        fn title(&self) -> String {
+            "Test shell".into()
+        }
+        fn screen(&self) -> TextSnapshot {
+            TextBuffer::default().snapshot()
+        }
+        fn resize(&mut self, _: u16, _: u16) -> Result<(), String> {
+            Ok(())
+        }
+        fn input(&mut self, key: DocumentKey) -> Result<(), String> {
+            self.0.received.borrow_mut().push(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn terminal_background_failure_and_stale_wake_do_not_steal_input() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let ports = Rc::new(RefCell::new(Vec::new()));
+        let launches = ports.clone();
+        let files = FileStore::new(|_, _| panic!("unexpected upload"), |_| false);
+        let services = DesktopServices::from(files).with_terminal(move |loc| {
+            assert_eq!(loc.cwd.as_deref(), root.to_str());
+            assert!(loc.cols > 0 && loc.rows > 0);
+            let port = Rc::new(Port::default());
+            launches.borrow_mut().push(port.clone());
+            Box::new(Pending(port))
+        });
+        let model = desktop_with_files(
+            None,
+            Some(dir.path()),
+            "codex/fixture".into(),
+            |_| panic!("catalog"),
+            None,
+            services,
+            |_| panic!("submitted"),
+        )
+        .unwrap();
+        let mut ui = Session::new(model, 1280., 740.);
+        assert!(ports.borrow().is_empty());
+        assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+        for key in ["terminal-toggle", "terminal-new"] {
+            assert!(ui.input(key, Input::Activate));
+            ui.poll_local(|| {});
+            assert_eq!(ui.take_focus(), Some("terminal"));
+        }
+        let first = ports.borrow()[0].clone();
+        let second = ports.borrow()[1].clone();
+        first.next.replace(Some(Err("startup failed".into())));
+        first.ready.take().unwrap().wake();
+        ui.poll_local(|| {});
+        assert!(ui.node("terminal-error").is_none());
+        assert_eq!(ui.take_focus(), None);
+        let key = DocumentKey::Paste("second only".into());
+        assert!(ui.input("terminal", Input::DocumentKey(key.clone())));
+        assert_eq!(*second.received.borrow(), [key]);
+        assert!(first.received.borrow().is_empty());
+        let late = second.ready.take().unwrap();
+        assert!(ui.input("terminal-close", Input::Activate));
+        assert!(second.closed.get(), "startup job retained a closed tab");
+        assert_eq!(
+            ui.node("terminal-error").unwrap().control.name(),
+            "startup failed"
+        );
+        assert!(ui.input("terminal-hide", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("draft"));
+        late.wake();
+        ui.poll_local(|| {});
+        assert_eq!(ui.take_focus(), None);
+        assert!(ui.node("terminal").is_none());
+        assert!(
+            matches!(&ui.node("draft").unwrap().control,Control::Editor{value,..} if value=="keep 🍊")
+        );
+        drop(ui);
+        assert!(first.closed.get());
+    }
+}

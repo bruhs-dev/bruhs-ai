@@ -5,56 +5,11 @@ use gpui::{hsla, px, rgb, App, FontFeatures, Global, Hsla, Pixels, Rgba, SharedS
 use std::collections::BTreeMap;
 use std::sync::Arc;
 mod fonts;
-mod palettes;
+
+pub use crate::tokens::*;
 pub use fonts::{
     label_text, set_font_families, set_text_layout, show_composer_context, wrap_code, FontFace,
 };
-pub use palettes::{Palette, ThemeFamily};
-
-/// bruhs label/UI face (web: `Monaspace Argon`).
-pub const UI_FONT_FAMILY: &str = "Monaspace Argon";
-/// Argon instanced 4% wider (`wdth` 104) for the web's `text-label-sm` /
-/// `text-button-sm`, whose `letter-spacing: .025em` gpui cannot express:
-/// the advance matches Chrome's tracked 12px text exactly.
-pub const UI_SMALL_FONT_FAMILY: &str = "Monaspace Argon Tracked";
-/// bruhs body/code face (web: `Monaspace Neon`).
-pub const CODE_FONT_FAMILY: &str = "Monaspace Neon";
-/// bruhs heading face (web: `text-h2` = `Monaspace Xenon`).
-pub const HEADING_FONT_FAMILY: &str = "Monaspace Xenon";
-
-// Shared size scale (docs/ui-standards.md), from shadcn's dense Sidebar and
-// menu sizes. Call sites use these names, never raw numbers, so an
-// interface density setting can change them in one place.
-/// Minimum target in platform points for touch controls, independent of text scale.
-pub const TOUCH_TARGET_PT: f32 = 44.0;
-/// Default control: buttons, inputs in bars and menus, menu and list rows
-/// (shadcn `h-8`).
-pub const CONTROL_PX: f32 = 32.0;
-/// Compact control: icon toggles in bars and headers (shadcn `size-7`).
-pub const CONTROL_SM_PX: f32 = 28.0;
-/// Actions inside rows and cards.
-pub const CONTROL_XS_PX: f32 = 24.0;
-/// A control row with the setting name above its current value.
-pub const CONTROL_DETAIL_PX: f32 = 40.0;
-/// Inside padding for standard text and select fields.
-pub const FIELD_PADDING_X_PX: f32 = 10.0;
-/// Every icon inside a control (shadcn `size-4`).
-pub const ICON_PX: f32 = 16.0;
-/// Icons that decorate 13 to 14px text that is not clickable.
-pub const ICON_INLINE_PX: f32 = 14.0;
-/// Icons that decorate 12px text that is not clickable.
-pub const ICON_INLINE_SM_PX: f32 = 12.0;
-/// Icons beside 12px text inside a chip or button, such as the composer's
-/// model and branch chips (shadcn `xs` Button: `size-3`).
-pub const ICON_XS_PX: f32 = 12.0;
-
-pub const APP_SMALL_TEXT_SIZE_PX: f32 = 12.0;
-pub const APP_UI_TEXT_SIZE_PX: f32 = 13.0;
-pub const APP_BODY_TEXT_SIZE_PX: f32 = 13.0;
-pub const APP_INPUT_TEXT_SIZE_PX: f32 = 14.0;
-pub const APP_HEADER_HEIGHT_PX: f32 = 44.0;
-pub const APP_CONTROL_HEIGHT_PX: f32 = CONTROL_PX;
-pub const APP_COMPACT_CONTROL_HEIGHT_PX: f32 = CONTROL_SM_PX;
 
 /// OpenType tabular numerals, like Tailwind `tabular-nums`: only the feature
 /// changes, so the text keeps its Monaspace face (bruhs is all mono).
@@ -214,7 +169,7 @@ color_tokens! {
     /// pandan-300 — Auth command / subtle success foreground
     pandan_300 = palette_color(0x7fcc6e, 0x245521);
     /// pandan-400 — Success indicator
-    pandan_400 = palette_color(0x5ab44a, 0x286924);
+    pandan_400 = palette_color(PANDAN_400_DARK, 0x286924);
     /// pandan-500 — Strong success
     pandan_500 = palette_color(0x3f9931, 0x287124);
 
@@ -226,7 +181,7 @@ color_tokens! {
     /// lychee-200 — Soft error badge text
     lychee_200 = palette_color(0xfcc6c4, 0x742426);
     /// lychee-300 — Diff removal / destructive hover foreground
-    lychee_300 = palette_color(0xf8a09c, 0x8f2930);
+    lychee_300 = palette_color(LYCHEE_300_DARK, 0x8f2930);
     /// lychee-400 — Error indicator
     lychee_400 = palette_color(0xf06b65, 0xa03138);
     /// lychee-500 — Strong error
@@ -242,9 +197,9 @@ color_tokens! {
     /// durian-200 — Muted warning text
     durian_200 = palette_color(0xf6dd8c, 0x5c3c04);
     /// durian-300 — Warning icon/text
-    durian_300 = palette_color(0xf0c450, 0x705009);
+    durian_300 = palette_color(DURIAN_300_DARK, 0x705009);
     /// durian-400 — Warning indicator
-    durian_400 = palette_color(0xe9aa1e, 0x7f5707);
+    durian_400 = palette_color(DURIAN_400_DARK, 0x7f5707);
     /// durian-500 — Warning surface
     durian_500 = palette_color(0xcd8e0d, 0x89600a);
 
@@ -331,26 +286,6 @@ color_tokens! {
 // =====================================================================
 // The app theme
 // =====================================================================
-
-/// Palette used by the native desktop surfaces and controls.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Ord,
-    PartialOrd,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeMode {
-    Light,
-    #[default]
-    Dark,
-}
 
 /// Literal RGBA values for the selected appearance of an imported theme.
 pub type ColorRoles = Arc<BTreeMap<String, [u8; 4]>>;

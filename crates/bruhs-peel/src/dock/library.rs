@@ -1,0 +1,337 @@
+use super::*;
+use bruhs_models::logic::knowledge_library::Index;
+use bruhs_models::{KnowledgeDocument, PersonProfile, SourceClip};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+mod editor;
+mod handoff;
+
+pub trait KnowledgeStorage: Send + Sync {
+    fn store(&self, path: &Path) -> Result<bruhs_models::AttachmentMeta, &'static str>;
+    fn open(&self, id: &str) -> Result<(), &'static str>;
+    fn remove(&self, ids: &[String]);
+}
+mod knowledge;
+mod load;
+mod people;
+
+pub(crate) struct Documents {
+    documents: Vec<KnowledgeDocument>,
+    sources: Vec<SourceClip>,
+    document_index: Index,
+    source_index: Index,
+}
+
+type Relationships = Arc<std::collections::HashMap<String, Arc<bruhs_models::RelationshipProfile>>>;
+
+pub(crate) enum Content {
+    Knowledge(Documents),
+    People(Vec<Arc<PersonProfile>>, Relationships),
+}
+
+#[derive(Clone)]
+pub(crate) enum Edit {
+    Ask,
+    Editor(editor::Command),
+    Knowledge(knowledge::Edit),
+    People(people::Edit),
+    Reload,
+    Loaded(Result<Arc<Content>, ()>),
+}
+
+fn edit(event: Edit) -> Action {
+    action(Event::Library(event))
+}
+
+#[derive(Default)]
+pub(crate) struct Library {
+    pub(crate) source: Option<PathBuf>,
+    pub(crate) writable: bool,
+    pub(crate) storage: Option<Arc<dyn KnowledgeStorage>>,
+    editor: Option<editor::Editor>,
+    editor_id: u64,
+    knowledge: knowledge::State,
+    people: people::State,
+    status: Status,
+    linked: Option<String>,
+}
+
+impl Library {
+    pub(super) fn available(&self) -> bool {
+        self.source.is_some()
+    }
+}
+
+impl Page {
+    pub(crate) fn library(self) -> bool {
+        matches!(self, Self::Knowledge | Self::People)
+    }
+}
+
+const READ: Key = "library-read";
+
+#[derive(Default)]
+enum Status {
+    #[default]
+    Closed,
+    Reading,
+    Ready,
+    Failed,
+    SavedUnreadable,
+}
+
+impl Library {
+    pub(crate) fn leave(&mut self, cx: &mut Context<Action>) {
+        cx.cancel(READ);
+        cx.cancel(editor::TARGETS);
+        *self = Self {
+            source: self.source.take(),
+            writable: self.writable,
+            storage: self.storage.take(),
+            editor_id: self.editor_id,
+            ..Self::default()
+        };
+    }
+
+    fn reveal(&mut self, page: Page, id: &str, cx: &mut Context<Action>) -> bool {
+        match page {
+            Page::People => self.people.open_person(id, cx),
+            Page::Knowledge => self.knowledge.open_document(id, cx),
+            _ => false,
+        }
+    }
+
+    fn fetch(&mut self, page: Page, cx: &mut Context<Action>) {
+        let Some(path) = self.source.clone() else {
+            return;
+        };
+        self.status = Status::Reading;
+        cx.latest(READ, move || {
+            edit(Edit::Loaded(load::read(&path, page).map(Arc::new)))
+        });
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn library_cancel(&self) -> Option<Action> {
+        if !matches!(self.dock.library.status, Status::Ready) {
+            return None;
+        }
+        match self.dock.page {
+            Page::People => self.dock.library.people.cancel(),
+            Page::Knowledge => self.dock.library.knowledge.cancel(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn open_library_record(
+        &mut self,
+        page: Page,
+        id: &str,
+        cx: &mut Context<Action>,
+    ) -> Result<(), String> {
+        if !page.library() || !self.dock.library.available() {
+            return Err("The saved workspace is unavailable.".into());
+        }
+        if id.trim().is_empty() || id.chars().any(char::is_control) {
+            return Err("The link has no valid record ID.".into());
+        }
+        if self.dock.open() {
+            return Err("Close the current dialog before following this link.".into());
+        }
+        if self.dock.page == page && matches!(self.dock.library.status, Status::Ready) {
+            let library = &mut self.dock.library;
+            if !library.reveal(page, id, cx) {
+                return Err("The linked record is unavailable.".into());
+            }
+            library.linked = None;
+            self.compact_detail = true;
+            return Ok(());
+        }
+        self.open_library(page, cx);
+        let library = &mut self.dock.library;
+        if !matches!(library.status, Status::Reading) {
+            library.fetch(page, cx);
+        }
+        library.linked = Some(id.to_owned());
+        Ok(())
+    }
+
+    pub(super) fn open_library(&mut self, page: Page, cx: &mut Context<Action>) {
+        if !self.dock.library.available() || !page.library() {
+            return;
+        }
+        if self.panel.overlay {
+            self.close_panel(cx);
+        }
+        self.details = None;
+        self.dock.agenda.drawer = false;
+        self.compact_detail = true;
+        if self.dock.page != page {
+            self.dock.library.leave(cx);
+            self.dock.page = page;
+            self.dock.library.fetch(page, cx);
+        }
+        cx.focus("library-chat");
+    }
+
+    pub(super) fn library_event(&mut self, event: Edit, cx: &mut Context<Action>) {
+        let page = self.dock.page;
+        if !page.library() {
+            return;
+        }
+        let library = &mut self.dock.library;
+        if library.editing() && !matches!(event, Edit::Editor(_)) {
+            return;
+        }
+        match event {
+            Edit::Ask if page == Page::Knowledge && matches!(library.status, Status::Ready) => {
+                self.ask_knowledge(cx)
+            }
+            Edit::Editor(cmd)
+                if library.writable
+                    && (library.editing() || cmd.page() == page)
+                    && matches!(library.status, Status::Ready) =>
+            {
+                library.linked = None;
+                library.edit(cmd, cx)
+            }
+            Edit::Loaded(result) if matches!(library.status, Status::Reading) => {
+                let Ok(data) = result else {
+                    library.status = Status::Failed;
+                    cx.focus("library-reload");
+                    return;
+                };
+                library.status = Status::Ready;
+                match (page, data.as_ref()) {
+                    (Page::People, Content::People(..)) => library.people.load(data, cx),
+                    (Page::Knowledge, Content::Knowledge(_)) => library.knowledge.load(data, cx),
+                    _ => {
+                        library.status = Status::Failed;
+                        cx.focus("library-reload");
+                        return;
+                    }
+                }
+                if let Some(id) = library.linked.take() {
+                    if !library.reveal(page, &id, cx) {
+                        library.linked = Some(id);
+                        cx.focus("library-reload");
+                    }
+                }
+            }
+            Edit::Reload if !matches!(library.status, Status::Reading) => {
+                library.fetch(page, cx);
+                cx.focus("library-chat");
+            }
+            Edit::People(event)
+                if page == Page::People && matches!(library.status, Status::Ready) =>
+            {
+                library.linked = None;
+                library.people.update(event, cx)
+            }
+            Edit::Knowledge(event)
+                if page == Page::Knowledge && matches!(library.status, Status::Ready) =>
+            {
+                library.linked = None;
+                library.knowledge.update(event, cx)
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn library_sidebar(&self) -> View<Action> {
+        let library = &self.dock.library;
+        if !matches!(library.status, Status::Ready) {
+            return spacer();
+        }
+        match self.dock.page {
+            Page::Knowledge => library.knowledge.sidebar(),
+            Page::People => library.people.sidebar(),
+            _ => spacer(),
+        }
+    }
+
+    pub(crate) fn library_view(&self, compact: bool, bounds: Rect) -> View<Action> {
+        let library = &self.dock.library;
+        let people = self.dock.page == Page::People;
+        let with_sidebar = self.visible && !compact;
+        let width = bounds.width
+            - 32.
+            - if with_sidebar {
+                f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+            } else {
+                0.
+            };
+        let bar = row([
+            self.dock_back(compact),
+            heading("library-title", if people { "People" } else { "Knowledge" }),
+            button("library-reload", "Refresh", edit(Edit::Reload))
+                .enabled(!matches!(library.status, Status::Reading))
+                .width(72),
+            button("library-chat", "Chat", action(Event::Chat)).width(48),
+        ])
+        .height(if compact { 44 } else { 32 })
+        .center_items();
+        let body = match library.status {
+            Status::Ready if people => library.people.view(width, with_sidebar, library.writable),
+            Status::Ready => library.knowledge.view(
+                width,
+                with_sidebar,
+                knowledge::Access {
+                    writable: library.writable,
+                    files: library.storage.is_some(),
+                    ask: self.can_append_workspace_prompt(),
+                },
+            ),
+            Status::SavedUnreadable => label(
+                "library-error",
+                "Saved, but the workspace could not be reopened. Refresh to check it.",
+            ),
+            Status::Failed => label(
+                "library-error",
+                "Couldn’t read the saved workspace. Check the file and refresh.",
+            ),
+            _ => label("library-loading", "Reading the saved workspace…"),
+        };
+        let mut parts = vec![
+            bar,
+            label(
+                "library-source",
+                if !library.writable {
+                    "Saved workspace · Read only"
+                } else {
+                    "Saved workspace"
+                },
+            )
+            .height(24),
+        ];
+        if matches!(library.status, Status::Ready) && library.linked.is_some() {
+            let message = if people {
+                "Linked person unavailable. Refresh to retry."
+            } else {
+                "Linked document unavailable. Refresh to retry."
+            };
+            parts.push(
+                label("library-error", message)
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        ..Default::default()
+                    })
+                    .height(40),
+            );
+        }
+        parts.push(body);
+        let pane = column(parts).padding_xy(16, 6);
+        row(with_sidebar
+            .then(|| self.sidebar(false))
+            .into_iter()
+            .chain([pane]))
+        .gap(0)
+    }
+}
+
+#[cfg(test)]
+mod tests;

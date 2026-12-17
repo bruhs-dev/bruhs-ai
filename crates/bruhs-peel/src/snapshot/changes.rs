@@ -1,0 +1,214 @@
+use super::{History, Role, StoredMessage};
+use crate::{appearance, panel::Event, Action};
+use bruhs_ui::diff::{changed_file_count, changed_files, turn_label, ChangedFile, FILE_PREVIEW};
+use peel::{Rgb, TextAction, TextBuffer};
+use std::{cell::OnceCell, rc::Rc, sync::Arc};
+
+pub(crate) struct Change {
+    pub message: usize,
+    prompt: Option<usize>,
+    pub label: String,
+    pub files: usize,
+    summary: OnceCell<Vec<ChangedFile>>,
+}
+
+impl History {
+    pub(crate) fn changes(&self) -> &[Change] {
+        self.changes.get_or_init(|| {
+            let mut turns = Vec::new();
+            let mut user = None;
+            for (message, item) in self.messages.iter().enumerate() {
+                match Role::parse_lossy(&item.role) {
+                    Role::User => user = Some(message),
+                    Role::Tool => {}
+                    Role::Assistant => {
+                        let files = changed_file_count(&item.tool_calls, self.root.as_deref());
+                        if files != 0 {
+                            let prompt = user.take();
+                            turns.push(Change {
+                                summary: OnceCell::new(),
+                                message,
+                                prompt,
+                                label: turn_label(prompt.map_or("", |i| &self.messages[i].content)),
+                                files,
+                            });
+                        }
+                    }
+                }
+            }
+            turns
+        })
+    }
+
+    pub(crate) fn change_prompt(&self, turn: &Change) -> &str {
+        turn.prompt.map_or("", |i| &self.messages[i].content)
+    }
+
+    pub(crate) fn change_source(&self, index: usize) -> Arc<StoredMessage> {
+        self.messages[index].data.clone()
+    }
+
+    pub(super) fn refresh_changes(&mut self) {
+        let Some(turns) = self.changes.get_mut() else {
+            return;
+        };
+        let [.., prompt, answer] = self.messages.as_slice() else {
+            return;
+        };
+        let message = self.messages.len() - 1;
+        if turns.last().is_some_and(|t| t.message == message) {
+            turns.pop();
+        }
+        let files = changed_file_count(&answer.tool_calls, self.root.as_deref());
+        if files > 0 {
+            turns.push(Change {
+                summary: OnceCell::new(),
+                message,
+                prompt: Some(message - 1),
+                label: turn_label(&prompt.content),
+                files,
+            });
+        }
+    }
+}
+
+impl StoredMessage {
+    pub(crate) fn edits(&self) -> &[bruhs_models::logic::transcript::ToolCall] {
+        &self.tool_calls
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CardAction {
+    Fold,
+    More,
+}
+
+#[derive(Default)]
+pub(super) struct Card {
+    open: Option<bool>,
+    all: bool,
+}
+
+impl History {
+    pub(crate) fn actions(&self) -> Rc<[TextAction<Action>]> {
+        self.actions.get().cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn toggle_card(&mut self, index: usize, action: CardAction) {
+        let latest = self
+            .messages
+            .iter()
+            .rposition(|m| Role::parse_lossy(&m.role) == Role::Assistant);
+        let Some(message) = self.messages.get_mut(index) else {
+            return;
+        };
+        let card = &mut message.card;
+        match action {
+            CardAction::Fold => card.open = Some(!card.open.unwrap_or(latest == Some(index))),
+            CardAction::More => {
+                card.open = Some(true);
+                card.all = !card.all;
+            }
+        }
+        self.invalidate();
+    }
+}
+
+impl Change {
+    pub(super) fn append_card(
+        &self,
+        history: &History,
+        owner: u64,
+        latest: bool,
+        text: &mut TextBuffer,
+        actions: &mut Vec<TextAction<Action>>,
+    ) {
+        let message = &history.messages[self.message];
+        let card = &message.card;
+        let files = self
+            .summary
+            .get_or_init(|| changed_files(&message.tool_calls, history.root.as_deref()));
+        let open = card.open.unwrap_or(latest);
+        let title = format!(
+            "{} changed file{}",
+            self.files,
+            if self.files == 1 { "" } else { "s" }
+        );
+        let action = |kind| Event::Card(owner, self.message, kind);
+        let review = || Event::OpenDiff(owner, self.message);
+        let link = |text: &TextBuffer, start: usize, name: String, event| {
+            TextAction::new(
+                start..text.snapshot().utf16_len(),
+                name,
+                Action::Panel(event),
+            )
+        };
+        let theme = appearance::theme();
+        let base = peel::TextStyle {
+            background: Some(theme.surface),
+            ..appearance::small_label()
+        };
+        let ink = |rgb| peel::TextStyle {
+            foreground: Some(Rgb::from_hex(rgb)),
+            ..base
+        };
+        let primary = peel::TextStyle {
+            foreground: theme.body.foreground,
+            ..base
+        };
+        let counts = |text: &mut TextBuffer, plus: usize, minus: usize| {
+            text.push_styled(&format!("  +{plus}"), ink(0x7fcc6e));
+            text.push_styled(&format!(" −{minus}"), ink(0xf8a09c));
+        };
+        text.push("\n\n");
+        text.set_paragraph(Some(peel::Paragraph {
+            line_height: 28,
+            ..Default::default()
+        }));
+        let start = text.snapshot().utf16_len();
+        text.push_styled(if open { "  ⌄  " } else { "  ›  " }, base);
+        text.push_styled(&title, primary);
+        counts(
+            text,
+            files.iter().map(|f| f.additions).sum(),
+            files.iter().map(|f| f.deletions).sum(),
+        );
+        actions.push(link(text, start, title, action(CardAction::Fold)));
+        text.push_styled("    ", base);
+        let at = text.snapshot().utf16_len();
+        text.push_styled("Open diff", primary);
+        actions.push(link(text, at, "Open diff".into(), review()));
+        if open {
+            for file in files
+                .iter()
+                .take(if card.all { files.len() } else { FILE_PREVIEW })
+            {
+                text.push_styled("\n", base);
+                let at = text.snapshot().utf16_len();
+                text.push_styled(
+                    if file.added { "  A  " } else { "  M  " },
+                    ink(if file.added { 0x5ab44a } else { 0xe9aa1e }),
+                );
+                let path = file.path.replace(['\r', '\n'], " ");
+                let split = path.rfind('/').map_or(0, |i| i + 1);
+                text.push_styled(&path[..split], base);
+                text.push_styled(&path[split..], primary);
+                counts(text, file.additions, file.deletions);
+                actions.push(link(text, at, format!("Open diff for {path}"), review()));
+            }
+            if files.len() > FILE_PREVIEW {
+                let label = if card.all {
+                    "Show fewer files".into()
+                } else {
+                    format!("Show {} more", files.len() - FILE_PREVIEW)
+                };
+                text.push_styled("\n  ", base);
+                let at = text.snapshot().utf16_len();
+                text.push_styled(&label, primary);
+                actions.push(link(text, at, label, action(CardAction::More)));
+            }
+        }
+        text.set_paragraph(None);
+    }
+}

@@ -1,12 +1,8 @@
 //! A text view's source, its parsed document and its selection.
 
-use gpui::{actions, App, ClipboardItem, Context, Global, KeyBinding, WeakEntity};
-
 use std::rc::Rc;
 
 use super::document::{parse_html, parse_markdown, Document};
-
-actions!(text_view, [CopySelection]);
 
 /// What the source text is written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,24 +25,18 @@ pub struct TextViewState {
     document: Rc<Document>,
     /// Where a selection was started and where it now ends.
     pub(super) selection: Option<(TextPosition, TextPosition)>,
+    #[cfg(feature = "gpui")]
     pub(super) selecting: bool,
 }
 
 impl TextViewState {
-    pub fn markdown(source: &str, _cx: &mut Context<'_, Self>) -> Self {
-        Self::new(TextFormat::Markdown, source)
-    }
-
-    pub fn html(source: &str, _cx: &mut Context<'_, Self>) -> Self {
-        Self::new(TextFormat::Html, source)
-    }
-
-    fn new(format: TextFormat, source: &str) -> Self {
+    pub fn new(format: TextFormat, source: &str) -> Self {
         Self {
             format,
             source: source.to_string(),
             document: Rc::new(parse(format, source)),
             selection: None,
+            #[cfg(feature = "gpui")]
             selecting: false,
         }
     }
@@ -59,27 +49,8 @@ impl TextViewState {
         &self.document
     }
 
-    /// Show `source`. The whole text is parsed again: a streamed document
-    /// always matches one parsed fresh, and parsing is cheap next to laying
-    /// the text out.
-    pub fn set_text(&mut self, source: &str, cx: &mut Context<'_, Self>) {
-        if self.replace(source) {
-            cx.notify();
-        }
-    }
-
-    /// Append `more` to the source, as a stream does.
-    pub fn push_str(&mut self, more: &str, cx: &mut Context<'_, Self>) {
-        if more.is_empty() {
-            return;
-        }
-        let source = format!("{}{more}", self.source);
-        self.set_text(&source, cx);
-    }
-
-    /// [`Self::set_text`] without notifying, for a view syncing its own state
-    /// while it renders. Returns whether anything changed.
-    pub(super) fn replace(&mut self, source: &str) -> bool {
+    /// Parse a changed source and preserve selection across unchanged content.
+    pub fn replace(&mut self, source: &str) -> bool {
         if source == self.source {
             return false;
         }
@@ -107,6 +78,13 @@ impl TextViewState {
         }
         self.clamp_selection();
         true
+    }
+
+    /// Set a directed selection, rejecting out-of-bounds and split UTF-8 positions.
+    pub fn select(&mut self, anchor: TextPosition, head: TextPosition) -> bool {
+        self.selection = Some((anchor, head));
+        self.clamp_selection();
+        self.selection.is_some()
     }
 
     fn clamp_selection(&mut self) {
@@ -174,12 +152,6 @@ impl TextViewState {
         out
     }
 
-    pub fn clear_selection(&mut self, cx: &mut Context<'_, Self>) {
-        if self.selection.take().is_some() {
-            cx.notify();
-        }
-    }
-
     /// Whether `other` parsed to the same document.
     #[cfg(any(test, feature = "test-support"))]
     pub fn parsed_content_eq(&self, other: &Self) -> bool {
@@ -192,64 +164,6 @@ fn parse(format: TextFormat, source: &str) -> Document {
         TextFormat::Markdown => parse_markdown(source),
         TextFormat::Html => parse_html(source),
     }
-}
-
-/// The one text view in the app whose selection is live: selecting in
-/// another clears it, as a browser keeps one selection per page.
-#[derive(Default)]
-struct ActiveSelection(Option<WeakEntity<TextViewState>>);
-
-impl Global for ActiveSelection {}
-
-pub(super) fn make_active(state: &gpui::Entity<TextViewState>, cx: &mut App) {
-    let previous = cx
-        .try_global::<ActiveSelection>()
-        .and_then(|active| active.0.clone());
-    if let Some(previous) = previous.and_then(|weak| weak.upgrade()) {
-        if previous != *state {
-            previous.update(cx, |previous, cx| previous.clear_selection(cx));
-        }
-    }
-    cx.set_global(ActiveSelection(Some(state.downgrade())));
-}
-
-/// The app's text selection.
-pub struct TextSelection;
-
-impl TextSelection {
-    /// The text selected in any text view of the app, or an empty string.
-    pub fn selected_text(_window: &mut gpui::Window, cx: &mut App) -> String {
-        Self::current(cx)
-    }
-
-    fn current(cx: &App) -> String {
-        cx.try_global::<ActiveSelection>()
-            .and_then(|active| active.0.clone())
-            .and_then(|weak| weak.upgrade())
-            .map(|state| state.read(cx).selected_text())
-            .unwrap_or_default()
-    }
-}
-
-/// Bind ⌘C / Ctrl-C to copy the selected text. Fields that edit text bind
-/// their own copy deeper in the key context, so theirs wins while one has
-/// focus.
-pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-c", CopySelection, Some("Root")),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-c", CopySelection, Some("Root")),
-    ]);
-    let copy = |cx: &mut App| {
-        let text = TextSelection::current(cx);
-        if !text.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
-    };
-    cx.on_action(move |_: &CopySelection, cx: &mut App| copy(cx));
-    // A focused field with nothing selected passes its ⌘C on.
-    cx.on_action(move |_: &crate::input::Copy, cx: &mut App| copy(cx));
 }
 
 #[cfg(test)]

@@ -1,0 +1,44 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn:
+    id: "paste"
+- assertVisible: "Review"
+- inputText: "${MAESTRO_BRUHS_OFFER}"
+- tapOn: "Review"
+- assertVisible: "Pair with this computer[?]"
+- assertVisible: ".*localhost:[0-9]+.*"
+- assertNotVisible: ".*#pair=.*"
+- tapOn:
+    id: "pair"
+- extendedWaitUntil:
+    visible: ".*Orchard planning.*"
+    timeout: 20000
+- tapOn: ".*Orchard planning.*"
+- assertNotVisible: ".*Private desktop draft.*"
+- tapOn: "View active terminal"
+- extendedWaitUntil:
+    visible: ".*Synthetic console ready.*"
+    timeout: 20000
+- assertNotVisible: ".*Private local scrollback.*"
+- tapOn:
+    id: "terminal-input"
+- inputText: "orchard"
+- tapOn:
+    id: "terminal-send"
+- extendedWaitUntil:
+    visible: ".*Text received without Enter.*"
+    timeout: 15000
+- tapOn:
+    id: "terminal-enter"
+- extendedWaitUntil:
+    visible: ".*Enter received.*"
+    timeout: 15000
+- tapOn:
+    id: "terminal-interrupt"
+- extendedWaitUntil:
+    visible: ".*Interrupt received.*"
+    timeout: 15000
+- tapOn:
+    id: "terminal-back"
+- assertVisible: "View active terminal"

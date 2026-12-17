@@ -5,7 +5,8 @@ use crate::views::model_browser::{self, Browser, Favorites, FAVORITES};
 use bruhs_models::delivery::writer_catalog::WriterCatalog;
 use bruhs_models::runtime_models::{
     cursor_effort_groups, highlighted_id, listed_models, model_variant_label, order_cursor_efforts,
-    reanchor_highlight, replace_listing, third_party_model_maker, ModelChoice, RuntimeModels,
+    rank_model_matches, reanchor_highlight, replace_listing, third_party_model_maker, ModelChoice,
+    RuntimeModels,
 };
 use bruhs_ui::press::on_press_view;
 use bruhs_ui::zoom::px;
@@ -56,89 +57,11 @@ pub(super) const MODEL_PICKER_ROW_TEXT_SIZE_PX: f32 = 12.0;
 pub(super) const MODEL_PICKER_LABEL_TEXT_SIZE_PX: f32 = theme::APP_UI_TEXT_SIZE_PX;
 pub(super) const MODEL_PICKER_EMPTY_LABEL: &str = "No models match. Enter a provider/model ID.";
 
-/// A typed provider/model choice, or the current custom model while searching,
-/// unless it is already one of the `listed` rows.
-pub fn custom_model_match(query: &str, current: &str, listed: &[ModelChoice]) -> Option<String> {
-    let typed = bruhs_models::agent::custom_model_selection(query.trim());
-    let candidate = typed.or_else(|| {
-        let hay = current.to_lowercase();
-        query
-            .split_whitespace()
-            .all(|word| hay.contains(&word.to_lowercase()))
-            .then(|| current.parse().ok())
-            .flatten()
-    })?;
-    (!listed.iter().any(|model| model.id == candidate.as_str())).then(|| candidate.into_inner())
-}
+pub use bruhs_models::runtime_models::custom_model_match;
 
 #[cfg(test)]
 pub fn filter_models_like_web(models: &[ModelChoice], query: &str) -> Vec<ModelChoice> {
     rank_model_matches(models, query, &Default::default())
-}
-
-fn rank_model_matches(
-    models: &[ModelChoice],
-    query: &str,
-    favorites: &Favorites,
-) -> Vec<ModelChoice> {
-    let query = query.to_lowercase();
-    let words: Vec<_> = query.split_whitespace().collect();
-    if words.is_empty() {
-        return models.to_vec();
-    }
-    let query = words.join(" ");
-    let mut ranked: Vec<_> = models
-        .iter()
-        .filter_map(|model| {
-            let fields = [
-                model.label.to_lowercase(),
-                model.id.to_lowercase(),
-                provider_label(model.provider).to_lowercase(),
-                model.provider.as_str().to_owned(),
-            ];
-            let score = if fields[..2].contains(&query) {
-                0
-            } else {
-                let mut total = 1;
-                for word in &words {
-                    total += fields
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, field)| {
-                            model_search_score(field, word).map(|score| score + index)
-                        })
-                        .min()?;
-                }
-                total
-            };
-            let favorite = favorites.contains(&model_browser::favorite_key(&model.id));
-            Some((score, !favorite, model))
-        })
-        .collect();
-    ranked.sort_by_key(|&(score, not_favorite, _)| (score, not_favorite));
-    ranked
-        .into_iter()
-        .map(|(_, _, model)| model.clone())
-        .collect()
-}
-
-fn model_search_score(field: &str, word: &str) -> Option<usize> {
-    if field == word {
-        return Some(0);
-    }
-    if field.starts_with(word) {
-        return Some(4);
-    }
-    if field.contains(word) {
-        return Some(8);
-    }
-    if word.contains('/') || word.chars().count() < 3 {
-        return None;
-    }
-    let mut chars = field.chars();
-    word.chars()
-        .all(|letter| chars.any(|candidate| letter == candidate))
-        .then_some(32)
 }
 
 fn model_picker_shortcut(index: usize) -> Option<Div> {

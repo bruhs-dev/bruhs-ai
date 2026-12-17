@@ -31,6 +31,7 @@ def main() -> int:
     invocation = {"case": case, "workspace": str(workspace), "pid": os.getpid(), "session": session,
                   "sandbox": next((arg.removeprefix("--sandbox=") for arg in arguments if arg.startswith("--sandbox=")), None),
                   "resume": requested_session,
+                  "model": next((arg.removeprefix("--model=") for arg in arguments if arg.startswith("--model=")), None),
                   "effort": next((json.loads(arg.split("=", 2)[2]) for arg in reversed(arguments)
                                   if arg.startswith("--config=model_reasoning_effort=")), None)}
     with Path(os.environ["BRUHS_FIXTURE_LOG"]).open("a", encoding="utf-8") as handle:

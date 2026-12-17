@@ -1,29 +1,30 @@
-//! Text fields: single-line [`Input`] and multi-line [`Textarea`], their
-//! states, events and editing actions.
-//!
-//! A field's state ([`InputState`], [`TextareaState`]) holds the text, the
-//! selection and the undo history; the component draws it. Typing, IME
-//! composition and the platform's text services go through gpui's
-//! [`gpui::EntityInputHandler`]. Edits the person makes report
-//! [`InputEvent::Change`]; [`EditorState::set_value`] never does.
-
+//! Shared composer projections and editing operations.
+//! The platform controls bind the same operations to native input events.
+pub use peel::edit;
+#[cfg(feature = "gpui")]
 mod actions;
-mod code_fence;
-mod core;
+pub mod code_fence;
+#[cfg(feature = "gpui")]
 mod element;
+#[cfg(feature = "gpui")]
 mod fence_header;
-mod language;
-mod list;
-mod list_layout;
-mod markdown;
+pub mod language;
+pub mod list;
+pub mod list_layout;
+pub mod markdown;
+#[cfg(feature = "gpui")]
 mod state;
+#[cfg(feature = "gpui")]
 mod text_layout;
+#[cfg(feature = "gpui")]
 mod view;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpui"))]
 use gpui::Pixels;
+#[cfg(feature = "gpui")]
 use gpui::{App, FocusHandle, Global, WeakFocusHandle, Window};
 
+#[cfg(feature = "gpui")]
 pub use actions::{
     composer_format_action, Backspace, Copy, Cut, Delete, DeleteToBeginningOfLine,
     DeleteToEndOfLine, DeleteToNextWordEnd, DeleteToPreviousWordStart, Enter, Escape, IndentInline,
@@ -32,12 +33,15 @@ pub use actions::{
     SelectLeft, SelectRight, SelectToEnd, SelectToEndOfLine, SelectToNextWordEnd,
     SelectToPreviousWordStart, SelectToStart, SelectToStartOfLine, SelectUp, Undo, CONTEXT,
 };
+#[cfg(feature = "gpui")]
 pub use state::{
     EditorState, FieldKind, InputContentType, InputEvent, InputState, MultiLine, SingleLine,
     TextareaState,
 };
+#[cfg(feature = "gpui")]
 pub use view::{EditorField, Input, Sizable, Size, Textarea};
 
+#[cfg(feature = "gpui")]
 pub(crate) fn highlight_snippet(
     lang_tag: &str,
     code: &str,
@@ -56,11 +60,14 @@ pub(crate) fn highlight_snippet(
 }
 
 /// Every field's focus handle, so the app can ask whether one has focus.
+#[cfg(feature = "gpui")]
 #[derive(Default)]
 struct Fields(Vec<WeakFocusHandle>);
 
+#[cfg(feature = "gpui")]
 impl Global for Fields {}
 
+#[cfg(feature = "gpui")]
 pub(crate) fn register_field(focus: &FocusHandle, cx: &mut App) {
     let fields = cx.default_global::<Fields>();
     fields.0.retain(|weak| weak.upgrade().is_some());
@@ -68,11 +75,13 @@ pub(crate) fn register_field(focus: &FocusHandle, cx: &mut App) {
 }
 
 /// Window helpers for text fields.
+#[cfg(feature = "gpui")]
 pub trait WindowExt {
     /// Whether a text field has focus (so plain keys type rather than act).
     fn has_focused_input(&mut self, cx: &App) -> bool;
 }
 
+#[cfg(feature = "gpui")]
 impl WindowExt for Window {
     fn has_focused_input(&mut self, cx: &App) -> bool {
         cx.try_global::<Fields>().is_some_and(|fields| {
@@ -86,11 +95,12 @@ impl WindowExt for Window {
 }
 
 /// Bind the fields' editing keys.
+#[cfg(feature = "gpui")]
 pub fn init(cx: &mut App) {
     actions::bind_keys(cx);
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpui"))]
 mod tests {
     use super::*;
     use gpui::prelude::*;

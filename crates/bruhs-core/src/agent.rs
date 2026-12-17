@@ -42,7 +42,10 @@ pub(crate) use providers::ProcessGroup;
 pub(crate) use providers::{
     claude_usage_metadata, opencode_executable, unattended_environment, unattended_shell_confined,
 };
-pub use providers::{claude_uses_api_key, health, writer_catalog, writer_catalog_for_project};
+pub use providers::{
+    claude_uses_api_key, health, writer_catalog, writer_catalog_for_project,
+    writer_catalog_for_provider,
+};
 
 /// The models `provider`'s CLI reports for `project`, cached for a few
 /// minutes. Runtimes that cannot list models return an empty list.
@@ -415,6 +418,7 @@ pub enum QueryEvent {
         input: serde_json::Value,
         tool_use_id: Option<String>,
         can_answer: bool,
+        ticket: Option<PermissionTicket>,
     },
     /// Files the user submitted with a question answer in this turn.
     QuestionFiles(Vec<bruhs_models::logic::attachments::UploadedFile>),
@@ -555,10 +559,17 @@ struct TurnOwner {
     turn: u64,
 }
 
+/// Locally identifies one provider request. A provider can reuse its string
+/// ID after cancellation or in a different turn. This identity never goes
+/// onto the wire.
+#[derive(Clone, Debug)]
+pub struct PermissionTicket(Arc<()>);
+
 /// A permission prompt the CLI is blocked on, keyed by its request id.
 /// Generic over the responder only so tests can build one without a CLI.
 struct PendingPermission<R = claude_sdk_rs::PermissionResponder> {
     owner: TurnOwner,
+    ticket: PermissionTicket,
     input: serde_json::Value,
     can_answer: bool,
     question_files: Vec<question_files::QuestionFile>,
@@ -568,6 +579,43 @@ struct PendingPermission<R = claude_sdk_rs::PermissionResponder> {
 
 type PermissionMap<R = claude_sdk_rs::PermissionResponder> = HashMap<String, PendingPermission<R>>;
 type Permissions = Arc<RwLock<PermissionMap>>;
+
+fn pending_question<'a, R>(
+    requests: &'a PermissionMap<R>,
+    thread: &ThreadId,
+    request_id: &str,
+    ticket: Option<&PermissionTicket>,
+) -> Result<&'a PendingPermission<R>, PermissionResolveError> {
+    requests
+        .get(request_id)
+        .filter(|r| {
+            r.can_answer
+                && &r.owner.thread_id == thread
+                && ticket.is_none_or(|seen| Arc::ptr_eq(&seen.0, &r.ticket.0))
+        })
+        .ok_or(PermissionResolveError::UnknownRequest)
+}
+
+fn take_tool<R>(
+    requests: &mut PermissionMap<R>,
+    request_id: &str,
+    ticket: Option<&PermissionTicket>,
+) -> Result<PendingPermission<R>, PermissionResolveError> {
+    let request = requests
+        .get(request_id)
+        .ok_or(PermissionResolveError::UnknownRequest)?;
+    if ticket.is_some_and(|seen| !Arc::ptr_eq(&seen.0, &request.ticket.0)) {
+        return Err(PermissionResolveError::UnknownRequest);
+    }
+    if request.can_answer {
+        return Err(PermissionResolveError::Question(
+            "Send an answer to this question.",
+        ));
+    }
+    requests
+        .remove(request_id)
+        .ok_or(PermissionResolveError::UnknownRequest)
+}
 
 /// Drop the prompts `owner` raised: they can no longer be answered once its
 /// CLI is gone. Prompts of a newer turn on the same thread are kept.
@@ -686,20 +734,16 @@ impl AgentOrchestrator {
         if providers::resolve_permission(request_id, &decision) {
             return Ok(());
         }
-        let pending = {
-            let mut requests = self.permissions.write().await;
-            if requests
-                .get(request_id)
-                .is_some_and(|request| request.can_answer)
-            {
-                return Err(PermissionResolveError::Question(
-                    "Send an answer to this question.",
-                ));
-            }
-            requests
-                .remove(request_id)
-                .ok_or(PermissionResolveError::UnknownRequest)?
-        };
+        self.resolve_tool(request_id, None, decision).await
+    }
+
+    pub(crate) async fn resolve_tool(
+        &self,
+        request_id: &str,
+        ticket: Option<&PermissionTicket>,
+        decision: PermissionDecision,
+    ) -> Result<(), PermissionResolveError> {
+        let pending = take_tool(&mut *self.permissions.write().await, request_id, ticket)?;
         let decision = match decision {
             PermissionDecision::Allow => claude_sdk_rs::PermissionDecision::Allow {
                 updated_input: Some(pending.input),
@@ -722,7 +766,7 @@ impl AgentOrchestrator {
         request_id: &str,
         reply: bruhs_models::logic::user_question::QuestionReply,
     ) -> Result<(), PermissionResolveError> {
-        self.answer_question_from(thread_id, request_id, reply, None)
+        self.answer_question_from(thread_id, request_id, reply, None, None)
             .await
     }
 
@@ -732,16 +776,14 @@ impl AgentOrchestrator {
         request_id: &str,
         reply: bruhs_models::logic::user_question::QuestionReply,
         device: Option<bruhs_models::Uuid>,
+        ticket: Option<&PermissionTicket>,
     ) -> Result<(), PermissionResolveError> {
         use bruhs_models::logic::user_question::{answered_input, QuestionReply};
         use claude_sdk_rs::PermissionDecision::{Allow, Deny};
 
         let (mut pending, decision, selected) = {
             let mut requests = self.permissions.write().await;
-            let request = requests
-                .get(request_id)
-                .filter(|pending| &pending.owner.thread_id == thread_id && pending.can_answer)
-                .ok_or(PermissionResolveError::UnknownRequest)?;
+            let request = pending_question(&requests, thread_id, request_id, ticket)?;
             let (decision, selected) = match reply {
                 QuestionReply::Answer { answers } => {
                     let input = answered_input(&request.input, &answers, |question, ids| {
@@ -3815,6 +3857,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn permission_ticket_rejects_reused_ids_and_questions_without_consuming_them() {
+        let make = || PermissionTicket(Arc::new(()));
+        let ticket = make();
+        let mut pending = PermissionMap::from([(
+            "same-id".into(),
+            PendingPermission {
+                owner: TurnOwner {
+                    thread_id: ThreadId::new_v4(),
+                    turn: 2,
+                },
+                ticket: ticket.clone(),
+                input: serde_json::json!({"file_path":"b"}),
+                can_answer: false,
+                question_files: vec![],
+                events: mpsc::channel(1).0,
+                responder: (),
+            },
+        )]);
+        assert!(matches!(
+            take_tool(&mut pending, "same-id", Some(&make())),
+            Err(PermissionResolveError::UnknownRequest)
+        ));
+        let thread = pending["same-id"].owner.thread_id.clone();
+        assert!(pending_question(&pending, &thread, "same-id", Some(&ticket)).is_err());
+        pending.get_mut("same-id").unwrap().can_answer = true;
+        assert!(pending_question(&pending, &thread, "same-id", Some(&make())).is_err());
+        assert!(pending_question(&pending, &ThreadId::new_v4(), "same-id", Some(&ticket)).is_err());
+        assert!(pending_question(&pending, &thread, "same-id", Some(&ticket)).is_ok());
+        assert!(matches!(
+            take_tool(&mut pending, "same-id", Some(&ticket)),
+            Err(PermissionResolveError::Question(_))
+        ));
+        pending.get_mut("same-id").unwrap().can_answer = false;
+        assert_eq!(
+            take_tool(&mut pending, "same-id", Some(&ticket))
+                .unwrap()
+                .input["file_path"],
+            "b"
+        );
+        assert!(pending.is_empty());
+    }
+
     /// An abandoned turn's producer may tear down after the next turn on the
     /// thread has started. It must release only what it created itself: the
     /// newer turn's permission prompt, session and background tasks stay.
@@ -3860,6 +3945,7 @@ mod tests {
                 id.into(),
                 PendingPermission {
                     owner: owner.clone(),
+                    ticket: PermissionTicket(Arc::new(())),
                     input: serde_json::Value::Null,
                     can_answer: false,
                     question_files: Vec::new(),

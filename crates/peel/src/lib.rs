@@ -1,0 +1,96 @@
+//! Peel is a retained Rust UI runtime. A view describes controls, and actions
+//! mutate the model. The same [Session] accepts input from tests and AppKit.
+//!
+//! ```
+//! use peel::*;
+//! struct Counter(u32);
+//! impl App for Counter {
+//!     type Action = ();
+//!     fn view(&self) -> View<()> {
+//!         column([label("value", self.0.to_string()), button("add", "Add", ())])
+//!     }
+//!     fn update(&mut self, (): (), _: &mut Context<()>) { self.0 += 1; }
+//! }
+//! let mut ui = Session::new(Counter(0), 300., 200.);
+//! ui.input("add", Input::Activate);
+//! assert_eq!(ui.model().0, 1);
+//! ```
+pub mod edit;
+#[cfg(all(
+    feature = "native",
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
+mod search;
+mod style;
+pub use style::*;
+mod text;
+pub use text::*;
+mod drawing;
+pub use drawing::*;
+mod scene;
+pub use scene::*;
+mod list;
+mod runtime;
+mod view;
+pub use list::*;
+pub use runtime::*;
+pub use view::*;
+
+#[cfg(all(target_os = "macos", feature = "native"))]
+mod macos;
+
+mod web;
+pub use web::{WebAppearance, WebOptions, WebSession};
+
+#[cfg(all(target_os = "ios", feature = "native"))]
+mod ios;
+
+#[cfg(all(target_os = "ios", feature = "native"))]
+/// Write a user-selected text fragment to the system pasteboard on the UI thread.
+pub fn copy_text(text: &str) {
+    objc2_foundation::MainThreadMarker::new().expect("copy from a UI action");
+    let value = objc2_foundation::NSString::from_str(text);
+    // SAFETY: The caller is on the main thread and the setter copies its input.
+    unsafe { objc2_ui_kit::UIPasteboard::generalPasteboard().setString(Some(&value)) };
+}
+
+#[cfg(all(target_os = "linux", feature = "native"))]
+mod linux;
+#[cfg(all(target_os = "windows", feature = "native"))]
+mod windows;
+
+/// Open one window on the main thread. Headless builds return an error.
+pub fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> std::io::Result<()> {
+    #[cfg(all(target_os = "macos", feature = "native"))]
+    {
+        macos::run(title, width, height, model)
+    }
+    #[cfg(all(target_os = "ios", feature = "native"))]
+    {
+        ios::run(title, width, height, model)
+    }
+    #[cfg(all(target_os = "linux", feature = "native"))]
+    {
+        linux::run(title, width, height, model)
+    }
+    #[cfg(all(target_os = "windows", feature = "native"))]
+    {
+        windows::run(title, width, height, model)
+    }
+    #[cfg(not(all(
+        any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ),
+        feature = "native"
+    )))]
+    {
+        let _ = (title, width, height, model);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Peel requires a supported platform and the native feature",
+        ))
+    }
+}

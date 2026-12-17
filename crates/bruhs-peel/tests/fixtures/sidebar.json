@@ -1,0 +1,54 @@
+{
+  "cases": {
+    "clear-search": {
+      "active_thread_id": "native-thread-000000",
+      "sidebar_order_ids": 512,
+      "sidebar_order_sha256": "2740796bf459a8324ec33bf3f1d8b85fa59d2cc4fd79fa858e4c5e61fba7d362",
+      "sidebar_query": "",
+      "sidebar_visible": true
+    },
+    "hide-sidebar": {
+      "active_thread_id": "native-thread-000000",
+      "sidebar_order_ids": 512,
+      "sidebar_order_sha256": "2740796bf459a8324ec33bf3f1d8b85fa59d2cc4fd79fa858e4c5e61fba7d362",
+      "sidebar_query": "",
+      "sidebar_visible": false
+    },
+    "previous-thread-wrap": {
+      "active_thread_id": "native-thread-000511",
+      "sidebar_order_ids": 512,
+      "sidebar_order_sha256": "2740796bf459a8324ec33bf3f1d8b85fa59d2cc4fd79fa858e4c5e61fba7d362",
+      "sidebar_query": "",
+      "sidebar_visible": true
+    },
+    "redraw": {
+      "active_thread_id": "native-thread-000000",
+      "sidebar_order_ids": 512,
+      "sidebar_order_sha256": "2740796bf459a8324ec33bf3f1d8b85fa59d2cc4fd79fa858e4c5e61fba7d362",
+      "sidebar_query": "",
+      "sidebar_visible": true
+    },
+    "search-hit": {
+      "active_thread_id": "native-thread-000000",
+      "sidebar_order_ids": 1,
+      "sidebar_order_sha256": "4f33b965807577084be288ce4adc765a6ddf9868142ec65fedfe52e04ad4a72b",
+      "sidebar_query": "quartz",
+      "sidebar_visible": true
+    },
+    "search-miss": {
+      "active_thread_id": "native-thread-000000",
+      "sidebar_order_ids": 0,
+      "sidebar_order_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "sidebar_query": "no-native-title-matches-this-query",
+      "sidebar_visible": true
+    },
+    "show-sidebar": {
+      "active_thread_id": "native-thread-000000",
+      "sidebar_order_ids": 512,
+      "sidebar_order_sha256": "2740796bf459a8324ec33bf3f1d8b85fa59d2cc4fd79fa858e4c5e61fba7d362",
+      "sidebar_query": "",
+      "sidebar_visible": true
+    }
+  },
+  "threads": 512
+}

@@ -1,0 +1,9 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn: "Advanced"
+- assertVisible: ".*private relay is configured.*"
+- tapOn: "Private relay"
+- assertVisible: "Remove relay"
+- assertNotVisible: ".*ssssssssssssssss.*"
+- stopApp

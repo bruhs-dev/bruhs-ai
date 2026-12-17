@@ -285,53 +285,17 @@ pub(super) struct SettingsHit {
     selector: Option<SharedString>,
 }
 
-pub(super) fn normalize_search(text: &str) -> String {
-    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
-    text.nfkd()
-        .filter(|c| !is_combining_mark(*c))
-        .flat_map(char::to_lowercase)
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+pub(super) use bruhs_models::logic::settings_search::normalize_search;
 
 impl SettingsHit {
     fn rank(&self, query: &str, section_label: &str) -> Option<u8> {
-        let titles: Vec<_> = std::iter::once(self.title.as_ref())
-            .chain(self.source_title.as_deref())
-            .map(normalize_search)
-            .collect();
-        if titles.iter().any(|t| t == query) {
-            return Some(0);
-        }
-        if titles.iter().any(|t| t.starts_with(query)) {
-            return Some(1);
-        }
-        if titles.iter().any(|t| t.contains(query)) {
-            return Some(2);
-        }
-        if titles
-            .iter()
-            .any(|t| query.split_whitespace().all(|word| t.contains(word)))
-        {
-            return Some(3);
-        }
-        let terms = normalize_search(&format!(
-            "{} {} {} {}",
-            titles.join(" "),
-            section_label,
-            self.section.label(),
-            self.keywords
-        ));
-        if terms.contains(query) {
-            Some(4)
-        } else {
-            query
-                .split_whitespace()
-                .all(|word| terms.contains(word))
-                .then_some(5)
-        }
+        bruhs_models::logic::settings_search::rank(
+            query,
+            &self.title,
+            self.source_title.as_deref(),
+            [section_label, self.section.label()],
+            &self.keywords,
+        )
     }
 }
 
@@ -1530,11 +1494,9 @@ impl Workspace {
                             "recording transcription speakers people whisper diarize".into()
                         }
                         // Not drawn on the page, but search still finds it.
-                        SettingsSection::Inbox => format!(
-                            "{} mail gmail outlook calendar google microsoft accounts events sync",
-                            bruhs_models::inbox_accounts::INBOX_DESCRIPTION
-                        )
-                        .into(),
+                        SettingsSection::Inbox => {
+                            bruhs_models::logic::settings_search::inbox_keywords().into()
+                        }
                         SettingsSection::Labs => "experiments experimental features".into(),
                         SettingsSection::Archived => "archived threads restore unarchive chats".into(),
                         SettingsSection::Backup => format!("{} restore choose file password encrypted archive keychain saved logins keys app tokens meeting audio browser sign-ins bruhsbak", section.description()).into(),

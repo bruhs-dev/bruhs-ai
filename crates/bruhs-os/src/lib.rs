@@ -4,13 +4,18 @@
 //! ([`power`]), and self-removing temporary files and
 //! folders ([`temp`]).
 //!
-//! Each module replaces a third-party crate with the same results
+//! The optional `state-file` feature provides cross-process version checks
+//! and locking for local workspace saves.
+//!
+//! Directory, language and temporary file helpers replace third-party crates with the same results
 //! (`directories`, `which`, `sys-locale`, `tempfile`); `bench/dep-parity` and
 //! `bench/native-parity` check them against those crates.
 
 pub mod dirs;
 pub mod locale;
 pub mod power;
+#[cfg(feature = "state-file")]
+pub mod state_file;
 pub mod temp;
 pub mod which;
 

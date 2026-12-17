@@ -54,7 +54,7 @@ there).
 
 ## Bug reports
 
-The site and apps link to [the Bruhs AI report form](https://report.bruhs.dev/bruhs-ai). The [shared reporting app](https://github.com/bryantleft/bruhs/tree/main/apps/report) owns this domain, the form and its Vercel deployment. The [shared API](https://github.com/bryantleft/bruhs/tree/main/apps/api#bug-reports) stores submissions in Convex. Existing bookmarks under `/reports/<project>` redirect to the reporting service.
+The site and apps link to [the Bruhs AI report form](https://report.bruhs.dev/bruhs-ai). The [shared reporting app](https://github.com/bruhs-dev/bruhs/tree/main/apps/report) owns this domain, the form and its Vercel deployment. The [shared API](https://github.com/bruhs-dev/bruhs/tree/main/apps/api#bug-reports) stores submissions in Convex. Existing bookmarks under `/reports/<project>` redirect to the reporting service.
 
 ## Downloads
 

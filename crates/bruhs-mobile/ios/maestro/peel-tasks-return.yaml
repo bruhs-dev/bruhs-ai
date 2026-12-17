@@ -1,0 +1,32 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- assertVisible:
+    id: "task-pending"
+- tapOn:
+    id: "tasks-refresh"
+- tapOn: ".*Review task.*"
+- tapOn:
+    id: "task-review"
+- assertVisible: "Request 1 of 1"
+- tapOn:
+    id: "tasks-back"
+- tapOn:
+    id: "task-ack"
+- assertNotVisible:
+    id: "task-pending"
+- tapOn:
+    id: "tasks-back"
+- tapOn:
+    id: "task-new"
+- tapOn:
+    id: "task-title"
+- inputText: "Orchard review"
+- tapOn:
+    id: "task-prompt"
+- inputText: "Check the orchard"
+- tapOn:
+    id: "task-create"
+- assertVisible: ".*Orchard review.*"
+- tapOn:
+    id: "tasks-back"

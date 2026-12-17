@@ -135,6 +135,34 @@ fn roots_links_and_scoped_routes() {
     }
 }
 #[test]
+fn outbox_retry_requires_an_unoccupied_sequence_or_an_exact_reservation() {
+    let mut s = session();
+    let c = command();
+    let other = Uuid::new_v4();
+    let accepted = MobileCommandOutcome::Accepted { queued: false };
+    let pending = MobileCommandOutcome::Pending;
+    for (id, sequence, outcome, can_retry) in [
+        (other, 6, accepted.clone(), true),
+        (other, 6, pending.clone(), false),
+        (other, 7, accepted.clone(), false),
+        (c.id, 6, accepted.clone(), false),
+        (c.id, 7, pending, true),
+        (c.id, 7, accepted, false),
+        (c.id, 7, MobileCommandOutcome::Unconfirmed, false),
+    ] {
+        s.last_command = Some(MobileCommandReceipt {
+            id,
+            sequence,
+            outcome,
+        });
+        assert_eq!(
+            recover_delivery(Some(&c), &s).permits_exact_retry(),
+            can_retry
+        );
+    }
+}
+
+#[test]
 fn receipt_binding_gates_and_edited_drafts() {
     let mut s = session();
     let c = command();

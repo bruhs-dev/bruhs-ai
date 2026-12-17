@@ -1,0 +1,26 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn:
+    id: "advanced"
+- tapOn:
+    id: "private-relay"
+- tapOn:
+    id: "relay-address"
+- inputText: "https://orchard.invalid"
+- tapOn:
+    id: "relay-enter-token"
+- tapOn: "Cancel"
+- tapOn:
+    id: "relay-enter-token"
+- tapOn:
+    id: "relay-token"
+- inputText: "${MAESTRO_BRUHS_OFFER}"
+- tapOn: "Review"
+- assertVisible: ".*orchard[.]invalid.*"
+- assertNotVisible: ".*ssssssssssssssss.*"
+- tapOn:
+    id: "relay-save"
+- assertVisible:
+    id: "private-relay"
+- stopApp

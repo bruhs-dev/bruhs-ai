@@ -5,9 +5,7 @@ use crate::{
     app_state::{spawn_tokio, DesktopState},
     assets, theme,
 };
-use bruhs_core::{
-    AgentTurn, OrchestratorEvent, PermissionDecision, QueryEvent, SkillRef, TaskStatus, UsageInfo,
-};
+use bruhs_core::{AgentTurn, SkillRef, TaskStatus, UsageInfo};
 use bruhs_models::agent::provider_for_model_id;
 use bruhs_models::agent::AgentProvider;
 #[cfg(test)]
@@ -40,9 +38,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
 
 // --- Actions ---
 actions!(
@@ -86,7 +83,9 @@ pub(crate) use mobile::mobile_label;
 mod prompt_suggestion;
 mod question_prompt;
 pub(crate) mod response_stream;
-mod restart;
+#[cfg(test)]
+use bruhs_desktop::turn::desktop_permission_request_from_raw;
+use bruhs_desktop::turn::{restart, AgentUiEvent, DesktopPermissionRequest};
 mod rich_response;
 pub(crate) mod screen_reader;
 mod secret_prompt;
@@ -155,33 +154,8 @@ struct ThreadHit {
     title: String,
 }
 
-/// The account `claude auth status` reported.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct ClaudeAccount {
-    user: Option<String>,
-    subscription_type: Option<String>,
-    auth_method: Option<String>,
-}
-
-/// Why the banner shows while signed out.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct SignedOut {
-    /// The status check itself failed (CLI missing, timed out, …).
-    error: Option<String>,
-    cli_missing: bool,
-    /// Guidance under the banner title (waiting for login, what failed).
-    message: Option<String>,
-    /// `claude auth login` is running.
-    login_in_flight: bool,
-}
-
-/// The Claude CLI login as last checked. Until the first check answers it
-/// reads as signed out, so the banner shows like the web's.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum DesktopAuthStatus {
-    SignedIn(ClaudeAccount),
-    SignedOut(SignedOut),
-}
+pub(crate) use bruhs_desktop::auth::DesktopAuthStatus;
+use bruhs_desktop::auth::LoginTiming;
 
 pub(crate) fn cli_health(
     cx: &App,
@@ -387,46 +361,9 @@ enum DesktopMermaidRender {
     Error(String),
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DesktopToolCall {
-    /// Bytes of assistant prose preceding this call. Older transcripts lack this boundary.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text_offset: Option<usize>,
-    pub id: String,
-    pub tool: String,
-    #[serde(default)]
-    pub input: serde_json::Value,
-    #[serde(default)]
-    pub output: Option<String>,
-    #[serde(default)]
-    pub is_error: bool,
-}
-
-impl bruhs_models::logic::tools::ToolCallView for DesktopToolCall {
-    fn tool_name(&self) -> &str {
-        &self.tool
-    }
-
-    fn input(&self) -> &serde_json::Value {
-        &self.input
-    }
-
-    fn has_output(&self) -> bool {
-        self.output.is_some()
-    }
-
-    fn is_error(&self) -> bool {
-        self.is_error
-    }
-}
-
-#[derive(Clone, Debug)]
-struct DesktopPermissionRequest {
-    id: String,
-    tool: String,
-    input: serde_json::Value,
-    can_answer: bool,
-}
+pub use bruhs_models::logic::transcript::{
+    fold_duration_label, turn_fold_label, ToolCall as DesktopToolCall,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DesktopDiffLineKind {
@@ -530,42 +467,6 @@ pub enum ThreadMessageAnswer {
     Failed(String),
     /// It left the queue before it ran.
     Removed,
-}
-
-enum AgentUiEvent {
-    SecretRequest(bruhs_models::secrets::SecretRequest),
-    SecretResolved(String),
-    /// The turn's agent asks about another thread; the workspace answers.
-    ThreadRequest(bruhs_models::thread_link::ThreadRequest),
-    Text(String),
-    Thinking(String),
-    ToolCall {
-        id: String,
-        tool: String,
-        input: serde_json::Value,
-    },
-    ToolResult {
-        tool_use_id: String,
-        content: String,
-        is_error: bool,
-    },
-    Usage(UsageInfo),
-    ResponseMedia(std::collections::BTreeMap<String, String>),
-    QuestionFiles(Vec<UploadedFile>),
-    Result {
-        result: String,
-        duration_ms: u64,
-        usage: UsageInfo,
-    },
-    PermissionRequest(DesktopPermissionRequest),
-    PermissionCancelled(String),
-    /// The provider announced the turn's session (`init`).
-    Session(String),
-    /// The saved session could not be resumed; the turn retries fresh.
-    SessionRejected,
-    QuotaBlocked(Option<i64>),
-    Error(String),
-    Done,
 }
 
 pub use bruhs_models::PermissionMode;
@@ -2385,49 +2286,12 @@ fn composer_focus_allowed_like_web(_is_streaming: bool) -> bool {
     true
 }
 
-/// Wall time of a finished turn, when both stamps exist.
 pub fn turn_duration_ms(msg: &Message) -> Option<u64> {
-    match (msg.started_at_ms, msg.completed_at_ms) {
-        (Some(start), Some(end)) if end > start => u64::try_from(end - start).ok(),
-        _ => msg.duration_ms,
-    }
-}
-
-/// Web `format::format_duration_ms`: `0.9s`, `12s`, `1m 12s`, `1h 2m`.
-pub fn fold_duration_label(ms: u64) -> String {
-    let secs = ms.to_f64_lossy() / 1000.0;
-    if secs < 10.0 {
-        format!("{secs:.1}s")
-    } else if secs < 60.0 {
-        format!("{}s", secs.round().to_u64_saturating())
-    } else if secs < 3600.0 {
-        let m = (secs / 60.0).floor().to_u64_saturating();
-        let s = (secs % 60.0).round().to_u64_saturating();
-        format!("{m}m {s}s")
-    } else {
-        let h = (secs / 3600.0).floor().to_u64_saturating();
-        let m = ((secs % 3600.0) / 60.0).floor().to_u64_saturating();
-        format!("{h}h {m}m")
-    }
-}
-
-/// Label of a settled turn's fold.
-pub fn turn_fold_label(duration_ms: Option<u64>, stopped: bool) -> String {
-    match (stopped, duration_ms) {
-        (true, Some(d)) => format!("You stopped after {}", fold_duration_label(d)),
-        (true, None) => "You stopped".to_string(),
-        (false, Some(d)) => format!("Worked for {}", fold_duration_label(d)),
-        (false, None) => "Worked".to_string(),
-    }
-}
-
-/// How a login waits: the login process runs while the auth status is
-/// polled, and whichever shows success first ends the wait.
-#[derive(Clone, Copy, Debug)]
-struct LoginTiming {
-    poll_interval: Duration,
-    poll_attempts: usize,
-    login_timeout: Duration,
+    bruhs_models::logic::transcript::duration_ms(
+        msg.started_at_ms,
+        msg.completed_at_ms,
+        msg.duration_ms,
+    )
 }
 
 #[cfg(test)]

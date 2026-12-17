@@ -1,0 +1,700 @@
+#[cfg(target_os = "ios")]
+#[path = "support/catalog.rs"]
+mod catalog;
+
+#[cfg(not(target_os = "ios"))]
+fn main() {
+    eprintln!("This check requires UIKit");
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "ios")]
+fn main() -> std::io::Result<()> {
+    std::thread::spawn(|| {
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            dispatch2::DispatchQueue::main().exec_async(|| {
+                match std::panic::catch_unwind(ios::check) {
+                    Ok(Some(layout)) => {
+                        println!("PEEL_UIKIT_PASS {layout}");
+                        std::process::exit(0);
+                    }
+                    Ok(None) => {}
+                    Err(_) => std::process::exit(1),
+                }
+            });
+        }
+        eprintln!("Timed out waiting for a presented window");
+        std::process::exit(2);
+    });
+    if std::env::args().any(|arg| arg == "--checks") {
+        return peel::run("Peel checks", 390, 844, ios::Review::default());
+    }
+    if std::env::args().any(|arg| arg == "--pairing") {
+        use bruhs_peel::companion::paired::{Catalog, Computer, Offer, Paired, Route, Source};
+        let app = Paired::new(|| panic!("unexpected vault access")).with_pairing(|source| {
+            let remote = matches!(source, Source::Paste);
+            Ok(Box::new(move || {
+                Ok(Some(Offer::new(
+                    "https://computer.invalid".into(),
+                    true,
+                    if remote { Route::Remote } else { Route::Local },
+                    move || {
+                        assert!(remote);
+                        assert_eq!(
+                            ios::SUBMITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+                            0
+                        );
+                        Ok(Computer::new("Computer".into(), || {
+                            Ok(Catalog::new(
+                                catalog::threads(),
+                                Default::default(),
+                                |_, _| unreachable!(),
+                            ))
+                        }))
+                    },
+                )))
+            }))
+        });
+        peel::run("Peel checks", 390, 844, app)
+    } else if std::env::args().any(|arg| arg == "--paired") {
+        use bruhs_peel::companion::paired::{Catalog, Computer, Failure, Paired};
+        let app = Paired::new(|| {
+            Ok(vec![Computer::new("Test laptop".into(), || {
+                let reads = std::sync::atomic::AtomicUsize::new(0);
+                let mut threads = catalog::threads();
+                threads[4].title = "Review the navigation changes".into();
+                Ok(Catalog::new(
+                    threads,
+                    ["phone-0".into()].into(),
+                    move |id, before| {
+                        let mut page = catalog::threads()
+                            .into_iter()
+                            .find(|t| t.id == id)
+                            .map(catalog::history)
+                            .ok_or(Failure::Unavailable)?;
+                        if let Some(index) = before {
+                            assert_eq!(index, 1);
+                            page.messages.truncate(1);
+                            let prompt = &mut page.messages[0];
+                            prompt.text = "Earlier question 👩🏽‍💻\n".repeat(120);
+                            prompt.full_bytes = prompt.text.len();
+                        } else {
+                            page.messages.remove(0);
+                            page.next_before = Some(1);
+                            let reply = &mut page.messages[0];
+                            reply.text.push_str(
+                                "\n\n1. Open **Settings** on your Mac.\n2. Select `Sharing & access` and pair again.\n\n- Keep both devices connected to the same wireless network while pairing.",
+                            );
+                            reply.full_bytes = reply.text.len();
+                            let tail = page.messages.last_mut().expect("fixture reply");
+                            let step = reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            tail.streaming = step == 0;
+                            if step > 0 {
+                                tail.text.push_str("\n\nFinished 🍊");
+                                tail.full_bytes = tail.text.len();
+                            }
+                        }
+                        Ok(page)
+                    },
+                ))
+            })])
+        });
+        peel::run("Peel checks", 390, 844, app)
+    } else if std::env::args().any(|arg| arg == "--companion") {
+        peel::run("Peel checks", 390, 844, catalog::sample())
+    } else {
+        peel::run("Peel checks", 390, 844, bruhs_peel::sidebar())
+    }
+}
+
+#[cfg(target_os = "ios")]
+mod ios {
+    use objc2::rc::Retained;
+    use objc2_foundation::{MainThreadMarker, NSIndexPath, NSRange, NSString};
+    use objc2_ui_kit::*;
+
+    fn control(view: &UIView, key: &str) -> Option<Retained<UIView>> {
+        view.subviews().to_vec().into_iter().find(|v| {
+            v.accessibilityIdentifier()
+                .is_some_and(|id| id.to_string() == key)
+        })
+    }
+
+    fn press(view: &UIView, key: &str) {
+        control(view, key)
+            .expect("visible button")
+            .downcast::<UIButton>()
+            .expect("button")
+            .sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+    }
+
+    #[derive(Default)]
+    pub struct Review {
+        marked: bool,
+        folded: bool,
+    }
+    impl peel::App for Review {
+        type Action = (u64, Option<bool>);
+
+        fn view(&self) -> peel::View<Self::Action> {
+            let rows = peel::Rows::new([
+                peel::Item::new(u64::MAX, "demo.rs").checked(self.marked),
+                peel::Item::new(1, "Other"),
+            ])
+            .expect("distinct review files");
+            peel::column([
+                peel::label("fold", if self.folded { "Closed" } else { "Open" }),
+                peel::list_box("review", "Files", rows, |id| (id, None))
+                    .on_check(|id, checked| (id, Some(checked))),
+            ])
+        }
+
+        fn update(&mut self, (id, mark): Self::Action, _: &mut peel::Context<Self::Action>) {
+            assert_eq!(id, u64::MAX);
+            if let Some(mark) = mark {
+                self.marked = mark;
+            } else {
+                self.folded = !self.folded;
+            }
+        }
+    }
+
+    fn check_review(root: &UIView) -> Option<&'static str> {
+        let table = control(root, "review")?
+            .downcast::<UITableView>()
+            .expect("file list");
+        let path = NSIndexPath::indexPathForRow_inSection(0, 0);
+        let button = || {
+            table.layoutIfNeeded();
+            let other = NSIndexPath::indexPathForRow_inSection(1, 0);
+            assert!(table
+                .cellForRowAtIndexPath(&other)
+                .expect("plain row")
+                .accessoryView()
+                .is_none());
+            table
+                .cellForRowAtIndexPath(&path)
+                .expect("review row")
+                .accessoryView()
+                .expect("accessory")
+                .downcast::<UIButton>()
+                .expect("review checkbox")
+        };
+        let status = || {
+            control(root, "fold")
+                .expect("fold label")
+                .downcast::<UILabel>()
+                .expect("label")
+                .text()
+                .expect("fold state")
+                .to_string()
+        };
+        assert!(!button().isSelected());
+        assert_eq!(status(), "Open");
+        button().sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+        assert!(button().isSelected());
+        assert_eq!(status(), "Open");
+        table
+            .delegate()
+            .expect("list delegate")
+            .tableView_didSelectRowAtIndexPath(&table, &path);
+        assert!(button().isSelected());
+        assert_eq!(status(), "Closed");
+        button().sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+        assert!(!button().isSelected());
+        assert_eq!(status(), "Closed");
+        Some("checks")
+    }
+
+    fn check_directory(root: &UIView) {
+        let list = |key| {
+            control(root, key)
+                .expect("visible list")
+                .downcast::<UITableView>()
+                .expect("table")
+        };
+        assert_eq!(list("working").numberOfRowsInSection(0), 2);
+        assert_eq!(list("results").numberOfRowsInSection(0), 3);
+        let threads = list("results");
+        threads.layoutIfNeeded();
+        let first = threads
+            .cellForRowAtIndexPath(&NSIndexPath::indexPathForRow_inSection(0, 0))
+            .expect("visible thread");
+        assert_eq!(threads.rowHeight(), 73.);
+        assert!(threads.indexPathForSelectedRow().is_none());
+        let children = first.contentView().subviews().to_vec();
+        assert!(children
+            .iter()
+            .filter_map(|v| v.downcast_ref::<UILabel>())
+            .any(|v| v
+                .text()
+                .is_some_and(|s| s.to_string() == "Update the guide")));
+        assert!(children
+            .iter()
+            .filter_map(|v| v.downcast_ref::<UIImageView>())
+            .any(|v| v.image().is_some()));
+        press(root, "filter");
+        press(root, "active");
+        assert!(control(root, "working").is_none());
+        assert_eq!(list("results").numberOfRowsInSection(0), 4);
+        press(root, "search-inbox");
+        let search = control(root, "search")
+            .expect("search")
+            .downcast::<UITextField>()
+            .expect("field");
+        search.setText(Some(&NSString::from_str("approval CAFÉ")));
+        search.sendActionsForControlEvents(UIControlEvents::EditingChanged);
+        let results = list("results");
+        assert_eq!(results.numberOfRowsInSection(0), 1);
+        results
+            .delegate()
+            .expect("table delegate")
+            .tableView_didSelectRowAtIndexPath(
+                &results,
+                &NSIndexPath::indexPathForRow_inSection(0, 0),
+            );
+        let state = control(root, "status")
+            .expect("status")
+            .downcast::<UILabel>()
+            .expect("label");
+        assert_eq!(state.text().expect("state").to_string(), "Needs approval");
+    }
+
+    fn check_thread_sidebar(root: &UIView) {
+        let sidebar = control(root, "thread-sidebar");
+        if root.bounds().size.width < 720. {
+            assert!(sidebar.is_none());
+            return;
+        }
+        let table = sidebar
+            .expect("wide sidebar")
+            .downcast::<UITableView>()
+            .expect("table");
+        table.layoutIfNeeded();
+        assert_eq!(table.bounds().size.width, 220.);
+        assert_eq!(table.numberOfRowsInSection(0), 5);
+        assert_eq!(
+            table
+                .indexPathForSelectedRow()
+                .expect("active thread")
+                .row(),
+            1
+        );
+        let path = NSIndexPath::indexPathForRow_inSection(4, 0);
+        let cell = table
+            .cellForRowAtIndexPath(&path)
+            .expect("visible last row");
+        assert_eq!(cell.bounds().size.height, 93.);
+        assert!(cell
+            .contentView()
+            .subviews()
+            .to_vec()
+            .iter()
+            .filter_map(|v| v.downcast_ref::<UILabel>())
+            .any(|label| label.numberOfLines() == 2
+                && label
+                    .text()
+                    .is_some_and(|s| s.to_string() == "Review the navigation changes")));
+    }
+
+    fn check_list(history: &UITextView, text: &str) {
+        let frame = history.frame();
+        let mut phone = frame;
+        phone.size.width = 380.;
+        history.setFrame(phone);
+        history.layoutIfNeeded();
+        let point = |start: usize| {
+            let units = isize::try_from(text[..start].encode_utf16().count()).expect("offset");
+            let pos = history
+                .positionFromPosition_offset(&history.beginningOfDocument(), units)
+                .expect("word position");
+            history.caretRectForPosition(&pos).origin
+        };
+        let caret = |word: &str| point(text.find(word).expect("word in list"));
+        let first = caret("Open Settings");
+        let second = caret("Select Sharing");
+        let pair = caret("pair again");
+        let again = caret("again.");
+        let start = text.find("Keep both").expect("bullet");
+        let bullet = point(start);
+        let rest = text[start..]
+            .match_indices(' ')
+            .map(|(offset, _)| point(start + offset + 1))
+            .find(|p| p.y > bullet.y + 1.)
+            .expect("wrapped bullet");
+        assert!(
+            (pair.y - second.y).abs() < 1.,
+            "GPUI fits pair on the first line"
+        );
+        assert!((again.y - second.y - 24.).abs() < 1.);
+        assert!((again.x - second.x).abs() < 1., "numbered continuation");
+        assert!((second.y - first.y - 28.).abs() < 1., "four point list gap");
+        assert!((rest.x - bullet.x).abs() < 1., "bullet continuation");
+        history.setFrame(frame);
+        history.layoutIfNeeded();
+    }
+
+    fn check_history(root: &UIView) -> bool {
+        thread_local! {
+            static READING: std::cell::Cell<Option<(NSRange, f64)>> = const { std::cell::Cell::new(None) };
+            static REFRESHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        let history = control(root, "history")
+            .expect("loaded transcript")
+            .downcast::<UITextView>()
+            .expect("document");
+        assert!(history.bounds().size.height > 0.);
+        assert!(
+            history.clipsToBounds(),
+            "messages must not cover the header"
+        );
+        let bottom = (history.contentSize().height - history.bounds().size.height).max(0.);
+        assert!(
+            history.contentOffset().y <= bottom + 1.,
+            "the document overscrolled its final line"
+        );
+        let text = history.text().to_string();
+        assert!(text.contains("Reviewed café 👩🏽‍💻."));
+        assert!(text.contains("See [details](https://example.org)"));
+        assert!(text.contains("Worked for 1m 1s"));
+        let refresh = control(root, "refresh")
+            .expect("refresh")
+            .downcast::<UIButton>()
+            .expect("button");
+        if control(root, "disconnect").is_some() {
+            if control(root, "earlier").is_some() {
+                if refresh.isEnabled() {
+                    check_list(&history, &text);
+                    assert!(!text.contains("Earlier question"));
+                    press(root, "earlier");
+                    assert!(!refresh.isEnabled());
+                }
+                return false;
+            }
+            assert_eq!(text.matches("Earlier question").count(), 120);
+            assert!(history.contentSize().height > history.bounds().size.height);
+            let selected = || {
+                let selected = history.selectedTextRange().expect("selection");
+                let location = history.offsetFromPosition_toPosition(
+                    &history.beginningOfDocument(),
+                    &selected.start(),
+                );
+                let len = history.offsetFromPosition_toPosition(&selected.start(), &selected.end());
+                NSRange::new(
+                    usize::try_from(location).expect("nonnegative position"),
+                    usize::try_from(len).expect("nonnegative length"),
+                )
+            };
+            if std::env::args().any(|arg| arg == "--follow") {
+                if !REFRESHED.get() {
+                    assert!(history.contentOffset().y < 1.);
+                    let jump = control(&history, "scroll-to-end")
+                        .expect("Jump to latest after loading earlier messages")
+                        .downcast::<UIButton>()
+                        .expect("button");
+                    assert!(!jump.isHidden());
+                    assert_eq!(
+                        jump.accessibilityLabel(MainThreadMarker::new().expect("main thread"))
+                            .expect("accessible jump label")
+                            .to_string(),
+                        "Jump to latest"
+                    );
+                    assert_eq!(jump.bounds().size.height, 44.);
+                    let mut offset = history.contentOffset();
+                    offset.y = bottom - 59.;
+                    history.setContentOffset(offset);
+                    assert!(jump.isHidden());
+                    offset.y = bottom - 61.;
+                    history.setContentOffset(offset);
+                    assert!(!jump.isHidden());
+                    assert!(jump.frame().origin.y >= offset.y);
+                    assert!(jump.frame().origin.y + 44. <= offset.y + history.bounds().size.height);
+                    jump.sendActionsForControlEvents(UIControlEvents::TouchUpInside);
+                    assert!((history.contentOffset().y - bottom).abs() <= 1.);
+                    assert!(jump.isHidden());
+                } else if refresh.isEnabled() {
+                    assert!(text.contains("Finished 🍊"));
+                    assert!(
+                        (history.contentOffset().y - bottom).abs() <= 2.,
+                        "completion left the end at {} of {bottom}",
+                        history.contentOffset().y
+                    );
+                }
+            } else if let Some((range, offset)) = READING.get() {
+                if !refresh.isEnabled() {
+                    return false;
+                }
+                assert!(text.contains("Finished 🍊"));
+                assert_eq!(selected(), range, "completion lost the selection");
+                assert_eq!(history.text().substringWithRange(range).to_string(), "👩🏽‍💻");
+                assert!(
+                    (history.contentOffset().y - offset).abs() <= 2.,
+                    "completion moved the reader from {offset} to {}",
+                    history.contentOffset().y
+                );
+            } else {
+                assert!(
+                    history.contentOffset().y < 1.,
+                    "earlier messages should be visible"
+                );
+                let (start, emoji) = text
+                    .match_indices("👩🏽‍💻")
+                    .nth(48)
+                    .expect("middle of earlier message");
+                let range = NSRange::new(
+                    text[..start].encode_utf16().count(),
+                    emoji.encode_utf16().count(),
+                );
+                let at = history
+                    .positionFromPosition_offset(
+                        &history.beginningOfDocument(),
+                        isize::try_from(range.location).expect("selection fits UITextInput"),
+                    )
+                    .expect("selection start");
+                let mut offset = history.contentOffset();
+                offset.y = history.caretRectForPosition(&at).origin.y - 60.;
+                assert!(offset.y > 0. && offset.y < bottom);
+                let end = history
+                    .positionFromPosition_offset(
+                        &at,
+                        isize::try_from(range.length).expect("short emoji"),
+                    )
+                    .expect("selection end");
+                let selection = history
+                    .textRangeFromPosition_toPosition(&at, &end)
+                    .expect("selectable emoji");
+                history.setSelectedTextRange(Some(&selection));
+                history.setContentOffset(offset);
+                assert_eq!(selected(), range);
+                READING.set(Some((range, history.contentOffset().y)));
+            }
+        }
+        if !REFRESHED.with(|flag| flag.replace(true)) {
+            press(root, "refresh");
+            assert!(!refresh.isEnabled());
+            return false;
+        }
+        if !refresh.isEnabled() {
+            return false;
+        }
+        if control(root, "disconnect").is_some() {
+            assert!(control(root, "pin").is_none());
+            press(root, "disconnect");
+            assert!(control(root, "history").is_none());
+            assert!(control(root, "results").is_none());
+            assert!(control(root, "computers").is_some());
+            return true;
+        }
+        press(root, "pin");
+        press(root, "back");
+        let results = control(root, "results")
+            .expect("return to results")
+            .downcast::<UITableView>()
+            .expect("table");
+        assert_eq!(results.numberOfRowsInSection(0), 1);
+        true
+    }
+
+    pub(super) static SUBMITS: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
+    fn check_pairing(root: &UIView) -> Option<&'static str> {
+        use std::sync::atomic::Ordering;
+        thread_local! {static STEP:std::cell::Cell<u8>=const {std::cell::Cell::new(0)};}
+        assert!(control(root, "problem").is_none());
+        STEP.with(|step| {
+            match step.get() {
+                0 => {
+                    let scan = control(root, "scan")?;
+                    for key in ["setup-title", "setup-caption", "wifi", "sharing", "access"] {
+                        assert!(
+                            !control(root, key).expect("visible label").isOpaque(),
+                            "{key} must let the window surface show through"
+                        );
+                    }
+                    assert_eq!(scan.bounds().size.height, 44.);
+                    assert!(control(root, "pairing-art")
+                        .expect("pairing art")
+                        .downcast::<UIImageView>()
+                        .expect("native image view")
+                        .image()
+                        .is_some());
+                    press(root, "scan");
+                }
+                1 | 2 => {
+                    let details = control(root, "pair-origin")?
+                        .downcast::<UITextView>()
+                        .expect("scrollable review");
+                    let text = details.text().to_string();
+                    assert!(
+                        text.contains("https://computer.invalid")
+                            && text.contains("only this computer")
+                    );
+                    assert!(details.bounds().size.height > 0.);
+                    assert_eq!(SUBMITS.load(Ordering::SeqCst), 0);
+                    if step.get() == 1 {
+                        assert!(text.contains("private QUIC"));
+                        press(root, "back");
+                        press(root, "advanced");
+                        assert!(control(root, "computers").is_some());
+                        press(root, "back");
+                        press(root, "paste");
+                    } else {
+                        assert!(text.contains("relay.bruhs.ai"));
+                        press(root, "pair");
+                        assert!(control(root, "pair").is_none());
+                    }
+                }
+                _ => {
+                    control(root, "directory")?;
+                    assert_eq!(SUBMITS.load(Ordering::SeqCst), 1);
+                    press(root, "disconnect");
+                    assert!(control(root, "scan").is_some());
+                    return Some("pairing");
+                }
+            }
+            step.set(step.get() + 1);
+            None
+        })
+    }
+
+    pub fn check() -> Option<&'static str> {
+        let mtm = MainThreadMarker::new().expect("main thread");
+        let app = UIApplication::sharedApplication(mtm);
+        let scene = app
+            .connectedScenes()
+            .anyObject()?
+            .downcast::<UIWindowScene>()
+            .ok()?;
+        let window = scene.keyWindow()?;
+        let root = window.rootViewController()?.view()?;
+        if std::env::args().any(|arg| arg == "--checks") {
+            return check_review(&root);
+        }
+        if std::env::args().any(|arg| arg == "--pairing") {
+            return check_pairing(&root);
+        }
+        if control(&root, "computers").is_some() {
+            assert!(control(&root, "error").is_none());
+            assert!(control(&root, "empty").is_none());
+            press(&root, "computers");
+            return None;
+        }
+        if let Some(hosts) = control(&root, "hosts") {
+            let hosts = hosts.downcast::<UITableView>().expect("computer table");
+            assert_eq!(hosts.numberOfRowsInSection(0), 1);
+            assert!(hosts.bounds().size.height > 0.);
+            hosts
+                .delegate()
+                .expect("delegate")
+                .tableView_didSelectRowAtIndexPath(
+                    &hosts,
+                    &NSIndexPath::indexPathForRow_inSection(0, 0),
+                );
+            return None;
+        }
+        if control(&root, "directory").is_some() {
+            check_directory(&root);
+            return None;
+        }
+        if control(&root, "history").is_some() {
+            let mode = if std::env::args().any(|arg| arg == "--follow") {
+                "paired-follow"
+            } else if control(&root, "disconnect").is_some() {
+                "paired"
+            } else {
+                "companion"
+            };
+            if mode != "companion" {
+                check_thread_sidebar(&root);
+            }
+            return check_history(&root).then_some(mode);
+        }
+        if control(&root, "unavailable").is_some() {
+            panic!("synthetic history did not load");
+        }
+        let table = control(&root, "threads")?
+            .downcast::<UITableView>()
+            .expect("thread list");
+        let compact = root.bounds().size.width < 680.;
+        assert_eq!(table.numberOfRowsInSection(0), 512);
+        assert!(table.bounds().size.height > 0.);
+        let insets = root.safeAreaInsets();
+        if compact {
+            let available = root.bounds().size.width - insets.left - insets.right;
+            assert_eq!(table.bounds().size.width, available - 24.);
+        } else {
+            assert_eq!(table.frame().origin.x, insets.left + 8.);
+            assert_eq!(table.bounds().size.width, 232.);
+        }
+        assert_eq!(table.rowHeight(), 70.);
+        assert_eq!(control(&root, "draft").is_none(), compact);
+        press(&root, "settled");
+        assert_eq!(table.numberOfRowsInSection(0), 384);
+        press(&root, "settled");
+        let filter = control(&root, "filter")
+            .expect("search field")
+            .downcast::<UITextField>()
+            .expect("text field");
+        filter.setText(Some(&NSString::from_str("101: CAFÉ")));
+        filter.sendActionsForControlEvents(UIControlEvents::EditingChanged);
+        assert_eq!(table.numberOfRowsInSection(0), 1);
+        let first = NSIndexPath::indexPathForRow_inSection(0, 0);
+        table
+            .delegate()
+            .expect("table delegate")
+            .tableView_didSelectRowAtIndexPath(&table, &first);
+        let draft = control(&root, "draft")
+            .expect("composer")
+            .downcast::<UITextView>()
+            .expect("editable view");
+        assert!(draft.isEditable());
+        draft.insertText(&NSString::from_str("- Test 🍊 日本語"));
+        draft.insertText(&NSString::from_str("\n"));
+        assert_eq!(draft.text().to_string(), "- Test 🍊 日本語\n- ");
+        let reply = control(&root, "reply")
+            .expect("reply")
+            .downcast::<UITextView>()
+            .expect("document");
+        assert!(!reply.isEditable() && reply.isSelectable());
+        assert!(reply
+            .text()
+            .to_string()
+            .contains("with Markdown, café and 日本語."));
+        if compact {
+            assert!(control(&root, "threads").is_none());
+            press(&root, "back");
+            let list = control(&root, "threads")
+                .expect("restored list")
+                .downcast::<UITableView>()
+                .expect("table");
+            assert_eq!(list.numberOfRowsInSection(0), 1);
+            list.delegate()
+                .expect("list delegate")
+                .tableView_didSelectRowAtIndexPath(&list, &first);
+        } else {
+            press(&root, "toggle");
+            assert!(control(&root, "threads").is_none());
+            press(&root, "toggle");
+            assert!(control(&root, "threads").is_some());
+        }
+        let stored = control(&root, "draft")
+            .expect("reopened composer")
+            .downcast::<UITextView>()
+            .expect("draft");
+        assert_eq!(stored.text().to_string(), "- Test 🍊 日本語\n- ");
+        if compact {
+            press(&root, "back");
+        }
+        press(&root, "new");
+        let fresh = control(&root, "draft")
+            .expect("new composer")
+            .downcast::<UITextView>()
+            .expect("draft");
+        assert_eq!(fresh.text().length(), 0);
+        assert!(control(&root, "hero").is_some());
+        assert!(control(&root, "reply").is_none());
+        Some(if compact { "compact" } else { "wide" })
+    }
+}

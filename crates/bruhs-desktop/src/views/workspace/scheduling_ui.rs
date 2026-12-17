@@ -83,17 +83,11 @@ impl Workspace {
         delta_minutes: i16,
         cx: &mut Context<'_, Self>,
     ) {
-        if let Some(rule) = self.scheduling_preferences.availability.first_mut() {
-            if adjust_start {
-                let start = (i32::from(rule.start_minute) + i32::from(delta_minutes))
-                    .clamp(0, i32::from(rule.end_minute.saturating_sub(15)));
-                rule.start_minute = u16::try_from(start).unwrap_or(rule.start_minute);
-            } else {
-                let end = (i32::from(rule.end_minute) + i32::from(delta_minutes))
-                    .clamp(i32::from(rule.start_minute + 15), 1_440);
-                rule.end_minute = u16::try_from(end).unwrap_or(rule.end_minute);
-            }
-            self.scheduling_preferences.updated_at_ms = EpochMs::now().as_millis();
+        if self.scheduling_preferences.adjust_availability(
+            adjust_start,
+            delta_minutes,
+            EpochMs::now().as_millis(),
+        ) {
             self.persist_and_notify(cx);
         }
     }

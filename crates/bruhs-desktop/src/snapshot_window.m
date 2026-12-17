@@ -92,6 +92,7 @@ char *bruhs_snapshot_control_text(SnapshotTarget target) {
 // Feedback is nonactivating, ignores clicks and respects Reduce Motion.
 void bruhs_snapshot_feedback(SnapshotTarget target, bool flash, bool animate, const uint8_t *bytes, size_t count) {
     @autoreleasepool {
+        if (![NSThread isMainThread]) return;
         NSScreen *primary = NSScreen.screens.firstObject;
         if (!primary) return;
         NSRect source = NSMakeRect(target.x, NSMaxY(primary.frame)-target.y-target.height,target.width,target.height);

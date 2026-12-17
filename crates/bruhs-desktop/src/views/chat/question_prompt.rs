@@ -8,6 +8,9 @@ use bruhs_ui::input::Textarea;
 use bruhs_ui::press::on_press_view;
 
 mod files;
+#[cfg(test)]
+#[path = "question_prompt/peel.rs"]
+mod peel_comparison;
 
 pub(super) struct QuestionPrompt {
     chat: WeakEntity<ChatView>,
@@ -80,9 +83,13 @@ impl ChatView {
         let request_id = request_id.to_owned();
         let id = request_id.clone();
         let generation = self.turn_generation;
+        let ticket = request.ticket.clone();
         let operation = state.runtime.spawn(async move {
             if let Some(device) = device {
                 app.answer_question_from_device(&thread, &id, reply, device)
+                    .await
+            } else if let Some(ticket) = ticket {
+                app.answer_reviewed_question(&thread, &id, &ticket, reply)
                     .await
             } else {
                 app.answer_question(&thread, &id, reply).await
@@ -743,6 +750,7 @@ mod tests {
                 input.set_value("Keep this draft", window, cx);
             });
             chat.apply_agent_event(AgentUiEvent::PermissionRequest(DesktopPermissionRequest {
+                ticket: None,
                 id: "question-fixture".into(),
                 tool: bruhs_models::logic::user_question::TOOL_NAME.into(),
                 input: json!({"questions": [
@@ -807,6 +815,7 @@ mod tests {
         cx.simulate_resize(size(px(640.0), px(480.0)));
         chat.update(cx, |chat, cx| {
             chat.apply_agent_event(AgentUiEvent::PermissionRequest(DesktopPermissionRequest {
+                ticket: None,
                 id: "shortcut-question-fixture".into(),
                 tool: bruhs_models::logic::user_question::TOOL_NAME.into(),
                 input: json!({"questions": [{
@@ -883,6 +892,7 @@ mod tests {
         cx.simulate_resize(size(px(640.0), px(480.0)));
         chat.update(cx, |chat, cx| {
             chat.apply_agent_event(AgentUiEvent::PermissionRequest(DesktopPermissionRequest {
+                ticket: None,
                 id: "single-choice-fixture".into(),
                 tool: bruhs_models::logic::user_question::TOOL_NAME.into(),
                 input: json!({"questions": [
@@ -950,6 +960,7 @@ mod tests {
         cx.simulate_resize(size(px(640.0), px(480.0)));
         chat.update(cx, |chat, cx| {
             chat.apply_agent_event(AgentUiEvent::PermissionRequest(DesktopPermissionRequest {
+                ticket: None,
                 id: "file-question-fixture".into(),
                 tool: bruhs_models::logic::user_question::TOOL_NAME.into(),
                 input: json!({"questions": [

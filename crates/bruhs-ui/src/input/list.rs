@@ -126,7 +126,7 @@ fn renumber(
     }
 }
 
-pub(super) fn indent(source: &str, selection: Range<usize>, outdent: bool) -> Option<MarkdownEdit> {
+pub fn indent(source: &str, selection: Range<usize>, outdent: bool) -> Option<MarkdownEdit> {
     let cursor = selection.start;
     let line = line_bounds(source, cursor);
     let item = Item::parse(&source[line.clone()])?;
@@ -234,7 +234,7 @@ pub(super) fn indent(source: &str, selection: Range<usize>, outdent: bool) -> Op
     Some(edit)
 }
 
-pub(super) fn newline(source: &str, selection: Range<usize>, shift: bool) -> Option<MarkdownEdit> {
+pub fn newline(source: &str, selection: Range<usize>, shift: bool) -> Option<MarkdownEdit> {
     let line = line_bounds(source, selection.start);
     let (range, mut text) = block_newline(source, selection)?;
     let item = Item::parse(&source[line.clone()]);

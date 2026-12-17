@@ -9,9 +9,27 @@ publish = false
 default-run = "bruhs-desktop"
 
 [features]
+default = ["peel-client"]
+gpui = [
+    "dep:gpui", "dep:gpui_platform", "bruhs-ui/gpui", "dep:wry", "dep:gtk", "dep:gdkx11",
+    "dep:x11-dl", "dep:raw-window-handle", "dep:bruhs-terminal", "dep:alacritty_terminal",
+    "dep:cpal", "dep:cssparser", "dep:image", "dep:zip", "dep:objc2-app-kit", "objc2-app-kit/default", "dep:objc2-foundation",
+    "dep:objc2", "dep:core-foundation", "dep:block2",
+]
+peel-client = ["dep:resvg", "dep:zip", "dep:objc2-app-kit", "dep:bruhs-terminal", "dep:alacritty_terminal", "dep:bruhs-peel", "dep:peel", "dep:cpal", "dep:objc2", "dep:objc2-foundation", "dep:block2"]
 # gpui's frame timings sit behind its `profiler` feature.
-native-performance = ["gpui/profiler"]
-whiteboard-benchmark = ["gpui/profiler"]
+native-performance = ["gpui", "gpui/profiler"]
+visual-reference = ["native-performance", "gpui_platform/test-support"]
+whiteboard-benchmark = ["gpui", "gpui/profiler"]
+
+[[bin]]
+name = "bruhs-desktop"
+path = "src/client.rs"
+
+[[bin]]
+name = "bruhs-desktop-peel"
+path = "src/peel.rs"
+required-features = ["peel-client"]
 
 [[bin]]
 name = "bruhs-whiteboard-performance"
@@ -31,29 +49,31 @@ bench = false
 workspace = true
 
 [dependencies]
+resvg = { version = "0.46", default-features = false, features = ["text", "raster-images"], optional = true }
+bruhs-peel = { path = "../bruhs-peel", optional = true }
+peel = { workspace = true, optional = true, features = ["native"] }
 bruhs-sync.workspace = true
-bruhs-terminal.workspace = true
+bruhs-terminal = { workspace = true, optional = true }
 # SIGTERM for the bundled helpers on quit: bruhs-server shuts down cleanly on
 # it; anything still running after 5 s is killed.
 libc = "0.2"
-alacritty_terminal = "0.26"
+alacritty_terminal = { version = "0.26", optional = true }
 async-channel = "2"
-unicode-normalization = "0.1"
 unicode-segmentation = "1"
 bruhs-core = { workspace = true }
 bruhs-models = { workspace = true }
-bruhs-ui = { workspace = true }
+bruhs-ui = { workspace = true, features = ["device-clock"] }
 bruhs-time = { workspace = true, features = ["serde"] }
-cpal = { workspace = true }
-cssparser = "0.36"
-zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2"] }
-bruhs-os = { workspace = true }
+cpal = { workspace = true, optional = true }
+cssparser = { version = "0.36", optional = true }
+zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2"], optional = true }
+bruhs-os = { workspace = true, features = ["state-file"] }
 futures-util = { workspace = true, features = ["sink", "std"] }
 # gpui comes from upstream zed, pinned once in the root Cargo.toml
 # ([workspace.dependencies]); see the note there before bumping the rev.
-gpui = { workspace = true }
-gpui_platform = { workspace = true, features = ["font-kit"] }
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+gpui = { workspace = true, optional = true }
+gpui_platform = { workspace = true, features = ["font-kit"], optional = true }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"], optional = true }
 pulldown-cmark = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "multipart"] }
 serde = { workspace = true, features = ["rc"] }
@@ -70,41 +90,43 @@ tracing-subscriber = { workspace = true }
 zeroize = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = "0.6"
-core-foundation = "0.10"
+block2 = { version = "0.6", optional = true }
+core-foundation = { version = "0.10", optional = true }
 # Embedded preview (WKWebView as a child of the gpui window).
-wry = { version = "0.57", default-features = false }
+wry = { version = "0.57", default-features = false, optional = true }
 # Backdrop blur behind modal scrims (a Core Image filter on a native layer
 # above the Metal one).
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSView", "NSResponder", "NSGraphics", "NSWindow", "NSAccessibilityProtocols", "NSApplication"] }
-objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSUndoManager", "NSDateFormatter", "NSLocale"] }
-raw-window-handle = "0.6"
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWorkspace", "NSView", "NSResponder", "NSGraphics", "NSWindow", "NSAccessibilityProtocols", "NSApplication"], optional = true }
+objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSUndoManager", "NSDateFormatter", "NSLocale"], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # WebView2 attaches its owned child HWND to the GPUI Win32 window.
-wry = { version = "0.57", default-features = false }
+wry = { version = "0.57", default-features = false, optional = true }
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The shared platform dependency enables fonts only. Both window backends are
 # needed: X11/XWayland hosts native previews; pure Wayland still opens the app
 # and explains the missing XWayland requirement instead of panicking at startup.
-gpui_platform = { workspace = true, features = ["x11", "wayland"] }
+gpui_platform = { workspace = true, features = ["x11", "wayland"], optional = true }
 # GPUI is not a GTK app. Its X11/XWayland window is the native parent; the
 # adapter initializes GTK and dispatches GLib events on GPUI's main thread.
-wry = { version = "0.57", default-features = false, features = ["os-webview", "x11"] }
-gtk = "0.18"
-gdkx11 = "0.18"
-x11-dl = "2.21"
-raw-window-handle = "0.6"
+wry = { version = "0.57", default-features = false, features = ["os-webview", "x11"], optional = true }
+gtk = { version = "0.18", optional = true }
+gdkx11 = { version = "0.18", optional = true }
+x11-dl = { version = "2.21", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 
 [build-dependencies]
 cc = "1"
 embed-resource = "3.0.9"
 
 [dev-dependencies]
+bruhs-mobile-client.workspace = true
+bruhs-peel = { path = "../bruhs-peel", features = ["test-support"] }
+peel.workspace = true
 bruhs-mock-http = { workspace = true }
 bruhs-core = { workspace = true, features = ["test-support"] }
 bruhs-ui = { workspace = true, features = ["test-support"] }
-gpui = { workspace = true, features = ["test-support"] }

@@ -406,57 +406,9 @@ pub(super) fn project_mark(project: &str) -> Div {
     }
 }
 
-fn elapsed(start: i64, now: i64) -> String {
-    let secs = now.saturating_sub(start).max(0) / 1000;
-    match secs {
-        0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m", secs / 60),
-        _ => format!("{}h {}m", secs / 3600, secs / 60 % 60),
-    }
-}
+use bruhs_models::logic::mobile_directory::elapsed;
 
-// Catalog state takes precedence over the last turn. A previous successful
-// reply must never hide a new request for approval or an answer.
-pub(super) enum Status {
-    Approval,
-    Reply,
-    Desktop,
-    Working,
-    Done,
-    Failed,
-    Stopped,
-    Idle,
-}
-
-impl Status {
-    pub(super) fn of(t: &MobileThread) -> Self {
-        match (&t.state, t.needs_answer) {
-            (MobileThreadState::NeedsApproval, _) => Self::Approval,
-            (_, true) => Self::Reply,
-            (MobileThreadState::LaptopAction, _) => Self::Desktop,
-            (MobileThreadState::Running, _) => Self::Working,
-            (MobileThreadState::Idle, _) => match t.last_turn {
-                Some(MobileTurn::Finished) => Self::Done,
-                Some(MobileTurn::Failed) => Self::Failed,
-                Some(MobileTurn::Stopped) => Self::Stopped,
-                _ => Self::Idle,
-            },
-        }
-    }
-
-    pub(super) fn label(&self) -> &'static str {
-        match self {
-            Self::Approval => "Needs approval",
-            Self::Reply => "Needs an answer",
-            Self::Desktop => "Open on computer",
-            Self::Working => "Working",
-            Self::Done => "Done",
-            Self::Failed => "Failed",
-            Self::Stopped => "Stopped",
-            Self::Idle => "Idle",
-        }
-    }
-}
+pub(super) use bruhs_models::logic::mobile_directory::Status;
 
 pub(super) fn status(t: &MobileThread, now: i64, age: &str) -> Div {
     let status = Status::of(t);

@@ -1,0 +1,383 @@
+//! Optional reads and local preferences. Page requests share a cancellation
+//! key so leaving the page invalidates any outstanding worker result.
+use super::{paired::Failure, Action};
+use bruhs_models::{mobile::*, runtime_models::ModelChoice, Uuid};
+use peel::*;
+use std::sync::Arc;
+
+mod create;
+pub mod terminal;
+mod usage;
+
+#[derive(Clone)]
+pub struct Connection {
+    pub host: String,
+    pub terminal: Option<terminal::Watch>,
+    pub device: MobileDevice,
+    pub answer_files: Option<super::question::files::Files>,
+    pub open_web: Option<OpenWeb>,
+    pub device_inputs: Option<super::media::Device>,
+    pub read: Arc<dyn Fn(Request) -> Result<Data, Failure> + Send + Sync>,
+    pub model: Option<ModelChoice>,
+    pub save_model: Option<SaveModel>,
+    pub save_pin: Option<SavePin>,
+    pub appearance: Option<bool>,
+    pub save_appearance: Option<SaveAppearance>,
+    pub drafts: Option<Drafts>,
+    pub saved: Option<super::prompts::Saved>,
+    pub submit: Option<super::commands::Submit>,
+}
+#[derive(Clone)]
+pub struct Drafts {
+    pub values: std::collections::BTreeMap<String, String>,
+    pub save: SaveDraft,
+}
+pub type OpenWeb = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub type SavePin = Arc<dyn Fn(&str, bool) -> Result<(), Failure> + Send + Sync>;
+pub type SaveDraft = Arc<dyn Fn(&str, &str) -> Result<(), Failure> + Send + Sync>;
+pub type SaveAppearance = fn(Option<bool>) -> Result<(), Failure>;
+pub type SaveModel = Arc<dyn Fn(Option<ModelChoice>) -> Result<(), Failure> + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub enum TextSource {
+    #[default]
+    Diff,
+    QuestionLink {
+        link: String,
+        review: Arc<MobileQuestion>,
+    },
+    Message {
+        index: usize,
+        reference: String,
+    },
+}
+
+impl TextSource {
+    pub fn scope(&self) -> MobileScope {
+        match self {
+            Self::Diff | Self::QuestionLink { .. } => MobileScope::Diff,
+            Self::Message { .. } => MobileScope::Read,
+        }
+    }
+}
+
+pub enum Request {
+    Text {
+        source: TextSource,
+        thread: String,
+        offset: usize,
+        revision: Option<String>,
+    },
+    Limits(Option<String>),
+    History(MobileUsageQuery),
+    Projects,
+    Models(Option<Uuid>),
+    ThreadModels(String),
+    Link(Uuid),
+}
+
+impl Request {
+    pub fn scope(&self) -> MobileScope {
+        match self {
+            Self::ThreadModels(_) => MobileScope::Prompt,
+            Self::Text { source, .. } => source.scope(),
+            Self::Limits(_) | Self::History(_) => MobileScope::Usage,
+            Self::Projects | Self::Models(_) | Self::Link(_) => MobileScope::LinkedDrafts,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum Data {
+    Text(MobileTextPage),
+    Limits(MobileLimits),
+    History(Box<MobileUsageHistory>),
+    Projects(Vec<MobileProject>),
+    Models(Vec<ModelChoice>),
+    Linked(MobileLinkedDraft),
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Threads,
+    Usage,
+    Settings,
+    Create,
+}
+
+#[derive(Clone)]
+pub enum Event {
+    Switch(Tab),
+    Sharing,
+    LoadModels,
+    Model(u64),
+    CloseModels,
+    Loaded(Option<Arc<Data>>),
+    Usage(usage::Edit),
+    Create(create::Edit),
+    Appearance(Option<bool>),
+}
+
+#[derive(Default)]
+pub(super) struct Pages {
+    pub tab: Tab,
+    pub connection: Option<Connection>,
+    pub appearance: Option<bool>,
+    sharing: bool,
+    models: Option<Vec<ModelChoice>>,
+    loading: bool,
+    failed: bool,
+    usage: usage::Report,
+    pub(super) draft: create::Draft,
+}
+
+fn action(key: Key, title: impl Into<peel::Caption>, event: Event) -> View<Action> {
+    button(key, title, Action::Page(event)).height(44)
+}
+
+impl Pages {
+    pub(super) fn can_send_first(&self) -> bool {
+        self.tab == Tab::Create
+            && self.allowed(MobileScope::Prompt)
+            && self.allowed(MobileScope::LinkedDrafts)
+            && self
+                .connection
+                .as_ref()
+                .is_some_and(|c| c.submit.is_some() && c.drafts.is_some())
+    }
+    pub fn can_create(&self) -> bool {
+        self.allowed(MobileScope::LinkedDrafts)
+    }
+    pub(super) fn allowed(&self, scope: MobileScope) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|c| c.device.scopes.contains(&scope))
+    }
+
+    fn load(&mut self, request: Request, cx: &mut Context<Action>) {
+        if !self.allowed(request.scope()) {
+            return;
+        }
+        let Some(c) = &self.connection else {
+            return;
+        };
+        self.failed = false;
+        self.loading = true;
+        let read = c.read.clone();
+        cx.latest("page", move || match read(request) {
+            Ok(data) => Action::Page(Event::Loaded(Some(Arc::new(data)))),
+            Err(Failure::Unavailable) => Action::Page(Event::Loaded(None)),
+            Err(reason) => Action::Connection(super::paired::Event::Failed(reason)),
+        });
+    }
+
+    pub fn update(
+        &mut self,
+        event: Event,
+        project: Option<&str>,
+        cx: &mut Context<Action>,
+    ) -> bool {
+        match event {
+            Event::Switch(tab) => {
+                cx.cancel("page");
+                self.sharing = false;
+                self.models = None;
+                self.failed = false;
+                self.loading = false;
+                self.tab = tab;
+                self.usage = usage::Report::default();
+                self.draft = create::Draft::default();
+                match tab {
+                    Tab::Usage => self.load(self.usage.request(), cx),
+                    Tab::Create => {
+                        self.draft.preferred = project.map(str::to_owned);
+                        self.draft.model = self.connection.as_ref().and_then(|c| c.model.clone());
+                        self.load(Request::Projects, cx);
+                    }
+                    _ => {}
+                }
+                return true;
+            }
+            Event::Sharing => {
+                cx.cancel("page");
+                self.loading = false;
+                self.sharing = !self.sharing;
+            }
+            Event::Appearance(value) => {
+                self.failed = self
+                    .connection
+                    .as_ref()
+                    .and_then(|c| c.save_appearance)
+                    .is_some_and(|save| save(value).is_err());
+                if !self.failed {
+                    self.appearance = value;
+                }
+            }
+            Event::Usage(edit) => {
+                if self.usage.update(edit) {
+                    self.load(self.usage.request(), cx);
+                }
+            }
+            Event::Create(edit) => self.draft.update(edit, cx),
+            Event::Loaded(data) => {
+                self.loading = false;
+                self.failed = data.is_none();
+                if let Some(data) = data {
+                    match Arc::unwrap_or_clone(data) {
+                        Data::Projects(rows) => self.draft.projects(rows),
+                        Data::Models(rows) => self.models = Some(rows),
+                        data => self.usage.receive(data),
+                    }
+                }
+            }
+            Event::LoadModels => {
+                self.load(Request::Models(self.draft.project), cx);
+            }
+            Event::CloseModels => self.models = None,
+            Event::Model(id) => {
+                let choice = if id == 0 {
+                    None
+                } else {
+                    let Some(model) = self
+                        .models
+                        .as_ref()
+                        .and_then(|m| usize::try_from(id - 1).ok().and_then(|i| m.get(i)))
+                    else {
+                        return false;
+                    };
+                    Some(model.clone())
+                };
+                if self.tab == Tab::Create {
+                    self.draft.model = choice;
+                } else if let Some(c) = &mut self.connection {
+                    let Some(save) = &c.save_model else {
+                        return false;
+                    };
+                    if save(choice.clone()).is_err() {
+                        self.failed = true;
+                        return false;
+                    }
+                    c.model = choice;
+                    self.failed = false;
+                }
+                self.models = None;
+            }
+        }
+        false
+    }
+
+    pub fn view(&self, can_disconnect: bool) -> View<Action> {
+        let mut children = vec![];
+        if self.failed {
+            children
+                .push(label("page-error", "Couldn’t complete the request. Try again.").height(44));
+        }
+        if self.loading {
+            children.push(label("page-loading", "Loading…").height(32));
+        }
+        if let Some(models) = &self.models {
+            let items = std::iter::once(Item::new(0, "Use Computer default")).chain(
+                (1u64..).zip(models).map(|(id, m)| {
+                    Item::new(id, format!("Use {}, {}", m.label, m.provider.label()))
+                }),
+            );
+            children.push(action("close-models", "Back", Event::CloseModels));
+            children.push(list_box(
+                "models",
+                "Models",
+                Rows::new(items).expect("unique choices"),
+                |id| Action::Page(Event::Model(id)),
+            ));
+        } else {
+            match self.tab {
+                Tab::Settings => self.settings(&mut children, can_disconnect),
+                Tab::Usage if self.allowed(MobileScope::Usage) => self.usage.view(&mut children),
+                Tab::Usage => children.push(label(
+                    "usage-access",
+                    "Usage isn’t shared by this computer.",
+                )),
+                Tab::Create => self.draft.view(
+                    &mut children,
+                    self.can_send_first(),
+                    self.loading || self.failed,
+                    self.connection.as_ref().map(|c| c.host.as_str()),
+                ),
+                Tab::Threads => {}
+            }
+        }
+        column(children).gap(6)
+    }
+
+    fn settings(&self, views: &mut Vec<View<Action>>, can_disconnect: bool) {
+        if self.sharing {
+            views.push(action("back", "Back", Event::Sharing));
+            if let Some(c) = &self.connection {
+                views.push(heading("device", &c.device.name).height(40));
+                views.push(label("computer", &c.host).height(32));
+                for (key, title, scope) in [
+                    ("read", "Read threads", MobileScope::Read),
+                    ("prompt", "Send prompts", MobileScope::Prompt),
+                    ("approve", "Approve requests", MobileScope::Approve),
+                    ("diff", "View diffs", MobileScope::Diff),
+                    ("create", "New threads", MobileScope::LinkedDrafts),
+                    ("limits", "Usage", MobileScope::Usage),
+                    ("terminal", "View terminal", MobileScope::Terminal),
+                    (
+                        "terminal-input",
+                        "Terminal input",
+                        MobileScope::TerminalInput,
+                    ),
+                ] {
+                    let state = if self.allowed(scope) {
+                        "allowed"
+                    } else {
+                        "not allowed"
+                    };
+                    views.push(label(key, format!("{title}, {state}")).height(36));
+                }
+            }
+            return;
+        }
+        views.push(heading("settings-title", "Settings").height(44));
+        views.push(heading("appearance", "Appearance").height(36));
+        views.push(
+            row([
+                ("system", "System", None),
+                ("light", "Light", Some(false)),
+                ("dark", "Dark", Some(true)),
+            ]
+            .map(|(key, title, mode)| {
+                action(key, title, Event::Appearance(mode)).enabled(self.appearance != mode)
+            }))
+            .height(44),
+        );
+        if let Some(c) = &self.connection {
+            if self.can_create() && c.save_model.is_some() {
+                let model = c
+                    .model
+                    .as_ref()
+                    .map_or("Computer default", |m| m.label.as_str());
+                views.push(
+                    action(
+                        "default-model",
+                        format!("Default model, {model}"),
+                        Event::LoadModels,
+                    )
+                    .enabled(!self.loading),
+                );
+            }
+            views.push(action("sharing", "Sharing & access", Event::Sharing));
+            views.push(
+                button(
+                    "disconnect",
+                    "Disconnect",
+                    Action::Connection(super::paired::Event::Disconnect),
+                )
+                .enabled(can_disconnect)
+                .height(44),
+            );
+        }
+        views.push(spacer());
+    }
+}

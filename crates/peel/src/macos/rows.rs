@@ -1,0 +1,636 @@
+use super::{style, Target};
+use objc2::{rc::Retained, DefinedClass, MainThreadOnly};
+use objc2_app_kit::*;
+use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
+
+pub(super) const SCROLLER_INSET: f64 = 7.;
+const LEADING: f64 = 9.;
+const CHECK: f64 = 24.;
+
+const SWITCH: f64 = 36.;
+
+pub(super) fn check_rect(frame: NSRect, item: &crate::Item, styled: bool) -> NSRect {
+    let (x, width, height) = if item.switch && styled {
+        ((frame.size.width - TRAILING - SWITCH).max(0.), SWITCH, 20.)
+    } else {
+        (5. + f64::from(item.indent), CHECK, CHECK)
+    };
+    NSRect::new(
+        NSPoint::new(
+            frame.origin.x + x,
+            frame.origin.y + (frame.size.height - height) / 2.,
+        ),
+        NSSize::new(width, height),
+    )
+}
+
+fn leading(item: &crate::Item, styled: bool) -> f64 {
+    let check = item.checked.is_some() && !(item.switch && styled);
+    LEADING + f64::from(item.indent) + if check { CHECK } else { 0. }
+}
+
+fn trailing(item: &crate::Item, styled: bool) -> f64 {
+    TRAILING
+        + if item.switch && styled {
+            SWITCH + 6.
+        } else {
+            SCROLLER_INSET
+        }
+}
+const TRAILING: f64 = 10.;
+
+fn buttons<'a>(
+    rows: &'a crate::Rows,
+    item: &'a crate::Item,
+) -> impl DoubleEndedIterator<Item = (&'a crate::RowButton, &'a crate::RowCommand)> {
+    rows.buttons().iter().filter_map(move |b| {
+        if item.checked.is_some() || b.width == 0 {
+            return None;
+        }
+        let command = item.commands.as_ref()?.iter().find(|c| c.key == b.key)?;
+        Some((b, command))
+    })
+}
+
+fn button_width(rows: &crate::Rows, item: &crate::Item) -> f64 {
+    buttons(rows, item)
+        .map(|(b, _)| f64::from(b.width) + 6.)
+        .sum()
+}
+
+fn trailing_width(item: &crate::Item, available: f64) -> f64 {
+    if let Some(note) = &item.trailing {
+        if item.switch {
+            let count = u8::try_from(note.chars().take(48).count()).expect("bounded length");
+            return (6. + f64::from(count) * 8.).min((available - 84.).max(0.));
+        }
+        let count = u8::try_from(note.chars().take(10).count()).expect("bounded length");
+        (4. + f64::from(count) * 8.).max(36.).min(available / 3.)
+    } else {
+        0.
+    }
+}
+
+objc2::define_class!(
+    // SAFETY: Keep native checkbox tracking, keyboard and accessibility.
+    // AppKit invokes the drawing override on the main thread.
+    #[unsafe(super=NSButton)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelRowCheckbox"]
+    #[ivars=std::cell::Cell<(crate::CheckStyle, bool)>]
+    struct Checkbox;
+
+    impl Checkbox {
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _dirty: NSRect) {
+            let (palette, switch) = self.ivars().get();
+            let checked = self.state() == NSControlStateValueOn;
+            if switch {
+                let track = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), 10., 10.);
+                style::color(if checked { palette.selected } else { palette.background }).setFill();
+                track.fill();
+                if !checked {
+                    style::color(palette.border).setStroke();
+                    track.stroke();
+                }
+                let x = if checked { SWITCH - 18. } else { 2. };
+                style::color(if checked { palette.mark } else { palette.border }).setFill();
+                NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(x, 2.), NSSize::new(16., 16.))).fill();
+                return;
+            }
+            let inset = if checked { 0. } else { 0.5 };
+            let rect = NSRect::new(NSPoint::new(inset, inset), NSSize::new(CHECK - 2.*inset, CHECK - 2.*inset));
+            let radius = 4. - inset;
+            let box_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
+            style::color(if checked { palette.selected } else { palette.background }).setFill();
+            box_path.fill();
+            if checked {
+                let tick = NSBezierPath::bezierPath();
+                let point = |x, y| NSPoint::new(x, if self.isFlipped() { y } else { CHECK - y });
+                tick.moveToPoint(point(7., 12.));
+                tick.lineToPoint(point(10.5, 15.));
+                tick.lineToPoint(point(17., 8.));
+                style::color(palette.mark).setStroke();
+                tick.stroke();
+            } else {
+                style::color(palette.border).setStroke();
+                box_path.stroke();
+            }
+        }
+    }
+);
+
+impl super::Mounted {
+    pub(super) fn title_frame(&self, id: u64) -> Option<(Retained<NSTableView>, NSRect)> {
+        let super::Widget::List(_, table) = &self.widget else {
+            return None;
+        };
+        let rows = self.target.ivars().rows.borrow();
+        let index = rows.position(id)?;
+        let item = rows.items().get(index)?;
+        let styled = rows.check_style.is_some();
+        let leading = leading(item, styled);
+        let mut frame = table.rectOfRow(isize::try_from(index).ok()?);
+        let available = (table.tableColumns().objectAtIndex(0).width()
+            - leading
+            - trailing(item, styled)
+            - button_width(&rows, item))
+        .max(0.);
+        let note = trailing_width(item, available);
+        frame.origin.x += leading;
+        frame.origin.y += if item.detail.is_some() {
+            12.
+        } else {
+            (frame.size.height - 20.) / 2.
+        };
+        frame.size.width = (available - note - if note > 0. { 2. } else { 0. }).max(0.);
+        frame.size.height = 20.;
+        Some((table.clone(), frame))
+    }
+}
+
+pub(super) fn refresh_visible(table: &NSTableView, include: impl Fn(usize) -> bool) {
+    use objc2_foundation::{NSIndexSet, NSMutableIndexSet};
+    let dirty = NSMutableIndexSet::new();
+    table.enumerateAvailableRowViewsUsingBlock(&block2::StackBlock::new(
+        |_: std::ptr::NonNull<NSTableRowView>, row: isize| {
+            let Ok(i) = usize::try_from(row) else { return };
+            if include(i) {
+                dirty.addIndex(i);
+            }
+        },
+    ));
+    if dirty.count() != 0 {
+        table.reloadDataForRowIndexes_columnIndexes(&dirty, &NSIndexSet::indexSetWithIndex(0));
+    }
+}
+
+impl Target {
+    pub(super) fn sync_rows(&self, table: &NSTableView, next: &crate::Rows, height_changed: bool) {
+        use objc2_foundation::{NSIndexSet, NSRange};
+        let prior = usize::try_from(table.numberOfRows()).expect("nonnegative row count");
+        let previous = self.ivars().rows.replace(next.clone());
+        let count = next.items().len();
+        let common = prior.min(count);
+        if prior != previous.items().len()
+            || (common > 0
+                && (height_changed || previous.check_style.is_some() != next.check_style.is_some()))
+        {
+            table.reloadData();
+            return;
+        }
+        if prior != count {
+            let tail =
+                NSIndexSet::indexSetWithIndexesInRange(NSRange::new(common, prior.abs_diff(count)));
+            if prior > count {
+                table.removeRowsAtIndexes_withAnimation(
+                    &tail,
+                    NSTableViewAnimationOptions::EffectNone,
+                );
+            } else {
+                table.insertRowsAtIndexes_withAnimation(
+                    &tail,
+                    NSTableViewAnimationOptions::EffectNone,
+                );
+            }
+        }
+        if common == 0 {
+            return;
+        }
+        let refresh_all = previous.cell_height().is_some()
+            || next.cell_height().is_some()
+            || previous.check_style != next.check_style
+            || previous.buttons() != next.buttons();
+        refresh_visible(table, |i| {
+            i < common && (refresh_all || previous.items()[i] != next.items()[i])
+        });
+    }
+
+    pub(super) fn cell(&self, table: &NSTableView, index: isize) -> Option<Retained<NSView>> {
+        let state = self.ivars();
+        let rows = state.rows.borrow();
+        let item = rows.items().get(usize::try_from(index).ok()?)?;
+        if let (Some(theme), Some(height), None) =
+            (state.theme, rows.fixed_cell_height(), item.checked)
+        {
+            if let Some(layout) = rows.cell(usize::try_from(index).ok()?, theme) {
+                if let Some(view) = super::cells::render(table, layout, item, theme, height) {
+                    return Some(view);
+                }
+            }
+        }
+        let palette = rows
+            .check_style
+            .filter(|_| item.checked.is_some())
+            .map(|mut palette| {
+                if let Some(color) = item.check_color {
+                    palette.selected = color;
+                }
+                palette
+            });
+        let reserved = button_width(&rows, item);
+        let id = if reserved > 0. {
+            ns_string!("PeelListButtonCell")
+        } else if palette.is_some() {
+            ns_string!("PeelStyledCheckCell")
+        } else if item.checked.is_some() {
+            ns_string!("PeelCheckedListCell")
+        } else {
+            ns_string!("PeelListCell")
+        };
+        // SAFETY: Only programmatic instances with the identifier below are reused.
+        let cell = unsafe { table.makeViewWithIdentifier_owner(id, None) }.unwrap_or_else(|| {
+            let cell = NSView::new(self.mtm());
+            cell.setIdentifier(Some(id));
+            for idx in 0..3 {
+                let label = NSTextField::labelWithString(&NSString::new(), self.mtm());
+                label.setUsesSingleLineMode(true);
+                label.setMaximumNumberOfLines(1);
+                label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+                if idx == 2 {
+                    label.setAlignment(NSTextAlignment::Right);
+                    label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+                } else {
+                    label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+                }
+                cell.addSubview(&label);
+            }
+            for mask in [
+                NSAutoresizingMaskOptions::empty(),
+                NSAutoresizingMaskOptions::ViewMinXMargin,
+            ] {
+                let image = NSImageView::new(self.mtm());
+                image.setAutoresizingMask(mask);
+                image.setAccessibilityElement(false);
+                cell.addSubview(&image);
+            }
+            if item.checked.is_some() {
+                let check = if let Some(palette) = palette {
+                    let check = Checkbox::alloc(self.mtm())
+                        .set_ivars(std::cell::Cell::new((palette, item.switch)));
+                    // SAFETY: Checkbox inherits NSButton's designated initializer.
+                    let check: Retained<Checkbox> =
+                        unsafe { objc2::msg_send![super(check), initWithFrame: NSRect::default()] };
+                    check.setButtonType(NSButtonType::Switch);
+                    check.setTitle(&NSString::new());
+                    // SAFETY: The table retains the target for the cell's lifetime.
+                    // AppKit passes the button to the single-argument action.
+                    unsafe {
+                        check.setTarget(Some(self));
+                        check.setAction(Some(objc2::sel!(peelCheck:)));
+                    }
+                    check.into_super()
+                } else {
+                    // SAFETY: The table retains the target while the checkbox is mounted.
+                    // AppKit passes the button to the single-argument action.
+                    unsafe {
+                        NSButton::checkboxWithTitle_target_action(
+                            &NSString::new(),
+                            Some(self),
+                            Some(objc2::sel!(peelCheck:)),
+                            self.mtm(),
+                        )
+                    }
+                };
+                cell.addSubview(&check);
+            }
+            cell
+        });
+        let width = table.tableColumns().objectAtIndex(0).width();
+        let height = table.rowHeight();
+        cell.setFrameSize(NSSize::new(width, height));
+        let fields = cell.subviews();
+        if let Some(value) = item.checked {
+            let check = fields
+                .objectAtIndex(5)
+                .downcast::<NSButton>()
+                .expect("row checkbox");
+            check.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
+            check.setState(if value {
+                NSControlStateValueOn
+            } else {
+                NSControlStateValueOff
+            });
+            check.setAccessibilityLabel(Some(&NSString::from_str(
+                item.check_label.as_deref().unwrap_or(&item.label),
+            )));
+            check.setAutoresizingMask(if item.switch && palette.is_some() {
+                NSAutoresizingMaskOptions::ViewMinXMargin
+            } else {
+                NSAutoresizingMaskOptions::empty()
+            });
+            check.setFrame(check_rect(cell.bounds(), item, palette.is_some()));
+            if let Some(palette) = palette {
+                check
+                    .downcast_ref::<Checkbox>()
+                    .expect("styled checkbox")
+                    .ivars()
+                    .set((palette, item.switch));
+                NSView::setNeedsDisplay(&check, true);
+            }
+        }
+        let leading = leading(item, palette.is_some());
+        let available = (width - leading - trailing(item, palette.is_some()) - reserved).max(0.);
+        if reserved > 0. {
+            let mut x = leading + available + 6.;
+            let mut slot = 5;
+            for (spec, command) in buttons(&rows, item) {
+                let button = if slot < fields.count() {
+                    fields
+                        .objectAtIndex(slot)
+                        .downcast::<NSButton>()
+                        .expect("inline row button")
+                } else {
+                    // SAFETY: The table retains the main-thread target implementing peelInline: for NSButton.
+                    let button = unsafe {
+                        NSButton::buttonWithTitle_target_action(
+                            &NSString::new(),
+                            Some(self),
+                            Some(objc2::sel!(peelInline:)),
+                            self.mtm(),
+                        )
+                    };
+                    button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+                    cell.addSubview(&button);
+                    button
+                };
+                slot += 1;
+                let w = f64::from(spec.width);
+                let h = height.min(32.);
+                button.setHidden(false);
+                button.setFrame(NSRect::new(
+                    NSPoint::new(x, (height - h) / 2.),
+                    NSSize::new(w, h),
+                ));
+                x += w + 6.;
+                button.setIdentifier(Some(&NSString::from_str(command.key)));
+                button.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
+                let title = NSString::from_str(command.label);
+                button.setTitle(&title);
+                let image = spec.icon.and_then(style::template);
+                button.setImage(image.as_deref());
+                button.setImagePosition(if image.is_some() {
+                    NSCellImagePosition::ImageOnly
+                } else {
+                    NSCellImagePosition::NoImage
+                });
+                button.setBordered(image.is_none());
+                button.setToolTip(image.is_some().then_some(&title));
+                button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                    "{} {}",
+                    command.label, item.label
+                ))));
+                if let Some(theme) = state.theme {
+                    button.setFont(Some(&style::font(theme.secondary)));
+                    button.setContentTintColor(
+                        theme.secondary.foreground.map(style::color).as_deref(),
+                    );
+                }
+            }
+            for index in slot..fields.count() {
+                fields.objectAtIndex(index).setHidden(true);
+            }
+        }
+        let note_width = trailing_width(item, available);
+        let body = state.theme.map(|theme| theme.body).unwrap_or_default();
+        let detail = state.theme.map_or(body, |theme| theme.secondary);
+        let set_image = |idx, icon: Option<&crate::SvgIcon>, x, size| {
+            let view = fields
+                .objectAtIndex(idx)
+                .downcast::<NSImageView>()
+                .expect("row image");
+            let image = icon
+                .filter(|_| item.detail.is_some() && available >= 64.)
+                .and_then(|icon| style::template(icon.bytes));
+            view.setImage(image.as_deref());
+            view.setHidden(image.is_none());
+            let alt = icon
+                .filter(|icon| image.is_some() && !icon.alt.is_empty())
+                .map(|icon| NSString::from_str(icon.alt));
+            view.setAccessibilityElement(alt.is_some());
+            view.setAccessibilityLabel(alt.as_deref());
+            if image.is_some() {
+                view.setFrame(NSRect::new(
+                    NSPoint::new(x, height - 44. - size / 2.),
+                    NSSize::new(size, size),
+                ));
+                if let Some(ink) = detail.foreground {
+                    view.setContentTintColor(Some(&style::color(ink)));
+                }
+                size + 6.
+            } else {
+                0.
+            }
+        };
+        let detail_x = leading + 1.;
+        let left = set_image(3, item.detail_icon, detail_x + 1., 14.);
+        let right = set_image(4, item.badge, width - reserved - SCROLLER_INSET - 23., 12.);
+        let set_line = |idx, text: &str, top: f64, font: crate::TextStyle| {
+            let label = fields
+                .objectAtIndex(idx)
+                .downcast::<NSTextField>()
+                .expect("row label");
+            label.setFont(Some(&style::font(font)));
+            if let Some(ink) = font.foreground {
+                label.setTextColor(Some(&style::color(ink)));
+            }
+            label.setStringValue(&NSString::from_str(text));
+            let (x, w) = match idx {
+                0 if note_width > 0. => (leading, (available - note_width - 2.).max(0.)),
+                1 => (detail_x + left, (available - left - right).max(0.)),
+                2 => (leading + available - note_width, note_width),
+                _ => (leading, available),
+            };
+            label.setFrame(NSRect::new(
+                NSPoint::new(x, height - top - 20.),
+                NSSize::new(w, 20.),
+            ));
+            label.setHidden(text.is_empty());
+        };
+        let top = if item.detail.is_some() {
+            11.5
+        } else {
+            (height - 20.) / 2. + if palette.is_some() { 1.5 } else { 0. }
+        };
+        let body = if palette.is_some() {
+            crate::TextStyle {
+                size: detail.size,
+                ..body
+            }
+        } else {
+            body
+        };
+        set_line(0, &item.title(), top, body);
+        let missing =
+            (left == 0. && item.detail_icon.is_some()) || (right == 0. && item.badge.is_some());
+        if missing {
+            set_line(1, &item.secondary_text().unwrap_or_default(), 36., detail);
+        } else {
+            set_line(1, item.detail.as_deref().unwrap_or(""), 36., detail);
+        }
+        set_line(2, item.trailing.as_deref().unwrap_or(""), top, detail);
+        Some(cell)
+    }
+}
+
+objc2::define_class!(
+    // SAFETY: AppKit maintains the row's interaction and accessibility state.
+    // The override only draws the selected background inside the row bounds.
+    #[unsafe(super=NSTableRowView)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelTableRow"]
+    #[ivars=(crate::Rgb, bool)]
+    struct TableRow;
+    impl TableRow {
+        #[unsafe(method(drawSelectionInRect:))]
+        fn selection(&self, _dirty:NSRect) {
+            let size = self.bounds().size;
+            let bottom = if self.ivars().1 { 1. } else { 5. };
+            let rect = NSRect::new(NSPoint::new(0.5, 0.5), NSSize::new(
+                (size.width - SCROLLER_INSET - 1.).max(0.), (size.height - bottom).max(0.)
+            ));
+            if self.ivars().1 {
+                style::color(self.ivars().0).setStroke();
+                NSBezierPath::bezierPathWithRect(rect).stroke();
+                return;
+            }
+            let radius = 13.5_f64.min(rect.size.height/2.);
+            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect,radius,radius);
+            style::color(self.ivars().0).setFill();
+            path.fill();
+            NSColor::whiteColor().colorWithAlphaComponent(0.1).setStroke();
+            path.setLineWidth(1.);
+            path.stroke();
+        }
+    }
+);
+
+pub(super) fn row(
+    table: &NSTableView,
+    selection: crate::Rgb,
+    outlined: bool,
+) -> Retained<NSTableRowView> {
+    let id = if outlined {
+        ns_string!("PeelOutlinedRow")
+    } else {
+        ns_string!("PeelTableRow")
+    };
+    // SAFETY: The identifier is used exclusively by these programmatic rows.
+    if let Some(reused) = unsafe { table.makeViewWithIdentifier_owner(id, None) } {
+        return reused.downcast().expect("Peel table row");
+    }
+    let view = TableRow::alloc(table.mtm()).set_ivars((selection, outlined));
+    // SAFETY: TableRow inherits NSTableRowView's designated initializer.
+    let view: Retained<TableRow> =
+        unsafe { objc2::msg_send![super(view), initWithFrame: NSRect::default()] };
+    view.setIdentifier(Some(id));
+    view.into_super()
+}
+
+struct Command {
+    list: crate::Key,
+    row: u64,
+    key: crate::Key,
+}
+
+objc2::define_class!(
+    // SAFETY: The menu keeps the target alive on AppKit's main thread.
+    #[unsafe(super=objc2_foundation::NSObject)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelRowCommandTarget"]
+    #[ivars=Command]
+    struct CommandTarget;
+
+    impl CommandTarget {
+        #[unsafe(method(peelRowCommand:))]
+        fn invoke(&self, _: &NSMenuItem) {
+            let command = self.ivars();
+            super::send(super::Event::Input(command.list, crate::Input::ContextMenu(command.row, command.key)));
+        }
+    }
+);
+
+impl Target {
+    pub(super) fn menu_at(&self, index: isize) -> Option<Retained<NSMenu>> {
+        let rows = self.ivars().rows.borrow();
+        let row = rows.items().get(usize::try_from(index).ok()?)?;
+        let commands = row.commands.as_ref()?;
+        let menu = NSMenu::new(self.mtm());
+        for command in commands.iter() {
+            let target = CommandTarget::alloc(self.mtm()).set_ivars(Command {
+                list: self.ivars().key,
+                row: row.id,
+                key: command.key,
+            });
+            // SAFETY: NSObject init takes no arguments. The represented object
+            // retains this target for the lifetime of the single-sender action.
+            unsafe {
+                let target: Retained<CommandTarget> = objc2::msg_send![super(target), init];
+                let item = menu.addItemWithTitle_action_keyEquivalent(
+                    &NSString::from_str(command.label),
+                    Some(objc2::sel!(peelRowCommand:)),
+                    &NSString::new(),
+                );
+                item.setRepresentedObject(Some(&target));
+                item.setTarget(Some(&target));
+            }
+        }
+        Some(menu)
+    }
+}
+
+impl<M: crate::App> super::Host<M> {
+    pub(super) fn sync_preview(&mut self) {
+        let Some(preview) = self.ui.row_preview() else {
+            if let Some((view, _)) = self.preview.take() {
+                view.removeFromSuperview();
+            }
+            return;
+        };
+        let (view, width) = self.preview.get_or_insert_with(|| {
+            let mtm = self.window.mtm();
+            let view = NSView::new(mtm);
+            view.setAccessibilityIdentifier(Some(ns_string!("peel-row-preview")));
+            view.setAccessibilityElement(false);
+            view.setWantsLayer(true);
+            let label =
+                NSTextField::labelWithString(&NSString::from_str(&preview.item.title()), mtm);
+            label.setAccessibilityElement(false);
+            label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            if let Some(t) = self.theme {
+                label.setFont(Some(&style::font(t.secondary)));
+                if let Some(c) = t.body.foreground {
+                    label.setTextColor(Some(&style::color(c)));
+                }
+            }
+            label.sizeToFit();
+            let size = label.frame().size;
+            if let Some(layer) = view.layer() {
+                let surface = self
+                    .theme
+                    .map_or_else(NSColor::windowBackgroundColor, |t| style::color(t.surface));
+                layer.setBackgroundColor(Some(&surface.CGColor()));
+                layer.setCornerRadius(6.);
+                if let Some(c) = preview.accent {
+                    layer.setBorderColor(Some(&style::color(c).CGColor()));
+                    layer.setBorderWidth(1.);
+                }
+            }
+            let bounds = preview.bounds(size.width);
+            view.setFrameSize(NSSize::new(bounds.width, bounds.height));
+            label.setFrame(NSRect::new(
+                NSPoint::new(12., (bounds.height - size.height) * 0.5),
+                NSSize::new((bounds.width - 24.).max(0.), size.height),
+            ));
+            label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+            view.addSubview(&label);
+            self.content.addSubview(&view);
+            (view, size.width)
+        });
+        let b = preview.bounds(*width);
+        view.setFrame(NSRect::new(
+            NSPoint::new(b.x, self.content.bounds().size.height - b.y - b.height),
+            NSSize::new(b.width, b.height),
+        ));
+    }
+}

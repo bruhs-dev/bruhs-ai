@@ -211,6 +211,7 @@ def measure(suite, count, folder, report, env):
         report["binary"] = hashlib.sha256(server.read_bytes()).hexdigest()
     elif suite == "desktop":
         command = ["cargo", "test", *flags, "--release", "-p", "bruhs-desktop", "--bin", "bruhs-desktop",
+                   "--no-default-features", "--features", "gpui",
                    "--", "native_library_action_cost", "large_action_cost", "--ignored", "--nocapture",
                    "--test-threads=1"]
     elif suite == "peel":

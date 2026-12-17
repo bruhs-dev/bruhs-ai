@@ -1,0 +1,114 @@
+use super::style;
+use crate::{Control, Item, Rect, Theme, View};
+use objc2::{rc::Retained, MainThreadOnly};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::NSString;
+use objc2_ui_kit::*;
+
+pub(super) fn render(
+    table: &UITableView,
+    layout: View<()>,
+    item: &Item,
+    theme: Theme,
+    height: u16,
+    shows_selection: bool,
+) -> Retained<UITableViewCell> {
+    let mtm = table.mtm();
+    let key = NSString::from_str("PeelTemplate");
+    let cell = table
+        .dequeueReusableCellWithIdentifier(&key)
+        .unwrap_or_else(|| {
+            let cell = UITableViewCell::initWithStyle_reuseIdentifier(
+                UITableViewCell::alloc(mtm),
+                UITableViewCellStyle::Default,
+                Some(&key),
+            );
+            cell.setIsAccessibilityElement(true, mtm);
+            cell
+        });
+    if shows_selection {
+        cell.setSelectionStyle(UITableViewCellSelectionStyle::Default);
+        let selected = cell
+            .selectedBackgroundView()
+            .unwrap_or_else(|| UIView::new(mtm));
+        selected.setBackgroundColor(Some(&style::color(theme.selection)));
+        cell.setSelectedBackgroundView(Some(&selected));
+    } else {
+        cell.setSelectionStyle(UITableViewCellSelectionStyle::None);
+        cell.setSelectedBackgroundView(None);
+    }
+    cell.setAccessibilityLabel(Some(&NSString::from_str(&item.display_text(", "))), mtm);
+    cell.setBackgroundColor(Some(&style::color(theme.window)));
+    let content = cell.contentView();
+    let mut old = content
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .filter(|child| child.tag() == 101);
+    let rect = Rect {
+        width: table.bounds().size.width,
+        height: f64::from(height),
+        ..Rect::default()
+    };
+    layout.place(
+        rect,
+        &mut Vec::new(),
+        None,
+        None,
+        &mut Vec::new(),
+        &mut |_, control, b, _| {
+            let Control::Label {
+                text,
+                rich,
+                style: hints,
+                ..
+            } = control
+            else {
+                return;
+            };
+            let hints = hints.unwrap_or_default();
+            let frame = CGRect::new(CGPoint::new(b.x, b.y), CGSize::new(b.width, b.height));
+            let previous = old.next();
+            let view: Retained<UIView> = if let Some(icon) = hints.image {
+                let image = previous
+                    .as_ref()
+                    .and_then(|v| v.clone().downcast::<UIImageView>().ok())
+                    .unwrap_or_else(|| UIImageView::new(mtm));
+                image.setContentMode(UIViewContentMode::ScaleAspectFit);
+                let template = style::image(icon)
+                    .map(|i| i.imageWithRenderingMode(UIImageRenderingMode::AlwaysTemplate));
+                image.setImage(template.as_deref());
+                // SAFETY: The UIKit setter retains its tint.
+                unsafe { image.setTintColor(hints.text.foreground.map(style::color).as_deref()) };
+                image.into_super()
+            } else {
+                let label = previous
+                    .as_ref()
+                    .and_then(|v| v.clone().downcast::<UILabel>().ok())
+                    .unwrap_or_else(|| UILabel::new(mtm));
+                style::label(
+                    &label,
+                    &NSString::from_str(&text),
+                    rich.as_ref(),
+                    &hints,
+                    Some(theme),
+                );
+                label.setNumberOfLines(isize::from(hints.cell_lines.unwrap_or(1).max(1)));
+                label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+                label.into_super()
+            };
+            if let Some(prev) = previous.filter(|v| !std::ptr::eq(&**v, &*view)) {
+                prev.removeFromSuperview();
+            }
+            if view.superview().is_none() {
+                view.setTag(101);
+                content.addSubview(&view);
+            }
+            view.setFrame(frame);
+        },
+    );
+    for excess in old {
+        excess.removeFromSuperview();
+    }
+    cell
+}

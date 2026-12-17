@@ -14,7 +14,8 @@ use gpui::{
 };
 
 use super::document::{Block, ColumnAlign, Inline, Link};
-use super::state::{make_active, TextFormat, TextPosition, TextViewState};
+use super::platform::make_active;
+use super::state::{TextFormat, TextPosition, TextViewState};
 use super::style::TextViewStyle;
 use crate::scroll::ScrollableElement as _;
 use crate::zoom::px;
@@ -489,7 +490,10 @@ fn render_blocks(
                     let mut block = gap(div(), BLOCK_GAP_REM).w_full();
                     block.style().refine(&refinement);
                     let wrap = crate::theme::wrap_code();
-                    let mut lines = div().when(!wrap, |el| el.whitespace_nowrap());
+                    let lines = div().when(!wrap, |el| el.whitespace_nowrap());
+                    #[cfg(feature = "test-support")]
+                    let lines = lines.debug_selector(|| format!("rich-code-{}", code.segment));
+                    let mut lines = lines;
                     lines.style().padding = padding;
                     let lines = lines.child(code_segment(
                         language.as_deref(),
@@ -879,6 +883,8 @@ impl Element for SegmentText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        #[cfg(feature = "test-support")]
+        super::work::layout();
         self.text.request_layout(id, inspector, window, cx)
     }
 

@@ -1,0 +1,396 @@
+use super::{format_relative_ms, Action, EpochMs, RelativeTimeStyle, Sidebar};
+use bruhs_models::logic::saved_prompt::{stash_preview, StashEntry, STASH_PREVIEW_CHARS};
+use peel::{button, column, label, list_box, row, Context, Item, Rows, View};
+use std::{collections::HashSet, io, sync::Arc};
+
+#[derive(Clone)]
+pub(super) enum Command {
+    Open,
+    Close,
+    Stash,
+    Save,
+    ToggleDelete,
+    Choose(u64),
+}
+
+#[derive(Default)]
+pub(super) struct Prompts {
+    entries: Vec<(u64, Arc<StashEntry>)>,
+    next: u64,
+    open: bool,
+    deleting: bool,
+}
+
+impl Prompts {
+    pub fn load(entries: Vec<StashEntry>) -> io::Result<Self> {
+        let mut ids = HashSet::new();
+        for item in &entries {
+            let mut end = 0;
+            if item.id.trim().is_empty()
+                || !ids.insert(&item.id)
+                || item.chips.iter().any(|chip| {
+                    let invalid = chip.start < end
+                        || chip.start >= chip.end
+                        || item.text.get(chip.start..chip.end).is_none();
+                    end = chip.end;
+                    invalid
+                })
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid saved prompt",
+                ));
+            }
+        }
+        Ok(Self {
+            next: entries.len() as u64,
+            entries: (0..).zip(entries.into_iter().map(Arc::new)).collect(),
+            ..Self::default()
+        })
+    }
+
+    pub fn snapshot(&self) -> Vec<Arc<StashEntry>> {
+        self.entries.iter().map(|(_, item)| item.clone()).collect()
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.deleting = false;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn panel(&self, can_save: bool, compact: bool) -> View<Action> {
+        let height = if compact { 44 } else { 32 };
+        let now = EpochMs::now();
+        let rows = Rows::new(self.entries.iter().map(|(key, entry)| {
+            Item::new(*key, stash_preview(&entry.text, STASH_PREVIEW_CHARS)).detail(
+                format_relative_ms(entry.at_ms, now, RelativeTimeStyle::Compact),
+            )
+        }))
+        .expect("unique prompt keys");
+        let list = if rows.items().is_empty() {
+            label("empty-prompts", "No saved prompts")
+        } else {
+            list_box(
+                "saved-prompts",
+                if self.deleting {
+                    "Delete saved prompt"
+                } else {
+                    "Saved prompts"
+                },
+                rows,
+                |key| Action::Prompt(Command::Choose(key)),
+            )
+        };
+        column([
+            row([
+                label(
+                    "prompt-title",
+                    if self.deleting {
+                        "Choose a prompt to delete"
+                    } else {
+                        "Saved prompts"
+                    },
+                ),
+                button("close-prompts", "Close", Action::Prompt(Command::Close)).width(74),
+            ])
+            .height(height),
+            row([
+                button(
+                    "save-prompt",
+                    "Save current prompt",
+                    Action::Prompt(Command::Save),
+                )
+                .enabled(can_save && !self.deleting),
+                button(
+                    "delete-prompt",
+                    if self.deleting { "Cancel" } else { "Delete…" },
+                    Action::Prompt(Command::ToggleDelete),
+                )
+                .enabled(!self.entries.is_empty())
+                .width(96),
+            ])
+            .height(height),
+            list,
+        ])
+    }
+}
+
+impl Sidebar {
+    pub(super) fn split_footer(&self, compact: bool, pane_width: f64) -> bool {
+        self.dictation().is_some()
+            && pane_width
+                < if cfg!(target_os = "macos") {
+                    if compact {
+                        50. + 96. + 44. + 78. + 50. + 8. + 72.
+                    } else {
+                        50. + 72. + 30. + 78. + 38. + 8. + 72.
+                    }
+                } else {
+                    458.
+                }
+    }
+
+    pub fn prompt_footer(&self, compact: bool, pane_width: f64) -> View<Action> {
+        use peel::spacer;
+        let count = self.prompts.entries.len();
+        let action = if self.prompts.is_open() {
+            Command::Close
+        } else {
+            Command::Open
+        };
+        let attach = self.live.as_ref().is_some_and(|live| live.store.is_some());
+        let camera = self.live.as_ref().filter(|live| {
+            live.store
+                .as_ref()
+                .is_some_and(crate::chat::FileStore::can_capture)
+        });
+        let height = if compact { 44 } else { 32 };
+        let native_files = attach && cfg!(target_os = "macos");
+        let file_gap = if native_files { 4 } else { 0 };
+        let slot = height + file_gap;
+        let camera_width = if camera.is_some() { slot } else { 0 };
+        let file_width = if attach {
+            slot + u16::from(native_files) + camera_width
+        } else {
+            0
+        };
+        let split = self.split_footer(compact, pane_width);
+        let mic_gap = if native_files { 6 } else { 4 };
+        let mic_width = if self.dictation().is_none() {
+            0
+        } else if native_files {
+            height + mic_gap
+        } else if pane_width >= 600. {
+            142
+        } else {
+            56
+        };
+        let tight = attach && pane_width - f64::from(camera_width + mic_width) < 360.;
+        let short = !cfg!(target_os = "macos")
+            && pane_width - f64::from(mic_width) < if attach { 464. } else { 420. };
+        let title = format!("Saved prompts ({count})");
+        let trigger = button(
+            "stash",
+            if short {
+                "Saved".to_owned()
+            } else {
+                title.clone()
+            },
+            Action::Prompt(action),
+        )
+        .control_style(peel::ControlStyle {
+            accessibility_label: Some(title),
+            ..Default::default()
+        });
+        let footer_text = || peel::TextStyle {
+            foreground: Some(peel::Rgb::from_hex(
+                crate::appearance::prose().palette.text[3],
+            )),
+            ..crate::appearance::small_action()
+        };
+        let mut controls = vec![spacer().width(if native_files { 12 } else { 11 })];
+        if attach {
+            let title = if cfg!(target_os = "macos") {
+                "Attach files"
+            } else {
+                "+"
+            };
+            controls.push(
+                button("attach", title, Action::Files(crate::chat::FileEvent::Pick))
+                    .control_style(peel::ControlStyle {
+                        text: footer_text(),
+                        accessibility_label: Some("Attach files".into()),
+                        ..Default::default()
+                    })
+                    .icon(crate::appearance::icon(crate::icons::PAPERCLIP, "").bytes)
+                    .width(height)
+                    .height(height),
+            );
+            controls.push(spacer().width(file_gap));
+        }
+        if let Some(live) = camera {
+            controls.push(
+                button(
+                    "capture",
+                    "Capture a window",
+                    Action::Files(crate::chat::FileEvent::Capture),
+                )
+                .enabled(!live.capturing)
+                .control_style(peel::ControlStyle {
+                    text: footer_text(),
+                    ..Default::default()
+                })
+                .icon(crate::appearance::icon(crate::icons::CAMERA, "").bytes)
+                .width(height)
+                .height(height),
+            );
+            controls.push(spacer().width(file_gap));
+        }
+        let left;
+        if cfg!(target_os = "macos") {
+            let bookmark = crate::appearance::icon(crate::icons::BOOKMARK, "").bytes;
+            let trigger = if native_files {
+                trigger.control_style(peel::ControlStyle {
+                    text: footer_text(),
+                    svg: Some(bookmark),
+                    svg_size: Some(12),
+                    icon_only: true,
+                    ..Default::default()
+                })
+            } else {
+                trigger.icon(bookmark)
+            };
+            let (width, chip_height) = if native_files && !compact {
+                (30, 24)
+            } else {
+                (height, height)
+            };
+            controls.push(trigger.width(width).height(chip_height));
+            if count > 0 && pane_width - f64::from(file_width + mic_width) >= 350. {
+                controls.push(label("stash-count", count.to_string()).width(48));
+                left = width + 48;
+            } else {
+                left = width;
+            }
+        } else {
+            left = if tight {
+                60
+            } else if short {
+                78
+            } else {
+                174
+            };
+            controls.push(trigger.width(left).height(height));
+        }
+        controls.push(spacer());
+        let top = if split {
+            let leading = std::mem::replace(&mut controls, vec![spacer().width(11), spacer()]);
+            Some(row(leading).gap(0).center_items().height(height))
+        } else {
+            None
+        };
+        let submit = self
+            .live
+            .as_ref()
+            .map(|live| live.button(&self.threads[&self.current], height, tight));
+        let gap = if cfg!(target_os = "macos") { 8 } else { 0 };
+        let left = if split { 0 } else { left + file_width };
+        let trailing = u16::from(native_files && mic_width != 0);
+        let reserved =
+            left + mic_width + trailing + submit.as_ref().map_or(0, |(_, width)| width + gap);
+        self.model_controls(&mut controls, height, pane_width, reserved);
+        if let Some((button, _)) = submit {
+            controls.push(spacer().width(gap));
+            if let Some(voice) = self.dictation() {
+                use crate::chat::DictationCommand::Start;
+                let title = voice.label;
+                controls.push(
+                    peel::button(
+                        "dictate",
+                        if native_files || pane_width >= 600. {
+                            title
+                        } else {
+                            voice.compact_label
+                        },
+                        Action::Dictate(Start(None, None)),
+                    )
+                    .enabled(voice.enabled)
+                    .on_editor_selection("draft", |range| Action::Dictate(Start(Some(range), None)))
+                    .control_style(peel::ControlStyle {
+                        text: footer_text(),
+                        accessibility_label: Some(title.into()),
+                        ..Default::default()
+                    })
+                    .icon(crate::appearance::icon(crate::icons::MIC, "").bytes)
+                    .width(mic_width - mic_gap)
+                    .height(height),
+                );
+                controls.push(spacer().width(mic_gap));
+            }
+            controls.push(button);
+            controls.push(spacer().width(11 + trailing));
+        }
+        let footer = row(controls).gap(0);
+        if let Some(top) = top {
+            column([top, footer.height(height)])
+                .gap(4)
+                .height(height * 2 + 4)
+        } else if native_files && !compact {
+            footer.center_items().height(height + 1)
+        } else {
+            footer.height(height)
+        }
+    }
+
+    pub fn prompt(&mut self, command: Command, cx: &mut Context<Action>) {
+        let prompts = &mut self.prompts;
+        let thread = self.threads.get_mut(&self.current).expect("current thread");
+        match command {
+            Command::Open => {
+                self.picker = None;
+                prompts.open = true;
+                cx.focus(if prompts.entries.is_empty() {
+                    "close-prompts"
+                } else {
+                    "saved-prompts"
+                });
+                return;
+            }
+            Command::Close => {
+                prompts.close();
+                cx.focus("stash");
+                return;
+            }
+            Command::ToggleDelete => {
+                prompts.deleting = !prompts.deleting;
+                cx.focus("saved-prompts");
+                return;
+            }
+            Command::Stash | Command::Save => {
+                let Some(entry) = StashEntry::capture(
+                    thread.draft.clone(),
+                    Some(self.current.clone()),
+                    &thread.chips,
+                    EpochMs::now(),
+                ) else {
+                    return;
+                };
+                prompts.entries.insert(0, (prompts.next, Arc::new(entry)));
+                prompts.next += 1;
+                if matches!(command, Command::Stash) {
+                    thread.draft.clear();
+                    thread.chips.clear();
+                }
+                prompts.close();
+                cx.focus("draft");
+            }
+            Command::Choose(key) => {
+                let Some(index) = prompts.entries.iter().position(|(k, _)| *k == key) else {
+                    return;
+                };
+                if !prompts.deleting {
+                    (thread.draft, thread.chips) = prompts.entries[index]
+                        .1
+                        .insert_into(&thread.draft, &thread.chips);
+                    prompts.close();
+                    cx.focus("draft");
+                    return;
+                }
+                prompts.entries.remove(index);
+                prompts.deleting = false;
+                cx.focus(if prompts.entries.is_empty() {
+                    "close-prompts"
+                } else {
+                    "saved-prompts"
+                });
+            }
+        }
+        if let Some(writer) = &mut self.workspace_copy {
+            writer.save(prompts, cx);
+        }
+    }
+}

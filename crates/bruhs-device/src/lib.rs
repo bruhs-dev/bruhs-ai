@@ -38,7 +38,10 @@ pub struct PickedFile {
 #[cfg(target_os = "ios")]
 mod picker;
 #[cfg(target_os = "ios")]
-pub use picker::{enter_pairing_link, pick_file, scan_pairing_code, text_scale};
+pub use picker::{
+    enter_pairing_link, pick_file, scan_pairing_code, start_pairing_input, text_scale,
+    PairingInput, PendingPairing,
+};
 #[cfg(not(target_os = "ios"))]
 pub fn text_scale() -> f32 {
     1.0
@@ -108,5 +111,36 @@ pub fn reduce_motion() -> bool {
     #[cfg(target_os = "ios")]
     return objc2_ui_kit::UIAccessibilityIsReduceMotionEnabled();
     #[cfg(not(target_os = "ios"))]
+    true
+}
+
+/// Hand a tapped question link to iOS. Only absolute web URLs can leave
+/// the app. Project files stay on the paired computer.
+#[cfg(target_os = "ios")]
+pub fn open_web_link(value: &str) -> bool {
+    use objc2_foundation::{NSDictionary, NSString, NSURL};
+    use objc2_ui_kit::UIApplication;
+
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(url) = NSURL::URLWithString(&NSString::from_str(value)) else {
+        return false;
+    };
+    if !url
+        .scheme()
+        .is_some_and(|s| matches!(s.to_string().as_str(), "https" | "http"))
+        || url.host().is_none_or(|host| host.is_empty())
+        || url.user().is_some()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    let app = UIApplication::sharedApplication(main);
+    if !app.canOpenURL(&url) {
+        return false;
+    }
+    // SAFETY: the empty dictionary contains no incorrectly typed options.
+    unsafe { app.openURL_options_completionHandler(&url, &NSDictionary::new(), None) };
     true
 }

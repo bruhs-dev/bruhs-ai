@@ -487,6 +487,15 @@ impl ServerClient {
             })
     }
 
+    pub async fn dictation_dictionaries(
+        request: bruhs_models::voice_dictionary::DictionaryRequest,
+    ) -> bruhs_models::voice_dictionary::HostDictionaries {
+        Self::workbench_client()
+            .voice_dictionaries(&request)
+            .await
+            .unwrap_or_default()
+    }
+
     pub async fn voice_dictionaries(
         &self,
         req: &bruhs_models::voice_dictionary::DictionaryRequest,
@@ -1154,10 +1163,11 @@ impl ServerClient {
     /// notice); a payload that does not decode is logged and, once per
     /// connection, reported as [`SseMessage::Undecodable`] so the UI can say
     /// its data may be stale. Runs until `tx` is closed.
-    pub async fn run_sse<E>(self: Arc<Self>, path: String, tx: UnboundedSender<SseMessage<E>>)
+    pub async fn run_sse<E>(self: Arc<Self>, path: String, tx: impl Into<SseSender<E>>)
     where
         E: DeserializeOwned + Send + 'static,
     {
+        let tx = tx.into();
         let mut backoff_ms = SSE_BACKOFF_INITIAL_MS;
         loop {
             if tx.is_closed() {
@@ -1189,7 +1199,7 @@ impl ServerClient {
             }
             let delay = backoff_ms;
             backoff_ms = (backoff_ms * 2).min(SSE_BACKOFF_MAX_MS);
-            if tx.send(SseMessage::Disconnected).is_err() {
+            if tx.send(SseMessage::Disconnected).await.is_err() {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -1201,7 +1211,7 @@ impl ServerClient {
     async fn read_sse<E: DeserializeOwned>(
         resp: reqwest::Response,
         path: &str,
-        tx: &UnboundedSender<SseMessage<E>>,
+        tx: &SseSender<E>,
         backoff_ms: &mut u64,
     ) -> Result<(), ()> {
         let mut stream = resp.bytes_stream();
@@ -1226,20 +1236,53 @@ impl ServerClient {
             for payload in payloads {
                 *backoff_ms = SSE_BACKOFF_INITIAL_MS;
                 match serde_json::from_str::<E>(&payload) {
-                    Ok(event) => tx.send(SseMessage::Event(event)).map_err(|_| ())?,
+                    Ok(event) => tx.send(SseMessage::Event(event)).await?,
                     Err(error) => {
                         let mut sample = payload;
                         bruhs_models::logic::text::truncate_utf8(&mut sample, 256);
                         tracing::warn!("GET {path}: undecodable event ({error}): {sample}");
                         if !reported_undecodable {
                             reported_undecodable = true;
-                            tx.send(SseMessage::Undecodable).map_err(|_| ())?;
+                            tx.send(SseMessage::Undecodable).await?;
                         }
                     }
                 }
             }
         }
         Ok(())
+    }
+}
+
+/// A bounded subscriber applies backpressure to the HTTP reader.
+pub enum SseSender<E> {
+    Bounded(tokio::sync::mpsc::Sender<SseMessage<E>>),
+    Unbounded(UnboundedSender<SseMessage<E>>),
+}
+
+impl<E> From<tokio::sync::mpsc::Sender<SseMessage<E>>> for SseSender<E> {
+    fn from(tx: tokio::sync::mpsc::Sender<SseMessage<E>>) -> Self {
+        Self::Bounded(tx)
+    }
+}
+
+impl<E> From<UnboundedSender<SseMessage<E>>> for SseSender<E> {
+    fn from(tx: UnboundedSender<SseMessage<E>>) -> Self {
+        Self::Unbounded(tx)
+    }
+}
+
+impl<E> SseSender<E> {
+    fn is_closed(&self) -> bool {
+        match self {
+            Self::Bounded(tx) => tx.is_closed(),
+            Self::Unbounded(tx) => tx.is_closed(),
+        }
+    }
+    async fn send(&self, msg: SseMessage<E>) -> Result<(), ()> {
+        match self {
+            Self::Bounded(tx) => tx.send(msg).await.map_err(|_| ()),
+            Self::Unbounded(tx) => tx.send(msg).map_err(|_| ()),
+        }
     }
 }
 
@@ -1686,6 +1729,7 @@ mod tests {
             let client = ServerClient::new(&base, &base).unwrap();
             let resp = client.http().unwrap().get(&base).send().await.unwrap();
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SseMessage<Event>>();
+            let tx = tx.into();
             let mut backoff = 0;
             ServerClient::read_sse(resp, "/stream", &tx, &mut backoff)
                 .await

@@ -2,115 +2,16 @@
 //! thread switches to a Codex model or the model picker opens, the banner
 //! while signed out, and `codex login` while the status is polled.
 
-use super::auth::{desktop_auth_status_after_check, CLAUDE_AUTH_STATUS_TIMEOUT};
+use super::auth::desktop_auth_status_after_check;
 use super::*;
-use bruhs_models::logic::cli_login::{codex_login_status, CliLogin};
+#[cfg(all(test, unix))]
+use bruhs_desktop::auth::desktop_codex_status;
+use bruhs_desktop::auth::CLAUDE_LOGIN_WAITING_MESSAGE as CODEX_LOGIN_WAITING_MESSAGE;
+pub(super) use bruhs_desktop::auth::{fetch_codex_status_with, run_codex_login_with};
 
 /// The `codex` program to run; tests install a fixture instead.
 #[cfg(not(test))]
 const CODEX_PROGRAM: &str = "codex";
-const CODEX_STATUS_ARGS: &[&str] = &["login", "status"];
-const CODEX_LOGIN_ARGS: &[&str] = &["login"];
-pub(super) const CODEX_LOGIN_WAITING_MESSAGE: &str = super::auth::CLAUDE_LOGIN_WAITING_MESSAGE;
-
-/// The desktop's status for what `codex login status` said.
-fn desktop_codex_status(login: CliLogin) -> DesktopAuthStatus {
-    match login {
-        CliLogin::SignedIn { method } => DesktopAuthStatus::SignedIn(ClaudeAccount {
-            auth_method: method,
-            ..ClaudeAccount::default()
-        }),
-        CliLogin::SignedOut => DesktopAuthStatus::SignedOut(SignedOut::default()),
-        CliLogin::Unknown(error) => DesktopAuthStatus::check_failed(error, false),
-    }
-}
-
-fn codex_command_error(error: &std::io::Error) -> String {
-    if error.kind() == std::io::ErrorKind::NotFound {
-        "Codex CLI not found. Install it first.".to_string()
-    } else {
-        error.to_string()
-    }
-}
-
-pub(super) async fn fetch_codex_status_with(program: &str) -> DesktopAuthStatus {
-    let output = bruhs_core::process::background_tokio_command(program)
-        .args(CODEX_STATUS_ARGS)
-        .kill_on_drop(true)
-        .output();
-    match timeout(CLAUDE_AUTH_STATUS_TIMEOUT, output).await {
-        Ok(Ok(output)) => desktop_codex_status(codex_login_status(
-            output.status.success(),
-            &String::from_utf8_lossy(&output.stdout),
-            &String::from_utf8_lossy(&output.stderr),
-        )),
-        Ok(Err(error)) => DesktopAuthStatus::check_failed(
-            codex_command_error(&error),
-            error.kind() == std::io::ErrorKind::NotFound,
-        ),
-        Err(_) => DesktopAuthStatus::check_failed("`codex login status` timed out.".into(), false),
-    }
-}
-
-async fn poll_codex_until_signed_in(
-    program: &str,
-    timing: LoginTiming,
-) -> Option<DesktopAuthStatus> {
-    for _ in 0..timing.poll_attempts {
-        sleep(timing.poll_interval).await;
-        let status = fetch_codex_status_with(program).await;
-        if status.is_authenticated() {
-            return Some(status);
-        }
-    }
-    None
-}
-
-/// Run `codex login` while polling its status. A poll that finds the login
-/// done ends the wait and kills the login process (`kill_on_drop`).
-pub(super) async fn run_codex_login_with(program: &str, timing: LoginTiming) -> DesktopAuthStatus {
-    let login = timeout(
-        timing.login_timeout,
-        bruhs_core::process::background_tokio_command(program)
-            .args(CODEX_LOGIN_ARGS)
-            .kill_on_drop(true)
-            .output(),
-    );
-    tokio::pin!(login);
-    let login_result = tokio::select! {
-        result = &mut login => result,
-        signed_in = poll_codex_until_signed_in(program, timing) => {
-            if let Some(status) = signed_in {
-                return status;
-            }
-            login.await
-        }
-    };
-    let status = fetch_codex_status_with(program).await;
-    let DesktopAuthStatus::SignedOut(mut signed_out) = status else {
-        return status;
-    };
-    signed_out.message = Some(match login_result {
-        Ok(Ok(output)) if output.status.success() => {
-            "Still not authenticated. Run `codex login` in a terminal, then click Check again."
-                .to_string()
-        }
-        Ok(Ok(output)) => {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            if stderr.is_empty() {
-                "Codex login failed. Run `codex login` in a terminal, then click Check again."
-                    .to_string()
-            } else {
-                format!("Login failed: {stderr}")
-            }
-        }
-        Ok(Err(error)) => format!("Login failed: {}", codex_command_error(&error)),
-        Err(_) => "Codex login timed out. Run `codex login` in a terminal, then click Check again."
-            .to_string(),
-    });
-    DesktopAuthStatus::SignedOut(signed_out)
-}
-
 /// The program to check with: `codex`, a fixture under test, or nothing
 /// when a test installed none or a performance run blocks auth.
 pub(super) fn codex_program(cx: &App, enabled: bool) -> Option<String> {
@@ -305,7 +206,7 @@ mod tests {
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\ncase \"$1 $2\" in\n'login status') echo . >> '{calls}'; if [ -f '{state}' ]; then echo 'Logged in using ChatGPT'; else echo 'Not logged in'; exit 1; fi ;;\n'login ') /usr/bin/touch '{state}' ;;\n*) exit 99 ;;\nesac\n",
+                "#!/bin/sh\ncase \"$1 $2\" in\n'login status') echo . >> '{calls}'; if [ -f '{state}' ]; then echo 'Logged in using ChatGPT'; else echo 'Not logged in'; exit 1; fi ;;\n'login ') while [ -f \"$0.hold\" ]; do sleep 0.02; done; /usr/bin/touch '{state}' ;;\n*) exit 99 ;;\nesac\n",
                 state = state.display(),
                 calls = calls.display()
             ),
@@ -398,7 +299,8 @@ mod tests {
         assert!(visual.debug_bounds("desktop-cli-install-guide").is_none());
         assert!(visual.debug_bounds("desktop-cli-open-terminal").is_none());
 
-        // Log in: the poll sees the fixture signed in and the banner goes.
+        let hold = dir.path().join("codex.hold");
+        std::fs::write(&hold, []).expect("hold the login fixture");
         let sign_in = visual.debug_bounds("desktop-cli-sign-in").unwrap();
         visual.simulate_click(sign_in.center(), gpui::Modifiers::default());
         chat.read_with(visual, |chat, _| {
@@ -409,6 +311,7 @@ mod tests {
                 Some(CODEX_LOGIN_WAITING_MESSAGE)
             );
         });
+        std::fs::remove_file(hold).expect("release the login fixture");
         wait_for(visual, &chat, |chat| {
             chat.codex_auth
                 .as_ref()

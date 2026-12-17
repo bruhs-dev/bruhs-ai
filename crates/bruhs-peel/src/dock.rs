@@ -1,0 +1,335 @@
+use super::{appearance, details::ChatWidth, icons, Action, Sidebar};
+use peel::{
+    button, column, heading, label, list_box, row, spacer, Context, ControlStyle, Dialog, Item,
+    Key, Rect, Rows, View,
+};
+mod agenda;
+mod apps;
+pub(crate) mod boards;
+pub(crate) mod inbox;
+pub(crate) mod library;
+mod life;
+mod workspace_edit;
+pub(crate) use agenda::DayPlanReceipt;
+pub(crate) mod keyboard;
+pub(crate) mod settings;
+mod tasks;
+mod usage;
+pub(crate) use tasks::{Checkout, CheckoutList, Project as TaskProject, Task};
+pub(crate) use usage::Load;
+
+#[derive(Clone)]
+pub(super) enum Event {
+    Apps,
+    Chat,
+    Pick(u64),
+    Library(library::Edit),
+    Life(life::Edit),
+    Boards(boards::Edit),
+    Settings(Key),
+    Preferences(settings::Edit),
+    Keyboard(keyboard::Edit),
+    Width(ChatWidth),
+    Usage(Key),
+    Report(usage::Edit),
+    Inbox(inbox::Edit),
+    Task(tasks::Edit),
+    PlanDay,
+    Agenda(agenda::Edit),
+    Close,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    #[default]
+    Closed,
+    Inbox(Key),
+    Apps,
+    Settings(Key),
+    Archived(Key),
+    Keyboard(Key),
+    Usage(Key),
+}
+
+#[derive(Default)]
+pub(super) struct Dock {
+    pub(crate) library: library::Library,
+    pub(crate) life: life::Life,
+    pub(crate) boards: boards::Boards,
+    pub(crate) phone: crate::phone::Status,
+    pub(crate) host: Option<crate::phone::Service>,
+    overlay: Overlay,
+    pub page: Page,
+    pub agenda: agenda::Agenda,
+    pub board: tasks::Board,
+    pub usage: usage::Usage,
+    pub inbox: inbox::Inbox,
+    pub(crate) diagnostics: settings::diagnostics::Monitor,
+    pub(crate) about: Option<settings::About>,
+    settings: settings::Settings,
+    keyboard: Option<keyboard::Keyboard>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
+    #[default]
+    Chat,
+    Tasks,
+    Calendar,
+    Meetings,
+    Knowledge,
+    People,
+    Life,
+    Boards,
+}
+impl Page {
+    pub fn away(self) -> bool {
+        self != Self::Chat
+    }
+    pub fn agenda(self) -> bool {
+        matches!(self, Self::Calendar | Self::Meetings)
+    }
+    pub fn focus(self) -> Key {
+        match self {
+            Self::Chat => "draft",
+            Self::Knowledge | Self::People => "library-reload",
+            Self::Tasks => "task-new",
+            Self::Life => "life-refresh",
+            Self::Boards => "board-chat",
+            _ => "agenda-new",
+        }
+    }
+}
+impl Dock {
+    pub(super) fn archived(&self) -> bool {
+        matches!(self.overlay, Overlay::Archived(_))
+    }
+
+    pub fn open(&self) -> bool {
+        self.overlay != Overlay::Closed
+            || self.agenda.editing()
+            || self.board.editing()
+            || self.library.editing()
+            || self.boards.editing()
+    }
+    pub fn apps(&self) -> bool {
+        self.overlay == Overlay::Apps
+    }
+}
+
+fn action(event: Event) -> Action {
+    Action::Dock(event)
+}
+
+impl Sidebar {
+    fn dock_back(&self, compact: bool) -> View<Action> {
+        let back = if compact {
+            button("back", "Threads", Action::Back)
+        } else {
+            button(
+                "toggle",
+                if self.visible {
+                    "Hide sidebar"
+                } else {
+                    "Show sidebar"
+                },
+                Action::ToggleSidebar,
+            )
+            .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
+        };
+        back.width(if compact { 82 } else { 32 })
+    }
+    pub(super) fn dock(&self, compact: bool) -> View<Action> {
+        let (caption, icon) = match self.dock.page {
+            Page::Knowledge => ("Knowledge", icons::BOOK_OPEN),
+            Page::People => ("People", icons::USERS),
+            Page::Life => ("Life", icons::ACTIVITY),
+            Page::Boards => ("Whiteboard", icons::PEN_LINE),
+            Page::Tasks => ("Tasks", icons::LIST_CHECKS),
+            Page::Chat => ("Chat", icons::MESSAGE_SQUARE),
+            _ => ("Agenda", icons::CALENDAR),
+        };
+        let size = if compact { 44 } else { 32 };
+        let theme = appearance::theme();
+        let apps = button("apps", caption, action(Event::Apps))
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: theme.body.foreground,
+                    ..appearance::small_action()
+                },
+                svg: Some(appearance::icon(icon, "").bytes),
+                svg_spacing: 4,
+                text_padding: Some((9, 0)),
+                accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
+                border: Some(appearance::overlay(
+                    theme.selection,
+                    peel::Rgb::from_hex(appearance::prose().palette.surface[4]),
+                    75,
+                )),
+                radius: 8,
+                accessibility_label: Some(format!("{caption}, switch app")),
+                leading: true,
+                ..Default::default()
+            })
+            .background(theme.selection)
+            .corner_radius(8);
+        let utility = |key, title, path, event, label_width| {
+            button(key, title, action(event))
+                .icon(appearance::icon(path, "").bytes)
+                .width(if cfg!(target_os = "macos") {
+                    size
+                } else {
+                    label_width
+                })
+        };
+        row([
+            apps,
+            spacer().width(6),
+            utility("usage", "Usage", icons::GAUGE, Event::Usage("usage"), 68),
+            spacer().width(2),
+            utility(
+                "settings",
+                "Settings",
+                icons::SETTINGS,
+                Event::Settings("settings"),
+                84,
+            ),
+            spacer().width(1),
+        ])
+        .gap(0)
+        .height(size)
+    }
+
+    pub(super) fn dock_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let theme = appearance::theme();
+        let (title, body, width, height) = match self.dock.overlay {
+            Overlay::Closed => {
+                return self
+                    .dock
+                    .board
+                    .dialog(bounds)
+                    .or_else(|| self.dock.agenda.dialog(bounds))
+                    .or_else(|| self.dock.library.dialog(bounds))
+                    .or_else(|| self.dock.boards.dialog(bounds))
+            }
+            Overlay::Apps => return Some(self.app_picker(bounds)),
+            Overlay::Settings(_)
+            | Overlay::Archived(_)
+            | Overlay::Keyboard(_)
+            | Overlay::Inbox(_) => return Some(self.settings_dialog(bounds)),
+            Overlay::Usage(_) => ("Usage", self.dock.usage.view(bounds.width), 720., 560.),
+        };
+        let width = (bounds.width - 24.).clamp(0., width);
+        let height = (bounds.height - 24.).clamp(0., height);
+        Some(Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) * 0.5,
+                y: (bounds.height - height) * 0.5,
+                width,
+                height,
+            },
+            body: column([
+                row([
+                    heading("dock-title", title),
+                    button("usage-close", "Close", action(Event::Close)).width(70),
+                ])
+                .height(36)
+                .center_items(),
+                body,
+            ])
+            .padding(16)
+            .background(theme.surface)
+            .corner_radius(14),
+            dismiss: self.dock.usage.dismiss(),
+        })
+    }
+
+    pub(super) fn show_tasks(&mut self, cx: &mut Context<Action>) {
+        self.dock.agenda.drawer = false;
+        self.details = None;
+        self.dock.page = Page::Tasks;
+        self.compact_detail = true;
+        cx.focus("task-new");
+    }
+    pub(super) fn workspace_action(&mut self, event: Event, cx: &mut Context<Action>) {
+        let archived = self.dock.archived();
+        match event {
+            Event::Apps => {
+                self.dock.overlay = Overlay::Apps;
+                cx.focus("apps-list");
+            }
+            Event::Chat => {
+                self.compact_detail = true;
+                self.dock.page = Page::Chat;
+                cx.focus("draft");
+            }
+            Event::Pick(id) => self.pick_app(id, cx),
+            Event::Library(edit) => self.library_event(edit, cx),
+            Event::Life(edit) => self.life_event(edit, cx),
+            Event::Boards(edit) => self.board_event(edit, cx),
+            Event::Settings(key) => self.show_appearance(key, cx),
+            Event::Preferences(edit) => self.edit_settings(edit, cx),
+            Event::Keyboard(edit) => self.keyboard_event(edit, cx),
+            Event::Width(width) => {
+                self.layout.width = width;
+                if let Some(copy) = &mut self.workspace_copy {
+                    copy.save_width(width, cx);
+                }
+                self.schedule_checkpoint(cx, false);
+            }
+            Event::Usage(key) => {
+                self.dock.overlay = Overlay::Usage(key);
+                self.dock.usage.refresh(cx);
+                cx.focus("usage-close");
+            }
+            Event::Inbox(edit) => self.edit_inbox(edit, cx),
+            Event::Report(edit) => self.dock.usage.update(edit, cx),
+            Event::Task(edit) => self.edit_task(edit, cx),
+            Event::PlanDay => self.plan_my_day(cx),
+            Event::Agenda(edit) => self.edit_agenda(edit, cx),
+            Event::Close => {
+                self.dock.settings.leave_about(cx);
+                let key = match std::mem::take(&mut self.dock.overlay) {
+                    Overlay::Apps if self.dock.page == Page::Chat && self.panel.overlay => {
+                        "panel-close"
+                    }
+                    Overlay::Apps
+                        if self.compact_detail
+                            && self.panel.bounds.width
+                                < bruhs_models::logic::layout::SM_BREAKPOINT =>
+                    {
+                        self.dock.page.focus()
+                    }
+                    Overlay::Apps => "apps",
+                    Overlay::Settings(key) | Overlay::Archived(key) | Overlay::Keyboard(key) => key,
+                    Overlay::Inbox(key) => {
+                        if self.dock.inbox.back(cx) {
+                            self.dock.overlay = Overlay::Inbox(key);
+                            return;
+                        }
+                        key
+                    }
+                    Overlay::Usage(key) => {
+                        cx.cancel(usage::READ);
+                        key
+                    }
+                    Overlay::Closed => return,
+                };
+                cx.focus(
+                    if key == "calendar-connect" && self.dock.inbox.has_calendars() {
+                        "calendar-accounts"
+                    } else {
+                        key
+                    },
+                );
+            }
+        }
+        if !matches!(self.dock.overlay, Overlay::Keyboard(_)) {
+            self.dock.keyboard = None;
+        }
+        self.dock.stop_diagnostics_if_hidden(cx);
+        if archived && !self.dock.archived() {
+            self.archive.close();
+        }
+    }
+}

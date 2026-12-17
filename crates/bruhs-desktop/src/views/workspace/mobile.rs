@@ -9,6 +9,7 @@ use bruhs_core::mobile::{
     MobileError, MobileHost, MobileHostConfig, MobileIdentity, MobilePending, MobileQr,
     MobileResult, MobileTransport,
 };
+use bruhs_desktop::phone_access::load_bruhs_relay_token;
 use bruhs_models::{mobile::*, num::ToFloatLossy};
 use std::time::Duration;
 
@@ -113,31 +114,6 @@ fn connect_dir() -> MobileResult<PathBuf> {
         .and_then(|p| p.parent().map(|p| p.join("mobile/connect")))
         .ok_or_else(|| MobileError::Invalid("The private app data folder is unavailable.".into()))
 }
-fn load_bruhs_relay_token() -> MobileResult<String> {
-    let unavailable = || {
-        MobileError::Invalid(
-        "Remote needs a private Bruhs relay token on this computer. Use Same network for local access.".into()
-    )
-    };
-    let path = bruhs_os::BaseDirs::new()
-        .ok_or_else(unavailable)?
-        .data_dir()
-        .join("Bruhs Connect/relay.bruhs.ai.token");
-    let metadata = std::fs::symlink_metadata(&path).map_err(|_| unavailable())?;
-    if !metadata.is_file() || metadata.len() > 514 {
-        return Err(unavailable());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return Err(unavailable());
-        }
-    }
-    let token = std::fs::read_to_string(path).map_err(|_| unavailable())?;
-    Ok(token.trim_end().to_owned())
-}
-
 #[derive(Default, PartialEq, Eq)]
 enum DeviceAction {
     #[default]

@@ -1,5 +1,5 @@
-//! Read-only projection of an already parsed PTY. Never run a second
-//! emulator, answer queries, or send escape sequences to a remote device.
+//! Shared terminal protocols and read-only projections of an already parsed PTY.
+pub mod input;
 use alacritty_terminal::{
     event::EventListener,
     grid::Dimensions,

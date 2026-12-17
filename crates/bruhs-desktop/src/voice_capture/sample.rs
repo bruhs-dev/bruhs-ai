@@ -54,7 +54,7 @@ pub struct Clip {
 
 impl Clip {
     // Input is the canonical mono PCM16 header from encode_wav_16bit_mono.
-    pub(crate) fn from_capture(wav: &[u8]) -> Result<Self, String> {
+    pub fn from_capture(wav: &[u8]) -> Result<Self, String> {
         let rate = wav
             .get(24..28)
             .and_then(|bytes| bytes.try_into().ok())

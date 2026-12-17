@@ -33,7 +33,7 @@ release_flags=(--latest)
 if [[ $version == *-nightly.* ]]; then
   release_flags=(--prerelease --latest=false)
 fi
-repo=bryantleft/bruhs-ai
+repo=bruhs-dev/bruhs-ai
 
 # Keep a single release identity across builds, signing and workflow waits.
 BRUHS_RELEASE_COMMIT=$(git rev-parse HEAD)

@@ -42,6 +42,27 @@ pub async fn writer_catalog_for_project(project: &std::path::Path) -> WriterCata
     WriterCatalog { models }
 }
 
+/// Inspect one enabled CLI only. A single-provider window must not start
+/// unrelated runtimes when the user opens its model picker.
+pub async fn writer_catalog_for_provider(
+    project: &std::path::Path,
+    provider: AgentProvider,
+) -> std::io::Result<WriterCatalog> {
+    if !availability(project)?.enabled(provider) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Provider disabled for this project",
+        ));
+    }
+    let listing = listed_native_models(provider).await;
+    if listing.failed && listing.models.is_empty() {
+        return Err(std::io::Error::other("Could not read the CLI model list"));
+    }
+    Ok(WriterCatalog {
+        models: listing.models,
+    })
+}
+
 fn availability(
     project: &std::path::Path,
 ) -> std::io::Result<crate::agent_extensions::availability::ProviderAvailability> {
@@ -367,6 +388,25 @@ mod tests {
     use super::*;
     use bruhs_models::delivery::generation::GenerationOptions;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn writer_catalog_for_provider_limits_metadata_to_the_requested_runtime() {
+        let _listings = test_listings::install(vec![
+            (
+                AgentProvider::Codex,
+                json!({"models":[{"slug":"local","display_name":"Local"}]}),
+            ),
+            (
+                AgentProvider::Claude,
+                json!({"models":[{"value":"claude-one","displayName":"One"}]}),
+            ),
+        ]);
+        let catalog = writer_catalog_for_provider(std::path::Path::new(""), AgentProvider::Codex)
+            .await
+            .unwrap();
+        assert_eq!(catalog.models.len(), 1);
+        assert_eq!(catalog.models[0].id, "codex/local");
+    }
 
     #[test]
     fn catalog_distinguishes_current_models_from_older_selectable_models() {

@@ -816,7 +816,7 @@ mod tests {
     fn latest_release_json_is_read_for_this_arch() {
         let json = serde_json::json!({
             "tag_name": "v0.2.0",
-            "html_url": "https://github.com/bryantleft/bruhs-ai/releases/tag/v0.2.0",
+            "html_url": "https://github.com/bruhs-dev/bruhs-ai/releases/tag/v0.2.0",
             "assets": [
                 {"name": "Bruhs-macOS-arm64.dmg", "browser_download_url": "https://x/dmg"},
                 {"name": "Bruhs-macOS-arm64.zip", "browser_download_url": "https://x/zip"},

@@ -722,6 +722,7 @@ async fn permission(
         let _guard = ApprovalGuard(id.clone());
         let _ = turn
             .forward(QueryEvent::PermissionRequest {
+                ticket: None,
                 id,
                 can_answer: false,
                 tool_use_id: message["params"]["toolCall"]["toolCallId"]

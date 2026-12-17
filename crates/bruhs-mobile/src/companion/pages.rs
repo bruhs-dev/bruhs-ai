@@ -65,33 +65,7 @@ pub(super) fn muted(text: impl Into<SharedString>) -> Div {
     bruhs_ui::field::field_help(text)
 }
 
-// The first selection narrows All. Removing the last selection restores All.
-fn toggle_provider(mask: u8, bit: Option<u8>) -> u8 {
-    let Some(bit) = bit else {
-        return ALL_USAGE_PROVIDERS;
-    };
-    match mask {
-        ALL_USAGE_PROVIDERS => bit,
-        current if current == bit => ALL_USAGE_PROVIDERS,
-        _ => mask ^ bit,
-    }
-}
-
-fn toggle_environment(selected: &mut Option<Vec<String>>, name: Option<String>) {
-    let Some(name) = name else {
-        *selected = None;
-        return;
-    };
-    let names = selected.get_or_insert_with(Vec::new);
-    if let Some(index) = names.iter().position(|n| n == &name) {
-        names.remove(index);
-        if names.is_empty() {
-            *selected = None;
-        }
-    } else {
-        names.push(name);
-    }
-}
+use bruhs_models::logic::mobile_usage::{toggle_environment, toggle_provider};
 
 impl Companion {
     pub(super) fn has_scope(&self, scope: MobileScope) -> bool {

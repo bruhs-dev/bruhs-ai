@@ -82,7 +82,7 @@ describe("download.html", () => {
   it("offers the three supported package formats with a working offline-metadata fallback", () => {
     const names = [...downloads.matchAll(/data-package="([^"]+)"/g)].map((match) => match[1]);
     assert.deepEqual(names, ["Bruhs-macOS-arm64.dmg", "Bruhs-Windows-x64-Setup.exe", "Bruhs-Linux-x64.deb"]);
-    assert.equal(downloads.match(/href="https:\/\/github.com\/bryantleft\/bruhs-ai\/releases\/latest" data-package-link/g)?.length, names.length);
+    assert.equal(downloads.match(/href="https:\/\/github.com\/bruhs-dev\/bruhs-ai\/releases\/latest" data-package-link/g)?.length, names.length);
   });
 
   it("pairs each installer with its OS mark, requirements and format", () => {

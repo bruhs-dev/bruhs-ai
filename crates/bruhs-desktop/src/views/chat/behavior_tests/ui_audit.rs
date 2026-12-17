@@ -510,6 +510,7 @@ fn permission_review_keeps_full_arguments_and_actions_in_a_short_window(cx: &mut
     chat.update(cx, |chat, cx| {
         chat.set_model("gpt-5.5", cx);
         chat.pending_permission = Some(DesktopPermissionRequest {
+            ticket: None,
             can_answer: false,
             id: "audit-permission".into(),
             tool: "mcp__provider__operation".into(),

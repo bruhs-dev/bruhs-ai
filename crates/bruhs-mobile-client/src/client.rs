@@ -108,8 +108,24 @@ pub async fn pair_desktop(
     Ok(result)
 }
 
+/// Bind the reply to the reviewed origin, pin and relay route. A response
+/// cannot substitute a different host for the address the user approved.
+pub fn paired_host(pairing: &Pairing, result: MobilePairResult) -> ClientResult<Host> {
+    Ok(Host {
+        id: result.device.id,
+        name: pairing.origin.clone(),
+        origin: pairing.origin.clone(),
+        authority: Authority::Desktop,
+        token: result.token,
+        expires_at_ms: Some(result.device.expires_at_ms),
+        pin: pairing.pin.map(|pin| pin.to_string()),
+        addresses: pairing.addresses.clone(),
+        peer: pairing.paired_peer(result.relay_token)?,
+    })
+}
+
 fn valid_device(device: &MobileDevice) -> bool {
-    device.expires_at_ms >= 0 && device.last_seen_ms.is_none_or(|ms| ms >= 0)
+    !device.id.is_nil() && device.expires_at_ms >= 0 && device.last_seen_ms.is_none_or(|ms| ms >= 0)
 }
 
 pub struct HostClient<T> {

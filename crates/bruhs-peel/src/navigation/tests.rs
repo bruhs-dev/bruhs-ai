@@ -1,0 +1,565 @@
+use crate::{snapshot, EpochMs, Sidebar};
+use peel::{Control, Input, Session, Shortcut};
+
+fn workspace() -> Session<Sidebar> {
+    let data = r#"{
+        "idle_settle_days":0,
+        "recent_projects":[{"path":"/alpha","name":"Alpha"},{"path":"/beta","name":"Beta"}],
+        "threads":[
+          {"id":"general","title":"General","project_name":"","messages":[]},
+          {"id":"alpha","title":"Alpha room","project_name":"Alpha","project_path":"/alpha","messages":[]},
+          {"id":"beta","title":"Beta room","project_name":"Beta","project_path":"/beta","settled":true,
+           "messages":[{"role":"assistant","content":"Café orange"}]}
+        ]
+    }"#;
+    Session::new(
+        snapshot::decode(data.as_bytes(), EpochMs::now()).unwrap(),
+        1280.,
+        740.,
+    )
+}
+
+fn primary() -> Shortcut {
+    Shortcut::character('k', false, false)
+}
+
+#[test]
+fn dock_palette_routes_to_tasks_settings_usage_and_back_to_chat() {
+    let mut ui = workspace();
+    let choose = |ui: &mut Session<Sidebar>, query: &str, focus| {
+        assert!(ui.shortcut(primary(), Some(focus)));
+        assert!(ui.input("command-query", Input::Edit(query.into())));
+        assert!(ui.input("command-query", Input::Activate), "{query}");
+    };
+    choose(&mut ui, "Tasks", "draft");
+    assert!(ui.node("task-new").is_some());
+    choose(&mut ui, "Settings", "task-new");
+    assert!(ui.input("settings-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-new"));
+    choose(&mut ui, "Usage", "task-new");
+    assert!(ui.input("usage-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("task-new"));
+    choose(&mut ui, "Threads", "task-new");
+    assert!(ui.node("draft").is_some());
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn sidebar_navigation_palette_finds_collapsed_threads_independently_of_sidebar_search() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("half written 🍊".into())));
+    assert!(ui.input("filter", Input::Edit("Alpha".into())));
+    assert!(ui.shortcut(primary(), Some("filter")));
+    assert_eq!(ui.take_focus(), Some("command-query"));
+    assert!(!ui.input("new", Input::Activate));
+    assert!(ui.input("command-query", Input::Edit("orange CAFÉ".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(ui.model().current, "beta");
+    assert_eq!(ui.model().query, "Alpha");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("palette", Input::Activate));
+    assert!(ui.input(
+        "command-query",
+        Input::Edit("bruhs://thread/general/".into())
+    ));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(ui.model().current, "general");
+    assert!(
+        matches!(&ui.node("draft").unwrap().control,Control::Editor {value,..} if value=="half written 🍊")
+    );
+}
+
+#[test]
+fn sidebar_navigation_palette_toggle_escape_empty_results_and_focus() {
+    let mut ui = workspace();
+    assert!(ui.shortcut(primary(), Some("filter")));
+    assert!(ui.input("command-query", Input::Edit("bruhs://thread/absent".into())));
+    assert!(!ui.input("command-query", Input::Activate));
+    assert!(ui.node("command-empty").is_some());
+    assert!(ui.input("command-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("filter"));
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.shortcut(primary(), Some("command-query")));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("palette", Input::Activate));
+    assert!(ui.input("command-query", Input::Edit("toggle sidebar".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    assert!(ui.node("threads").is_none());
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("toggle sidebar".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    assert!(ui.node("threads").is_some());
+}
+
+#[test]
+fn sidebar_navigation_project_filter_is_independent_of_the_active_chat() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("keep this".into())));
+    assert!(ui.input("scope", Input::Activate));
+    assert!(ui.input("scope-query", Input::Edit("Alpha".into())));
+    assert!(ui.input("scope-query", Input::Activate));
+    assert_eq!(ui.model().order(), vec!["alpha"]);
+    assert_eq!(ui.model().current, "general");
+    assert_eq!(ui.take_focus(), Some("scope"));
+    assert!(ui.input("new", Input::Activate));
+    let new = &ui.model().threads[&ui.model().current];
+    assert_eq!(ui.model().project_name(new), "Alpha");
+    assert_eq!(ui.model().threads["general"].draft, "keep this");
+}
+
+#[test]
+fn sidebar_navigation_extend_remove_clear_and_wrap_scope_choices() {
+    let mut ui = workspace();
+    assert!(ui.input("settled", Input::Activate));
+    let unfiltered = ui.model().order().join(",");
+    assert_eq!(ui.model().order().len(), 3);
+    assert!(ui.input("scope", Input::Activate));
+    assert!(ui.input("scope-query", Input::Up));
+    assert!(ui.input("scope-query", Input::Activate));
+    assert_eq!(ui.model().order(), ["beta"]);
+    assert!(ui.input("scope", Input::Activate));
+    assert!(ui.input("scope-query", Input::Edit("Alpha".into())));
+    assert!(ui.input("scope-query", Input::Extend));
+    assert_eq!(ui.model().order(), ["alpha", "beta"]);
+    assert_eq!(ui.model().current, "general");
+    let selected = ui.node("scope-results").unwrap().selected.unwrap();
+    assert!(ui.input("scope-results", Input::ExtendOpen(selected)));
+    assert_eq!(ui.model().order(), ["beta"]);
+    assert!(ui.input("scope-query", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("scope"));
+    assert!(ui.input("scope", Input::Activate));
+    assert!(ui.input("scope-query", Input::Activate));
+    assert!(ui.model().scope.is_empty());
+    assert_eq!(ui.model().order().join(","), unfiltered);
+}
+
+#[test]
+fn sidebar_navigation_persisted_scope_matches_only_known_checkout_paths() {
+    let raw=br#"{
+        "idle_settle_days":0,
+        "sidebar_project_filter":["/work/right","/deleted"],
+        "threads":[
+            {"id":"hidden","title":"Hidden","project_name":"Repo","project_path":"/work/left","messages":[]},
+            {"id":"shown","title":"Shown","project_name":"Repo","project_path":"/work/right","messages":[]}
+        ]
+    }"#;
+    let mut ui = Session::new(snapshot::decode(raw, EpochMs::now()).unwrap(), 1280., 740.);
+    assert_eq!(ui.model().order(), ["shown"]);
+    assert_eq!(ui.model().current, "hidden");
+    assert!(ui.input("filter", Input::Edit("Hidden".into())));
+    assert!(ui.model().order().is_empty());
+    assert!(ui.input("new", Input::Activate));
+    let index = ui.model().threads[&ui.model().current].project.unwrap();
+    assert_eq!(ui.model().projects[index].path, "/work/right");
+}
+
+#[test]
+fn sidebar_navigation_wraps_and_rejects_stale_thread_keys() {
+    let mut ui = workspace();
+    assert!(ui.shortcut(primary(), Some("draft")));
+    let first = ui.node("command-results").unwrap().selected;
+    let revision = ui.revision();
+    assert!(ui.input("command-query", Input::Up));
+    assert_ne!(ui.node("command-results").unwrap().selected, first);
+    assert!(ui.input("command-query", Input::Down));
+    assert_eq!(ui.node("command-results").unwrap().selected, first);
+    assert_eq!(ui.revision(), revision);
+    assert!(ui.input("command-query", Input::Edit("bruhs://thread/beta".into())));
+    let old = ui.node("command-results").unwrap().selected.unwrap();
+    assert!(ui.input("command-query", Input::Edit("bruhs://thread/alpha".into())));
+    assert!(!ui.input("command-results", Input::Open(old)));
+    assert_eq!(ui.model().current, "general");
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(ui.model().current, "alpha");
+}
+
+#[test]
+fn sidebar_navigation_saved_shortcut_and_stash_follow_the_active_draft() {
+    let raw = br#"{
+        "keybinding_schema":1, "keybindings":[{"command":"command.palette","key":"mod+r"}],
+        "threads":[{"id":"a","title":"Hello","project_name":"","messages":[]}]
+    }"#;
+    let mut ui = Session::new(snapshot::decode(raw, EpochMs::now()).unwrap(), 1280., 740.);
+    assert!(ui.input("draft", Input::Edit("my draft 🍊".into())));
+    assert!(!ui.shortcut(primary(), Some("draft")));
+    assert!(ui.shortcut(Shortcut::character('r', false, false), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("stash prompt".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.model().threads["a"].draft.is_empty());
+    assert_eq!(ui.model().prompts.snapshot().len(), 1);
+}
+
+#[test]
+fn sidebar_pin_shortcut_restores_settled_thread_without_losing_draft() {
+    let mut ui = workspace();
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("bruhs://thread/beta".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    let pin = Shortcut::character('p', true, false);
+    assert!(ui.shortcut(pin, Some("draft")));
+    assert_eq!(ui.model().order(), ["beta", "alpha", "general"]);
+    assert_eq!(ui.node("threads").unwrap().selected, Some(2));
+    assert_eq!(ui.take_focus(), None);
+    assert!(ui.shortcut(pin, Some("draft")));
+    assert_eq!(ui.model().order(), ["alpha", "beta", "general"]);
+    assert_eq!(ui.model().current, "beta");
+    assert_eq!(ui.model().threads["beta"].draft, "keep 🍊");
+    assert_eq!(ui.node("threads").unwrap().selected, Some(2));
+}
+
+#[test]
+fn sidebar_pin_palette_targets_active_thread_during_search() {
+    let mut ui = workspace();
+    assert!(ui.input("filter", Input::Edit("Alpha".into())));
+    assert!(ui.shortcut(primary(), Some("filter")));
+    assert!(ui.input("command-query", Input::Edit("pin thread".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("filter"));
+    assert_eq!(ui.model().order(), ["alpha"]);
+    assert_eq!(ui.model().groups.pinned, ["general"]);
+    assert!(ui.input("filter", Input::Edit(String::new())));
+    assert_eq!(ui.model().order(), ["general", "alpha"]);
+}
+
+#[test]
+fn sidebar_pin_undo_follows_original_thread_and_expires() {
+    let mut ui = Session::new(Sidebar::fixture(), 1280., 740.);
+    let pin = Shortcut::character('p', true, false);
+    assert!(ui.shortcut(pin, Some("draft")));
+    assert!(ui.node("undo-shelf").is_some());
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("threads", Input::Open(3)));
+    assert!(ui.input("undo-shelf", Input::Activate));
+    assert_eq!(ui.model().current, "thread-3");
+    assert_eq!(ui.model().groups.pinned[0], "thread-0");
+    assert!(ui.input("threads", Input::Open(4)));
+    assert!(ui.shortcut(pin, Some("draft")));
+    assert!(!ui.complete(stale));
+    assert!(ui.node("undo-shelf").is_some());
+    let expire = ui.take_requests().pop().unwrap();
+    assert_eq!(expire.delay(), Some(std::time::Duration::from_secs(5)));
+    assert!(ui.complete(expire.run().unwrap()));
+    assert!(!ui.input("undo-shelf", Input::Activate));
+    assert!(!ui.model().groups.pinned.iter().any(|id| id == "thread-4"));
+}
+
+#[test]
+fn sidebar_shelf_settle_and_restore_keeps_draft_and_active_identity() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    assert!(ui.shortcut(Shortcut::character('s', true, false), Some("draft")));
+    assert_eq!(ui.model().order(), ["alpha"]);
+    assert_eq!(ui.model().current, "general");
+    assert_eq!(ui.node("threads").unwrap().selected, None);
+    assert!(ui.shortcut(primary(), Some("draft")));
+    assert!(ui.input("command-query", Input::Edit("settle thread".into())));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_eq!(ui.model().order(), ["alpha", "general"]);
+    assert_eq!(ui.node("threads").unwrap().selected, Some(0));
+    assert_eq!(ui.model().threads["general"].draft, "keep 🍊");
+}
+
+#[test]
+fn sidebar_snooze_uses_the_clicked_card_and_centers_only_the_custom_form() {
+    let mut ui = workspace();
+    let rect = peel::Rect {
+        x: 8.,
+        y: 156.,
+        width: 232.,
+        height: 68.,
+    };
+    assert!(!ui.context_menu_at("threads", 999, "snooze", rect));
+    assert!(ui.dialog_bounds().is_none());
+    assert!(ui.context_menu_at("threads", 1, "snooze", rect));
+    let options = ui.dialog_bounds().unwrap();
+    assert_eq!((options.x, options.y), (200., 192.));
+    ui.resize(320., 360.);
+    let narrow = ui.dialog_bounds().unwrap();
+    assert!(narrow.x + narrow.width <= 312.);
+    assert!(narrow.y + narrow.height <= 352.);
+    ui.resize(1280., 740.);
+    assert_eq!(ui.dialog_bounds(), Some(options));
+    assert!(ui.input("snooze-options", Input::Open(8)));
+    let form = ui.dialog_bounds().unwrap();
+    assert_eq!(form.x * 2. + form.width, 1280.);
+    assert_eq!(form.y * 2. + form.height, 740.);
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input("threads", Input::ContextMenu(1, "snooze")));
+    let centered = ui.dialog_bounds().unwrap();
+    assert_eq!(centered.x * 2. + centered.width, 1280.);
+    assert!(ui.dismiss_dialog());
+    let low = peel::Rect { y: 650., ..rect };
+    assert!(ui.context_menu_at("threads", 1, "snooze", low));
+    let above = ui.dialog_bounds().unwrap();
+    assert_eq!(above.y + above.height, 654.);
+    assert_eq!(ui.model().current, "general");
+}
+
+#[test]
+fn sidebar_snooze_applies_to_inactive_row_and_undo_cancels_deadline() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    assert!(ui.input("threads", Input::ContextMenu(1, "snooze")));
+    assert_eq!(ui.take_focus(), Some("snooze-options"));
+    assert!(!ui.input("threads", Input::Open(1)));
+    let start = EpochMs::now().as_millis();
+    assert!(ui.input("snooze-options", Input::Activate));
+    let end = EpochMs::now().as_millis();
+    assert_eq!(ui.model().current, "general");
+    assert_eq!(ui.model().order(), ["general"]);
+    let until = ui.model().threads["alpha"].shelf.snoozed_until_ms.unwrap();
+    assert!((start + 3_600_000..=end + 3_600_000).contains(&until));
+    let requests = ui.take_requests();
+    assert_eq!(requests.len(), 2);
+    let timer = requests
+        .into_iter()
+        .max_by_key(peel::Request::delay)
+        .unwrap();
+    assert!(timer.delay().unwrap().as_secs() > 3500);
+    let stale = timer.run().unwrap();
+    assert!(ui.input("undo-shelf", Input::Activate));
+    assert!(!ui.complete(stale));
+    assert_eq!(ui.model().order(), ["alpha", "general"]);
+    assert_eq!(ui.model().threads["general"].draft, "keep 🍊");
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn sidebar_snooze_saved_deadline_rejoins_the_list_without_input() {
+    let raw = br#"{"idle_settle_days":0,"threads":[
+        {"id":"a","title":"One","project_name":"","messages":[],"pinned":true,"snoozed_until_ms":2000},
+        {"id":"b","title":"Two","project_name":"","messages":[],"snoozed_until_ms":3000}
+    ]}"#;
+    let mut ui = Session::new(
+        snapshot::decode(raw, EpochMs::saturating_from_i64(1000)).unwrap(),
+        1280.,
+        740.,
+    );
+    assert!(ui.model().order().is_empty());
+    let pending = ui.take_requests();
+    assert_eq!(pending.len(), 1, "one timer for the nearest saved deadline");
+    assert!(ui.complete(pending.into_iter().next().unwrap().run().unwrap()));
+    assert_eq!(ui.model().order(), ["a", "b"]);
+    assert_eq!(ui.node("threads").unwrap().selected, Some(0));
+    assert!(!ui.input("threads", Input::ContextMenu(0, "wake")));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn sidebar_shelf_menu_targets_filtered_background_thread_and_rejects_stale_commands() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("keep draft".into())));
+    assert!(ui.input("filter", Input::Edit("Alpha".into())));
+    let commands = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node("threads").unwrap().control else {
+            panic!("missing thread list");
+        };
+        let row = &rows.items()[0];
+        assert_eq!(row.id, 1);
+        row.commands
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.label)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        commands(&ui),
+        ["Pin", "Settle", "Snooze", "Rename", "Archive thread"]
+    );
+    assert!(!ui.input("threads", Input::ContextMenu(0, "pin")));
+    assert!(ui.input("threads", Input::ContextMenu(1, "pin")));
+    assert_eq!(
+        commands(&ui),
+        ["Unpin", "Settle", "Snooze", "Rename", "Archive thread"]
+    );
+    assert!(!ui.input("threads", Input::ContextMenu(1, "pin")));
+    assert!(ui.input("threads", Input::ContextMenu(1, "settle")));
+    assert_eq!(
+        commands(&ui),
+        ["Pin", "Unsettle", "Snooze", "Rename", "Archive thread"]
+    );
+    assert!(!ui.input("threads", Input::ContextMenu(1, "settle")));
+    assert_eq!(ui.node("threads").unwrap().selected, None);
+    assert!(ui.input("undo-shelf", Input::Activate));
+    assert_eq!(
+        commands(&ui),
+        ["Unpin", "Settle", "Snooze", "Rename", "Archive thread"]
+    );
+    assert_eq!(ui.model().current, "general");
+    assert_eq!(ui.model().threads["general"].draft, "keep draft");
+    assert_eq!(ui.model().query, "Alpha");
+    assert_eq!(ui.take_focus(), None);
+}
+
+#[test]
+fn sidebar_snooze_settings_root_overrides_defaults_and_keeps_original_slots() {
+    let raw = br#"{
+        "idle_settle_days":0,
+        "snooze_options":[{"kind":"after","minutes":135}],
+        "project_defaults":{"/shared":{"snooze_choices":[
+            {"kind":"after","minutes":55},{"kind":"after","minutes":0},
+            {"kind":"after","minutes":5},{"kind":"after","minutes":5}
+        ]}},
+        "threads":[{"id":"a","title":"One","project_name":"","messages":[]},
+        {"id":"b","title":"Two","project_name":"Work","project_path":"/worktree",
+        "project_settings_root":"/shared","messages":[]}]
+    }"#;
+    let mut ui = Session::new(snapshot::decode(raw, EpochMs::now()).unwrap(), 1280., 740.);
+    let options = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node("snooze-options").unwrap().control else {
+            panic!()
+        };
+        rows.items()
+            .iter()
+            .map(|row| (row.id, row.label.to_string()))
+            .collect::<Vec<_>>()
+    };
+    assert!(ui.input("threads", Input::ContextMenu(0, "snooze")));
+    assert_eq!(
+        options(&ui),
+        [(0, "In 135 minutes".into()), (8, "Custom…".into())]
+    );
+    assert!(ui.input("snooze-options", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("threads"));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("threads", Input::ContextMenu(1, "snooze")));
+    assert_eq!(
+        options(&ui),
+        [
+            (2, "In 5 minutes".into()),
+            (3, "In 5 minutes".into()),
+            (0, "In 55 minutes".into()),
+            (8, "Custom…".into())
+        ]
+    );
+    assert!(!ui.input("snooze-options", Input::Open(1)));
+    let start = EpochMs::now().as_millis();
+    assert!(ui.input("snooze-options", Input::Activate));
+    let until = ui.model().threads["b"].shelf.snoozed_until_ms.unwrap();
+    assert!((start..=EpochMs::now().as_millis()).contains(&(until - 300_000)));
+}
+
+#[test]
+fn sidebar_snooze_calendar_duration_validation_and_replacement() {
+    let mut ui = workspace();
+    assert!(ui.input("threads", Input::ContextMenu(1, "snooze")));
+    assert!(ui.input("snooze-options", Input::Open(8)));
+    assert!(ui.input("snooze-submit", Input::Activate));
+    assert!(!ui.node("snooze-error").unwrap().control.name().is_empty());
+    assert!(ui.input("snooze-when", Input::Edit("2096-01-01T08:10".into())));
+    assert!(ui.input("snooze-calendar", Input::Activate));
+    assert!(ui.input("next-month", Input::Activate));
+    assert_eq!(ui.node("month").unwrap().control.name(), "February 2096");
+    assert!(ui.node("day-30").is_none());
+    assert!(ui.input("day-29", Input::Activate));
+    assert!(ui.input("snooze-hour", Input::Edit("11".into())));
+    assert!(ui.input("snooze-minute", Input::Edit("46".into())));
+    assert!(ui.input("date-done", Input::Activate));
+    assert!(ui.input("snooze-submit", Input::Activate));
+    let picked = bruhs_ui::snooze::local_datetime_ms("2096-02-29T11:46").unwrap();
+    assert_eq!(
+        ui.model().threads["alpha"].shelf.snoozed_until_ms,
+        Some(picked)
+    );
+    let first = ui
+        .take_requests()
+        .into_iter()
+        .max_by_key(peel::Request::delay)
+        .unwrap();
+    assert!(ui.input("snoozed", Input::Activate));
+    assert!(ui.input("threads", Input::ContextMenu(1, "snooze")));
+    assert!(ui.input("snooze-options", Input::Open(8)));
+    assert!(ui.input("snooze-when", Input::Edit("2096-01-01T08:10".into())));
+    assert!(ui.input("days", Input::Activate));
+    assert!(ui.input("snooze-amount", Input::Edit("2".into())));
+    let start = EpochMs::now().as_millis();
+    assert!(ui.input("snooze-submit", Input::Activate));
+    let until = ui.model().threads["alpha"].shelf.snoozed_until_ms.unwrap();
+    assert!((start..=EpochMs::now().as_millis()).contains(&(until - 2 * 86_400_000)));
+    assert!(first.run().is_none());
+    assert!(ui.input("undo-shelf", Input::Activate));
+    assert_eq!(
+        ui.model().threads["alpha"].shelf.snoozed_until_ms,
+        Some(picked)
+    );
+    let timer = ui.take_requests().pop().unwrap();
+    assert!(timer.delay().unwrap().as_secs() > 2 * 86_400);
+    assert!(ui.complete(timer.run().unwrap()));
+    assert_eq!(ui.model().groups.snoozed, ["alpha"]);
+    assert_eq!(
+        ui.take_requests().len(),
+        1,
+        "early wake must rearm the timer"
+    );
+}
+
+#[test]
+fn sidebar_rename_preserves_active_thread_and_cancels_without_saving() {
+    let mut ui = workspace();
+    assert!(ui.input("draft", Input::Edit("unsent 🍊".into())));
+    assert!(!ui.input("threads", Input::ContextMenu(911, "rename")));
+    assert!(!ui.input("threads", Input::DoubleClick(1)));
+    assert!(ui.input("threads", Input::DoubleClick(0)));
+    assert!(ui.input("rename", Input::Cancel));
+    for (text, finish, expected) in [
+        ("Discard", Input::Cancel, "Alpha room"),
+        ("   ", Input::Activate, "Alpha room"),
+        ("  Café 日本語 👩🏽‍💻  ", Input::Activate, "Café 日本語 👩🏽‍💻"),
+    ] {
+        let old = ui.model().threads["alpha"].title.clone();
+        assert!(ui.input("threads", Input::ContextMenu(1, "rename")));
+        assert_eq!(ui.take_focus(), Some("rename"));
+        assert!(
+            matches!(&ui.node("rename").unwrap().control, Control::Field{value,..} if *value == old)
+        );
+        assert!(ui.input("rename", Input::Edit(text.into())));
+        ui.resize(1010., 660.);
+        assert_eq!(ui.model().threads["alpha"].title, old);
+        assert!(ui.input("rename", finish));
+        assert_eq!(ui.take_focus(), Some("threads"));
+        assert!(ui.node("rename").is_none());
+        assert_eq!(ui.model().threads["alpha"].title, expected);
+        assert_eq!(ui.model().current, "general");
+        assert_eq!(ui.model().threads["general"].draft, "unsent 🍊");
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn sidebar_rename_keyboard_target_survives_filter_and_updates_search_results() {
+    let mut ui = workspace();
+    assert!(ui.input("filter", Input::Edit("room".into())));
+    assert!(ui.input("threads", Input::Select(1)));
+    assert!(ui.input("threads", Input::EditRow));
+    assert_eq!(ui.take_focus(), Some("rename"));
+    assert!(ui.input("rename", Input::Edit("Notes".into())));
+    assert!(ui.input("rename", Input::Blur));
+    assert_eq!(ui.take_focus(), None);
+    assert_eq!(ui.model().current, "general");
+    assert!(ui.model().rows.position(1).is_none());
+    assert!(!ui.input("threads", Input::ContextMenu(1, "rename")));
+    assert!(!ui.input("rename", Input::Activate));
+    assert!(ui.input("filter", Input::Edit("Notes".into())));
+    assert_eq!(ui.model().rows.items()[0].id, 1);
+    assert!(ui.input("threads", Input::Open(1)));
+    assert_eq!(ui.node("title").unwrap().control.name(), "Notes");
+}
+
+#[test]
+fn sidebar_rename_hiding_the_sidebar_commits_once_and_drops_the_editor() {
+    let mut ui = workspace();
+    assert!(ui.input("threads", Input::ContextMenu(1, "rename")));
+    assert!(ui.input("rename", Input::Edit("Background".into())));
+    let toggle = Shortcut::character('b', false, false);
+    assert!(ui.shortcut(toggle, Some("rename")));
+    assert!(ui.node("threads").is_none());
+    assert!(ui.shortcut(toggle, Some("draft")));
+    assert!(ui.node("threads").is_some());
+    assert!(ui.node("rename").is_none());
+    assert_eq!(ui.model().threads["alpha"].title, "Background");
+    assert_eq!(ui.model().current, "general");
+}

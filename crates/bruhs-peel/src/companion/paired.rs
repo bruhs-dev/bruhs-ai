@@ -1,0 +1,645 @@
+//! Computer selection and optional pairing. Credentials stay behind callbacks.
+mod management;
+pub mod relay;
+mod setup;
+pub use management::Edit as Management;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    Forget,
+    Revoke,
+}
+
+type Remove = Arc<dyn Fn(Removal) -> Result<(), Failure> + Send + Sync>;
+
+#[derive(Clone)]
+struct Manage {
+    origin: String,
+    revoke: bool,
+    remove: Remove,
+}
+use super::tasks;
+use super::{Action, Inbox, MobileThread, MobileThreadSnapshot, ThemeMode};
+use peel::{button, column, heading, label, list_box, App, Context, Item, Rows, Theme, View};
+pub use setup::{Issue, Offer, Pending, Route, Setup, Source};
+use std::{collections::BTreeSet, sync::Arc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Storage,
+    Access,
+    Unavailable,
+}
+
+impl Failure {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Storage => "Couldn’t read saved connections.",
+            Self::Access => "Access changed. Check the pairing on your computer.",
+            Self::Unavailable => "Couldn’t reach this computer. Try again.",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Computer {
+    manage: Option<Manage>,
+    name: String,
+    remember: Option<Arc<dyn Fn() -> Result<(), Failure> + Send + Sync>>,
+    connect: Arc<dyn Fn() -> Result<Event, Failure> + Send + Sync>,
+}
+
+impl Computer {
+    pub fn with_removal(
+        mut self,
+        origin: String,
+        revoke: bool,
+        remove: impl Fn(Removal) -> Result<(), Failure> + Send + Sync + 'static,
+    ) -> Self {
+        self.manage = Some(Manage {
+            origin,
+            revoke,
+            remove: Arc::new(remove),
+        });
+        self
+    }
+
+    pub fn new(
+        name: String,
+        connect: impl Fn() -> Result<Catalog, Failure> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            name,
+            remember: None,
+            manage: None,
+            connect: Arc::new(move || connect().map(|catalog| Event::Connected(Arc::new(catalog)))),
+        }
+    }
+
+    pub fn task_host(
+        name: String,
+        connect: impl Fn() -> Result<tasks::Connection, Failure> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            name,
+            remember: None,
+            manage: None,
+            connect: Arc::new(move || {
+                connect().map(|connection| Event::TaskHost(Arc::new(connection)))
+            }),
+        }
+    }
+
+    /// Remember an explicitly chosen computer before dispatching the read.
+    /// A stale network completion must never change the startup selection.
+    pub fn on_select(
+        mut self,
+        remember: impl Fn() -> Result<(), Failure> + Send + Sync + 'static,
+    ) -> Self {
+        self.remember = Some(Arc::new(remember));
+        self
+    }
+}
+
+pub enum Launch {
+    Setup,
+    Choose(Vec<Computer>),
+    Resume(Computer),
+}
+
+type Restore = Box<dyn FnOnce() -> Result<Launch, Failure> + Send>;
+
+#[derive(Clone)]
+pub struct Catalog {
+    outbox: Option<super::outbox::Outbox>,
+    threads: Vec<MobileThread>,
+    pins: BTreeSet<String>,
+    read: super::Reader,
+    connection: Option<super::pages::Connection>,
+}
+
+impl Catalog {
+    pub fn set_outbox(&mut self, outbox: super::outbox::Outbox) {
+        self.outbox = Some(outbox);
+    }
+
+    pub fn with_commands(mut self, submit: super::commands::Submit) -> Self {
+        if let Some(connection) = &mut self.connection {
+            connection.submit = Some(submit);
+        }
+        self
+    }
+    pub fn set_answer_files(&mut self, files: super::question::files::Files) {
+        if let Some(c) = &mut self.connection {
+            c.answer_files = Some(files);
+        }
+    }
+    pub fn set_web_opener(&mut self, open: super::pages::OpenWeb) {
+        if let Some(c) = &mut self.connection {
+            c.open_web = Some(open);
+        }
+    }
+    pub fn set_device_inputs(&mut self, device: super::media::Device) {
+        if let Some(c) = &mut self.connection {
+            c.device_inputs = Some(device);
+        }
+    }
+    pub fn set_pin_writer(&mut self, save: super::pages::SavePin) {
+        if let Some(c) = &mut self.connection {
+            c.save_pin = Some(save);
+        }
+    }
+    pub fn set_prompts(&mut self, saved: super::prompts::Saved) {
+        if let Some(c) = &mut self.connection {
+            c.saved = Some(saved);
+        }
+    }
+    pub fn set_preferences(
+        &mut self,
+        model: Option<bruhs_models::runtime_models::ModelChoice>,
+        save_model: super::pages::SaveModel,
+        appearance: Option<bool>,
+        save_appearance: super::pages::SaveAppearance,
+        drafts: super::pages::Drafts,
+    ) {
+        if let Some(c) = &mut self.connection {
+            c.model = model;
+            c.save_model = Some(save_model);
+            c.appearance = appearance;
+            c.save_appearance = Some(save_appearance);
+            c.drafts = Some(drafts);
+        }
+    }
+    pub fn with_connection(mut self, connection: super::pages::Connection) -> Self {
+        self.connection = Some(connection);
+        self
+    }
+    pub fn new(
+        threads: Vec<MobileThread>,
+        pins: BTreeSet<String>,
+        read: impl Fn(&str, Option<usize>) -> Result<MobileThreadSnapshot, Failure>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        Self {
+            threads,
+            outbox: None,
+            pins,
+            read: Arc::new(read),
+            connection: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum Event {
+    OpenRelay,
+    Relay(relay::Edit),
+    Manage,
+    Management(Management),
+    Tasks(tasks::Edit),
+    TaskHost(Arc<tasks::Connection>),
+    Setup(Setup),
+    Resume(Computer),
+    List,
+    Found(Arc<Vec<Computer>>),
+    Choose(u64),
+    Connected(Arc<Catalog>),
+    Failed(Failure),
+    Disconnect,
+}
+
+enum Screen {
+    Relay(relay::Page),
+    Management(management::Page),
+    Setup(setup::Page),
+    Start,
+    Loading,
+    Choose(Arc<Vec<Computer>>, Rows),
+    Open(Box<Inbox>),
+    Tasks(Box<tasks::Board>),
+    Error(Failure),
+}
+
+pub struct Paired {
+    relay: Option<relay::Read>,
+    foreground: bool,
+    list: Arc<dyn Fn() -> Result<Vec<Computer>, Failure> + Send + Sync>,
+    screen: Screen,
+    present: Option<setup::Present>,
+    task_input: Option<setup::TaskInput>,
+    review_link: Option<setup::ReviewLink>,
+    incoming: Option<setup::Page>,
+    restore: Option<Restore>,
+    mode: ThemeMode,
+}
+
+impl Inbox {
+    fn set_foreground(&mut self, active: bool, cx: &mut Context<Action>) {
+        self.foreground = active;
+        if let Some(queue) = &self.outbox {
+            queue.activate(active);
+        }
+        if active {
+            self.deliver_next(cx);
+            if !self.reading && self.changes.is_none() {
+                self.follow(cx);
+            }
+        } else {
+            self.cancel_terminal(cx);
+            cx.cancel("outbox");
+            cx.cancel("follow");
+            if !matches!(self.capture, super::media::Capture::Picking) {
+                self.stop_media(cx);
+            }
+        }
+    }
+}
+
+impl Paired {
+    pub fn new(list: impl Fn() -> Result<Vec<Computer>, Failure> + Send + Sync + 'static) -> Self {
+        Self {
+            list: Arc::new(list),
+            foreground: true,
+            screen: Screen::Start,
+            relay: None,
+            present: None,
+            task_input: None,
+            review_link: None,
+            incoming: None,
+            restore: None,
+            mode: ThemeMode::default(),
+        }
+    }
+
+    pub fn with_relay(mut self, read: relay::Read) -> Self {
+        self.relay = Some(read);
+        self
+    }
+
+    pub fn with_restore(
+        mut self,
+        restore: impl FnOnce() -> Result<Launch, Failure> + Send + 'static,
+    ) -> Self {
+        self.restore = Some(Box::new(restore));
+        self
+    }
+
+    fn select(&mut self, host: &Computer, cx: &mut Context<Action>) {
+        if let Some(remember) = &host.remember {
+            if let Err(reason) = remember() {
+                self.screen = Screen::Error(reason);
+                return;
+            }
+        }
+        self.connect(host, cx);
+    }
+
+    fn connect(&mut self, host: &Computer, cx: &mut Context<Action>) {
+        let connect = host.connect.clone();
+        self.screen = Screen::Loading;
+        cx.latest("computers", move || {
+            Action::Connection(connect().unwrap_or_else(Event::Failed))
+        });
+    }
+
+    fn reset(&mut self, cx: &mut Context<Action>) {
+        cx.cancel("outbox");
+        if let Screen::Open(inbox) = &mut self.screen {
+            inbox.cancel_terminal(cx);
+            if let Some(queue) = &inbox.outbox {
+                queue.activate(false);
+            }
+        }
+        cx.cancel("computers");
+        cx.cancel("tasks");
+        cx.cancel("history");
+        cx.cancel("message-copy");
+        cx.cancel("follow");
+        cx.cancel("opening");
+        cx.cancel("media");
+        cx.cancel("recognition-timeout");
+        cx.cancel("page");
+        cx.cancel("diff");
+        cx.cancel("thread-models");
+        cx.cancel("pairing-input");
+        self.screen = if self.present.is_some() {
+            Screen::Setup(setup::Page::Intro)
+        } else {
+            Screen::Start
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+impl App for Paired {
+    type Action = Action;
+
+    fn start(&mut self, cx: &mut Context<Action>) {
+        if let Some(restore) = self.restore.take() {
+            self.screen = Screen::Loading;
+            cx.latest("computers", move || {
+                Action::Connection(match restore() {
+                    Ok(Launch::Setup) => Event::Disconnect,
+                    Ok(Launch::Choose(hosts)) => Event::Found(Arc::new(hosts)),
+                    Ok(Launch::Resume(host)) => Event::Resume(host),
+                    Err(error) => Event::Failed(error),
+                })
+            });
+        }
+    }
+
+    fn open_url(&self, url: &str) -> Option<Action> {
+        if !matches!(
+            url.split('?').next(),
+            Some("bruhs://pair" | "bruhs://pair/")
+        ) || !self.can_review_link()
+        {
+            return None;
+        }
+        let review = self.review_link.as_ref()?;
+        let offer = review(url).map(Arc::new);
+        Some(Action::Connection(Event::Setup(Setup::Incoming(offer))))
+    }
+
+    fn activation_changed(&mut self, active: bool, cx: &mut Context<Action>) {
+        #[cfg(all(target_os = "ios", debug_assertions))]
+        if active {
+            if let Ok(nonce) = std::env::var("BRUHS_SMOKE_ID") {
+                if !nonce.is_empty() && nonce.bytes().all(|b| b.is_ascii_digit()) {
+                    let _ = std::fs::write(
+                        std::env::temp_dir().join(format!("bruhs-frame-{nonce}")),
+                        [],
+                    );
+                }
+            }
+        }
+        self.foreground = active;
+        let active = active && self.incoming.is_none();
+        if let Screen::Relay(page) = &mut self.screen {
+            if !active {
+                page.deactivate(cx);
+            }
+        }
+        if let Screen::Tasks(board) = &mut self.screen {
+            board.activate(active, cx);
+        }
+        if let Screen::Open(inbox) = &mut self.screen {
+            inbox.set_foreground(active, cx);
+        }
+    }
+
+    fn bottom_safe_area_limit(&self) -> Option<u16> {
+        if self.incoming.is_some() {
+            return None;
+        }
+        if let Screen::Open(inbox) = &self.screen {
+            inbox.bottom_safe_area_limit()
+        } else {
+            None
+        }
+    }
+
+    fn theme(&self) -> Option<Theme> {
+        if let Screen::Open(inbox) = &self.screen {
+            return inbox.theme();
+        }
+        Some(crate::appearance::theme_for(self.mode))
+    }
+
+    fn system_appearance_changed(&mut self, dark: bool) {
+        self.mode = if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        if let Screen::Open(inbox) = &mut self.screen {
+            inbox.system_appearance_changed(dark);
+        }
+    }
+
+    fn view(&self) -> View<Action> {
+        self.view_for(peel::Rect {
+            width: 390.,
+            height: 844.,
+            ..Default::default()
+        })
+    }
+
+    fn view_for(&self, bounds: peel::Rect) -> View<Action> {
+        if let Some(page) = &self.incoming {
+            return self.setup_view(page, bounds);
+        }
+        let leave =
+            |title| button("disconnect", title, Action::Connection(Event::Disconnect)).height(44);
+        let list = |title| button("computers", title, Action::Connection(Event::List)).height(44);
+        let mut views = vec![heading("connections", "Paired computers")];
+        match &self.screen {
+            Screen::Setup(page) => return self.setup_view(page, bounds),
+            Screen::Start => {
+                views.push(label("mode", "Choose a computer to view conversations."));
+                views.push(list("Show saved computers"));
+            }
+            Screen::Loading => {
+                views.push(label("loading", "Loading…"));
+                views.push(leave("Cancel"));
+            }
+            Screen::Error(error) => {
+                views.push(label("error", error.message()));
+                views.push(list("Try again"));
+                views.push(leave("Back"));
+            }
+            Screen::Relay(page) => return page.view(self.mode),
+            Screen::Management(page) => return page.view(self.mode),
+            Screen::Choose(hosts, rows) => {
+                if rows.items().is_empty() {
+                    views.push(label("empty", "No paired computers on this device."));
+                    views.push(list("Refresh"));
+                } else {
+                    views.push(list_box("hosts", "Computers", rows.clone(), |key| {
+                        Action::Connection(Event::Choose(key))
+                    }));
+                    if hosts.iter().any(|host| host.manage.is_some()) {
+                        views.push(
+                            button(
+                                "manage-connections",
+                                "Manage connections",
+                                Action::Connection(Event::Manage),
+                            )
+                            .height(44),
+                        );
+                    }
+                }
+                views.push(leave("Back"));
+            }
+            Screen::Open(inbox) if inbox.opened().is_some() && !inbox.phone_layout() => {
+                return column([
+                    leave("Disconnect").enabled(!inbox.commands.busy()),
+                    inbox.view_for(bounds),
+                ])
+                .gap(0)
+            }
+            Screen::Open(inbox) => return inbox.view_for(bounds),
+            Screen::Tasks(board) => return board.view(bounds),
+        }
+        column(views).padding(16)
+    }
+
+    fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+        let Action::Connection(event) = action else {
+            if let Screen::Open(inbox) = &mut self.screen {
+                inbox.update(action, cx);
+                if self.incoming.is_some() {
+                    cx.cancel("follow");
+                    cx.cancel("outbox");
+                }
+            }
+            return;
+        };
+        if self.incoming.is_some() {
+            match event {
+                Event::Setup(event) => self.incoming_action(event, cx),
+                Event::Failed(reason) => {
+                    self.reset(cx);
+                    self.screen = Screen::Error(reason);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if matches!(&self.screen, Screen::Open(inbox) if inbox.commands.terminal.is_some())
+            && !matches!(event, Event::Failed(_))
+        {
+            return;
+        }
+        if matches!(&self.screen, Screen::Relay(_)) && !matches!(event, Event::Relay(_)) {
+            return;
+        }
+        if matches!(&self.screen, Screen::Management(page) if page.busy())
+            && !matches!(event, Event::Management(_))
+        {
+            return;
+        }
+        if matches!(&self.screen, Screen::Tasks(board) if board.busy())
+            && !matches!(event, Event::Tasks(_) | Event::Failed(_))
+        {
+            return;
+        }
+        if matches!(self.screen, Screen::Setup(setup::Page::Pairing))
+            && !matches!(event, Event::Setup(Setup::Finished(_)))
+        {
+            return;
+        }
+        match event {
+            Event::OpenRelay => {
+                if self.foreground && matches!(self.screen, Screen::Setup(setup::Page::Advanced)) {
+                    if let Some(read) = &self.relay {
+                        self.screen = Screen::Relay(relay::Page::new(read.clone(), cx));
+                    }
+                }
+            }
+            Event::Relay(edit) => {
+                if let Screen::Relay(page) = &mut self.screen {
+                    if page.update(edit, self.foreground, cx) {
+                        self.screen = Screen::Setup(setup::Page::Advanced);
+                        cx.focus("private-relay");
+                    }
+                }
+            }
+            Event::Manage => {
+                if let Screen::Choose(hosts, _) = &self.screen {
+                    if hosts.iter().any(|h| h.manage.is_some()) {
+                        self.screen = Screen::Management(management::Page::new(hosts.clone()));
+                        cx.focus("managed-hosts");
+                    }
+                }
+            }
+            Event::Management(edit) => {
+                if let Screen::Management(page) = &mut self.screen {
+                    page.update(edit, self.foreground, cx);
+                }
+            }
+            Event::Tasks(edit) => {
+                if let Screen::Tasks(board) = &mut self.screen {
+                    board.update(edit, cx);
+                }
+            }
+            Event::TaskHost(connection) => {
+                if matches!(self.screen, Screen::Loading) {
+                    let mut board = tasks::Board::new(Arc::unwrap_or_clone(connection));
+                    if !self.foreground {
+                        board.activate(false, cx);
+                    }
+                    self.screen = Screen::Tasks(Box::new(board));
+                }
+            }
+            Event::Setup(Setup::Incoming(offer)) => self.show_link(offer, cx),
+            Event::Setup(event) => self.setup_action(event, cx),
+            Event::Disconnect => self.reset(cx),
+            Event::Resume(host) => self.connect(&host, cx),
+            Event::List => {
+                self.reset(cx);
+                let list = self.list.clone();
+                self.screen = Screen::Loading;
+                cx.latest("computers", move || {
+                    Action::Connection(match list() {
+                        Ok(hosts) => Event::Found(Arc::new(hosts)),
+                        Err(error) => Event::Failed(error),
+                    })
+                });
+            }
+            Event::Found(hosts) => {
+                let rows = Rows::new(
+                    (0u64..)
+                        .zip(hosts.iter())
+                        .map(|(id, host)| Item::new(id, host.name.as_str())),
+                )
+                .expect("unique host indexes");
+                self.screen = Screen::Choose(hosts, rows);
+            }
+            Event::Choose(key) => {
+                let Screen::Choose(hosts, _) = &self.screen else {
+                    return;
+                };
+                let Some(host) = usize::try_from(key).ok().and_then(|i| hosts.get(i)) else {
+                    return;
+                };
+                let host = host.clone();
+                self.select(&host, cx);
+            }
+            Event::Connected(catalog) => {
+                let Catalog {
+                    threads,
+                    outbox,
+                    pins,
+                    read,
+                    connection,
+                } = Arc::unwrap_or_clone(catalog);
+                if let Ok(mut inbox) = Inbox::new(threads, pins) {
+                    inbox.pages.appearance = connection.as_ref().and_then(|c| c.appearance);
+                    inbox.system_appearance_changed(self.mode == ThemeMode::Dark);
+                    inbox.reader = Some(read);
+                    inbox.pages.connection = connection;
+                    inbox.foreground = self.foreground;
+                    inbox.outbox = outbox;
+                    if let Some(queue) = &inbox.outbox {
+                        queue.activate(self.foreground);
+                        inbox.deliver_next(cx);
+                    }
+                    inbox.refresh();
+                    inbox.read_only = true;
+                    self.screen = Screen::Open(Box::new(inbox));
+                } else {
+                    self.screen = Screen::Error(Failure::Unavailable);
+                }
+            }
+            Event::Failed(reason) => {
+                self.reset(cx);
+                self.screen = Screen::Error(reason);
+            }
+        }
+    }
+}

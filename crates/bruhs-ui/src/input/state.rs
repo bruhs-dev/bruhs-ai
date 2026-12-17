@@ -15,8 +15,8 @@ use bruhs_models::{logic::composer_text::ComposerKey, num::ToFloatLossy as _};
 
 use super::actions::*;
 use super::code_fence::{self, Fence, Token};
-use super::core::{from_utf16, to_utf16, EditCore, EditKind, Selection};
 use super::markdown::{Mark, Projection};
+use peel::edit::{from_utf16, to_utf16, EditCore, EditKind, Selection};
 use std::{cell::RefCell, rc::Rc};
 
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
@@ -425,23 +425,7 @@ impl<K: FieldKind> EditorState<K> {
         };
         let selection = self.core.selection.range();
         let source = &self.core.text;
-        let edit = match key {
-            ComposerKey::Enter | ComposerKey::ShiftEnter => {
-                code_fence::newline(source, selection.clone(), &projection.fences).or_else(|| {
-                    (key == ComposerKey::ShiftEnter || enter_inserts_newline)
-                        .then(|| {
-                            super::list::newline(source, selection, key == ComposerKey::ShiftEnter)
-                        })
-                        .flatten()
-                })
-            }
-            ComposerKey::Tab | ComposerKey::ShiftTab => {
-                let outdent = key == ComposerKey::ShiftTab;
-                code_fence::indent(source, selection.clone(), &projection.fences, outdent)
-                    .or_else(|| super::list::indent(source, selection, outdent))
-            }
-            ComposerKey::Backspace => None,
-        };
+        let edit = projection.structural_edit(source, selection, key, enter_inserts_newline);
         if let Some(edit) = edit {
             self.apply_markdown_edit(edit, window, cx);
             true

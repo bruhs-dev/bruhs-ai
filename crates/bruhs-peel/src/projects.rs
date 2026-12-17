@@ -1,0 +1,455 @@
+mod browser;
+use super::{appearance, icons, tokens, Action, Sidebar, Thread};
+pub(super) use browser::{Event, READ};
+use peel::{
+    button, column, heading, input, label, list_box, row, spacer, Context, ControlStyle, Dialog,
+    Item, Rect, Rows, View,
+};
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub(super) struct Project {
+    pub name: String,
+    pub path: String,
+}
+
+pub(super) struct Picker {
+    query: String,
+    rows: Rows,
+    browser: Option<browser::Browser>,
+}
+
+impl Picker {
+    pub fn new(projects: &[Project], query: String, folders_only: bool) -> Self {
+        let needle = query.trim().to_lowercase();
+        let rows = Rows::new((0u64..).zip(projects).filter_map(|(id, project)| {
+            if folders_only && project.path.is_empty() {
+                return None;
+            }
+            if !needle.is_empty()
+                && !project.name.to_lowercase().contains(&needle)
+                && !project.path.to_lowercase().contains(&needle)
+            {
+                return None;
+            }
+            Some(Item::new(id, project.name.as_str()).detail(project.path.as_str()))
+        }))
+        .expect("project IDs are unique");
+        Self {
+            query,
+            rows,
+            browser: None,
+        }
+    }
+
+    fn view(&self, can_clear: bool, tasks: bool) -> View<Action> {
+        if let Some(browser) = &self.browser {
+            return browser.view();
+        }
+        let list = if self.rows.items().is_empty() {
+            label("empty-projects", "No matching projects")
+        } else {
+            list_box("projects", "Projects", self.rows.clone(), |id| {
+                Action::SetProject(Some(id))
+            })
+            .wrap_navigation()
+        };
+        let mut buttons = vec![button(
+            "browse-project",
+            "Browse folders…",
+            Action::Folder(Event::Browse),
+        )
+        .width(146)];
+        if can_clear {
+            buttons.push(
+                button(
+                    "clear-project",
+                    if tasks { "General" } else { "Remove project" },
+                    Action::SetProject(None),
+                )
+                .width(138),
+            );
+        }
+        column([
+            input(
+                "project-filter",
+                "Search projects",
+                &self.query,
+                Action::FilterProjects,
+            )
+            .on_cancel(Action::CloseProjects)
+            .navigates("projects")
+            .height(32),
+            list,
+            row(buttons).height(32),
+        ])
+    }
+}
+
+impl Sidebar {
+    pub(super) fn allows_general_chat(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_none_or(|live| live.general_home.is_some())
+    }
+
+    pub(super) fn working_directory(&self, project: Option<usize>) -> Option<String> {
+        match project {
+            Some(i) => Some(self.projects[i].path.clone()),
+            None => self.live.as_ref()?.general_home.clone(),
+        }
+    }
+
+    pub(super) fn can_choose_project(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_none_or(|live| live.can_change_project(self.threads[&self.current].key))
+    }
+
+    pub(super) fn project_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let picker = self.picker.as_ref()?;
+        let width = (bounds.width - 24.).clamp(0., 640.);
+        let height = (bounds.height - 36.).clamp(0., 460.);
+        let tasks = self.dock.page == crate::dock::Page::Tasks;
+        let can_clear =
+            tasks || self.allows_general_chat() && self.threads[&self.current].project.is_some();
+        Some(Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) / 2.,
+                y: (bounds.height - height) / 2.,
+                width,
+                height,
+            },
+            body: column([
+                row([
+                    label("project-title", "Choose project folder"),
+                    button("cancel-project", "Cancel", Action::CloseProjects).width(80),
+                ])
+                .height(32)
+                .center_items(),
+                picker.view(can_clear, tasks),
+            ])
+            .padding(12)
+            .background(appearance::theme().surface)
+            .corner_radius(12),
+            dismiss: Action::CloseProjects,
+        })
+    }
+
+    pub(super) fn close_picker(&mut self, cx: &mut Context<Action>) {
+        cx.cancel(READ);
+        self.picker = None;
+        cx.focus(if self.dock.page == crate::dock::Page::Tasks {
+            "task-folder"
+        } else {
+            "draft"
+        });
+    }
+
+    pub(super) fn set_project(&mut self, index: Option<usize>, cx: &mut Context<Action>) {
+        if self.dock.page == crate::dock::Page::Tasks {
+            return self.choose_task_folder(index, cx);
+        }
+        if !self.can_choose_project()
+            || (!self.allows_general_chat() && index.is_none())
+            || index.is_some_and(|i| i >= self.projects.len())
+        {
+            return;
+        }
+        let directory = self.working_directory(index);
+        let thread = self
+            .threads
+            .get_mut(&self.current)
+            .expect("current conversation");
+        if thread.project != index {
+            if let Some(live) = &mut self.live {
+                live.change_project(thread.key);
+            }
+            self.snooze.settings_roots.remove(&thread.key);
+            thread.project = index;
+            thread.chips.clear();
+            thread.reply.set_project_path(directory);
+            self.save_thread_project(cx);
+            self.panel_project_changed(cx);
+            self.check_account(cx);
+            self.refresh();
+        }
+        self.close_picker(cx);
+    }
+
+    pub(super) fn project_crumb(&self, current: &Thread, narrow: bool) -> View<Action> {
+        let project = self.project_name(current);
+        let title = if project.is_empty() {
+            "Add project"
+        } else {
+            project
+        };
+        let name = if project.is_empty() {
+            title.to_owned()
+        } else {
+            format!("{project}, choose project folder")
+        };
+        let icon = appearance::icon(icons::FOLDER, "").bytes;
+        let can_choose = self.can_choose_project();
+        let enabled_name = if can_choose {
+            name
+        } else {
+            format!("{title} · Project locked")
+        };
+        if narrow && cfg!(target_os = "macos") {
+            return button("project-crumb", enabled_name, Action::Projects)
+                .enabled(can_choose)
+                .height(32)
+                .icon(icon);
+        }
+        let width = if cfg!(target_os = "macos") {
+            22 + 8 * u16::try_from(title.chars().count().min(20)).expect("bounded")
+        } else if narrow {
+            104
+        } else {
+            138
+        };
+        button("project-crumb", title, Action::Projects)
+            .enabled(can_choose)
+            .width(width)
+            .height(32)
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: appearance::theme().secondary.foreground,
+                    ..appearance::theme().body
+                },
+                svg: Some(icon),
+                accessibility_label: Some(enabled_name),
+                ..Default::default()
+            })
+    }
+
+    pub(super) fn project_name(&self, thread: &Thread) -> &str {
+        thread
+            .project
+            .map_or("", |index| self.projects[index].name.as_str())
+    }
+
+    fn live_heading(&self, name: &str, pane_width: f64) -> View<Action> {
+        let available = (pane_width - 24.).min(f64::from(tokens::TRANSCRIPT_MAX_WIDTH));
+        let stacked = available < 440.;
+        let text = peel::TextStyle {
+            size: if stacked { 18 } else { tokens::CHAT_HERO_SIZE },
+            ..appearance::theme().heading
+        };
+        let project = button("hero-project", name, Action::Projects)
+            .control_style(ControlStyle {
+                text,
+                accessibility_label: Some(format!("Change project, {name}")),
+                ..Default::default()
+            })
+            .height(30);
+        let suffix = heading("hero-suffix", tokens::CHAT_HERO_PROJECT_SUFFIX)
+            .control_style(ControlStyle {
+                text,
+                ..Default::default()
+            })
+            .width(16)
+            .height(26);
+        let chars = u32::try_from(name.chars().take(64).count()).expect("bounded");
+        let width = u16::try_from((chars * u32::from(text.size) * 62).div_ceil(100) + 8)
+            .expect("bounded project width")
+            .max(44);
+        let fits = f64::from(width) + if stacked { 16. } else { 316. } <= available;
+        let mut parts = Vec::new();
+        if fits {
+            parts.push(spacer());
+        }
+        if !stacked {
+            parts.push(
+                heading("hero", tokens::CHAT_HERO_PROJECT_PREFIX)
+                    .width(300)
+                    .height(26),
+            );
+        }
+        let trigger = column([
+            project,
+            spacer()
+                .height(1)
+                .background(peel::Rgb::from_hex(appearance::prose().palette.text[4])),
+        ])
+        .gap(0)
+        .height(31);
+        parts.push(if fits { trigger.width(width) } else { trigger });
+        parts.push(suffix);
+        if fits {
+            parts.push(spacer());
+        }
+        let line = row(parts).gap(0).center_items().height(32);
+        if stacked {
+            let prefix = heading("hero", tokens::CHAT_HERO_PROJECT_PREFIX.trim_end())
+                .control_style(ControlStyle {
+                    text,
+                    centered: true,
+                    ..Default::default()
+                })
+                .height(26);
+            column([prefix, line]).gap(2).height(60)
+        } else {
+            line
+        }
+    }
+
+    pub(super) fn hero(&self, thread: &Thread, pane_width: f64) -> View<Action> {
+        if let Some(index) = thread.project {
+            let project = &self.projects[index];
+            if self.live.is_some() && self.can_choose_project() {
+                return self.live_heading(&project.name, pane_width);
+            }
+            let title = format!(
+                "{}{}{}",
+                tokens::CHAT_HERO_PROJECT_PREFIX,
+                project.name,
+                tokens::CHAT_HERO_PROJECT_SUFFIX
+            );
+            if self.live.is_some() {
+                return heading("hero", title).height(32);
+            }
+            let controls = row([
+                spacer(),
+                button("choose", "Change project", Action::Projects).width(150),
+                button(
+                    "clear-project",
+                    "Start without a project",
+                    Action::SetProject(None),
+                )
+                .width(218),
+                spacer(),
+            ]);
+            column([heading("hero", title), controls.height(32)]).height(76)
+        } else {
+            let choose = button("choose", tokens::CHAT_CHOOSE_PROJECT, Action::Projects)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: appearance::theme().secondary.foreground,
+                        ..appearance::theme().body
+                    },
+                    ..Default::default()
+                });
+            let title = row([
+                spacer(),
+                heading("hero", tokens::CHAT_HERO_GENERAL).width(264),
+                spacer(),
+            ])
+            .gap(0);
+            let (leading, height) = if cfg!(target_os = "macos") {
+                (2, 79)
+            } else {
+                (1, 76)
+            };
+            column([
+                spacer().height(leading),
+                title.height(29),
+                row([spacer(), choose.width(132), spacer()])
+                    .gap(0)
+                    .height(32),
+            ])
+            .gap(0)
+            .height(height)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{snapshot, EpochMs};
+    use peel::{Input, Session, Shortcut};
+
+    #[test]
+    fn sidebar_project_header_changes_the_open_chat_without_losing_history_or_draft() {
+        let data = br#"{"idle_settle_days":0,
+            "recent_projects":[{"name":"Chosen","path":"/fixture/chosen"}],
+            "threads":[{"id":"t","title":"Architecture discussion","project_name":"",
+                "messages":[{"role":"user","content":"Keep this decision"}]}]}"#;
+        let mut ui = Session::new(snapshot::decode(data, EpochMs::now()).unwrap(), 1280., 740.);
+        assert!(ui.input("draft", Input::Edit("Build this design".into())));
+        assert!(ui.input("project-crumb", Input::Activate));
+        assert!(ui.dialog_bounds().is_some());
+        assert!(!ui.input("new", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("project-filter"));
+        assert!(ui.input("project-filter", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("draft"));
+        assert_eq!(ui.model().current, "t");
+        assert_eq!(ui.model().threads.len(), 1);
+        let thread = &ui.model().threads["t"];
+        assert_eq!(thread.draft, "Build this design");
+        assert_eq!(ui.model().project_name(thread), "Chosen");
+        assert!(thread
+            .reply
+            .snapshot(Some(thread.key))
+            .text()
+            .contains("Keep this decision"));
+        assert!(ui.input("project-crumb", Input::Activate));
+        assert!(ui.input("clear-project", Input::Activate));
+        assert!(ui.model().threads["t"].project.is_none());
+        assert!(ui.model().scope.is_empty());
+        assert_eq!(ui.model().threads["t"].draft, "Build this design");
+    }
+
+    #[test]
+    fn sidebar_project_picker_does_not_read_imported_paths_or_leak_input() {
+        let data = br#"{"threads":[{"id":"t","title":"Title","project_name":"Repo",
+            "project_path":"/untrusted","messages":[]}]}"#;
+        let mut ui = Session::new(snapshot::decode(data, EpochMs::now()).unwrap(), 1280., 740.);
+        assert!(ui.input("choose", Input::Activate));
+        assert!(ui.take_requests().is_empty());
+        assert!(!ui.input("draft", Input::Edit("behind the picker".into())));
+        assert!(!ui.shortcut(
+            Shortcut::character('n', false, false),
+            Some("project-filter")
+        ));
+        assert!(ui.input("project-filter", Input::Cancel));
+        assert_eq!(ui.model().current, "t");
+        assert!(ui.model().threads["t"].draft.is_empty());
+    }
+
+    #[test]
+    fn sidebar_project_picker_uses_stable_locations_and_keeps_the_draft() {
+        let json = serde_json::json!({"idle_settle_days":0,
+            "recent_projects":[{"name":"Peel", "path":"/one"}, {"name":"Peel", "path":"/two"}, {"name":"Other", "path":"/three"}],
+            "threads":[
+            {"id":"a","title":"General","project_name":"","messages":[]},
+            {"id":"b","title":"First","project_name":"Previous","project_path":"/one","messages":[]},
+            {"id":"c","title":"Second","project_name":"Peel","project_path":"/two","messages":[]},
+            {"id":"d","title":"Third","project_name":"Peel","project_path":"/two","messages":[]}
+        ]});
+        let model = snapshot::decode(&serde_json::to_vec(&json).unwrap(), EpochMs::now()).unwrap();
+        let mut ui = Session::new(model, 1280., 740.);
+        assert_eq!(ui.model().projects.len(), 3);
+        assert_eq!(ui.model().project_name(&ui.model().threads["b"]), "Peel");
+        assert!(ui.input("draft", Input::Edit("keep me".into())));
+        assert!(ui.input("choose", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("project-filter"));
+        assert!(ui.input("project-filter", Input::Edit("missing".into())));
+        assert!(ui.node("empty-projects").is_some());
+        assert!(!ui.input("project-filter", Input::Activate));
+        assert!(ui.input("project-filter", Input::Edit("TWO".into())));
+        assert!(!ui.input("projects", Input::Open(0)));
+        assert!(ui.input("project-filter", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("draft"));
+        assert_eq!(ui.model().threads["a"].project, Some(1));
+        assert_eq!(
+            ui.node("hero").unwrap().control.name(),
+            "What should we build in Peel?"
+        );
+        assert!(ui.input("choose", Input::Activate));
+        assert!(ui.input("project-filter", Input::Cancel));
+        assert_eq!(ui.take_focus(), Some("draft"));
+        assert!(ui.shortcut(Shortcut::character('n', false, false), Some("draft")));
+        assert_eq!(ui.model().threads[&ui.model().current].project, Some(1));
+        assert!(ui.input("clear-project", Input::Activate));
+        assert!(ui.model().threads[&ui.model().current].project.is_none());
+        assert_eq!(ui.model().threads["a"].draft, "keep me");
+        assert_eq!(ui.model().threads["a"].project, Some(1));
+        assert!(ui.input("choose", Input::Activate));
+        assert!(!ui.input("threads", Input::Open(0)));
+        assert!(ui.dismiss_dialog());
+        assert!(ui.input("threads", Input::Open(0)));
+        assert!(ui.node("projects").is_none());
+        assert!(!ui.input("projects", Input::Open(0)));
+    }
+}

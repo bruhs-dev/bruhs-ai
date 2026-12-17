@@ -1,11 +1,12 @@
 //! Fenced Markdown metadata and syntax colors shared by the editor and its language menu.
 use super::{language::language, markdown::MarkdownEdit};
+#[cfg(feature = "gpui")]
 use crate::theme;
 use bruhs_models::syntax::{self, TokenKind};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Fence {
+pub struct Fence {
     pub header: Range<usize>,
     pub tag: Range<usize>,
     pub body: Range<usize>,
@@ -80,11 +81,7 @@ impl Fence {
     }
 }
 
-pub(super) fn newline(
-    source: &str,
-    selection: Range<usize>,
-    fences: &[Fence],
-) -> Option<MarkdownEdit> {
+pub fn newline(source: &str, selection: Range<usize>, fences: &[Fence]) -> Option<MarkdownEdit> {
     let at = selection.start;
     let line_start = source[..at].rfind('\n').map_or(0, |p| p + 1);
     let before = &source[line_start..at];
@@ -160,7 +157,7 @@ fn opening_marker(line: &str) -> Option<&str> {
     (count >= 3).then(|| &line[..count])
 }
 
-pub(super) fn indent(
+pub fn indent(
     source: &str,
     selection: Range<usize>,
     fences: &[Fence],
@@ -231,7 +228,7 @@ pub(super) fn indent(
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(super) enum TokenColor {
+pub enum TokenColor {
     Comment,
     String,
     Keyword,
@@ -239,6 +236,7 @@ pub(super) enum TokenColor {
     Name,
     Type,
 }
+#[cfg(feature = "gpui")]
 impl TokenColor {
     pub fn color(self) -> gpui::Hsla {
         match self {
@@ -265,11 +263,11 @@ impl From<TokenKind> for TokenColor {
     }
 }
 
-pub(super) type Token = (Range<usize>, TokenColor);
+pub type Token = (Range<usize>, TokenColor);
 
 /// Run on the background executor. Each block starts its own scanner state,
 /// preserving multiline strings and comments without leaking into the next fence.
-pub(super) fn highlight(source: &str, fences: &[Fence]) -> Vec<Token> {
+pub fn highlight(source: &str, fences: &[Fence]) -> Vec<Token> {
     let mut raw = Vec::new();
     for fence in fences {
         let tag = &source[fence.tag.clone()];

@@ -1,0 +1,191 @@
+use super::*;
+
+impl Sidebar {
+    pub(crate) fn model_controls(
+        &self,
+        controls: &mut Vec<View<Action>>,
+        height: u16,
+        pane_width: f64,
+        reserved: u16,
+    ) {
+        let selection = &self.threads[&self.current].model;
+        let budget = pane_width - f64::from(reserved + 22 + 26);
+        let compact_chips =
+            cfg!(target_os = "macos") && height == 32 && (146.0..210.).contains(&budget);
+        let effort = selection
+            .effort()
+            .filter(|label| budget >= 210. || (compact_chips && label.chars().count() <= 5));
+        let width = if compact_chips && effort.is_some() {
+            78
+        } else if budget >= 270. {
+            164
+        } else if budget >= 210. {
+            112
+        } else if budget >= 146. {
+            138
+        } else {
+            78
+        };
+        let title = selection.label();
+        let mut text = appearance::theme().secondary;
+        let mark: Option<&'static [u8]> = match AgentProvider::for_model(&selection.id) {
+            AgentProvider::Claude => {
+                if cfg!(target_os = "macos") {
+                    text.foreground = None;
+                }
+                Some(include_bytes!(
+                    "../../../bruhs-desktop/assets/logos/claude.svg"
+                ))
+            }
+            AgentProvider::Codex => Some(include_bytes!(
+                "../../../bruhs-desktop/assets/logos/openai.svg"
+            )),
+            _ => None,
+        };
+        let caption = if width == 78 && !compact_chips {
+            "Model"
+        } else {
+            title.strip_prefix("Claude ").unwrap_or(&title)
+        };
+        let fitted = cfg!(target_os = "macos") && (budget >= 270. || compact_chips);
+        let label_width =
+            |label: &str| 8 * u16::try_from(label.chars().take(20).count()).expect("bounded");
+        let width = if fitted {
+            let icon = if text.foreground.is_none() {
+                text.size
+            } else {
+                16
+            };
+            (icon + 6 + label_width(caption)).clamp(44, width)
+        } else {
+            width
+        };
+        let gap = if fitted && effort.is_some() { 10 } else { 0 };
+        let effort_width = effort.map_or(0, |value| {
+            if fitted {
+                (16 + label_width(value)).clamp(44, 92)
+            } else {
+                92
+            }
+        });
+        let icon_only = cfg!(target_os = "macos") && budget < 78. && mark.is_some();
+        let model = button("model", caption, open(false))
+            .width(if icon_only { height } else { width })
+            .height(height)
+            .control_style(ControlStyle {
+                text,
+                svg: mark,
+                icon_only,
+                accessibility_label: Some(format!("Change model, {title}")),
+                ..Default::default()
+            });
+        controls.push(model);
+        if let Some(effort) = effort {
+            if gap > 0 {
+                controls.push(peel::spacer().width(gap));
+            }
+            controls.push(
+                button("effort", effort, open(true))
+                    .width(effort_width)
+                    .height(height)
+                    .control_style(ControlStyle {
+                        text: appearance::theme().secondary,
+                        accessibility_label: Some(format!("Change reasoning effort, {effort}")),
+                        ..Default::default()
+                    }),
+            );
+        }
+        if fitted && self.live.is_none() {
+            let used = width + gap + effort_width;
+            let actions = 2 * (32 + 8) + 11;
+            if budget >= f64::from(used + actions) {
+                controls.push(peel::spacer().width(actions));
+            }
+        }
+    }
+}
+
+impl Models {
+    pub(crate) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let picker = self.picker.as_ref()?;
+        let width = (bounds.width - 24.).clamp(0., 610.);
+        let height = (bounds.height - 36.).clamp(0., 440.);
+        let close = Action::Model(Event::Close);
+        let query = input(
+            "model-query",
+            "Search or enter model ID…",
+            &picker.query,
+            |q| Action::Model(Event::Query(q)),
+        )
+        .navigates("models")
+        .on_cancel(close.clone())
+        .height(32);
+        let list = if picker.catalog.is_none() {
+            match &picker.error {
+                Some(error) => label("model-error", error),
+                None => label("model-loading", "Loading models…"),
+            }
+        } else if picker.models.items().is_empty() {
+            label("model-empty", "No models match. Enter a provider/model ID.")
+        } else {
+            list_box("models", "Models", picker.models.clone(), |id| {
+                Action::Model(Event::Pick(id))
+            })
+            .wrap_navigation()
+        };
+        let list = match (&picker.error, &picker.catalog) {
+            (Some(error), Some(_)) => column([label("model-error", error).height(24), list]),
+            _ => list,
+        };
+        let content = if picker.options.items().is_empty() {
+            list
+        } else {
+            let settings = list_box(
+                "model-options",
+                format!("{} options", picker.current),
+                picker.options.clone(),
+                |id| Action::Model(Event::Set(id)),
+            )
+            .wrap_navigation();
+            if width < 510. {
+                column([list, settings])
+            } else {
+                row([list, settings.width(210)])
+            }
+        };
+        let favorite = button(
+            "favorite-model",
+            if picker.favorite {
+                "Unfavorite"
+            } else {
+                "Favorite"
+            },
+            Action::Model(Event::Favorite),
+        )
+        .enabled(picker.catalog.is_some())
+        .width(110);
+        Some(Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) / 2.,
+                y: (bounds.height - height) / 2.,
+                width,
+                height,
+            },
+            dismiss: close.clone(),
+            body: column([
+                row([
+                    label("model-title", "Model"),
+                    favorite,
+                    button("close-model", "Done", close).width(72),
+                ])
+                .center_items()
+                .height(32),
+                query,
+                content,
+            ])
+            .padding(12)
+            .background(appearance::theme().surface)
+            .corner_radius(8),
+        })
+    }
+}

@@ -59,6 +59,29 @@ pub fn available_booking_slots(
     now_ms: i64,
     offset_at: impl Fn(i64) -> i32 + Copy,
 ) -> Vec<(i64, i64)> {
+    available_booking_slots_for_intervals(
+        preferences,
+        link,
+        events.iter().map(|e| {
+            (
+                EpochMs::saturating_from_f64(e.start_at_ms).as_millis(),
+                EpochMs::saturating_from_f64(e.end_at_ms).as_millis(),
+            )
+        }),
+        now_ms,
+        offset_at,
+    )
+}
+
+/// Offer the same times to clients that keep local and provider events
+/// separately. The iterator yields occupied UTC intervals in milliseconds.
+pub fn available_booking_slots_for_intervals(
+    preferences: &SchedulingPreferences,
+    link: &SchedulingLink,
+    busy: impl Iterator<Item = (i64, i64)> + Clone,
+    now_ms: i64,
+    offset_at: impl Fn(i64) -> i32 + Copy,
+) -> Vec<(i64, i64)> {
     let mut slots = Vec::new();
     let mut cursor = now_ms + i64::from(link.minimum_notice_hours) * 60 * MINUTE_MS;
     let through = now_ms + i64::from(link.booking_window_days.max(1)) * DAY_MS;
@@ -67,8 +90,8 @@ pub fn available_booking_slots(
         .saturating_add(link.duration_minutes)
         .saturating_add(link.buffer_after_minutes);
     while slots.len() < BOOKING_SLOT_COUNT {
-        let Some((reserved_start, reserved_end)) = preferences.first_available_slot_in_zone(
-            events,
+        let Some((reserved_start, reserved_end)) = preferences.first_slot_between_busy_intervals(
+            busy.clone(),
             cursor,
             through,
             reserved_minutes,

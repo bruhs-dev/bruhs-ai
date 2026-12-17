@@ -21,9 +21,16 @@ fn cleanup_uses_bounded_draft_and_retains_raw_speech_on_provider_failure() {
             prefs.cleanup.correction_cue = "correction".into();
             prefs.cleanup.custom = true;
             prefs.cleanup.instructions = "Use sentence case.".into();
-            let draft = || DraftContext::around("prefix OMIT suffix", 7..11);
+            let context = |cleanup_started| Transcription {
+                project: None,
+                project_name: None,
+                text_model: "unused",
+                draft: DraftContext::around("prefix OMIT suffix", 7..11),
+                cleanup_started,
+            };
+            let dictionaries = |_| std::future::ready(Default::default());
             let reply = prefs
-                .transcribe(vec![1, 2], None, None, "unused", draft(), None)
+                .transcribe(vec![1, 2], context(None), dictionaries)
                 .await
                 .unwrap();
             assert_eq!(reply.text, "Green apples.");
@@ -40,15 +47,14 @@ fn cleanup_uses_bounded_draft_and_retains_raw_speech_on_provider_failure() {
             assert_eq!(prompt["correction_cue"], "correction");
             std::fs::write(Path::new(&marker).join("fail"), b"").unwrap();
             let reply = prefs
-                .transcribe(vec![1, 2], None, None, "unused", draft(), None)
+                .transcribe(vec![1, 2], context(None), dictionaries)
                 .await
                 .unwrap();
             assert_eq!(reply.text, "red correction green apples");
             assert!(reply.warning.is_some());
             std::fs::write(Path::new(&marker).join("wait"), b"").unwrap();
             let (started, ready) = tokio::sync::oneshot::channel();
-            let transcription =
-                prefs.transcribe(vec![1, 2], None, None, "unused", draft(), Some(started));
+            let transcription = prefs.transcribe(vec![1, 2], context(Some(started)), dictionaries);
             let (reply, ()) = tokio::join!(transcription, async {
                 ready.await.unwrap().send(()).unwrap();
             });

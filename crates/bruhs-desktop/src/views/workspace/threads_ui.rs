@@ -17,32 +17,7 @@ pub(super) fn thread_selection_after_delete(
     }
 }
 
-/// Index of the thread `delta` steps from `active` in `order`, wrapping at
-/// both ends; with no active thread, ↓ starts at the top and ↑ at the bottom.
-pub(super) fn step_thread_index(
-    order: &[&str],
-    active: Option<&str>,
-    delta: isize,
-) -> Option<usize> {
-    if order.is_empty() {
-        return None;
-    }
-    let len = order.len();
-    let current = active.and_then(|id| order.iter().position(|t| *t == id));
-    Some(match current {
-        // `(i + delta).rem_euclid(len)` in unsigned arithmetic.
-        Some(i) => {
-            let step = delta.unsigned_abs() % len;
-            if delta >= 0 {
-                (i + step) % len
-            } else {
-                (i + len - step) % len
-            }
-        }
-        None if delta >= 0 => 0,
-        None => len - 1,
-    })
-}
+pub(super) use bruhs_models::logic::sidebar::step_thread_index;
 
 /// Reference copied by ⌘⇧C. Nothing handles the scheme yet; it names the
 /// thread unambiguously for notes and hand-offs.
@@ -1841,10 +1816,6 @@ pub(super) fn titled_like_web(current: &str, prompt: Option<&str>, instructions:
         }
     });
     bruhs_models::logic::sidebar::apply_title_instructions(&base, instructions)
-}
-
-pub(super) fn utc_offset_minutes_east() -> i32 {
-    bruhs_time::Zoned::now().offset().seconds() / 60
 }
 
 pub(super) struct SidebarShelves<'a> {

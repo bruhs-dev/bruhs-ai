@@ -1,0 +1,267 @@
+use bruhs_models::whiteboard::{BoardDocument, BoardSummary, PortableBoard};
+use std::sync::Arc;
+
+mod commands;
+mod destinations;
+mod links;
+mod render;
+
+/// Local project board storage. All methods run on background workers.
+pub trait BoardStorage: Send + Sync {
+    fn png(&self, _data: &PortableBoard) -> Result<Vec<u8>, String> {
+        Err("PNG export is unavailable.".into())
+    }
+    fn check_sources(
+        &self,
+        _project: &str,
+        _sources: Vec<board::Source>,
+    ) -> Result<Vec<board::Source>, String> {
+        Err("Source checks are unavailable.".into())
+    }
+    fn list(&self, project: &str) -> Result<Vec<BoardSummary>, String>;
+    fn open(&self, project: &str, id: &str) -> Result<OpenedBoard, String>;
+    fn create(&self, project: &str, board: PortableBoard) -> Result<OpenedBoard, String>;
+}
+
+/// A validated snapshot and the optional exclusive writer for that file.
+#[derive(Clone)]
+pub struct OpenedBoard {
+    pub data: Arc<PortableBoard>,
+    pub writer: Option<Arc<dyn BoardSave>>,
+}
+
+/// Keep the underlying file lease until this object and pending work are dropped.
+pub trait BoardSave: Send + Sync {
+    fn put_asset(&self, asset: &board::Asset, payload: &board::AssetPayload) -> Result<(), String>;
+    fn save(&self, document: Arc<BoardDocument>) -> Result<(), String>;
+}
+use super::{action, Action, Context, Event, Key, Page, Sidebar};
+use board::{BoardAction as Op, BoardCommand as Tool, BoardTool};
+use bruhs_models::whiteboard as board;
+use peel::{Dialog, DrawEvent, Item, Rect, Rows, Shortcut, ShortcutKey, View};
+use std::path::PathBuf;
+mod jobs;
+#[cfg(test)]
+mod tests;
+mod update;
+use std::collections::BTreeMap;
+
+mod controls;
+mod files;
+mod prompt;
+
+const SURFACE: Key = "board-surface";
+
+#[derive(Clone)]
+pub(crate) struct Edit(Command);
+
+#[derive(Clone)]
+enum Command {
+    New,
+    Refresh,
+    Open(u64),
+    Back,
+    Tools,
+    Links,
+    Follow(board::BoardLink),
+    WebOpened(bool),
+    Run(board::BoardCommand),
+    Draw(peel::DrawEvent),
+    Prompt(prompt::Change),
+    Finished(Result<Arc<jobs::ResultData>, String>),
+    Saved(u64, Result<(), String>),
+    Selected(jobs::Pick, Result<Vec<PathBuf>, String>),
+}
+
+fn edit(cmd: Command) -> Action {
+    action(Event::Boards(Edit(cmd)))
+}
+
+#[derive(Default)]
+pub(crate) struct Boards {
+    pub(crate) storage: Option<Arc<dyn BoardStorage>>,
+    project: String,
+    rows: Rows,
+    ids: BTreeMap<u64, String>,
+    next: u64,
+    busy: bool,
+    blocked: bool,
+    notice: String,
+    seat: Option<Seat>,
+    prompt: Option<prompt::Prompt>,
+    pending_import: Option<PortableBoard>,
+    fault: Option<String>,
+}
+struct Seat {
+    input: board::BoardInput,
+    writer: Option<Arc<dyn BoardSave>>,
+    saved: u64,
+    saving: bool,
+    images: BTreeMap<String, Arc<[u8]>>,
+    payloads: BTreeMap<String, board::AssetPayload>,
+    projection: render::Projection,
+    drawing: Option<peel::Drawing>,
+    size: (f64, f64),
+}
+
+fn now() -> i64 {
+    bruhs_models::EpochMs::now().as_millis()
+}
+
+impl Boards {
+    pub(crate) fn editing(&self) -> bool {
+        self.prompt.is_some()
+    }
+    pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        self.prompt.as_ref().map(|p| p.view(bounds))
+    }
+    pub(crate) fn shortcut(&self, key: Shortcut) -> Option<Action> {
+        (key.primary && !key.shift && !key.alt && key.key == ShortcutKey::Enter)
+            .then(|| edit(Command::Prompt(prompt::Change::Submit)))
+    }
+    pub(crate) fn view(&self, bounds: Rect) -> View<Action> {
+        controls::view(self, bounds)
+    }
+    pub(crate) fn prepare(&mut self, bounds: Rect) {
+        if self.blocked {
+            return;
+        }
+        let size = controls::size(self, bounds);
+        let Some(seat) = self.seat.as_mut() else {
+            return;
+        };
+        if seat.drawing.is_some() && seat.size == size {
+            return;
+        }
+        if seat.size == (0., 0.)
+            && size.0 > 0.
+            && size.1 > 0.
+            && !seat.input.editor.document().shapes.is_empty()
+        {
+            if let Err(err) = seat.input.fit(size.0, size.1) {
+                self.notice = err.to_string();
+            }
+        }
+        seat.size = size;
+        seat.drawing = Some(
+            seat.projection
+                .drawing(&seat.input, &seat.images, size.0, size.1),
+        );
+    }
+
+    fn show(&mut self, p: prompt::Prompt, cx: &mut Context<Action>) {
+        cx.focus(p.focus());
+        self.prompt = Some(p);
+    }
+
+    fn focus(&self, cx: &mut Context<Action>) {
+        cx.focus(if let Some(p) = &self.prompt {
+            p.focus()
+        } else if self.seat.is_some() {
+            SURFACE
+        } else if self.rows.items().is_empty() {
+            "board-new"
+        } else {
+            "board-list"
+        });
+    }
+
+    pub(crate) fn leave(&mut self, _cx: &mut Context<Action>) {
+        if let Some(seat) = &mut self.seat {
+            seat.input.cancel();
+            seat.drawing = None;
+        }
+        self.prompt = None;
+        self.pending_import = None;
+    }
+
+    fn can_replace(&self) -> bool {
+        self.seat
+            .as_ref()
+            .is_none_or(|s| !s.saving && s.input.editor.document().revision == s.saved)
+    }
+}
+
+impl Sidebar {
+    pub(super) fn open_boards(&mut self, cx: &mut Context<Action>) {
+        if self.dock.boards.storage.is_none() {
+            return;
+        }
+        if self.panel.overlay {
+            self.close_panel(cx);
+        }
+        self.details = None;
+        self.dock.agenda.drawer = false;
+        self.compact_detail = true;
+        self.dock.page = Page::Boards;
+        let thread = &self.threads[&self.current];
+        let project = thread
+            .project
+            .map(|_| thread.reply.project_path())
+            .unwrap_or_default();
+        let boards = &mut self.dock.boards;
+        boards.blocked = boards.project != project && (boards.busy || !boards.can_replace());
+        if boards.blocked {
+            cx.focus("board-chat");
+            return;
+        }
+        if boards.busy {
+            cx.focus("board-chat");
+            return;
+        }
+        if boards.project != project {
+            boards.project = project.into();
+            boards.seat = None;
+            boards.rows = Rows::default();
+            boards.ids.clear();
+            boards.fault = None;
+        }
+        if boards.seat.is_none() {
+            boards.list(cx);
+        } else {
+            boards.focus(cx);
+        }
+    }
+
+    pub(super) fn board_event(&mut self, Edit(command): Edit, cx: &mut Context<Action>) {
+        let visible = self.dock.page == Page::Boards && !self.dock.boards.blocked;
+        let focus = visible && (!self.dock.open() || self.dock.boards.editing());
+        let boards = &mut self.dock.boards;
+        match command {
+            Command::WebOpened(success) => {
+                if !success && visible {
+                    boards.notice = "Could not open the linked page.".into();
+                }
+            }
+            Command::Follow(link) if visible && !boards.busy && !boards.editing() => {
+                if !boards
+                    .seat
+                    .as_ref()
+                    .is_some_and(|s| links::selected(&s.input).contains(&link))
+                {
+                    return;
+                }
+                let result = match &link {
+                    board::BoardLink::Person { id } => {
+                        self.open_library_record(Page::People, id, cx)
+                    }
+                    board::BoardLink::Document { id } => {
+                        self.open_library_record(Page::Knowledge, id, cx)
+                    }
+                    board::BoardLink::Meeting { id } => self.open_meeting_record(id, cx),
+                    board::BoardLink::Task { id } => self.open_task_record(id, cx),
+                    _ => destinations::open(self, &link, cx),
+                };
+                if let Err(e) = result {
+                    self.dock.boards.notice = e;
+                    self.dock.boards.focus(cx);
+                }
+            }
+            Command::Finished(result) => boards.finished(result, focus, cx),
+            Command::Saved(version, result) => boards.saved(version, result, cx),
+            Command::Selected(pick, paths) => boards.selected(pick, paths, visible, cx),
+            command if visible && !boards.busy => boards.update(command, cx),
+            _ => {}
+        }
+    }
+}

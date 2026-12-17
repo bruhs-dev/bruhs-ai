@@ -1133,9 +1133,11 @@ dependencies = [
  "async-channel",
  "block2 0.6.2",
  "bruhs-core",
+ "bruhs-mobile-client",
  "bruhs-mock-http",
  "bruhs-models",
  "bruhs-os",
+ "bruhs-peel",
  "bruhs-sync",
  "bruhs-terminal",
  "bruhs-time",
@@ -1156,9 +1158,11 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "peel-ui",
  "pulldown-cmark",
  "raw-window-handle",
  "reqwest 0.12.28",
+ "resvg",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1167,7 +1171,6 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
- "unicode-normalization",
  "unicode-segmentation",
  "windows-sys 0.61.2",
  "wry",
@@ -1216,10 +1219,13 @@ dependencies = [
  "bruhs-device",
  "bruhs-mobile-client",
  "bruhs-models",
+ "bruhs-peel",
  "bruhs-ui",
  "gpui",
  "gpui_ios",
  "gpui_platform",
+ "peel-ui",
+ "serde_json",
  "tokio",
 ]
 
@@ -1284,6 +1290,31 @@ version = "0.1.0"
 dependencies = [
  "bruhs-random",
  "libc",
+ "sha2 0.10.9",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "bruhs-peel"
+version = "0.1.0"
+dependencies = [
+ "bruhs-models",
+ "bruhs-os",
+ "bruhs-ui",
+ "dispatch2",
+ "gtk",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-ui-kit",
+ "peel-ui",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "url",
  "windows-sys 0.61.2",
 ]
 
@@ -1380,12 +1411,16 @@ dependencies = [
  "async-channel",
  "block2 0.6.2",
  "bruhs-models",
+ "bruhs-time",
+ "bruhs-ui",
  "gpui",
+ "libc",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "peel-ui",
  "pulldown-cmark",
  "raw-window-handle",
  "serde",
@@ -2319,7 +2354,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -3490,7 +3525,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.62.2",
+ "windows 0.54.0",
 ]
 
 [[package]]
@@ -3731,6 +3766,7 @@ dependencies = [
  "gpui_linux",
  "gpui_macos",
  "gpui_web",
+ "gpui_wgpu",
  "gpui_windows",
 ]
 
@@ -3795,6 +3831,7 @@ dependencies = [
  "etagere",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -4242,7 +4279,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.57.0",
 ]
 
 [[package]]
@@ -6385,6 +6422,8 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-text",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-uniform-type-identifiers",
@@ -6682,6 +6721,27 @@ checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
 dependencies = [
  "digest 0.10.7",
  "hmac 0.12.1",
+]
+
+[[package]]
+name = "peel-ui"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "gtk",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-text",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-ui-kit",
+ "objc2-web-kit",
+ "ttf-parser",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8787,7 +8847,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "storage-scanner"
 version = "0.2.0"
-source = "git+https://github.com/bryantleft/bruhs?rev=739a4bb85a973c40f1c5f9a550f2024ce7528ab4#739a4bb85a973c40f1c5f9a550f2024ce7528ab4"
+source = "git+https://github.com/bruhs-dev/bruhs?rev=739a4bb85a973c40f1c5f9a550f2024ce7528ab4#739a4bb85a973c40f1c5f9a550f2024ce7528ab4"
 dependencies = [
  "getrandom 0.4.2",
  "libc",
@@ -8913,6 +8973,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
 dependencies = [
  "proc-macro2",
+ "quote",
  "unicode-ident",
 ]
 
@@ -11461,8 +11522,8 @@ dependencies = [
  "log",
  "serde",
  "thiserror 2.0.21",
- "windows 0.62.2",
- "windows-core 0.62.2",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]

@@ -527,3 +527,86 @@ fn a_saved_today_view_opens_calendar() {
     assert_eq!(AppView::from_persisted("today"), AppView::Calendar);
     assert_eq!(AppView::from_route("/today"), Some(AppView::Calendar));
 }
+
+#[gpui::test]
+async fn agenda_day_plan_peel_and_shipping_clients_exchange_applied_plans(
+    cx: &mut gpui::TestAppContext,
+) {
+    use peel::{Input, Session};
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("shipping");
+    let trial = dir.path().join("trial");
+    let reversed = dir.path().join("undone");
+    init(cx);
+    let mut restart = cx.clone();
+    let (workspace, cx) = launch(cx, &path);
+    workspace.update_in(cx, |ws, _, cx| {
+        ws.calendar_events.clear();
+        ws.work_items = vec![
+            ready_task("brief", "Write the brief"),
+            ready_task("focus", "Protect focus"),
+        ];
+        ws.persist_and_notify(cx);
+    });
+    saved(&workspace, cx).await;
+    let model = bruhs_peel::open_planning_fixture(
+        &path,
+        &trial,
+        EpochMs::new(morning().as_millis()).unwrap(),
+    )
+    .unwrap();
+    let mut ui = Session::new(model, 1280., 900.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("calendar-plan", Input::Activate));
+    assert!(ui.node("day-block-1").is_some());
+    assert!(ui.input("day-plan-apply", Input::Activate));
+    assert!(!ui.input("day-plan-apply", Input::Activate));
+    assert!(ui.input("ask-agent-about-schedule", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    let peel::Control::Editor { value, .. } = &ui.node("draft").unwrap().control else {
+        panic!("expected schedule in the composer")
+    };
+    let draft = value.clone();
+    drop(ui);
+    click_debug_selector(cx, "desktop-day-plan");
+    cx.run_until_parked();
+    click_debug_selector(cx, "desktop-day-plan-apply");
+    saved(&workspace, cx).await;
+    let expected = plan_state(&workspace, cx);
+    assert_eq!(expected.events.len(), 2);
+    workspace.update_in(cx, |ws, window, cx| {
+        ws.ask_agent_about_schedule(window, cx);
+        assert_eq!(ws.active_view, AppView::Chat);
+        let chat = &ws.active_thread().unwrap().chat;
+        assert_eq!(chat.read(cx).input_state.read(cx).value().as_str(), draft);
+    });
+    saved(&workspace, cx).await;
+    quit(&workspace, cx);
+
+    let mut ui = Session::new(
+        bruhs_peel::open_workspace_copy(&path, &reversed).unwrap(),
+        1280.,
+        900.,
+    );
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("day-plan-undo", Input::Activate));
+    drop(ui);
+    let result = load_desktop_state_from_path(&reversed).unwrap().unwrap();
+    assert!(result.day_plan_undo.is_none());
+    assert!(result.calendar_events.is_empty());
+    assert!(result
+        .work_items
+        .iter()
+        .all(|task| task.planning.time_block_event_ids.is_empty()));
+
+    let (restored, cx) = launch(&mut restart, &trial);
+    assert_eq!(plan_state(&restored, cx), expected);
+    click_debug_selector(cx, "desktop-day-plan-undo");
+    saved(&restored, cx).await;
+    let undone = plan_state(&restored, cx);
+    assert!(undone.events.is_empty());
+    assert!(undone.links.iter().all(|(_, ids)| ids.is_empty()));
+    assert!(undone.receipt.is_none());
+}

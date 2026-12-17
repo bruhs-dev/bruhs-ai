@@ -7,14 +7,14 @@
 
 use std::ops::Range;
 
-use gpui::SharedString;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use std::sync::Arc;
 
 /// A link in the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
-    pub url: SharedString,
-    pub title: SharedString,
+    pub url: Arc<str>,
+    pub title: Arc<str>,
 }
 
 /// How a span of inline text is drawn.
@@ -85,7 +85,7 @@ pub enum Block {
     Paragraph(Inline),
     Heading(u8, Inline),
     CodeBlock {
-        language: Option<SharedString>,
+        language: Option<Arc<str>>,
         code: Inline,
     },
     List {
@@ -139,7 +139,7 @@ struct Builder {
     styles: Vec<InlineStyle>,
     segments: Vec<String>,
     pads: Vec<Vec<Range<usize>>>,
-    code: Option<(Option<SharedString>, String)>,
+    code: Option<(Option<Arc<str>>, String)>,
     table: Option<TableBuilder>,
 }
 
@@ -240,7 +240,7 @@ impl Builder {
                         .split_whitespace()
                         .next()
                         .filter(|lang| !lang.is_empty())
-                        .map(|lang| SharedString::from(lang.to_string())),
+                        .map(Arc::from),
                     CodeBlockKind::Indented => None,
                 };
                 self.code = Some((language, String::new()));
@@ -467,7 +467,10 @@ pub fn parse_markdown(source: &str) -> Document {
     for event in Parser::new_ext(source, options) {
         builder.event(event);
     }
-    builder.finish()
+    let doc = builder.finish();
+    #[cfg(feature = "test-support")]
+    super::work::parsed(source.len(), &doc);
+    doc
 }
 
 /// Parse the HTML subset rich text uses: paragraphs, headings, lists,

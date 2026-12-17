@@ -1,0 +1,29 @@
+appId: dev.bruhs.mobile.development
+---
+- tapOn: ".*Check phone access.*"
+- tapOn: "Thread options"
+- tapOn: "View active terminal"
+- assertVisible: ".*Synthetic terminal ready.*"
+- assertNotVisible: "Terminal input"
+- tapOn:
+    id: "terminal-back"
+- tapOn: "Back"
+- tapOn: "New thread"
+- tapOn:
+    id: "change-project"
+- tapOn:
+    id: "pull-request"
+- tapOn:
+    id: "pull-link"
+- inputText: "orchard/peel#42"
+- tapOn:
+    id: "use-pull"
+- tapOn:
+    id: "prepare-pull"
+- assertVisible: ".*orchard/peel#42.*"
+- assertVisible:
+    id: "checkout-notice"
+- tapOn:
+    id: "confirm-checkout"
+- tapOn: "Open draft"
+- assertVisible: "Message Bruhs"

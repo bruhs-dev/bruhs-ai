@@ -1,74 +1,7 @@
 //! The notices shipped with this build, browsable offline from About.
 use super::*;
 use crate::views::language::Language;
-use std::io::{Cursor, Read};
-
-#[derive(Deserialize)]
-struct Catalog {
-    entries: Vec<Component>,
-    texts: Vec<SharedString>,
-}
-
-#[derive(Deserialize)]
-struct Component {
-    name: String,
-    version: Option<String>,
-    bundle: String,
-    source: Option<String>,
-    notices: Vec<Notice>,
-}
-
-#[derive(Deserialize)]
-struct Notice {
-    license: String,
-    text: usize,
-}
-
-impl Catalog {
-    fn load() -> Result<Self, String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let dir = exe
-            .parent()
-            .ok_or("The application directory is unavailable.")?;
-        let filename = "THIRD_PARTY_LICENSES.zip";
-        let mut data = None;
-        for path in [dir.join("../Resources").join(filename), dir.join(filename)] {
-            match fs::read(path) {
-                Ok(bytes) => {
-                    data = Some(bytes);
-                    break;
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        let bytes = data.as_deref().unwrap_or(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/THIRD_PARTY_LICENSES.zip"
-        )));
-        Self::from_zip(bytes)
-    }
-
-    fn from_zip(bytes: &[u8]) -> Result<Self, String> {
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        let file = archive.by_name("notices.json").map_err(|e| e.to_string())?;
-        const LIMIT: u64 = 32 * 1024 * 1024;
-        if file.size() > LIMIT {
-            return Err("The notice catalog is too large.".into());
-        }
-        let mut json = Vec::new();
-        file.take(LIMIT + 1)
-            .read_to_end(&mut json)
-            .map_err(|e| e.to_string())?;
-        let catalog: Self = serde_json::from_slice(&json).map_err(|e| e.to_string())?;
-        if catalog.entries.iter().any(|c| {
-            c.notices.is_empty() || c.notices.iter().any(|n| n.text >= catalog.texts.len())
-        }) {
-            return Err("The notice catalog contains an invalid text reference.".into());
-        }
-        Ok(catalog)
-    }
-}
+use bruhs_desktop::notices::Catalog;
 
 pub(super) struct LicenseBrowser {
     language: Language,
@@ -300,38 +233,11 @@ impl LicenseBrowser {
                         .px_3()
                         .py_2()
                         .text_xs()
-                        .child(cat.texts[n.text].clone()),
+                        .child(SharedString::from(cat.texts[n.text].clone())),
                 );
             }
         }
         el.into_any_element()
-    }
-}
-
-impl Component {
-    fn matches(&self, words: &[&str]) -> bool {
-        if words.is_empty() {
-            return true;
-        }
-        let fields = format!(
-            "{} {} {} {}",
-            self.name,
-            self.version.as_deref().unwrap_or(""),
-            self.bundle,
-            self.license_label()
-        )
-        .to_lowercase();
-        words.iter().all(|word| fields.contains(word))
-    }
-
-    fn license_label(&self) -> String {
-        let mut labels = Vec::new();
-        for n in &self.notices {
-            if !labels.contains(&n.license.as_str()) {
-                labels.push(n.license.as_str());
-            }
-        }
-        labels.join(" / ")
     }
 }
 
@@ -476,36 +382,6 @@ impl Render for LicenseBrowser {
 #[cfg(test)]
 mod tests {
     use super::Catalog;
-
-    #[test]
-    fn source_build_notices_are_searchable_without_a_packaged_app() {
-        let catalog = Catalog::from_zip(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/THIRD_PARTY_LICENSES.zip"
-        )))
-        .unwrap();
-        let fonts = catalog
-            .entries
-            .iter()
-            .find(|component| component.matches(&["ofl-1.1", "mona", "assets"]))
-            .unwrap();
-        assert!(!fonts.matches(&["monaspace", "rust"]));
-        assert_eq!(
-            catalog.texts[fonts.notices[0].text].as_ref(),
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/LICENSE"))
-        );
-        assert!(catalog
-            .entries
-            .iter()
-            .any(|component| component.name == "serde"
-                && component.version.is_some()
-                && component.source.is_some()));
-        assert!(catalog
-            .entries
-            .iter()
-            .any(|component| component.matches(&["lucide", "isc", "assets"])));
-        assert!(Catalog::from_zip(b"incomplete download").is_err());
-    }
 
     #[gpui::test]
     fn empty_notice_archive_has_no_search(cx: &mut gpui::TestAppContext) {

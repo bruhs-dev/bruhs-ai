@@ -24,15 +24,16 @@ use super::{
     element_key, fold_duration_label, turn_duration_ms, turn_fold_label, ChatView, ChatViewEvent,
     DesktopToolCall, Message, MessageRole,
 };
-use crate::views::diff_panel::{changed_files_from_tool_calls, split_path};
+use crate::views::diff_panel::split_path;
 use crate::{assets, theme};
 pub use bruhs_models::logic::tools::{
     tool_kind, tool_label, tool_state, work_summary, ToolKind, ToolState,
 };
 use bruhs_models::EpochMs;
+use bruhs_ui::diff::{changed_files, ChangedFile, FILE_PREVIEW};
 
 // Web `Timeline`: `mx-auto max-w-3xl px-4 pt-4 pb-6`.
-pub const TRANSCRIPT_MAX_WIDTH_PX: f32 = 736.0;
+pub const TRANSCRIPT_MAX_WIDTH_PX: f32 = bruhs_ui::tokens::TRANSCRIPT_MAX_WIDTH as f32;
 pub const TRANSCRIPT_X_PADDING_PX: f32 = 16.0;
 pub const TRANSCRIPT_TOP_PADDING_PX: f32 = 16.0;
 pub const TRANSCRIPT_BOTTOM_PADDING_PX: f32 = 24.0;
@@ -58,29 +59,6 @@ pub struct ToolView<'a> {
     pub kind: ToolKind,
     pub state: ToolState,
     pub label: String,
-}
-
-/// One file touched by Edit/Write calls in a turn, with aggregate stats.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct ChangedFile {
-    pub path: String,
-    pub added: bool,
-    pub additions: usize,
-    pub deletions: usize,
-}
-
-/// Files touched by successful Edit/Write calls, first-seen order, with the
-/// same line stats the diff panel shows.
-pub fn changed_files(tool_calls: &[DesktopToolCall], root: Option<&str>) -> Vec<ChangedFile> {
-    changed_files_from_tool_calls(tool_calls, root)
-        .into_iter()
-        .map(|file| ChangedFile {
-            additions: file.additions(),
-            deletions: file.deletions(),
-            path: file.path,
-            added: file.added,
-        })
-        .collect()
 }
 
 fn input_str(call: &DesktopToolCall, key: &str) -> String {
@@ -1091,11 +1069,7 @@ impl ChatView {
             ToolState::Interrupted => (theme::rambutan_500(), theme::rambutan_500()),
             _ => (theme::rambutan_500(), theme::rambutan_400()),
         };
-        let title = match tool.state {
-            ToolState::Interrupted => format!("{} (interrupted)", tool.label),
-            ToolState::Error => format!("{} (failed)", tool.label),
-            _ => tool.label.clone(),
-        };
+        let title = bruhs_models::logic::transcript::tool_title(&tool.label, tool.state);
         let debug_key = element_key(&tool.call.id);
         let key_for_click = key;
         let mut row = div()
@@ -1288,11 +1262,10 @@ impl ChatView {
         let key = format!("{index}:files");
         let open = self.row_open(&key, latest);
         // Keep the turn summary short until the reader asks for the full list.
-        const PREVIEW: usize = 2;
         let n = files.len();
         let more_key = format!("{index}:all-files");
         let show_all = self.row_open(&more_key, false);
-        let visible = if show_all { n } else { n.min(PREVIEW) };
+        let visible = if show_all { n } else { n.min(FILE_PREVIEW) };
         let adds: usize = files.iter().map(|f| f.additions).sum();
         let dels: usize = files.iter().map(|f| f.deletions).sum();
         let count_label = format!("{n} changed file{}", if n == 1 { "" } else { "s" });
@@ -1516,11 +1489,11 @@ impl ChatView {
                     ),
                 )
             })
-            .when(open && n > PREVIEW, |card| {
+            .when(open && n > FILE_PREVIEW, |card| {
                 let label = if show_all {
                     "Show fewer files".to_string()
                 } else {
-                    format!("Show {} more", n - PREVIEW)
+                    format!("Show {} more", n - FILE_PREVIEW)
                 };
                 card.child(on_press_view(
                     div()

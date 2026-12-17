@@ -1,14 +1,13 @@
 //! Icons the toolkit and desktop app draw, as Lucide SVGs.
 //!
-//! Components refer to an icon by path. Serve these from the app's
-//! [`gpui::AssetSource`] by calling [`load`] first.
+//! All renderers share the same path catalog and embedded SVG bytes.
 
+#[cfg(feature = "gpui")]
 use gpui::{
     percentage, svg, Animation, AnimationExt, AnyElement, App, Hsla, IntoElement, Pixels,
     RenderOnce, Styled, Transformation, Window,
 };
 
-// GPUI caches SVG masks by path. Generate the outline and fill masks from the same shape.
 macro_rules! star_svg {
     ($fill:literal) => {
         concat!(
@@ -31,7 +30,7 @@ macro_rules! icon_catalog {
         /// Every asset under the `icons/` path served by [`load`].
         pub const ALL_PATHS: &[&str] = &[$($constant),*];
 
-        /// A named icon that [`Icon`] draws.
+        /// A named icon in the shared asset catalog.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum IconName {
             $($name),*
@@ -263,6 +262,7 @@ icon_catalog! {
     }
 }
 
+#[cfg(feature = "gpui")]
 /// Refresh arrows that dim and rotate while the button's request is in progress.
 pub fn refresh_icon(size: Pixels, color: Hsla, busy: bool, cx: &App) -> AnyElement {
     let color = if busy {
@@ -289,6 +289,7 @@ pub fn refresh_icon(size: Pixels, color: Hsla, busy: bool, cx: &App) -> AnyEleme
     icon.into_any_element()
 }
 
+#[cfg(feature = "gpui")]
 /// An icon drawn in the surrounding text's color, at the text size unless
 /// [`Icon::size`] says otherwise.
 #[derive(IntoElement)]
@@ -298,6 +299,7 @@ pub struct Icon {
     color: Option<Hsla>,
 }
 
+#[cfg(feature = "gpui")]
 impl Icon {
     pub fn new(name: IconName) -> Self {
         Self {
@@ -319,6 +321,7 @@ impl Icon {
     }
 }
 
+#[cfg(feature = "gpui")]
 impl RenderOnce for Icon {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let text = window.text_style();

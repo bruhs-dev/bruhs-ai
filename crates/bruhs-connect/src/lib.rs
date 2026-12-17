@@ -287,7 +287,8 @@ mod tests {
         assert!(std::env::var_os("BRUHS_TEST_RELAY_CA").is_some());
         let config = relay().unwrap().unwrap();
         assert_eq!(config.url.host_str(), Some("localhost"));
-        check_relay(config).await;
+        check_relay(config.clone(), false).await;
+        check_relay(config, true).await;
     }
 
     #[tokio::test]
@@ -296,17 +297,23 @@ mod tests {
         assert!(std::env::var_os("BRUHS_TEST_RELAY_CA").is_none());
         let config = relay().unwrap().unwrap();
         assert_eq!(config.url.to_string(), BRUHS_RELAY);
-        check_relay(config).await;
+        check_relay(config, false).await;
     }
 
-    async fn check_relay(config: RelayConfig) {
-        let mut host = Listener::start(
+    async fn check_relay(config: RelayConfig, remote: bool) {
+        let mut host = Listener::start_inner(
             "127.0.0.1:0".parse().unwrap(),
             &SecretKey::generate().to_bytes(),
             Some(config.clone()),
+            remote,
         )
         .await
         .unwrap();
+        assert_eq!(host.route.remote(), remote);
+        assert_eq!(
+            Route::parse(&host.route.to_string()).unwrap().remote(),
+            remote
+        );
         let address = EndpointAddr::new(host.route.id).with_relay_url(config.url.clone());
         // Remove all IP transports. This connection cannot succeed by direct dial.
         let endpoint = builder(Some(config.clone()))

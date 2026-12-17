@@ -20,10 +20,19 @@ if [[ "$mode" != sim ]]; then
 fi
 # Build and inventory the same dependency graph. Profile flags are build-only.
 cargo_args=(--locked --target "$triple")
-cargo build -p bruhs-mobile "${cargo_args[@]}" ${flags[@]+"${flags[@]}"}
+renderer=${BRUHS_MOBILE_RENDERER:-peel}
+case "$renderer" in
+    peel) ;;
+    gpui) cargo_args+=(--no-default-features --features gpui) ;;
+    *) echo "Unknown BRUHS_MOBILE_RENDERER: $renderer" >&2; exit 2 ;;
+esac
+cargo build -p bruhs-mobile --bin bruhs-mobile "${cargo_args[@]}" ${flags[@]+"${flags[@]}"}
 mkdir -p "$bundle"
 cp "$target/$triple/$profile/bruhs-mobile" "$bundle/"
 cp crates/bruhs-mobile/ios/Info.plist "$bundle/"
+if [[ "$renderer" == gpui ]]; then
+    /usr/libexec/PlistBuddy -c 'Set :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName GPUIIosSceneDelegate' "$bundle/Info.plist"
+fi
 icon=crates/bruhs-server/src/routes/coordination/icon-512.png
 for entry in '120 Icon-60@2x' '180 Icon-60@3x' '152 Icon-76@2x' '167 Icon-83.5@2x'; do
     read -r pixels filename <<< "$entry"

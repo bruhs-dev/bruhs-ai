@@ -42,6 +42,6 @@
   <key>NSMicrophoneUsageDescription</key>
   <string>Bruhs uses your microphone when you dictate a message, test your mic, or record a meeting.</string>
   <key>NSHumanReadableCopyright</key>
-  <string>MIT licensed. https://github.com/bryantleft/bruhs-ai</string>
+  <string>MIT licensed. https://github.com/bruhs-dev/bruhs-ai</string>
 </dict>
 </plist>

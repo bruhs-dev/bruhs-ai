@@ -10,153 +10,8 @@ pub(super) struct CaptureBinding {
     key: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(super) enum CaptureSound {
-    Click,
-    #[default]
-    Whoosh,
-    Off,
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(super) struct Preferences {
-    pub sound: CaptureSound,
-    include_text: bool,
-    global: bool,
-    disable_flash: bool,
-    disable_animations: bool,
-}
-
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
-struct WindowTarget {
-    window_id: u32,
-    owner_pid: i32,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn bruhs_front_snapshot_target(target: *mut WindowTarget) -> bool;
-    fn bruhs_snapshot_control_text(target: WindowTarget) -> *mut std::ffi::c_char;
-    fn bruhs_snapshot_feedback(
-        target: WindowTarget,
-        flash: bool,
-        animate: bool,
-        bytes: *const u8,
-        count: usize,
-    );
-}
-
-struct Capture {
-    target: Option<WindowTarget>,
-    image: Vec<u8>,
-    text: Result<String, String>,
-}
-
-#[cfg(target_os = "macos")]
-fn visible_text(path: &std::path::Path, target: Option<WindowTarget>) -> Result<String, String> {
-    use std::ffi::{c_char, CStr, CString};
-    unsafe extern "C" {
-        fn bruhs_snapshot_visible_text(path: *const c_char) -> *mut c_char;
-        fn bruhs_free_snapshot_text(value: *mut c_char);
-    }
-    let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
-    // SAFETY: `path` is a valid NUL-terminated CString; returned pointers are checked non-null,
-    // converted to owned strings, and freed with `bruhs_free_snapshot_text`.
-    unsafe {
-        // A direct capture has a verified window identity. Picker output only
-        // identifies the selected pixels, so use Vision on those pixels.
-        if let Some(target) = target {
-            let ptr = bruhs_snapshot_control_text(target);
-            if !ptr.is_null() {
-                let text = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-                bruhs_free_snapshot_text(ptr);
-                if !text.trim().is_empty() {
-                    return Ok(text);
-                }
-            }
-        }
-        let ptr = bruhs_snapshot_visible_text(path.as_ptr());
-        if ptr.is_null() {
-            return Err("The image was captured, but text recognition failed.".into());
-        }
-        let text = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-        bruhs_free_snapshot_text(ptr);
-        Ok(text)
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn pick_window(
-    prefs: Preferences,
-    target: Option<WindowTarget>,
-) -> Result<Option<Capture>, String> {
-    use std::process::Command;
-    let dir = bruhs_os::temp::tempdir().map_err(|e| e.to_string())?;
-    let path = dir.path().join("selected-window.png");
-    let mut picker = Command::new("/usr/sbin/screencapture");
-    picker.args(["-o", "-t", "png"]);
-    if let Some(target) = target {
-        picker.arg(format!("-l{}", target.window_id));
-    } else {
-        picker.args(["-i", "-w"]);
-    }
-    if prefs.sound != CaptureSound::Click {
-        picker.arg("-x");
-    }
-    let output = picker.arg(&path).output().map_err(|e| e.to_string())?;
-    if !path.is_file() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        let error = error.trim();
-        if target.is_none() && (error.is_empty() || error.eq_ignore_ascii_case("user canceled")) {
-            return Ok(None);
-        }
-        return Err(if error.is_empty() {
-            "The window closed or macOS denied screen capture.".to_owned()
-        } else {
-            error.to_owned()
-        });
-    }
-    if !output.status.success() {
-        return Err("The system could not finish capturing the selected window.".into());
-    }
-    if path.metadata().map_err(|e| e.to_string())?.len()
-        > bruhs_models::logic::attachments::MAX_IMAGE_BYTES
-    {
-        return Err(
-            "The captured window exceeds the 10 MB image limit. Try a smaller window.".into(),
-        );
-    }
-    let image = std::fs::read(&path).map_err(|e| e.to_string())?;
-    if !image.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err("The capture did not produce a PNG image.".into());
-    }
-    if prefs.sound == CaptureSound::Whoosh {
-        let _ = Command::new("/usr/bin/afplay")
-            .arg("/System/Library/Sounds/Blow.aiff")
-            .status();
-    }
-    let text = if prefs.include_text {
-        visible_text(&path, target)
-    } else {
-        Ok(String::new())
-    };
-    Ok(Some(Capture {
-        target,
-        image,
-        text,
-    }))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn pick_window(_: Preferences, _: Option<WindowTarget>) -> Result<Option<Capture>, String> {
-    Err("Window capture is available on macOS.".into())
-}
+pub(super) use bruhs_desktop::snapshots::Preferences;
+use bruhs_desktop::snapshots::{pick_window, Capture, WindowTarget};
 
 impl Workspace {
     pub(super) fn sync_capture_shortcut(&mut self, cx: &mut Context<'_, Self>) {
@@ -184,9 +39,7 @@ impl Workspace {
                         while rx.recv().await.is_ok() {
                             let _ = window.update(cx, |_, window, cx| {
                                 this.update(cx, |this, cx| {
-                                    let mut target = WindowTarget::default();
-                                    // SAFETY: `target` is a valid mutable `WindowTarget` pointer for the FFI call.
-                                    if unsafe { bruhs_front_snapshot_target(&mut target) } {
+                                    if let Some(target) = bruhs_desktop::snapshots::front_window() {
                                         this.start_window_capture(Some(target), window, cx);
                                     } else {
                                         this.meetings_hub.update(cx, |hub, cx| {
@@ -271,16 +124,11 @@ impl Workspace {
                 };
                 #[cfg(target_os = "macos")]
                 if self.active_thread_id.as_deref() == Some(thread_id) {
-                    // SAFETY: `capture.image` is a valid byte slice whose pointer and length stay valid for the call.
-                    unsafe {
-                        bruhs_snapshot_feedback(
-                            capture.target.unwrap_or_default(),
-                            capture.target.is_some() && !self.snapshots.disable_flash,
-                            !self.snapshots.disable_animations,
-                            capture.image.as_ptr(),
-                            capture.image.len(),
-                        );
-                    }
+                    bruhs_desktop::snapshots::feedback(
+                        self.snapshots,
+                        capture.target,
+                        &capture.image,
+                    );
                 }
                 thread.chat.update(cx, |chat, cx| {
                     chat.enqueue_named_bytes("window.png".into(), capture.image, cx);

@@ -35,14 +35,7 @@ pub struct ThreadWorkspace {
     pub outbox: Vec<QueuedPrompt>,
 }
 
-#[derive(Clone, Deserialize, Serialize, Debug, PartialEq, Eq)]
-pub struct QueuedPrompt {
-    pub id: Uuid,
-    pub thread_id: String,
-    pub text: String,
-    /// A terminal receipt stops delivery but keeps the text available for review.
-    pub issue: Option<String>,
-}
+pub use bruhs_models::mobile::MobileQueuedPrompt as QueuedPrompt;
 
 pub struct Vault<S> {
     store: S,
@@ -71,7 +64,7 @@ pub enum Appearance {
 // This credential belongs to the phone's operator, independently of any
 // paired desktop. Never include it in Host, a pairing link or debug output.
 const RELAY: &str = "bruhs.rust.private-relay";
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrivateRelay {
     origin: String,
@@ -221,7 +214,23 @@ impl<S: SecretStore> Vault<S> {
         self.write(HOSTS, &catalog)
     }
     pub fn remove_host(&mut self, id: Uuid) -> ClientResult<()> {
-        let mut catalog = self.catalog()?;
+        self.remove_from(self.catalog()?, id)
+    }
+
+    /// Require the reviewed credential and address in the catalog being modified.
+    pub fn remove_matching_host(&mut self, host: &Host) -> ClientResult<()> {
+        let catalog = self.catalog()?;
+        let mut matches = catalog.hosts.iter().filter(|saved| saved.id == host.id);
+        if host.id.is_nil() || matches.next() != Some(host) || matches.next().is_some() {
+            return Err(Failure::new(
+                FailureKind::Conflict,
+                "This connection has changed.",
+            ));
+        }
+        self.remove_from(catalog, host.id)
+    }
+
+    fn remove_from(&mut self, mut catalog: Catalog, id: Uuid) -> ClientResult<()> {
         catalog.hosts.retain(|h| h.id != id);
         if catalog.last_host == Some(id) {
             catalog.last_host = None;

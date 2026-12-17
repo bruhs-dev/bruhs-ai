@@ -4,7 +4,7 @@ import Icon from "../components/Icon.astro";
 import CHANGELOG from "../../../CHANGELOG.md?raw";
 import { inline, longDate, parseChangelog } from "../lib/changelog.js";
 
-const REPO = "https://github.com/bryantleft/bruhs-ai";
+const REPO = "https://github.com/bruhs-dev/bruhs-ai";
 const releases = parseChangelog(CHANGELOG);
 if (releases.length === 0) throw new Error("CHANGELOG.md has no released versions to show on /changelog");
 ---

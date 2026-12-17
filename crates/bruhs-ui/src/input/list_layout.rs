@@ -4,14 +4,14 @@ use pulldown_cmark::{Event, Tag, TagEnd};
 use std::{collections::BTreeMap, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Gutter {
+pub enum Gutter {
     Bullet,
     Task,
     Ordered(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ListLine {
+pub struct ListLine {
     pub start: usize,
     pub body: usize,
     pub gutters: Vec<Gutter>,

@@ -1,0 +1,364 @@
+use super::*;
+use bruhs_models::{logic::booking::*, SchedulingLink, SchedulingPreferences};
+use peel::input;
+
+const SLOTS: [Key; BOOKING_SLOT_COUNT] = [
+    "booking-slot-0",
+    "booking-slot-1",
+    "booking-slot-2",
+    "booking-slot-3",
+    "booking-slot-4",
+    "booking-slot-5",
+];
+
+#[derive(Clone)]
+pub(crate) enum Command {
+    Expand(bool),
+    Title(String),
+    Duration(String),
+    Create,
+    Open(u64),
+    Name(String),
+    Book(usize),
+    Back,
+}
+fn act(command: Command) -> Action {
+    edit(Edit::Booking(command))
+}
+
+struct Visit {
+    link: Option<SchedulingLink>,
+    name: String,
+    times: Vec<(i64, i64)>,
+    booked: Option<String>,
+}
+
+pub(super) struct Links {
+    title: String,
+    duration: String,
+    error: Option<&'static str>,
+    pub(super) expanded: bool,
+    visit: Option<Visit>,
+    rows: std::cell::OnceCell<Rows>,
+}
+
+impl Default for Links {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            duration: "30".into(),
+            error: None,
+            expanded: false,
+            visit: None,
+            rows: Default::default(),
+        }
+    }
+}
+
+impl Links {
+    pub(super) fn visiting(&self) -> bool {
+        self.visit.is_some()
+    }
+    pub(super) fn leave(&mut self) {
+        self.visit = None;
+        self.expanded = false;
+    }
+    pub(super) const HEIGHT: f64 = 108. + 76. + 48.;
+    pub(super) fn toggle(&self, open: bool) -> View<Action> {
+        button(
+            "booking-toggle",
+            if open {
+                "Scheduling links"
+            } else {
+                "Back to planning"
+            },
+            act(Command::Expand(open)),
+        )
+        .height(28)
+    }
+    pub(super) fn panel(&self, prefs: &SchedulingPreferences) -> View<Action> {
+        let mut body = vec![self.toggle(false)];
+        self.controls(prefs, &mut body);
+        body.push(spacer());
+        column(body).padding(12).gap(4).width(264)
+    }
+    pub(super) fn controls(&self, prefs: &SchedulingPreferences, body: &mut Vec<View<Action>>) {
+        body.push(label("booking-heading", "Scheduling links"));
+        body.push(input("booking-title", "Product review", &self.title, |v| {
+            act(Command::Title(v))
+        }));
+        body.push(
+            row([
+                input("booking-duration", "Minutes", &self.duration, |v| {
+                    act(Command::Duration(v))
+                })
+                .on_submit(act(Command::Create)),
+                button("booking-create", "Create link", act(Command::Create))
+                    .enabled(!self.title.trim().is_empty())
+                    .width(108),
+            ])
+            .height(32),
+        );
+        if let Some(message) = self.error {
+            body.push(
+                label("booking-error", message)
+                    .control_style(ControlStyle {
+                        text: appearance::small_label(),
+                        wrap_label: true,
+                        ..Default::default()
+                    })
+                    .height(44),
+            );
+        }
+        if !prefs.links.is_empty() {
+            let rows = self
+                .rows
+                .get_or_init(|| {
+                    Rows::new((0..).zip(&prefs.links).map(|(id, l)| {
+                        Item::new(id, format!("{}, {} min", l.title, l.duration_minutes))
+                            .detail(format!("#/book/{}", l.slug))
+                    }))
+                    .expect("sequential link indices")
+                })
+                .clone();
+            body.push(
+                list_box("booking-links", "Scheduling links", rows, |id| {
+                    act(Command::Open(id))
+                })
+                .without_default_selection()
+                .height(72),
+            );
+        }
+    }
+    fn new_link(&self) -> Result<SchedulingLink, &'static str> {
+        let title = self.title.trim();
+        if title.is_empty() {
+            return Err("Give the scheduling link a title.");
+        }
+        let minutes = self
+            .duration
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|n| (15..=480).contains(n))
+            .ok_or("Enter a duration from 15 to 480 minutes.")?;
+        Ok(SchedulingLink::new(title, minutes))
+    }
+}
+
+impl Sidebar {
+    pub(super) fn booking(&mut self, command: Command, cx: &mut Context<Action>) {
+        let a = &mut self.dock.agenda;
+        let links = &mut a.links;
+        if let Some(visit) = &mut links.visit {
+            match command {
+                Command::Back => {
+                    links.visit = None;
+                    links.expanded = true;
+                    cx.focus("agenda-new");
+                }
+                Command::Name(name) if visit.booked.is_none() => visit.name = name,
+                Command::Book(i) if visit.booked.is_none() => {
+                    let (Some(link), Some(&slot)) = (&visit.link, visit.times.get(i)) else {
+                        return;
+                    };
+                    let event = booking_event(
+                        link,
+                        &visit.name,
+                        slot,
+                        Uuid::new_v4().to_string(),
+                        EpochMs::now().as_millis(),
+                    );
+                    let start = EpochMs::saturating_from_f64(event.start_at_ms).as_millis();
+                    let end = EpochMs::saturating_from_f64(event.end_at_ms).as_millis();
+                    let (Some(s), Some(e)) = (wall(start), wall(end)) else {
+                        return;
+                    };
+                    let record = Appointment {
+                        id: event.id,
+                        title: event.title,
+                        color: event.color,
+                        notes: event.notes,
+                        start_at: s.format(STORED).to_string(),
+                        end_at: e.format(STORED).to_string(),
+                        start_at_ms: Some(start),
+                        end_at_ms: Some(end),
+                        all_day: false,
+                    };
+                    if let Some(copy) = &mut self.workspace_copy {
+                        copy.save_agenda("calendar_events", &record.id, Some(&record), cx);
+                    }
+                    Arc::make_mut(&mut a.events).insert(0, record);
+                    visit.booked = Some(booking_slot_label(slot.0, offset));
+                    a.refresh(false, &self.dock.board.items);
+                    self.schedule_checkpoint(cx, false);
+                    cx.focus("booking-back");
+                }
+                _ => {}
+            }
+            return;
+        }
+        match command {
+            Command::Expand(show) => {
+                links.expanded = show;
+                cx.focus(if show {
+                    "booking-title"
+                } else {
+                    "booking-toggle"
+                });
+            }
+            Command::Title(v) => {
+                links.title = v;
+                links.error = None;
+            }
+            Command::Duration(v) => {
+                links.duration = v;
+                links.error = None;
+            }
+            Command::Create => {
+                let link = match links.new_link() {
+                    Ok(link) => link,
+                    Err(message) => {
+                        links.error = Some(message);
+                        return;
+                    }
+                };
+                Arc::make_mut(&mut a.preferences).add_link(link, EpochMs::now().as_millis());
+                links.rows.take();
+                links.title.clear();
+                links.error = None;
+                if let Some(copy) = &mut self.workspace_copy {
+                    copy.save_schedule(a.preferences.clone(), cx);
+                }
+                self.schedule_checkpoint(cx, false);
+                cx.focus("booking-title");
+            }
+            Command::Open(id) => {
+                let Some(selected) = usize::try_from(id)
+                    .ok()
+                    .and_then(|i| a.preferences.links.get(i))
+                else {
+                    return;
+                };
+                let link = booking_link(&a.preferences, &selected.slug).cloned();
+                let times = link.as_ref().map_or_else(Vec::new, |link| {
+                    available_booking_slots_for_intervals(
+                        &a.preferences,
+                        link,
+                        a.events.iter().chain(&a.provider).filter_map(instants),
+                        EpochMs::now().as_millis(),
+                        offset,
+                    )
+                });
+                cx.focus(if link.is_some() {
+                    "booking-name"
+                } else {
+                    "booking-back"
+                });
+                a.drawer = false;
+                links.visit = Some(Visit {
+                    link,
+                    name: String::new(),
+                    times,
+                    booked: None,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn booking_page(&self, bounds: Rect) -> Option<View<Action>> {
+        let visit = self.dock.agenda.links.visit.as_ref()?;
+        let mut body = vec![
+            button("booking-back", BOOKING_BACK, act(Command::Back)).width(208),
+            label("booking-eyebrow", BOOKING_EYEBROW),
+        ];
+        let detail = |key, text: String| {
+            label(key, text)
+                .control_style(ControlStyle {
+                    text: appearance::small_label(),
+                    wrap_label: true,
+                    ..Default::default()
+                })
+                .height(44)
+        };
+        if let Some(link) = &visit.link {
+            body.push(heading("booking-heading", &link.title));
+            body.push(detail("booking-length", booking_duration_line(link)));
+            if let Some(time) = &visit.booked {
+                let copy = self.workspace_copy.as_ref();
+                let live = self.live.as_ref();
+                let failed =
+                    copy.is_some_and(|c| c.failed()) || live.is_some_and(|l| l.failed_save());
+                let pending = copy.is_some_and(|c| c.saving()) || live.is_some_and(|l| l.saving());
+                let message = if failed {
+                    BOOKING_NOT_SAVED.into()
+                } else if pending {
+                    BOOKING_SAVING.into()
+                } else {
+                    booking_confirmation(time)
+                };
+                body.push(detail("booking-status", message));
+                if let Some(copy) = copy.filter(|_| failed) {
+                    body.push(copy.notice());
+                }
+                if live.is_some_and(|l| l.failed_save()) {
+                    body.push(button("retry-save", "Retry", Action::RetrySave));
+                }
+            } else {
+                body.push(input(
+                    "booking-name",
+                    BOOKING_NAME_PLACEHOLDER,
+                    &visit.name,
+                    |v| act(Command::Name(v)),
+                ));
+                if visit.times.is_empty() {
+                    body.push(detail("booking-no-slots", BOOKING_NO_SLOTS.into()));
+                }
+                let slots =
+                    SLOTS
+                        .into_iter()
+                        .zip(&visit.times)
+                        .enumerate()
+                        .map(|(i, (key, slot))| {
+                            let label = booking_slot_label(slot.0, offset);
+                            button(key, &label, act(Command::Book(i))).control_style(ControlStyle {
+                                text: appearance::small_action(),
+                                accessibility_label: Some(format!("Book {label}")),
+                                ..Default::default()
+                            })
+                        });
+                if bounds.width < bruhs_models::logic::layout::SM_BREAKPOINT {
+                    body.extend(slots);
+                } else {
+                    let mut slots = slots;
+                    while let Some(first) = slots.next() {
+                        body.push(
+                            row([first, slots.next().unwrap_or_else(spacer)])
+                                .gap(8)
+                                .height(32),
+                        );
+                    }
+                }
+            }
+        } else {
+            body.push(heading("booking-unavailable", BOOKING_UNAVAILABLE_TITLE));
+            body.push(detail(
+                "booking-unavailable-detail",
+                BOOKING_UNAVAILABLE_DETAIL.into(),
+            ));
+        }
+        body.push(spacer());
+        let page = column(body)
+            .gap(8)
+            .padding(20)
+            .background(appearance::theme().surface)
+            .corner_radius(4);
+        let content = if bounds.width >= 608. {
+            row([spacer(), page.width(576), spacer()])
+        } else {
+            page
+        };
+        Some(content.padding_xy(16, if bounds.height > 620. { 40 } else { 6 }))
+    }
+}

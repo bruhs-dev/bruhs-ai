@@ -491,8 +491,108 @@ pub fn matching_binding<'a>(
     (found, shared)
 }
 
+/// A read-only set of shortcuts for repeated dispatch. Replace it when the
+/// settings change. Conditions still read the current context on every press.
+pub struct Keymap {
+    bindings: Vec<Binding>,
+    mod_is_command: bool,
+}
+
+struct Binding {
+    index: usize,
+    chord: Chord,
+    when: Option<WhenExpr>,
+    command: String,
+}
+
+impl Keymap {
+    pub fn desktop(rules: Vec<Keybinding>) -> Self {
+        Self::compile(rules, cfg!(target_os = "macos"))
+    }
+
+    pub fn compile(rules: Vec<Keybinding>, mod_is_command: bool) -> Self {
+        let bindings = rules
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, rule)| {
+                if rule.command.is_empty() {
+                    return None;
+                }
+                let chord = parse_chord(&rule.key, mod_is_command)?;
+                let when = match condition(rule.when.as_deref()) {
+                    Some(text) => Some(parse_when(text)?),
+                    None => None,
+                };
+                Some(Binding {
+                    index,
+                    chord,
+                    when,
+                    command: rule.command,
+                })
+            })
+            .collect();
+        Self {
+            bindings,
+            mod_is_command,
+        }
+    }
+
+    fn lookup(&self, ctx: &KeyContext, matches: impl Fn(&Chord) -> bool) -> Option<&str> {
+        self.bindings
+            .iter()
+            .rev()
+            .find(|b| matches(&b.chord) && b.when.as_ref().is_none_or(|expr| expr.eval(*ctx)))
+            .map(|b| b.command.as_str())
+    }
+
+    pub fn resolve(&self, pressed: &Chord, ctx: &KeyContext) -> Option<&str> {
+        self.lookup(ctx, |c| c == pressed)
+    }
+
+    /// Last other command sharing this chord, regardless of its runtime condition.
+    /// Indices refer to the original rules, including empty or invalid entries.
+    pub fn sharing(&self, chord: &Chord, skip: Option<usize>) -> Option<&str> {
+        self.bindings
+            .iter()
+            .rev()
+            .find(|b| Some(b.index) != skip && b.chord == *chord)
+            .map(|b| b.command.as_str())
+    }
+
+    /// Resolve normalized platform modifiers without allocating a chord.
+    pub fn modified(
+        &self,
+        key: &str,
+        primary: bool,
+        shift: bool,
+        alt: bool,
+        ctx: &KeyContext,
+    ) -> Option<&str> {
+        self.lookup(ctx, |c| {
+            c.command == (primary && self.mod_is_command)
+                && c.ctrl == (primary && !self.mod_is_command)
+                && c.shift == shift
+                && c.alt == alt
+                && c.key == key
+        })
+    }
+
+    /// A translated character with no modifiers, already normalized by the host.
+    pub fn unmodified(&self, ch: char, ctx: &KeyContext) -> Option<&str> {
+        let mut buf = [0; 4];
+        let key: &str = ch.encode_utf8(&mut buf);
+        self.lookup(ctx, |c| {
+            !c.command && !c.ctrl && !c.alt && !c.shift && c.key == key
+        })
+    }
+}
+
+fn condition(when: Option<&str>) -> Option<&str> {
+    when.map(str::trim).filter(|text| !text.is_empty())
+}
+
 fn when_holds(when: Option<&str>, ctx: &KeyContext) -> bool {
-    let Some(when) = when.map(str::trim).filter(|text| !text.is_empty()) else {
+    let Some(when) = condition(when) else {
         return true;
     };
     parse_when(when).is_some_and(|expr| expr.eval(*ctx))
@@ -650,6 +750,68 @@ mod tests {
 
     fn press(raw: &str, mod_is_command: bool) -> Chord {
         parse_chord(raw, mod_is_command).expect("chord")
+    }
+
+    #[test]
+    fn compiled_keymap_matches_order_conditions_and_platform_modifiers() {
+        let mut rules = default_keybindings();
+        for (key, command, when) in [
+            ("z", "fallback", "  "),
+            (
+                "z",
+                "override",
+                "isDesktop && (calendarPageOpen || !editableFocus)",
+            ),
+            ("z", "broken", "isDesktop &&"),
+            ("mod+shift+z", "other", "!editableFocus"),
+            ("mod+f6", "named", "!editableFocus"),
+            ("mod+alt+left", "arrow", ""),
+            ("z", "", ""),
+            ("mod+", "incomplete", ""),
+        ] {
+            rules.push(Keybinding {
+                key: key.into(),
+                command: command.into(),
+                when: Some(when.into()),
+            });
+        }
+        for mac in [false, true] {
+            let map = Keymap::compile(rules.clone(), mac);
+            for flags in 0..16 {
+                let ctx = KeyContext {
+                    is_desktop: flags & 1 != 0,
+                    calendar_page_open: flags & 2 != 0,
+                    editable_focus: flags & 4 != 0,
+                    usage_page_open: flags & 8 != 0,
+                    ..KeyContext::default()
+                };
+                for chord in rules.iter().filter_map(|rule| parse_chord(&rule.key, mac)) {
+                    if (chord.command == mac && chord.ctrl != mac)
+                        || (!chord.command && !chord.ctrl)
+                    {
+                        assert_eq!(
+                            map.modified(
+                                &chord.key,
+                                chord.command || chord.ctrl,
+                                chord.shift,
+                                chord.alt,
+                                &ctx
+                            ),
+                            map.resolve(&chord, &ctx)
+                        );
+                    }
+                    assert_eq!(
+                        map.resolve(&chord, &ctx),
+                        resolve(&rules, &chord, &ctx, mac),
+                        "{chord:?} {ctx:?}"
+                    );
+                }
+                for ch in ['z', 'j', 'c', '7', 'x'] {
+                    let chord = press(&ch.to_string(), mac);
+                    assert_eq!(map.unmodified(ch, &ctx), resolve(&rules, &chord, &ctx, mac));
+                }
+            }
+        }
     }
 
     #[test]

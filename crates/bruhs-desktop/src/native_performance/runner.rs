@@ -25,6 +25,9 @@ pub(super) struct Config {
     pub(super) samples: usize,
     pub(super) warmups: usize,
     pub(super) cpu: bool,
+    visual: bool,
+    inline: bool,
+    keep_input: bool,
 }
 
 impl Config {
@@ -34,10 +37,19 @@ impl Config {
         let mut samples = 30;
         let mut warmups = 5;
         let mut cpu = false;
+        let mut visual = false;
+        let mut inline = false;
+        let mut keep_input = false;
         let mut iter = args.iter();
         while let Some(flag) = iter.next() {
             match flag.as_str() {
                 "--cpu" => cpu = true,
+                "--keep-input" => keep_input = true,
+                "--visual-reference" if cfg!(feature = "visual-reference") => visual = true,
+                "--visual-inline" if cfg!(feature = "visual-reference") => {
+                    visual = true;
+                    inline = true;
+                }
                 "--fixture-dir" => {
                     directory = Some(PathBuf::from(
                         iter.next().ok_or("Missing fixture directory")?,
@@ -92,6 +104,9 @@ impl Config {
             samples,
             warmups,
             cpu,
+            visual,
+            inline,
+            keep_input,
         })
     }
 }
@@ -118,6 +133,284 @@ pub(super) fn after_two_frames(
     callback: impl FnOnce(&mut Window, &mut App) + 'static,
 ) {
     window.on_next_frame(move |window, _| window.on_next_frame(callback));
+}
+
+#[cfg(feature = "visual-reference")]
+fn drag_reference_panel(run: SharedRun, window: &mut Window, cx: &mut App) {
+    let start = point(px(742.), px(300.));
+    let end = point(px(642.), px(300.));
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    let events = [
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: start,
+            pressed_button: None,
+            modifiers,
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: start,
+            button,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: end,
+            pressed_button: Some(button),
+            modifiers,
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: end,
+            button,
+            modifiers,
+            click_count: 1,
+        }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(-1.), px(-1.)),
+            pressed_button: None,
+            modifiers,
+        }),
+    ];
+    fn step(
+        run: SharedRun,
+        mut events: impl Iterator<Item = PlatformInput> + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.defer(cx, move |window, cx| {
+            window.draw(cx).clear(cx);
+            if let Some(event) = events.next() {
+                window.dispatch_event(event, cx);
+                window.refresh();
+                step(run, events, window, cx);
+                return;
+            }
+            let workspace = run.borrow().workspace.clone();
+            workspace.read(cx).verify_resized_panel(cx);
+            window
+                .render_to_image()
+                .expect("render dragged panel")
+                .save(run.borrow().config.directory.join("panel-resized.png"))
+                .expect("save dragged panel");
+            for (name, viewed, query, working) in [
+                ("review-open", false, "", false),
+                ("review-find", false, "historical", false),
+                ("review-viewed", true, "", false),
+                ("review-git", false, "", true),
+            ] {
+                workspace.update(cx, |ws, cx| {
+                    ws.native_review_scene(viewed, query, working, cx)
+                });
+                window.draw(cx).clear(cx);
+                window
+                    .render_to_image()
+                    .expect("render review")
+                    .save(run.borrow().config.directory.join(format!("{name}.png")))
+                    .expect("save review");
+            }
+            workspace.update(cx, |ws, cx| ws.native_toggle_panel(window, cx));
+            window.draw(cx).clear(cx);
+            let directory = run.borrow().config.directory.clone();
+            let mut expected = run.borrow().initial.clone();
+            assert_eq!(expected["right_panel_width"], json!(540.0));
+            expected["right_panel_width"] = json!(640.0);
+            workspace.update(cx, |ws, cx| ws.native_rename_scene(true, window, cx));
+            window.draw(cx).clear(cx);
+            window
+                .render_to_image()
+                .expect("render Rename scene")
+                .save(directory.join("rename.png"))
+                .expect("save Rename scene");
+            workspace.update(cx, |ws, cx| ws.native_rename_scene(false, window, cx));
+            window.draw(cx).clear(cx);
+            for (name, custom) in [("snooze-options", false), ("snooze-custom", true)] {
+                workspace.update(cx, |ws, cx| ws.native_snooze_scene(custom, window, cx));
+                window.draw(cx).clear(cx);
+                workspace
+                    .read(cx)
+                    .verify_native_action(NativeAction::ShowSidebar, &expected, cx);
+                window
+                    .render_to_image()
+                    .expect("render Snooze scene")
+                    .save(directory.join(format!("{name}.png")))
+                    .expect("save Snooze scene");
+            }
+            finish(run, window, cx);
+        });
+    }
+    step(run, events.into_iter(), window, cx);
+}
+
+#[cfg(feature = "visual-reference")]
+fn reference(run: SharedRun, window: &mut Window, cx: &mut App) {
+    let (workspace, action, directory, initial) = {
+        let state = run.borrow();
+        (
+            state.workspace.clone(),
+            NativeAction::ALL[state.action_index],
+            state.config.directory.clone(),
+            state.initial.clone(),
+        )
+    };
+    workspace.update(cx, |workspace, cx| {
+        workspace.prepare_native_action(action, window, cx)
+    });
+    window.draw(cx).clear(cx);
+    workspace.update(cx, |workspace, cx| {
+        workspace.dispatch_native_action(action, window, cx)
+    });
+    let handle = AnyWindowHandle::from(run.borrow().window);
+    cx.defer(move |cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                let outside = point(px(-1.), px(-1.));
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: outside,
+                        modifiers: Modifiers::default(),
+                        pressed_button: None,
+                    }),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+                assert_eq!(
+                    window.mouse_position(),
+                    outside,
+                    "a pointer over the fixture can change the reference image"
+                );
+                let validation = workspace
+                    .read(cx)
+                    .verify_native_action(action, &initial, cx);
+                window
+                    .render_to_image()
+                    .expect("render reference scene")
+                    .save(directory.join(format!("{}.png", action.label())))
+                    .expect("save reference scene");
+                let sample = json!({"validation":validation,
+                "viewport_width":f32::from(window.viewport_size().width),
+                "viewport_height":f32::from(window.viewport_size().height),
+                "scale_factor":window.scale_factor()});
+                let mut state = run.borrow_mut();
+                state.rows.insert(action.label().into(), vec![sample]);
+                state.action_index += 1;
+                let done = state.action_index == NativeAction::ALL.len();
+                let capture_sidebar = done && state.config.threads >= 2;
+                let inline = state.config.inline;
+                drop(state);
+                if capture_sidebar && inline {
+                    workspace.update(cx, |ws, cx| ws.native_hide_inline_details(window, cx));
+                    window.draw(cx).clear(cx);
+                    let mut expected = initial;
+                    expected["hidden_inline_thread_details"] =
+                        json!([expected["active_thread_id"]]);
+                    workspace
+                        .read(cx)
+                        .verify_native_action(action, &expected, cx);
+                    window
+                        .render_to_image()
+                        .expect("render hidden details")
+                        .save(directory.join("inline-hidden.png"))
+                        .expect("save hidden details");
+                } else if capture_sidebar {
+                    workspace.update(cx, |ws, cx| ws.native_keyboard_scene(true, cx));
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                    window
+                        .render_to_image()
+                        .expect("render Keyboard shortcuts")
+                        .save(directory.join("keyboard.png"))
+                        .expect("save Keyboard shortcuts");
+                    workspace.update(cx, |ws, cx| ws.native_keyboard_scene(false, cx));
+                    window.draw(cx).clear(cx);
+                    crate::motion::set_reduced_motion(true, cx);
+                    let original = workspace.read(cx).active_view.clone();
+                    let mode = workspace.update(cx, |ws, _| {
+                        ws.native_task_layout(bruhs_models::TaskViewMode::List)
+                    });
+                    for (name, view) in [
+                        ("tasks", bruhs_models::AppView::Tasks),
+                        ("tasks-board", bruhs_models::AppView::Tasks),
+                        ("task-card", bruhs_models::AppView::Tasks),
+                        ("task-moved", bruhs_models::AppView::Tasks),
+                        ("agenda-find", bruhs_models::AppView::Calendar),
+                        ("agenda-plan", bruhs_models::AppView::Calendar),
+                        ("task-detail", bruhs_models::AppView::Tasks),
+                        ("task-calendar", bruhs_models::AppView::Tasks),
+                        ("task-delete", bruhs_models::AppView::Tasks),
+                        ("agenda-calendar", bruhs_models::AppView::Calendar),
+                        ("agenda-meetings", bruhs_models::AppView::Meetings),
+                    ] {
+                        workspace.update(cx, |ws, cx| {
+                            ws.active_view = view;
+                            match name {
+                                "tasks-board" => {
+                                    ws.native_task_layout(bruhs_models::TaskViewMode::Board);
+                                }
+                                "task-card" => ws.native_task_card(),
+                                "agenda-plan" => ws.native_day_plan(true, window, cx),
+                                "task-moved" => {
+                                    ws.native_task_move(bruhs_models::WorkItemStatus::InProgress)
+                                }
+                                "task-detail" => ws.native_task_detail(window, cx),
+                                "task-calendar" => ws.native_task_calendar(window, cx),
+                                "task-delete" => ws.native_task_delete(true, window, cx),
+                                _ => {}
+                            }
+                            cx.notify();
+                        });
+                        window.draw(cx).clear(cx);
+                        window
+                            .render_to_image()
+                            .expect("render destination")
+                            .save(directory.join(format!("{name}.png")))
+                            .expect("save destination");
+                        if name == "task-delete" {
+                            workspace.update(cx, |ws, cx| ws.native_task_delete(false, window, cx));
+                        } else if name == "agenda-plan" {
+                            workspace.update(cx, |ws, cx| ws.native_day_plan(false, window, cx));
+                        }
+                    }
+                    workspace.update(cx, |ws, cx| {
+                        ws.active_view = original;
+                        ws.native_task_layout(mode);
+                        cx.notify();
+                    });
+                    window.draw(cx).clear(cx);
+                    workspace.update(cx, |ws, cx| ws.native_details_scene(true, window, cx));
+                    window.draw(cx).clear(cx);
+                    workspace
+                        .read(cx)
+                        .verify_native_action(action, &initial, cx);
+                    window
+                        .render_to_image()
+                        .expect("render thread details")
+                        .save(directory.join("thread-details.png"))
+                        .expect("save thread details");
+                    workspace.update(cx, |ws, cx| ws.native_details_scene(false, window, cx));
+                    window.draw(cx).clear(cx);
+                    workspace.update(cx, |ws, cx| ws.native_toggle_panel(window, cx));
+                    for scene in ["panel-launcher", "panel-tasks"] {
+                        if scene == "panel-tasks" {
+                            workspace.update(cx, |ws, cx| ws.native_open_tasks(window, cx));
+                        }
+                        window.draw(cx).clear(cx);
+                        window
+                            .render_to_image()
+                            .expect("render panel")
+                            .save(directory.join(format!("{scene}.png")))
+                            .expect("save panel");
+                    }
+                    drag_reference_panel(run, window, cx);
+                    return;
+                }
+                if done {
+                    finish(run, window, cx);
+                } else {
+                    reference(run, window, cx);
+                }
+            })
+            .expect("reference window");
+    });
 }
 
 fn prepare(run: SharedRun, window: &mut Window, cx: &mut App) {
@@ -277,12 +570,20 @@ fn finish(run: SharedRun, window: &mut Window, cx: &mut App) {
     let blocked = Service::ALL.map(|service| mode.blocked[service.index()].get());
     assert!(blocked[0] >= u64::try_from(state.config.threads).expect("thread count"));
     assert!(blocked[1..].iter().all(|&count| count > 0));
-    let result = json!({"threads":state.config.threads,"samples":state.config.samples,"warmups":state.config.warmups,
+    let result = if state.config.visual {
+        json!({"threads":state.config.threads,"rows":state.rows})
+    } else {
+        json!({"threads":state.config.threads,"samples":state.config.samples,"warmups":state.config.warmups,
         "family":if state.config.cpu {"cpu"} else {"wall"},"rows":state.rows,"blocked_services":{"auth":blocked[0],"meetings":blocked[1],"preview_scan":blocked[2],"update_poll":blocked[3]},
         "final_snapshot_sha256":format!("{:x}",Sha256::digest(serde_json::to_vec(&final_snapshot).expect("snapshot bytes"))),
-        "scope":"Normal native GPUI platform,embedded Monaspace fonts,actual Workspace/Root,temporary persistence,in-memory credentials/connections. Synthetic input/action dispatch through the following native frame callback after an intervening draw/present opportunity. CPU family additionally enables frame tracing/counters. No OS input dispatch or physical presentation timing;GPU work and save acknowledgement are not included as separate accepted latency boundaries."});
+        "scope":"Normal native GPUI platform,embedded Monaspace fonts,actual Workspace/Root,temporary persistence,in-memory credentials/connections. Synthetic input/action dispatch through the following native frame callback after an intervening draw/present opportunity. CPU family additionally enables frame tracing/counters. No OS input dispatch or physical presentation timing;GPU work and save acknowledgement are not included as separate accepted latency boundaries."})
+    };
     // Native shutdown may terminate the process without returning from Application::run.
-    println!("NATIVE_PERFORMANCE_RESULT {result}");
+    if state.config.visual {
+        println!("NATIVE_VISUAL_RESULT {result}");
+    } else {
+        println!("NATIVE_PERFORMANCE_RESULT {result}");
+    }
     *state.completion.borrow_mut() = Some(Ok(result));
     window.remove_window();
     cx.quit();
@@ -299,6 +600,14 @@ pub(super) fn prepare_input(config: &Config) -> Result<(), String> {
         .open(&path)
         .map_err(|e| e.to_string())?;
     file.write_all(&bytes).map_err(|e| e.to_string())?;
+    if config.keep_input {
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(config.directory.join("input.json"))
+            .and_then(|mut copy| copy.write_all(&bytes))
+            .map_err(|e| e.to_string())?;
+    }
     std::env::set_var("BRUHS_DESKTOP_STATE_FILE", &path);
     // The fixture never addresses the user's local server or daemon, even if a
     // future view attempts a request outside the disabled startup paths.
@@ -365,7 +674,7 @@ pub(super) fn initialize(config: &Config, cx: &mut App) {
     gpui::profiler::set_trace_enabled(config.cpu);
     println!(
         "NATIVE_PLATFORM_READY {}",
-        json!({"font_families":names,"frame_trace":config.cpu,"scope":"Native platform;GPUI test-support absence is verified from linked Cargo artifacts before launch."})
+        json!({"font_families":names,"frame_trace":config.cpu,"scope":if config.visual { "Synthetic scene capture with GPUI test support" } else { "Native platform;GPUI test-support absence is verified from linked Cargo artifacts before launch." }})
     );
 }
 
@@ -374,6 +683,11 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         return super::startup_auth::run(&args[1..]);
     }
     let config = Config::parse(args)?;
+    if config.visual && (config.cpu || config.warmups != 0 || config.samples != 1) {
+        return Err(
+            "Visual references require a single sample, no warmups and no CPU timing".into(),
+        );
+    }
     prepare_input(&config)?;
     let completed = Rc::new(RefCell::new(None));
     let completion = completed.clone();
@@ -392,7 +706,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                         window_min_size: Some(size(px(640.0), px(480.0))),
                         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                             None,
-                            size(px(1280.0), px(900.0)),
+                            size(px(if config.inline { 1720. } else { 1280. }), px(900.0)),
                             cx,
                         ))),
                         ..Default::default()
@@ -430,8 +744,14 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                 completion,
                 began: Instant::now(),
             }));
-            handle
-                .update(cx, |_, window, cx| prepare(state, window, cx))
+            AnyWindowHandle::from(handle)
+                .update(cx, |_, window, cx| {
+                    #[cfg(feature = "visual-reference")]
+                    if state.borrow().config.visual {
+                        return reference(state, window, cx);
+                    }
+                    prepare(state, window, cx)
+                })
                 .expect("prepare native fixture");
         });
     completed

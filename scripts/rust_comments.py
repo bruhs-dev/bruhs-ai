@@ -49,7 +49,9 @@ def parse(files):
     if not requests:
         return
     command = ["cargo", "run", "--quiet", "--offline", "--locked", "--manifest-path",
-               str(ROOT / "tools/rust-comments/Cargo.toml"), "--target-dir", str(ROOT / "target/rust-comments")]
+               str(ROOT / "tools/rust-comments/Cargo.toml")]
+    if not os.environ.get("CARGO_TARGET_DIR"):
+        command.extend(["--target-dir", str(ROOT / "target/rust-comments")])
     result = subprocess.run(command, input=("\n".join(requests) + "\n").encode(),
                             stdout=subprocess.PIPE, check=True, cwd=ROOT)
     rows = iter(result.stdout.splitlines())

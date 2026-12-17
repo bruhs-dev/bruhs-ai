@@ -118,7 +118,7 @@ impl FoldedChar {
 ///   `memchr2` skips combined with an O(N + M) KMP prefix table.
 /// - Any Unicode needle or haystack streams `text.chars()` through a KMP
 ///   table over inline `FoldedChar` keys (zero haystack `Vec<char>` allocation).
-struct CompiledNeedle {
+pub struct CompiledNeedle {
     ascii: Option<AsciiNeedle>,
     unicode: Vec<FoldedChar>,
     unicode_lps: Vec<usize>,
@@ -151,7 +151,7 @@ fn build_lps<T: Eq>(pat: &[T]) -> Vec<usize> {
 }
 
 impl CompiledNeedle {
-    fn new(query: &str) -> Option<Self> {
+    pub fn new(query: &str) -> Option<Self> {
         if query.is_empty() {
             return None;
         }
@@ -176,7 +176,8 @@ impl CompiledNeedle {
         })
     }
 
-    fn find_in(&self, text: &str, mut on_hit: impl FnMut(usize, usize)) {
+    /// Visit non-overlapping matches as half-open Unicode scalar ranges.
+    pub fn find_in(&self, text: &str, mut on_hit: impl FnMut(usize, usize)) {
         // When both needle and haystack are pure ASCII, no non-ASCII fold peers
         // (such as Kelvin sign U+212A for 'k') can appear, and byte indices equal
         // Unicode scalar indices.

@@ -1,0 +1,32 @@
+appId: dev.bruhs.mobile.development
+---
+- tapOn:
+    id: "advanced"
+- tapOn:
+    id: "task-host"
+- tapOn:
+    id: "task-address"
+- inputText: "${MAESTRO_TASK_HOST}"
+- tapOn:
+    id: "task-enter-token"
+- tapOn:
+    id: "task-token"
+- inputText: "${MAESTRO_BRUHS_OFFER}"
+- tapOn: "Review"
+- tapOn:
+    id: "pair"
+- assertVisible:
+    id: "tasks-list"
+- assertNotVisible:
+    id: "task-new"
+- tapOn: ".*Review task.*"
+- assertNotVisible:
+    id: "task-review"
+- assertNotVisible:
+    id: "task-send"
+- tapOn:
+    id: "task-draft"
+- inputText: "Review the orchard"
+- tapOn:
+    id: "task-propose"
+- assertVisible: "Accepted by the host[.]"

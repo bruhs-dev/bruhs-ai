@@ -225,6 +225,41 @@ impl Workspace {
             .into_any_element()
     }
 
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_hide_inline_details(
+        &mut self,
+        win: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let id = self.active_thread().expect("fixture thread").id.clone();
+        assert!(self.details.inline && self.thread_details_visible(&id));
+        self.toggle_thread_details(win, cx);
+        assert!(!self.thread_details_visible(&id));
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_details_scene(
+        &mut self,
+        open: bool,
+        win: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let id = self
+            .active_thread()
+            .expect("active fixture chat")
+            .id
+            .clone();
+        assert!(!self.details.inline);
+        if open {
+            self.details.open_thread = Some(id.clone());
+            self.details.card.focus(win, cx);
+        } else {
+            assert!(self.dismiss_thread_details(win, cx));
+        }
+        assert_eq!(self.thread_details_visible(&id), open);
+        cx.notify();
+    }
+
     pub(super) fn toggle_thread_details(&mut self, win: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(thread) = self.active_thread() else {
             return;

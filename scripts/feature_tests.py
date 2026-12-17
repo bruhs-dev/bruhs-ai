@@ -31,6 +31,11 @@ def variants(metadata, packages):
             yield "peel-ui-headless", name, []
         if name == "bruhs-ui" and "gpui" in enabled:
             yield "bruhs-ui-portable", name, []
+        if name in {"bruhs-desktop", "bruhs-mobile", "bruhs-ui"} and "gpui" in features and "gpui" not in enabled:
+            choose = ["--lib"] if name == "bruhs-ui" else ["--bin", name]
+            yield name + "-gpui", name, [*choose, "--features", "gpui"]
+        if name == "bruhs-mobile" and "peel-actions" in enabled:
+            yield name + "-reader", name, ["--bin", name, "--features", "peel-reader"]
         for target in package["targets"]:
             required = target.get("required-features", [])
             if not target["test"] or set(required) <= enabled:

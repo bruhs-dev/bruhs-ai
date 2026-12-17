@@ -1,17 +1,9 @@
 //! The new / edit event dialog: its form state, color select, all-day toggle and save.
 
 use super::*;
+pub(super) use bruhs_ui::calendar::EVENT_COLOR_OPTIONS;
 use bruhs_ui::press::on_press_view;
 use bruhs_ui::zoom::px;
-pub(super) const EVENT_COLOR_OPTIONS: &[(&str, &str)] = &[
-    ("persimmon", "Persimmon"),
-    ("blueberry", "Blueberry"),
-    ("pandan", "Pandan"),
-    ("lychee", "Lychee"),
-    ("durian", "Durian"),
-    ("mangosteen", "Mangosteen"),
-    ("dragonfruit", "Dragonfruit"),
-];
 pub(super) const EVENT_TITLE_PLACEHOLDER: &str = "What's happening?";
 pub(super) const EVENT_DATETIME_PLACEHOLDER: &str = "";
 pub(super) const EVENT_NOTES_PLACEHOLDER: &str = "Add details (optional)";

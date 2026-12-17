@@ -1,0 +1,161 @@
+use super::*;
+use crate::dock::agenda::Edit as AgendaEdit;
+use bruhs_models::MeetingNote;
+use peel::{App, Control, Input, Session};
+
+struct Visit(Sidebar, fn(&mut Sidebar, &mut Context<Action>));
+
+impl App for Visit {
+    type Action = Action;
+
+    fn start(&mut self, cx: &mut Context<Action>) {
+        (self.1)(&mut self.0, cx);
+    }
+    fn prepare_view(&mut self, bounds: Rect) {
+        self.0.prepare_view(bounds);
+    }
+    fn view(&self) -> View<Action> {
+        self.0.view()
+    }
+    fn view_for(&self, bounds: Rect) -> View<Action> {
+        self.0.view_for(bounds)
+    }
+    fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        self.0.dialog(bounds)
+    }
+    fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+        self.0.update(action, cx);
+    }
+}
+
+fn task(id: &str) -> Arc<Task> {
+    Arc::new(Task {
+        id: id.into(),
+        title: "Review".into(),
+        description: Some(format!("Task {id}")),
+        project_id: None,
+        status: Status::Done.as_str().into(),
+        priority: Priority::None.as_str().into(),
+        due_date: None,
+        planning: Default::default(),
+        source: None,
+        updated_at: EpochMs::now(),
+    })
+}
+
+fn visit(follow: fn(&mut Sidebar, &mut Context<Action>)) -> Session<Visit> {
+    let mut app = Sidebar::fixture();
+    app.dock.page = Page::Boards;
+    app.dock.agenda.notes = Arc::new(
+        ["one", "two"]
+            .map(|id| {
+                let mut note = MeetingNote::new("Review".into(), format!("Note {id}"), 1).unwrap();
+                note.id = id.into();
+                note
+            })
+            .into(),
+    );
+    app.dock.board.items = Arc::new(vec![task("one"), task("two")]);
+    app.dock.board.set_mode(TaskViewMode::Board);
+    Session::new(Visit(app, follow), 1120., 720.)
+}
+
+fn text(ui: &Session<Visit>, key: Key) -> &str {
+    match &ui.node(key).unwrap().control {
+        Control::Editor { value, .. } | Control::Field { value, .. } => value,
+        _ => panic!("expected editable text"),
+    }
+}
+
+#[test]
+fn task_link_reveals_a_hidden_done_card_by_id_and_focuses_its_details() {
+    let mut ui = visit(|app, cx| {
+        let board = &mut app.dock.board;
+        board.filter = "never matches".into();
+        board.hide_done = true;
+        board.view = Filter::Waiting;
+        board.refresh();
+        assert!(board.rows.items().is_empty());
+        app.open_task_record("two", cx).unwrap();
+    });
+    assert_eq!(ui.take_focus(), Some("task-detail-title"));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert_eq!(
+        ui.node("board-done").unwrap().selected,
+        ui.model().0.dock.board.selected
+    );
+    ui.resize(390., 500.);
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert!(ui.input("task-detail-title", Input::Edit("Updated".into())));
+    let board = &ui.model().0.dock.board;
+    assert_eq!(board.items[0].title, "Review");
+    assert_eq!(board.items[1].title, "Updated");
+    assert_eq!(board.mode(), TaskViewMode::Board);
+}
+
+#[test]
+fn meeting_link_opens_the_exact_saved_note_despite_previous_search() {
+    let mut ui = visit(|app, cx| {
+        app.show_agenda(true, false, cx);
+        app.edit_agenda(AgendaEdit::Search("never matches".into()), cx);
+        app.dock.page = Page::Boards;
+        app.open_meeting_record("two", cx).unwrap();
+    });
+    assert_eq!(ui.take_focus(), Some("agenda-title"));
+    assert_eq!(text(&ui, "agenda-body"), "Note two");
+    assert!(ui.input("agenda-body", Input::Edit("New notes".into())));
+    assert!(ui.input("agenda-save", Input::Activate));
+    let notes = &ui.model().0.dock.agenda.notes;
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0].body, "Note one");
+    assert_eq!(notes[1].body, "New notes");
+    let Control::List { rows, .. } = &ui.node("agenda-list").unwrap().control else {
+        panic!("expected meeting list")
+    };
+    assert_eq!(rows.items().len(), 2);
+}
+
+#[test]
+fn invalid_links_preserve_the_page_and_existing_note_draft() {
+    let ui = visit(|app, cx| {
+        assert!(app.open_meeting_record("missing", cx).is_err());
+        assert!(app.open_task_record("missing", cx).is_err());
+        Arc::make_mut(&mut app.dock.board.items).push(task("one"));
+        assert!(app.open_task_record("one", cx).is_err());
+        let notes = Arc::make_mut(&mut app.dock.agenda.notes);
+        notes.push(notes[0].clone());
+        assert!(app.open_meeting_record("one", cx).is_err());
+        assert!(app.dock.page == Page::Boards);
+        app.open_meeting_record("two", cx).unwrap();
+        app.edit_agenda(AgendaEdit::Body("Local changes".into()), cx);
+        assert!(app.open_meeting_record("two", cx).is_err());
+        assert!(app.open_task_record("one", cx).is_err());
+    });
+    assert_eq!(text(&ui, "agenda-body"), "Local changes");
+    assert_eq!(ui.model().0.dock.agenda.notes[1].body, "Note two");
+}
+
+#[test]
+fn task_creation_draft_blocks_both_links() {
+    let ui = visit(|app, cx| {
+        app.show_tasks(cx);
+        app.edit_task(Edit::New(Status::Todo, "task-new"), cx);
+        app.edit_task(Edit::Field(form::Field::Title("Not saved".into())), cx);
+        assert!(app.open_task_record("one", cx).is_err());
+        assert!(app.open_meeting_record("two", cx).is_err());
+    });
+    assert_eq!(text(&ui, "task-title"), "Not saved");
+    assert_eq!(ui.model().0.dock.board.items.len(), 2);
+}
+
+#[test]
+fn canceled_task_link_opens_even_without_a_board_column() {
+    let mut ui = visit(|app, cx| {
+        let task = Arc::make_mut(&mut Arc::make_mut(&mut app.dock.board.items)[1]);
+        task.status = Status::Canceled.as_str().into();
+        app.open_task_record("two", cx).unwrap();
+    });
+    assert_eq!(ui.take_focus(), Some("task-detail-title"));
+    assert_eq!(text(&ui, "task-body"), "Task two");
+    assert_eq!(ui.model().0.dock.board.mode(), TaskViewMode::Board);
+}

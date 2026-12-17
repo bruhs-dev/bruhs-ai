@@ -1,0 +1,189 @@
+use super::{Target, UIControlEvents};
+use crate::{TextAction, TextDecoration, TextSnapshot};
+use objc2::{rc::Retained, sel, MainThreadOnly};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSRange, NSString};
+use objc2_ui_kit::{
+    NSObjectUIAccessibility, UIButton, UIButtonType, UITextInput, UITextView, UIView,
+};
+use std::cell::RefCell;
+
+#[derive(Default)]
+pub(super) struct Anchors {
+    controls: RefCell<Vec<Retained<UIButton>>>,
+    fills: RefCell<Vec<Retained<UIView>>>,
+    labels: RefCell<Vec<Retained<UIView>>>,
+}
+
+impl Anchors {
+    pub(super) fn sync<A>(
+        &self,
+        view: &UITextView,
+        target: &Target,
+        actions: &[TextAction<A>],
+        text: &TextSnapshot,
+        layout_changed: bool,
+    ) {
+        let mut buttons = self.controls.borrow_mut();
+        let unchanged = buttons.len() == actions.len()
+            && buttons
+                .iter()
+                .zip(actions)
+                .all(|(button, a)| u64::try_from(button.tag()) == Ok(a.id()));
+        if unchanged && !layout_changed {
+            return;
+        }
+        if !unchanged {
+            for button in buttons.drain(..) {
+                button.removeFromSuperview();
+            }
+            let mtm = view.mtm();
+            view.setIsAccessibilityElement(actions.is_empty(), mtm);
+            for a in actions {
+                let button = UIButton::buttonWithType(UIButtonType::Custom, mtm);
+                button.setTag(isize::try_from(a.id()).expect("action ID fits NSInteger"));
+                let mut label = a.name.as_str();
+                if let Some(b) = &a.button {
+                    super::super::style::button(&button, &a.name, &b.style);
+                    label = b.style.accessibility_label.as_deref().unwrap_or(label);
+                }
+                button.setAccessibilityLabel(Some(&NSString::from_str(label)), mtm);
+                // SAFETY: Mounted retains this delegate, which implements
+                // peelTextPress: for UIButton senders, while the view is live.
+                unsafe {
+                    button.addTarget_action_forControlEvents(
+                        Some(target),
+                        sel!(peelTextPress:),
+                        UIControlEvents::TouchUpInside,
+                    )
+                };
+                view.addSubview(&button);
+                buttons.push(button);
+            }
+        }
+
+        view.layoutIfNeeded();
+        let start = view.beginningOfDocument();
+        let caret = |unit| {
+            let position = view.positionFromPosition_offset(&start, isize::try_from(unit).ok()?)?;
+            Some(view.caretRectForPosition(&position))
+        };
+        let width = view.bounds().size.width;
+        let mut labels = self.labels.borrow_mut();
+        for old in labels.drain(..) {
+            old.removeFromSuperview();
+        }
+        if !actions.is_empty() {
+            let source = view.textStorage().string();
+            for range in crate::text::uncovered(actions, text.utf16_len()) {
+                let name = source.substringWithRange(NSRange::new(range.start, range.len()));
+                let name = name.to_string();
+                if name.trim().is_empty() {
+                    continue;
+                }
+                let (Some(first), Some(last)) = (caret(range.start), caret(range.end)) else {
+                    continue;
+                };
+                let label = UIView::new(view.mtm());
+                label.setUserInteractionEnabled(false);
+                label.setIsAccessibilityElement(true, view.mtm());
+                label.setAccessibilityLabel(Some(&NSString::from_str(name.trim())), view.mtm());
+                let h = last.origin.y + last.size.height - first.origin.y;
+                label.setFrame(CGRect::new(
+                    CGPoint::new(0., first.origin.y),
+                    CGSize::new(width, h.max(1.)),
+                ));
+                view.addSubview(&label);
+                labels.push(label);
+            }
+        }
+        drop(labels);
+        if layout_changed {
+            let mut fills = self.fills.borrow_mut();
+            let mut used = 0;
+            for run in text.suffix_runs(0).iter() {
+                let Some(p) = run.paragraph else { continue };
+                let Some(decoration) = p.decoration else {
+                    continue;
+                };
+                let (Some(first), Some(last)) = (caret(run.utf16.start), caret(run.utf16.end))
+                else {
+                    continue;
+                };
+                let (frame, color, radius) = match decoration {
+                    TextDecoration::Rule { color, gap } => {
+                        let x = last.origin.x + f64::from(gap);
+                        let y = (last.origin.y + last.size.height * 0.5).round();
+                        (
+                            CGRect::new(
+                                CGPoint::new(x, y),
+                                CGSize::new((width - x - 5.).max(0.), 1.),
+                            ),
+                            color,
+                            0,
+                        )
+                    }
+                    TextDecoration::Background {
+                        color,
+                        radius,
+                        padding_x,
+                        padding_y,
+                    } => {
+                        let x = if p.right_aligned && first.origin.y == last.origin.y {
+                            (first.origin.x - f64::from(padding_x)).max(5.)
+                        } else {
+                            (5. + f64::from(p.inset) - f64::from(padding_x)).max(5.)
+                        };
+                        let y = first.origin.y - f64::from(padding_y);
+                        let h = last.origin.y + last.size.height + f64::from(padding_y) - y;
+                        (
+                            CGRect::new(
+                                CGPoint::new(x, y),
+                                CGSize::new((width - x - 5.).max(0.), h),
+                            ),
+                            color,
+                            radius,
+                        )
+                    }
+                };
+                if used == fills.len() {
+                    let fill = UIView::new(view.mtm());
+                    fill.setUserInteractionEnabled(false);
+                    view.insertSubview_atIndex(&fill, 0);
+                    fills.push(fill);
+                }
+                let fill = &fills[used];
+                fill.setFrame(frame);
+                fill.setBackgroundColor(Some(&super::color(color)));
+                fill.layer().setCornerRadius(radius.into());
+                used += 1;
+            }
+            for old in fills.drain(used..) {
+                old.removeFromSuperview();
+            }
+        }
+        for (button, a) in buttons.iter().zip(actions) {
+            let (Some(first), Some(last)) = (caret(a.utf16.start), caret(a.utf16.end)) else {
+                button.setHidden(true);
+                continue;
+            };
+            button.setHidden(false);
+            let frame = if let Some(b) = &a.button {
+                let inset = 5. + f64::from(b.offset);
+                let w = b
+                    .width
+                    .map_or_else(|| (width - 2. * inset).max(0.), f64::from);
+                let x = if b.trailing { width - inset - w } else { inset };
+                let y = first.origin.y + (first.size.height - 44.) / 2.;
+                CGRect::new(CGPoint::new(x, y), CGSize::new(w, 44.))
+            } else {
+                let h = last.origin.y + last.size.height - first.origin.y;
+                CGRect::new(
+                    CGPoint::new(0., first.origin.y),
+                    CGSize::new(width, h.max(1.)),
+                )
+            };
+            button.setFrame(frame);
+        }
+    }
+}

@@ -618,7 +618,7 @@ fn a_packaged_build_reads_like_a_release() {
         release: Some(ReleaseUpdate {
             current_version: "0.1.0".into(),
             latest_version: latest.map(String::from),
-            release_url: Some("https://github.com/bryantleft/bruhs-ai/releases/tag/v0.2.0".into()),
+            release_url: Some("https://github.com/bruhs-dev/bruhs-ai/releases/tag/v0.2.0".into()),
             download_url: latest.map(|_| "https://example.invalid/Bruhs-macOS-arm64.zip".into()),
             sha256: latest.map(|_| "c".repeat(64)),
         }),
@@ -658,7 +658,7 @@ fn release_notes_link_to_the_versions_changelog_entry() {
     let release = ReleaseUpdate {
         current_version: "0.1.0".into(),
         latest_version: Some("0.1.1".into()),
-        release_url: Some("https://github.com/bryantleft/bruhs-ai/releases/tag/v0.1.1".into()),
+        release_url: Some("https://github.com/bruhs-dev/bruhs-ai/releases/tag/v0.1.1".into()),
         download_url: None,
         sha256: None,
     };

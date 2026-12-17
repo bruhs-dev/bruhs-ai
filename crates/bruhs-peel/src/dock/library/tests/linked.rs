@@ -1,0 +1,182 @@
+use super::*;
+use bruhs_models::{logic::knowledge_library::PAGE_SIZE, PEOPLE_PAGE_SIZE};
+use peel::{App, Control};
+use std::fs;
+
+struct Links {
+    sidebar: Sidebar,
+    rejected: bool,
+}
+
+impl App for Links {
+    type Action = Action;
+
+    fn view(&self) -> View<Action> {
+        self.sidebar.view()
+    }
+
+    fn view_for(&self, bounds: Rect) -> View<Action> {
+        self.sidebar.view_for(bounds)
+    }
+
+    fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        self.sidebar.dialog(bounds)
+    }
+
+    fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+        if let Action::Dock(Event::Pick(key)) = action {
+            let (page, id) = match key {
+                5 => (Page::Knowledge, "target"),
+                6 => (Page::People, "target"),
+                7 => (Page::Knowledge, ""),
+                _ => (Page::Tasks, "target"),
+            };
+            self.rejected = self.sidebar.open_library_record(page, id, cx).is_err();
+        } else {
+            self.sidebar.update(action, cx);
+        }
+    }
+}
+
+fn linked(path: &Path) -> Session<Links> {
+    let mut sidebar = Sidebar::fixture();
+    sidebar.dock.library.source = Some(path.to_owned());
+    sidebar.dock.library.writable = true;
+    Session::new(
+        Links {
+            sidebar,
+            rejected: false,
+        },
+        390.,
+        740.,
+    )
+}
+
+fn load(ui: &mut Session<Links>) {
+    let mut work = ui.take_requests();
+    assert_eq!(work.len(), 1);
+    assert!(ui.complete(work.pop().unwrap().run().unwrap()));
+}
+
+fn fixture(path: &Path) {
+    let mut documents = vec![KnowledgeDocument::new("Linked document", "Full detail", 1)];
+    documents[0].id = "target".into();
+    documents.extend((0..PAGE_SIZE).map(|_| KnowledgeDocument::new("Other", "Unrelated", 5)));
+    let mut people = vec![PersonProfile {
+        id: "target".into(),
+        updated_at: 1,
+        ..PersonProfile::new("Linked person")
+    }];
+    people.extend((0..PEOPLE_PAGE_SIZE).map(|_| PersonProfile {
+        updated_at: 5,
+        ..PersonProfile::new("Other")
+    }));
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "people_cache":{"records":people},
+        "knowledge_documents":documents,
+    }))
+    .unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+fn detail(ui: &Session<Links>, key: Key, phrase: &str) {
+    let Control::Document { text, .. } = &ui.node(key).unwrap().control else {
+        panic!("Expected a selectable detail");
+    };
+    assert!(text.text().contains(phrase));
+}
+
+#[test]
+fn cold_links_find_later_pages_and_warm_links_reset_excluding_filters() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    fixture(&path);
+    let mut ui = linked(&path);
+    for (id, key, phrase, back, search) in [
+        (
+            5,
+            "knowledge-detail",
+            "Full detail",
+            "knowledge-back",
+            "knowledge-search",
+        ),
+        (
+            6,
+            "people-profile",
+            "Linked person",
+            "people-back",
+            "people-search",
+        ),
+    ] {
+        ui.dispatch(action(Event::Pick(id)));
+        assert!(ui.node("library-loading").is_some());
+        load(&mut ui);
+        assert_eq!(ui.take_focus(), Some(key));
+        detail(&ui, key, phrase);
+        assert!(ui.input(back, Input::Activate));
+        assert!(ui.input(search, Input::Edit("no matches".into())));
+        ui.dispatch(action(Event::Pick(id)));
+        assert!(ui.take_requests().is_empty());
+        assert_eq!(ui.take_focus(), Some(key));
+        detail(&ui, key, phrase);
+        ui.resize(1280., 720.);
+        detail(&ui, key, phrase);
+        ui.resize(390., 740.);
+    }
+}
+
+#[test]
+fn missing_documents_do_not_fall_back_to_sources_and_retry_after_read_failure() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    fs::write(&path, b"broken").unwrap();
+    let mut ui = linked(&path);
+    ui.dispatch(action(Event::Pick(5)));
+    load(&mut ui);
+    assert_eq!(ui.take_focus(), Some("library-reload"));
+    let mut clip = SourceClip::new("Wrong record", "https://example.invalid", "Do not show", 1);
+    clip.id = "target".into();
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({"source_clips":[clip]})).unwrap(),
+    )
+    .unwrap();
+    assert!(ui.input("library-reload", Input::Activate));
+    load(&mut ui);
+    assert!(ui.node("library-error").is_some());
+    assert!(ui.node("knowledge-detail").is_none());
+    assert_eq!(ui.take_focus(), Some("library-reload"));
+    fixture(&path);
+    assert!(ui.input("library-reload", Input::Activate));
+    load(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    detail(&ui, "knowledge-detail", "Full detail");
+}
+
+#[test]
+fn late_links_and_invalid_destinations_cannot_replace_a_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    fixture(&path);
+    let mut ui = linked(&path);
+    for key in [7, 8] {
+        ui.dispatch(action(Event::Pick(key)));
+        assert!(ui.model().rejected);
+        assert!(ui.take_requests().is_empty());
+    }
+    ui.dispatch(action(Event::Pick(6)));
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    ui.dispatch(action(Event::Pick(5)));
+    assert!(!ui.complete(stale));
+    load(&mut ui);
+    assert!(ui.input("knowledge-back", Input::Activate));
+    assert!(ui.input("knowledge-new-document", Input::Activate));
+    assert!(ui.input("knowledge-title", Input::Edit("Unsaved notes".into())));
+    ui.dispatch(action(Event::Pick(6)));
+    assert!(ui.model().rejected);
+    assert!(ui.take_requests().is_empty());
+    let Control::Field { value, .. } = &ui.node("knowledge-title").unwrap().control else {
+        panic!("Draft lost");
+    };
+    assert_eq!(value.as_str(), "Unsaved notes");
+}

@@ -5,11 +5,11 @@
 
 #[cfg(all(test, unix))]
 mod cleanup_test;
-pub(crate) mod dictionary;
+pub mod dictionary;
 #[cfg(target_os = "macos")]
-pub(crate) mod permission;
-pub(crate) mod preview;
-pub(crate) mod sample;
+pub mod permission;
+pub mod preview;
+pub mod sample;
 use bruhs_models::num::ToFloatLossy;
 use dictionary::VoiceDictionary;
 use std::sync::{Arc, Mutex};
@@ -21,7 +21,7 @@ use bruhs_models::logic::wav::encode_wav_16bit_mono;
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Destination {
+pub enum Destination {
     Off,
     #[default]
     Local,
@@ -49,7 +49,7 @@ impl Destination {
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ShortcutMode {
+pub enum ShortcutMode {
     #[default]
     Auto,
     Hold,
@@ -76,7 +76,7 @@ impl ShortcutMode {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub(crate) struct Cleanup {
+pub struct Cleanup {
     pub enabled: bool,
     pub custom: bool,
     pub instructions: String,
@@ -94,17 +94,17 @@ impl Default for Cleanup {
         }
     }
 }
-pub(crate) type SkipCleanup = tokio::sync::oneshot::Sender<()>;
-pub(crate) type CleanupStarted = tokio::sync::oneshot::Sender<SkipCleanup>;
+pub type SkipCleanup = tokio::sync::oneshot::Sender<()>;
+pub type CleanupStarted = tokio::sync::oneshot::Sender<SkipCleanup>;
 
-pub(crate) struct Transcript {
+pub struct Transcript {
     pub text: String,
     pub warning: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub(crate) struct DictationPreferences {
+pub struct DictationPreferences {
     pub model: bruhs_models::WhisperModel,
     pub language: Option<String>,
     pub microphone: Option<String>,
@@ -121,6 +121,14 @@ pub(crate) struct DictationPreferences {
     pub remove_filler_words: bool,
     pub dictionary: VoiceDictionary,
     pub project_dictionaries: std::collections::BTreeMap<String, VoiceDictionary>,
+}
+
+pub struct Transcription<'a> {
+    pub project: Option<&'a str>,
+    pub project_name: Option<&'a str>,
+    pub text_model: &'a str,
+    pub draft: bruhs_core::dictation_cleanup::DraftContext,
+    pub cleanup_started: Option<CleanupStarted>,
 }
 
 impl DictationPreferences {
@@ -166,20 +174,6 @@ impl DictationPreferences {
         self != &defaults
     }
 
-    async fn host_dictionaries(
-        &self,
-        project: Option<&str>,
-    ) -> bruhs_models::voice_dictionary::HostDictionaries {
-        let request = bruhs_models::voice_dictionary::DictionaryRequest {
-            project: project.map(String::from),
-            edit: None,
-        };
-        crate::server_client::ServerClient::workbench_client()
-            .voice_dictionaries(&request)
-            .await
-            .unwrap_or_default()
-    }
-
     fn dictionaries<'a>(
         &'a self,
         scopes: &'a bruhs_models::voice_dictionary::HostDictionaries,
@@ -214,15 +208,29 @@ impl DictationPreferences {
             }
         }
     }
-    pub async fn transcribe(
+    pub async fn transcribe<F>(
         &self,
         wav: Vec<u8>,
-        project: Option<&str>,
-        project_name: Option<&str>,
-        text_model: &str,
-        draft: bruhs_core::dictation_cleanup::DraftContext,
-        cleanup_started: Option<CleanupStarted>,
-    ) -> Result<Transcript, String> {
+        context: Transcription<'_>,
+        load: impl FnOnce(bruhs_models::voice_dictionary::DictionaryRequest) -> F,
+    ) -> Result<Transcript, String>
+    where
+        F: std::future::Future<Output = bruhs_models::voice_dictionary::HostDictionaries>,
+    {
+        let Transcription {
+            project,
+            project_name,
+            text_model,
+            draft,
+            cleanup_started,
+        } = context;
+        let mut dictionaries = std::pin::pin!(async {
+            load(bruhs_models::voice_dictionary::DictionaryRequest {
+                project: project.map(String::from),
+                edit: None,
+            })
+            .await
+        });
         let model = self.selected_service()?;
         let provider = match self.destination {
             Destination::Cloud(provider) => Some(provider),
@@ -237,7 +245,7 @@ impl DictationPreferences {
         };
         let mut scopes = None;
         let hints = if provider.is_some_and(|p| p.accepts_vocabulary()) {
-            let dictionaries = scopes.insert(self.host_dictionaries(project).await);
+            let dictionaries = scopes.insert(dictionaries.as_mut().await);
             Some(bruhs_models::cloud_speech::SpeechHints {
                 terms: VoiceDictionary::preferred_terms(
                     &self
@@ -269,7 +277,7 @@ impl DictationPreferences {
         }
         let scopes = match scopes {
             Some(dictionaries) => dictionaries,
-            None => self.host_dictionaries(project).await,
+            None => dictionaries.as_mut().await,
         };
         let text =
             VoiceDictionary::apply_scopes(self.dictionaries(&scopes, project), &response.text);
@@ -324,7 +332,8 @@ impl DictationPreferences {
         Ok(Transcript { text, warning })
     }
 
-    pub(crate) fn accepts_language(&self, code: &str) -> bool {
+    /// Whether the active transcription destination supports this language hint.
+    pub fn accepts_language(&self, code: &str) -> bool {
         match self.destination {
             Destination::Cloud(provider) => provider.accepts_language(&self.openrouter_model, code),
             Destination::Local if !self.model.descriptor().multilingual => code == "en",

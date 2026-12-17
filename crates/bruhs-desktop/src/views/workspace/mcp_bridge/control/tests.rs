@@ -152,6 +152,37 @@ async fn additional_permissions_are_independent_and_reset_on_disconnect(cx: &mut
     });
 }
 
+fn has_private_mail_metadata(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, child)| {
+            ["attachments", "bcc", "headers", "external_thread_id"]
+                .iter()
+                .any(|name| key.contains(name))
+                || has_private_mail_metadata(child)
+        }),
+        Value::Array(items) => items.iter().any(has_private_mail_metadata),
+        Value::String(text) => text.contains("old-generation") || text.contains("provider-part"),
+        _ => false,
+    }
+}
+
+#[test]
+fn connected_mail_distinguishes_bcc_fields_from_message_ids() {
+    use serde_json::json;
+    let message = json!({"records":[{"id":"f42aeca3-8bcc-4015-a209-252a439a08ea"}]});
+    assert!(!has_private_mail_metadata(&message));
+    for field in ["attachments", "bcc", "headers", "external_thread_id"] {
+        let leaked = json!({"records":[{"nested":{(field):["hidden@example.test"]}}]});
+        assert!(has_private_mail_metadata(&leaked));
+    }
+    for private in ["old-generation", "provider-part"] {
+        assert!(has_private_mail_metadata(
+            &json!({"records":[{"id":private}]})
+        ));
+    }
+}
+
 #[gpui::test]
 async fn connected_mail_is_paginated_and_excludes_private_metadata(cx: &mut TestAppContext) {
     use bruhs_models::connections::ServiceProvider;
@@ -200,16 +231,7 @@ async fn connected_mail_is_paginated_and_excludes_private_metadata(cx: &mut Test
                 panic!("mail lookup failed: {result:?}")
             };
             assert_eq!(value["records"].as_array().unwrap().len(), count);
-            for hidden in [
-                "old-generation",
-                "provider-part",
-                "attachments",
-                "bcc",
-                "headers",
-                "external_thread_id",
-            ] {
-                assert!(!value.to_string().contains(hidden));
-            }
+            assert!(!has_private_mail_metadata(&value));
         }
     }
 }

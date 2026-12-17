@@ -903,6 +903,11 @@ impl Workspace {
         )
     }
 
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_task_layout(&mut self, mode: DesktopTaskViewMode) -> DesktopTaskViewMode {
+        std::mem::replace(&mut self.task_view_mode, mode)
+    }
+
     pub(super) fn set_task_view_mode(
         &mut self,
         mode: DesktopTaskViewMode,

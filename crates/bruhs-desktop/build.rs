@@ -3,22 +3,30 @@ include!("../bruhs-core/build_info.rs");
 fn main() {
     emit_build_info();
     let target_os = std::env::var("CARGO_CFG_TARGET_OS");
-    if target_os.as_deref() == Ok("windows") {
+    if (cfg!(feature = "gpui") || cfg!(feature = "peel-client"))
+        && target_os.as_deref() == Ok("windows")
+    {
         embed_windows_icon();
         link_windows_gui_subsystem();
     }
     if target_os.as_deref() == Ok("macos") {
-        embed_macos_info_plist();
+        if cfg!(feature = "gpui") || cfg!(feature = "peel-client") {
+            embed_macos_info_plist();
+        }
+        let mut snapshots = cc::Build::new();
+        if cfg!(feature = "gpui") {
+            println!("cargo:rerun-if-changed=src/snapshot_shortcut.m");
+            println!("cargo:rustc-link-lib=framework=Carbon");
+            snapshots.file("src/snapshot_shortcut.m");
+        }
+        println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rerun-if-changed=src/snapshot_text.m");
-        println!("cargo:rerun-if-changed=src/snapshot_shortcut.m");
-        println!("cargo:rustc-link-lib=framework=Carbon");
         println!("cargo:rerun-if-changed=src/snapshot_window.m");
         println!("cargo:rustc-link-lib=framework=ApplicationServices");
         println!("cargo:rustc-link-lib=framework=QuartzCore");
-        cc::Build::new()
+        snapshots
             .file("src/snapshot_window.m")
             .file("src/snapshot_text.m")
-            .file("src/snapshot_shortcut.m")
             .flag("-fobjc-arc")
             .compile("snapshot_text");
         println!("cargo:rustc-link-lib=framework=Vision");
@@ -69,8 +77,15 @@ fn embed_macos_info_plist() {
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("build output dir"))
         .join("Info.plist");
     std::fs::write(&path, plist).expect("write embedded Info.plist");
-    println!(
-        "cargo:rustc-link-arg-bin=bruhs-desktop=-Wl,-sectcreate,__TEXT,__info_plist,{}",
-        path.display()
-    );
+    for (enabled, binary) in [
+        (true, "bruhs-desktop"),
+        (cfg!(feature = "peel-client"), "bruhs-desktop-peel"),
+    ] {
+        if enabled {
+            println!(
+                "cargo:rustc-link-arg-bin={binary}=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+                path.display()
+            );
+        }
+    }
 }

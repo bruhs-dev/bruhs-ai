@@ -8,21 +8,29 @@ use std::collections::{hash_map::DefaultHasher, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use bruhs_models::logic::diff::{self, lcs_diff, DiffLine, Hunk, LineKind};
+#[cfg(test)]
+use bruhs_models::logic::diff::{lcs_diff, Hunk};
+use bruhs_models::logic::diff::{DiffLine, LineKind};
 use bruhs_models::logic::find::{cycle, search_diff, DiffHit};
 use bruhs_models::logic::git::GitStatus;
 use bruhs_models::logic::review::{
-    classify_path, content_fingerprint, review_scope_key, set_viewed, viewed_state,
-    DiffReviewFilter, ViewedBook, ViewedState,
+    review_scope_key, set_viewed, viewed_state, DiffReviewFilter, ViewedBook, ViewedState,
 };
-pub use bruhs_models::logic::tools::relative_path;
-use bruhs_models::Uuid;
+#[cfg(test)]
+use bruhs_models::logic::tools::relative_path;
+#[cfg(test)]
+use bruhs_ui::diff::file_fingerprint;
+pub use bruhs_ui::diff::{
+    changed_files_from_tool_calls, diff_totals, first_new_line, parse_unified,
+    DiffFile as DesktopDiffFile,
+};
+use bruhs_ui::diff::{file_matches_filter, FileSummary};
 use bruhs_ui::scroll::ScrollableElement;
 use bruhs_ui::tooltip::Tooltip;
 use gpui::prelude::*;
 use gpui::*;
 
-use crate::views::chat::{DesktopToolCall, Message, MessageRole};
+use crate::views::chat::{Message, MessageRole};
 use crate::views::dropdown::{
     dropdown_list, DropdownGroup, DropdownOption, SelectHandler, ToggleHandler,
 };
@@ -79,88 +87,8 @@ pub(crate) fn element_key_for_test(value: &str) -> u64 {
 
 // ── Pure diff model ──────────────────────────────────────────────────────
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DesktopDiffFile {
-    pub path: String,
-    pub added: bool,
-    pub deleted: bool,
-    pub is_binary: bool,
-    pub hunks: Vec<Hunk>,
-}
-
-impl DesktopDiffFile {
-    fn from_file_diff(file: diff::FileDiff) -> Option<Self> {
-        let path = file.new_path.clone().or_else(|| file.old_path.clone())?;
-        Some(Self {
-            path,
-            added: file.is_added(),
-            deleted: file.is_deleted(),
-            is_binary: file.is_binary,
-            hunks: file.hunks,
-        })
-    }
-
-    pub fn additions(&self) -> usize {
-        self.hunks
-            .iter()
-            .flat_map(|h| h.lines.iter())
-            .filter(|l| l.kind == LineKind::Add)
-            .count()
-    }
-
-    pub fn deletions(&self) -> usize {
-        self.hunks
-            .iter()
-            .flat_map(|h| h.lines.iter())
-            .filter(|l| l.kind == LineKind::Remove)
-            .count()
-    }
-}
-
-/// Parse `git diff` output into the panel's files. A file block without
-/// any path (malformed input) is dropped.
-pub fn parse_unified(text: &str) -> Vec<DesktopDiffFile> {
-    diff::parse_unified(text)
-        .into_iter()
-        .filter_map(DesktopDiffFile::from_file_diff)
-        .collect()
-}
-
-/// `(start, count)` of the old side from a `@@ -start,count +… @@` header.
-pub fn hunk_old_range(header: &str) -> Option<(usize, usize)> {
-    let rest = header.strip_prefix("@@ -")?;
-    let spec = rest.split(' ').next()?;
-    let mut it = spec.split(',');
-    let start = it.next()?.parse().ok()?;
-    let count = it.next().map_or(1, |c| c.parse().unwrap_or(1));
-    Some((start, count))
-}
-
-/// Lines of the old file skipped between two consecutive hunks.
-pub fn unmodified_gap(prev: Option<&str>, next: &str) -> Option<usize> {
-    let (prev_start, prev_count) = hunk_old_range(prev?)?;
-    let (next_start, _) = hunk_old_range(next)?;
-    let gap = next_start.saturating_sub(prev_start + prev_count);
-    (gap > 0).then_some(gap)
-}
-
-/// New-side start line of the first hunk, for "Open in editor".
-pub fn first_new_line(file: &DesktopDiffFile) -> Option<u32> {
-    let header = &file.hunks.first()?.header;
-    header
-        .split_whitespace()
-        .find_map(|part| part.strip_prefix('+'))
-        .and_then(|rest| rest.split(',').next())
-        .and_then(|n| n.parse::<u32>().ok())
-        .filter(|n| *n > 0)
-}
-
-/// `(additions, deletions)` across files.
-pub fn diff_totals<'a>(files: impl IntoIterator<Item = &'a DesktopDiffFile>) -> (usize, usize) {
-    files.into_iter().fold((0, 0), |(add, del), file| {
-        (add + file.additions(), del + file.deletions())
-    })
-}
+#[cfg(test)]
+use bruhs_ui::diff::{hunk_old_range, unmodified_gap};
 
 /// `"src/"` + `"main.rs"` for dim-directory / bright-name rendering.
 pub fn split_path(path: &str) -> (String, String) {
@@ -172,79 +100,6 @@ pub fn split_path(path: &str) -> (String, String) {
 
 // ── Per-turn scopes ──
 
-/// Files an assistant turn wrote or edited, rebuilt from tool inputs: one
-/// hunk per Edit (`@@ edit N @@`), Write as a whole-file addition.
-pub fn changed_files_from_tool_calls(
-    calls: &[DesktopToolCall],
-    root: Option<&str>,
-) -> Vec<DesktopDiffFile> {
-    let mut files: Vec<DesktopDiffFile> = Vec::new();
-    let mut push = |path: String, added: bool, old: &str, new: &str| {
-        let hunk_index = files
-            .iter()
-            .find(|f| f.path == path)
-            .map_or(0, |f| f.hunks.len());
-        let hunk = Hunk {
-            header: format!("@@ edit {} @@", hunk_index + 1),
-            lines: lcs_diff(old, new),
-        };
-        if let Some(f) = files.iter_mut().find(|f| f.path == path) {
-            f.added |= added;
-            f.hunks.push(hunk);
-        } else {
-            files.push(DesktopDiffFile {
-                path,
-                added,
-                deleted: false,
-                is_binary: false,
-                hunks: vec![hunk],
-            });
-        }
-    };
-    for call in calls {
-        if call.output.is_none() || call.is_error {
-            continue;
-        }
-        let field = |k: &str| {
-            call.input
-                .get(k)
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string()
-        };
-        let raw_path = if field("file_path").is_empty() {
-            field("notebook_path")
-        } else {
-            field("file_path")
-        };
-        if raw_path.is_empty() {
-            continue;
-        }
-        let path = relative_path(&raw_path, root);
-        match call.tool.as_str() {
-            "Write" => {
-                let content = field("content");
-                push(path, true, "", &content);
-            }
-            "Edit" | "MultiEdit" | "NotebookEdit" => {
-                if let Some(edits) = call.input.get("edits").and_then(|v| v.as_array()) {
-                    for e in edits {
-                        let old = e.get("old_string").and_then(|v| v.as_str()).unwrap_or("");
-                        let new = e.get("new_string").and_then(|v| v.as_str()).unwrap_or("");
-                        push(path.clone(), false, old, new);
-                    }
-                } else if !field("old_string").is_empty() || !field("new_string").is_empty() {
-                    push(path, false, &field("old_string"), &field("new_string"));
-                } else if !field("new_source").is_empty() {
-                    push(path, false, "", &field("new_source"));
-                }
-            }
-            _ => {}
-        }
-    }
-    files
-}
-
 /// One assistant turn's file changes, labelled by the prompt that started it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesktopTurnFiles {
@@ -252,14 +107,6 @@ pub struct DesktopTurnFiles {
     /// Full prompt. The desktop review key uses this text.
     pub prompt: String,
     pub files: Vec<DesktopDiffFile>,
-}
-
-fn truncate_label(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 /// Turns of `messages` that changed files, in thread order.
@@ -280,9 +127,8 @@ pub fn turn_files_from_messages(messages: &[Message], root: Option<&str>) -> Vec
             continue;
         }
         let prompt = last_user.take().unwrap_or_default();
-        let first_line = prompt.trim().lines().next().unwrap_or("").trim();
         out.push(DesktopTurnFiles {
-            label: format!("Turn: {}", truncate_label(first_line, 30)),
+            label: bruhs_ui::diff::turn_label(&prompt),
             prompt,
             files,
         });
@@ -314,6 +160,8 @@ impl DiffScope {
 
 // ── View ─────────────────────────────────────────────────────────────────
 
+#[cfg(test)]
+mod peel;
 mod preferences;
 pub(crate) use preferences::DiffPreferences;
 
@@ -336,12 +184,6 @@ struct LoadedTurn {
     diff: LoadedDiff,
 }
 
-struct FileSummary {
-    fingerprint: String,
-    additions: usize,
-    deletions: usize,
-}
-
 struct ReviewRow<'a> {
     file: &'a DesktopDiffFile,
     summary: &'a FileSummary,
@@ -357,16 +199,9 @@ impl LoadedDiff {
     }
 
     fn rows(&self, filter: DiffReviewFilter, book: &ViewedBook, key: &str) -> Vec<ReviewRow<'_>> {
-        let summaries = self.summaries.get_or_init(|| {
-            self.files
-                .iter()
-                .map(|file| FileSummary {
-                    fingerprint: file_fingerprint(file),
-                    additions: file.additions(),
-                    deletions: file.deletions(),
-                })
-                .collect()
-        });
+        let summaries = self
+            .summaries
+            .get_or_init(|| self.files.iter().map(FileSummary::new).collect());
         self.files
             .iter()
             .zip(summaries)
@@ -578,6 +413,56 @@ impl DiffPanelView {
             }
         };
         review_scope_key(self.project_path.as_deref().unwrap_or(""), &scope)
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn visual_review(
+        &mut self,
+        viewed: bool,
+        query: &str,
+        working: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let edit = bruhs_models::logic::transcript::ToolCall {
+            id: "a".into(),
+            tool: "Edit".into(),
+            input: serde_json::json!({"file_path":"demo.rs","old_string":"old","new_string":"historical 🍊"}),
+            text_offset: None,
+            output: Some("ok".into()),
+            is_error: false,
+        };
+        self.set_project(None, cx);
+        self.set_turns(
+            vec![DesktopTurnFiles {
+                label: bruhs_ui::diff::turn_label("Review"),
+                prompt: "Review".into(),
+                files: changed_files_from_tool_calls(&[edit], None),
+            }],
+            cx,
+        );
+        if working {
+            self.project_path = Some("/fixture".into());
+            self.working_tree = LoadedDiff::new(parse_unified(include_str!(
+                "../../../bruhs-ui/fixtures/review.patch"
+            )));
+            self.requested_scope = Some(DiffScope::WorkingTree);
+        } else {
+            self.select_turn(0, cx);
+        }
+        self.find_open = !query.is_empty();
+        self.find_query = query.to_owned();
+        self.find_index = 0;
+        if self.find_open {
+            let hits = find_in_diff_files(query, self.reviewed_files());
+            assert_eq!(hits.len(), 1);
+            assert!(hits[0].line.is_some());
+        }
+        let key = self.scope_key();
+        let fingerprint = self.review_rows()[0].summary.fingerprint.clone();
+        set_viewed(&mut self.viewed_book, &key, "demo.rs", &fingerprint, viewed);
+        self.fold_file("demo.rs", viewed);
+        assert_eq!(self.review_rows()[0].mark == ViewedState::Viewed, viewed);
+        assert_eq!(self.is_collapsed("demo.rs"), viewed);
     }
 
     fn set_review_filter(&mut self, filter: DiffReviewFilter, cx: &mut Context<'_, Self>) {
@@ -859,13 +744,9 @@ impl DiffPanelView {
                             .min_w_0()
                             .truncate()
                             .child(match self.effective_scope() {
-                                DiffScope::WorkingTree if scope_count == 0 => {
-                                    "Uncommitted changes".to_string()
+                                DiffScope::WorkingTree => {
+                                    bruhs_ui::diff::working_tree_label(scope_count)
                                 }
-                                DiffScope::WorkingTree => format!(
-                                    "{scope_label}, {scope_count} file{}",
-                                    if scope_count == 1 { "" } else { "s" }
-                                ),
                                 DiffScope::Turn(_) => scope_label,
                             }),
                     )
@@ -1472,7 +1353,7 @@ impl DiffPanelView {
             let mut blocks: Vec<AnyElement> = Vec::new();
             let mut line_index = 0usize;
             for (hunk_index, hunk) in file.hunks.iter().enumerate() {
-                if let Some(gap) = unmodified_gap(prev_header, &hunk.header) {
+                if let Some(label) = bruhs_ui::diff::gap_label(prev_header, &hunk.header) {
                     blocks.push(
                         div()
                             .debug_selector(move || format!("desktop-diff-gap-{key}-{hunk_index}"))
@@ -1493,10 +1374,7 @@ impl DiffPanelView {
                                 div()
                                     .flex_shrink_0()
                                     .font_features(theme::tabular_nums())
-                                    .child(format!(
-                                        "{gap} unmodified line{}",
-                                        if gap == 1 { "" } else { "s" }
-                                    )),
+                                    .child(label),
                             )
                             .child(
                                 div()
@@ -1770,32 +1648,6 @@ impl Render for DiffPanelView {
             .child(body)
             .children(scope_list)
     }
-}
-
-fn file_fingerprint(file: &DesktopDiffFile) -> String {
-    // Git doesn't supply content for binary and metadata-only changes. Keep a
-    // mark usable in this snapshot, but never assume it survived a reload.
-    if file.is_binary || file.hunks.is_empty() {
-        return format!("snapshot:{}", Uuid::new_v4());
-    }
-    let status = [u8::from(file.added), u8::from(file.deleted)];
-    let parts = file.hunks.iter().flat_map(|hunk| {
-        let header = [b"@".as_slice(), hunk.header.as_bytes()];
-        header.into_iter().chain(hunk.lines.iter().flat_map(|line| {
-            let kind = match line.kind {
-                LineKind::Context => b" ",
-                LineKind::Add => b"+",
-                LineKind::Remove => b"-",
-            };
-            [kind.as_slice(), line.text.as_bytes()]
-        }))
-    });
-    let hash = content_fingerprint(std::iter::once(status.as_slice()).chain(parts));
-    format!("v2:{hash}")
-}
-
-fn file_matches_filter(path: &str, filter: DiffReviewFilter) -> bool {
-    filter == DiffReviewFilter::All || filter.includes(classify_path(path))
 }
 
 /// Viewed marks stay out of the user's real file while tests run.

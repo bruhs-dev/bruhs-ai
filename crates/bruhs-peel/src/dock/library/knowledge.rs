@@ -1,0 +1,656 @@
+use super::*;
+use bruhs_models::{
+    logic::knowledge_library::{last_page, Card},
+    models::ui::KnowledgeKindFilter as Kind,
+};
+use peel::{document, input, TextBuffer, TextSnapshot, TextStyle};
+use std::collections::HashMap;
+
+#[cfg(test)]
+mod tests;
+
+const SEARCH: Key = "knowledge-search";
+const LIST: Key = "knowledge-list";
+const DETAIL: Key = "knowledge-detail";
+
+#[derive(Clone)]
+pub(crate) enum Edit {
+    Query(String),
+    Filter(Kind),
+    Page(Kind, usize),
+    Open(u64),
+    Back,
+}
+
+fn change(event: Edit) -> Action {
+    super::edit(super::Edit::Knowledge(event))
+}
+
+#[derive(Default)]
+struct Section {
+    matches: Vec<usize>,
+    page: usize,
+}
+
+impl Section {
+    fn search(&mut self, index: &Index, query: &str, retain: Option<&str>) {
+        self.matches = index.matching(query);
+        self.page = retain
+            .and_then(|id| index.page_of(&self.matches, id))
+            .unwrap_or_else(|| self.page.min(last_page(self.matches.len())));
+    }
+
+    fn pager(&self, kind: Kind, keys: [Key; 3]) -> Option<View<Action>> {
+        let last = last_page(self.matches.len());
+        if last == 0 {
+            return None;
+        }
+        let [prev, status, next] = keys;
+        Some(
+            row([
+                button(
+                    prev,
+                    "Previous",
+                    change(Edit::Page(kind, self.page.saturating_sub(1))),
+                )
+                .enabled(self.page != 0)
+                .width(80),
+                label(
+                    status,
+                    format!("{}  {} / {}", kind.label(), self.page + 1, last + 1),
+                )
+                .control_style(ControlStyle {
+                    centered: true,
+                    ..Default::default()
+                }),
+                button(next, "Next", change(Edit::Page(kind, self.page + 1)))
+                    .enabled(self.page < last)
+                    .width(58),
+            ])
+            .height(32)
+            .gap(4)
+            .center_items(),
+        )
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Target {
+    kind: Kind,
+    id: String,
+}
+
+struct Detail {
+    target: Target,
+    row: u64,
+    text: TextSnapshot,
+    has_history: bool,
+    has_files: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Access {
+    pub(super) writable: bool,
+    pub(super) files: bool,
+    pub(super) ask: bool,
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    data: Option<Arc<Content>>,
+    query: String,
+    kind: Kind,
+    documents: Section,
+    sources: Section,
+    rows: Option<Rows>,
+    targets: Vec<Target>,
+    next: u64,
+    detail: Option<Detail>,
+}
+
+enum Record<'a> {
+    Document(&'a KnowledgeDocument, &'a [SourceClip]),
+    Source(&'a SourceClip),
+}
+
+impl State {
+    pub(super) fn content(&self) -> Option<Arc<Content>> {
+        self.data.clone()
+    }
+
+    fn selected(&self) -> Option<Record<'_>> {
+        let detail = &self.detail.as_ref()?.target;
+        let Content::Knowledge(data) = self.data.as_deref()? else {
+            return None;
+        };
+        match detail.kind {
+            Kind::Documents => data
+                .documents
+                .iter()
+                .find(|d| d.id == detail.id)
+                .map(|d| Record::Document(d, &data.sources)),
+            Kind::Sources => data
+                .sources
+                .iter()
+                .find(|s| s.id == detail.id)
+                .map(Record::Source),
+            Kind::All => None,
+        }
+    }
+
+    pub(super) fn current(&self) -> Option<editor::Original> {
+        Some(match self.selected()? {
+            Record::Document(doc, _) => editor::Original::Document(Arc::new(doc.clone())),
+            Record::Source(source) => editor::Original::Source(Arc::new(source.clone())),
+        })
+    }
+
+    pub(super) fn agent_prompt(&self) -> Option<String> {
+        Some(match self.selected()? {
+            Record::Document(doc, sources) => bruhs_models::document_agent_prompt(doc, sources),
+            Record::Source(source) => bruhs_models::source_clip_agent_prompt(source),
+        })
+    }
+
+    pub(super) fn open_document(&mut self, id: &str, cx: &mut Context<Action>) -> bool {
+        if let Some(index) = self
+            .targets
+            .iter()
+            .position(|target| target.kind == Kind::Documents && target.id == id)
+        {
+            self.open(index, cx);
+            return self.detail.is_some();
+        }
+        let Some(content) = self.content() else {
+            return false;
+        };
+        let Content::Knowledge(data) = content.as_ref() else {
+            return false;
+        };
+        if !data.documents.iter().any(|document| document.id == id) {
+            return false;
+        }
+        self.saved(content, Kind::Documents, id.to_owned(), cx);
+        self.detail.is_some()
+    }
+
+    pub(super) fn saved(
+        &mut self,
+        content: Arc<Content>,
+        kind: Kind,
+        id: String,
+        cx: &mut Context<Action>,
+    ) {
+        let target = Target { kind, id };
+        if self.kind != Kind::All && self.kind != kind {
+            self.kind = Kind::All;
+        }
+        self.select_content(content.clone(), Some(target.clone()), cx);
+        if self.detail.is_none() && !self.query.is_empty() {
+            self.query.clear();
+            self.select_content(content, Some(target), cx);
+        }
+    }
+
+    pub(super) fn load(&mut self, content: Arc<Content>, cx: &mut Context<Action>) {
+        let selected = self.detail.take().map(|d| d.target);
+        self.select_content(content, selected, cx);
+    }
+
+    fn select_content(
+        &mut self,
+        content: Arc<Content>,
+        selected: Option<Target>,
+        cx: &mut Context<Action>,
+    ) {
+        let Content::Knowledge(data) = content.as_ref() else {
+            return;
+        };
+        let retain = |kind| {
+            selected
+                .as_ref()
+                .filter(|t| t.kind == kind)
+                .map(|t| t.id.as_str())
+        };
+        self.documents
+            .search(&data.document_index, &self.query, retain(Kind::Documents));
+        self.sources
+            .search(&data.source_index, &self.query, retain(Kind::Sources));
+        self.data = Some(content);
+        self.refresh();
+        if let Some(index) =
+            selected.and_then(|target| self.targets.iter().position(|t| *t == target))
+        {
+            self.open(index, cx);
+        } else {
+            cx.focus(SEARCH);
+        }
+    }
+
+    fn refresh(&mut self) {
+        let Some(Content::Knowledge(data)) = self.data.as_deref() else {
+            return;
+        };
+        self.detail = None;
+        self.targets.clear();
+        let mut items = Vec::new();
+        for (kind, section, index) in [
+            (Kind::Documents, &self.documents, &data.document_index),
+            (Kind::Sources, &self.sources, &data.source_index),
+        ] {
+            if self.kind != Kind::All && self.kind != kind {
+                continue;
+            }
+            for card in index.page(&section.matches, section.page) {
+                let id = self.next;
+                self.next += 1;
+                items.push(card_item(id, kind, &card));
+                self.targets.push(Target { kind, id: card.id });
+            }
+        }
+        self.rows = Some(Rows::new(items).expect("distinct knowledge row identifiers"));
+    }
+
+    fn open(&mut self, index: usize, cx: &mut Context<Action>) {
+        let Some(Content::Knowledge(data)) = self.data.as_deref() else {
+            return;
+        };
+        let Some(target) = self.targets.get(index) else {
+            return;
+        };
+        let Some(item) = self.rows.as_ref().and_then(|rows| rows.items().get(index)) else {
+            return;
+        };
+        if self.detail.as_ref().is_none_or(|d| d.row != item.id) {
+            let Some((text, has_history, has_files)) = snapshot(data, target) else {
+                return;
+            };
+            self.detail = Some(Detail {
+                target: target.clone(),
+                row: item.id,
+                text,
+                has_history,
+                has_files,
+            });
+        }
+        cx.select(LIST, item.id);
+        cx.focus(DETAIL);
+    }
+
+    pub(super) fn cancel(&self) -> Option<Action> {
+        if self.detail.is_some() {
+            Some(change(Edit::Back))
+        } else if !self.query.is_empty() {
+            Some(change(Edit::Query(String::new())))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn update(&mut self, edit: Edit, cx: &mut Context<Action>) {
+        let Some(Content::Knowledge(data)) = self.data.as_deref() else {
+            return;
+        };
+        match edit {
+            Edit::Query(query) => {
+                self.query = query;
+                self.documents.page = 0;
+                self.sources.page = 0;
+                self.documents
+                    .search(&data.document_index, &self.query, None);
+                self.sources.search(&data.source_index, &self.query, None);
+                self.refresh();
+                if self.query.is_empty() {
+                    cx.focus(SEARCH)
+                }
+            }
+            Edit::Filter(kind) => {
+                if self.kind != kind {
+                    self.kind = kind;
+                    self.refresh();
+                } else {
+                    self.detail = None;
+                }
+                cx.focus(SEARCH);
+            }
+            Edit::Page(kind, page) => {
+                if self.kind != Kind::All && self.kind != kind {
+                    return;
+                }
+                let section = match kind {
+                    Kind::Documents => &mut self.documents,
+                    Kind::Sources => &mut self.sources,
+                    Kind::All => return,
+                };
+                if page > last_page(section.matches.len()) || section.page.abs_diff(page) != 1 {
+                    return;
+                }
+                section.page = page;
+                self.refresh();
+                if let Some(index) = self.targets.iter().position(|target| target.kind == kind) {
+                    if let Some(item) = self.rows.as_ref().and_then(|rows| rows.items().get(index))
+                    {
+                        cx.select(LIST, item.id);
+                    }
+                }
+                cx.focus(LIST);
+            }
+            Edit::Open(id) => {
+                if let Some(index) = self.rows.as_ref().and_then(|rows| rows.position(id)) {
+                    self.open(index, cx);
+                }
+            }
+            Edit::Back => {
+                if let Some(detail) = self.detail.take() {
+                    cx.select(LIST, detail.row);
+                    cx.focus(LIST);
+                }
+            }
+        }
+    }
+
+    fn filters(&self, sidebar: bool) -> [View<Action>; 3] {
+        let theme = appearance::theme();
+        let (docs, sources) = match self.data.as_deref() {
+            Some(Content::Knowledge(data)) => (data.documents.len(), data.sources.len()),
+            _ => (0, 0),
+        };
+        Kind::ALL.map(|kind| {
+            let (key, icon, count) = match kind {
+                Kind::All => ("knowledge-all", icons::BOOK_OPEN, docs + sources),
+                Kind::Documents => ("knowledge-documents", icons::FILE_TEXT, docs),
+                Kind::Sources => ("knowledge-sources", icons::BOOKMARK, sources),
+            };
+            let title = if sidebar {
+                format!("{}   {count}", kind.label())
+            } else {
+                kind.label().to_owned()
+            };
+            let control = button(key, title, change(Edit::Filter(kind)))
+                .height(32)
+                .control_style(ControlStyle {
+                    text: if sidebar {
+                        theme.body
+                    } else {
+                        appearance::small_action()
+                    },
+                    leading: sidebar,
+                    centered: !sidebar,
+                    svg: sidebar.then(|| appearance::icon(icon, "").bytes),
+                    svg_spacing: 8,
+                    text_padding: sidebar.then_some((8, 0)),
+                    ..Default::default()
+                });
+            if kind == self.kind {
+                control.background(theme.selection).corner_radius(7)
+            } else {
+                control
+            }
+        })
+    }
+
+    pub(super) fn sidebar(&self) -> View<Action> {
+        column(self.filters(true).into_iter().chain([spacer()]))
+            .gap(4)
+            .padding(8)
+    }
+
+    fn browse(&self, with_sidebar: bool, writable: bool) -> View<Action> {
+        let mut views = vec![input(SEARCH, "Search knowledge", &self.query, |text| {
+            change(Edit::Query(text))
+        })
+        .navigates(LIST)
+        .height(34)];
+        if writable {
+            views.push(
+                row([
+                    button("knowledge-new-document", "New document", editor::new_note()),
+                    button("knowledge-new-source", "New source", editor::new_clip()),
+                ])
+                .gap(6)
+                .height(32),
+            );
+        }
+        if !with_sidebar {
+            views.push(row(self.filters(false)).gap(4).height(32));
+        }
+        if let Some(rows) = self.rows.as_ref().filter(|rows| !rows.items().is_empty()) {
+            let list = list_box(LIST, "Knowledge results", rows.clone(), |id| {
+                change(Edit::Open(id))
+            });
+            views.push(if let Some(selected) = &self.detail {
+                list.initial_selection(selected.row)
+                    .active_row(selected.row)
+            } else {
+                list
+            });
+            if self.kind != Kind::Sources {
+                views.extend(self.documents.pager(
+                    Kind::Documents,
+                    [
+                        "knowledge-document-prev",
+                        "knowledge-document-page",
+                        "knowledge-document-next",
+                    ],
+                ));
+            }
+            if self.kind != Kind::Documents {
+                views.extend(self.sources.pager(
+                    Kind::Sources,
+                    [
+                        "knowledge-source-prev",
+                        "knowledge-source-page",
+                        "knowledge-source-next",
+                    ],
+                ));
+            }
+        } else {
+            let message = if !self.query.trim().is_empty() {
+                "No matching documents or sources"
+            } else {
+                match self.kind {
+                    Kind::All => "No documents or sources yet",
+                    Kind::Documents => "No documents yet",
+                    Kind::Sources => "No sources yet",
+                }
+            };
+            views.push(label("knowledge-empty", message).height(42));
+            views.push(spacer());
+        }
+        column(views).gap(8)
+    }
+
+    pub(super) fn view(&self, width: f64, with_sidebar: bool, access: Access) -> View<Action> {
+        let writable = access.writable;
+        let Some(selected) = &self.detail else {
+            return self.browse(with_sidebar, writable);
+        };
+        let tools = writable && selected.target.kind == Kind::Documents;
+        let header = row([
+            button("knowledge-back", "Back", change(Edit::Back)).width(72),
+            heading(
+                "knowledge-kind",
+                if selected.target.kind == Kind::Documents {
+                    "Document"
+                } else {
+                    "Source"
+                },
+            ),
+        ]
+        .into_iter()
+        .chain(
+            writable.then(|| button("knowledge-edit", "Edit", editor::edit_current()).width(62)),
+        ))
+        .height(32)
+        .center_items();
+        let actions = tools.then(|| {
+            row([
+                button(
+                    "knowledge-citations",
+                    "Citations",
+                    editor::command(editor::Command::ShowCitations),
+                ),
+                button(
+                    "knowledge-links",
+                    "Links",
+                    editor::command(editor::Command::ShowLinks),
+                ),
+                button(
+                    "knowledge-history",
+                    "History",
+                    editor::command(editor::Command::ShowHistory),
+                )
+                .enabled(selected.has_history),
+            ])
+            .height(32)
+            .gap(6)
+        });
+        let commands = row(std::iter::once(
+            button("knowledge-ask", "Ask agent", edit(super::Edit::Ask)).enabled(access.ask),
+        )
+        .chain((tools && access.files).then(|| {
+            button(
+                "knowledge-files",
+                "Files",
+                editor::command(editor::Command::ShowFiles),
+            )
+        }))
+        .chain(writable.then(|| {
+            button(
+                "knowledge-delete",
+                "Delete",
+                editor::command(editor::Command::Delete),
+            )
+            .enabled(access.files || !selected.has_files)
+        })))
+        .height(32)
+        .gap(6);
+        let reader = column(std::iter::once(header).chain(actions).chain([
+            commands,
+            document(DETAIL, "Knowledge details", selected.text.clone()),
+        ]))
+        .gap(6);
+        if width >= 660. {
+            row([self.browse(with_sidebar, writable).width(320), reader]).gap(16)
+        } else {
+            reader
+        }
+    }
+}
+
+fn card_item(id: u64, kind: Kind, card: &Card) -> Item {
+    let mut line = if kind == Kind::Sources {
+        format!("Source · {}", card.detail)
+    } else {
+        "Document".to_owned()
+    };
+    for tag in &card.tags {
+        line.push_str(" #");
+        line.push_str(tag);
+    }
+    if !card.preview.is_empty() {
+        line.push_str(" · ");
+        line.push_str(&card.preview.replace(['\r', '\n'], " "));
+    }
+    Item::new(id, card.title.as_str()).detail(line)
+}
+
+fn snapshot(data: &Documents, target: &Target) -> Option<(TextSnapshot, bool, bool)> {
+    let mut has_files = false;
+    let mut has_history = false;
+    let p = appearance::prose();
+    let mut text = TextBuffer::default();
+    let strong = TextStyle {
+        font: p.strong,
+        ..p.body
+    };
+    let mut header = |title: &str, tags: &[String]| {
+        text.push_styled(
+            title,
+            TextStyle {
+                font: p.heading,
+                size: 20,
+                ..p.body
+            },
+        );
+        if !tags.is_empty() {
+            text.push_styled(&format!("\n#{}", tags.join(" #")), strong);
+        }
+        text.push("\n\n");
+    };
+    match target.kind {
+        Kind::Documents => {
+            let doc = data.documents.iter().find(|d| d.id == target.id)?;
+            has_history = !doc.versions.is_empty();
+            header(&doc.title, &doc.tags);
+            text.push_styled(&doc.body_markdown, p.body);
+            if !doc.links.is_empty() {
+                text.push_styled("\n\nLinks", strong);
+                for link in &doc.links {
+                    text.push_styled(&format!("\n{} · {}", link.kind.label(), link.label), p.body);
+                }
+            }
+            has_files = !doc.attachments.is_empty();
+            if has_files {
+                text.push_styled("\n\nAttachments", strong);
+                for attachment in &doc.attachments {
+                    text.push_styled(
+                        &format!(
+                            "\n{} · {}",
+                            attachment.file_name,
+                            bruhs_models::backup::format_bytes(attachment.size_bytes)
+                        ),
+                        p.body,
+                    );
+                }
+            }
+            if !doc.citations.is_empty() {
+                let mut clips: HashMap<_, _> = doc
+                    .citations
+                    .iter()
+                    .map(|cite| (cite.clip_id.as_str(), None))
+                    .collect();
+                for source in &data.sources {
+                    if let Some(found) = clips.get_mut(source.id.as_str()) {
+                        *found = Some(source);
+                    }
+                }
+                let mut first = true;
+                for citation in &doc.citations {
+                    let Some(Some(clip)) = clips.get(citation.clip_id.as_str()) else {
+                        continue;
+                    };
+                    if first {
+                        text.push_styled("\n\nCitations", strong);
+                        first = false;
+                    }
+                    text.push_styled(&format!("\n\n{}\n{}", clip.title, clip.source_url), p.body);
+                    for field in [&citation.locator, &citation.note] {
+                        if !field.is_empty() {
+                            text.push_styled(&format!("\n{field}"), p.body);
+                        }
+                    }
+                }
+            }
+        }
+        Kind::Sources => {
+            let source = data.sources.iter().find(|s| s.id == target.id)?;
+            header(&source.title, &source.tags);
+            for line in [
+                source.source_url.as_str(),
+                &source.source_name,
+                &source.author,
+                source.published_on.as_deref().unwrap_or_default(),
+            ] {
+                if !line.is_empty() {
+                    text.push_styled(line, p.body);
+                    text.push("\n");
+                }
+            }
+            text.push("\n");
+            text.push_styled(&source.excerpt, p.body);
+        }
+        Kind::All => return None,
+    }
+    Some((text.snapshot().start_at_top(true), has_history, has_files))
+}

@@ -25,8 +25,16 @@ pub fn recover_delivery<'a>(
     let Some(command) = pending else {
         return receipt.map_or(Recovery::Clear, Recovery::Receipt);
     };
-    if let Some(r) = receipt.filter(|r| r.id == command.id && r.sequence == command.sequence) {
-        return Recovery::Receipt(r);
+    if let Some(r) = receipt {
+        if r.id == command.id && r.sequence == command.sequence {
+            return Recovery::Receipt(r);
+        }
+        let conflicting_reservation = r.id == command.id
+            || r.sequence >= command.sequence
+            || matches!(r.outcome, MobileCommandOutcome::Pending);
+        if conflicting_reservation {
+            return Recovery::Review;
+        }
     }
     if session.next_sequence == command.sequence {
         return Recovery::Retry(command);

@@ -251,3 +251,17 @@ impl Host {
             && self.addresses == other.addresses
     }
 }
+
+pub fn host_title(host: &Host) -> &str {
+    if host.name != host.origin && !host.name.is_empty() {
+        return &host.name;
+    }
+    let address = host.origin.trim_end_matches('/');
+    let address = address.split_once("://").map_or(address, |(_, host)| host);
+    if host.pin.is_some() {
+        let host = address.strip_suffix(":7411").unwrap_or(address);
+        host.strip_suffix(".local").unwrap_or(host)
+    } else {
+        address
+    }
+}

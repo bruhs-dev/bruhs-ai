@@ -1,0 +1,431 @@
+use super::*;
+use bruhs_models::{
+    agent::AgentProvider,
+    logic::{
+        mobile_directory::{elapsed, thread_age},
+        text::project_initials,
+    },
+    mobile::MobileTurn,
+    EpochMs,
+};
+use bruhs_ui::text::Prose;
+
+pub(super) type Group = (u8, String);
+pub(super) struct Snapshot {
+    pub rows: Rows,
+    pub groups: HashMap<u64, Group>,
+}
+
+struct Thread {
+    project: String,
+    pinned: bool,
+    preview: Option<String>,
+    separator: bool,
+    provider: Option<AgentProvider>,
+    status: Status,
+    turn: Option<MobileTurn>,
+    updated: i64,
+    context: Option<String>,
+    context_detail: Option<String>,
+}
+
+enum Cell {
+    Group(bool),
+    Thread(Thread),
+}
+
+pub(super) const SIDEBAR_WIDTH: u16 = 252;
+
+fn sidebar_lines(item: &Item) -> u8 {
+    if item.label.chars().nth(18).is_some() {
+        2
+    } else {
+        1
+    }
+}
+
+impl Inbox {
+    pub(super) fn thread_sidebar(&self, key: u64) -> View<Action> {
+        let rows = self.sidebar.get_or_init(|| {
+            self.snapshot_for(
+                vec![bruhs_models::logic::mobile_directory::Section {
+                    order: 0,
+                    name: "Threads",
+                    rows: self.threads.iter().collect(),
+                }],
+                None,
+            )
+            .rows
+        });
+        let p = crate::appearance::prose_for(self.mode);
+        column([
+            heading("thread-sidebar-title", "Threads")
+                .height(24)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        font: p.heading,
+                        size: 15,
+                        foreground: Some(Rgb::from_hex(p.palette.text[0])),
+                        ..p.body
+                    },
+                    ..Default::default()
+                }),
+            list_box(
+                "thread-sidebar",
+                "Threads",
+                rows.clone(),
+                Action::SwitchThread,
+            )
+            .active_row(key),
+        ])
+        .gap(0)
+        .padding(16)
+        .width(SIDEBAR_WIDTH)
+    }
+
+    pub(super) fn snapshot(
+        &self,
+        sections: Vec<bruhs_models::logic::mobile_directory::Section<'_>>,
+    ) -> Snapshot {
+        self.snapshot_for(sections, Some(self.filter))
+    }
+
+    fn snapshot_for(
+        &self,
+        sections: Vec<bruhs_models::logic::mobile_directory::Section<'_>>,
+        directory: Option<Filter>,
+    ) -> Snapshot {
+        let sidebar = directory.is_none();
+        let filter = directory.unwrap_or(Filter::Recent);
+        let mut items = Vec::new();
+        let mut cells = HashMap::new();
+        let mut groups = HashMap::new();
+        for section in sections {
+            if filter == Filter::Projects {
+                let key = (section.order, section.name.to_owned());
+                let id = u64::MAX - self.keys[&section.rows[0].id];
+                let collapsed = self.query.trim().is_empty() && self.collapsed.contains(&key);
+                groups.insert(id, key);
+                let count = section.rows.len();
+                let noun = if count == 1 { "thread" } else { "threads" };
+                items.push(Item::new(id, format!("{}, {count} {noun}", section.name)));
+                cells.insert(id, Cell::Group(collapsed));
+                if collapsed {
+                    continue;
+                }
+            }
+            for (index, t) in section.rows.into_iter().enumerate() {
+                let id = self.keys[&t.id];
+                let status = Status::of(t);
+                let context = (filter == Filter::Context).then(|| {
+                    t.context.filter(|r| r.window > 0).map_or_else(
+                        || "No reading yet".into(),
+                        |reading| format!("{:.0}%", reading.percent()),
+                    )
+                });
+                let state = context.as_deref().unwrap_or_else(|| status.label());
+                let pinned = self.pinned.contains(&t.id);
+                let pin = if pinned { "Pinned · " } else { "" };
+                let project = if t.project.is_empty() {
+                    "Without project"
+                } else {
+                    &t.project
+                };
+                let preview = self
+                    .pages
+                    .connection
+                    .as_ref()
+                    .and_then(|c| c.drafts.as_ref())
+                    .and_then(|d| d.values.get(&t.id))
+                    .filter(|v| !v.trim().is_empty() && filter != Filter::Context)
+                    .map(|value| {
+                        format!(
+                            "Draft · {}",
+                            value
+                                .trim_start()
+                                .lines()
+                                .next()
+                                .unwrap_or_default()
+                                .chars()
+                                .take(90)
+                                .collect::<String>()
+                        )
+                    });
+                items.push(
+                    Item::new(id, t.title.as_str()).detail(format!("{pin}{project} · {state}")),
+                );
+                cells.insert(
+                    id,
+                    Cell::Thread(Thread {
+                        project: t.project.clone(),
+                        pinned,
+                        separator: index > 0,
+                        preview,
+                        status,
+                        context,
+                        context_detail: t
+                            .context
+                            .filter(|r| filter == Filter::Context && r.window > 0)
+                            .map(|r| {
+                                use bruhs_models::logic::context_meter::format_tokens;
+                                format!(
+                                    "{} of {} tokens",
+                                    format_tokens(r.used),
+                                    format_tokens(r.window)
+                                )
+                            }),
+                        provider: (filter != Filter::Context && !t.model.is_empty())
+                            .then(|| AgentProvider::for_model(&t.model)),
+                        turn: t.last_turn.clone(),
+                        updated: t.updated_at_ms,
+                    }),
+                );
+            }
+        }
+        let rows = Rows::new(items).expect("unique catalog");
+        let layout = move |item: &Item, theme: Theme| {
+            let style = crate::appearance::prose_for(if theme.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            });
+            match &cells[&item.id] {
+                Cell::Thread(t) => t.layout(
+                    item,
+                    theme,
+                    &style,
+                    if sidebar { sidebar_lines(item) } else { 1 },
+                ),
+                Cell::Group(closed) => row([
+                    icon("folder", asset!("folder"), theme.body, 16),
+                    label("group", item.label.as_ref())
+                        .height(46)
+                        .control_style(ControlStyle {
+                            text: theme.body,
+                            ..Default::default()
+                        }),
+                    icon(
+                        "arrow",
+                        if *closed {
+                            asset!("chevron-right")
+                        } else {
+                            asset!("chevron-down")
+                        },
+                        theme.body,
+                        16,
+                    ),
+                ])
+                .padding(12),
+            }
+        };
+        let rows = if sidebar {
+            rows.with_variable_cells(
+                73,
+                |item| 73 + u16::from(sidebar_lines(item) - 1) * 20,
+                layout,
+            )
+        } else {
+            rows.with_cells(73, layout)
+        };
+        Snapshot { rows, groups }
+    }
+}
+
+fn middle(child: View<()>, width: u16) -> View<()> {
+    column([spacer(), child, spacer()]).gap(0).width(width)
+}
+
+fn icon(key: Key, raster: Raster, text: TextStyle, size: u16) -> View<()> {
+    middle(
+        label(key, "").height(size).control_style(ControlStyle {
+            text,
+            image: Some(raster),
+            ..Default::default()
+        }),
+        size,
+    )
+}
+
+fn wash(Rgb(r, g, b): Rgb, Rgb(x, y, z): Rgb) -> Rgb {
+    let blend = |base: u8, accent: u8| {
+        u8::try_from((85 * u16::from(base) + 15 * u16::from(accent) + 50) / 100)
+            .expect("weighted average")
+    };
+    Rgb(blend(r, x), blend(g, y), blend(b, z))
+}
+
+impl Thread {
+    fn layout(&self, item: &Item, theme: Theme, p: &Prose, lines: u8) -> View<()> {
+        let color = |dark, light| Rgb::from_hex(if theme.dark { dark } else { light });
+        let green = color(0x7fcc6e, 0x245521);
+        let blue = color(0xa1cbff, 0x214d7c);
+        let gold = color(0xf0c450, 0x705009);
+        let red = color(0xf8a09c, 0x8f2930);
+        let colors = [Rgb::from_hex(p.palette.accent[3]), green, blue, gold, red];
+        let hash = self.project.bytes().fold(0usize, |n, b| {
+            n.wrapping_mul(31).wrapping_add(usize::from(b))
+        });
+        let ink = colors[hash % colors.len()];
+        let muted = TextStyle {
+            foreground: Some(Rgb::from_hex(p.palette.text[3])),
+            ..p.body
+        };
+        let mark = if self.project.is_empty() {
+            icon("mark", asset!("message-square"), muted, 32)
+        } else {
+            middle(
+                label("mark", project_initials("", &self.project))
+                    .height(32)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            font: p.strong,
+                            foreground: Some(ink),
+                            ..p.body
+                        },
+                        centered: true,
+                        radius: 8,
+                        fill: Some(wash(theme.window, ink)),
+                        ..Default::default()
+                    }),
+                32,
+            )
+        };
+        let mut detail = Vec::new();
+        if self.pinned {
+            detail.push(icon("pin", asset!("pin"), muted, 14));
+        }
+        if let Some(logo) = self.provider.and_then(logo) {
+            detail.push(icon("provider", logo, muted, 14));
+        }
+        detail.push(
+            label(
+                "project",
+                self.context_detail
+                    .as_ref()
+                    .or(self.preview.as_ref())
+                    .unwrap_or(&self.project),
+            )
+            .control_style(ControlStyle {
+                text: if self.preview.is_some() {
+                    TextStyle {
+                        foreground: Some(Rgb::from_hex(p.palette.accent[3])),
+                        ..muted
+                    }
+                } else {
+                    muted
+                },
+                ..Default::default()
+            }),
+        );
+        let title = label("title", item.label.as_ref())
+            .height(20 * u16::from(lines))
+            .control_style(ControlStyle {
+                cell_lines: Some(lines),
+                text: TextStyle {
+                    size: 15,
+                    font: p.strong,
+                    foreground: Some(Rgb::from_hex(p.palette.text[0])),
+                    ..p.body
+                },
+                ..Default::default()
+            });
+        let now = EpochMs::now().as_millis();
+        let age = thread_age(self.updated, now);
+        let (message, badge, tint) = if let Some(context) = &self.context {
+            (context.clone(), None, muted.foreground)
+        } else {
+            match self.status {
+                Status::Done => (age, Some(asset!("check")), Some(green)),
+                Status::Idle => (age, None, muted.foreground),
+                Status::Approval => ("Approve".into(), Some(asset!("shield-check")), Some(gold)),
+                Status::Reply => (
+                    "Reply".into(),
+                    Some(asset!("message-circle-question")),
+                    Some(gold),
+                ),
+                Status::Desktop => ("Desktop".into(), Some(asset!("monitor")), Some(gold)),
+                Status::Working => {
+                    let text = match self.turn {
+                        Some(MobileTurn::Running { started_at_ms }) => {
+                            format!("Working {}", elapsed(started_at_ms, now))
+                        }
+                        _ => "Working".into(),
+                    };
+                    (text, Some(asset!("loader")), Some(blue))
+                }
+                Status::Failed => ("Failed".into(), Some(asset!("circle-alert")), Some(red)),
+                Status::Stopped => (
+                    "Stopped".into(),
+                    Some(asset!("circle-alert")),
+                    muted.foreground,
+                ),
+            }
+        };
+        let mut line = vec![row(detail).gap(8), spacer().width(8)];
+        if let Some(icon_image) = badge {
+            line.push(icon(
+                "status-icon",
+                icon_image,
+                TextStyle {
+                    foreground: tint,
+                    ..muted
+                },
+                14,
+            ));
+            line.push(spacer().width(4));
+        }
+        let width = u16::try_from(message.len()).unwrap_or(16).min(16) * 8 + 1;
+        let foreground = if self.status == Status::Done {
+            muted.foreground
+        } else {
+            tint
+        };
+        line.push(
+            label("state", message)
+                .height(17)
+                .width(width)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        foreground,
+                        ..muted
+                    },
+                    ..Default::default()
+                }),
+        );
+        let main = column([
+            spacer(),
+            title,
+            spacer().height(4),
+            row(line).gap(0).height(17),
+            spacer(),
+        ])
+        .gap(0);
+        let body = row([mark, spacer().width(12), main]).gap(0);
+        if self.separator {
+            column([
+                label("separator", "")
+                    .height(1)
+                    .control_style(ControlStyle {
+                        fill: Some(Rgb::from_hex(p.palette.surface[2])),
+                        ..Default::default()
+                    }),
+                body,
+            ])
+            .gap(0)
+        } else {
+            body
+        }
+    }
+}
+
+pub(super) fn logo(provider: AgentProvider) -> Option<Raster> {
+    Some(match provider {
+        AgentProvider::Codex => asset!("openai"),
+        AgentProvider::Claude => asset!("claude"),
+        AgentProvider::Cursor => asset!("cursor"),
+        AgentProvider::Antigravity => asset!("antigravity"),
+        AgentProvider::Grok => asset!("grok"),
+        AgentProvider::OpenCode => asset!("opencode"),
+        AgentProvider::Acp => return None,
+    })
+}

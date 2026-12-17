@@ -14,10 +14,7 @@ pub(super) const FAVORITES: &str = "favorites";
 pub(super) const HEADER_HEIGHT_PX: f32 = 42.0;
 pub(super) type Favorites = BTreeSet<String>;
 
-pub(super) fn favorite_key(id: &str) -> String {
-    let provider = AgentProvider::for_model(id);
-    format!("{}{}", provider.model_prefix(), provider.model_id(id))
-}
+pub(super) use bruhs_models::runtime_models::favorite_key;
 
 fn route(id: &str) -> &str {
     if let Some((instance, _)) = id.strip_prefix("acp/").and_then(|s| s.split_once('/')) {

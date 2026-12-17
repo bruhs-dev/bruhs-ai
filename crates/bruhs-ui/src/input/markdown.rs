@@ -1,35 +1,21 @@
 //! Editable Markdown keeps the original UTF-8 source for sending, undo, and IME.
 //! A projection maps source ranges to their painted text and back for hit testing.
-use super::code_fence::Fence;
+use super::code_fence::{self, Fence};
+use bruhs_models::logic::composer_text::ComposerKey;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use std::ops::Range;
 
-/// A Markdown edit and the source selection to restore after applying it.
-pub(super) struct MarkdownEdit {
-    pub range: Range<usize>,
-    pub text: String,
-    pub selection: Range<usize>,
-}
-
-impl MarkdownEdit {
-    pub(super) fn insert(range: Range<usize>, text: String, caret: usize) -> Self {
-        Self {
-            range,
-            text,
-            selection: caret..caret,
-        }
-    }
-}
+pub use peel::edit::TextEdit as MarkdownEdit;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Mark {
+pub enum Mark {
     Bold,
     Italic,
     Strike,
     Code,
 }
 impl Mark {
-    pub(super) fn delimiter(self) -> &'static str {
+    pub fn delimiter(self) -> &'static str {
         match self {
             Self::Bold => "**",
             Self::Italic => "*",
@@ -39,13 +25,13 @@ impl Mark {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Inline {
+pub struct Inline {
     pub kind: Mark,
     pub outer: Range<usize>,
     pub inner: Range<usize>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Face {
+pub struct Face {
     pub bold: bool,
     pub italic: bool,
     pub strike: bool,
@@ -54,14 +40,14 @@ pub(super) struct Face {
     pub muted: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Part {
+pub struct Part {
     pub source: Range<usize>,
     pub drawn: Range<usize>,
     pub face: Face,
     replaced: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Projection {
+pub struct Projection {
     pub text: String,
     pub parts: Vec<Part>,
     pub marks: Vec<Inline>,
@@ -88,10 +74,7 @@ struct Boundary {
 
 /// Continue the containing Markdown block when Enter is a line break. Source
 /// offsets from the parser exclude list-like text inside fenced code.
-pub(super) fn block_newline(
-    source: &str,
-    selection: Range<usize>,
-) -> Option<(Range<usize>, String)> {
+pub fn block_newline(source: &str, selection: Range<usize>) -> Option<(Range<usize>, String)> {
     let cursor = selection.start;
     let line_start = source[..cursor].rfind('\n').map_or(0, |at| at + 1);
     let line_end = source[cursor..]
@@ -221,6 +204,35 @@ fn next_item(source: &str, item: usize) -> Option<(String, usize)> {
 }
 
 impl Projection {
+    /// Resolve a structural key before the host handles chat shortcuts.
+    /// Supply the source used to build this projection and a UTF-8 byte range.
+    pub fn structural_edit(
+        &self,
+        source: &str,
+        selection: Range<usize>,
+        key: ComposerKey,
+        enter_inserts_newline: bool,
+    ) -> Option<MarkdownEdit> {
+        source.get(selection.clone())?;
+        match key {
+            ComposerKey::Enter | ComposerKey::ShiftEnter => {
+                code_fence::newline(source, selection.clone(), &self.fences).or_else(|| {
+                    (key == ComposerKey::ShiftEnter || enter_inserts_newline)
+                        .then(|| {
+                            super::list::newline(source, selection, key == ComposerKey::ShiftEnter)
+                        })
+                        .flatten()
+                })
+            }
+            ComposerKey::Tab | ComposerKey::ShiftTab => {
+                let outdent = key == ComposerKey::ShiftTab;
+                code_fence::indent(source, selection.clone(), &self.fences, outdent)
+                    .or_else(|| super::list::indent(source, selection, outdent))
+            }
+            ComposerKey::Backspace => None,
+        }
+    }
+
     pub fn new(source: &str, selection: Option<Range<usize>>) -> Self {
         let mut boundaries = Vec::new();
         let mut replacements = Vec::<(Range<usize>, &str)>::new();
@@ -531,5 +543,32 @@ mod tests {
             .parts
             .iter()
             .any(|r| r.face.code && p.text[r.drawn.clone()].contains("**literal**")));
+    }
+}
+
+#[cfg(test)]
+mod structural_tests {
+    use super::*;
+
+    #[test]
+    fn structural_keys_respect_send_mode_utf8_and_fences() {
+        let source = "- café";
+        let position = source.len()..source.len();
+        let projection = Projection::new(source, None);
+        let edit =
+            |key, newline| projection.structural_edit(source, position.clone(), key, newline);
+        assert!(edit(ComposerKey::Enter, false).is_none());
+        assert_eq!(edit(ComposerKey::ShiftEnter, false).unwrap().text, "\n- ");
+        assert_eq!(edit(ComposerKey::Enter, true).unwrap().text, "\n- ");
+        assert!(projection
+            .structural_edit(source, 6..6, ComposerKey::Tab, false)
+            .is_none());
+        let code = "```rust\n  - café\n```";
+        let at = code.find("\n```").unwrap();
+        let edit = Projection::new(code, None)
+            .structural_edit(code, at..at, ComposerKey::Enter, false)
+            .unwrap();
+        assert_eq!(edit.text, "\n  ");
+        assert_eq!(edit.selection, at + 3..at + 3);
     }
 }

@@ -11,7 +11,7 @@ CARGO_INCREMENTAL=0 cargo build -p bruhs-server --locked
 python3 bench/delivery/read_github.py \
   --server target/debug/bruhs-server \
   --output "$HOME/.cache/bruhs-delivery/$(date -u +%Y%m%dT%H%M%SZ)" \
-  --origin cli/cli --other bryantleft/bruhs-ai --number 10
+  --origin cli/cli --other bruhs-dev/bruhs-ai --number 10
 ```
 
 Use repositories the authenticated `gh` can read. The example includes a

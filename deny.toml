@@ -70,5 +70,5 @@ allow-git = [
     # wgpu at the rev zed pins, for gpui's renderer (gpui_wgpu).
     "https://github.com/gfx-rs/wgpu",
     # Pith's storage-scanner (MIT), for worktree disk measurements on macOS.
-    "https://github.com/bryantleft/bruhs",
+    "https://github.com/bruhs-dev/bruhs",
 ]

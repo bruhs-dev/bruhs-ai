@@ -11,6 +11,7 @@ use sha2::{Digest as _, Sha256};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 const THREAD: &str = "96c949f3-499b-41df-980b-f17b7004505a";
+const INTRO: &str = "Café 🍊 — Earlier question\n";
 
 fn models() -> Vec<bruhs_models::runtime_models::ModelChoice> {
     use bruhs_models::agent::AgentProvider;
@@ -30,12 +31,59 @@ fn models() -> Vec<bruhs_models::runtime_models::ModelChoice> {
     .collect()
 }
 
+#[derive(Default)]
+enum Console {
+    #[default]
+    Ready,
+    Received,
+    Replaced,
+    Interrupted,
+}
+
+impl Console {
+    fn session(&self) -> Uuid {
+        Uuid::from_u128(match self {
+            Self::Ready | Self::Received => 1,
+            Self::Replaced | Self::Interrupted => 2,
+        })
+    }
+
+    fn screen(&self) -> MobileConsole {
+        MobileConsole {
+            session: self.session(),
+            text: match self {
+                Self::Ready => "Synthetic console ready",
+                Self::Received => "Text received without Enter",
+                Self::Replaced => "Enter received, switched session",
+                Self::Interrupted => "Interrupt received in second session",
+            }
+            .into(),
+        }
+    }
+
+    fn input(&mut self, session: Uuid, input: &TerminalInput) -> MobileResult<()> {
+        if session != self.session() {
+            return Err(MobileError::Conflict("This terminal session ended.".into()));
+        }
+        *self = match (&*self, input) {
+            (Self::Ready, TerminalInput::Text(value)) if value == "orchard" => Self::Received,
+            (Self::Received, TerminalInput::Enter) => Self::Replaced,
+            (Self::Replaced, TerminalInput::Interrupt) => Self::Interrupted,
+            _ => return Err(MobileError::Conflict("Unexpected fixture input.".into())),
+        };
+        Ok(())
+    }
+}
+
 struct Desktop {
+    console: Console,
     snapshot: MobileThreadSnapshot,
     inbox: Vec<MobileThread>,
     conversation: bool,
+    expect_photo: bool,
     sent_at: Option<std::time::Instant>,
     links: HashSet<Uuid>,
+    checkout: Option<Uuid>,
     attachments: HashSet<Uuid>,
 }
 
@@ -59,20 +107,39 @@ impl Desktop {
                 Sha256::digest(serde_json::to_vec(&question.questions)?)
             );
         }
+        if let Some(q) = snapshot
+            .question
+            .as_mut()
+            .filter(|_| std::env::args().any(|arg| arg == "--question-preview"))
+        {
+            let body = &mut q.questions[0].question;
+            body.push_str(" [Build notes](notes.txt)");
+            q.markdown.push(MobileQuestionMarkdown {
+                question: mobile_question_markdown(body),
+                previews: vec![],
+            });
+            q.review_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&q.questions)?));
+        }
         let conversation = std::env::args().any(|arg| arg == "--conversation");
         if conversation {
             snapshot.thread.title = "Check phone access".into();
             snapshot.thread.last_turn = Some(MobileTurn::Finished);
             snapshot.thread.project = "bruhs-ai".into();
-            snapshot.thread.needs_answer = false;
+            snapshot.thread.needs_answer = std::env::args().any(|arg| arg == "--question");
             snapshot.thread.state = MobileThreadState::Idle;
             snapshot.model = "gpt-5.4".into();
             snapshot.thread.context = Some(ContextReading::new(32_000, &snapshot.model));
             snapshot.thread.model.clone_from(&snapshot.model);
             snapshot.thread.branch = "feature/phone-access".into();
             snapshot.thread.updated_at_ms = bruhs_models::EpochMs::now().as_millis() - 120000;
-            snapshot.question = None;
-            snapshot.permission = None;
+            if !snapshot.thread.needs_answer {
+                snapshot.question = None;
+            }
+            if std::env::args().any(|arg| arg == "--approval") {
+                snapshot.thread.state = MobileThreadState::NeedsApproval;
+            } else {
+                snapshot.permission = None;
+            }
             for (role, text) in [
                 ("user", "Can I reply while my Mac is locked?"),
                 ("assistant", "Yes, as long as Bruhs is running and your Mac stays awake. Keep both devices on the same Wi-Fi."),
@@ -93,6 +160,11 @@ impl Desktop {
                     reference: format!("message-{index}"),
                 });
             }
+        }
+        if conversation && std::env::args().any(|arg| arg == "--pages") {
+            let message = &mut snapshot.messages[2];
+            message.byte_offset = INTRO.len();
+            message.full_bytes += INTRO.len();
         }
         let mut inbox = Vec::new();
         if conversation && std::env::args().any(|arg| arg == "--inbox") {
@@ -170,11 +242,14 @@ impl Desktop {
             }
         }
         Ok(Self {
+            console: Console::default(),
             inbox,
             conversation,
+            expect_photo: std::env::args().any(|arg| arg == "--question-photo"),
             sent_at: None,
             snapshot,
             links: HashSet::new(),
+            checkout: None,
             attachments: HashSet::new(),
         })
     }
@@ -200,6 +275,19 @@ impl Desktop {
             row.full_bytes = row.text.len();
         }
         match read {
+            MobileRead::Console => Ok(MobileReadReply::Console(Some(self.console.screen()))),
+            MobileRead::Terminal => Ok(MobileReadReply::Terminal(Some(
+                "Synthetic terminal ready".into(),
+            ))),
+            MobileRead::LinkedDraft { link_id } if self.checkout == Some(link_id) => {
+                Ok(MobileReadReply::LinkedDraft(MobileLinkedDraft {
+                    link_id,
+                    state: MobileLinkStatus::Checkout {
+                        project: "bruhs-ai".into(),
+                        error: None,
+                    },
+                }))
+            }
             MobileRead::Models { .. } => Ok(MobileReadReply::Models(models())),
             MobileRead::Projects => Ok(MobileReadReply::Projects(
                 ["bruhs-ai", "Website", "Design system"]
@@ -324,6 +412,52 @@ impl Desktop {
                 snapshot.messages.clear();
                 Ok(MobileReadReply::Thread(Box::new(snapshot)))
             }
+            MobileRead::QuestionLink(req) if req.thread_id == THREAD => {
+                if !self.snapshot.question.as_ref().is_some_and(|q| {
+                    q.request_id == req.request_id
+                        && q.review_hash == req.review_hash
+                        && q.turn_generation == req.turn_generation
+                        && mobile_question_project_link(&q.questions[0].question, &req.link)
+                            .is_some_and(|p| p.path == "notes.txt")
+                }) || req.offset != 0
+                    || req.revision.is_some()
+                {
+                    return Err(MobileError::Conflict("Unexpected preview request".into()));
+                }
+                Ok(MobileReadReply::Text(MobileTextPage {
+                    text: "Simulator build passed locally.".into(),
+                    offset: 0,
+                    next_offset: None,
+                    revision: "notes".into(),
+                    source_truncated: false,
+                }))
+            }
+            MobileRead::Message {
+                thread_id,
+                index: 2,
+                reference,
+                offset,
+                revision,
+            } if thread_id == THREAD && reference == "message-2" => {
+                let row = self
+                    .snapshot
+                    .messages
+                    .get(2)
+                    .filter(|m| m.reference == reference && m.byte_offset == INTRO.len())
+                    .ok_or_else(|| MobileError::Invalid("Missing fixture message".into()))?;
+                let (text, next_offset) = match (offset, revision.as_deref()) {
+                    (0, None | Some("fixture")) => (INTRO.to_owned(), Some(INTRO.len())),
+                    (n, Some("fixture")) if n == INTRO.len() => (row.text.clone(), None),
+                    _ => return Err(MobileError::Invalid("Unexpected fixture cursor".into())),
+                };
+                Ok(MobileReadReply::Text(MobileTextPage {
+                    text,
+                    offset,
+                    next_offset,
+                    revision: "fixture".into(),
+                    source_truncated: false,
+                }))
+            }
             MobileRead::Diff {
                 thread_id,
                 offset: 0,
@@ -358,6 +492,9 @@ impl Desktop {
 
     fn dispatch(&mut self, id: Uuid, action: &MobileAction) -> MobileResult<MobileDispatch> {
         match action {
+            MobileAction::TerminalInput { session, input } => {
+                self.console.input(*session, input)?
+            }
             MobileAction::SetModel {
                 thread_id,
                 expected_model,
@@ -443,6 +580,14 @@ impl Desktop {
                         && r.turn_generation == *turn_generation
                 }) =>
             {
+                if self.conversation
+                    && !matches!(reply, MobileQuestionReply::Answer { answers }
+                    if matches!(answers.as_slice(), [answer] if answer.selected == [0]
+                        && answer.text == "Local" && answer.attachments.len() == usize::from(self.expect_photo)
+                        && self.attachments.len() == answer.attachments.len()))
+                {
+                    return Err(MobileError::Invalid("Unexpected fixture answer".into()));
+                }
                 if let MobileQuestionReply::Answer { answers } = reply {
                     if self
                         .snapshot
@@ -459,6 +604,23 @@ impl Desktop {
                 }
                 self.snapshot.question = None;
                 self.snapshot.thread.needs_answer = false;
+            }
+            MobileAction::OpenLinkedDraft { target } if target.pull_request.is_some() => {
+                if target.pull_request.as_deref() != Some("orchard/peel#42")
+                    || self.checkout.is_some()
+                {
+                    return Err(MobileError::Conflict("Unexpected pull request".into()));
+                }
+                self.checkout = Some(id);
+            }
+            MobileAction::ContinueLinkedDraft {
+                link_id,
+                choice: MobileLinkChoice::Checkout,
+            } if self.checkout == Some(*link_id) => {
+                self.checkout = None;
+                self.sent_at = None;
+                self.snapshot.messages.clear();
+                self.links.insert(*link_id);
             }
             MobileAction::OpenLinkedDraft { target } => {
                 self.sent_at = None;
@@ -529,20 +691,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let (host, mut requests) = MobileHost::start(config, authority.clone()).await?;
-    let offer = host.begin_pairing(
-        [
-            MobileScope::Read,
-            MobileScope::Diff,
-            MobileScope::Prompt,
-            MobileScope::Approve,
-            MobileScope::LinkedDrafts,
-            MobileScope::Usage,
-        ]
-        .into(),
-        Duration::from_secs(3600),
-    )?;
+    let mut scopes: MobileScopes = [
+        MobileScope::Read,
+        MobileScope::Diff,
+        MobileScope::Prompt,
+        MobileScope::Approve,
+        MobileScope::LinkedDrafts,
+        MobileScope::Usage,
+    ]
+    .into();
+    if std::env::args().any(|arg| arg == "--review") {
+        scopes.insert(MobileScope::Terminal);
+    }
+    let console = !same_network && std::env::args().any(|arg| arg == "--console");
+    if console {
+        scopes.insert(MobileScope::Terminal);
+        scopes.insert(MobileScope::TerminalInput);
+    }
+    let offer = host.begin_pairing(scopes, Duration::from_secs(3600))?;
     println!("{}", offer.url.as_str());
-    tasks::start(std::env::args().any(|arg| arg == "--interrupt-first-task")).await?;
+    if console {
+        let monitor = authority.clone();
+        let mut changes = monitor.changes();
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                if monitor
+                    .devices()
+                    .is_ok_and(|devices| matches!(devices.as_slice(), [device] if device.revoked))
+                {
+                    println!("Fixture pairing revoked");
+                    break;
+                }
+            }
+        });
+    } else {
+        tasks::start(std::env::args().any(|arg| arg == "--interrupt-first-task")).await?;
+    }
     let mut desktop = Desktop::new(std::env::args().any(|arg| arg == "--multi-select"))?;
     while let Some(request) = requests.recv().await {
         match request {
@@ -583,7 +767,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         {
                             return Err(MobileError::Conflict("Question changed".into()));
                         }
-                        if file.bytes.is_some() {
+                        if let Some(data) = &file.bytes {
+                            if desktop.expect_photo
+                                && (file.upload.name != "photo.jpg"
+                                    || !data.starts_with(&[0xff, 0xd8, 0xff])
+                                    || !data.ends_with(&[0xff, 0xd9]))
+                            {
+                                return Err(MobileError::Invalid(
+                                    "Expected a JPEG from the photo picker".into(),
+                                ));
+                            }
                             desktop.attachments.insert(file.upload.upload_id);
                         } else {
                             desktop.attachments.remove(&file.upload.upload_id);

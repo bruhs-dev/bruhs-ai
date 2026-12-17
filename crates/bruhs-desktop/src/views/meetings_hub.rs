@@ -1133,25 +1133,11 @@ impl MeetingsHub {
     /// The Google events that show: not in an unchecked calendar or a
     /// paused account. An event whose calendar is unknown shows.
     pub fn shown_google_events(&self) -> impl Iterator<Item = &CalendarEvent> {
-        let hidden: HashSet<&str> = self
-            .calendars
-            .iter()
-            .filter(|calendar| !calendar.sync_enabled)
-            .map(|calendar| calendar.id.as_str())
-            .collect();
-        let paused: Vec<&str> = self
-            .google_accounts
-            .iter()
-            .filter(|state| state.paused)
-            .map(GoogleCalendarSyncState::account_id)
-            .collect();
-        self.google_events.iter().filter(move |event| {
-            let id = event.calendar_id.as_deref();
-            if id.is_some_and(|id| hidden.contains(id)) {
-                return false;
-            }
-            paused.is_empty() || !paused.contains(&google_account_of_calendar(&self.calendars, id))
-        })
+        bruhs_models::calendar::sync::visible_events(
+            &self.google_events,
+            &self.calendars,
+            &self.google_accounts,
+        )
     }
 
     /// [`Self::shown_google_events`] as a slice, borrowed while every event
@@ -2371,117 +2357,12 @@ pub fn capture_start_body(
     })
 }
 
-/// The machine zone's offset east of UTC, in minutes, at the UTC instant
-/// `ms`: the `offset_at` the shared `bruhs_models::calendar::zone` helpers
-/// take, read per instant so a daylight-saving change is honored.
-pub fn local_offset_minutes_east(ms: i64) -> i32 {
-    bruhs_time::Timestamp::from_millis(ms).map_or(0, |at| at.to_local().offset().seconds() / 60)
-}
+pub use bruhs_ui::calendar::local_offset_minutes_east;
 
-/// The Google Calendar account that reads `calendar_id`: the listed
-/// calendar's account; for an unlisted id, the further account a
-/// `primary:{key}` stand-in names, else the legacy account (all an older
-/// build knew).
-pub fn google_account_of_calendar<'a>(
-    calendars: &'a [Calendar],
-    calendar_id: Option<&'a str>,
-) -> &'a str {
-    let Some(id) = calendar_id else {
-        return bruhs_models::LEGACY_GOOGLE_ACCOUNT;
-    };
-    match calendars.iter().find(|c| c.id == id) {
-        Some(calendar) => bruhs_models::google_account(calendar.account.as_deref()),
-        None => id
-            .strip_prefix("primary:")
-            .unwrap_or(bruhs_models::LEGACY_GOOGLE_ACCOUNT),
-    }
-}
-
-/// Where the copy of Google event `google_id` from `calendar_id` sits: the
-/// same calendar's copy, else (a record saved under another calendar id of
-/// the same account, such as the first sync's stand-in) the same
-/// account's. Without a calendar, any copy.
-fn google_event_position(
-    list: &[CalendarEvent],
-    calendars: &[Calendar],
-    calendar_id: Option<&str>,
-    google_id: &str,
-) -> Option<usize> {
-    let same_id = |e: &CalendarEvent| e.google_event_id.as_deref() == Some(google_id);
-    let Some(calendar_id) = calendar_id else {
-        return list.iter().position(same_id);
-    };
-    list.iter()
-        .position(|e| same_id(e) && e.calendar_id.as_deref() == Some(calendar_id))
-        .or_else(|| {
-            let account = google_account_of_calendar(calendars, Some(calendar_id));
-            list.iter().position(|e| {
-                same_id(e)
-                    && google_account_of_calendar(calendars, e.calendar_id.as_deref()) == account
-            })
-        })
-}
-
-/// Replace the event's copy from its calendar (or account), or add it.
-pub fn upsert_google_event(
-    list: &mut Vec<CalendarEvent>,
-    calendars: &[Calendar],
-    event: CalendarEvent,
-) {
-    let existing = event
-        .google_event_id
-        .as_deref()
-        .and_then(|gid| google_event_position(list, calendars, event.calendar_id.as_deref(), gid));
-    match existing {
-        Some(idx) => list[idx] = event,
-        None => list.push(event),
-    }
-}
-
-/// Remove Google event `google_id` from `calendar_id` (falling back to the
-/// same account's copies, as upsert does). A delete without a calendar (an
-/// older server's) removes every copy.
-pub fn delete_google_event(
-    list: &mut Vec<CalendarEvent>,
-    calendars: &[Calendar],
-    google_id: &str,
-    calendar_id: Option<&str>,
-) {
-    let same_id = |e: &CalendarEvent| e.google_event_id.as_deref() == Some(google_id);
-    let Some(calendar_id) = calendar_id else {
-        list.retain(|e| !same_id(e));
-        return;
-    };
-    let before = list.len();
-    list.retain(|e| !(same_id(e) && e.calendar_id.as_deref() == Some(calendar_id)));
-    if list.len() == before {
-        let account = google_account_of_calendar(calendars, Some(calendar_id));
-        list.retain(|e| {
-            !(same_id(e)
-                && google_account_of_calendar(calendars, e.calendar_id.as_deref()) == account)
-        });
-    }
-}
-
-/// Merge one account's refreshed calendar list: that account's calendars
-/// are replaced, the others' kept. A list without an account (an older
-/// server's) replaces every calendar.
-pub fn merge_google_calendars(
-    current: &mut Vec<Calendar>,
-    refreshed: Vec<Calendar>,
-    account: Option<&str>,
-) {
-    match account {
-        Some(account) => {
-            current.retain(|c| bruhs_models::google_account(c.account.as_deref()) != account);
-            current.extend(refreshed.into_iter().map(|mut c| {
-                c.account.get_or_insert_with(|| account.to_owned());
-                c
-            }));
-        }
-        None => *current = refreshed,
-    }
-}
+use bruhs_models::calendar::sync::google_event_position;
+pub use bruhs_models::calendar::sync::{
+    delete_google_event, google_account_of_calendar, merge_google_calendars, upsert_google_event,
+};
 
 /// Whether the polled accounts differ from `before`: an account was added
 /// or removed, or one synced again (it signed in again).

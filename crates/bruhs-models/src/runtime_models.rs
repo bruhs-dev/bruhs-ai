@@ -24,6 +24,102 @@ pub struct ModelChoice {
     pub provider: AgentProvider,
 }
 
+/// Canonical key for the same model stored with or without a provider prefix.
+pub fn favorite_key(id: &str) -> String {
+    let provider = AgentProvider::for_model(id);
+    format!("{}{}", provider.model_prefix(), provider.model_id(id))
+}
+
+pub fn provider_label(provider: AgentProvider) -> &'static str {
+    match provider {
+        AgentProvider::Claude => "Anthropic",
+        AgentProvider::Codex => "OpenAI Codex",
+        _ => provider.label(),
+    }
+}
+
+/// A typed provider/model choice, or the current custom model while searching,
+/// unless it is already one of the `listed` rows.
+pub fn custom_model_match(query: &str, current: &str, listed: &[ModelChoice]) -> Option<String> {
+    let typed = custom_model_selection(query.trim());
+    let candidate = typed.or_else(|| {
+        let hay = current.to_lowercase();
+        query
+            .split_whitespace()
+            .all(|word| hay.contains(&word.to_lowercase()))
+            .then(|| current.parse().ok())
+            .flatten()
+    })?;
+    (!listed.iter().any(|model| model.id == candidate.as_str())).then(|| candidate.into_inner())
+}
+
+/// Match every search word, preferring exact labels, then prefixes, substrings
+/// and subsequences. Favorites break ties.
+pub fn rank_model_matches(
+    models: &[ModelChoice],
+    query: &str,
+    favorites: &std::collections::BTreeSet<String>,
+) -> Vec<ModelChoice> {
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return models.to_vec();
+    }
+    let query = words.join(" ");
+    let mut ranked: Vec<_> = models
+        .iter()
+        .filter_map(|model| {
+            let fields = [
+                model.label.to_lowercase(),
+                model.id.to_lowercase(),
+                provider_label(model.provider).to_lowercase(),
+                model.provider.as_str().to_owned(),
+            ];
+            let score = if fields[..2].contains(&query) {
+                0
+            } else {
+                let mut total = 1;
+                for word in &words {
+                    total += fields
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, field)| {
+                            model_search_score(field, word).map(|score| score + index)
+                        })
+                        .min()?;
+                }
+                total
+            };
+            let favorite = favorites.contains(&favorite_key(&model.id));
+            Some((score, !favorite, model))
+        })
+        .collect();
+    ranked.sort_by_key(|&(score, not_favorite, _)| (score, not_favorite));
+    ranked
+        .into_iter()
+        .map(|(_, _, model)| model.clone())
+        .collect()
+}
+
+fn model_search_score(field: &str, word: &str) -> Option<usize> {
+    if field == word {
+        return Some(0);
+    }
+    if field.starts_with(word) {
+        return Some(4);
+    }
+    if field.contains(word) {
+        return Some(8);
+    }
+    if word.contains('/') || word.chars().count() < 3 {
+        return None;
+    }
+    let mut chars = field.chars();
+    word.chars()
+        .all(|letter| chars.any(|candidate| letter == candidate))
+        .then_some(32)
+}
+
 /// Recognizable model makers served through another runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelMaker {
@@ -684,6 +780,26 @@ mod tests {
             label: label.to_string(),
             provider: AgentProvider::Cursor,
         }
+    }
+
+    #[test]
+    fn model_search_ranks_exact_matches_before_favorite_prefixes() {
+        let choices = [
+            cursor("regular", "Model A"),
+            cursor("favorite", "Model B"),
+            cursor("exact", "Model"),
+        ];
+        let favorites = [favorite_key("cursor/favorite")].into();
+        let ranked = rank_model_matches(&choices, "  MODEL  ", &favorites);
+        assert_eq!(
+            ranked,
+            [choices[2].clone(), choices[1].clone(), choices[0].clone()]
+        );
+        assert_eq!(
+            rank_model_matches(&choices, "cursor B", &favorites),
+            [choices[1].clone()]
+        );
+        assert_eq!(favorite_key("codex/gpt-5.5"), favorite_key("gpt-5.5"));
     }
 
     #[test]

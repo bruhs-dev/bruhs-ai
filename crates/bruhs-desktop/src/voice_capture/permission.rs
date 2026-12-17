@@ -13,11 +13,11 @@ const RESTRICTED: isize = 1;
 const DENIED: isize = 2;
 const AUTHORIZED: isize = 3;
 
-pub(crate) const MICROPHONE_SETTINGS_URL: &str =
+pub const MICROPHONE_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum AccessError {
+pub enum AccessError {
     #[error("Allow Bruhs in System Settings → Privacy & Security → Microphone, then try again.")]
     Denied,
     #[error("Microphone access is restricted on this Mac.")]
@@ -26,7 +26,7 @@ pub(crate) enum AccessError {
     Unavailable,
 }
 
-pub(crate) async fn request() -> Result<(), AccessError> {
+pub async fn request() -> Result<(), AccessError> {
     let device = class!(AVCaptureDevice);
     // SAFETY: AVMediaTypeAudio is a system-owned NSString and the method
     // returns the documented NSInteger status for that media type.

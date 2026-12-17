@@ -18,7 +18,7 @@ impl Companion {
             .workspace
             .outbox
             .iter()
-            .any(|q| Some(&q.thread_id) == id && q.text == text && q.issue.is_none());
+            .any(|q| id.is_some_and(|thread| q.matches(thread, text)));
         let can_send = self.can_send_now();
         let enabled = self
             .prompt_access_until
@@ -43,7 +43,7 @@ impl Companion {
                 return;
             };
             let text = s.draft.value(cx).trim().to_string();
-            if text.is_empty() || text.len() > RESPONSE_BYTES || text.starts_with('/') {
+            if !bruhs_models::mobile::valid_mobile_prompt(&text) {
                 s.status = Some((
                     BannerTone::Error,
                     "Send plain text up to 32 KiB. Use the computer for slash commands.".into(),
@@ -74,21 +74,8 @@ impl Companion {
         if !self.allowed(MobileScope::Prompt) {
             return;
         }
-        if let Some(q) = self
-            .workspace
-            .outbox
-            .iter()
-            .find(|q| q.issue.is_none())
-            .cloned()
-        {
-            self.send_with_id(
-                q.id,
-                MobileAction::Prompt {
-                    thread_id: q.thread_id,
-                    text: q.text,
-                },
-                cx,
-            );
+        if let Some(q) = self.workspace.outbox.iter().find(|q| q.issue.is_none()) {
+            self.send_with_id(q.id, q.action(), cx);
         }
     }
 

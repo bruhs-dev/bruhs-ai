@@ -1,0 +1,74 @@
+[package]
+name = "peel-ui"
+version = "0.1.0"
+description = "Retained native Rust UI with typed actions and deterministic headless input"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+exclude = ["tests/interaction_replay.rs"]
+
+[lib]
+name = "peel"
+
+[lints]
+workspace = true
+
+[features]
+default = ["native"]
+webview = ["native", "dep:objc2-web-kit"]
+native = ["dep:block2", "dep:windows-sys", "dep:ttf-parser", "dep:gtk", "dep:libc", "dep:objc2-ui-kit", "dep:objc2", "dep:objc2-core-foundation", "dep:objc2-core-text", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:dispatch2", "dep:objc2-metal", "dep:objc2-quartz-core"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-web-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "objc2-app-kit", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "objc2-core-foundation"] }
+block2 = { version = "0.6", optional = true }
+objc2-core-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "CFData"] }
+objc2-core-text = { version = "0.3", optional = true, default-features = false, features = ["std", "CTFontManager", "CTFontDescriptor"] }
+objc2 = { version = "0.6", optional = true }
+dispatch2 = { version = "0.3", optional = true, default-features = false, features = ["std", "block2"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSURL", "NSData", "NSAttributedString", "NSArray", "NSDictionary", "NSUndoManager", "NSValue", "NSGeometry", "NSIndexSet", "NSNotification", "NSObject", "NSString"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
+    "std", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-text", "objc2-quartz-core", "NSFontDescriptor", "NSTextStorage", "NSLayoutManager", "NSTextContainer", "NSAttributedString", "NSAppearance", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSEvent", "NSApplication", "NSButton", "NSButtonCell", "NSActionCell", "NSCell",
+    "NSAffineTransform", "NSGraphicsContext", "NSStringDrawing", "NSCursor", "NSTrackingArea", "NSImage", "NSImageRep", "NSImageView", "NSTableRowView", "NSBezierPath", "NSParagraphStyle", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSMenu", "NSMenuItem",
+    "NSOpenPanel", "NSPanel", "NSSavePanel", "block2", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScrollView", "NSTableColumn",
+    "NSTableHeaderView", "NSTableView", "NSText", "NSTextFieldCell", "NSTextField", "NSTextInputClient",
+    "NSTextView", "NSView", "NSUserInterfaceItemIdentification", "NSWindow",
+] }
+objc2-metal = { version = "0.3", optional = true, default-features = false, features = [
+    "std", "MTLDevice", "MTLCommandQueue", "MTLCommandBuffer", "MTLCommandEncoder",
+    "MTLRenderCommandEncoder", "MTLRenderPipeline", "MTLRenderPass", "MTLTexture",
+] }
+objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = [
+    "std", "CALayer", "CAMetalLayer", "objc2-metal", "objc2-core-foundation", "objc2-core-graphics",
+] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+dispatch2 = { version = "0.3", optional = true, default-features = false, features = ["std", "block2"] }
+objc2-core-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "CFData", "CFCGTypes"] }
+objc2-core-text = { version = "0.3", optional = true, default-features = false, features = ["std", "CTFontManager", "CTFontDescriptor"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSData", "NSAttributedString", "NSIndexPath", "NSEnumerator", "NSSet", "NSURL", "NSValue", "NSGeometry", "NSObject", "NSString"] }
+objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "CALayer", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-ui-kit = { version = "0.3", optional = true, default-features = false, features = [
+    "objc2-core-graphics",
+    "std", "objc2-core-foundation", "objc2-core-text", "objc2-quartz-core", "UIImage", "UIImageView", "NSText", "NSParagraphStyle", "UIContentConfiguration", "UIListContentConfiguration", "UIListContentTextProperties", "NSIndexPath_UIKitAdditions", "NSAttributedString",
+    "UIPanGestureRecognizer", "UIGestureRecognizer", "UIApplication", "UIAccessibility", "UIAccessibilityIdentification", "UIButton",
+    "UIColor", "UIControl", "UIFont", "UIFontDescriptor", "UIGeometry",
+    "NSLayoutAnchor", "NSLayoutConstraint", "UIKeyboardLayoutGuide", "UITrackingLayoutGuide", "UIInterface", "UILabel", "UILayoutGuide", "UIResponder", "UIScene",
+    "UIOpenURLContext", "UISceneOptions", "UISceneSession", "UIScrollView", "UITableView", "UITableViewCell",
+    "UITextField", "UITextInput", "UITextInputTraits", "NSTextStorage", "NSTextContainer", "UITextView", "UIView", "UIViewController", "UIWindow",
+    "UIWindowScene", "UITraitCollection", "UIPasteboard",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.18", optional = true }
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std"] }
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_SystemServices",
+    "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole",
+    "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }

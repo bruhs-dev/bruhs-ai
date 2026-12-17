@@ -1,0 +1,850 @@
+use std::{
+    collections::HashMap,
+    ops::Range,
+    sync::{
+        atomic::{AtomicU16, Ordering},
+        Arc,
+    },
+};
+
+/// A template image compiled into the application. Empty alternative text
+/// denotes decoration. Backends without SVG support retain meaningful labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SvgIcon {
+    pub bytes: &'static [u8],
+    pub alt: &'static str,
+}
+
+/// Stable commands in a native list context menu. Use distinct keys for
+/// opposite operations, even when they occupy the same slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowCommand {
+    pub key: crate::Key,
+    pub label: &'static str,
+}
+
+/// Persistent identity is independent of position in a filtered list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub id: u64,
+    pub label: Arc<str>,
+    /// A separate check target in front of the row title on desktop.
+    pub checked: Option<bool>,
+    /// The accessible name may include context omitted from the visible title.
+    pub check_label: Option<Arc<str>>,
+    /// Prefer a trailing switch on hosts with styled check controls.
+    pub switch: bool,
+    pub check_color: Option<crate::Rgb>,
+    pub indent: u16,
+    pub leading: Option<Arc<str>>,
+    pub detail: Option<Arc<str>>,
+    pub trailing: Option<Arc<str>>,
+    pub detail_icon: Option<&'static SvgIcon>,
+    pub badge: Option<&'static SvgIcon>,
+    pub commands: Option<Arc<[RowCommand]>>,
+}
+
+impl Item {
+    pub fn new(id: u64, label: impl Into<Arc<str>>) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            checked: None,
+            check_label: None,
+            switch: false,
+            check_color: None,
+            indent: 0,
+            leading: None,
+            detail: None,
+            trailing: None,
+            detail_icon: None,
+            badge: None,
+            commands: None,
+        }
+    }
+
+    /// Add a checkbox. Pair with View::on_check on the containing list.
+    pub fn checked(mut self, value: bool) -> Self {
+        self.checked = Some(value);
+        self
+    }
+
+    /// Request a switch with the same state and keyboard behavior as a checkbox.
+    pub fn switch(mut self, value: bool) -> Self {
+        self.checked = Some(value);
+        self.switch = true;
+        self
+    }
+
+    pub fn check_label(mut self, label: impl Into<Arc<str>>) -> Self {
+        self.check_label = Some(label.into());
+        self
+    }
+
+    pub fn check_color(mut self, color: crate::Rgb) -> Self {
+        self.check_color = Some(color);
+        self
+    }
+
+    pub fn indent(mut self, points: u16) -> Self {
+        self.indent = points;
+        self
+    }
+
+    /// Share a command list across rows with the same available operations.
+    pub fn context_menu(mut self, commands: impl Into<Arc<[RowCommand]>>) -> Self {
+        let commands = commands.into();
+        self.commands = (!commands.is_empty()).then_some(commands);
+        self
+    }
+
+    /// Additional context displayed below the primary label where supported.
+    pub fn detail(mut self, text: impl Into<Arc<str>>) -> Self {
+        self.detail = Some(text.into());
+        self
+    }
+
+    /// Decorate the detail line with a leading image and an optional status.
+    /// Store references to shared application assets so rows stay compact.
+    pub fn detail_icons(mut self, icon: &'static SvgIcon, badge: Option<&'static SvgIcon>) -> Self {
+        self.detail_icon = Some(icon);
+        self.badge = badge;
+        self
+    }
+
+    pub fn secondary_text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        let detail = self.detail.as_deref()?;
+        let prefix = self.detail_icon.map_or("", |i| i.alt);
+        let suffix = self.badge.map_or("", |i| i.alt);
+        if prefix.is_empty() && suffix.is_empty() {
+            return Some(detail.into());
+        }
+        Some(
+            [prefix, detail, suffix]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+                .into(),
+        )
+    }
+
+    /// Display a short status before the label without changing the label
+    /// used for lookup, keyboard navigation and inline editing.
+    pub fn leading(mut self, text: impl Into<Arc<str>>) -> Self {
+        self.leading = Some(text.into()).filter(|text| !text.is_empty());
+        self
+    }
+
+    pub(crate) fn title(&self) -> std::borrow::Cow<'_, str> {
+        match &self.leading {
+            Some(prefix) => format!("{prefix}  {}", self.label).into(),
+            None => self.label.as_ref().into(),
+        }
+    }
+
+    /// Short supplemental text, such as a timestamp. AppKit reserves space for
+    /// it beside the title. Single-column backends include it in the first line.
+    pub fn trailing(mut self, text: impl Into<Arc<str>>) -> Self {
+        self.trailing = Some(text.into()).filter(|value| !value.is_empty());
+        self
+    }
+
+    pub fn primary_text(&self) -> std::borrow::Cow<'_, str> {
+        let label = self.title_with_note();
+        match self.checked {
+            Some(checked) => format!("{}  {label}", if checked { "☑" } else { "☐" }).into(),
+            None => label,
+        }
+    }
+
+    pub(crate) fn title_with_note(&self) -> std::borrow::Cow<'_, str> {
+        let title = self
+            .check_label
+            .as_deref()
+            .map_or_else(|| self.title(), std::borrow::Cow::Borrowed);
+        match &self.trailing {
+            Some(note) => format!("{title} · {note}").into(),
+            None => title,
+        }
+    }
+
+    pub fn display_text(&self, separator: &str) -> std::borrow::Cow<'_, str> {
+        self.lines(self.primary_text(), separator)
+    }
+
+    #[cfg(all(feature = "native", target_os = "linux"))]
+    pub(crate) fn display_without_check(&self, separator: &str) -> std::borrow::Cow<'_, str> {
+        self.lines(self.title_with_note(), separator)
+    }
+
+    fn lines<'a>(
+        &self,
+        mut line: std::borrow::Cow<'a, str>,
+        separator: &str,
+    ) -> std::borrow::Cow<'a, str> {
+        if let Some(detail) = self.secondary_text() {
+            let text = line.to_mut();
+            text.push_str(separator);
+            text.push_str(&detail);
+        }
+        line
+    }
+}
+
+/// Expose a context menu command as a trailing native row button where supported.
+/// The command label supplies the accessible name, including for icon buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowButton {
+    pub key: crate::Key,
+    pub width: u16,
+    pub icon: Option<&'static [u8]>,
+}
+
+#[derive(Debug, Default)]
+struct Data {
+    buttons: Box<[RowButton]>,
+    items: Vec<Item>,
+    positions: HashMap<u64, usize>,
+    detailed: bool,
+    checkable: bool,
+}
+
+/// Palette for AppKit checkboxes and the accent on row drags and drop targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckStyle {
+    pub background: crate::Rgb,
+    pub border: crate::Rgb,
+    pub selected: crate::Rgb,
+    pub mark: crate::Rgb,
+}
+
+/// Immutable, cheaply shared list snapshot. Reuse it until the contents change.
+#[derive(Clone, Debug, Default)]
+pub struct Rows {
+    data: Arc<Data>,
+    cells: Option<Arc<Cells>>,
+    pub(crate) check_style: Option<CheckStyle>,
+}
+
+type Layout = dyn Fn(&Item, crate::Theme) -> crate::View<()> + Send + Sync;
+
+struct Cells {
+    height: u16,
+    measure: Option<Measurements>,
+    layout: Arc<Layout>,
+}
+
+struct Measurements {
+    measure: fn(&Item) -> u16,
+    values: Box<[AtomicU16]>,
+}
+
+impl std::fmt::Debug for Cells {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cells")
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Rows {
+    /// Returns the first duplicate key. Rejecting it avoids ambiguous selection.
+    pub fn new(items: impl IntoIterator<Item = Item>) -> Result<Self, u64> {
+        Self::with_buttons(items, [])
+    }
+
+    /// Build a list with shared shortcuts to existing menu commands.
+    /// AppKit shows buttons on standard rows without checks. Other hosts
+    /// retain the menu and normal row activation. Missing commands are skipped.
+    pub fn with_buttons(
+        items: impl IntoIterator<Item = Item>,
+        buttons: impl Into<Box<[RowButton]>>,
+    ) -> Result<Self, u64> {
+        let items: Vec<_> = items.into_iter().collect();
+        let mut positions = HashMap::with_capacity(items.len());
+        let mut detailed = false;
+        let mut checkable = false;
+        for (index, item) in items.iter().enumerate() {
+            detailed |= item.detail.is_some();
+            checkable |= item.checked.is_some();
+            if positions.insert(item.id, index).is_some() {
+                return Err(item.id);
+            }
+        }
+        Ok(Self {
+            data: Arc::new(Data {
+                buttons: buttons.into(),
+                items,
+                positions,
+                detailed,
+                checkable,
+            }),
+            cells: None,
+            check_style: None,
+        })
+    }
+
+    pub(crate) fn inherit_checks(
+        &mut self,
+        transfers: bool,
+        resolve: impl FnOnce() -> Option<CheckStyle>,
+    ) {
+        if (self.data.checkable || transfers) && self.check_style.is_none() {
+            self.check_style = resolve();
+        }
+    }
+
+    /// Height of one standard styled check row including inter-row spacing.
+    pub const CHECK_ROW_HEIGHT: u16 = 32;
+
+    /// Override the theme's checkbox and drag palette for this snapshot.
+    pub fn with_check_style(mut self, style: CheckStyle) -> Self {
+        self.check_style = Some(style);
+        self
+    }
+
+    /// UIKit requests a passive layout of labels and images for visible rows.
+    /// AppKit supports fixed-height label layouts with painted backgrounds.
+    /// Checked AppKit cells retain their native checkbox and text layout.
+    /// The item remains the single accessibility and activation target and
+    /// provides the text fallback on platforms without custom cells.
+    pub fn with_cells(
+        mut self,
+        height: u16,
+        layout: impl Fn(&Item, crate::Theme) -> crate::View<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.cells = Some(Arc::new(Cells {
+            height: height.max(1),
+            measure: None,
+            layout: Arc::new(layout),
+        }));
+        self
+    }
+
+    /// UIKit may query heights for offscreen rows. Keep measurement independent
+    /// of building the view and use the estimate until a row is measured.
+    /// The measurement must depend only on the immutable item. Clones share
+    /// heights until the template or snapshot is replaced.
+    pub fn with_variable_cells(
+        mut self,
+        estimate: u16,
+        measure: fn(&Item) -> u16,
+        layout: impl Fn(&Item, crate::Theme) -> crate::View<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.cells = Some(Arc::new(Cells {
+            height: estimate.max(1),
+            measure: Some(Measurements {
+                measure,
+                values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
+            }),
+            layout: Arc::new(layout),
+        }));
+        self
+    }
+
+    pub fn cell_height_at(&self, index: usize) -> Option<u16> {
+        let cells = self.cells.as_ref()?;
+        let item = self.items().get(index)?;
+        let Some(heights) = &cells.measure else {
+            return Some(cells.height);
+        };
+        let slot = &heights.values[index];
+        let cached = slot.load(Ordering::Relaxed);
+        if cached != 0 {
+            return Some(cached);
+        }
+        let height = (heights.measure)(item).max(1);
+        slot.store(height, Ordering::Relaxed);
+        Some(height)
+    }
+
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn fixed_cell_height(&self) -> Option<u16> {
+        self.cells
+            .as_ref()
+            .filter(|c| c.measure.is_none())
+            .map(|c| c.height)
+    }
+
+    pub fn cell_height(&self) -> Option<u16> {
+        self.cells.as_ref().map(|cells| cells.height)
+    }
+
+    pub fn cell(&self, index: usize, theme: crate::Theme) -> Option<crate::View<()>> {
+        let cells = self.cells.as_ref()?;
+        Some((cells.layout)(self.items().get(index)?, theme))
+    }
+
+    /// Buttons configured for this snapshot, in leading to trailing order.
+    pub fn buttons(&self) -> &[RowButton] {
+        &self.data.buttons
+    }
+
+    pub fn has_details(&self) -> bool {
+        self.data.detailed
+    }
+
+    pub fn items(&self) -> &[Item] {
+        &self.data.items
+    }
+
+    pub fn position(&self, id: u64) -> Option<usize> {
+        self.data.positions.get(&id).copied()
+    }
+
+    pub fn same_snapshot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+            && self.check_style == other.check_style
+            && match (&self.cells, &other.cells) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+/// Search over one immutable row snapshot. Extract search text once at binding
+/// time. The first nonempty query normalizes it and later edits reuse it.
+pub struct RowSearch {
+    source: Rows,
+    visible: Rows,
+    fields: Vec<String>,
+    normalize: fn(&str) -> String,
+    indexed: bool,
+    query: String,
+}
+
+impl Rows {
+    /// Bind search text to this snapshot, independently of displayed details.
+    /// Normalization must be deterministic and map empty text to an empty string.
+    pub fn searchable(
+        self,
+        normalize: fn(&str) -> String,
+        text: impl FnMut(&Item) -> String,
+    ) -> RowSearch {
+        RowSearch {
+            fields: self.items().iter().map(text).collect(),
+            visible: self.clone(),
+            source: self,
+            normalize,
+            indexed: false,
+            query: String::new(),
+        }
+    }
+
+    fn excluding(&self, position: usize) -> Self {
+        let mut keep = Vec::with_capacity(self.items().len() - 1);
+        keep.extend(0..position);
+        keep.extend(position + 1..self.items().len());
+        self.subset(&keep)
+    }
+
+    fn subset(&self, indices: &[usize]) -> Self {
+        let mut rows = Self::with_buttons(
+            indices.iter().map(|&i| self.items()[i].clone()),
+            self.data.buttons.clone(),
+        )
+        .expect("subset of unique rows");
+        rows.check_style = self.check_style;
+        rows.cells = self.cells.as_ref().map(|cells| {
+            if let Some(heights) = &cells.measure {
+                Arc::new(Cells {
+                    height: cells.height,
+                    layout: cells.layout.clone(),
+                    measure: Some(Measurements {
+                        measure: heights.measure,
+                        values: indices
+                            .iter()
+                            .map(|&i| AtomicU16::new(heights.values[i].load(Ordering::Relaxed)))
+                            .collect(),
+                    }),
+                })
+            } else {
+                cells.clone()
+            }
+        });
+        rows
+    }
+}
+
+impl RowSearch {
+    /// Require every whitespace-separated term in any order. Preserve the
+    /// original item order, keys, commands and cell templates. Clearing the
+    /// query restores the original snapshot. Returns whether the rows changed.
+    pub fn set_query(&mut self, input: &str) -> bool {
+        let query = (self.normalize)(input);
+        if query == self.query {
+            return false;
+        }
+        self.query = query;
+        if self.query.is_empty() {
+            return self.reset();
+        }
+        if !self.indexed {
+            for text in &mut self.fields {
+                *text = (self.normalize)(text);
+            }
+            self.indexed = true;
+        }
+        let terms: Vec<_> = self.query.split_whitespace().collect();
+        let matches = |text: &str| terms.iter().all(|word| text.contains(*word));
+        let Some(first_miss) = self.fields.iter().position(|s| !matches(s)) else {
+            return self.reset();
+        };
+        let mut indices: Vec<_> = (0..first_miss).collect();
+        indices.extend(
+            self.fields
+                .iter()
+                .enumerate()
+                .skip(first_miss + 1)
+                .filter_map(|(i, text)| matches(text).then_some(i)),
+        );
+        if indices.len() == self.visible.items().len()
+            && indices
+                .iter()
+                .zip(self.visible.items())
+                .all(|(&i, item)| self.source.items()[i].id == item.id)
+        {
+            return false;
+        }
+        self.visible = self.source.subset(&indices);
+        true
+    }
+
+    fn reset(&mut self) -> bool {
+        if self.visible.same_snapshot(&self.source) {
+            return false;
+        }
+        self.visible = self.source.clone();
+        true
+    }
+
+    /// Remove a key from both the source and the current result. Keeps
+    /// earlier snapshots immutable and reuses the remaining search fields.
+    pub fn remove(&mut self, key: u64) -> bool {
+        let Some(position) = self.source.position(key) else {
+            return false;
+        };
+        let all = self.visible.same_snapshot(&self.source);
+        self.source = self.source.excluding(position);
+        self.fields.remove(position);
+        if all {
+            self.visible = self.source.clone();
+        } else if let Some(i) = self.visible.position(key) {
+            self.visible = self.visible.excluding(i);
+        } else if self.visible.items().len() == self.source.items().len() {
+            self.visible = self.source.clone();
+        }
+        true
+    }
+
+    /// The current result, ready to share with a list control.
+    pub fn rows(&self) -> &Rows {
+        &self.visible
+    }
+
+    /// True for a nonempty normalized query, even if it matches every row.
+    pub fn is_filtering(&self) -> bool {
+        !self.query.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn archive_style_search_preserves_cells_and_commands() {
+        use std::sync::atomic::AtomicUsize;
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        let button = RowButton {
+            key: "act",
+            width: 40,
+            icon: None,
+        };
+        let rows = Rows::with_buttons(
+            [
+                Item::new(5, "First"),
+                Item::new(9, "Second row").context_menu([RowCommand {
+                    key: "act",
+                    label: "Act",
+                }]),
+            ],
+            [button],
+        )
+        .unwrap()
+        .with_variable_cells(
+            32,
+            |item| u16::try_from(item.id).expect("fixture id") * 10,
+            |item, _| crate::label("title", item.label.to_string()),
+        );
+        assert_eq!(rows.cell_height_at(0), Some(50));
+        assert_eq!(rows.cell_height_at(1), Some(90));
+        let mut search = rows.clone().searchable(
+            |text| {
+                CALLS.fetch_add(1, Ordering::Relaxed);
+                text.trim().to_lowercase()
+            },
+            |item| format!("Group {}", item.label),
+        );
+        assert_eq!(CALLS.load(Ordering::Relaxed), 0);
+        assert!(search.set_query("row GROUP"));
+        assert_eq!(CALLS.load(Ordering::Relaxed), 3);
+        let found = search.rows().clone();
+        assert_eq!(found.position(9), Some(0));
+        assert_eq!(found.position(5), None);
+        assert_eq!(found.cell_height_at(0), Some(90));
+        assert_eq!(found.buttons()[0].key, "act");
+        assert_eq!(found.items()[0].commands.as_ref().unwrap()[0].key, "act");
+        assert!(!search.set_query("second"));
+        assert!(found.same_snapshot(search.rows()));
+        assert_eq!(CALLS.load(Ordering::Relaxed), 4);
+        assert!(search.set_query("absent"));
+        assert!(search.rows().items().is_empty());
+        assert!(search.set_query("group"));
+        assert!(search.is_filtering());
+        assert!(rows.same_snapshot(search.rows()));
+        assert!(!search.set_query("  "));
+        assert!(!search.is_filtering());
+        assert_eq!(CALLS.load(Ordering::Relaxed), 7);
+        assert!(search.set_query("row"));
+        assert!(!search.remove(77));
+        assert!(search.remove(5));
+        assert_eq!(search.rows().position(9), Some(0));
+        assert!(!search.set_query(""));
+        assert_eq!(search.rows().cell_height_at(0), Some(90));
+        assert!(search.remove(9));
+        assert!(search.rows().items().is_empty());
+        assert_eq!(CALLS.load(Ordering::Relaxed), 9);
+        assert_eq!(rows.position(9), Some(1));
+        assert_eq!(found.position(9), Some(0));
+    }
+}
+
+/// Variable-height list geometry in whole logical points. Both representations
+/// use Fenwick trees. Seeks and single height corrections are logarithmic.
+pub struct Heights(Storage);
+
+enum Storage {
+    Dense {
+        tree: Vec<u64>,
+        heights: Vec<u32>,
+    },
+    Estimated {
+        rows: usize,
+        estimate: u32,
+        measured: HashMap<usize, u64>,
+    },
+}
+
+fn estimated_block(slot: usize, estimate: u32) -> u64 {
+    slot.isolate_lowest_one() as u64 * u64::from(estimate)
+}
+
+#[inline]
+fn prefix(mut slot: usize, block: impl Fn(usize) -> u64) -> u64 {
+    let mut total = 0;
+    while slot > 0 {
+        total += block(slot);
+        slot &= slot - 1;
+    }
+    total
+}
+
+#[inline]
+fn seek(rows: usize, mut offset: u64, block: impl Fn(usize) -> u64) -> usize {
+    let mut slot = 0;
+    let mut bit = rows.isolate_highest_one();
+    while bit > 0 {
+        let next = slot + bit;
+        if next <= rows {
+            let height = block(next);
+            if height <= offset {
+                offset -= height;
+                slot = next;
+            }
+        }
+        bit >>= 1;
+    }
+    slot
+}
+
+impl Heights {
+    /// Use known heights for compact storage and fast lookups.
+    pub fn new(heights: impl IntoIterator<Item = u32>) -> Self {
+        let heights: Vec<_> = heights.into_iter().collect();
+        let mut tree = vec![0; heights.len() + 1];
+        for (i, h) in heights.iter().enumerate() {
+            let slot = i + 1;
+            tree[slot] += u64::from(*h);
+            let parent = slot + slot.isolate_lowest_one();
+            if parent < tree.len() {
+                tree[parent] += tree[slot];
+            }
+        }
+        Self(Storage::Dense { tree, heights })
+    }
+
+    /// Reserve geometry for up to u32::MAX rows without allocating per row.
+    /// Only changed prefix blocks consume storage. Prefer `new` if most
+    /// heights are already known, since sparse lookups require hashing.
+    pub fn estimated(rows: usize, estimate: u32) -> Self {
+        assert!(u32::try_from(rows).is_ok(), "total height must fit in u64");
+        Self(Storage::Estimated {
+            rows,
+            estimate,
+            measured: HashMap::new(),
+        })
+    }
+
+    fn rows(&self) -> usize {
+        match &self.0 {
+            Storage::Dense { heights, .. } => heights.len(),
+            Storage::Estimated { rows, .. } => *rows,
+        }
+    }
+
+    /// Distance from the start to the top of a row, clamped to total height.
+    #[inline]
+    pub fn top(&self, row: usize) -> u64 {
+        let end = row.min(self.rows());
+        match &self.0 {
+            Storage::Dense { tree, .. } => prefix(end, |i| tree[i]),
+            Storage::Estimated {
+                estimate, measured, ..
+            } if measured.is_empty() => end as u64 * u64::from(*estimate),
+            Storage::Estimated {
+                estimate, measured, ..
+            } => prefix(end, |i| {
+                measured
+                    .get(&i)
+                    .copied()
+                    .unwrap_or_else(|| estimated_block(i, *estimate))
+            }),
+        }
+    }
+
+    /// The first row whose bottom is past `offset`, or the end of the list.
+    #[inline]
+    pub fn at(&self, offset: u64) -> usize {
+        match &self.0 {
+            Storage::Dense { tree, heights } => seek(heights.len(), offset, |i| tree[i]),
+            Storage::Estimated {
+                rows,
+                estimate,
+                measured,
+            } if measured.is_empty() => offset
+                .checked_div(u64::from(*estimate))
+                .map_or(*rows, |n| usize::try_from(n).unwrap_or(*rows).min(*rows)),
+            Storage::Estimated {
+                rows,
+                estimate,
+                measured,
+            } => seek(*rows, offset, |i| {
+                measured
+                    .get(&i)
+                    .copied()
+                    .unwrap_or_else(|| estimated_block(i, *estimate))
+            }),
+        }
+    }
+
+    /// Half-open range, including partially visible rows. Does not allocate.
+    #[inline]
+    pub fn visible(&self, offset: u64, viewport: u64) -> Range<usize> {
+        let first = self.at(offset);
+        if viewport == 0 || first == self.rows() {
+            return first..first;
+        }
+        let last = self.at(offset.saturating_add(viewport - 1));
+        first..last.saturating_add(1).min(self.rows())
+    }
+
+    fn height(&self, row: usize) -> u64 {
+        match &self.0 {
+            Storage::Dense { heights, .. } => u64::from(heights[row]),
+            Storage::Estimated { .. } => self.top(row + 1) - self.top(row),
+        }
+    }
+
+    /// Correct a measured row and return a new offset preserving the reader's
+    /// position, or the bottom of the document when following a live stream.
+    pub fn measure(
+        &mut self,
+        row: usize,
+        height: u32,
+        offset: u64,
+        viewport: u64,
+        follow: bool,
+    ) -> u64 {
+        let rows = self.rows();
+        assert!(row < rows);
+        let anchor = self.at(offset);
+        let within = offset - self.top(anchor);
+        let old = self.height(row);
+        if old != u64::from(height) {
+            let mut slot = row + 1;
+            while slot <= rows {
+                match &mut self.0 {
+                    Storage::Dense { tree, heights } => {
+                        heights[row] = height;
+                        tree[slot] = tree[slot] - old + u64::from(height);
+                    }
+                    Storage::Estimated {
+                        estimate, measured, ..
+                    } => {
+                        let base = estimated_block(slot, *estimate);
+                        let sum =
+                            measured.get(&slot).copied().unwrap_or(base) - old + u64::from(height);
+                        if sum == base {
+                            measured.remove(&slot);
+                        } else {
+                            measured.insert(slot, sum);
+                        }
+                    }
+                }
+                let Some(parent) = slot.checked_add(slot.isolate_lowest_one()) else {
+                    break;
+                };
+                slot = parent;
+            }
+        }
+        let bottom = self.top(rows).saturating_sub(viewport);
+        if follow || anchor == rows {
+            return bottom;
+        }
+        bottom.min(self.top(anchor) + within.min(self.height(anchor).saturating_sub(1)))
+    }
+}
+
+#[test]
+fn list_supplemental_text_stays_on_the_title_line() {
+    let item = Item::new(7, "Café").detail("Garden").trailing("5m");
+    assert_eq!(item.display_text("\n"), "Café · 5m\nGarden");
+    assert_eq!(item.display_text(" · "), "Café · 5m · Garden");
+    let marked = item.clone().leading("☑");
+    assert_eq!(&*marked.label, "Café");
+    assert_eq!(marked.display_text("\n"), "☑  Café · 5m\nGarden");
+    assert_eq!(item.trailing("").display_text("\n"), "Café\nGarden");
+}
+
+#[test]
+fn list_status_survives_without_image_support() {
+    static PROJECT: SvgIcon = SvgIcon {
+        bytes: b"<svg/>",
+        alt: "",
+    };
+    static PIN: SvgIcon = SvgIcon {
+        bytes: b"<svg/>",
+        alt: "Pinned",
+    };
+    let row = Item::new(1, "Title")
+        .detail("Project")
+        .detail_icons(&PROJECT, Some(&PIN));
+    assert_eq!(row.display_text("\n"), "Title\nProject · Pinned");
+    assert_eq!(
+        row.detail_icons(&PROJECT, None).display_text("\n"),
+        "Title\nProject"
+    );
+}

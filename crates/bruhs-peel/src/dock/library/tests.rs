@@ -1,0 +1,328 @@
+use super::*;
+use peel::{Input, Session};
+
+fn open(path: &Path, width: f64) -> Session<Sidebar> {
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.to_owned());
+    let mut ui = Session::new(model, width, 720.);
+    assert!(matches!(ui.model().dock.library.status, Status::Closed));
+    assert!(ui.take_requests().iter().all(|job| job.delay().is_some()));
+    ui
+}
+
+fn launch(ui: &mut Session<Sidebar>, id: u64) {
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(id)));
+    assert!(ui.node("library-loading").is_some());
+}
+
+fn finish(ui: &mut Session<Sidebar>) {
+    let mut jobs = ui.take_requests();
+    assert_eq!(jobs.len(), 1);
+    assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
+}
+
+#[test]
+fn library_launch_is_lazy_and_navigation_preserves_the_draft_and_original_source() {
+    let data = bruhs_os::temp::tempdir().unwrap();
+    let path = data.path().join("workspace.json");
+    let bytes =
+        br#"{"threads":[],"private":{"unknown":"untouched"},"people_cache":{"records":[]}}"#;
+    std::fs::write(&path, bytes).unwrap();
+    let mut ui = open(&path, 1280.);
+    assert!(ui.input("draft", Input::Edit("leave this draft".into())));
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert!(ui.input("knowledge-search", Input::Edit("orchard".into())));
+    ui.resize(390., 720.);
+    assert!(ui.node("knowledge-search").is_some());
+    ui.resize(1280., 720.);
+    assert!(ui.take_requests().is_empty());
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("people-search"));
+    assert!(ui.node("knowledge-search").is_none());
+    assert!(ui.input("library-chat", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "leave this draft"
+    );
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn library_close_and_reopen_suppress_late_results_and_refresh_bad_input() {
+    let data = bruhs_os::temp::tempdir().unwrap();
+    let path = data.path().join("workspace.json");
+    std::fs::write(&path, b"{}").unwrap();
+    let mut ui = open(&path, 390.);
+    launch(&mut ui, 5);
+    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("library-chat", Input::Activate));
+    ui.resize(1280., 720.);
+    std::fs::write(&path, b"invalid workspace").unwrap();
+    launch(&mut ui, 5);
+    assert!(!ui.complete(stale));
+    finish(&mut ui);
+    assert!(ui.node("library-error").is_some());
+    assert_eq!(ui.take_focus(), Some("library-reload"));
+    std::fs::write(&path, b"{}").unwrap();
+    assert!(ui.input("library-reload", Input::Activate));
+    assert!(!ui.input("library-reload", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-search").is_some());
+}
+
+#[test]
+fn library_completion_cannot_request_focus_behind_the_app_picker() {
+    let data = bruhs_os::temp::tempdir().unwrap();
+    let path = data.path().join("workspace.json");
+    let mut ui = open(&path, 1280.);
+    launch(&mut ui, 6);
+    assert!(ui.input("apps", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("apps-list"));
+    finish(&mut ui);
+    assert!(ui.node("apps-list").is_some());
+    assert_eq!(ui.take_focus(), None);
+    assert!(ui.input("apps-list", Input::Cancel));
+    assert!(ui.node("people-search").is_some());
+}
+
+pub(super) fn editable(path: &Path) -> Session<Sidebar> {
+    let mut model = Sidebar::fixture();
+    model.dock.library.source = Some(path.to_owned());
+    model.dock.library.writable = true;
+    let mut ui = Session::new(model, 1240., 780.);
+    ui.take_requests();
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    ui
+}
+
+fn value(ui: &Session<Sidebar>, key: Key) -> &str {
+    match &ui.node(key).unwrap().control {
+        peel::Control::Editor { value, .. } | peel::Control::Field { value, .. } => value,
+        _ => panic!("expected an editor for {key}"),
+    }
+}
+
+#[test]
+fn library_read_only_import_does_not_allow_editing_even_after_navigation() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut ui = open(&path, 1200.);
+    launch(&mut ui, 5);
+    finish(&mut ui);
+    assert!(ui.node("knowledge-new-source").is_none());
+    ui.dispatch(editor::new_note());
+    assert!(ui.dialog_bounds().is_none());
+    assert!(ui.take_requests().is_empty());
+    assert!(!path.exists());
+}
+
+#[test]
+fn library_edit_before_save_and_discard_keep_disk_unchanged() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-new-document", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-title"));
+    assert!(ui.input("knowledge-title", Input::Edit("Field notes".into())));
+    ui.resize(350., 480.);
+    assert!(ui.input("knowledge-body", Input::Edit("Line 🍊\nMore".into())));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("knowledge-resume"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(value(&ui, "knowledge-body"), "Line 🍊\nMore");
+    assert_eq!(value(&ui, "knowledge-title"), "Field notes");
+    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert!(ui.input("knowledge-discard", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-search"));
+    assert!(ui.take_requests().is_empty());
+    assert!(!path.exists());
+}
+
+#[test]
+fn library_write_is_single_flight_and_reopens_new_record_past_stale_filters() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-search", Input::Edit("no matches".into())));
+    assert!(ui.input("knowledge-new-source", Input::Activate));
+    assert!(ui.input("knowledge-save", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("clip-title"));
+    assert!(ui.node("knowledge-edit-error").is_some());
+    for (key, text) in [
+        ("clip-title", " Orchard "),
+        ("clip-url", "https://orchard.invalid"),
+        ("clip-excerpt", "Round trip 🍊"),
+    ] {
+        assert!(ui.input(key, Input::Edit(text.into())));
+    }
+    let save = peel::Shortcut::character('s', false, false);
+    assert!(ui.shortcut(save, Some("clip-excerpt")));
+    assert!(!ui.shortcut(save, None));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("knowledge-saving").is_some());
+    assert!(!path.exists());
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    assert!(ui.input("knowledge-edit", Input::Activate));
+    assert_eq!(value(&ui, "clip-title"), "Orchard");
+    assert_eq!(value(&ui, "clip-excerpt"), "Round trip 🍊");
+    assert!(ui.input("clip-author", Input::Edit("Orion".into())));
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["source_clips"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["source_clips"][0]["author"], "Orion");
+}
+
+#[test]
+fn library_save_conflict_keeps_both_edits_visible_to_their_owners() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-new-document", Input::Activate));
+    assert!(ui.input("knowledge-body", Input::Edit("First".into())));
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("knowledge-edit", Input::Activate));
+    assert!(!ui.input("knowledge-save", Input::Activate));
+    assert!(ui.input("knowledge-body", Input::Edit("My changes".into())));
+    let lock = bruhs_os::state_file::acquire_lock(&path).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    drop(lock);
+    assert!(ui
+        .node("knowledge-edit-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("busy"));
+    assert_eq!(value(&ui, "knowledge-body"), "My changes");
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data["knowledge_documents"][0]["body_markdown"] = "Another change".into();
+    let changed = serde_json::to_vec(&data).unwrap();
+    std::fs::write(&path, &changed).unwrap();
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui
+        .node("knowledge-edit-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("Changed"));
+    assert_eq!(value(&ui, "knowledge-body"), "My changes");
+    assert_eq!(std::fs::read(&path).unwrap(), changed);
+    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert!(ui.input("knowledge-discard", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+}
+
+#[test]
+fn knowledge_links_cancel_obsolete_reads_and_keep_a_failed_load_read_only() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let original = serde_json::to_vec(&serde_json::json!({
+        "threads": [],
+        "knowledge_documents": [KnowledgeDocument::new("Garden", "Plan", 1)],
+    }))
+    .unwrap();
+    std::fs::write(&path, &original).unwrap();
+    let mut ui = editable(&path);
+    assert!(ui.input("knowledge-list", Input::Open(0)));
+    assert!(ui.input("knowledge-links", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-cancel"));
+    assert!(!ui.input("knowledge-save", Input::Activate));
+    let old = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-detail"));
+    std::fs::write(&path, b"{").unwrap();
+    assert!(ui.input("knowledge-links", Input::Activate));
+    assert!(!ui.complete(old));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-edit-error").is_some());
+    assert!(ui.node("citation-search").is_none());
+    assert!(!ui.input("knowledge-save", Input::Activate));
+    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+    std::fs::write(&path, &original).unwrap();
+    assert!(ui.input("knowledge-links", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("citation-search"));
+    assert!(ui.node("citation-sources").is_none());
+    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+mod files;
+
+#[test]
+fn people_live_record_protects_the_draft_and_retains_the_selected_person_on_save() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let person = PersonProfile::new("Riley");
+    let mut relationship = bruhs_models::RelationshipProfile::new(&person.id, 1);
+    relationship.role = "Editor".into();
+    let mut data = serde_json::json!({
+        "threads": [],
+        "people_cache": {"records":[person]},
+        "relationships":[relationship],
+        "private": {"keep": 42}
+    });
+    let write = |workspace: &serde_json::Value| {
+        std::fs::write(&path, serde_json::to_vec(&workspace).unwrap()).unwrap();
+    };
+    write(&data);
+    let mut ui = editable(&path);
+    launch(&mut ui, 6);
+    finish(&mut ui);
+    assert!(ui.input("people-list", Input::Down));
+    assert!(ui.input("people-list", Input::Activate));
+    assert!(ui.input("people-contact", Input::Activate));
+    assert_eq!(value(&ui, "contact-role"), "Editor");
+    assert!(ui.input("contact-role", Input::Edit("Writer".into())));
+    ui.resize(390., 580.);
+    data["relationships"][0]["role"] = "Designer".into();
+    write(&data);
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("knowledge-edit-error").is_some());
+    assert_eq!(value(&ui, "contact-role"), "Writer");
+    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("knowledge-resume"));
+    assert!(ui.input("knowledge-resume", Input::Activate));
+    assert_eq!(value(&ui, "contact-role"), "Writer");
+    assert!(ui.input("contact-role", Input::Edit("Editor".into())));
+    assert!(ui.input(
+        "contact-email",
+        Input::Edit("person@example.invalid".into())
+    ));
+    assert!(ui.input("knowledge-save", Input::Activate));
+    finish(&mut ui);
+    assert_eq!(ui.take_focus(), Some("people-back"));
+    assert!(ui.input("people-contact", Input::Activate));
+    assert_eq!(value(&ui, "contact-role"), "Designer");
+    assert_eq!(value(&ui, "contact-email"), "person@example.invalid");
+    assert!(ui.input("knowledge-cancel", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("people-profile"));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["private"], data["private"]);
+    assert_eq!(saved["people_cache"], data["people_cache"]);
+    let mut readonly = open(&path, 390.);
+    launch(&mut readonly, 6);
+    finish(&mut readonly);
+    assert!(readonly.input("people-list", Input::Down));
+    assert!(readonly.input("people-list", Input::Activate));
+    assert!(readonly.node("people-contact").is_none());
+    assert!(readonly.node("people-timeline").is_none());
+    readonly.dispatch(edit(Edit::Editor(editor::Command::ShowContact)));
+    assert!(readonly.node("contact-role").is_none());
+}
+
+mod linked;

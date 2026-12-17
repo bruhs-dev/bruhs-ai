@@ -4,7 +4,7 @@ Notable user-facing changes to bruhs are documented here, newest first.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/). Each version
-is one signed release on [GitHub](https://github.com/bryantleft/bruhs-ai/releases),
+is one signed release on [GitHub](https://github.com/bruhs-dev/bruhs-ai/releases),
 and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ## [Unreleased]
@@ -679,12 +679,12 @@ signed Mac app and a web app that both run on your machine.
   when you choose Restart to update.
 - Editable keyboard shortcuts for every action, and a command bar (⌘K).
 
-[Unreleased]: https://github.com/bryantleft/bruhs-ai/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/bryantleft/bruhs-ai/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/bryantleft/bruhs-ai/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/bryantleft/bruhs-ai/releases/tag/v0.1.0
+[Unreleased]: https://github.com/bruhs-dev/bruhs-ai/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/bruhs-dev/bruhs-ai/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/bruhs-dev/bruhs-ai/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/bruhs-dev/bruhs-ai/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/bruhs-dev/bruhs-ai/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/bruhs-dev/bruhs-ai/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/bruhs-dev/bruhs-ai/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/bruhs-dev/bruhs-ai/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/bruhs-dev/bruhs-ai/releases/tag/v0.1.0

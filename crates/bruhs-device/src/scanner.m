@@ -162,13 +162,14 @@ void bruhs_scan(UIViewController *root, ScanCompletion completion) {
 
 // If iOS declines a programmatic read, keep paste under the user's control.
 // The field also supports the system edit menu and external keyboards on iOS 15.
-void bruhs_enter_link(UIViewController *root, ScanCompletion completion) {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Pairing link"
-        message:@"Paste the link from Bruhs on your computer."
-        preferredStyle:UIAlertControllerStyleAlert];
+static void enterSecret(UIViewController *root, ScanCompletion completion, NSString *title,
+                        NSString *message, NSString *identifier, UIKeyboardType keyboard) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+        message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"Pairing link";
-        field.keyboardType = UIKeyboardTypeURL;
+        field.placeholder = title;
+        if (identifier) field.accessibilityIdentifier = identifier;
+        field.keyboardType = keyboard;
         field.autocorrectionType = UITextAutocorrectionTypeNo;
         field.autocapitalizationType = UITextAutocapitalizationTypeNone;
         field.secureTextEntry = YES;
@@ -197,4 +198,19 @@ void bruhs_enter_link(UIViewController *root, ScanCompletion completion) {
     [alert addAction:[UIAlertAction actionWithTitle:@"Review" style:UIAlertActionStyleDefault
         handler:^(__unused UIAlertAction *action) { completion(field.text, nil); }]];
     [root presentViewController:alert animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+}
+
+void bruhs_enter_link(UIViewController *root, ScanCompletion completion) {
+    enterSecret(root, completion, @"Pairing link", @"Paste the link from Bruhs on your computer.",
+                nil, UIKeyboardTypeURL);
+}
+
+void bruhs_enter_task_token(UIViewController *root, ScanCompletion completion) {
+    enterSecret(root, completion, @"Access token", @"Enter the access token from your task host.",
+                @"task-token", UIKeyboardTypeASCIICapable);
+}
+
+void bruhs_enter_relay_token(UIViewController *root, ScanCompletion completion) {
+    enterSecret(root, completion, @"Relay token", @"Enter the token for your private relay.",
+                @"relay-token", UIKeyboardTypeASCIICapable);
 }

@@ -14,7 +14,7 @@ use bruhs_ui::text::TextView;
 
 use crate::views::chat::desktop_markdown_style;
 
-use super::knowledge_storage::{self, attachment_path as knowledge_attachment_path};
+use super::knowledge_storage::{self, mime_guess_from_name};
 use super::library_pages_ui::LibraryPage;
 use super::record_picker_ui::RecordPickerTarget;
 use super::*;
@@ -1277,7 +1277,7 @@ impl Workspace {
             .attachments
             .iter()
             .map(|attachment| {
-                let path = knowledge_attachment_path(&attachment.id);
+                let id = attachment.id.clone();
                 div()
                     .id(("knowledge-attachment", element_key(&attachment.id)))
                     .rounded(px(4.0))
@@ -1286,8 +1286,10 @@ impl Workspace {
                     .cursor_pointer()
                     .hover(|element| element.bg(theme::fill_hover()))
                     .on_click(move |_event, _window, cx| {
-                        if let Some(path) = path.as_ref() {
-                            cx.open_with_system(path);
+                        if let Some(path) = crate::paths::knowledge_attachments_dir()
+                            .and_then(|dir| knowledge_storage::checked_attachment_path(&dir, &id))
+                        {
+                            cx.open_with_system(&path);
                         }
                     })
                     .child(
@@ -1983,24 +1985,6 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KB", bytes.to_f64_lossy() / 1_024.0)
     } else {
         format!("{bytes} B")
-    }
-}
-
-fn mime_guess_from_name(file_name: &str) -> &'static str {
-    match std::path::Path::new(file_name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_lowercase()
-        .as_str()
-    {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "pdf" => "application/pdf",
-        "md" => "text/markdown",
-        "txt" => "text/plain",
-        _ => "application/octet-stream",
     }
 }
 

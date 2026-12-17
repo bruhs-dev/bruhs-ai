@@ -1,0 +1,393 @@
+use super::*;
+use crate::companion::pages::{Connection, Drafts};
+use bruhs_models::{mobile::MobileDevice, Uuid};
+use std::sync::Arc;
+
+fn phone(write: bool, draft: &str) -> Session<Inbox> {
+    Session::new(inbox(write, draft), 390., 844.)
+}
+
+fn inbox(write: bool, draft: &str) -> Inbox {
+    let page: MobileThreadSnapshot = serde_json::from_value(serde_json::json!({
+        "thread":{"id":"test","title":"Test","project":"local","state":"idle","updated_at_ms":1},
+        "messages":[
+            {"index":5,"reference":"a","role":"user","at_ms":1,"text":"🍊","full_bytes":4,"byte_offset":0,"streaming":false},
+            {"index":6,"reference":"b","role":"assistant","at_ms":1,"text":"**Hi**\n\n日本語","full_bytes":17,"byte_offset":0,"streaming":false}
+        ],
+        "model":"","queued_prompts":0,"laptop_action_required":false
+    })).unwrap();
+    let mut second = page.thread.clone();
+    second.id = "other".into();
+    second.title = "Review the navigation changes".into();
+    let mut inbox = Inbox::new(vec![page.thread.clone(), second], Default::default()).unwrap();
+    inbox.pages.connection = Some(Connection {
+        host: "Test".into(),
+        terminal: None,
+        device: MobileDevice {
+            id: Uuid::from_u128(9),
+            name: "Test".into(),
+            scopes: std::iter::once(MobileScope::Read)
+                .chain(write.then_some(MobileScope::Prompt))
+                .collect(),
+            revoked: false,
+            expires_at_ms: i64::MAX,
+            last_seen_ms: None,
+        },
+        answer_files: None,
+        device_inputs: None,
+        open_web: None,
+        read: Arc::new(|_| panic!("message actions are local")),
+        model: None,
+        save_model: None,
+        save_pin: None,
+        appearance: None,
+        save_appearance: None,
+        saved: None,
+        submit: None,
+        drafts: Some(Drafts {
+            values: [("test".to_owned(), draft.to_owned())].into(),
+            save: Arc::new(|id, _| {
+                assert_eq!(id, "test");
+                Ok(())
+            }),
+        }),
+    });
+    inbox.opened = Some(0);
+    inbox.history = Some(History::Ready(Box::new(Transcript::new(
+        Arc::new(page),
+        inbox.mode,
+        true,
+        inbox.can_quote(),
+    ))));
+    inbox
+}
+
+fn target(ui: &Session<Inbox>, label: &str) -> Option<u64> {
+    let Control::Document { actions, .. } = &ui.node("history")?.control else {
+        return None;
+    };
+    actions
+        .iter()
+        .find(|a| a.name.starts_with(label))
+        .map(TextAction::id)
+}
+
+fn press(ui: &mut Session<Inbox>, label: &str) {
+    let id = target(ui, label).unwrap();
+    assert!(ui.input("history", Input::Open(id)));
+}
+
+#[test]
+fn phone_tablet_restores_drafts_and_resets_actions_on_switch() {
+    let mut ui = phone(true, "");
+    ui.resize(834., 1210.);
+    let Some(History::Ready(transcript)) = &ui.model().history else {
+        panic!("loaded thread");
+    };
+    let page = transcript.source().clone();
+    let mut other = page.clone();
+    other.thread = ui.model().threads[1].clone();
+    other.messages.clear();
+    assert!(ui.input("message", Input::Edit("local draft 🍊".into())));
+    press(&mut ui, "You,");
+    assert!(target(&ui, "Quote message").is_some());
+    assert!(ui.input("thread-sidebar", Input::Open(1)));
+    assert!(ui.node("message").is_none());
+    ui.dispatch(Action::Read(1, None, Some(Arc::new(other))));
+    assert_eq!(ui.take_focus(), Some("back"));
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        panic!("other composer");
+    };
+    assert!(value.is_empty());
+    assert!(ui.input("thread-sidebar", Input::Open(0)));
+    ui.dispatch(Action::Read(0, None, Some(Arc::new(page))));
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        panic!("original composer");
+    };
+    assert_eq!(value, "local draft 🍊");
+    assert!(target(&ui, "Quote message").is_none());
+}
+
+#[test]
+fn phone_composer_uses_the_loaded_model_and_names_provider_defaults() {
+    let mut inbox = inbox(true, "");
+    inbox.pages.connection.as_mut().unwrap().submit = Some(Arc::new(|_| panic!("display only")));
+    let Some(History::Ready(transcript)) = &inbox.history else {
+        panic!("loaded thread");
+    };
+    let mut page = transcript.source().clone();
+    let mut ui = Session::new(inbox, 834., 1210.);
+    for (catalog, loaded, label) in [
+        ("cursor/default", "cursor/default", "Cursor"),
+        ("cursor/default", "gpt-5.4", "GPT-5.4"),
+        ("gpt-5.4", "", "Bruhs"),
+    ] {
+        page.thread.model = catalog.into();
+        page.model = loaded.into();
+        ui.dispatch(Action::Read(0, None, Some(Arc::new(page.clone()))));
+        assert_eq!(
+            ui.node("thread-model").unwrap().control.name(),
+            format!("Thread model, {label}")
+        );
+    }
+}
+
+#[test]
+fn phone_empty_thread_respects_prompt_access_and_shows_the_provider() {
+    for (write, expected) in [(true, "What should we build?"), (false, "No messages yet")] {
+        let mut ui = phone(write, "");
+        let page: MobileThreadSnapshot = serde_json::from_value(serde_json::json!({
+            "thread":{"id":"test","title":"Test","project":"local","state":"idle","updated_at_ms":1},
+            "messages":[],"model":"cursor/default","queued_prompts":0,"laptop_action_required":false
+        }))
+        .unwrap();
+        ui.dispatch(Action::Read(0, None, Some(Arc::new(page))));
+        assert_eq!(ui.node("empty-title").unwrap().control.name(), expected);
+        assert_eq!(ui.node("empty-model").unwrap().control.name(), "Cursor");
+        assert!(ui.node("history").is_none());
+        assert_eq!(ui.node("message").is_some(), write);
+    }
+}
+
+#[test]
+fn phone_list_markers_use_their_visible_width_and_keep_copyable_spaces() {
+    let source = "- café 🍊\n\n9. **first**\n10. second";
+    let page: MobileThreadSnapshot = serde_json::from_value(serde_json::json!({
+        "thread":{"id":"test","title":"Test","project":"local","state":"idle","updated_at_ms":1},
+        "messages":[{"index":0,"reference":"list","role":"assistant","at_ms":1,
+            "text":source,"full_bytes":source.len(),"byte_offset":0,"streaming":false}],
+        "model":"","queued_prompts":0,"laptop_action_required":false
+    }))
+    .unwrap();
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let transcript = Transcript::new(Arc::new(page.clone()), mode, true, true);
+        let snapshot = transcript.snapshot();
+        let text = snapshot.text();
+        assert!(text.starts_with("• café 🍊\n9. first\n10. second"));
+        let runs = snapshot.runs();
+        for (label, indent, before) in [("•", 18, 0), ("9.", 28, 12), ("10.", 38, 4)] {
+            let run = runs
+                .iter()
+                .find(|r| &text[r.bytes.clone()] == label)
+                .unwrap();
+            let p = run.paragraph.unwrap();
+            assert_eq!(p.first_line_inset, Some(0));
+            assert_eq!(p.inset, indent, "{label} continuation");
+            assert_eq!(p.before, before);
+            assert_eq!(
+                run.style.foreground,
+                Some(peel::Rgb::from_hex(
+                    appearance::prose_for(mode).palette.text[3]
+                ))
+            );
+        }
+    }
+}
+
+#[test]
+fn message_actions_full_message_has_its_own_line_below_the_menu() {
+    let page: MobileThreadSnapshot = serde_json::from_value(serde_json::json!({
+        "thread":{"id":"test","title":"Test","project":"local","state":"idle","updated_at_ms":1},
+        "messages":[{"index":5,"reference":"a","role":"user","at_ms":1,"text":"🍊",
+            "full_bytes":8,"byte_offset":4,"streaming":false}],
+        "model":"","queued_prompts":0,"laptop_action_required":false
+    }))
+    .unwrap();
+    let transcript = Transcript::new(Arc::new(page), ThemeMode::Light, true, true);
+    let targets = &transcript.menu.targets;
+    let menu = targets.iter().find(|t| t.name.ends_with("ago")).unwrap();
+    let full = targets.iter().find(|t| t.name == "Full message 6").unwrap();
+    assert!(full.utf16.start > menu.utf16.end);
+    assert_eq!(transcript.snapshot().utf16_len(), full.utf16.end);
+    assert!(transcript.full_links().is_none());
+}
+
+#[test]
+fn message_actions_quote_source_after_emoji_preserve_draft_and_never_send() {
+    let mut ui = phone(true, "Draft");
+    let Control::Document { actions, text, .. } = &ui.node("history").unwrap().control else {
+        panic!()
+    };
+    let body = actions
+        .iter()
+        .find(|a| a.name.starts_with("Bruhs,"))
+        .unwrap();
+    let units: Vec<_> = text.text().encode_utf16().collect();
+    assert_eq!(
+        String::from_utf16(&units[body.utf16.clone()]).unwrap(),
+        "Hi\n日本語"
+    );
+    press(&mut ui, "Bruhs,");
+    let old = target(&ui, "Quote message").unwrap();
+    press(&mut ui, "Quote message");
+    assert_eq!(ui.take_focus(), Some("message"));
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(value, "Draft\n\n> **Hi**\n> \n> 日本語\n\n");
+    assert!(!ui.input("history", Input::Open(old)));
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn message_actions_read_access_only_allows_copy_and_supersedes_feedback() {
+    let mut ui = phone(false, "");
+    press(&mut ui, "You,");
+    assert!(target(&ui, "Quote message").is_none());
+    press(&mut ui, "Copy message");
+    let old = ui.take_requests().pop().unwrap().run().unwrap();
+    assert!(target(&ui, "Copied").is_some());
+    press(&mut ui, "Bruhs,");
+    press(&mut ui, "Copy message");
+    assert!(!ui.complete(old));
+    let current = ui.take_requests().pop().unwrap();
+    assert_eq!(current.delay(), Some(Duration::from_millis(1500)));
+    assert!(ui.complete(current.run().unwrap()));
+    assert!(target(&ui, "Copied").is_none());
+    assert!(ui.node("message").is_none());
+}
+
+#[test]
+fn message_actions_reject_oversized_quote_without_mutating_the_draft() {
+    let draft = "a".repeat(RESPONSE_BYTES - 10);
+    assert_eq!(quoted(&draft, "🍊").unwrap().len(), RESPONSE_BYTES);
+    assert!(quoted(&draft, "🍊!").is_none());
+    let mut ui = phone(true, &draft);
+    press(&mut ui, "Bruhs,");
+    press(&mut ui, "Quote message");
+    assert!(ui
+        .node("draft-mode")
+        .unwrap()
+        .control
+        .name()
+        .contains("32 KiB"));
+    let Control::Editor { value, .. } = &ui.node("message").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(*value, draft);
+    assert!(ui.take_requests().is_empty());
+}
+
+#[test]
+fn terminal_requires_permission_and_stops_when_closed() {
+    use crate::companion::pages::terminal::Feed;
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        task::Poll,
+    };
+    struct Example(Arc<AtomicBool>, bool);
+    impl Drop for Example {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    impl Feed for Example {
+        fn poll_frame(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> Poll<Result<Option<String>, crate::companion::paired::Failure>> {
+            if self.1 {
+                return Poll::Pending;
+            }
+            self.1 = true;
+            Poll::Ready(Ok(Some("synthetic terminal".into())))
+        }
+    }
+    for exit in ["denied", "back", "background", "pair", "disconnect"] {
+        let allowed = exit != "denied";
+        let stopped = Arc::new(AtomicBool::new(false));
+        let done = stopped.clone();
+        let mut model = inbox(false, "");
+        let connection = model.pages.connection.as_mut().unwrap();
+        connection.device.scopes.insert(MobileScope::TerminalInput);
+        if allowed {
+            connection.device.scopes.insert(MobileScope::Terminal);
+        }
+        connection.terminal = Some(Arc::new(move || Box::new(Example(done.clone(), false))));
+        let paired = crate::companion::paired::Paired::with_test_inbox(model);
+        let mut ui = Session::new(paired, 390., 844.);
+        assert_eq!(ui.node("view-terminal").is_some(), allowed);
+        if !allowed {
+            continue;
+        }
+        assert!(ui.input("view-terminal", Input::Activate));
+        ui.poll_local(|| {});
+        assert!(
+            matches!(&ui.node("terminal-screen").unwrap().control,Control::Document{text,..} if text.text()=="synthetic terminal")
+        );
+        assert!(ui.node("terminal-input").is_none() && ui.node("send").is_none());
+        assert!(!stopped.load(Ordering::SeqCst));
+        match exit {
+            "background" => ui.set_active(false),
+            "pair" => assert!(ui.open_url("bruhs://pair?url=review")),
+            "disconnect" => ui.dispatch(Action::Connection(
+                crate::companion::paired::Event::Disconnect,
+            )),
+            _ => assert!(ui.input("terminal-back", Input::Activate)),
+        }
+        assert!(
+            stopped.load(Ordering::SeqCst),
+            "terminal still subscribed after {exit}"
+        );
+        assert!(ui.node("terminal-screen").is_none());
+        if exit == "back" {
+            assert!(ui.node("history").is_some());
+        }
+    }
+}
+
+#[test]
+fn terminal_stale_screens_disappear_on_disconnect_and_revocation() {
+    use crate::companion::{pages::terminal::Feed, paired::Failure};
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        task::Poll,
+    };
+    struct Synthetic(usize, bool);
+    impl Feed for Synthetic {
+        fn poll_frame(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> Poll<Result<Option<String>, Failure>> {
+            if self.1 {
+                return Poll::Ready(Err(if self.0 == 0 {
+                    Failure::Unavailable
+                } else {
+                    Failure::Access
+                }));
+            }
+            self.1 = true;
+            Poll::Ready(Ok(Some("temporary".into())))
+        }
+    }
+    let mut model = inbox(true, "preserve draft");
+    let c = model.pages.connection.as_mut().unwrap();
+    c.device.scopes.insert(MobileScope::Terminal);
+    c.saved = Some(crate::companion::prompts::Saved::new(
+        vec![],
+        Arc::new(|_, _| Ok(())),
+    ));
+    let watches = AtomicUsize::new(0);
+    c.terminal = Some(Arc::new(move || {
+        Box::new(Synthetic(watches.fetch_add(1, Ordering::SeqCst), false))
+    }));
+    let mut ui = Session::new(model, 390., 844.);
+    assert!(ui.input("thread-options", Input::Activate));
+    assert!(ui.input("view-terminal", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.node("terminal-screen").is_some());
+    ui.poll_local(|| {});
+    assert!(ui.node("terminal-screen").is_none());
+    assert!(ui.input("terminal-retry", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.node("terminal-screen").is_some());
+    ui.poll_local(|| {});
+    assert!(ui.node("terminal-screen").is_none());
+    assert!(ui.node("terminal-retry").is_none());
+    assert!(
+        matches!(&ui.node("message").unwrap().control,Control::Editor{value,..} if value == "preserve draft")
+    );
+}
+
+#[path = "message_tests/terminal.rs"]
+mod terminal;

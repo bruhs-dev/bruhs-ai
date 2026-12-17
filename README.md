@@ -11,7 +11,7 @@ data stays on your machine.
 ## Install
 
 Download the latest build from [bruhs.ai/download](https://bruhs.ai/download)
-(or [GitHub Releases](https://github.com/bryantleft/bruhs-ai/releases/latest)):
+(or [GitHub Releases](https://github.com/bruhs-dev/bruhs-ai/releases/latest)):
 
 - **macOS (Apple silicon, macOS 13+)** — Open the signed `.dmg` and drag Bruhs to Applications. Updates automatically from Settings.
 - **Windows (x64)** — Run `Bruhs-Windows-x64-Setup.exe`. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and [Visual C++ x64 runtime](https://aka.ms/vc14/vc_redist.x64.exe) if needed.
@@ -20,7 +20,7 @@ Download the latest build from [bruhs.ai/download](https://bruhs.ai/download)
 Or copy this prompt into your AI agent to download and verify it for you:
 
 ```text
-Install bruhs from https://github.com/bryantleft/bruhs-ai/releases/latest. Detect my OS and CPU architecture, download the matching release package and SHA256SUMS (macOS arm64 DMG, Windows x64 Setup EXE, or Ubuntu 24.04 x64 .deb), verify the SHA-256 checksum, and walk me through installing it. If no prebuilt package matches my machine, offer to build from source instead.
+Install bruhs from https://github.com/bruhs-dev/bruhs-ai/releases/latest. Detect my OS and CPU architecture, download the matching release package and SHA256SUMS (macOS arm64 DMG, Windows x64 Setup EXE, or Ubuntu 24.04 x64 .deb), verify the SHA-256 checksum, and walk me through installing it. If no prebuilt package matches my machine, offer to build from source instead.
 ```
 
 Sign in to Claude Code (`claude auth login`) or Codex (`codex login`) first —
@@ -42,7 +42,7 @@ Requires the Rust toolchain in `rust-toolchain.toml` and a signed-in agent CLI
 (`claude` or `codex`).
 
 ```sh
-git clone https://github.com/bryantleft/bruhs-ai && cd bruhs-ai
+git clone https://github.com/bruhs-dev/bruhs-ai && cd bruhs-ai
 scripts/dev.sh
 ```
 

@@ -223,6 +223,27 @@ fn default_preferences_id() -> String {
 }
 
 impl SchedulingPreferences {
+    /// Adjust the primary working window while keeping at least 15 minutes
+    /// between its boundaries. The other availability rules are unchanged.
+    pub fn adjust_availability(&mut self, start: bool, delta: i16, now_ms: i64) -> bool {
+        let Some(rule) = self.availability.first_mut() else {
+            return false;
+        };
+        if start {
+            rule.start_minute = rule
+                .start_minute
+                .saturating_add_signed(delta)
+                .min(rule.end_minute.saturating_sub(15));
+        } else {
+            rule.end_minute = rule
+                .end_minute
+                .saturating_add_signed(delta)
+                .clamp(rule.start_minute.saturating_add(15).min(1_440), 1_440);
+        }
+        self.updated_at_ms = now_ms;
+        true
+    }
+
     pub fn add_link(&mut self, link: SchedulingLink, now_ms: i64) {
         let mut link = link;
         let base_slug = link.slug.clone();
@@ -310,16 +331,34 @@ impl SchedulingPreferences {
         duration_minutes: u16,
         offset_at: impl Fn(i64) -> i32 + Copy,
     ) -> Option<(i64, i64)> {
-        let duration_ms = i64::from(duration_minutes.max(15)) * MINUTE_MS;
-        let step_ms = 15 * MINUTE_MS;
-        let mut busy = events
-            .iter()
-            .map(|event| {
+        self.first_slot_between_busy_intervals(
+            events.iter().map(|event| {
                 (
                     EpochMs::saturating_from_f64(event.start_at_ms).as_millis(),
                     EpochMs::saturating_from_f64(event.end_at_ms).as_millis(),
                 )
-            })
+            }),
+            from_ms,
+            through_ms,
+            duration_minutes,
+            offset_at,
+        )
+    }
+
+    /// Use the same availability rules for clients holding only the UTC
+    /// start and end of each busy interval, in milliseconds.
+    pub fn first_slot_between_busy_intervals(
+        &self,
+        intervals: impl IntoIterator<Item = (i64, i64)>,
+        from_ms: i64,
+        through_ms: i64,
+        duration_minutes: u16,
+        offset_at: impl Fn(i64) -> i32 + Copy,
+    ) -> Option<(i64, i64)> {
+        let duration_ms = i64::from(duration_minutes.max(15)) * MINUTE_MS;
+        let step_ms = 15 * MINUTE_MS;
+        let mut busy = intervals
+            .into_iter()
             .filter(|(start, end)| end > start && *end > from_ms && *start < through_ms)
             .collect::<Vec<_>>();
         busy.sort_unstable_by_key(|(start, _)| *start);

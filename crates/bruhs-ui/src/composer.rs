@@ -10,11 +10,11 @@ use bruhs_models::agent::AgentProvider;
 use bruhs_models::logic::context_meter::ContextReading;
 use gpui::{prelude::*, *};
 
-pub const CHAT_COMPOSER_RADIUS_PX: f32 = 16.0;
-pub const CHAT_COMPOSER_RING_OPACITY: f32 = 0.12;
+pub const CHAT_COMPOSER_RADIUS_PX: f32 = crate::tokens::CHAT_COMPOSER_RADIUS as f32;
+pub const CHAT_COMPOSER_RING_OPACITY: f32 = crate::tokens::CHAT_COMPOSER_RING_PERCENT as f32 / 100.;
 /// Web `focus-within:inset-ring-persimmon-400/50` on the composer surface.
 pub const CHAT_COMPOSER_FOCUS_RING_OPACITY: f32 = 0.50;
-pub const CHAT_COMPOSER_INPUT_INSET_PX: f32 = 14.0;
+pub const CHAT_COMPOSER_INPUT_INSET_PX: f32 = crate::tokens::CHAT_COMPOSER_INPUT_INSET as f32;
 const CHAT_COMPOSER_INPUT_BOTTOM_PADDING_PX: f32 = 2.0;
 /// The composer surface's border. The web rings it with an inset ring, which
 /// takes no space, so the field's padding gives this back.

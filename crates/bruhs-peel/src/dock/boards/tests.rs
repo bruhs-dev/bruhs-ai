@@ -1,0 +1,607 @@
+use super::*;
+use peel::{Input, Session};
+use std::sync::Mutex;
+
+const FIRST: &str = "/fixture/first";
+const SECOND: &str = "/fixture/second";
+
+#[derive(Default)]
+struct Memory {
+    boards: BTreeMap<String, PortableBoard>,
+    attempts: Vec<u64>,
+    lists: Vec<String>,
+    checked: Vec<Vec<board::Source>>,
+    source_result: Option<Vec<board::Source>>,
+    refuse_save: bool,
+    refuse_copy: bool,
+}
+
+#[derive(Clone, Default)]
+struct Store(Arc<Mutex<Memory>>);
+
+struct Writer {
+    store: Store,
+    id: String,
+}
+
+impl BoardSave for Writer {
+    fn put_asset(&self, _: &board::Asset, _: &board::AssetPayload) -> Result<(), String> {
+        panic!("unexpected asset write")
+    }
+
+    fn save(&self, document: Arc<BoardDocument>) -> Result<(), String> {
+        let mut db = self.store.0.lock().unwrap();
+        assert_eq!(document.id, self.id);
+        assert_eq!(
+            document.project_path,
+            db.boards[&self.id].board.project_path
+        );
+        db.attempts.push(document.revision);
+        if db.refuse_save {
+            return Err("Synthetic save failure".into());
+        }
+        db.boards
+            .get_mut(&self.id)
+            .unwrap()
+            .board
+            .clone_from(&document);
+        drop(db);
+        Ok(())
+    }
+}
+
+impl BoardStorage for Store {
+    fn check_sources(
+        &self,
+        project: &str,
+        sources: Vec<board::Source>,
+    ) -> Result<Vec<board::Source>, String> {
+        assert_eq!(project, FIRST);
+        let mut db = self.0.lock().unwrap();
+        db.checked.push(sources.clone());
+        Ok(db.source_result.take().unwrap_or(sources))
+    }
+
+    fn list(&self, project: &str) -> Result<Vec<BoardSummary>, String> {
+        let mut db = self.0.lock().unwrap();
+        db.lists.push(project.to_owned());
+        Ok(db
+            .boards
+            .values()
+            .filter(|data| data.board.project_path == project)
+            .map(|data| data.board.summary())
+            .collect())
+    }
+
+    fn open(&self, project: &str, id: &str) -> Result<OpenedBoard, String> {
+        let data = self.0.lock().unwrap().boards[id].clone();
+        assert_eq!(project, data.board.project_path);
+        Ok(OpenedBoard {
+            data: Arc::new(data),
+            writer: Some(Arc::new(Writer {
+                store: self.clone(),
+                id: id.to_owned(),
+            })),
+        })
+    }
+
+    fn create(&self, project: &str, board: PortableBoard) -> Result<OpenedBoard, String> {
+        assert_eq!(project, board.board.project_path);
+        let id = board.board.id.clone();
+        {
+            let mut db = self.0.lock().unwrap();
+            if db.refuse_copy {
+                return Err("Synthetic copy failure".into());
+            }
+            assert!(db.boards.insert(id.clone(), board).is_none());
+            drop(db);
+        }
+        self.open(project, &id)
+    }
+}
+
+fn finish(ui: &mut Session<Sidebar>) {
+    let mut jobs = ui
+        .take_requests()
+        .into_iter()
+        .filter(|j| j.delay().is_none());
+    let result = jobs.next().expect("expected board work").run().unwrap();
+    assert!(jobs.next().is_none());
+    assert!(ui.complete(result));
+}
+
+fn press(ui: &mut Session<Sidebar>, key: Key) {
+    assert!(ui.input(key, Input::Activate), "{key}");
+}
+
+fn launch(ui: &mut Session<Sidebar>) {
+    press(ui, "apps");
+    assert!(ui.input("apps-list", Input::Open(8)));
+}
+
+fn open() -> (Session<Sidebar>, Store) {
+    with_sources(Vec::new())
+}
+
+fn with_sources(sources: Vec<board::Source>) -> (Session<Sidebar>, Store) {
+    let store = Store::default();
+    let mut initial = BoardDocument::empty(
+        bruhs_models::Uuid::new_v4().to_string(),
+        FIRST.into(),
+        "Original".into(),
+        1,
+    );
+    initial.agent_read = true;
+    for source in sources {
+        initial.sources.insert(source.id.clone(), source);
+    }
+    {
+        let mut db = store.0.lock().unwrap();
+        db.boards.insert(
+            initial.id.clone(),
+            PortableBoard {
+                board: initial,
+                payloads: BTreeMap::new(),
+            },
+        );
+        db.refuse_save = true;
+    }
+    let mut model = Sidebar::fixture();
+    for (thread, path) in [("thread-0", FIRST), ("thread-4", SECOND)] {
+        let entry = model.threads.get_mut(thread).unwrap();
+        entry.project = Some(model.projects.len());
+        entry.reply.set_project_path(Some(path.into()));
+        model.projects.push(crate::projects::Project {
+            name: thread.into(),
+            path: path.into(),
+        });
+    }
+    let first_project = model.threads["thread-0"].project;
+    let same_project = model.threads.get_mut("thread-8").unwrap();
+    same_project.project = first_project;
+    same_project.reply.set_project_path(Some(FIRST.into()));
+    model.dock.boards.storage = Some(Arc::new(store.clone()));
+    let mut ui = Session::new(model, 1200., 820.);
+    launch(&mut ui);
+    finish(&mut ui);
+    press(&mut ui, "board-list");
+    finish(&mut ui);
+    assert!(ui.node(SURFACE).is_some());
+    (ui, store)
+}
+
+fn document(ui: &Session<Sidebar>) -> &BoardDocument {
+    ui.model()
+        .dock
+        .boards
+        .seat
+        .as_ref()
+        .unwrap()
+        .input
+        .editor
+        .document()
+}
+
+fn draw(ui: &mut Session<Sidebar>, x: f64) {
+    press(ui, "board-rectangle");
+    for event in [
+        DrawEvent::Press {
+            x,
+            y: 32.,
+            shift: false,
+            pan: false,
+            clicks: 1,
+        },
+        DrawEvent::Drag { x: x + 40., y: 80. },
+        DrawEvent::Release { x: x + 48., y: 88. },
+    ] {
+        ui.dispatch(edit(Command::Draw(event)));
+    }
+}
+
+fn command(ui: &mut Session<Sidebar>, op: Op) {
+    press(ui, "board-tools");
+    assert!(ui.input("board-command-search", Input::Edit(op.label().into())));
+    press(ui, "board-command-search");
+}
+
+fn failed() -> (Session<Sidebar>, Store) {
+    let (mut ui, store) = open();
+    draw(&mut ui, 32.);
+    assert!(!ui.input("board-back", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.model().dock.boards.fault.is_some());
+    assert_eq!(document(&ui).revision, 1);
+    assert_eq!(store.0.lock().unwrap().attempts, [1]);
+    assert_eq!(ui.node("board-status").unwrap().control.name(), "Unsaved");
+    (ui, store)
+}
+
+#[test]
+fn whiteboard_retry_requires_explicit_action_and_persists_the_latest_edit() {
+    let (mut ui, store) = failed();
+    draw(&mut ui, 192.);
+    assert_eq!(document(&ui).revision, 2);
+    assert!(ui.model().dock.boards.fault.is_some());
+    assert!(ui.take_requests().into_iter().all(|j| j.delay().is_some()));
+    assert!(!ui.input("board-back", Input::Activate));
+    let latest = document(&ui).clone();
+    for op in [Op::NewBoard, Op::AllBoards] {
+        ui.dispatch(edit(Command::Run(Tool::Action(op))));
+        assert!(!ui.model().dock.boards.busy);
+        assert_eq!(document(&ui), &latest);
+    }
+    store.0.lock().unwrap().refuse_save = false;
+    command(&mut ui, Op::Save);
+    assert!(!ui.input("board-back", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.model().dock.boards.fault.is_none());
+    assert!(ui.model().dock.boards.can_replace());
+    assert_eq!(ui.node("board-status").unwrap().control.name(), "Saved");
+    let db = store.0.lock().unwrap();
+    assert_eq!(db.attempts, [1, 2]);
+    assert_eq!(db.boards[&latest.id].board, latest);
+}
+
+#[test]
+fn whiteboard_failed_save_copy_preserves_the_original_until_a_private_copy_succeeds() {
+    let (mut ui, store) = failed();
+    let dirty = document(&ui).clone();
+    store.0.lock().unwrap().refuse_copy = true;
+    command(&mut ui, Op::SaveCopy);
+    finish(&mut ui);
+    assert!(ui.model().dock.boards.fault.is_some());
+    assert!(!ui.model().dock.boards.can_replace());
+    assert_eq!(document(&ui), &dirty);
+    store.0.lock().unwrap().refuse_copy = false;
+    command(&mut ui, Op::SaveCopy);
+    finish(&mut ui);
+    let recovered = document(&ui);
+    assert_ne!(recovered.id, dirty.id);
+    assert_eq!(recovered.project_path, FIRST);
+    assert_eq!(recovered.shapes, dirty.shapes);
+    assert!(!recovered.agent_read);
+    assert!(ui.model().dock.boards.fault.is_none());
+    assert!(ui.model().dock.boards.can_replace());
+    let db = store.0.lock().unwrap();
+    assert_eq!(db.attempts, [1]);
+    assert_eq!(db.boards.len(), 2);
+    assert_eq!(&db.boards[&recovered.id].board, recovered);
+    let original = db.boards[&dirty.id].board.clone();
+    drop(db);
+    assert!(original.shapes.is_empty());
+    assert!(original.agent_read);
+}
+
+#[test]
+fn whiteboard_switching_chat_projects_cannot_replace_an_unsaved_board() {
+    let (mut ui, store) = failed();
+    let dirty = document(&ui).clone();
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(4));
+    assert_eq!(ui.model().current, "thread-4");
+    launch(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, FIRST);
+    assert_eq!(document(&ui), &dirty);
+    assert!(ui.model().dock.boards.fault.is_some());
+    assert_eq!(store.0.lock().unwrap().lists, [FIRST]);
+    assert!(ui.node(SURFACE).is_none());
+    assert!(ui.node("board-tools").is_none());
+    assert_eq!(ui.take_focus(), Some("board-chat"));
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(0));
+    launch(&mut ui);
+    assert!(ui.node(SURFACE).is_some());
+    assert_eq!(document(&ui), &dirty);
+    store.0.lock().unwrap().refuse_save = false;
+    command(&mut ui, Op::Save);
+    finish(&mut ui);
+    press(&mut ui, "board-chat");
+    ui.dispatch(Action::Open(4));
+    launch(&mut ui);
+    finish(&mut ui);
+    assert_eq!(ui.model().dock.boards.project, SECOND);
+    assert!(ui.model().dock.boards.seat.is_none());
+    let db = store.0.lock().unwrap();
+    assert_eq!(db.lists, [FIRST, SECOND]);
+    assert_eq!(db.boards[&dirty.id].board, dirty);
+}
+
+#[test]
+fn clipboard_paste_uses_snapshot_and_retains_drawing_during_save() {
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    let text = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let write = text.clone();
+    ui.set_clipboard_writer(move |s| {
+        *write.borrow_mut() = s.into();
+        true
+    });
+    ui.set_clipboard_reader(move || Some(text.borrow().clone()));
+    draw(&mut ui, 32.);
+    let retained = ui
+        .model()
+        .dock
+        .boards
+        .seat
+        .as_ref()
+        .unwrap()
+        .drawing
+        .as_ref()
+        .unwrap()
+        .items
+        .clone();
+    finish(&mut ui);
+    assert!(Arc::ptr_eq(
+        &retained,
+        &ui.model()
+            .dock
+            .boards
+            .seat
+            .as_ref()
+            .unwrap()
+            .drawing
+            .as_ref()
+            .unwrap()
+            .items
+    ));
+    command(&mut ui, Op::SelectAll);
+    command(&mut ui, Op::Copy);
+    command(&mut ui, Op::Paste);
+    finish(&mut ui);
+    assert_eq!(document(&ui).shapes.len(), 2);
+    press(&mut ui, "board-chat");
+    finish(&mut ui);
+    assert!(ui.node(SURFACE).is_none());
+    assert_eq!(store.0.lock().unwrap().attempts, [1, 2]);
+    launch(&mut ui);
+    assert_eq!(document(&ui).shapes.len(), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn file_dialog_roundtrip_creates_a_private_copy_only_after_confirmation() {
+    let (mut ui, store) = open();
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("copy.bruhs-board.json");
+    command(&mut ui, Op::ExportJson);
+    let prompt = ui.take_file_prompt().unwrap();
+    assert_eq!(prompt.suggested_name, Some("whiteboard.bruhs-board.json"));
+    assert!(ui.complete(prompt.finish(Ok(vec![path.clone()])).unwrap()));
+    finish(&mut ui);
+    assert!(path.is_file());
+    let original = document(&ui).clone();
+    for accept in [false, true] {
+        command(&mut ui, Op::Import);
+        let prompt = ui.take_file_prompt().unwrap();
+        assert_eq!(prompt.suggested_name, None);
+        assert!(ui.complete(prompt.finish(Ok(vec![path.clone()])).unwrap()));
+        finish(&mut ui);
+        assert_eq!(ui.take_focus(), Some("board-import-cancel"));
+        assert_eq!(&original, document(&ui));
+        assert_eq!(store.0.lock().unwrap().boards.len(), 1);
+        if accept {
+            press(&mut ui, "board-import-accept");
+            finish(&mut ui);
+        } else {
+            press(&mut ui, "board-import-cancel");
+            assert!(!ui.model().dock.boards.editing());
+        }
+    }
+    assert_ne!(document(&ui).id, original.id);
+    assert!(!document(&ui).agent_read);
+    assert_eq!(store.0.lock().unwrap().boards.len(), 2);
+}
+
+fn thread_link(id: &str) -> board::BoardLink {
+    board::BoardLink::Thread { id: id.into() }
+}
+
+fn linked() -> (Session<Sidebar>, Store) {
+    let (mut ui, store) = open();
+    store.0.lock().unwrap().refuse_save = false;
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    for target in ["thread-4", "thread-8"] {
+        command(&mut ui, Op::Link);
+        assert_eq!(ui.take_focus(), Some("board-link-types"));
+        assert!(ui.input("board-link-types", Input::Down));
+        press(&mut ui, "board-link-types");
+        assert_eq!(ui.take_focus(), Some("board-dialog-field"));
+        assert!(ui.input("board-dialog-field", Input::Edit(target.into())));
+        press(&mut ui, "board-dialog-field");
+        assert_eq!(ui.take_focus(), Some(SURFACE));
+        finish(&mut ui);
+    }
+    let doc = document(&ui);
+    assert_eq!(
+        doc.shapes.values().next().unwrap().links,
+        [thread_link("thread-4"), thread_link("thread-8")]
+    );
+    let db = store.0.lock().unwrap();
+    assert_eq!(db.attempts, [1, 2, 3]);
+    assert_eq!(&db.boards[&doc.id].board, doc);
+    drop(db);
+    (ui, store)
+}
+
+fn list_actions(ui: &Session<Sidebar>, list: Key) -> BTreeMap<u64, Action> {
+    let peel::Control::List { rows, activate, .. } = &ui.node(list).unwrap().control else {
+        panic!("expected list")
+    };
+    rows.items()
+        .iter()
+        .map(|row| (row.id, activate(row.id)))
+        .collect()
+}
+
+fn target_id(ui: &Session<Sidebar>, thread: &str) -> u64 {
+    let peel::Control::List { rows, .. } = &ui.node("board-link-list").unwrap().control else {
+        panic!("expected selection links")
+    };
+    let label = thread_link(thread).label();
+    rows.items()
+        .iter()
+        .find(|item| item.label.as_ref() == label)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn whiteboard_link_targets_save_and_open_only_the_chosen_project_thread() {
+    let (mut ui, store) = linked();
+    press(&mut ui, "board-links");
+    assert_eq!(ui.take_focus(), Some("board-link-list"));
+    let old = target_id(&ui, "thread-8");
+    let delayed = list_actions(&ui, "board-link-list").remove(&old).unwrap();
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    assert_eq!(ui.model().current, "thread-0");
+    press(&mut ui, "board-links");
+    assert_ne!(old, target_id(&ui, "thread-8"));
+    assert!(!ui.input("board-link-list", Input::Open(old)));
+    ui.dispatch(delayed);
+    assert!(ui.node("board-link-list").is_some());
+    let other = target_id(&ui, "thread-4");
+    assert!(ui.input("board-link-list", Input::Open(other)));
+    assert_eq!(ui.model().current, "thread-0");
+    assert!(ui.node("board-notice").is_some());
+    assert_eq!(ui.take_focus(), Some(SURFACE));
+    press(&mut ui, "board-links");
+    let target = target_id(&ui, "thread-8");
+    assert!(ui.input("board-link-list", Input::Open(target)));
+    assert_eq!(ui.model().current, "thread-8");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.node(SURFACE).is_none());
+    assert_eq!(store.0.lock().unwrap().attempts, [1, 2, 3]);
+}
+
+#[test]
+fn whiteboard_delayed_link_click_cannot_execute_a_command_in_another_dialog() {
+    let (mut ui, _) = linked();
+    press(&mut ui, "board-links");
+    let id = target_id(&ui, "thread-8");
+    let delayed = list_actions(&ui, "board-link-list").remove(&id).unwrap();
+    press(&mut ui, "board-dialog-cancel");
+    press(&mut ui, "board-tools");
+    let mut commands = list_actions(&ui, "board-commands");
+    ui.dispatch(delayed);
+    assert!(
+        ui.node("board-commands").is_some(),
+        "a cancelled link click ran a board command"
+    );
+    assert!(ui.dismiss_dialog());
+    press(&mut ui, "board-links");
+    if let Some(stale_command) = commands.remove(&target_id(&ui, "thread-8")) {
+        ui.dispatch(stale_command);
+    }
+    assert!(ui.node("board-link-list").is_some());
+    assert_eq!(ui.model().current, "thread-0");
+}
+
+#[test]
+fn whiteboard_leaves_unbound_shortcuts_to_the_window() {
+    let (mut ui, _) = linked();
+    let shortcut = |key: &str| DrawEvent::Key {
+        key: key.into(),
+        primary: true,
+        shift: false,
+    };
+    assert!(!ui.draw_input(SURFACE, shortcut("f")));
+    assert!(ui.draw_input(SURFACE, shortcut("k")));
+    assert!(ui.node("board-commands").is_some());
+}
+
+#[test]
+fn whiteboard_link_activation_rechecks_the_selected_shape() {
+    let (mut ui, _) = linked();
+    press(&mut ui, "board-select");
+    for input in [
+        DrawEvent::Press {
+            x: 420.,
+            y: 180.,
+            shift: false,
+            pan: false,
+            clicks: 1,
+        },
+        DrawEvent::Release { x: 420., y: 180. },
+    ] {
+        assert!(ui.draw_input(SURFACE, input));
+    }
+    assert!(ui.node("board-links").is_none());
+    ui.dispatch(edit(Command::Follow(thread_link("thread-8"))));
+    assert!(ui.node(SURFACE).is_some());
+    assert_eq!(ui.model().current, "thread-0");
+}
+
+fn source(id: &str, stale: bool) -> board::Source {
+    board::Source {
+        id: id.into(),
+        path: format!("docs/{id}.mmd"),
+        sha256: "ab".repeat(32),
+        mermaid: Some("flowchart TB\nA --> B".into()),
+        stale,
+    }
+}
+
+#[test]
+fn whiteboard_source_check_saves_only_changed_stale_flags_in_one_revision() {
+    let original = [source("first", false), source("second", true)];
+    let (mut ui, store) = with_sources(original.to_vec());
+    store.0.lock().unwrap().refuse_save = false;
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    let mut expected = document(&ui).clone();
+    command(&mut ui, Op::RefreshSources);
+    assert!(ui.model().dock.boards.busy);
+    finish(&mut ui);
+    assert_eq!(document(&ui), &expected);
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(store.0.lock().unwrap().attempts, [1]);
+    let mut drifted = source("first", true);
+    drifted.path = "another.mmd".into();
+    drifted.sha256 = "cd".repeat(32);
+    drifted.mermaid = None;
+    store.0.lock().unwrap().source_result = Some(vec![source("second", false), drifted]);
+    command(&mut ui, Op::RefreshSources);
+    finish(&mut ui);
+    expected.revision += 1;
+    expected.updated_at_ms = document(&ui).updated_at_ms;
+    expected.sources.get_mut("first").unwrap().stale = true;
+    expected.sources.get_mut("second").unwrap().stale = false;
+    assert_eq!(document(&ui), &expected);
+    finish(&mut ui);
+    assert!(ui.model().dock.boards.can_replace());
+    let db = store.0.lock().unwrap();
+    assert_eq!(db.checked, [original.to_vec(), original.to_vec()]);
+    assert_eq!(db.attempts, [1, 2]);
+    assert_eq!(db.boards[&expected.id].board, expected);
+}
+
+#[test]
+fn whiteboard_source_check_rejects_wrong_revision_board_and_unknown_source_without_partial_edits() {
+    let (mut ui, store) = with_sources(vec![source("first", false)]);
+    store.0.lock().unwrap().refuse_save = false;
+    let previous = document(&ui).revision;
+    draw(&mut ui, 32.);
+    finish(&mut ui);
+    let before = document(&ui).clone();
+    for (id, revision) in [
+        (before.id.clone(), previous),
+        (bruhs_models::Uuid::new_v4().to_string(), before.revision),
+    ] {
+        let result = jobs::ResultData::Sources(id, revision, vec![source("first", true)]);
+        ui.dispatch(edit(Command::Finished(Ok(Arc::new(result)))));
+        assert_eq!(document(&ui), &before);
+        assert!(ui.node("board-notice").is_some());
+        assert!(ui.take_requests().is_empty());
+    }
+    store.0.lock().unwrap().source_result =
+        Some(vec![source("first", true), source("missing", true)]);
+    command(&mut ui, Op::RefreshSources);
+    finish(&mut ui);
+    assert_eq!(document(&ui), &before);
+    assert!(ui.node("board-notice").is_some());
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(store.0.lock().unwrap().attempts, [1]);
+}

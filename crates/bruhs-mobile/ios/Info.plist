@@ -35,7 +35,7 @@
 					<key>UISceneConfigurationName</key>
 					<string>Default Configuration</string>
 					<key>UISceneDelegateClassName</key>
-					<string>GPUIIosSceneDelegate</string>
+					<string>PeelSceneDelegate</string>
 				</dict>
 			</array>
 		</dict>

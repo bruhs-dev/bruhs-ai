@@ -19,13 +19,14 @@ use bruhs_models::logic::commands::COMPACT_UNAVAILABLE;
 use bruhs_models::logic::composer_text::{
     approaching_message_limit_hint, exceeds_message_limit_with, paste_summary, MESSAGE_LIMIT_HINT,
 };
-use bruhs_models::logic::context_chip::{extra_limit_chars, join_drafts, ContextChip};
+use bruhs_models::logic::context_chip::extra_limit_chars;
 use bruhs_models::logic::context_meter::ContextReading;
 use bruhs_models::logic::follow_up::{
     action_enabled_for, action_label, action_title, composer_action, ComposerAction,
 };
 use bruhs_models::logic::queue::QueuedPrompt;
 use bruhs_models::logic::run_place::WorkspaceChoice;
+pub use bruhs_models::logic::saved_prompt::{stash_preview, StashEntry, STASH_PREVIEW_CHARS};
 
 use super::{
     composer_input_disabled_like_web, composer_input_tab_index_like_web, element_key, title_rename,
@@ -68,7 +69,7 @@ pub const CHAT_COMPOSER_FOOTER_GAP_PX: f32 = 8.0;
 pub const CHAT_COMPOSER_CHIP_GAP_PX: f32 = 4.0;
 pub const CHAT_COMPOSER_PAGE_X_PADDING_PX: f32 = 20.0;
 pub const CHAT_COMPOSER_BOTTOM_PADDING_PX: f32 = 12.0;
-pub const CHAT_HERO_TEXT_SIZE_PX: f32 = 20.0;
+pub const CHAT_HERO_TEXT_SIZE_PX: f32 = bruhs_ui::tokens::CHAT_HERO_SIZE as f32;
 pub const CHAT_HERO_BOTTOM_MARGIN_PX: f32 = 24.0;
 
 // Chips (web composer actions: `h-control rounded-grape text-label-sm`).
@@ -104,12 +105,9 @@ const COMPOSER_PANEL_BODY_PADDING_PX: f32 = 8.0;
 /// Web `text-label-sm` rows and section headings in the panels.
 const COMPOSER_PANEL_TEXT_PX: f32 = 12.0;
 pub const MENU_ROW_TEXT_SIZE_PX: f32 = 12.0;
-pub const STASH_PREVIEW_CHARS: usize = 80;
 
 pub const CHAT_INPUT_PLACEHOLDER: &str = bruhs_models::logic::commands::COMPOSER_PLACEHOLDER;
-pub const CHAT_HERO_PROJECT_PREFIX: &str = "What should we build in ";
-pub const CHAT_HERO_PROJECT_SUFFIX: &str = "?";
-pub const CHAT_HERO_GENERAL: &str = "What should we build?";
+pub use bruhs_ui::tokens::{CHAT_HERO_GENERAL, CHAT_HERO_PROJECT_PREFIX, CHAT_HERO_PROJECT_SUFFIX};
 pub const CHAT_STASH_EMPTY: &str = "No saved prompts";
 
 /// Where the composer sits: centered under the hero heading on an empty
@@ -305,31 +303,9 @@ struct HeaderToggle {
     badge: Option<usize>,
 }
 
-/// A reusable prompt saved from the composer.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct StashEntry {
-    pub id: String,
-    pub text: String,
-    pub at_ms: EpochMs,
-    pub source_thread: Option<String>,
-    /// Chips whose labels sit in `text`.
-    pub chips: Vec<ContextChip>,
-}
-
 /// Web `model_label` (see `bruhs_models::agent::model_label`).
 pub fn model_label(model_id: &str) -> String {
     bruhs_models::agent::model_label(model_id)
-}
-
-/// Web `stash_preview`: first line, cut to `max` chars with an ellipsis.
-pub fn stash_preview(text: &str, max: usize) -> String {
-    let first = text.lines().next().unwrap_or("").trim();
-    if first.chars().count() <= max {
-        return first.to_string();
-    }
-    let mut out: String = first.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
 }
 
 /// Web `restore_into_draft`: a stashed prompt joins a non-empty draft on a
@@ -903,7 +879,10 @@ impl ChatView {
         let (label, selector) = if clear_project {
             ("or start without a project", "desktop-chat-hero-no-project")
         } else {
-            ("Choose a project", "desktop-chat-hero-choose-project")
+            (
+                bruhs_ui::tokens::CHAT_CHOOSE_PROJECT,
+                "desktop-chat-hero-choose-project",
+            )
         };
         let button = div()
             .id(selector)
@@ -3140,15 +3119,13 @@ impl ChatView {
 
     fn save_current_prompt(&mut self, cx: &mut Context<'_, Self>) -> bool {
         let text = self.input_state.read(cx).value().to_string();
-        if text.trim().is_empty() {
-            return false;
-        }
-        let entry = StashEntry {
-            id: bruhs_models::Uuid::new_v4().to_string(),
+        let Some(entry) = StashEntry::capture(
             text,
-            at_ms: EpochMs::now(),
-            source_thread: self.thread_id.clone(),
-            chips: self.context_chips.clone(),
+            self.thread_id.clone(),
+            &self.context_chips,
+            EpochMs::now(),
+        ) else {
+            return false;
         };
         self.stash.insert(0, entry.clone());
         cx.emit(ChatViewEvent::SavePrompt(entry));
@@ -3160,18 +3137,8 @@ impl ChatView {
         let Some(entry) = self.stash.iter().find(|entry| entry.id == id) else {
             return;
         };
-        let mut copied_chips = entry.chips.clone();
-        for chip in &mut copied_chips {
-            chip.id = bruhs_models::Uuid::new_v4().to_string();
-        }
         let draft = self.input_state.read(cx).value().to_string();
-        let (next, chips) = join_drafts(
-            &draft,
-            &self.context_chips,
-            &entry.text,
-            &copied_chips,
-            false,
-        );
+        let (next, chips) = entry.insert_into(&draft, &self.context_chips);
         self.install_chips(&next, chips, next.len(), window, cx);
         self.stash_open = false;
         self.focus_composer(window, cx);

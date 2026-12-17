@@ -867,7 +867,7 @@ pub enum AppUpdateState {
 }
 
 /// The GitHub repository releases come from.
-pub const RELEASE_REPO: &str = "bryantleft/bruhs-ai";
+pub const RELEASE_REPO: &str = "bruhs-dev/bruhs-ai";
 
 /// Label for the exact scope chosen in the update confirmation.
 pub fn selected_update_label(count: usize, single_name: Option<&str>, restart: bool) -> String {

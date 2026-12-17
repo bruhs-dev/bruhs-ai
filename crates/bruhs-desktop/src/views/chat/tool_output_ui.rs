@@ -1,12 +1,15 @@
 //! Tool call bodies (terminal, diff, read, question), the permission prompt, and the scroll-to-bottom control.
 
 use super::*;
+pub(super) use bruhs_models::logic::transcript::{
+    desktop_permission_summary, desktop_tool_body_text, desktop_tool_options,
+    desktop_tool_pick_str, truncate_tool_output, TERMINAL_COMMAND_PREFIX, TOOL_OUTPUT_MAX_CHARS,
+};
 use bruhs_ui::press::on_press_view;
 use bruhs_ui::zoom::px;
-pub(super) const TERMINAL_COMMAND_PREFIX: &str = "$ ";
+
 pub(super) const TERMINAL_OUTPUT_MAX_LINES: usize = 100;
 pub(super) const TERMINAL_OUTPUT_MORE_LINES_LABEL: &str = "more lines";
-pub(super) const TOOL_OUTPUT_MAX_CHARS: usize = 2_000;
 pub(super) const TOOL_CARD_BODY_PADDING_PX: f32 = 12.0;
 pub(super) const TOOL_CARD_BODY_BORDER_OPACITY: f32 = 0.50;
 pub(super) const TOOL_QUESTION_GAP_PX: f32 = 8.0;
@@ -83,23 +86,6 @@ pub(super) fn truncate_chars(value: &str, max_chars: usize) -> String {
     truncated
 }
 
-pub(super) fn truncate_tool_output(value: &str, max_chars: usize) -> String {
-    if value.chars().count() <= max_chars {
-        return value.to_string();
-    }
-
-    let mut truncated = value.chars().take(max_chars).collect::<String>();
-    truncated.push_str("\n...");
-    truncated
-}
-
-pub(super) fn desktop_tool_pick_str<'a>(
-    input: &'a serde_json::Value,
-    key: &str,
-) -> Option<&'a str> {
-    input.get(key).and_then(serde_json::Value::as_str)
-}
-
 pub(super) fn desktop_tool_input_summary(tool: &str, input: &serde_json::Value) -> String {
     let raw = match tool {
         "Read" | "Edit" | "Write" => desktop_tool_pick_str(input, "file_path"),
@@ -123,18 +109,6 @@ pub(super) fn desktop_tool_input_summary(tool: &str, input: &serde_json::Value) 
     }
 
     truncate_chars(&input.to_string(), 80)
-}
-
-pub(super) fn desktop_permission_summary(tool: &str, input: &serde_json::Value) -> String {
-    let raw = match tool {
-        "Bash" => desktop_tool_pick_str(input, "command"),
-        "Edit" | "Write" | "Read" => desktop_tool_pick_str(input, "file_path"),
-        _ => None,
-    };
-    raw.map_or_else(
-        || serde_json::to_string_pretty(input).unwrap_or_else(|_| input.to_string()),
-        str::to_string,
-    )
 }
 
 pub(super) fn permission_input_markdown(input: &serde_json::Value) -> String {
@@ -199,102 +173,6 @@ pub(super) fn desktop_limited_terminal_output(output: &str) -> String {
         lines[..TERMINAL_OUTPUT_MAX_LINES].join("\n"),
         lines.len() - TERMINAL_OUTPUT_MAX_LINES
     )
-}
-
-pub(super) fn desktop_tool_body_text(tool_call: &DesktopToolCall) -> String {
-    let output = tool_call.output.clone().unwrap_or_default();
-    let body = match tool_call.tool.as_str() {
-        "Bash" => {
-            let command = desktop_tool_pick_str(&tool_call.input, "command").unwrap_or_default();
-            if output.is_empty() {
-                format!("{TERMINAL_COMMAND_PREFIX}{command}")
-            } else {
-                format!("{TERMINAL_COMMAND_PREFIX}{command}\n\n{output}")
-            }
-        }
-        "Edit" => desktop_edit_tool_body(&tool_call.input, &output),
-        "Write" => desktop_write_tool_body(&tool_call.input, &output),
-        "AskUserQuestion" => desktop_question_tool_body(&tool_call.input, &output),
-        "Read" => {
-            let path = desktop_tool_pick_str(&tool_call.input, "file_path").unwrap_or_default();
-            if output.is_empty() {
-                path.to_string()
-            } else {
-                format!("{path}\n\n{output}")
-            }
-        }
-        _ => {
-            if output.is_empty() {
-                serde_json::to_string_pretty(&tool_call.input)
-                    .unwrap_or_else(|_| tool_call.input.to_string())
-            } else {
-                output
-            }
-        }
-    };
-
-    truncate_tool_output(&body, TOOL_OUTPUT_MAX_CHARS)
-}
-
-pub(super) fn desktop_edit_tool_body(input: &serde_json::Value, output: &str) -> String {
-    let path = desktop_tool_pick_str(input, "file_path").unwrap_or_default();
-    let old = desktop_tool_pick_str(input, "old_string");
-    let new = desktop_tool_pick_str(input, "new_string");
-    match (old, new) {
-        (Some(old), Some(new)) => format!("{path}\n\n--- old\n{old}\n\n+++ new\n{new}"),
-        _ if !output.is_empty() => format!("{path}\n\n{output}"),
-        _ => path.to_string(),
-    }
-}
-
-pub(super) fn desktop_write_tool_body(input: &serde_json::Value, output: &str) -> String {
-    let path = desktop_tool_pick_str(input, "file_path").unwrap_or_default();
-    let content = desktop_tool_pick_str(input, "content");
-    if let Some(content) = content {
-        format!("{path}\n\n+++ new\n{content}")
-    } else if output.is_empty() {
-        path.to_string()
-    } else {
-        format!("{path}\n\n{output}")
-    }
-}
-
-pub(super) fn desktop_question_tool_body(input: &serde_json::Value, output: &str) -> String {
-    let question = desktop_tool_pick_str(input, "question").unwrap_or_default();
-    let mut lines = vec![question.to_string()];
-    let options = desktop_tool_options(input);
-    if !options.is_empty() {
-        lines.push(String::new());
-        lines.push("Options:".to_string());
-        lines.extend(options);
-    }
-    if !output.is_empty() {
-        lines.push(String::new());
-        lines.push("Answer:".to_string());
-        lines.push(output.to_string());
-    }
-    lines.join("\n")
-}
-
-pub(super) fn desktop_tool_options(input: &serde_json::Value) -> Vec<String> {
-    input
-        .get("options")
-        .and_then(serde_json::Value::as_array)
-        .map(|options| {
-            options
-                .iter()
-                .filter_map(|option| {
-                    option.as_str().map(str::to_string).or_else(|| {
-                        option
-                            .get("label")
-                            .and_then(serde_json::Value::as_str)
-                            .or_else(|| option.get("value").and_then(serde_json::Value::as_str))
-                            .map(str::to_string)
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 impl ChatView {

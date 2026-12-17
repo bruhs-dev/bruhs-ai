@@ -42,8 +42,7 @@ use crate::views::sidebar_order::relative_age;
 use crate::{assets, theme};
 use bruhs_models::logic::menu::menu_step;
 use bruhs_models::logic::sidebar::{
-    is_thread_delete_key, is_thread_menu_key, snooze_presets, SnoozeWhen, ThreadMenuEntry,
-    ThreadMenuFacts,
+    is_thread_delete_key, is_thread_menu_key, SnoozeWhen, ThreadMenuEntry, ThreadMenuFacts,
 };
 use bruhs_models::num::ToIntSaturating;
 use bruhs_models::{AppView, EpochMs};
@@ -51,7 +50,7 @@ use bruhs_ui::press::on_press_view;
 use bruhs_ui::tooltip::Tooltip;
 
 /// Shared app drawer width.
-pub const SIDEBAR_WIDTH_PX: f32 = 248.0;
+pub const SIDEBAR_WIDTH_PX: f32 = bruhs_ui::tokens::SIDEBAR_WIDTH as f32;
 /// Web `@keyframes bruhs-status-pulse`: two seconds, full opacity to 40%,
 /// 0.45 from 50% to 90%, then back.
 const STATUS_PULSE_PERIOD_MS: u64 = 2000;
@@ -537,12 +536,7 @@ pub enum CardStatus {
     Idle,
 }
 
-/// Sidebar search: a case-insensitive match on the title or the project
-/// name, so typing a project's name lists its threads.
-pub fn thread_matches(project_name: &str, title: &str, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
-    q.is_empty() || title.to_lowercase().contains(&q) || project_name.to_lowercase().contains(&q)
-}
+pub use bruhs_models::logic::sidebar::thread_matches;
 
 fn icon(path: &'static str, size: f32, color: Hsla) -> Svg {
     svg()
@@ -729,7 +723,7 @@ fn thread_menu_action(entry: ThreadMenuEntry) -> ThreadMenuAction {
         }
         ThreadMenuEntry::Snooze(preset) => menu_action(move |this, id, _window, cx| {
             let now = EpochMs::now().as_millis();
-            let until = snooze_presets(now, threads_ui::utc_offset_minutes_east())
+            let until = bruhs_ui::snooze::presets(now)
                 .into_iter()
                 .find(|fresh| fresh.when == preset.when)
                 .map(|fresh| fresh.until_ms);
@@ -2068,19 +2062,12 @@ impl Workspace {
 
     fn snooze_menu_rows(&self, scope: &str, now: i64) -> Vec<ThreadMenuRow> {
         let mut rows: Vec<_> = if let Some(choices) = self.snooze_choices(scope) {
-            let mut available: Vec<_> = choices
-                .iter()
-                .take(super::snooze_options::MAX_OPTIONS)
-                .enumerate()
-                .filter_map(|(i, choice)| Some((choice.until(now)?, i, choice)))
-                .collect();
-            available.sort_by_key(|(time, index, _)| (*time, *index));
-            available
+            bruhs_ui::snooze::available(choices, now)
                 .into_iter()
-                .map(|(_, i, choice)| ThreadMenuRow::Preset(i, choice.clone()))
+                .map(|(i, choice)| ThreadMenuRow::Preset(i, choice.clone()))
                 .collect()
         } else {
-            snooze_presets(now, threads_ui::utc_offset_minutes_east())
+            bruhs_ui::snooze::presets(now)
                 .into_iter()
                 .map(|preset| ThreadMenuRow::Action(ThreadMenuEntry::Snooze(preset)))
                 .collect()
@@ -2089,7 +2076,7 @@ impl Workspace {
         rows
     }
 
-    fn show_snooze_menu(
+    pub(super) fn show_snooze_menu(
         &mut self,
         id: &str,
         page: ThreadMenuPage,
@@ -2120,6 +2107,24 @@ impl Workspace {
         self.thread_menu_page = ThreadMenuPage::Actions;
         self.thread_menu_items[ThreadMenuItem::Snooze.slot()].focus(window, cx);
         cx.notify();
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_rename_scene(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let id = self.sidebar_thread_ids(cx)[1].clone();
+        assert_eq!(id, "native-thread-000001");
+        assert_ne!(self.active_thread_id.as_ref(), Some(&id));
+        if open {
+            self.start_sidebar_rename(&id, window, cx);
+            assert_eq!(self.sidebar_rename.as_ref().expect("rename editor").id, id);
+        } else {
+            assert!(self.cancel_sidebar_rename(window, cx));
+        }
     }
 
     fn start_sidebar_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -2355,7 +2360,7 @@ impl Workspace {
                 ),
                 ThreadMenuRow::Preset(index, choice) => (
                     ThreadMenuItem::UserSnooze(index),
-                    choice.label().into(),
+                    choice.label(crate::clock_format::pattern()).into(),
                     true,
                     menu_action(move |this, id, _, cx| {
                         if let Some(until) = choice.until(EpochMs::now().as_millis()) {

@@ -1,0 +1,354 @@
+use super::{send, style, Event};
+use crate::{
+    edit::{self, Command, CommandHandler},
+    ControlStyle, Input, Key, TextStyle, Theme,
+};
+use objc2::{
+    define_class, msg_send,
+    rc::Retained,
+    runtime::{ProtocolObject, Sel},
+    sel, DefinedClass, MainThreadOnly,
+};
+use objc2_app_kit::{
+    NSAccessibility, NSAutoresizingMaskOptions, NSColor, NSEvent, NSEventModifierFlags,
+    NSLineBreakMode, NSText, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
+    NSTextViewDelegate, NSView,
+};
+use objc2_app_kit::{NSTextStorage, NSTextStorageDidProcessEditingNotification};
+use objc2_foundation::NSNotificationCenter;
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
+    NSString, NSUndoManager,
+};
+use std::cell::Cell;
+
+define_class!(
+    // SAFETY: AppKit handles rendering. Pointer events must reach the editor below.
+    #[unsafe(super=NSTextField)]
+    #[thread_kind=MainThreadOnly]
+    #[name = "PeelEditorHint"]
+    struct Hint;
+    impl Hint {
+        #[unsafe(method(peelStorageChanged:))]
+        fn storage_changed(&self, notification: &NSNotification) {
+            if let Some(storage) = notification.object().and_then(|o|o.downcast::<NSTextStorage>().ok()) {
+                self.setHidden(storage.length() != 0);
+            }
+        }
+        #[unsafe(method_id(hitTest:))]
+        fn hit(&self, _: NSPoint) -> Option<Retained<NSView>> { None }
+    }
+);
+
+impl Hint {
+    fn new(mtm: MainThreadMarker, view: &NSTextView, theme: Option<Theme>) -> Retained<Self> {
+        // SAFETY: Hint has no ivars and inherits NSTextField's designated initializer.
+        let hint: Retained<Self> = unsafe {
+            msg_send![super(Self::alloc(mtm).set_ivars(())), initWithFrame: NSRect::default()]
+        };
+        hint.setBezeled(false);
+        hint.setBordered(false);
+        hint.setDrawsBackground(false);
+        hint.setEditable(false);
+        hint.setSelectable(false);
+        hint.setAccessibilityElement(false);
+        hint.setUsesSingleLineMode(true);
+        hint.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        hint.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        hint.setFont(view.font().as_deref());
+        let color = theme
+            .and_then(|t| t.secondary.foreground)
+            .map_or_else(NSColor::placeholderTextColor, style::color);
+        hint.setTextColor(Some(&color));
+        // SAFETY: This editor owns its default AppKit text system on the main thread.
+        let storage = unsafe { view.textStorage() }.expect("AppKit text storage");
+        // SAFETY: The selector takes one notification. The observed storage belongs
+        // to this main-thread editor and we unregister before releasing the hint.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &hint,
+                sel!(peelStorageChanged:),
+                Some(NSTextStorageDidProcessEditingNotification),
+                Some(&storage),
+            );
+        }
+        view.addSubview(&hint);
+        hint
+    }
+}
+
+struct State {
+    key: Key,
+    command: Cell<Option<CommandHandler>>,
+    undo: Retained<NSUndoManager>,
+}
+
+define_class!(
+    // SAFETY: AppKit owns all callbacks on the main thread.
+    #[unsafe(super=NSObject)]
+    #[thread_kind=MainThreadOnly]
+    #[name = "PeelEditorDelegate"]
+    #[ivars=State]
+    struct Delegate;
+
+    // SAFETY: NSObject implements NSObjectProtocol.
+    unsafe impl NSObjectProtocol for Delegate {}
+    // SAFETY: Only attached to this editor's NSTextView.
+    unsafe impl NSTextDelegate for Delegate {
+        #[unsafe(method(textDidChange:))]
+        fn changed(&self, note: &NSNotification) {
+            let Some(object) = note.object() else { return };
+            if let Ok(editor) = object.downcast::<NSTextView>() {
+                send(Event::Input(
+                    self.ivars().key,
+                    Input::Edit(editor.string().to_string()),
+                ));
+            }
+        }
+    }
+    // SAFETY: The methods follow the protocol's main-thread signatures.
+    unsafe impl NSTextViewDelegate for Delegate {
+        #[unsafe(method_id(undoManagerForTextView:))]
+        fn undo_manager(&self, _: &NSTextView) -> Option<Retained<NSUndoManager>> {
+            Some(self.ivars().undo.clone())
+        }
+
+        #[unsafe(method(textView:doCommandBySelector:))]
+        unsafe fn command(&self, editor: &NSTextView, selector: Sel) -> bool {
+            !editor.hasMarkedText()
+                && self.ivars().command.get().is_some_and(|handler| {
+                    apply(editor, selector, handler)
+                        || (selector == sel!(insertNewline:)
+                            && !NSEvent::modifierFlags_class()
+                                .contains(NSEventModifierFlags::Shift)
+                            && send(Event::Input(self.ivars().key, Input::Activate)))
+                })
+        }
+    }
+);
+
+pub(super) fn selection(editor: &NSTextView) -> (String, std::ops::Range<usize>) {
+    let text: &NSText = editor;
+    let source = text.string().to_string();
+    let selected = text.selectedRange();
+    let bytes = |i| edit::from_utf16(&source, i);
+    let selection =
+        bytes(selected.location)..bytes(selected.location.saturating_add(selected.length));
+    (source, selection)
+}
+
+fn apply(editor: &NSTextView, selector: Sel, handler: CommandHandler) -> bool {
+    let command = if selector == sel!(insertNewline:) {
+        if NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Shift) {
+            Command::ShiftEnter
+        } else {
+            Command::Enter
+        }
+    } else if selector == sel!(insertTab:) {
+        Command::Tab
+    } else if selector == sel!(insertBacktab:) {
+        Command::ShiftTab
+    } else {
+        return false;
+    };
+    let text: &NSText = editor;
+    let (source, selection) = selection(editor);
+    let Some((change, next)) = edit::resolve_command(handler, &source, selection, command) else {
+        return false;
+    };
+    let range = |s: &str, r: std::ops::Range<usize>| {
+        let start = edit::to_utf16(s, r.start);
+        NSRange::new(start, edit::to_utf16(s, r.end) - start)
+    };
+    let replacement = range(&source, change.range);
+    // SAFETY: The replacement is an NSString and resolve_command checked both
+    // byte ranges against this exact source and the resulting text.
+    unsafe {
+        editor.insertText_replacementRange(&NSString::from_str(&change.text), replacement);
+    }
+    if text.string().to_string() == next {
+        let selected = range(&next, change.selection);
+        text.setSelectedRange(selected);
+        text.scrollRangeToVisible(selected);
+    }
+    true
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Surface {
+    text: Option<TextStyle>,
+    fill: Option<crate::Rgb>,
+    padding: Option<(u16, u16)>,
+    radius: u16,
+    border: Option<crate::Rgb>,
+}
+
+pub(super) struct Editor {
+    pub frame: Retained<NSView>,
+    pub view: Retained<NSTextView>,
+    hint: Retained<Hint>,
+    delegate: Retained<Delegate>,
+    pub id: Cell<Option<u64>>,
+    default_text: TextStyle,
+    default_fill: Option<crate::Rgb>,
+    surface: Cell<Surface>,
+}
+
+impl Editor {
+    pub fn new(mtm: MainThreadMarker, key: Key, theme: Option<Theme>) -> Self {
+        let scroll = NSTextView::scrollableTextView(mtm);
+        let frame = NSView::new(mtm);
+        scroll.setFrame(frame.bounds());
+        scroll.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        frame.addSubview(&scroll);
+        let view = scroll
+            .documentView()
+            .and_then(|v| v.downcast::<NSTextView>().ok())
+            .expect("AppKit scrollable text view");
+        let this = Delegate::alloc(mtm).set_ivars(State {
+            key,
+            command: Cell::new(None),
+            undo: NSUndoManager::new(mtm),
+        });
+        // SAFETY: The initialized NSObject subclass is retained alongside the text view.
+        let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
+        view.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        view.setRichText(false);
+        view.setAllowsUndo(true);
+        view.setAutomaticQuoteSubstitutionEnabled(false);
+        view.setAutomaticDashSubstitutionEnabled(false);
+        view.setAutomaticTextReplacementEnabled(false);
+        view.setAutomaticSpellingCorrectionEnabled(false);
+        view.setTextContainerInset(NSSize::new(10., 8.));
+        if let Some(theme) = theme {
+            view.setFont(Some(&style::font(theme.body)));
+            if let Some(ink) = theme.body.foreground {
+                view.setTextColor(Some(&style::color(ink)));
+                view.setInsertionPointColor(Some(&style::color(ink)));
+            }
+        }
+        let hint = Hint::new(mtm, &view, theme);
+        Self {
+            hint,
+            frame,
+            view,
+            delegate,
+            id: Cell::new(None),
+            default_text: theme.map(|t| t.body).unwrap_or_default(),
+            default_fill: theme.map(|t| t.surface),
+            surface: Cell::default(),
+        }
+    }
+
+    fn style(&self, style: Option<&ControlStyle>) {
+        let padding = style.and_then(|s| s.text_padding);
+        let radius = style.map_or(0, |s| s.radius);
+        let border = style.and_then(|s| s.border);
+        let next = Surface {
+            text: style.map(|s| s.text),
+            fill: style.and_then(|s| s.fill).or(self.default_fill),
+            padding,
+            radius,
+            border,
+        };
+        let previous = self.surface.replace(next);
+        if previous == next {
+            return;
+        }
+        if previous.fill != next.fill {
+            let color = next
+                .fill
+                .map_or_else(NSColor::textBackgroundColor, style::color);
+            self.view.setBackgroundColor(&color);
+            if let Some(scroll) = self.view.enclosingScrollView() {
+                scroll.setBackgroundColor(&color);
+            }
+        }
+        if previous.text != next.text {
+            let text = next.text.unwrap_or(self.default_text);
+            let font = style::font(text);
+            self.view.setFont(Some(&font));
+            self.hint.setFont(Some(&font));
+            let ink = text
+                .foreground
+                .or(self.default_text.foreground)
+                .map_or_else(NSColor::textColor, style::color);
+            self.view.setTextColor(Some(&ink));
+            self.view.setInsertionPointColor(Some(&ink));
+        }
+        // SAFETY: The editor owns the text container and uses it on the UI thread.
+        if let Some(container) = unsafe { self.view.textContainer() } {
+            container.setLineFragmentPadding(if padding.is_some() { 0. } else { 5. });
+        }
+        let (x, y) = padding.unwrap_or((10, 8));
+        self.view
+            .setTextContainerInset(NSSize::new(x.into(), y.into()));
+        if radius != 0 || border.is_some() {
+            self.frame.setWantsLayer(true);
+        }
+        if let Some(layer) = self.frame.layer() {
+            layer.setCornerRadius(radius.into());
+            layer.setMasksToBounds(radius != 0);
+            layer.setBorderWidth(if border.is_some() { 1. } else { 0. });
+            if let Some(stroke) = border {
+                layer.setBorderColor(Some(&style::color(stroke).CGColor()));
+            }
+        }
+    }
+
+    pub fn sync(
+        &self,
+        name: &NSString,
+        document_id: u64,
+        value: &str,
+        command: Option<CommandHandler>,
+        style: Option<&ControlStyle>,
+    ) {
+        self.style(style);
+        self.view.setAccessibilityLabel(Some(name));
+        self.id.set(Some(document_id));
+        self.delegate.ivars().command.set(command);
+        if self.view.string().to_string() != value && !self.view.hasMarkedText() {
+            self.view.setString(&NSString::from_str(value));
+            self.delegate.ivars().undo.removeAllActions();
+            self.view
+                .setSelectedRange(NSRange::new(value.encode_utf16().count(), 0));
+        }
+        self.hint.setStringValue(name);
+        self.hint
+            .setHidden(self.view.string().length() != 0 || self.view.hasMarkedText());
+        let inset = self.view.textContainerInset();
+        let left = if style.and_then(|s| s.text_padding).is_some() {
+            inset.width - 2.
+        } else {
+            inset.width + 3.
+        };
+        let available = (self.view.bounds().size.height - inset.height).max(0.);
+        let wrap = available >= 36.;
+        self.hint.setUsesSingleLineMode(!wrap);
+        self.hint.setLineBreakMode(if wrap {
+            NSLineBreakMode::ByWordWrapping
+        } else {
+            NSLineBreakMode::ByTruncatingTail
+        });
+        self.hint.setFrame(NSRect::new(
+            NSPoint::new(left, inset.height),
+            NSSize::new(
+                (self.view.bounds().size.width - 2. * left).max(0.),
+                available.min(40.),
+            ),
+        ));
+    }
+}
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        // SAFETY: This hint is only registered for this editor's storage.
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver(&self.hint) };
+        self.view.setDelegate(None);
+        self.delegate.ivars().undo.removeAllActions();
+    }
+}

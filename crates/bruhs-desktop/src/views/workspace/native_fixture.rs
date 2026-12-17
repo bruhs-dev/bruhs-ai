@@ -71,6 +71,184 @@ pub(crate) fn saved_bytes(
 }
 
 impl Workspace {
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_toggle_panel(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let was_open = self.right_panel_open();
+        self.toggle_panel(&TogglePanel, window, cx);
+        assert_eq!(self.right_panel_open(), !was_open);
+        assert_eq!(self.panel_launcher_visible, !was_open);
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn verify_resized_panel(&self, cx: &App) {
+        assert!(self.tasks_panel_visible);
+        assert_eq!(self.right_panel_width, 640.);
+        assert_eq!(
+            self.right_panel_split_state.read(cx).sizes()[1],
+            bruhs_ui::zoom::px(640.)
+        );
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_open_tasks(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.toggle_tasks(&ToggleTasks, window, cx);
+        assert!(self.tasks_panel_visible && !self.panel_launcher_visible);
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_day_plan(
+        &mut self,
+        show: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        assert_eq!(self.active_view, bruhs_models::AppView::Calendar);
+        if show {
+            assert_eq!(self.calendar_mode, DesktopCalendarMode::Month);
+            if let Ok(value) = std::env::var("BRUHS_VISUAL_PLAN_MS") {
+                let now =
+                    bruhs_time::Timestamp::from_millis(value.parse().expect("planning clock"))
+                        .expect("planning instant")
+                        .to_local();
+                assert_eq!(now.date(), today_date(), "capture crossed midnight");
+                self.day_plan_test_now = Some(now);
+            }
+            self.plan_my_day(window, cx);
+            assert!(self.day_plan_proposal.is_some());
+        } else {
+            self.day_plan_test_now = None;
+            self.day_plan_proposal = None;
+            self.calendar_mode = DesktopCalendarMode::Month;
+            cx.notify();
+        }
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_task_card(&mut self) {
+        assert!(self.work_items.is_empty() && self.selected_work_item_id.is_none());
+        let task = DesktopWorkItem {
+            id: "visual-task".into(),
+            title: "Review offline draft".into(),
+            description: Some("Check selection and focus.".into()),
+            project_id: None,
+            priority: DesktopPriority::High,
+            status: DesktopWorkItemStatus::Backlog,
+            due_date: None,
+            source: None,
+            planning: WorkItemPlanning::default(),
+            updated_at: EpochMs::UNIX_EPOCH,
+        };
+        self.work_items.push(task);
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_task_move(&mut self, status: DesktopWorkItemStatus) {
+        assert!(self.selected_work_item_id.is_none());
+        assert!(tasks_ui::move_work_item_to_status(
+            &mut self.work_items,
+            "visual-task",
+            status
+        ));
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_task_detail(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.native_task_move(DesktopWorkItemStatus::Backlog);
+        self.native_task_layout(bruhs_models::TaskViewMode::List);
+        let task = &self.work_items[0];
+        tasks_ui::set_task_detail_inputs(
+            [
+                &self.task_detail_title_input,
+                &self.task_detail_description_input,
+                &self.task_detail_due_input,
+                &self.task_detail_cycle_input,
+                &self.task_detail_waiting_input,
+            ],
+            task,
+            window,
+            cx,
+        );
+        self.selected_work_item_id = Some(task.id.clone());
+        cx.notify();
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_task_calendar(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.toggle_date_picker(date_picker_ui::DatePickerTarget::TaskDetailDue, window, cx);
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_task_delete(
+        &mut self,
+        show: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        assert_eq!(self.selected_work_item_id.as_deref(), Some("visual-task"));
+        if show {
+            self.close_date_picker(cx);
+            self.request_delete_work_item("visual-task", window, cx);
+        } else {
+            self.cancel_task_delete(window, cx);
+            self.selected_work_item_id = None;
+            let task = self.work_items.pop().expect("synthetic task");
+            assert_eq!(task.id, "visual-task");
+        }
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_keyboard_scene(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
+        if visible {
+            self.open_overlay(Overlay::Settings {
+                open_dropdown: None,
+            });
+            self.set_settings_section(SettingsSection::Keyboard, cx);
+            assert_eq!(self.settings_section, SettingsSection::Keyboard);
+        } else {
+            self.dismiss_overlay(|overlay| matches!(overlay, Overlay::Settings { .. }));
+        }
+        assert_eq!(self.settings_visible(), visible);
+        cx.notify();
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_review_scene(
+        &mut self,
+        viewed: bool,
+        query: &str,
+        working: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.tasks_panel_visible = false;
+        self.diff_panel_visible = true;
+        self.last_panel_surface = RightPanelSurface::Diff;
+        self.sync_chat_panel_flags(cx);
+        self.diff_panel.update(cx, |panel, cx| {
+            panel.visual_review(viewed, query, working, cx)
+        });
+        assert_eq!(self.right_panel_width, 640.);
+        cx.notify();
+    }
+
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_snooze_scene(
+        &mut self,
+        custom: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let id = self.sidebar_thread_ids(cx)[1].clone();
+        assert_eq!(id, "native-thread-000001");
+        assert_ne!(self.active_thread_id.as_ref(), Some(&id));
+        if custom {
+            assert_eq!(self.thread_menu_id.as_ref(), Some(&id));
+            self.open_snooze_custom(&id, window, cx);
+            assert_eq!(self.snooze_custom().expect("custom Snooze dialog").0, id);
+        } else {
+            self.show_snooze_menu(&id, sidebar_ui::ThreadMenuPage::Snooze, window, cx);
+        }
+    }
+
     pub(crate) fn prepare_native_action(
         &mut self,
         action: NativeAction,
@@ -167,7 +345,14 @@ impl Workspace {
         }
         let actual = serde_json::to_value(self.snapshot(cx)).expect("synthetic snapshot");
         assert_eq!(actual, expected, "native {} state", action.label());
-        json!({"snapshot_sha256":format!("{:x}",sha2::Sha256::digest(serde_json::to_vec(&actual).expect("snapshot bytes"))),"sidebar_order_ids":ids.len(),"active_thread_id":self.active_thread_id,"sidebar_visible":self.sidebar_visible})
+        json!({
+            "snapshot_sha256": format!("{:x}", sha2::Sha256::digest(serde_json::to_vec(&actual).expect("snapshot bytes"))),
+            "sidebar_order_ids": ids.len(),
+            "sidebar_order_sha256": format!("{:x}", sha2::Sha256::digest(serde_json::to_vec(&ids).expect("ordered sidebar IDs"))),
+            "sidebar_query": self.sidebar_query(cx),
+            "active_thread_id": self.active_thread_id,
+            "sidebar_visible": self.sidebar_visible,
+        })
     }
 
     pub(crate) fn native_snapshot(&self, cx: &App) -> Value {

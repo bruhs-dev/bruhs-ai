@@ -3,67 +3,7 @@
 use super::*;
 use bruhs_ui::button::Control;
 
-#[derive(Clone, Default)]
-pub(super) struct UsageFilters {
-    pub query: MobileUsageQuery,
-    pub limit_environment: Option<String>,
-    pub limit_provider: Option<String>,
-}
-
-impl UsageFilters {
-    pub(super) fn filtered(&self, metric: Metric) -> bool {
-        if metric == Metric::Limits {
-            self.limit_environment.is_some() || self.limit_provider.is_some()
-        } else {
-            self.query.environments.is_some() || self.query.providers != ALL_USAGE_PROVIDERS
-        }
-    }
-
-    pub(super) fn reset(&mut self, metric: Metric) {
-        if metric == Metric::Limits {
-            self.limit_environment = None;
-            self.limit_provider = None;
-        } else {
-            self.query.environments = None;
-            self.query.providers = ALL_USAGE_PROVIDERS;
-        }
-    }
-
-    fn summary(&self, metric: Metric) -> String {
-        let (provider, environment) = if metric == Metric::Limits {
-            (self.limit_provider.clone(), self.limit_environment.clone())
-        } else {
-            let mask = self.query.providers;
-            let provider = (mask != ALL_USAGE_PROVIDERS).then(|| {
-                AgentProvider::ALL
-                    .into_iter()
-                    .find(|p| usage_provider_bit(*p) == mask)
-                    .map_or_else(
-                        || format!("{} providers", mask.count_ones()),
-                        |p| p.label().to_owned(),
-                    )
-            });
-            let environment = self.query.environments.as_deref().map(|names| match names {
-                [name] => name.clone(),
-                names => format!("{} environments", names.len()),
-            });
-            (provider, environment)
-        };
-        [provider, environment]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ")
-    }
-
-    fn requires_reload(&self, next: &Self, metric: Metric) -> bool {
-        if metric == Metric::Limits {
-            self.limit_environment != next.limit_environment
-        } else {
-            self.query != next.query
-        }
-    }
-}
+pub(super) use bruhs_models::logic::mobile_usage::UsageFilters;
 
 pub(super) fn text_action(id: &'static str, label: &'static str) -> Control {
     web_button(

@@ -1,83 +1,113 @@
-//! Bruhs-styled GPUI components.
-//!
-//! The Bruhs design system (fruit-token colors, Monaspace type, tone-and-ring
-//! elevation, no drop shadows) drawn with [gpui]. Everything here is
-//! app-agnostic: a component takes its value, state and handlers from the
-//! caller and never reaches into the app that hosts it.
-//!
-//! The app's whole UI toolkit comes from this crate: text fields
-//! ([`input`]), rich text ([`text`]), scrolling ([`scroll`]), panels
-//! ([`resizable`]), [`tooltip`], [`checkbox`], zoom and the window [`Root`].
-//! All of it is written on gpui's public API; nothing comes from another UI
-//! library.
-//!
-//! * [`theme`] — design tokens and the app theme (`cx.theme()`).
-//! * [`press`] — focus, naming and one action per click, Enter or Space.
-//! * [`button`] — the web's `Button` variants and sizes.
-//! * [`switch`] — the web's `Switch`.
-//! * [`dropdown`] — a trigger and inline listbox with keyboard navigation.
-//! * [`menu_popover`] — a menu placed under (or above) the button that
-//!   opened it.
-//! * [`page_header`], [`eyebrow`], [`copy_feedback`] — small shared pieces.
-//! * [`native_blur`] — the web's `backdrop-blur-sm` behind modal scrims
-//!   (macOS; a no-op elsewhere).
-//! * [`motion`], [`zoom`] — the reduced-motion preference and page zoom steps.
-//!
-//! Components that draw an icon load it by path from the app's
-//! [`gpui::AssetSource`]; serve [`icons::load`] from yours.
+//! Shared Bruhs typography, colors, rich documents and composer behavior.
+//! The `gpui` feature adds the current desktop and mobile controls.
+//! Disable default features for the independent Peel client.
 
+#[cfg(feature = "gpui")]
 pub mod actions;
+#[cfg(feature = "gpui")]
 pub mod animated_number;
+#[cfg(feature = "gpui")]
 pub mod badge;
+#[cfg(feature = "gpui")]
 pub mod banner;
+#[cfg(feature = "gpui")]
 pub mod breadcrumb;
+#[cfg(feature = "gpui")]
 pub mod button;
+pub mod calendar;
+#[cfg(feature = "gpui")]
 pub mod card;
+#[cfg(feature = "gpui")]
 pub mod checkbox;
+#[cfg(feature = "device-clock")]
+pub mod clock_format;
+#[cfg(feature = "gpui")]
 pub mod composer;
+#[cfg(feature = "gpui")]
 pub mod copy_feedback;
+#[cfg(feature = "gpui")]
 pub mod date_picker;
+#[cfg(feature = "gpui")]
 pub mod dialog;
+pub mod diff;
+#[cfg(feature = "gpui")]
 pub mod disclosure;
+#[cfg(feature = "gpui")]
 pub mod dropdown;
+#[cfg(feature = "gpui")]
 pub mod empty_state;
+#[cfg(feature = "gpui")]
 pub mod eyebrow;
+#[cfg(feature = "gpui")]
 pub mod field;
 pub mod icons;
 pub mod input;
+#[cfg(feature = "gpui")]
 pub mod kbd;
+#[cfg(feature = "gpui")]
 pub mod line_chart;
+#[cfg(feature = "gpui")]
 pub mod menu_popover;
+#[cfg(feature = "gpui")]
 pub mod motion;
+#[cfg(feature = "gpui")]
 pub mod native_blur;
+#[cfg(feature = "gpui")]
 pub mod notice_stack;
+#[cfg(feature = "gpui")]
 pub mod page_header;
+#[cfg(feature = "gpui")]
 pub mod phone;
+#[cfg(feature = "gpui")]
 pub mod press;
+#[cfg(feature = "gpui")]
 pub mod resizable;
+#[cfg(feature = "gpui")]
 pub mod resize_handle;
+#[cfg(feature = "gpui")]
 pub mod root;
+#[cfg(feature = "gpui")]
 pub mod scroll;
+pub mod shortcuts;
+#[cfg(feature = "gpui")]
 pub mod slider;
+pub mod snooze;
+#[cfg(feature = "gpui")]
 pub mod spinner;
+#[cfg(feature = "gpui")]
 pub mod stepper;
+#[cfg(feature = "gpui")]
 pub mod switch;
+#[cfg(feature = "gpui")]
 pub mod tabs;
 pub mod text;
+#[cfg(feature = "gpui")]
 pub mod text_field;
+#[cfg(feature = "gpui")]
 pub mod theme;
+#[cfg(feature = "gpui")]
 pub mod title_bar;
+pub mod tokens;
+#[cfg(feature = "gpui")]
 pub mod tooltip;
+#[cfg(feature = "gpui")]
 pub mod touch;
+#[cfg(feature = "gpui")]
 pub mod zoom;
 
-pub use icons::{Icon, IconName};
+#[cfg(feature = "gpui")]
+pub use icons::Icon;
+pub use icons::IconName;
+#[cfg(feature = "gpui")]
 pub use input::{Sizable, Size, WindowExt};
+#[cfg(feature = "gpui")]
 pub use root::{FocusTrapElement, Root};
+#[cfg(feature = "gpui")]
 pub use theme::{ActiveTheme, Theme, ThemeMode};
 
 /// Set up the Bruhs theme, in-app prompts, and key bindings for the window
 /// root, text fields and text selection.
+#[cfg(feature = "gpui")]
 pub fn init(cx: &mut gpui::App) {
     cx.default_global::<Theme>();
     cx.set_prompt_builder(dialog::render_prompt);
@@ -85,4 +115,5 @@ pub fn init(cx: &mut gpui::App) {
     input::init(cx);
     text::init(cx);
 }
+#[cfg(feature = "gpui")]
 pub use title_bar::TitleBar;
