@@ -5,6 +5,9 @@
 //! the panel's own record. A later edit of the loaded hunk text is
 //! [`ViewedState::Changed`] and is no longer counted as viewed.
 
+mod path;
+
+pub use path::classify_path;
 use std::collections::BTreeMap;
 
 /// One scope's viewed files: path to the fingerprint of the hunk text that
@@ -88,31 +91,6 @@ pub fn review_scope_key(project: &str, scope: &str) -> String {
     format!("{project}\u{1f}{scope}")
 }
 
-pub fn classify_path(path: &str) -> DiffFileKind {
-    let normalized = path.replace('\\', "/");
-    let mut segments = normalized.split('/').filter(|part| !part.is_empty());
-    let name = segments.next_back().unwrap_or("");
-    let lower_name = name.to_ascii_lowercase();
-    let dirs: Vec<String> = segments.map(|part| part.to_ascii_lowercase()).collect();
-    let in_dir = |names: &[&str]| dirs.iter().any(|dir| names.contains(&dir.as_str()));
-    if GENERATED_FILES.contains(&lower_name.as_str())
-        || generated_name(name)
-        || in_dir(GENERATED_DIRS)
-    {
-        return DiffFileKind::Generated;
-    }
-    if mock_name(name) || in_dir(MOCK_DIRS) {
-        return DiffFileKind::Mocks;
-    }
-    if test_name(&lower_name) || class_test_name(name) || in_dir(TEST_DIRS) {
-        return DiffFileKind::Tests;
-    }
-    if docs_name(name) && !not_docs_name(name) {
-        return DiffFileKind::Docs;
-    }
-    DiffFileKind::Code
-}
-
 /// Stable fingerprint of the loaded hunk text. Stored as hex so a JSON
 /// number never rounds it.
 pub fn content_fingerprint(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> String {
@@ -171,185 +149,141 @@ pub fn viewed_count(book: &ViewedBook, scope_key: &str, files: &[(&str, &str)]) 
         .count()
 }
 
-const GENERATED_FILES: &[&str] = &[
-    "bun.lock",
-    "bun.lockb",
-    "cargo.lock",
-    "composer.lock",
-    "deno.lock",
-    "flake.lock",
-    "gemfile.lock",
-    "go.sum",
-    "gradle.lockfile",
-    "mix.lock",
-    "npm-shrinkwrap.json",
-    "package-lock.json",
-    "packages.lock.json",
-    "pipfile.lock",
-    "pnpm-lock.yaml",
-    "podfile.lock",
-    "poetry.lock",
-    "pubspec.lock",
-    "uv.lock",
-    "yarn.lock",
-];
-const GENERATED_DIRS: &[&str] = &["__generated__", "generated"];
-const MOCK_DIRS: &[&str] = &[
-    "__fixtures__",
-    "__mocks__",
-    "__snapshots__",
-    "fakes",
-    "fixture",
-    "fixtures",
-    "mock",
-    "mocks",
-    "stubs",
-    "testdata",
-];
-const TEST_DIRS: &[&str] = &[
-    "__tests__",
-    "__test__",
-    "cypress",
-    "e2e",
-    "spec",
-    "specs",
-    "test",
-    "tests",
-];
-
-fn generated_name(name: &str) -> bool {
-    name.contains(".generated.")
-        || name.contains(".gen.")
-        || name.ends_with(".g.dart")
-        || name.ends_with(".pb.go")
-        || name.ends_with("_pb2.py")
-        || name.ends_with("_pb2_grpc.py")
-        || name.ends_with(".pb.cc")
-        || name.ends_with(".pb.h")
-        || name.ends_with(".min.js")
-        || name.ends_with(".min.css")
-        || name.ends_with(".js.map")
-        || name.ends_with(".css.map")
-}
-
-fn mock_name(name: &str) -> bool {
-    name.ends_with(".snap")
-        || dotted_stem(
-            name,
-            &[
-                "mock", "mocks", "fixture", "fixtures", "stub", "stubs", "fake", "fakes",
-            ],
-        )
-        || mock_prefix(name)
-}
-
-fn mock_prefix(name: &str) -> bool {
-    const PREFIXES: [&str; 8] = [
-        "mocks", "fixtures", "stubs", "fakes", "mock", "fixture", "stub", "fake",
-    ];
-    PREFIXES
-        .iter()
-        .any(|prefix| match name.strip_prefix(prefix) {
-            Some("") => true,
-            Some(rest) => rest
-                .chars()
-                .next()
-                .is_some_and(|ch| matches!(ch, '-' | '_' | '.' | 'A'..='Z')),
-            None => false,
-        })
-}
-
-fn test_name(lower: &str) -> bool {
-    dotted_stem(lower, &["test", "spec", "e2e"])
-        || underscore_kind(lower, &["_test", "_spec"])
-        || (lower.starts_with("test_") && lower.ends_with(".py") && lower != "test_.py")
-        || lower == "conftest.py"
-        || setup_file(lower)
-}
-
-fn setup_file(lower: &str) -> bool {
-    lower.rsplit_once('.').is_some_and(|(head, ext)| {
-        !ext.is_empty() && (head == "vitest.setup" || head == "jest.setup")
-    })
-}
-
-fn class_test_name(name: &str) -> bool {
-    let Some((head, ext)) = name.rsplit_once('.') else {
-        return false;
-    };
-    matches!(
-        ext,
-        "java" | "kt" | "kts" | "scala" | "groovy" | "cs" | "php" | "swift" | "m"
-    ) && (head.ends_with("Test") || head.ends_with("Tests") || head.ends_with("Spec"))
-}
-
-fn docs_name(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, ext)| {
-        matches!(
-            ext.to_ascii_lowercase().as_str(),
-            "md" | "mdx" | "markdown" | "rst" | "adoc" | "txt"
-        )
-    })
-}
-
-fn not_docs_name(name: &str) -> bool {
-    let Some((head, ext)) = name.rsplit_once('.') else {
-        return false;
-    };
-    if ext != "txt" {
-        return false;
-    }
-    head == "CMakeLists"
-        || head == "robots"
-        || head == "llms"
-        || head.starts_with("requirements")
-        || head.starts_with("constraints")
-}
-
-fn dotted_stem(name: &str, stems: &[&str]) -> bool {
-    let mut parts = name.rsplitn(3, '.');
-    let Some(ext) = parts.next() else {
-        return false;
-    };
-    let Some(stem) = parts.next() else {
-        return false;
-    };
-    parts.next().is_some() && !ext.is_empty() && stems.contains(&stem)
-}
-
-fn underscore_kind(name: &str, suffixes: &[&str]) -> bool {
-    let Some((head, ext)) = name.rsplit_once('.') else {
-        return false;
-    };
-    !ext.is_empty() && suffixes.iter().any(|suffix| head.ends_with(suffix))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn classifies_generated_paths_for_review() {
-        let cases = [
-            ("src/contest.py", DiffFileKind::Code),
-            ("test/fixtures/pr.json", DiffFileKind::Mocks),
-            ("pnpm-lock.yaml", DiffFileKind::Generated),
-            ("README.md", DiffFileKind::Docs),
-            ("docs/internals/overview.mdx", DiffFileKind::Docs),
-            ("NOTES.txt", DiffFileKind::Docs),
-            ("requirements-dev.txt", DiffFileKind::Code),
-            ("CMakeLists.txt", DiffFileKind::Code),
-            ("tests/README.md", DiffFileKind::Tests),
-            ("src/a.test.ts", DiffFileKind::Tests),
-            ("src/routeTree.gen.ts", DiffFileKind::Generated),
-            ("src/__generated__/types.ts", DiffFileKind::Generated),
-            ("dist/app.min.js", DiffFileKind::Generated),
-            ("src/FooTest.java", DiffFileKind::Tests),
-            ("src/Latest.java", DiffFileKind::Code),
-        ];
-        for (path, kind) in cases {
-            assert_eq!(classify_path(path), kind, "{path}");
+    fn review_finds_rust_test_modules_beside_their_implementation() {
+        for path in [
+            "crates/bruhs-models/src/calendar/regression_tests.rs",
+            "crates/bruhs-peel/src/navigation/tests.rs",
+            r"crates\bruhs-mobile\src\reader\service\command_tests.rs",
+        ] {
+            assert_eq!(
+                classify_path(path),
+                DiffFileKind::Tests,
+                "Rust test module missing from Tests: {path}"
+            );
         }
+    }
+
+    #[test]
+    fn review_distinguishes_runner_conventions_from_similar_product_names() {
+        for (test, product) in [
+            ("src/checkpoint_test.go", "src/checkpoint.go"),
+            ("jobs/test_enqueue.py", "jobs/contest_results.py"),
+            ("client/people.spec.tsx", "client/specification.tsx"),
+            ("mobile/InboxTests.swift", "mobile/LatestReport.swift"),
+            ("cli/TestInbox.java", "cli/Testament.java"),
+            ("site/test-parser.mjs", "site/attest-parser.mjs"),
+            ("crates/📨/wire_tests.rs", "crates/📨/requests.rs"),
+        ] {
+            assert_eq!(classify_path(test), DiffFileKind::Tests, "{test}");
+            assert_eq!(classify_path(product), DiffFileKind::Code, "{product}");
+        }
+    }
+
+    #[test]
+    fn review_resolves_conflicting_path_hints_without_reading_the_checkout() {
+        use DiffFileKind::{Code, Docs, Generated, Mocks, Tests};
+        for (path, expected) in [
+            ("manual/First steps.asciidoc", Docs),
+            ("proposal/SPEC.md", Docs),
+            ("client/snapshots/shortcut.rs", Code),
+            ("__snapshots__/inbox.json", Mocks),
+            ("core/Cargo.lock", Generated),
+            ("app/Podfile.lock", Generated),
+            ("tools/pixi.lock", Generated),
+            ("core/lock.rs", Code),
+            ("docs/CMakeLists.txt", Code),
+            ("web/robots.txt", Code),
+            ("web/llms.txt", Docs),
+            ("site/.well-known/security.txt", Code),
+            ("notes/requirementsGathering.txt", Docs),
+            ("infra/constraints.prod.txt", Code),
+            ("lib/PaymentTestCase.java", Tests),
+            ("app/src/NET.TEST.TS", Tests),
+            ("jobs/test_.py", Code),
+            ("service/Tests/plan.MD", Tests),
+            ("tests/fixtures/spec.md", Mocks),
+            ("fixtures/tests/launch.rs", Mocks),
+            ("tests/fixtures/codec.pb.go", Generated),
+            ("generated/stubs/payment.spec.ts", Generated),
+            ("mock-data/generated/agent.md", Generated),
+            ("testdata/codec.generated.rs", Generated),
+            ("__snapshots__/menu.tsx.snap", Mocks),
+            ("auth/mockSession.ts", Mocks),
+            ("auth/mockingbird.ts", Code),
+            ("tools/requirements-ci.txt", Code),
+            ("adapters/go.work.sum", Generated),
+            ("web/assets/entry.mjs.map", Generated),
+            ("web/min.js", Code),
+            ("web/assets/entry.min.js", Generated),
+            ("tooling/contract.gen.ts", Generated),
+            ("core/pb.go", Code),
+            ("site/pnpm-lock.yaml", Generated),
+            ("site/pnpm-lock.yaml.bak", Code),
+            ("README.MD", Docs),
+            ("manual/说明.txt", Docs),
+            ("src/TESTING/ship.rs", Code),
+            ("src/δ/Makefile", Code),
+            ("", Code),
+        ] {
+            assert_eq!(classify_path(path), expected, "{path}");
+            assert_eq!(classify_path(&path.replace('/', "\\")), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn review_filter_counts_preserve_marks_across_all_only_files() {
+        use DiffReviewFilter::{All, Code, Docs, Tests};
+        let patch = [
+            ("core/parse.rs", "1"),
+            ("core/parse_tests.rs", "2"),
+            ("tests/fixtures/reply.json", "3"),
+            ("web/package-lock.json", "4"),
+            ("docs/release.md", "5"),
+            ("scripts/test_bundle.py", "6"),
+        ];
+        let mut marks = ViewedBook::new();
+        for &(path, fingerprint) in &patch[1..4] {
+            set_viewed(&mut marks, "turn", path, fingerprint, true);
+        }
+        let counts = |filter: DiffReviewFilter| {
+            let visible: Vec<_> = patch
+                .iter()
+                .copied()
+                .filter(|(path, _)| filter.includes(classify_path(path)))
+                .collect();
+            (visible.len(), viewed_count(&marks, "turn", &visible))
+        };
+        assert_eq!(counts(All), (6, 3));
+        assert_eq!(counts(Tests), (2, 1));
+        assert_eq!(counts(Docs), (1, 0));
+        assert_eq!(counts(Code), (1, 0));
+        assert_eq!(counts(All), (6, 3));
+    }
+
+    #[test]
+    fn review_empty_filter_does_not_clear_a_viewed_file() {
+        use DiffReviewFilter::{All, Tests};
+        let files = [
+            ("app/manifest.json", "a"),
+            ("tests/fixtures/list.json", "b"),
+        ];
+        let mut marks = ViewedBook::new();
+        set_viewed(&mut marks, "patch", files[0].0, files[0].1, true);
+        let visible = |filter: DiffReviewFilter| {
+            files
+                .into_iter()
+                .filter(move |(path, _)| filter.includes(classify_path(path)))
+                .collect::<Vec<_>>()
+        };
+        assert!(visible(Tests).is_empty());
+        assert_eq!(viewed_count(&marks, "patch", &visible(Tests)), 0);
+        assert_eq!(visible(All), files);
+        assert_eq!(viewed_count(&marks, "patch", &visible(All)), 1);
     }
 
     #[test]
