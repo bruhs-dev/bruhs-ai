@@ -846,3 +846,7 @@ impl RenderOnce for Textarea {
         el.children(edit_menu(&state, cx))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../bench/ui-replay/desktop.rs"]
+mod replay;

@@ -145,6 +145,30 @@ may match only an alternative target. Without a filter, each test command
 must run at least one passing test. Reports count executions across
 configurations, so the same test can contribute more than once.
 
+### Replay UI interactions
+
+Run `scripts/check.sh -p bruhs-ui --test interaction_replay` for the GPUI
+desktop control. With Peel in the workspace, add `-p peel-ui` to run the
+same [keyboard trace](bench/ui-replay/trace.rs) and the stream replay.
+The headless Peel variant runs with native features disabled.
+
+Each step checks both fields against the same expected accessible names,
+values, UTF-8 selection ranges and focus. The desktop adapter sends keys
+to GPUI and reads the field's AccessKit properties. The Peel adapter uses
+the portable editor to supply the selection and follows session focus
+requests. The stream test advances virtual time, splits wheel input across
+a reply append and delivers a cancelled read after a replacement finishes.
+
+Run `python3 bench/ui-replay/prove.py` with Peel present to test a regression.
+It compiles the portable source in a temporary directory, verifies the
+baseline, then replaces the request owner check with a key lookup. All three
+replays must fail on the stale delivery. The checkout stays unchanged.
+
+These synthetic tests need no accounts or display. Native text input,
+screen reader announcements, platform scrolling and app lifecycle still
+need platform checks. [BNLE-105](https://linear.app/bnle/issue/BNLE-105)
+covers repeatable iOS companion tests with the mobile fixture.
+
 ### Fast test iterations
 
 Use `--fast` between edits when you know the package and test name. It runs
