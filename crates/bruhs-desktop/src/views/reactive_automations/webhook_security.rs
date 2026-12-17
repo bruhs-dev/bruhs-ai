@@ -31,7 +31,7 @@ impl SecurityFields {
                 })
         });
         let age = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("Run every request");
+            let mut input = InputState::new(window, cx).placeholder("No age limit");
             if let Some(age) = saved.max_delivery_age_minutes {
                 input.set_value(age.to_string(), window, cx);
             }
@@ -81,7 +81,7 @@ impl SecurityFields {
 
     pub(super) fn age(&self, disabled: bool) -> Field {
         field(
-            "Skip requests older than (minutes, optional)",
+            "Maximum delivery age in minutes (optional)",
             &self.age,
             false,
             disabled,

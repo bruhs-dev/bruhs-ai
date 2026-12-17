@@ -1382,7 +1382,14 @@ fn review_fields_with(
             "Complete source settings",
             source_details(&setup.source.kind, account),
         ),
-        ("Working folder", setup.agent.project_path.clone()),
+        (
+            if setup.subscription.task_conversation.is_agent() {
+                "Working folder"
+            } else {
+                "Project folder"
+            },
+            setup.agent.project_path.clone(),
+        ),
         ("Model", setup.agent.model.clone()),
         (
             if matches!(setup.source.kind, SourceKind::Command { .. }) {
@@ -1418,6 +1425,10 @@ fn review_fields_with(
             "Thread",
             setup.subscription.task_conversation.label().into(),
         ));
+        fields.push((
+            task_checkout::WORKSPACE,
+            task_checkout::workspace_summary(&setup.subscription.task_checkout),
+        ));
     }
     if let Some(prompt) = &setup.subscription.webhook_prompt {
         fields.push(("Webhook prompt", prompt.clone()));
@@ -1426,7 +1437,14 @@ fn review_fields_with(
         fields.push(("Require signature", format!("HMAC-SHA256 ({})", sig.header)));
     }
     if let Some(age) = setup.subscription.webhook_security.max_delivery_age_minutes {
-        fields.push(("Skip requests older than", format!("{age} minutes")));
+        fields.push((
+            "Maximum delivery age",
+            if age == 1 {
+                "1 minute".into()
+            } else {
+                format!("{age} minutes")
+            },
+        ));
     }
     let dedupe = &setup.subscription.webhook_dedupe;
     if !dedupe.replay_key.is_empty() {
@@ -1758,6 +1776,9 @@ mod tests {
             assert!(!reviewed.agent.instructions.contains("{{body.issue}}"));
             let policy = &reviewed.subscription.webhook_security;
             assert_eq!(policy.max_delivery_age_minutes, Some(15));
+            let fields = review_fields(&reviewed, AccessLevel::ReadOnly);
+            assert!(fields.contains(&("Maximum delivery age", "15 minutes".into())));
+            assert!(fields.contains(&("Task workspace", "Shared project folder".into())));
             assert_eq!(
                 policy.signature.as_ref().unwrap().encoding,
                 super::WebhookSignatureEncoding::Base64

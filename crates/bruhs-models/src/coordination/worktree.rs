@@ -17,16 +17,20 @@ pub enum KeepWhen {
 
 impl KeepWhen {
     pub const CHOICES: [(Self, &'static str, &'static str); 3] = [
-        (Self::AnyLocalFiles, "any-local-files", "Any local files"),
+        (
+            Self::AnyLocalFiles,
+            "any-local-files",
+            "Include ignored files",
+        ),
         (
             Self::UncommittedChanges,
             "uncommitted-changes",
-            "Uncommitted changes",
+            "Tracked and untracked files",
         ),
         (
             Self::TrackedChanges,
             "tracked-changes",
-            "Edited tracked files",
+            "Tracked changes only",
         ),
     ];
     pub fn key(self) -> &'static str {
@@ -38,9 +42,9 @@ impl KeepWhen {
     }
     pub fn description(self) -> &'static str {
         match self {
-            Self::AnyLocalFiles => "Keep tracked edits, untracked files and ignored files, except untracked files in node_modules.",
-            Self::UncommittedChanges => "Keep edits and untracked files. Cleanup removes ignored files, including an ignored .env.",
-            Self::TrackedChanges => "Keep staged and unstaged edits to tracked files. Cleanup removes untracked and ignored files, including .env.",
+            Self::AnyLocalFiles => "Tracked edits and untracked files, even ignored ones, block cleanup. Untracked files in node_modules do not.",
+            Self::UncommittedChanges => "Tracked edits and untracked files block cleanup unless Git ignores them. Cleanup can delete an ignored .env.",
+            Self::TrackedChanges => "Only staged or unstaged changes to tracked files protect the worktree. Cleanup can delete untracked and ignored files, including .env.",
         }
     }
 }

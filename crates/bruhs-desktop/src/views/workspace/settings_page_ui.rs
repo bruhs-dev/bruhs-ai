@@ -1385,10 +1385,16 @@ impl Workspace {
                             Some("worktree-naming-mode") => "git worktree prefix naming rules",
                             Some("worktree-naming-instructions") => "custom instructions generated git branch naming",
                             Some("settings-worktree-location") => "worktree location storage path copy folder",
-                            Some("settings-row-cleanup-deleted") => "delete worktrees with deleted threads",
+                            Some("settings-row-worktree-cleanup-mode") => "automatic inherit custom off",
+                            Some("settings-row-cleanup-deleted") => "delete remove with deleted threads scratch folders",
+                            Some("settings-row-cleanup-inactive") => "idle inactive days delete",
+                            Some("settings-row-cleanup-settled") => "settled days delete grace period",
+                            Some("settings-row-cleanup-unchanged") => "unchanged delete branch history",
+                            Some("settings-row-cleanup-merged") => "merged PR delete",
+                            Some("settings-row-worktree-keep-when") => "keep local changes with untracked ignored files .env node_modules",
                             Some("settings-projects-empty") => "add project",
                             Some("desktop-settings-row-project-start-folder") => "add project starting folder",
-                            Some("desktop-settings-row-clone-host-folders") => "clone into host folders",
+                            Some("desktop-settings-row-clone-host-folders") => "repository destination folders directory into",
                             Some("settings-project-action-add") => "add action save a command checkout worktree",
                             Some("settings-row-writing-style") => "git history conventional commits pull request PR custom instructions",
                             Some("settings-row-writer-model") => "git commit message branch names pull request PR generator",
@@ -3283,6 +3289,34 @@ mod ui_audit_tests {
     }
 
     #[gpui::test]
+    fn settings_search_finds_worktree_cleanup_rules(cx: &mut TestAppContext) {
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        workspace.update_in(cx, |ws, window, cx| {
+            ws.open_settings(&super::OpenSettings, window, cx);
+            for (query, selector) in [
+                ("ignored .env", "settings-row-worktree-keep-when"),
+                ("worktree local changes", "settings-row-worktree-keep-when"),
+                ("deleted threads worktree", "settings-row-cleanup-deleted"),
+                ("inactive worktree", "settings-row-cleanup-inactive"),
+                ("settled days", "settings-row-cleanup-settled"),
+                ("unchanged branch", "settings-row-cleanup-unchanged"),
+                ("merged PR", "settings-row-cleanup-merged"),
+            ] {
+                ws.settings_search
+                    .update(cx, |field, cx| field.set_value(query, window, cx));
+                ws.refresh_settings_search(cx);
+                assert_eq!(
+                    ws.settings_search_results
+                        .first()
+                        .and_then(|hit| hit.selector.as_deref()),
+                    Some(selector),
+                    "{query}"
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
     fn settings_search_finds_recovery_and_writing_controls(cx: &mut TestAppContext) {
         let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
         workspace.update_in(cx, |ws, window, cx| {
@@ -3444,7 +3478,7 @@ mod ui_audit_tests {
                 .expect("clear search button");
             cx.simulate_click(clear.center(), gpui::Modifiers::default());
             cx.run_until_parked();
-            cx.simulate_input("Clone into host folders");
+            cx.simulate_input("clone destination folders");
             cx.run_until_parked();
             assert!(
                 cx.debug_bounds("desktop-settings-hit-0").is_some(),

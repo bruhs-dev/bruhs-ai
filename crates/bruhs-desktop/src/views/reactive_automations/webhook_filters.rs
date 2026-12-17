@@ -96,14 +96,14 @@ impl ReactiveAutomations {
         });
         let mut body = div().flex().flex_col().gap_2()
             .child(div().flex().items_center().justify_between().child(heading("Filters")).child(add))
-            .child(muted("Run when every filter matches. Use a path such as body.action, headers.x-event or query.source."));
+            .child(muted("Every condition must match. Choose a request field such as body.issue.state, headers.x-topic or query.team."));
         for (index, row) in editor.filters.iter().take(MAX_WEBHOOK_FILTERS).enumerate() {
             let number = index + 1;
             let toggle = cx.weak_entity();
             let select = toggle.clone();
             let menu = dropdown(
                 IDS[index],
-                &format!("Filter {number} test"),
+                &format!("Condition for filter {number}"),
                 row.test,
                 vec![DropdownGroup {
                     label: None,
@@ -159,7 +159,7 @@ impl ReactiveAutomations {
                             .items_end()
                             .gap_2()
                             .child(field(
-                                format!("Filter {number} path"),
+                                format!("Request path for filter {number}"),
                                 &row.path,
                                 false,
                                 self.busy,
@@ -170,7 +170,7 @@ impl ReactiveAutomations {
                                     "Remove",
                                     self.busy,
                                 )
-                                .aria_label(format!("Remove filter {number}"))
+                                .aria_label(format!("Remove request filter {number}"))
                                 .on_activate(
                                     cx,
                                     move |this, _, cx| {
@@ -188,7 +188,7 @@ impl ReactiveAutomations {
                     .child(menu)
                     .when(row.test != "exists", |body| {
                         body.child(field(
-                            format!("Filter {number} value"),
+                            format!("Match value for filter {number}"),
                             &row.operand,
                             false,
                             self.busy,

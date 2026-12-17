@@ -468,7 +468,7 @@ impl ReactiveAutomations {
         )
         .leading_icon(crate::assets::MESSAGE_SQUARE_ICON_PATH)
         .empty_label("No threads found.")
-        .placeholder("Started by the first run")
+        .placeholder("First run creates the thread")
         .searchable(
             &state.search,
             TaskField::Thread.search_label(),

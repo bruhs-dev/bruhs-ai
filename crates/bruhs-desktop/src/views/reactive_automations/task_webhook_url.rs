@@ -92,11 +92,11 @@ impl TaskWebhookUrl {
         };
         let answer = window.prompt(
             PromptLevel::Warning,
-            "Rotate this webhook URL?",
-            Some("The current URL stops working."),
+            "Replace the task’s webhook URL?",
+            Some("The old URL will stop accepting requests. Update every sender with the new URL."),
             &[
                 PromptButton::Cancel("Cancel".into()),
-                PromptButton::Ok("Rotate".into()),
+                PromptButton::Ok("Replace URL".into()),
             ],
             cx,
         );

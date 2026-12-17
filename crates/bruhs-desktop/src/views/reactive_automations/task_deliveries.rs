@@ -284,9 +284,9 @@ impl ReactiveAutomations {
                         },
                         detail.prompt.as_deref().unwrap_or(
                             if detail.summary.outcome == WebhookOutcome::WindowOpened {
-                                "The run is scheduled when the window closes."
+                                "Bruhs waits for the window to close before scheduling the run."
                             } else {
-                                "No run was started for this request."
+                                "This delivery has no recorded prompt."
                             },
                         ),
                     ))

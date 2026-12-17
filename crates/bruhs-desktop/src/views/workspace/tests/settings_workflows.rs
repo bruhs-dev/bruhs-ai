@@ -1498,9 +1498,8 @@ fn worktree_cleanup_inherits_project_rules_and_reveals_advanced_search_results(
             ws.cleanup_rules("/tmp/alpha"),
             (true, KeepWhen::AnyLocalFiles)
         );
-        ws.settings_search.update(cx, |field, cx| {
-            field.set_value("Keep worktrees with local changes", window, cx)
-        });
+        ws.settings_search
+            .update(cx, |field, cx| field.set_value("ignored .env", window, cx));
         ws.refresh_settings_search(cx);
         ws.open_settings_hit(0, window, cx);
     });
@@ -1534,7 +1533,7 @@ fn worktree_cleanup_inherits_project_rules_and_reveals_advanced_search_results(
             serde_json::from_value(serde_json::json!({"cleanup_deleted_worktrees": true})).unwrap(),
         );
         ws.settings_search.update(cx, |field, cx| {
-            field.set_value("Delete worktrees with deleted threads", window, cx)
+            field.set_value("thread deletion", window, cx)
         });
         ws.refresh_settings_search(cx);
         ws.open_settings_hit(0, window, cx);
@@ -2613,9 +2612,7 @@ async fn worktree_retention_commits_days_and_restores_scoped_rules(cx: &mut gpui
         ws.refresh_settings_search(cx);
         ws.open_settings_hit(0, w, cx);
     };
-    ws.update_in(cx, |ws, w, cx| {
-        reveal(ws, "Delete inactive worktrees", w, cx)
-    });
+    ws.update_in(cx, |ws, w, cx| reveal(ws, "inactivity days", w, cx));
     cx.run_until_parked();
     click_debug_selector(cx, "settings-cleanup-inactive");
     cx.run_until_parked();
@@ -2635,7 +2632,7 @@ async fn worktree_retention_commits_days_and_restores_scoped_rules(cx: &mut gpui
     ws.update_in(cx, |ws, w, cx| {
         ws.select_settings_option("settings-project-defaults-scope", "/tmp/alpha", w, cx);
         ws.select_settings_option("settings-worktree-cleanup-mode", "custom", w, cx);
-        reveal(ws, "Delete settled worktrees", w, cx);
+        reveal(ws, "thread settles", w, cx);
     });
     cx.run_until_parked();
     assert_rendered_bounds(cx, "settings-cleanup-settled");
@@ -3814,7 +3811,7 @@ fn new_project_settings_search_opens_projects(cx: &mut gpui::TestAppContext) {
     workspace.update_in(cx, |ws, w, cx| {
         ws.open_settings(&OpenSettings, w, cx);
         ws.settings_search.update(cx, |field, cx| {
-            field.set_value("Clone into host folders", w, cx)
+            field.set_value("repository owner directory", w, cx)
         });
         ws.refresh_settings_search(cx);
         ws.open_settings_hit(0, w, cx);

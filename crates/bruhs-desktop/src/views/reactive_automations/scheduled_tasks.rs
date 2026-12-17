@@ -1075,7 +1075,7 @@ impl ReactiveAutomations {
         let Some(snapshot) = &self.snapshot else {
             return body
                 .child(muted(if self.reading {
-                    "Loading scheduled tasks…"
+                    "Checking this computer’s schedule…"
                 } else {
                     "Connect the local automation server to view scheduled tasks."
                 }))

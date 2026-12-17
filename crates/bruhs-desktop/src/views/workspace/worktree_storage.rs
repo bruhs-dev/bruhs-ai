@@ -538,16 +538,21 @@ impl Workspace {
         if !project.is_empty() {
             let mode = self.project_cleanup_mode(project);
             let (value, help) = match mode {
-                None => ("inherit", "Use this machine’s worktree cleanup settings."),
-                Some(CleanupMode::Off) => (
-                    "off",
-                    "Keep this project’s worktrees until you delete them manually.",
+                None => (
+                    "inherit",
+                    "Changes to the environment’s cleanup rules also apply here.",
                 ),
-                Some(CleanupMode::Custom) => ("custom", "Use these rules for this project."),
+                Some(CleanupMode::Off) => {
+                    ("off", "Bruhs skips automatic cleanup for this project.")
+                }
+                Some(CleanupMode::Custom) => (
+                    "custom",
+                    "The rules below override the environment for this project.",
+                ),
             };
             let id = "settings-worktree-cleanup-mode";
             let row = "settings-row-worktree-cleanup-mode";
-            let label = "Automatic worktree cleanup";
+            let label = "Project cleanup rules";
             let control = settings_ui::control_column(self.choice_control(
                 id,
                 label,
@@ -581,12 +586,12 @@ impl Workspace {
                 return rows;
             }
         }
-        let label = "Delete worktrees when deleting threads";
+        let label = "Clean up after thread deletion";
         rows.push(self.settings_row(
             "settings-row-cleanup-deleted",
             label,
             self.worktree_cleanup_status.clone().unwrap_or_else(|| {
-                "Only unused worktrees and scratch folders are removed. Branches are kept.".into()
+                "Remove the deleted thread’s unused worktree or scratch folder. Keep the Git branch.".into()
             }),
             settings_ui::switch(
                 "settings-cleanup-deleted",
@@ -620,13 +625,14 @@ impl Workspace {
         }
         rows.extend(self.retention_rows(true, cx));
         let choices = KeepWhen::CHOICES.map(|(_, key, label)| (key, label));
+        let protection = "Files that prevent cleanup";
         rows.push(self.settings_row(
             "settings-row-worktree-keep-when",
-            "Keep worktrees with local changes",
+            protection,
             if project.is_empty() {
                 let scratch = match keep {
                     KeepWhen::TrackedChanges => "Scratch folders can be removed with their files.",
-                    _ => "Files outside node_modules also protect a scratch folder.",
+                    _ => "Scratch folders are kept if they contain anything besides a top-level node_modules folder.",
                 };
                 format!("{} {scratch}", keep.description())
             } else {
@@ -634,7 +640,7 @@ impl Workspace {
             },
             settings_ui::control_column(self.choice_control(
                 "settings-worktree-keep-when",
-                "Keep worktrees with local changes",
+                protection,
                 keep.key(),
                 &choices,
                 cx,

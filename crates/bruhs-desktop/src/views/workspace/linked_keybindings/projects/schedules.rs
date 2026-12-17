@@ -517,7 +517,7 @@ impl Workspace {
                     }
                 }
             } else if host.data.schedules_allowed != Some(false) {
-                Some("Loading scheduled tasks…")
+                Some("Checking the linked host’s schedule…")
             } else {
                 Some("Link a Projects / Read scheduled tasks token in Environments to view tasks on this host.")
             };

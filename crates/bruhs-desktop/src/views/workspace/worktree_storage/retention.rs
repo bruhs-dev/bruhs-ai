@@ -25,8 +25,8 @@ impl DaysRule {
     }
     fn label(self) -> &'static str {
         match self {
-            Self::Inactive => "Delete inactive worktrees",
-            Self::Settled => "Delete settled worktrees",
+            Self::Inactive => "Cleanup after inactivity",
+            Self::Settled => "Cleanup after a thread settles",
         }
     }
     fn id(self) -> &'static str {
@@ -240,11 +240,11 @@ impl Workspace {
         let (row, help) = match rule {
             DaysRule::Inactive => (
                 "settings-row-cleanup-inactive",
-                "Remove worktrees and scratch folders after inactivity. Keep thread history.",
+                "Remove the worktree or scratch folder after this many days without thread activity. Keep the conversation.",
             ),
             DaysRule::Settled => (
                 "settings-row-cleanup-settled",
-                "Remove worktrees and scratch folders after the thread settles. Use 0 for the next cleanup.",
+                "Wait this many days before removing the worktree or scratch folder. Set 0 to allow cleanup after the grace period.",
             ),
         };
         self.settings_row(row, label, help, control.into_any_element())
@@ -252,23 +252,23 @@ impl Workspace {
     pub(super) fn retention_rows(&self, advanced: bool, cx: &Context<'_, Self>) -> Vec<AnyElement> {
         let rules = self.retention();
         if advanced {
-            let label = "Delete unchanged worktrees";
+            let label = "Remove worktrees with no unique commits";
             vec![
                 self.days_row(DaysRule::Settled, cx),
                 self.settings_row(
                     "settings-row-cleanup-unchanged", label,
-                    "Remove settled or archived worktrees with no commits beyond the default branch.",
+                    "For settled or archived threads, check that the default branch contains every commit on the worktree branch.",
                     settings_ui::switch("settings-cleanup-unchanged", rules.unchanged, false, label, cx,
                         |this, _, cx| this.set_retention(|r| r.unchanged = !r.unchanged, cx)),
                 ),
             ]
         } else {
-            let label = "Delete merged worktrees";
+            let label = "Cleanup after a pull request merges";
             vec![
                 self.settings_row(
                     "settings-row-cleanup-merged",
                     label,
-                    "After the pull request merges into the default branch.",
+                    "Remove the worktree after Bruhs confirms the merge and checks that the default branch includes the work.",
                     settings_ui::switch(
                         "settings-cleanup-merged",
                         rules.merged,

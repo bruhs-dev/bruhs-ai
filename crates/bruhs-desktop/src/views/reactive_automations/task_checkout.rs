@@ -2,11 +2,41 @@
 use super::*;
 use bruhs_ui::dropdown::{dropdown, DropdownGroup, DropdownOption, Listbox};
 
-const OPTIONS: [(&str, &str); 3] = [
-    ("worktree", "Create a new worktree"),
-    ("project", "Use the project checkout"),
-    ("existing", "Use a specific checkout"),
+pub(super) const WORKSPACE: &str = "Task workspace";
+const REMOTE: &str = "Prefer remote for new branches";
+const PROJECT: &str = "Shared project folder";
+const DEDICATED: &str = "Dedicated worktree";
+const OPTIONS: [(&str, &str, &str); 3] = [
+    (
+        "worktree",
+        DEDICATED,
+        "Reuse the task thread’s worktree when available.",
+    ),
+    ("project", PROJECT, "Run directly in the project folder."),
+    (
+        "existing",
+        "Checkout by path",
+        "Choose a checkout registered with this repository.",
+    ),
 ];
+
+pub(super) fn workspace_summary(checkout: &TaskCheckout) -> String {
+    match checkout {
+        TaskCheckout::Project => PROJECT.into(),
+        TaskCheckout::Existing { path } => format!("Registered checkout at {path}"),
+        TaskCheckout::Worktree {
+            base_branch,
+            start_from_remote,
+        } => {
+            let source = if *start_from_remote {
+                "prefer remote"
+            } else {
+                "use local"
+            };
+            format!("{DEDICATED} · new branches start from {base_branch} ({source})")
+        }
+    }
+}
 
 pub(super) struct CheckoutEditor {
     selected: &'static str,
@@ -169,17 +199,17 @@ impl ReactiveAutomations {
         let select = toggle.clone();
         let picker = dropdown(
             "task-checkout",
-            "Task checkout",
+            WORKSPACE,
             draft.selected,
             vec![DropdownGroup {
                 label: None,
                 mark: None,
                 options: OPTIONS
                     .iter()
-                    .map(|&(value, label)| DropdownOption {
+                    .map(|&(value, label, detail)| DropdownOption {
                         value: value.into(),
                         label: label.into(),
-                        description: None,
+                        description: Some(detail.into()),
                     })
                     .collect(),
             }],
@@ -214,11 +244,18 @@ impl ReactiveAutomations {
             .flex()
             .flex_col()
             .gap_2()
-            .child(muted("Workspace"))
+            .child(muted(WORKSPACE))
             .child(picker);
         let mut body = div().flex().flex_col().gap_2();
         match draft.selected {
-            "existing" => body = body.child(field("Checkout path", &draft.path, false, self.busy)),
+            "existing" => {
+                body = body.child(field(
+                    "Absolute checkout path",
+                    &draft.path,
+                    false,
+                    self.busy,
+                ))
+            }
             "worktree" => {
                 let choose = ghost_control("task-choose-base", "Choose base branch", self.busy)
                     .aria_expanded(draft.branches.is_some())
@@ -258,7 +295,11 @@ impl ReactiveAutomations {
                                 .filter(|branch| branch.to_lowercase().contains(&query))
                                 .peekable();
                             if matches.peek().is_none() {
-                                list.child(muted("No matching branches"))
+                                list.child(muted(if choices.is_empty() {
+                                    "The host listed no branches. Enter the base branch above."
+                                } else {
+                                    "No branch matches this search. Try a shorter name."
+                                }))
                             } else {
                                 list.children(matches.map(|branch| {
                                     let name = branch.clone();
@@ -289,7 +330,7 @@ impl ReactiveAutomations {
                 }
                 let remote = bruhs_ui::switch::switch(
                     "task-start-from-remote",
-                    "Start worktree from remote",
+                    REMOTE,
                     draft.remote,
                     bruhs_ui::press::Interactivity::disabled_if(self.busy),
                 )
@@ -304,12 +345,63 @@ impl ReactiveAutomations {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(muted("Start from remote"))
+                        .child(muted(REMOTE))
                         .child(remote),
                 );
             }
             _ => {}
         }
         (selector, (draft.selected != "project").then_some(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{theme, workspace_summary, CheckoutEditor, ReactiveAutomations, TaskCheckout};
+
+    #[gpui::test]
+    fn scheduled_checkout_review_preserves_location_and_branch_source(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            bruhs_ui::init(cx);
+            theme::apply_bruhs_theme(cx);
+        });
+        let (panel, window) = cx.add_window_view(|_, cx| ReactiveAutomations::new(cx));
+        panel.update_in(window, |_, w, cx| {
+            let cases = [
+                (TaskCheckout::Project, "project", "Shared project folder"),
+                (
+                    TaskCheckout::Existing {
+                        path: "/project/qa".into(),
+                    },
+                    "existing",
+                    "/project/qa",
+                ),
+                (
+                    TaskCheckout::Worktree {
+                        base_branch: "release".into(),
+                        start_from_remote: false,
+                    },
+                    "worktree",
+                    "release (use local)",
+                ),
+                (
+                    TaskCheckout::Worktree {
+                        base_branch: "staging".into(),
+                        start_from_remote: true,
+                    },
+                    "worktree",
+                    "staging (prefer remote)",
+                ),
+            ];
+            for (saved, mode, detail) in cases {
+                let editor = CheckoutEditor::new(&saved, w, cx);
+                assert_eq!(editor.selected, mode);
+                let checkout = editor.build(cx).unwrap();
+                assert_eq!(checkout, saved);
+                assert!(workspace_summary(&checkout).contains(detail));
+            }
+        });
     }
 }
