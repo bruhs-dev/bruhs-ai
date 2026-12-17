@@ -80,6 +80,8 @@ def violations(revision, files):
         existing = Counter(text for _, _, text in old)
         added = None
         if old:
+            if Counter(text for _, _, text in new) <= existing:
+                continue
             added = added_lines(git("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
                                     "--no-renames", "-U0", revision, "--", str(path)))
         changed = []

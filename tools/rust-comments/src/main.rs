@@ -1,5 +1,5 @@
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -180,7 +180,25 @@ fn legal(text: &str) -> bool {
     .any(|prefix| body.starts_with(prefix))
 }
 
-fn public_module(path: &Path) -> bool {
+type Modules = HashMap<PathBuf, HashSet<String>>;
+
+fn exported_modules(parent: &Path) -> HashSet<String> {
+    let Ok(src) = std::fs::read_to_string(parent) else {
+        return HashSet::new();
+    };
+    let Ok(file) = syn::parse_file(&src) else {
+        return HashSet::new();
+    };
+    file.items
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Mod(m) if m.content.is_none() && public(&m.vis) => Some(m.ident.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn public_module(path: &Path, modules: &mut Modules) -> bool {
     if path.ends_with("lib.rs") {
         return true;
     }
@@ -202,16 +220,22 @@ fn public_module(path: &Path) -> bool {
     ]
     .into_iter()
     .filter(|parent| parent != path && !parent.is_symlink())
-    .filter_map(|parent| std::fs::read_to_string(parent).ok())
-    .filter_map(|src| syn::parse_file(&src).ok())
-    .any(|file| {
-        file.items.iter().any(|item| {
-            matches!(item, Item::Mod(m) if m.ident == name && public(&m.vis) && m.content.is_none())
-        })
+    .any(|parent| {
+        modules
+            .entry(parent)
+            .or_insert_with_key(|key| exported_modules(key))
+            .contains(name)
     })
 }
 
-fn findings<'a>(source: &'a str, path: &Path) -> Result<Vec<(usize, usize, &'a str)>, String> {
+fn findings<'a>(
+    source: &'a str,
+    path: &Path,
+    modules: &mut Modules,
+) -> Result<Vec<(usize, usize, &'a str)>, String> {
+    if !source.contains("//") && !source.contains("/*") {
+        return Ok(Vec::new());
+    }
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let tokens: TokenStream = source
         .parse()
@@ -223,7 +247,9 @@ fn findings<'a>(source: &'a str, path: &Path) -> Result<Vec<(usize, usize, &'a s
         || source.contains("/*!")
     {
         if let Ok(file) = syn::parse2::<syn::File>(tokens.clone()) {
-            if !file.attrs.is_empty() && public_module(path) {
+            if file.attrs.iter().any(|attr| attr.path().is_ident("doc"))
+                && public_module(path, modules)
+            {
                 syntax.docs(&file.attrs);
             }
             syntax.items(&file.items);
@@ -301,11 +327,13 @@ fn findings<'a>(source: &'a str, path: &Path) -> Result<Vec<(usize, usize, &'a s
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut modules = Modules::new();
     for request in io::stdin().lock().lines() {
+        proc_macro2::extra::invalidate_current_thread_spans();
         let (path, source): (PathBuf, String) = serde_json::from_str(&request?)?;
         println!(
             "{}",
-            match findings(&source, &path) {
+            match findings(&source, &path, &mut modules) {
                 Ok(comments) => serde_json::to_string(&comments)?,
                 Err(error) => serde_json::to_string(&error)?,
             }
