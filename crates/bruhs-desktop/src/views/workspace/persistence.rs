@@ -408,6 +408,15 @@ pub(super) fn initial_permission_mode_from_persisted(
         .unwrap_or(PermissionMode::Default)
 }
 
+/// The idle summary choice saved under `compact_idle`. Spellings from builds
+/// before BNLE-123 load as the option that behaves the same.
+pub(super) fn saved_idle_summary(state: Option<&PersistedWorkspaceState>) -> IdleSummary {
+    state
+        .and_then(|state| state.compact_idle.as_deref())
+        .map(IdleSummary::parse)
+        .unwrap_or_default()
+}
+
 /// A saved thread reopens on its own model; one saved without a model
 /// takes the current one.
 #[cfg(test)]
@@ -687,8 +696,8 @@ impl Workspace {
             send_shortcut: (self.send_shortcut != SendShortcut::Enter).then(|| self.send_shortcut.id().to_owned()),
             follow_up: self.follow_up_steer.then(|| "steer".to_string()),
             claude_autocompact: self.claude_autocompact.clone(),
-            compact_idle: (self.compact_idle != IdleCompact::Return)
-                .then(|| self.compact_idle.as_str().to_string()),
+            compact_idle: (self.idle_summary != IdleSummary::default())
+                .then(|| self.idle_summary.as_str().to_string()),
             thread_hops: (self.thread_hops != bruhs_models::thread_link::MAX_HOPS)
                 .then_some(self.thread_hops),
             roles: (!self.roles.is_empty()).then(|| self.roles.clone()),
@@ -974,6 +983,41 @@ impl Workspace {
             person.created_at = record.created_at_ms;
             person.updated_at = record.updated_at_ms;
             meetings_hub.update(cx, |hub, cx| hub.capture_person(person, cx));
+        }
+    }
+}
+
+#[cfg(test)]
+mod idle_summary_tests {
+    use super::{decode_desktop_state, saved_idle_summary, IdleSummary, PersistedWorkspaceState};
+
+    fn saved(json: &str) -> IdleSummary {
+        let state = decode_desktop_state(json.as_bytes()).expect("saved state");
+        saved_idle_summary(Some(&state))
+    }
+
+    #[test]
+    fn idle_summary_choices_saved_by_earlier_builds_still_load() {
+        assert_eq!(
+            saved(r#"{"compact_idle":"before"}"#),
+            IdleSummary::WhileWarm
+        );
+        assert_eq!(saved(r#"{"compact_idle":"never"}"#), IdleSummary::Off);
+        assert_eq!(saved(r#"{"compact_idle":"return"}"#), IdleSummary::Offer);
+        assert_eq!(saved("{}"), IdleSummary::Offer);
+        assert_eq!(saved_idle_summary(None), IdleSummary::Offer);
+    }
+
+    #[test]
+    fn idle_summary_choices_save_and_load_back() {
+        for choice in [IdleSummary::WhileWarm, IdleSummary::Off] {
+            let state = PersistedWorkspaceState {
+                compact_idle: Some(choice.as_str().to_owned()),
+                ..Default::default()
+            };
+            let bytes = serde_json::to_vec(&state).expect("encode");
+            let back = decode_desktop_state(&bytes).expect("decode");
+            assert_eq!(saved_idle_summary(Some(&back)), choice);
         }
     }
 }

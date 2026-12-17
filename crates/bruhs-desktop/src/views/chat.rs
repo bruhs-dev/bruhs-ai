@@ -13,7 +13,7 @@ use bruhs_models::agent::DEFAULT_AGENT_MODEL;
 use bruhs_models::ids::{IdError, ThreadId};
 use bruhs_models::logic::attachments::UploadedFile;
 use bruhs_models::logic::commands::ThreadGoal;
-use bruhs_models::logic::compact::IdleCompact;
+use bruhs_models::logic::compact::IdleSummary;
 use bruhs_models::logic::composer_text::TextAttachment;
 use bruhs_models::logic::context_chip::{ChipKind, ContextChip};
 use bruhs_models::logic::find::{cycle, search_texts};
@@ -633,13 +633,13 @@ impl SendShortcut {
     }
 }
 
-/// Follow-up, auto-compact, and idle compact. One value is copied onto every
+/// Follow-up, auto-compact, and the idle summary. One value is copied onto every
 /// thread. `follow_up_steer` is the stored choice; Codex still queues.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComposerPrefs {
     pub follow_up_steer: bool,
     pub autocompact: Option<String>,
-    pub compact_idle: IdleCompact,
+    pub idle_summary: IdleSummary,
     /// Models for second-opinion reviews and meeting summaries.
     pub task_models: bruhs_models::roles::TaskModels,
 }
@@ -805,8 +805,8 @@ pub struct ChatView {
     pub follow_up_steer: bool,
     /// Claude `--autocompact`. `None` omits the flag.
     pub claude_autocompact: Option<String>,
-    /// Idle compact for a Claude thread over the token floor.
-    pub compact_idle: IdleCompact,
+    /// What to do once a large Claude thread has sat idle.
+    pub idle_summary: IdleSummary,
     /// What this thread's agent may do with other threads (Settings).
     pub thread_access: bruhs_models::thread_link::ThreadAccess,
     /// Models for the jobs that are not threads (Settings).
@@ -1391,7 +1391,7 @@ impl ChatView {
             chat_width: ChatWidth::default(),
             follow_up_steer: false,
             claude_autocompact: None,
-            compact_idle: IdleCompact::Return,
+            idle_summary: IdleSummary::default(),
             thread_access: bruhs_models::thread_link::ThreadAccess::Off,
             task_models: bruhs_models::roles::TaskModels::default(),
             role: None,
@@ -1751,7 +1751,7 @@ impl ChatView {
         self.base_branch = base_branch;
         self.follow_up_steer = composer.follow_up_steer;
         self.claude_autocompact = composer.autocompact;
-        self.compact_idle = composer.compact_idle;
+        self.idle_summary = composer.idle_summary;
         if self.task_models != composer.task_models {
             self.dismiss_prompt_suggestion(cx);
         }
@@ -1763,7 +1763,7 @@ impl ChatView {
         ComposerPrefs {
             follow_up_steer: self.follow_up_steer,
             autocompact: self.claude_autocompact.clone(),
-            compact_idle: self.compact_idle,
+            idle_summary: self.idle_summary,
             task_models: self.task_models.clone(),
         }
     }

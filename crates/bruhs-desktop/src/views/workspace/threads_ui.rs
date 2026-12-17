@@ -483,7 +483,7 @@ impl Workspace {
                     this.base_branch = base_branch.clone();
                     this.follow_up_steer = composer.follow_up_steer;
                     this.claude_autocompact = composer.autocompact.clone();
-                    this.compact_idle = composer.compact_idle;
+                    this.idle_summary = composer.idle_summary;
                     this.task_models = composer.task_models.clone();
                     this.stamp_run_prefs_on_threads(cx);
                     this.persist_and_notify(cx);
@@ -594,7 +594,7 @@ impl Workspace {
         let composer = ComposerPrefs {
             follow_up_steer: self.follow_up_steer,
             autocompact: self.claude_autocompact.clone(),
-            compact_idle: self.compact_idle,
+            idle_summary: self.idle_summary,
             task_models: self.task_models.clone(),
         };
         // The thread's role as it runs in its project today: a role edited

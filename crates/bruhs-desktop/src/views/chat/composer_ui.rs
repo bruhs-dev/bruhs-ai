@@ -1747,8 +1747,8 @@ impl ChatView {
                 self.messages.iter().any(|message| message.usage.is_some()),
                 |el| el.child(self.render_compact_control(cx)),
             )
-            .when(self.return_chip_visible(), |el| {
-                el.child(self.render_return_chip(cx))
+            .when(self.summary_offer_visible(), |el| {
+                el.child(self.render_summary_offer(cx))
             });
         div()
             .id("desktop-context-menu")
@@ -1868,18 +1868,18 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// Send full draft, checked while on, once a Claude thread has been idle
-    /// for one prompt-cache window. Off, the draft goes out after a summary.
-    fn render_return_chip(&self, cx: &Context<'_, Self>) -> AnyElement {
+    /// A toggle shown once a large Claude thread's cache has lapsed. Off, the
+    /// next send summarizes the thread first; on, it keeps the full thread.
+    fn render_summary_offer(&self, cx: &Context<'_, Self>) -> AnyElement {
         let full = self.compact_full;
-        let title = if full {
-            "Send the full draft"
+        let effect = if full {
+            "Your next send keeps the full thread."
         } else {
-            "Summarize this thread, then send the draft"
+            "This thread's cache expired, so your next send summarizes it first."
         };
         div()
-            .id("return-compact")
-            .debug_selector(|| "desktop-return-compact".to_string())
+            .id("summary-offer")
+            .debug_selector(|| "desktop-summary-offer".to_string())
             .min_h(px(theme::CONTROL_PX))
             .w_full()
             .px(px(8.0))
@@ -1897,9 +1897,9 @@ impl ChatView {
             .cursor_pointer()
             .tab_index(0)
             .role(Role::Button)
-            .aria_label(title)
+            .aria_label("Keep full thread")
             .aria_toggled(if full { Toggled::True } else { Toggled::False })
-            .tooltip(move |window, cx| Tooltip::new(title).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(effect).build(window, cx))
             .focus_visible(|el| el.border_color(theme::persimmon_400()))
             .map(|el| {
                 on_press_view(el, cx, |this, _, cx| {
@@ -1907,7 +1907,7 @@ impl ChatView {
                     cx.notify();
                 })
             })
-            .child("Send full draft")
+            .child("Keep full thread")
             .when(full, |el| el.child(panel_check()))
             .into_any_element()
     }

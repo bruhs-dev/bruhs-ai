@@ -5,7 +5,7 @@ use bruhs_desktop::turn::{queued_delta, stream_agent_response};
 use bruhs_models::logic::attachments::{UploadedFile, SEND_WAITS};
 use bruhs_models::logic::commands::{classify_command, prepare_command, CommandKind, GoalWrite};
 use bruhs_models::logic::compact::{
-    before_expiry_due, cache_window_ms, show_return_chip, window_tokens,
+    cache_window_ms, summary_offer_due, warm_summary_due, window_tokens,
 };
 use bruhs_models::logic::composer_text::{
     composer_edit, exceeds_message_limit_with, paste_name, paste_outcome, ComposerEdit,
@@ -471,7 +471,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        if !self.return_chip_visible()
+        if !self.summary_offer_visible()
             || self.compact_full
             || !self.text_attachments.is_empty()
             || !self.file_offers.is_empty()
@@ -529,24 +529,28 @@ impl ChatView {
         now.saturating_sub(then).to_f64_lossy()
     }
 
-    pub(super) fn return_chip_visible(&self) -> bool {
+    /// The cache of this large Claude thread has lapsed, so the next send
+    /// summarizes first unless the user keeps the full thread.
+    pub(super) fn summary_offer_visible(&self) -> bool {
         if self.is_streaming || !self.is_claude_model() {
             return false;
         }
         let Some(tokens) = self.latest_context_tokens() else {
             return false;
         };
-        show_return_chip(
-            self.compact_idle,
+        summary_offer_due(
+            self.idle_summary,
             tokens,
             self.idle_for_ms(),
             cache_window_ms(bruhs_core::claude_uses_api_key()),
         )
     }
 
-    /// Compact this thread in the lead time before its prompt cache expires.
-    /// The draft stays in the composer.
-    pub(crate) fn compact_idle_if_due(&mut self, cx: &mut Context<'_, Self>) {
+    /// Send `/compact` while this thread's cache can still be read cheaply.
+    /// Skipped while anything else is going on in the thread (a turn, a queued
+    /// prompt, a placement), since the summary would land between them.
+    /// Whatever the user is typing stays in the composer.
+    pub(crate) fn summarize_if_warm_due(&mut self, cx: &mut Context<'_, Self>) {
         if self.is_streaming || self.placing || self.queue_held || !self.is_claude_model() {
             return;
         }
@@ -561,7 +565,7 @@ impl ChatView {
             return;
         };
         let window = cache_window_ms(bruhs_core::claude_uses_api_key());
-        if !before_expiry_due(self.compact_idle, tokens, self.idle_for_ms(), window) {
+        if !warm_summary_due(self.idle_summary, tokens, self.idle_for_ms(), window) {
             return;
         }
         self.finish_submit(

@@ -49,7 +49,7 @@ use bruhs_core::preview::LocalServer;
 #[cfg(test)]
 use bruhs_models::agent::MODEL_CATALOG;
 use bruhs_models::agent::{model_info, AgentProvider, DEFAULT_AGENT_MODEL};
-use bruhs_models::logic::compact::{autocompact_flag, IdleCompact};
+use bruhs_models::logic::compact::{autocompact_flag, IdleSummary, IDLE_POLL};
 use bruhs_models::logic::pages::{page_from_key, page_key, PageHistory};
 use bruhs_models::logic::run_place::{RememberedWorktree, WorkspaceChoice};
 use bruhs_models::logic::sidebar::SidebarSection;
@@ -1169,7 +1169,8 @@ struct PersistedWorkspaceState {
     /// Claude `--autocompact` token count. Absent omits the flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claude_autocompact: Option<String>,
-    /// `before` or `never`. Absent means compact when you return.
+    /// The idle summary choice, read with [`IdleSummary::parse`] so values
+    /// saved by earlier builds keep working. Absent is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compact_idle: Option<String>,
     /// Agent-to-agent messages allowed in a row. Absent means the default.
@@ -1845,7 +1846,7 @@ pub struct Workspace {
     /// Claude `--autocompact`. `None` omits the flag.
     claude_autocompact: Option<String>,
     /// What to do with an idle Claude thread over the token floor.
-    compact_idle: IdleCompact,
+    idle_summary: IdleSummary,
     /// Agent-to-agent messages allowed in a row before the user is asked.
     thread_hops: u32,
     /// Tool calls held until another thread has replied.
@@ -2597,11 +2598,7 @@ impl Workspace {
         let claude_autocompact = persisted
             .as_ref()
             .and_then(|state| autocompact_flag(state.claude_autocompact.as_deref()));
-        let compact_idle = persisted
-            .as_ref()
-            .and_then(|state| state.compact_idle.as_deref())
-            .map(IdleCompact::parse)
-            .unwrap_or_default();
+        let idle_summary = persistence::saved_idle_summary(persisted.as_ref());
         let thread_hops = persisted
             .as_ref()
             .and_then(|state| state.thread_hops)
@@ -3223,7 +3220,7 @@ impl Workspace {
                 })
                 .unwrap_or_default(),
             claude_autocompact,
-            compact_idle,
+            idle_summary,
             thread_hops,
             thread_waits: Vec::new(),
             bruh_waits: thread_link_ui::BruhWaits::default(),
@@ -3634,12 +3631,10 @@ impl Workspace {
         });
         workspace.start_meeting_suggestions(cx);
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(30))
-                .await;
+            cx.background_executor().timer(IDLE_POLL).await;
             if this
                 .update(cx, |this, cx| {
-                    this.compact_idle_if_due(cx);
+                    this.summarize_if_warm_due(cx);
                     if matches!(this.active_view, AppView::Calendar) {
                         cx.notify();
                     }
@@ -3658,12 +3653,13 @@ impl Workspace {
         workspace
     }
 
-    /// Compact the open Claude thread shortly before its prompt cache expires.
-    fn compact_idle_if_due(&mut self, cx: &mut Context<'_, Self>) {
+    /// Run on every idle poll. Only the thread on screen is checked: a warm
+    /// summary posts a visible `/compact` turn, which the user should see.
+    fn summarize_if_warm_due(&mut self, cx: &mut Context<'_, Self>) {
         let Some(chat) = self.active_thread().map(|thread| thread.chat.clone()) else {
             return;
         };
-        chat.update(cx, |chat, cx| chat.compact_idle_if_due(cx));
+        chat.update(cx, |chat, cx| chat.summarize_if_warm_due(cx));
     }
 
     /// Change the model on the open thread. A turn records the model it uses.
