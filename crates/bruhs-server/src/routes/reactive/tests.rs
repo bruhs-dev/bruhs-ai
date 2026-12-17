@@ -1051,7 +1051,9 @@ async fn raw_webhook_checks_original_bytes_and_renders_decoded_text() {
     assert_eq!(detail.body, "note:�\n");
     assert!(detail.signature_verified);
     assert_eq!(detail.missing_fields, ["body.subject", "headers.absent"]);
-    assert!(detail.prompt.unwrap().contains(">note:�\n</"));
+    let prompt = detail.prompt.unwrap();
+    let values: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
+    assert_eq!(values, json!(["note:�\n", null, null]));
     let rejected = fixture
         .runtime
         .webhook_delivery("scan-bills".into(), rows[1].id.clone())
@@ -1091,8 +1093,17 @@ async fn form_webhook_fields_route_requests_and_redact_all_occurrences_in_histor
     }
     let snap = fixture.runtime.snapshot().await.unwrap();
     assert_eq!(snap.runs.len(), 1);
-    assert!(snap.runs[0].prompt.contains(raw));
-    assert!(snap.runs[0].prompt.contains(">café</"));
+    let prompt = &snap.runs[0].prompt;
+    assert!(!prompt.contains("first-value") && !prompt.contains("second-value"));
+    let values: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        values,
+        json!([
+            "state=held&state=needs+review&title=caf%C3%A9&token=%5Bredacted%5D&token=%5Bredacted%5D",
+            "café",
+            null
+        ])
+    );
     let rows = fixture
         .runtime
         .webhook_deliveries("scan-bills".into())
@@ -1113,6 +1124,7 @@ async fn form_webhook_fields_route_requests_and_redact_all_occurrences_in_histor
         .unwrap();
     let preview = serde_json::to_string(&detail).unwrap();
     assert!(!preview.contains("first-value") && !preview.contains("second-value"));
+    assert_eq!(detail.prompt.as_ref(), Some(prompt));
     assert!(
         detail.body.contains("state=needs+review")
             && detail.body.matches("%5Bredacted%5D").count() == 2
