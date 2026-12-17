@@ -1,134 +1,134 @@
-Settings	Einstellungen	Configuración	Réglages	設定	설정	Configurações	Настройки	设置
-Search settings	Einstellungen durchsuchen	Buscar en la configuración	Rechercher dans les réglages	設定を検索	설정 검색	Buscar nas configurações	Поиск по настройкам	搜索设置
-Close settings	Einstellungen schließen	Cerrar configuración	Fermer les réglages	設定を閉じる	설정 닫기	Fechar configurações	Закрыть настройки	关闭设置
-Settings sections	Einstellungsbereiche	Secciones de configuración	Rubriques des réglages	設定カテゴリ	설정 섹션	Seções das configurações	Разделы настроек	设置类别
-Settings search results	Suchergebnisse	Resultados de búsqueda	Résultats de recherche	設定の検索結果	설정 검색 결과	Resultados da busca	Результаты поиска	设置搜索结果
-No settings found	Keine Einstellungen gefunden	No se encontraron ajustes	Aucun réglage trouvé	該当する設定がありません	검색된 설정이 없습니다	Nenhuma configuração encontrada	Настройки не найдены	未找到设置
-General	Allgemein	General	Général	一般	일반	Geral	Основные	通用
-Appearance	Darstellung	Apariencia	Apparence	外観	모양	Aparência	Оформление	外观
+Settings	Einstellungen	Ajustes	Réglages	設定	설정	Configurações	Настройки	设置
+Search settings	Einstellungen durchsuchen	Buscar en ajustes	Rechercher dans les réglages	設定を検索	설정 검색	Pesquisar configurações	Поиск по настройкам	搜索设置
+Close settings	Einstellungen schließen	Cerrar ajustes	Fermer les réglages	設定を閉じる	설정 닫기	Fechar configurações	Закрыть настройки	关闭设置
+Settings sections	Einstellungsbereiche	Secciones de ajustes	Sections des réglages	設定のセクション	설정 섹션	Seções das configurações	Разделы настроек	设置分区
+Settings search results	Suchergebnisse in den Einstellungen	Resultados de búsqueda en ajustes	Résultats de recherche dans les réglages	設定の検索結果	설정 검색 결과	Resultados da pesquisa nas configurações	Результаты поиска по настройкам	设置搜索结果
+No settings found	Keine Einstellungen gefunden	No se encontraron ajustes	Aucun réglage trouvé	該当する設定はありません	일치하는 설정이 없습니다	Nenhuma configuração encontrada	Настройки не найдены	未找到设置
+General	Allgemein	General	Général	一般	일반	Geral	Общие	通用
+Appearance	Darstellung	Apariencia	Apparence	外観	모양	Aparência	Внешний вид	外观
 Chat	Chat	Chat	Discussion	チャット	채팅	Chat	Чат	聊天
-Keyboard shortcuts	Tastenkürzel	Atajos de teclado	Raccourcis clavier	キーバインド	단축키	Atalhos de teclado	Сочетания клавиш	快捷键
-Voice	Spracheingabe	Voz	Voix	音声	음성	Voz	Голос	语音
+Keyboard shortcuts	Tastenkürzel	Atajos de teclado	Raccourcis clavier	キーボードショートカット	키보드 단축키	Atalhos de teclado	Сочетания клавиш	键盘快捷键
+Voice	Stimme	Voz	Voix	音声	음성	Voz	Голос	语音
 SnapShots	SnapShots	SnapShots	SnapShots	SnapShots	SnapShots	SnapShots	SnapShots	SnapShots
 Agents	Agenten	Agentes	Agents	エージェント	에이전트	Agentes	Агенты	智能体
 Providers	Anbieter	Proveedores	Fournisseurs	プロバイダー	공급자	Provedores	Провайдеры	提供商
-Threads	Unterhaltungen	Conversaciones	Fils de discussion	スレッド	스레드	Conversas	Обсуждения	会话
-Browser	Browser	Navegador	Navigateur	ブラウザー	브라우저	Navegador	Браузер	浏览器
+Threads	Threads	Hilos	Fils	スレッド	스레드	Threads	Ветки	会话
+Browser	Browser	Navegador	Navigateur	ブラウザ	브라우저	Navegador	Браузер	浏览器
 Devices	Geräte	Dispositivos	Appareils	デバイス	기기	Dispositivos	Устройства	设备
-Scheduled tasks	Geplante Aufgaben	Tareas programadas	Tâches planifiées	スケジュール済みタスク	예약된 작업	Tarefas agendadas	Запланированные задачи	定时任务
+Scheduled tasks	Geplante Aufgaben	Tareas programadas	Tâches planifiées	スケジュール済みのタスク	예약된 작업	Tarefas agendadas	Запланированные задачи	计划任务
 Archive	Archiv	Archivo	Archives	アーカイブ	보관함	Arquivo	Архив	归档
 Code	Code	Código	Code	コード	코드	Código	Код	代码
 Projects	Projekte	Proyectos	Projets	プロジェクト	프로젝트	Projetos	Проекты	项目
 Source control	Versionsverwaltung	Control de versiones	Gestion de versions	ソース管理	소스 제어	Controle de versão	Контроль версий	源代码管理
-Worktrees	Worktrees	Árboles de trabajo	Arbres de travail	ワークツリー	워크트리	Árvores de trabalho	Рабочие деревья	工作树
+Worktrees	Worktrees	Worktrees	Worktrees	ワークツリー	워크트리	Worktrees	Рабочие деревья	工作树
 Connections	Verbindungen	Conexiones	Connexions	接続	연결	Conexões	Подключения	连接
-Environments	Umgebungen	Entornos	Environnements	環境	환경	Ambientes	Окружения	环境
-Sharing & access	Freigabe und Zugriff	Uso compartido y acceso	Partage et accès	共有とアクセス	공유 및 접근	Compartilhamento e acesso	Общий доступ	共享与访问
-Secrets	Geheimnisse	Secretos	Secrets	シークレット	비밀 정보	Segredos	Секреты	机密
-Meetings	Besprechungen	Reuniones	Réunions	ミーティング	회의	Reuniões	Встречи	会议
+Environments	Umgebungen	Entornos	Environnements	環境	환경	Ambientes	Среды	环境
+Sharing & access	Freigabe und Zugriff	Uso compartido y acceso	Partage et accès	共有とアクセス	공유 및 액세스	Compartilhamento e acesso	Общий доступ и права	共享与访问
+Secrets	Geheimnisse	Secretos	Secrets	シークレット	시크릿	Segredos	Секреты	密钥
+Meetings	Meetings	Reuniones	Réunions	ミーティング	회의	Reuniões	Встречи	会议
 Calendar	Kalender	Calendario	Calendrier	カレンダー	캘린더	Calendário	Календарь	日历
 Recording	Aufnahme	Grabación	Enregistrement	録音	녹음	Gravação	Запись	录制
-Transcription	Transkription	Transcripción	Transcription	文字起こし	받아쓰기	Transcrição	Расшифровка	转录
-Speakers	Sprechende	Hablantes	Intervenants	話者	화자	Falantes	Участники записи	发言人
-People	Personen	Personas	Personnes	連絡先	연락처	Pessoas	Люди	联系人
-Application	Anwendung	Aplicación	Application	アプリケーション	애플리케이션	Aplicativo	Приложение	应用
+Transcription	Transkription	Transcripción	Transcription	文字起こし	음성 텍스트 변환	Transcrição	Расшифровка	转录
+Speakers	Sprecher	Hablantes	Intervenants	話者	화자	Falantes	Говорящие	说话人
+People	Personen	Personas	Personnes	人物	사람	Pessoas	Люди	人员
+Application	Anwendung	Aplicación	Application	アプリケーション	애플리케이션	Aplicativo	Приложение	应用程序
 Maintenance	Wartung	Mantenimiento	Maintenance	メンテナンス	유지 관리	Manutenção	Обслуживание	维护
-Diagnostics	Diagnose	Diagnóstico	Diagnostic	診断	진단	Diagnóstico	Диагностика	诊断
-Labs	Labor	Funciones experimentales	Laboratoire	試験機能	실험실	Laboratório	Лаборатория	实验室
-About	Über bruhs	Acerca de bruhs	À propos de bruhs	bruhs について	bruhs 정보	Sobre o bruhs	О bruhs	关于 bruhs
+Diagnostics	Diagnose	Diagnóstico	Diagnostics	診断	진단	Diagnóstico	Диагностика	诊断
+Labs	Labs	Labs	Labs	ラボ	실험실	Labs	Лаборатория	实验室
+About	Über	Acerca de	À propos	情報	정보	Sobre	О программе	关于
 Notifications	Benachrichtigungen	Notificaciones	Notifications	通知	알림	Notificações	Уведомления	通知
 Sidebar	Seitenleiste	Barra lateral	Barre latérale	サイドバー	사이드바	Barra lateral	Боковая панель	侧边栏
 Confirmations	Bestätigungen	Confirmaciones	Confirmations	確認	확인	Confirmações	Подтверждения	确认
 Display	Anzeige	Visualización	Affichage	表示	표시	Exibição	Отображение	显示
 Language	Sprache	Idioma	Langue	言語	언어	Idioma	Язык	语言
-Reset language	Sprache zurücksetzen	Restablecer idioma	Réinitialiser la langue	言語をリセット	언어 초기화	Redefinir idioma	Сбросить язык	重置语言
-System default	Systemstandard	Predeterminado del sistema	Par défaut du système	システムの既定値	시스템 기본값	Padrão do sistema	Как в системе	系统默认
-System default follows your device’s language.	Der Systemstandard übernimmt die Sprache deines Geräts.	El valor predeterminado usa el idioma del dispositivo.	Le réglage par défaut utilise la langue de votre appareil.	システムの既定値ではデバイスの言語を使用します。	시스템 기본값을 선택하면 기기의 언어를 사용합니다.	A opção padrão usa o idioma do dispositivo.	По умолчанию используется язык устройства.	系统默认使用设备的语言。
+Reset language	Sprache zurücksetzen	Restablecer idioma	Réinitialiser la langue	言語をリセット	언어 재설정	Redefinir idioma	Сбросить язык	重置语言
+System default	Systemstandard	Predeterminado del sistema	Valeur du système	システムのデフォルト	시스템 기본값	Padrão do sistema	Как в системе	系统默认
+System default follows your device’s language.	Der Systemstandard folgt der Sprache Ihres Geräts.	La opción predeterminada del sistema sigue el idioma del dispositivo.	La valeur du système suit la langue de votre appareil.	システムのデフォルトでは、デバイスの言語に従います。	시스템 기본값은 기기의 언어를 따릅니다.	O padrão do sistema segue o idioma do seu dispositivo.	Вариант «Как в системе» использует язык устройства.	系统默认会跟随设备的语言。
 Time format	Zeitformat	Formato de hora	Format de l’heure	時刻の形式	시간 형식	Formato de hora	Формат времени	时间格式
-System default follows your device’s clock preference.	Der Systemstandard verwendet das Zeitformat deines Geräts.	El valor predeterminado usa el formato de hora del dispositivo.	Le réglage par défaut utilise le format horaire de votre appareil.	システムの既定値ではデバイスの時刻形式を使用します。	시스템 기본값을 선택하면 기기의 시간 형식을 사용합니다.	A opção padrão usa o formato de hora do dispositivo.	По умолчанию используется формат времени устройства.	系统默认使用设备的时间格式。
-12-hour	12 Stunden	12 horas	12 heures	12 時間制	12시간제	12 horas	12 часов	12 小时制
-24-hour	24 Stunden	24 horas	24 heures	24 時間制	24시간제	24 horas	24 часа	24 小时制
-External editor	Externer Editor	Editor externo	Éditeur externe	外部エディター	외부 편집기	Editor externo	Внешний редактор	外部编辑器
-Editor	Editor	Editor	Éditeur	エディター	편집기	Editor	Редактор	编辑器
-Used by ⌘O and Open buttons.	Verwendet für ⌘O und „Öffnen“.	Usado por ⌘O y los botones Abrir.	Utilisé par ⌘O et les boutons Ouvrir.	⌘O と「開く」ボタンで使用します。	⌘O 및 열기 버튼에서 사용합니다.	Usado por ⌘O e pelos botões Abrir.	Используется для ⌘O и кнопок открытия.	用于 ⌘O 和打开按钮。
-Desktop alerts	Desktop-Hinweise	Avisos de escritorio	Alertes de bureau	デスクトップ通知	데스크톱 알림	Alertas na área de trabalho	Оповещения на рабочем столе	桌面提醒
-In-app alerts	In-App-Hinweise	Avisos en la app	Alertes dans l’application	アプリ内通知	앱 내 알림	Alertas no aplicativo	Оповещения в приложении	应用内提醒
+System default follows your device’s clock preference.	Der Systemstandard folgt der Uhrzeiteinstellung Ihres Geräts.	La opción predeterminada del sistema sigue la preferencia de reloj del dispositivo.	La valeur du système suit le format d’horloge de votre appareil.	システムのデフォルトでは、デバイスの時計の設定に従います。	시스템 기본값은 기기의 시계 설정을 따릅니다.	O padrão do sistema segue a preferência de relógio do seu dispositivo.	Вариант «Как в системе» использует формат часов устройства.	系统默认会跟随设备的时钟偏好。
+12-hour	12-Stunden-Format	12 horas	12 heures	12時間制	12시간제	12 horas	12-часовой	12 小时制
+24-hour	24-Stunden-Format	24 horas	24 heures	24時間制	24시간제	24 horas	24-часовой	24 小时制
+External editor	Externer Editor	Editor externo	Éditeur externe	外部エディタ	외부 편집기	Editor externo	Внешний редактор	外部编辑器
+Editor	Editor	Editor	Éditeur	エディタ	편집기	Editor	Редактор	编辑器
+Used by ⌘O and Open buttons.	Wird von ⌘O und den Öffnen-Schaltflächen verwendet.	Lo usan ⌘O y los botones Abrir.	Utilisé par ⌘O et les boutons Ouvrir.	⌘O と［開く］ボタンで使用されます。	⌘O 및 열기 버튼에서 사용됩니다.	Usado por ⌘O e pelos botões Abrir.	Используется сочетанием ⌘O и кнопками «Открыть».	供 ⌘O 和“打开”按钮使用。
+Desktop alerts	Desktop-Meldungen	Alertas de escritorio	Alertes sur le bureau	デスクトップのアラート	데스크톱 알림 표시	Alertas na área de trabalho	Оповещения на рабочем столе	桌面提醒
+In-app alerts	In-App-Meldungen	Alertas en la app	Alertes dans l’app	アプリ内アラート	앱 내 알림 표시	Alertas no app	Оповещения в приложении	应用内提醒
 Save	Speichern	Guardar	Enregistrer	保存	저장	Salvar	Сохранить	保存
-Thread notifications	Benachrichtigungen für Unterhaltungen	Notificaciones de conversaciones	Notifications des fils	スレッドの通知	스레드 알림	Notificações de conversas	Уведомления об обсуждениях	会话通知
-In-app notifications	Benachrichtigungen in der App	Notificaciones en la aplicación	Notifications dans l’application	アプリ内通知	앱 내 알림	Notificações no aplicativo	Уведомления в приложении	应用内通知
+Thread notifications	Thread-Benachrichtigungen	Notificaciones de hilos	Notifications des fils	スレッドの通知	스레드 알림	Notificações de threads	Уведомления веток	会话通知
+In-app notifications	In-App-Benachrichtigungen	Notificaciones en la app	Notifications dans l’app	アプリ内通知	앱 내 알림	Notificações no app	Уведомления в приложении	应用内通知
 Off	Aus	Desactivado	Désactivé	オフ	끔	Desativado	Выкл.	关闭
 Sound	Ton	Sonido	Son	サウンド	소리	Som	Звук	声音
 Notifications and sound	Benachrichtigungen und Ton	Notificaciones y sonido	Notifications et son	通知とサウンド	알림 및 소리	Notificações e som	Уведомления и звук	通知和声音
-When a thread finishes, fails, or needs input.	Wenn eine Unterhaltung endet, fehlschlägt oder eine Eingabe benötigt.	Cuando una conversación termina, falla o necesita tu intervención.	Quand une conversation se termine, échoue ou attend votre réponse.	スレッドが完了、失敗、または入力待ちになったとき。	스레드가 완료되거나 실패하거나 입력이 필요할 때.	Quando uma conversa termina, falha ou precisa da sua intervenção.	Когда обсуждение завершается, происходит ошибка или требуется ввод.	会话完成、失败或需要输入时。
-For other threads while the app is active.	Für andere Unterhaltungen, wenn die App aktiv ist.	Para otras conversaciones mientras la app está activa.	Pour les autres conversations quand l’application est active.	アプリの使用中に他のスレッドについて通知します。	앱 사용 중 다른 스레드의 알림을 표시합니다.	Para outras conversas enquanto o aplicativo está ativo.	Для других обсуждений, пока приложение активно.	使用应用时提醒你其他会话的动态。
-Project order	Projektreihenfolge	Orden de los proyectos	Ordre des projets	プロジェクトの順序	프로젝트 순서	Ordem dos projetos	Порядок проектов	项目排序
-Sort folders in the picker and palette.	Ordner in der Auswahl und Befehlspalette sortieren.	Ordena carpetas en el selector y la paleta.	Trier les dossiers dans le sélecteur et la palette.	選択画面とパレットのフォルダー順を選びます。	선택기와 팔레트의 폴더 정렬 순서입니다.	Ordena pastas no seletor e na paleta.	Порядок папок в списке и палитре.	排序选择器和命令面板中的文件夹。
-Last user message	Letzte Benutzernachricht	Último mensaje del usuario	Dernier message utilisateur	最後のユーザーメッセージ	마지막 사용자 메시지	Última mensagem do usuário	Последнее сообщение пользователя	最近的用户消息
-Created at	Erstellungszeit	Fecha de creación	Date de création	作成日時	만든 날짜	Data de criação	Дата создания	创建时间
+When a thread finishes, fails, or needs input.	Wenn ein Thread abgeschlossen ist, fehlschlägt oder eine Eingabe benötigt.	Cuando un hilo termina, falla o necesita intervención.	Quand un fil se termine, échoue ou a besoin d’une intervention.	スレッドが完了したとき、失敗したとき、入力が必要なときに通知します。	스레드가 완료되거나 실패하거나 입력이 필요할 때 알립니다.	Quando uma thread termina, falha ou precisa de intervenção.	Когда ветка завершена, выдала ошибку или ждёт ввода.	在会话完成、失败或需要输入时通知。
+For other threads while the app is active.	Für andere Threads, während die App aktiv ist.	Para otros hilos mientras la app está activa.	Pour les autres fils quand l’app est active.	アプリの使用中に、ほかのスレッドについて通知します。	앱이 활성 상태일 때 다른 스레드에 대해 알립니다.	Para outras threads enquanto o app está ativo.	Для других веток, пока приложение активно.	应用处于活动状态时，针对其他会话。
+Project order	Projektreihenfolge	Orden de proyectos	Ordre des projets	プロジェクトの並び順	프로젝트 순서	Ordem dos projetos	Порядок проектов	项目顺序
+Sort folders in the picker and palette.	Sortiert Ordner in der Auswahl und in der Palette.	Ordena las carpetas en el selector y en la paleta.	Trie les dossiers dans le sélecteur et la palette.	ピッカーとパレットでのフォルダの並び順です。	선택기와 팔레트의 폴더 정렬 방식입니다.	Ordena as pastas no seletor e na paleta.	Сортировка папок в списке выбора и палитре.	设置选择器和面板中文件夹的排序方式。
+Last user message	Letzte Nutzernachricht	Último mensaje del usuario	Dernier message de l’utilisateur	最後のユーザーメッセージ	마지막 사용자 메시지	Última mensagem do usuário	Последнее сообщение пользователя	最后一条用户消息
+Created at	Erstellungsdatum	Fecha de creación	Date de création	作成日時	생성 시간	Data de criação	Дата создания	创建时间
 Manual	Manuell	Manual	Manuel	手動	수동	Manual	Вручную	手动
-Working section	Bereich für laufende Unterhaltungen	Sección de conversaciones en curso	Section des fils en cours	作業中セクション	진행 중 섹션	Seção de conversas em andamento	Раздел текущих обсуждений	进行中分区
-Sidebar view	Seitenleistenansicht	Vista de la barra lateral	Affichage de la barre latérale	サイドバーの表示	사이드바 보기	Visualização da barra lateral	Вид боковой панели	侧栏视图
-Active threads	Aktive Unterhaltungen	Conversaciones activas	Fils actifs	アクティブなスレッド	활성 스레드	Conversas ativas	Активные обсуждения	活跃会话
-Project folders	Projektordner	Carpetas de proyectos	Dossiers de projet	プロジェクトフォルダー	프로젝트 폴더	Pastas de projetos	Папки проектов	项目文件夹
-Project folders with details	Projektordner mit Details	Carpetas de proyectos con detalles	Dossiers de projet avec détails	詳細付きプロジェクトフォルダー	세부 정보가 있는 프로젝트 폴더	Pastas de projetos com detalhes	Папки проектов с подробностями	显示详情的项目文件夹
-Unpin confirmation	Lösen bestätigen	Confirmar al desfijar	Confirmer le désépinglage	ピン留め解除の確認	고정 해제 확인	Confirmar ao desafixar	Подтверждать открепление	取消置顶确认
-Archive confirmation	Archivierung bestätigen	Confirmar al archivar	Confirmer l’archivage	アーカイブの確認	보관 확인	Confirmar arquivamento	Подтверждать архивацию	归档确认
-Delete confirmation	Löschen bestätigen	Confirmar al eliminar	Confirmer la suppression	削除の確認	삭제 확인	Confirmar exclusão	Подтверждать удаление	删除确认
-Ask before removing a thread from Pinned.	Vor dem Lösen einer angehefteten Unterhaltung nachfragen.	Pedir confirmación antes de desfijar una conversación.	Demander confirmation avant de désépingler un fil.	スレッドのピン留めを解除する前に確認します。	스레드 고정을 해제하기 전에 확인합니다.	Pedir confirmação antes de desafixar uma conversa.	Запрашивать подтверждение перед откреплением обсуждения.	取消会话置顶前询问。
-Ask before moving a thread to Archived threads.	Vor dem Archivieren einer Unterhaltung nachfragen.	Pedir confirmación antes de archivar una conversación.	Demander confirmation avant d’archiver un fil.	スレッドをアーカイブする前に確認します。	스레드를 보관하기 전에 확인합니다.	Pedir confirmação antes de arquivar uma conversa.	Запрашивать подтверждение перед архивацией обсуждения.	归档会话前询问。
-Ask before deleting a thread and its chat history.	Vor dem Löschen einer Unterhaltung und ihres Verlaufs nachfragen.	Pedir confirmación antes de eliminar una conversación y su historial.	Demander confirmation avant de supprimer un fil et son historique.	スレッドとその履歴を削除する前に確認します。	스레드와 채팅 기록을 삭제하기 전에 확인합니다.	Pedir confirmação antes de excluir uma conversa e seu histórico.	Запрашивать подтверждение перед удалением обсуждения и его истории.	删除会话及聊天记录前询问。
-Choose how the keyboard shortcut closes bruhs.	Lege fest, wie das Tastenkürzel bruhs beendet.	Elige cómo se cierra bruhs con el atajo de teclado.	Choisissez comment le raccourci clavier quitte bruhs.	ショートカットで bruhs を終了する方法を選びます。	단축키로 bruhs를 종료하는 방식을 선택합니다.	Escolha como o atalho de teclado fecha o bruhs.	Выберите, как сочетание клавиш закрывает bruhs.	选择快捷键关闭 bruhs 的方式。
-Restore device defaults	Geräteeinstellungen zurücksetzen	Restablecer valores del dispositivo	Rétablir les réglages par défaut	デバイス設定をリセット	기기 기본값 복원	Restaurar padrões do dispositivo	Сбросить настройки устройства	恢复设备默认设置
-Restore device defaults?	Geräteeinstellungen zurücksetzen?	¿Restablecer los valores del dispositivo?	Rétablir les réglages par défaut ?	デバイス設定をリセットしますか？	기기 기본값을 복원할까요?	Restaurar padrões do dispositivo?	Сбросить настройки устройства?	恢复设备默认设置？
-Restore these device preferences to their defaults?	Diese Geräteeinstellungen zurücksetzen?	¿Restablecer estos ajustes a sus valores predeterminados?	Rétablir les valeurs par défaut de ces réglages ?	以下のデバイス設定を既定値に戻しますか？	다음 기기 설정을 기본값으로 복원할까요?	Restaurar os valores padrão destas preferências?	Вернуть этим настройкам устройства значения по умолчанию?	将以下设备偏好恢复为默认值？
+Working section	Bereich „In Arbeit“	Sección En curso	Section En cours	作業中セクション	작업 중 섹션	Seção Em andamento	Раздел «В работе»	“进行中”分区
+Sidebar view	Seitenleistenansicht	Vista de la barra lateral	Vue de la barre latérale	サイドバーの表示	사이드바 보기	Visualização da barra lateral	Вид боковой панели	侧边栏视图
+Active threads	Aktive Threads	Hilos activos	Fils actifs	アクティブなスレッド	활성 스레드	Threads ativas	Активные ветки	活跃会话
+Project folders	Projektordner	Carpetas de proyectos	Dossiers de projets	プロジェクトフォルダ	프로젝트 폴더	Pastas de projetos	Папки проектов	项目文件夹
+Project folders with details	Projektordner mit Details	Carpetas de proyectos con detalles	Dossiers de projets avec détails	プロジェクトフォルダ（詳細付き）	프로젝트 폴더(세부 정보 포함)	Pastas de projetos com detalhes	Папки проектов с подробностями	项目文件夹（含详情）
+Unpin confirmation	Bestätigung vor dem Lösen	Confirmación al desfijar	Confirmation avant de désépingler	ピン留め解除の確認	고정 해제 확인	Confirmação ao desafixar	Подтверждение открепления	取消置顶确认
+Archive confirmation	Bestätigung vor dem Archivieren	Confirmación al archivar	Confirmation avant d’archiver	アーカイブの確認	보관 확인	Confirmação ao arquivar	Подтверждение архивации	归档确认
+Delete confirmation	Bestätigung vor dem Löschen	Confirmación al eliminar	Confirmation avant de supprimer	削除の確認	삭제 확인	Confirmação ao excluir	Подтверждение удаления	删除确认
+Ask before removing a thread from Pinned.	Vor dem Entfernen eines Threads aus „Angeheftet“ nachfragen.	Preguntar antes de quitar un hilo de Fijados.	Demander avant de retirer un fil des Épinglés.	スレッドを「ピン留め」から外す前に確認します。	스레드를 고정됨에서 제거하기 전에 확인합니다.	Perguntar antes de remover uma thread de Fixadas.	Спрашивать перед удалением ветки из «Закреплённых».	从“已置顶”中移除会话前询问。
+Ask before moving a thread to Archived threads.	Vor dem Verschieben eines Threads in „Archivierte Threads“ nachfragen.	Preguntar antes de mover un hilo a Hilos archivados.	Demander avant de déplacer un fil vers Fils archivés.	スレッドを「アーカイブ済みのスレッド」に移動する前に確認します。	스레드를 보관된 스레드로 이동하기 전에 확인합니다.	Perguntar antes de mover uma thread para Threads arquivadas.	Спрашивать перед перемещением ветки в «Архивные ветки».	将会话移至“已归档会话”前询问。
+Ask before deleting a thread and its chat history.	Vor dem Löschen eines Threads samt Chatverlauf nachfragen.	Preguntar antes de eliminar un hilo y su historial de chat.	Demander avant de supprimer un fil et son historique de discussion.	スレッドとそのチャット履歴を削除する前に確認します。	스레드와 채팅 기록을 삭제하기 전에 확인합니다.	Perguntar antes de excluir uma thread e seu histórico de chat.	Спрашивать перед удалением ветки и её истории чата.	删除会话及其聊天记录前询问。
+Choose how the keyboard shortcut closes bruhs.	Legen Sie fest, wie das Tastenkürzel bruhs schließt.	Elige cómo cierra bruhs el atajo de teclado.	Choisissez comment le raccourci clavier ferme bruhs.	キーボードショートカットで bruhs を閉じる方法を選択します。	키보드 단축키로 bruhs를 닫는 방식을 선택하세요.	Escolha como o atalho de teclado fecha o bruhs.	Выберите, как сочетание клавиш закрывает bruhs.	选择键盘快捷键关闭 bruhs 的方式。
+Restore device defaults	Gerätestandards wiederherstellen	Restaurar valores predeterminados del dispositivo	Restaurer les valeurs par défaut de l’appareil	デバイスのデフォルトに戻す	기기 기본값 복원	Restaurar padrões do dispositivo	Восстановить настройки устройства по умолчанию	恢复设备默认设置
+Restore device defaults?	Gerätestandards wiederherstellen?	¿Restaurar valores predeterminados del dispositivo?	Restaurer les valeurs par défaut de l’appareil ?	デバイスのデフォルトに戻しますか？	기기 기본값을 복원할까요?	Restaurar padrões do dispositivo?	Восстановить настройки устройства по умолчанию?	要恢复设备默认设置吗？
+Restore these device preferences to their defaults?	Diese Geräteeinstellungen auf die Standardwerte zurücksetzen?	¿Restaurar estas preferencias del dispositivo a sus valores predeterminados?	Rétablir les valeurs par défaut de ces préférences de l’appareil ?	これらのデバイス設定をデフォルトに戻しますか？	이 기기 환경설정을 기본값으로 복원할까요?	Restaurar estas preferências do dispositivo para o padrão?	Вернуть эти настройки устройства к значениям по умолчанию?	要将这些设备偏好设置恢复为默认值吗？
 Cancel	Abbrechen	Cancelar	Annuler	キャンセル	취소	Cancelar	Отмена	取消
-Restore defaults	Zurücksetzen	Restablecer	Rétablir	既定値に戻す	기본값 복원	Restaurar padrões	Сбросить	恢复默认值
+Restore defaults	Standards wiederherstellen	Restaurar valores predeterminados	Restaurer les valeurs par défaut	デフォルトに戻す	기본값 복원	Restaurar padrões	Восстановить по умолчанию	恢复默认设置
 Agent notifications	Agentenbenachrichtigungen	Notificaciones de agentes	Notifications des agents	エージェントの通知	에이전트 알림	Notificações de agentes	Уведомления агентов	智能体通知
-Loading notification preferences…	Benachrichtigungseinstellungen werden geladen…	Cargando las preferencias de notificaciones…	Chargement des préférences de notification…	通知設定を読み込み中…	알림 설정을 불러오는 중…	Carregando preferências de notificações…	Загрузка настроек уведомлений…	正在加载通知偏好…
-Connect the local automation server to manage agent notifications.	Verbinde den lokalen Automatisierungsserver, um Agentenbenachrichtigungen zu verwalten.	Conecta el servidor de automatización local para gestionar las notificaciones de agentes.	Connectez le serveur d’automatisation local pour gérer les notifications des agents.	エージェントの通知を管理するにはローカルの自動化サーバーに接続してください。	에이전트 알림을 관리하려면 로컬 자동화 서버에 연결하세요.	Conecte o servidor de automação local para gerenciar as notificações de agentes.	Подключитесь к локальному серверу автоматизации, чтобы управлять уведомлениями агентов.	连接本地自动化服务器以管理智能体通知。
+Loading notification preferences…	Benachrichtigungseinstellungen werden geladen…	Cargando preferencias de notificaciones…	Chargement des préférences de notification…	通知設定を読み込んでいます…	알림 환경설정을 불러오는 중…	Carregando preferências de notificação…	Загрузка настроек уведомлений…	正在加载通知偏好设置…
+Connect the local automation server to manage agent notifications.	Verbinden Sie den lokalen Automatisierungsserver, um Agentenbenachrichtigungen zu verwalten.	Conecta el servidor de automatización local para gestionar las notificaciones de agentes.	Connectez le serveur d’automatisation local pour gérer les notifications des agents.	エージェントの通知を管理するには、ローカルの自動化サーバーに接続してください。	에이전트 알림을 관리하려면 로컬 자동화 서버를 연결하세요.	Conecte o servidor de automação local para gerenciar as notificações dos agentes.	Подключите локальный сервер автоматизации, чтобы управлять уведомлениями агентов.	连接本地自动化服务器以管理智能体通知。
 Retry	Erneut versuchen	Reintentar	Réessayer	再試行	다시 시도	Tentar novamente	Повторить	重试
-Updates	Aktualisierungen	Actualizaciones	Mises à jour	更新	업데이트	Atualizações	Обновления	更新
-Questions	Fragen	Preguntas	Questions	質問	질문	Perguntas	Вопросы	问题
-Quiet hours	Ruhezeiten	Horario de silencio	Heures silencieuses	通知しない時間帯	방해 금지 시간	Horário silencioso	Тихие часы	免打扰时段
+Updates	Updates	Actualizaciones	Mises à jour	アップデート	업데이트	Atualizações	Обновления	更新
+Questions	Fragen	Preguntas	Questions	質問	질문	Perguntas	Вопросы	提问
+Quiet hours	Ruhezeiten	Horas de silencio	Heures calmes	おやすみ時間	방해 금지 시간	Horário silencioso	Тихие часы	免打扰时段
 Start	Beginn	Inicio	Début	開始	시작	Início	Начало	开始
 End	Ende	Fin	Fin	終了	종료	Fim	Конец	结束
 Time zone	Zeitzone	Zona horaria	Fuseau horaire	タイムゾーン	시간대	Fuso horário	Часовой пояс	时区
-Save notification settings	Benachrichtigungseinstellungen speichern	Guardar ajustes de notificaciones	Enregistrer les réglages de notification	通知設定を保存	알림 설정 저장	Salvar configurações de notificações	Сохранить настройки уведомлений	保存通知设置
-Enable the background service to get system alerts after quitting.	Aktiviere den Hintergrunddienst, um nach dem Beenden Systembenachrichtigungen zu erhalten.	Activa el servicio en segundo plano para recibir avisos del sistema al cerrar la app.	Activez le service en arrière-plan pour recevoir des notifications système après avoir quitté l’application.	終了後もシステム通知を受け取るには、バックグラウンドサービスを有効にしてください。	종료 후에도 시스템 알림을 받으려면 백그라운드 서비스를 켜세요.	Ative o serviço em segundo plano para receber notificações do sistema após sair.	Включите фоновую службу, чтобы получать системные уведомления после выхода.	启用后台服务，退出应用后仍可收到系统通知。
-Clear settings search	Einstellungssuche leeren	Borrar búsqueda de configuración	Effacer la recherche	設定の検索をクリア	설정 검색 지우기	Limpar busca nas configurações	Очистить поиск по настройкам	清除设置搜索
-Search	Suchen	Buscar	Rechercher	検索	검색	Buscar	Поиск	搜索
-Legal	Rechtliches	Información legal	Mentions légales	法的情報	법적 정보	Informações legais	Правовая информация	法律信息
-Open source licenses	Open-Source-Lizenzen	Licencias de código abierto	Licences libres	オープンソースライセンス	오픈 소스 라이선스	Licenças de código aberto	Лицензии открытого ПО	开源许可证
-Licenses for components included in this build.	Lizenzen der in diesem Build enthaltenen Komponenten.	Licencias de los componentes incluidos en esta compilación.	Licences des composants inclus dans cette version.	このビルドに含まれるコンポーネントのライセンスです。	이 빌드에 포함된 구성 요소의 라이선스입니다.	Licenças dos componentes incluídos nesta versão.	Лицензии компонентов этой сборки.	此版本所含组件的许可证。
-The bruhs source license. Packaged builds include dependency notices.	Lizenz des bruhs-Quellcodes. Installationspakete enthalten auch die Lizenzhinweise der Abhängigkeiten.	Licencia del código de bruhs. Las versiones empaquetadas incluyen avisos de las dependencias.	Licence du code source de bruhs. Les distributions incluent les mentions des dépendances.	bruhs のソースライセンスです。配布パッケージには依存関係のライセンス表記も含まれます。	bruhs 소스 라이선스입니다. 배포 빌드에는 종속성 고지도 포함됩니다.	Licença do código-fonte do bruhs. As versões distribuídas incluem os avisos das dependências.	Лицензия исходного кода bruhs. Дистрибутив также содержит уведомления о зависимостях.	bruhs 源代码许可证。发行包还包含依赖项声明。
-View licenses	Lizenzen ansehen	Ver licencias	Voir les licences	ライセンスを表示	라이선스 보기	Ver licenças	Посмотреть лицензии	查看许可证
+Save notification settings	Benachrichtigungseinstellungen speichern	Guardar ajustes de notificaciones	Enregistrer les réglages de notification	通知設定を保存	알림 설정 저장	Salvar configurações de notificação	Сохранить настройки уведомлений	保存通知设置
+Enable the background service to get system alerts after quitting.	Aktivieren Sie den Hintergrunddienst, um nach dem Beenden Systemmeldungen zu erhalten.	Activa el servicio en segundo plano para recibir alertas del sistema después de salir.	Activez le service en arrière-plan pour recevoir des alertes système après avoir quitté l’app.	終了後もシステムのアラートを受け取るには、バックグラウンドサービスを有効にしてください。	종료 후에도 시스템 알림을 받으려면 백그라운드 서비스를 켜세요.	Ative o serviço em segundo plano para receber alertas do sistema após sair.	Включите фоновую службу, чтобы получать системные оповещения после выхода.	启用后台服务，即可在退出后接收系统提醒。
+Clear settings search	Einstellungssuche löschen	Borrar búsqueda de ajustes	Effacer la recherche dans les réglages	設定の検索をクリア	설정 검색 지우기	Limpar pesquisa nas configurações	Очистить поиск по настройкам	清除设置搜索
+Search	Suchen	Buscar	Rechercher	検索	검색	Pesquisar	Поиск	搜索
+Legal	Rechtliches	Información legal	Mentions légales	法的情報	법적 고지	Informações legais	Правовая информация	法律信息
+Open source licenses	Open-Source-Lizenzen	Licencias de código abierto	Licences open source	オープンソースライセンス	오픈 소스 라이선스	Licenças de código aberto	Лицензии открытого ПО	开源许可证
+Licenses for components included in this build.	Lizenzen der in diesem Build enthaltenen Komponenten.	Licencias de los componentes incluidos en esta compilación.	Licences des composants inclus dans cette version.	このビルドに含まれるコンポーネントのライセンスです。	이 빌드에 포함된 구성 요소의 라이선스입니다.	Licenças dos componentes incluídos nesta versão.	Лицензии компонентов, входящих в эту сборку.	此版本所含组件的许可证。
+The bruhs source license. Packaged builds include dependency notices.	Die Quelllizenz von bruhs. Paketierte Builds enthalten Hinweise zu Abhängigkeiten.	La licencia del código fuente de bruhs. Las compilaciones empaquetadas incluyen los avisos de dependencias.	La licence du code source de bruhs. Les versions empaquetées incluent les mentions des dépendances.	bruhs のソースライセンスです。パッケージ版のビルドには依存関係のライセンス表記が含まれます。	bruhs 소스 라이선스입니다. 패키지 빌드에는 종속성 고지가 포함됩니다.	A licença do código-fonte do bruhs. As versões empacotadas incluem os avisos das dependências.	Лицензия исходного кода bruhs. Собранные пакеты содержат сведения о лицензиях зависимостей.	bruhs 的源代码许可证。打包版本包含依赖项声明。
+View licenses	Lizenzen anzeigen	Ver licencias	Voir les licences	ライセンスを表示	라이선스 보기	Ver licenças	Показать лицензии	查看许可证
 Project grouping	Projektgruppierung	Agrupación de proyectos	Regroupement des projets	プロジェクトのグループ化	프로젝트 그룹화	Agrupamento de projetos	Группировка проектов	项目分组
-Reset project grouping	Projektgruppierung zurücksetzen	Restablecer la agrupación de proyectos	Réinitialiser le regroupement des projets	プロジェクトのグループ化をリセット	프로젝트 그룹화 재설정	Redefinir agrupamento de projetos	Сбросить группировку проектов	重置项目分组
-Combine checkouts of the same repository.	Checkouts desselben Repositorys gruppieren.	Agrupa copias del mismo repositorio.	Regrouper les copies du même dépôt.	同じリポジトリのチェックアウトをまとめます。	같은 저장소의 체크아웃을 묶습니다.	Agrupa cópias do mesmo repositório.	Объединять копии одного репозитория.	合并同一仓库的检出目录。
-Back to About	Zurück zu „Über“	Volver a Acerca de	Revenir à À propos	「このアプリについて」に戻る	정보로 돌아가기	Voltar para Sobre	Вернуться к разделу «О программе»	返回关于页面
-Third-party notices	Drittanbieterhinweise	Avisos de terceros	Mentions des tiers	サードパーティに関する表記	서드 파티 고지	Avisos de terceiros	Уведомления сторонних разработчиков	第三方声明
-Search notices	Hinweise suchen	Buscar avisos	Rechercher des mentions	表記を検索	고지 검색	Pesquisar avisos	Поиск уведомлений	搜索声明
-Open website for {name}	Website von {name} öffnen	Abrir el sitio web de {name}	Ouvrir le site de {name}	{name} のウェブサイトを開く	{name} 웹사이트 열기	Abrir o site de {name}	Открыть сайт {name}	打开 {name} 的网站
-Reading bundled notices…	Mitgelieferte Hinweise werden gelesen…	Leyendo los avisos incluidos…	Lecture des mentions incluses…	同梱の表記を読み込んでいます…	포함된 고지를 읽는 중…	Lendo os avisos incluídos…	Чтение уведомлений из комплекта поставки…	正在读取随附的声明…
-The notice catalog for this build is empty.	Das Hinweisverzeichnis dieser Version ist leer.	El catálogo de avisos de esta versión está vacío.	Le catalogue des mentions de cette version est vide.	このビルドの表記一覧は空です。	이 빌드의 고지 목록이 비어 있습니다.	O catálogo de avisos desta versão está vazio.	В этой сборке список уведомлений пуст.	此版本的声明列表为空。
-No matches. Try a component name, version, bundle or license.	Keine Treffer. Suche nach Komponentenname, Version, Paket oder Lizenz.	Sin resultados. Busca por nombre de componente, versión, paquete o licencia.	Aucun résultat. Essayez un nom de composant, une version, un paquet ou une licence.	一致する項目がありません。コンポーネント名、バージョン、バンドル、ライセンスで検索できます。	검색 결과가 없습니다. 구성 요소 이름, 버전, 번들 또는 라이선스로 검색해 보세요.	Nenhum resultado. Tente o nome do componente, a versão, o pacote ou a licença.	Ничего не найдено. Попробуйте указать название компонента, версию, пакет или лицензию.	没有匹配项。请尝试搜索组件名称、版本、软件包或许可证。
-Could not load open-source notices	Open-Source-Hinweise konnten nicht geladen werden	No se pudieron cargar los avisos de código abierto	Impossible de charger les mentions des logiciels libres	オープンソースに関する表記を読み込めませんでした	오픈 소스 고지를 불러올 수 없습니다	Não foi possível carregar os avisos de código aberto	Не удалось загрузить уведомления открытого ПО	无法加载开源声明
-{count} notices	Hinweise: {count}	Avisos: {count}	Mentions : {count}	{count} 件の表記	고지 {count}개	Avisos: {count}	Уведомления: {count}	共 {count} 条声明
+Reset project grouping	Projektgruppierung zurücksetzen	Restablecer agrupación de proyectos	Réinitialiser le regroupement des projets	プロジェクトのグループ化をリセット	프로젝트 그룹화 재설정	Redefinir agrupamento de projetos	Сбросить группировку проектов	重置项目分组
+Combine checkouts of the same repository.	Fasst Checkouts desselben Repositorys zusammen.	Agrupa las copias de trabajo del mismo repositorio.	Regroupe les copies de travail du même dépôt.	同じリポジトリのチェックアウトをまとめます。	같은 저장소의 체크아웃을 하나로 묶습니다.	Agrupa os checkouts do mesmo repositório.	Объединяет рабочие копии одного репозитория.	合并同一仓库的检出副本。
+Back to About	Zurück zu „Über“	Volver a Acerca de	Retour à À propos	「情報」に戻る	정보로 돌아가기	Voltar para Sobre	Назад к разделу «О программе»	返回“关于”
+Third-party notices	Hinweise zu Drittanbietern	Avisos de terceros	Mentions de tiers	サードパーティのライセンス表記	타사 고지	Avisos de terceiros	Сведения о сторонних компонентах	第三方声明
+Search notices	Hinweise durchsuchen	Buscar avisos	Rechercher dans les mentions	ライセンス表記を検索	고지 검색	Pesquisar avisos	Поиск по сведениям	搜索声明
+Open website for {name}	Website von {name} öffnen	Abrir sitio web de {name}	Ouvrir le site web de {name}	{name} のウェブサイトを開く	{name} 웹사이트 열기	Abrir site de {name}	Открыть сайт {name}	打开 {name} 的网站
+Reading bundled notices…	Mitgelieferte Hinweise werden gelesen…	Leyendo avisos incluidos…	Lecture des mentions intégrées…	同梱のライセンス表記を読み込んでいます…	포함된 고지를 읽는 중…	Lendo avisos incluídos…	Чтение встроенных сведений о лицензиях…	正在读取内置声明…
+The notice catalog for this build is empty.	Der Hinweiskatalog dieses Builds ist leer.	El catálogo de avisos de esta compilación está vacío.	Le catalogue des mentions de cette version est vide.	このビルドのライセンス表記カタログは空です。	이 빌드의 고지 목록이 비어 있습니다.	O catálogo de avisos desta versão está vazio.	Каталог сведений о лицензиях для этой сборки пуст.	此版本的声明目录为空。
+No matches. Try a component name, version, bundle or license.	Keine Treffer. Versuchen Sie es mit einem Komponentennamen, einer Version, einem Bundle oder einer Lizenz.	Sin resultados. Prueba con un nombre de componente, una versión, un paquete o una licencia.	Aucun résultat. Essayez un nom de composant, une version, un bundle ou une licence.	一致する項目はありません。コンポーネント名、バージョン、バンドル、ライセンスで検索してください。	일치하는 항목이 없습니다. 구성 요소 이름, 버전, 번들 또는 라이선스로 검색해 보세요.	Nenhum resultado. Tente um nome de componente, versão, pacote ou licença.	Нет совпадений. Попробуйте название компонента, версию, пакет или лицензию.	没有匹配项。请尝试组件名称、版本、包或许可证。
+Could not load open-source notices	Open-Source-Hinweise konnten nicht geladen werden	No se pudieron cargar los avisos de código abierto	Impossible de charger les mentions open source	オープンソースのライセンス表記を読み込めませんでした	오픈 소스 고지를 불러올 수 없습니다	Não foi possível carregar os avisos de código aberto	Не удалось загрузить сведения об открытом ПО	无法加载开源声明
+{count} notices	{count} Hinweise	{count} avisos	{count} mentions	{count} 件のライセンス表記	고지 {count}개	{count} avisos	Сведений: {count}	{count} 条声明
 {matched} of {total}	{matched} von {total}	{matched} de {total}	{matched} sur {total}	{total} 件中 {matched} 件	{total}개 중 {matched}개	{matched} de {total}	{matched} из {total}	{matched} / {total}
-Browser recording frame rate	Bildrate der Browser-Aufnahme	Velocidad de fotogramas de grabación	Fréquence d’images de l’enregistrement	ブラウザー録画フレームレート	브라우저 녹화 프레임 속도	Taxa de quadros da gravação	Частота кадров записи браузера	浏览器录制帧率
-Show key presses in recordings	Tastendrücke in Aufnahmen anzeigen	Mostrar pulsaciones en grabaciones	Afficher les touches dans les enregistrements	録画にキー入力を表示	녹화에 키 입력 표시	Mostrar teclas nas gravações	Показывать нажатия клавиш в записях	在录制中显示按键
-Show mouse presses in recordings	Mausklicks in Aufnahmen anzeigen	Mostrar clics en grabaciones	Afficher les clics dans les enregistrements	録画にマウス操作を表示	녹화에 마우스 클릭 표시	Mostrar cliques nas gravações	Показывать нажатия мыши в записях	在录制中显示鼠标点击
-Auto-show floating preview	Schwebende Vorschau automatisch anzeigen	Mostrar vista previa flotante automáticamente	Afficher automatiquement l’aperçu flottant	フローティングプレビューを自動表示	플로팅 미리보기 자동 표시	Mostrar visualização flutuante automaticamente	Автоматически показывать плавающий предпросмотр	自动显示悬浮预览
-Guest links	Gast-Links	Enlaces de invitado	Liens invités	ゲストリンク	게스트 링크	Links de convidado	Гостевые ссылки	访客链接
-Linked environments	Verknüpfte Umgebungen	Entornos vinculados	Environnements liés	リンクされた環境	연결된 환경	Ambientes vinculados	Связанные окружения	已关联环境
-This machine	Dieser Computer	Este equipo	Cette machine	このコンピューター	이 컴퓨터	Esta máquina	Этот компьютер	本机
-Environment icon	Umgebungssymbol	Icono del entorno	Icône d’environnement	環境アイコン	환경 아이콘	Ícone do ambiente	Значок окружения	环境图标
-Require approval for new devices	Genehmigung für neue Geräte erforderlich	Requerir aprobación para nuevos dispositivos	Exiger l’approbation des nouveaux appareils	新しいデバイスの承認が必要	새 기기 승인 필요	Exigir aprovação para novos dispositivos	Требовать одобрение новых устройств	需要批准新设备
-Hold webhooks while offline	Webhooks offline zurückhalten	Retener webhooks sin conexión	Conserver les webhooks hors ligne	オフライン時に Webhook を保持	오프라인 시 웹훅 보류	Reter webhooks offline	Хранить вебхуки в офлайне	离线时暂存 Webhook
-Load balancing	Lastverteilung	Equilibrio de carga	Équilibrage de charge	負荷分散	부하 분산	Balanceamento de carga	Балансировка нагрузки	负载均衡
-Pull request sharing	Pull-Request-Freigabe	Compartir pull requests	Partage des pull requests	プルリクエストの共有	풀 리퀘스트 공유	Compartilhamento de pull requests	Общий доступ к PR	拉取请求共享
-Share favorite models	Favoritenmodelle teilen	Compartir modelos favoritos	Partager les modèles favoris	お気に入りモデルを共有	즐겨찾는 모델 공유	Compartilhar modelos favoritos	Делиться избранными моделями	共享收藏模型
+Browser recording frame rate	Bildrate für Browseraufnahmen	Velocidad de fotogramas de la grabación del navegador	Fréquence d’images des enregistrements du navigateur	ブラウザ録画のフレームレート	브라우저 녹화 프레임 속도	Taxa de quadros da gravação do navegador	Частота кадров записи браузера	浏览器录制帧率
+Show key presses in recordings	Tastenanschläge in Aufnahmen anzeigen	Mostrar pulsaciones de teclas en las grabaciones	Afficher les frappes de touches dans les enregistrements	録画にキー入力を表示	녹화에 키 입력 표시	Mostrar teclas pressionadas nas gravações	Показывать нажатия клавиш в записях	在录制中显示按键
+Show mouse presses in recordings	Mausklicks in Aufnahmen anzeigen	Mostrar clics en las grabaciones	Afficher les clics de souris dans les enregistrements	録画にマウスのクリックを表示	녹화에 마우스 클릭 표시	Mostrar cliques do mouse nas gravações	Показывать нажатия мыши в записях	在录制中显示鼠标点击
+Auto-show floating preview	Schwebende Vorschau automatisch anzeigen	Mostrar automáticamente la vista previa flotante	Afficher automatiquement l’aperçu flottant	フローティングプレビューを自動表示	플로팅 미리보기 자동 표시	Mostrar visualização flutuante automaticamente	Автоматически показывать плавающий предпросмотр	自动显示浮动预览
+Guest links	Gastlinks	Enlaces de invitado	Liens invités	ゲストリンク	게스트 링크	Links de convidado	Гостевые ссылки	访客链接
+Linked environments	Verknüpfte Umgebungen	Entornos vinculados	Environnements associés	リンク済みの環境	연결된 환경	Ambientes vinculados	Связанные среды	已关联的环境
+This machine	Dieser Computer	Este equipo	Cette machine	このマシン	이 컴퓨터	Esta máquina	Этот компьютер	本机
+Environment icon	Umgebungssymbol	Icono del entorno	Icône de l’environnement	環境のアイコン	환경 아이콘	Ícone do ambiente	Значок среды	环境图标
+Require approval for new devices	Freigabe für neue Geräte verlangen	Requerir aprobación para dispositivos nuevos	Exiger une approbation pour les nouveaux appareils	新しいデバイスに承認を要求	새 기기에 승인 요구	Exigir aprovação para novos dispositivos	Требовать подтверждение для новых устройств	新设备需经批准
+Hold webhooks while offline	Webhooks zurückhalten, solange offline	Retener webhooks mientras no haya conexión	Conserver les webhooks en cas de déconnexion	オフライン中は Webhook を保留	오프라인 중 웹훅 보류	Reter webhooks enquanto offline	Удерживать вебхуки в офлайн-режиме	离线时暂存 Webhook
+Load balancing	Lastverteilung	Balanceo de carga	Répartition de charge	負荷分散	부하 분산	Balanceamento de carga	Балансировка нагрузки	负载均衡
+Pull request sharing	Pull-Request-Freigabe	Uso compartido de pull requests	Partage des pull requests	プルリクエストの共有	풀 리퀘스트 공유	Compartilhamento de pull requests	Общий доступ к пул-реквестам	拉取请求共享
+Share favorite models	Lieblingsmodelle teilen	Compartir modelos favoritos	Partager les modèles favoris	お気に入りのモデルを共有	즐겨찾는 모델 공유	Compartilhar modelos favoritos	Делиться избранными моделями	共享收藏的模型
 Use devices	Geräte verwenden	Usar dispositivos	Utiliser les appareils	デバイスを使用	기기 사용	Usar dispositivos	Использовать устройства	使用设备
-Device sources	Gerätequellen	Fuentes de dispositivos	Sources d’appareils	デバイスソース	기기 소스	Fontes de dispositivos	Источники устройств	设备来源
-Transcription environment	Transkriptionsumgebung	Entorno de transcripción	Environnement de transcription	文字起こし環境	전사 환경	Ambiente de transcrição	Среда транскрибации	转录环境
-Queue this environment’s requests for up to 24 hours.	Anfragen für diese Umgebung bis zu 24 Stunden in der Warteschlange behalten.	Mantener las solicitudes de este entorno en cola hasta 24 horas.	Garder les requêtes de cet environnement en attente pendant 24 heures maximum.	この環境へのリクエストを最大24時間キューに保持します。	이 환경의 요청을 최대 24시간 동안 대기열에 보관합니다.	Manter as solicitações deste ambiente na fila por até 24 horas.	Хранить запросы для этой среды в очереди до 24 часов.	将此环境的请求保留在队列中，最长 24 小时。
+Device sources	Gerätequellen	Fuentes de dispositivos	Sources des appareils	デバイスのソース	기기 소스	Fontes de dispositivos	Источники устройств	设备来源
+Transcription environment	Transkriptionsumgebung	Entorno de transcripción	Environnement de transcription	文字起こしの環境	음성 텍스트 변환 환경	Ambiente de transcrição	Среда расшифровки	转录环境
+Queue this environment’s requests for up to 24 hours.	Stellt Anfragen dieser Umgebung bis zu 24 Stunden lang in die Warteschlange.	Pone en cola las solicitudes de este entorno durante un máximo de 24 horas.	Met en file d’attente les requêtes de cet environnement pendant 24 heures au maximum.	この環境のリクエストを最大 24 時間キューに入れます。	이 환경의 요청을 최대 24시간 동안 대기열에 보관합니다.	Coloca na fila as solicitações deste ambiente por até 24 horas.	Ставит запросы этой среды в очередь на срок до 24 часов.	将此环境的请求排入队列，最长 24 小时。
