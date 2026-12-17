@@ -232,7 +232,8 @@ impl RemoteJob {
             ));
         }
         let language = options.language.as_deref().filter(|code| {
-            self.cloud.is_none() || bruhs_models::cloud_speech::LANGUAGES.contains(code)
+            self.cloud
+                .is_none_or(|provider| provider.accepts_language(&self.model, code))
         });
         let request = self.remote.client.post(self.remote.endpoint.clone());
         let request = if self.cloud == Some(CloudProvider::OpenRouter) {
@@ -259,7 +260,10 @@ impl RemoteJob {
                     "language"
                 };
                 form = form.text(field, language.to_owned());
-                if self.cloud == Some(CloudProvider::Xai) {
+                if self
+                    .cloud
+                    .is_some_and(|provider| provider.formats_numbers(language))
+                {
                     form = form.text("format", "true");
                 }
             }

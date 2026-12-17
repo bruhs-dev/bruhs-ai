@@ -823,3 +823,13 @@ For a new route, test the outgoing request with the loopback fixture in
   Whisper v3 uses the shared two-letter set. Models without a reviewed
   list use that same set as best-effort hints. A provider can ignore a
   hint. Do not automatically resubmit a recording on failure.
+
+Check routed model revisions individually. Use the file transcription
+table for [Voxtral 3](https://docs.mistral.ai/studio/audio/specs-and-limits/languages),
+the separate inventories for [MAI 1.5](https://microsoft.ai/pdf/MAI-Transcribe-1.5-Model-Card.PDF)
+and [MAI 2 and 2.5](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe),
+and the published sets for [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
+and [Universal 3.5 Pro](https://www.assemblyai.com/blog/multilingual-transcription).
+For [Nemotron Transcribe](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-FP8)
+require an ASR checkmark. For [Nemotron streaming](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)
+exclude locales requiring fine-tuning.

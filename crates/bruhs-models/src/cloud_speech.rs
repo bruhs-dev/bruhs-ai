@@ -8,12 +8,9 @@ pub enum Provider {
     Xai,
     OpenRouter,
 }
-/// Language inventory advertised by the built-in cloud transcription services.
-pub const LANGUAGES: &[&str] = &[
-    "ar", "bg", "ca", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "hi", "hr", "hu", "id",
-    "it", "ja", "ko", "mk", "ms", "nl", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tr", "uk", "ur",
-    "vi", "zh",
-];
+
+mod languages;
+pub use languages::CLOUD_ONLY_LANGUAGES;
 
 /// Private per-recording vocabulary. Keep it in the authenticated request body.
 #[derive(Clone, Default, Serialize, Deserialize)]

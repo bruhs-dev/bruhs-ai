@@ -173,7 +173,7 @@ impl Workspace {
             return rows;
         }
         let mut languages = vec![("all", "All languages")];
-        languages.extend(super::voice_settings::LANGUAGES.iter().copied().skip(1));
+        languages.extend_from_slice(bruhs_models::WHISPER_LANGUAGES);
         let toolbar = div()
             .flex()
             .flex_wrap()

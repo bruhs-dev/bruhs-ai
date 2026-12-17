@@ -347,6 +347,10 @@ async fn cloud_destinations_use_the_selected_model_language_and_transport() {
             };
             assert!(body.contains(&format!("name=\"{field}\"\r\n\r\nes")));
             assert!(body.contains("filename=\"dictation.wav\""));
+            assert_eq!(
+                body.contains("name=\"format\"\r\n\r\ntrue\r\n"),
+                provider == CloudProvider::Xai
+            );
             let field = if provider == CloudProvider::OpenAi {
                 "keywords[]"
             } else {
@@ -365,7 +369,7 @@ async fn cloud_destinations_use_the_selected_model_language_and_transport() {
                 provider == CloudProvider::Xai
             );
         }
-        options.language = Some("cy".into());
+        options.language = Some("zz".into());
         options.silence_filtering = true;
         job.hints.preserve_correction_words = false;
         job.dictate(vec![4], &options).await.unwrap();
@@ -377,6 +381,97 @@ async fn cloud_destinations_use_the_selected_model_language_and_transport() {
             assert!(body.contains("name=\"filler_words\"\r\n\r\nfalse"));
             assert!(!body.contains("name=\"format\""));
         }
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn cloud_speech_forwards_cantonese_to_the_fixed_models() {
+    let (base, server, mut received) =
+        stub(StatusCode::OK, serde_json::json!({"text":"試音"})).await;
+    let options = DictationOptions {
+        client_filters_text: false,
+        model: Default::default(),
+        language: Some("yue".into()),
+        remove_filler_words: false,
+        silence_filtering: true,
+    };
+    for (provider, field) in [
+        (CloudProvider::OpenAi, "languages[]"),
+        (CloudProvider::Xai, "language"),
+    ] {
+        let mut job = RemoteJob::cloud(
+            provider,
+            provider.fixed_model().unwrap().into(),
+            "fixture",
+            SpeechHints::default(),
+        )
+        .unwrap();
+        job.remote.endpoint = Url::parse(&format!("{base}/audio/transcriptions")).unwrap();
+        assert_eq!(job.dictate(vec![3], &options).await.unwrap(), "試音");
+        let (_, bytes) = received.recv().await.unwrap();
+        let body = String::from_utf8_lossy(&bytes);
+        assert!(
+            body.contains(&format!("name=\"{field}\"\r\n\r\nyue\r\n")),
+            "Cantonese hint was lost for {provider:?}"
+        );
+        assert!(!body.contains("name=\"format\""));
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn cloud_speech_uses_model_coverage_without_changing_router_privacy() {
+    let (base, server, mut received) =
+        stub(StatusCode::OK, serde_json::json!({"text":"fixture"})).await;
+    for (model, language, expected) in [
+        ("cohere/transcribe-2", "ja", Some("ja")),
+        ("nvidia/parakeet-tdt-0.6b-v3", "ja", None),
+        ("nvidia/parakeet-tdt-0.6b-v3", "mt", Some("mt")),
+        ("deepgram/nova-3", "cy", Some("cy")),
+        ("qwen/qwen3-asr-0.6b", "yue", None),
+        ("microsoft/mai-transcribe-2", "cy", None),
+        ("microsoft/mai-transcribe-2.5", "cy", Some("cy")),
+        ("microsoft/mai-transcribe-1.5", "nb", Some("nb")),
+        (
+            "mistralai/voxtral-mini-transcribe-3-0:batch",
+            "mt",
+            Some("mt"),
+        ),
+        (
+            "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b",
+            "el",
+            None,
+        ),
+        ("nvidia/nemotron-3.5-transcribe", "el", Some("el")),
+        ("scratch/test", "es", Some("es")),
+        ("scratch/test", "xx", None),
+    ] {
+        let mut job = RemoteJob::cloud(
+            CloudProvider::OpenRouter,
+            model.into(),
+            "fixture",
+            SpeechHints::default(),
+        )
+        .unwrap();
+        job.remote.endpoint = Url::parse(&format!("{base}/audio/transcriptions")).unwrap();
+        let options = DictationOptions {
+            client_filters_text: false,
+            model: Default::default(),
+            language: Some(language.into()),
+            remove_filler_words: false,
+            silence_filtering: true,
+        };
+        job.dictate(vec![1], &options).await.unwrap();
+        let (_, bytes) = received.recv().await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["model"], model);
+        assert_eq!(json["provider"], serde_json::json!({"zdr":true}));
+        assert_eq!(
+            json.get("language"),
+            expected.map(serde_json::Value::from).as_ref(),
+            "{model} {language}"
+        );
     }
     server.abort();
 }

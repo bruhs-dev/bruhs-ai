@@ -102,9 +102,12 @@ impl Workspace {
     fn voice_language_control(&self, cx: &Context<'_, Self>) -> AnyElement {
         let prefs = &self.dictation_prefs;
         let saved = prefs.language.as_deref().unwrap_or("auto");
+        let languages = bruhs_models::WHISPER_LANGUAGES
+            .iter()
+            .chain(bruhs_models::cloud_speech::CLOUD_ONLY_LANGUAGES);
         let name = |code: &str| {
-            LANGUAGES
-                .iter()
+            languages
+                .clone()
                 .find(|(value, _)| *value == code)
                 .map_or_else(|| code.to_owned(), |(_, name)| name.to_string())
         };
@@ -132,21 +135,21 @@ impl Workspace {
                 description: None,
             });
         }
-        options.extend(
-            LANGUAGES
-                .iter()
-                .skip(1)
-                .filter(|(code, _)| match prefs.destination {
-                    Destination::Cloud(_) => bruhs_models::cloud_speech::LANGUAGES.contains(code),
-                    Destination::Local if !prefs.model.descriptor().multilingual => *code == "en",
-                    _ => true,
-                })
-                .map(|&(value, label)| DropdownOption {
-                    value: value.into(),
-                    label: label.into(),
-                    description: None,
-                }),
-        );
+        let mut choices: Vec<_> = bruhs_models::WHISPER_LANGUAGES
+            .iter()
+            .chain(
+                bruhs_models::cloud_speech::CLOUD_ONLY_LANGUAGES
+                    .iter()
+                    .filter(|_| matches!(prefs.destination, Destination::Cloud(_))),
+            )
+            .filter(|(code, _)| prefs.accepts_language(code))
+            .collect();
+        choices.sort_by_key(|(_, name)| *name);
+        options.extend(choices.into_iter().map(|&(value, label)| DropdownOption {
+            value: value.into(),
+            label: label.into(),
+            description: None,
+        }));
         let id = "settings-voice-language";
         let (toggle, select) = self.settings_dropdown_handlers(id, cx);
         let unavailable = unavailable.then_some("unavailable");
@@ -318,7 +321,13 @@ impl Workspace {
             transcription.push(self.settings_row(
                 "desktop-settings-row-voice-language",
                 "Language",
-                "",
+                match destination {
+                    Destination::Cloud(bruhs_models::cloud_speech::Provider::OpenRouter) =>
+                        "Language hints depend on the selected model. Choose Auto-detect if a hint fails.",
+                    Destination::Cloud(bruhs_models::cloud_speech::Provider::OpenAi) =>
+                        "OpenAI may reject some language hints. Choose Auto-detect to omit the hint.",
+                    _ => "",
+                },
                 self.voice_language_control(cx),
             ));
             advanced.push(self.settings_row(
@@ -520,108 +529,3 @@ impl Workspace {
             .into_any_element()
     }
 }
-
-// Language codes accepted by the bundled Whisper decoder.
-pub(super) const LANGUAGES: &[(&str, &str)] = &[
-    ("auto", "Auto detect"),
-    ("af", "Afrikaans"),
-    ("sq", "Albanian"),
-    ("am", "Amharic"),
-    ("ar", "Arabic"),
-    ("hy", "Armenian"),
-    ("as", "Assamese"),
-    ("az", "Azerbaijani"),
-    ("ba", "Bashkir"),
-    ("eu", "Basque"),
-    ("be", "Belarusian"),
-    ("bn", "Bengali"),
-    ("bs", "Bosnian"),
-    ("br", "Breton"),
-    ("bg", "Bulgarian"),
-    ("yue", "Cantonese"),
-    ("ca", "Catalan"),
-    ("zh", "Chinese"),
-    ("hr", "Croatian"),
-    ("cs", "Czech"),
-    ("da", "Danish"),
-    ("nl", "Dutch"),
-    ("en", "English"),
-    ("et", "Estonian"),
-    ("fo", "Faroese"),
-    ("fi", "Finnish"),
-    ("fr", "French"),
-    ("gl", "Galician"),
-    ("ka", "Georgian"),
-    ("de", "German"),
-    ("el", "Greek"),
-    ("gu", "Gujarati"),
-    ("ht", "Haitian Creole"),
-    ("ha", "Hausa"),
-    ("haw", "Hawaiian"),
-    ("he", "Hebrew"),
-    ("hi", "Hindi"),
-    ("hu", "Hungarian"),
-    ("is", "Icelandic"),
-    ("id", "Indonesian"),
-    ("it", "Italian"),
-    ("ja", "Japanese"),
-    ("jw", "Javanese"),
-    ("kn", "Kannada"),
-    ("kk", "Kazakh"),
-    ("km", "Khmer"),
-    ("ko", "Korean"),
-    ("lo", "Lao"),
-    ("la", "Latin"),
-    ("lv", "Latvian"),
-    ("ln", "Lingala"),
-    ("lt", "Lithuanian"),
-    ("lb", "Luxembourgish"),
-    ("mk", "Macedonian"),
-    ("mg", "Malagasy"),
-    ("ms", "Malay"),
-    ("ml", "Malayalam"),
-    ("mt", "Maltese"),
-    ("mi", "Maori"),
-    ("mr", "Marathi"),
-    ("mn", "Mongolian"),
-    ("my", "Myanmar"),
-    ("ne", "Nepali"),
-    ("no", "Norwegian"),
-    ("nn", "Nynorsk"),
-    ("oc", "Occitan"),
-    ("ps", "Pashto"),
-    ("fa", "Persian"),
-    ("pl", "Polish"),
-    ("pt", "Portuguese"),
-    ("pa", "Punjabi"),
-    ("ro", "Romanian"),
-    ("ru", "Russian"),
-    ("sa", "Sanskrit"),
-    ("sr", "Serbian"),
-    ("sn", "Shona"),
-    ("sd", "Sindhi"),
-    ("si", "Sinhala"),
-    ("sk", "Slovak"),
-    ("sl", "Slovenian"),
-    ("so", "Somali"),
-    ("es", "Spanish"),
-    ("su", "Sundanese"),
-    ("sw", "Swahili"),
-    ("sv", "Swedish"),
-    ("tl", "Tagalog"),
-    ("tg", "Tajik"),
-    ("ta", "Tamil"),
-    ("tt", "Tatar"),
-    ("te", "Telugu"),
-    ("th", "Thai"),
-    ("bo", "Tibetan"),
-    ("tr", "Turkish"),
-    ("tk", "Turkmen"),
-    ("uk", "Ukrainian"),
-    ("ur", "Urdu"),
-    ("uz", "Uzbek"),
-    ("vi", "Vietnamese"),
-    ("cy", "Welsh"),
-    ("yi", "Yiddish"),
-    ("yo", "Yoruba"),
-];

@@ -324,22 +324,32 @@ impl DictationPreferences {
         Ok(Transcript { text, warning })
     }
 
+    pub(crate) fn accepts_language(&self, code: &str) -> bool {
+        match self.destination {
+            Destination::Cloud(provider) => provider.accepts_language(&self.openrouter_model, code),
+            Destination::Local if !self.model.descriptor().multilingual => code == "en",
+            Destination::Compatible | Destination::Off => true,
+            Destination::Local => !bruhs_models::cloud_speech::CLOUD_ONLY_LANGUAGES
+                .iter()
+                .any(|&(id, _)| id == code),
+        }
+    }
+
     pub fn options(&self) -> bruhs_models::local_tools::DictationOptions {
         bruhs_models::local_tools::DictationOptions {
             client_filters_text: false,
             model: self.model,
             silence_filtering: self.silence_filtering,
             remove_filler_words: self.remove_filler_words,
-            language: if matches!(self.destination, Destination::Cloud(_)) {
-                self.language
-                    .clone()
-                    .filter(|code| bruhs_models::cloud_speech::LANGUAGES.contains(&code.as_str()))
-            } else if self.destination == Destination::Compatible
-                || self.model.descriptor().multilingual
+            language: if self.destination == Destination::Local
+                && !self.model.descriptor().multilingual
             {
-                self.language.clone()
-            } else {
                 Some("en".into())
+            } else {
+                self.language
+                    .as_ref()
+                    .filter(|code| self.accepts_language(code))
+                    .cloned()
             },
         }
     }
@@ -520,6 +530,40 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
+    fn cloud_speech_keeps_language_intent_when_switching_models() {
+        use super::{Destination, DictationPreferences};
+        use bruhs_models::{cloud_speech::Provider, WhisperModel};
+        let mut prefs = DictationPreferences {
+            destination: Destination::Cloud(Provider::OpenRouter),
+            model: WhisperModel::LargeV3Turbo,
+            openrouter_model: "cohere/transcribe-2".into(),
+            language: Some("ja".into()),
+            ..Default::default()
+        };
+        assert_eq!(prefs.options().language.as_deref(), Some("ja"));
+        prefs.openrouter_model = "nvidia/parakeet-tdt-0.6b-v3".into();
+        assert!(!prefs.accepts_language("ja"));
+        assert_eq!(prefs.options().language, None);
+        prefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(prefs.language.as_deref(), Some("ja"));
+        prefs.destination = Destination::Cloud(Provider::Xai);
+        assert_eq!(prefs.options().language.as_deref(), Some("ja"));
+        prefs.language = Some("fil".into());
+        assert_eq!(prefs.options().language.as_deref(), Some("fil"));
+        prefs.destination = Destination::Local;
+        assert_eq!(prefs.options().language, None);
+        assert!(!prefs.accepts_language("fil"));
+        prefs.destination = Destination::Cloud(Provider::Xai);
+        assert_eq!(prefs.options().language.as_deref(), Some("fil"));
+        prefs.language = Some("yue".into());
+        prefs.destination = Destination::Cloud(Provider::OpenAi);
+        assert_eq!(prefs.options().language.as_deref(), Some("yue"));
+        prefs.destination = Destination::Compatible;
+        prefs.language = Some("pt-BR".into());
+        assert_eq!(prefs.options().language.as_deref(), Some("pt-BR"));
+    }
+
+    #[test]
     fn language_intent_survives_cloud_and_english_only_models() {
         use super::{Destination, DictationPreferences};
         use bruhs_models::{cloud_speech::Provider, WhisperModel};
@@ -529,7 +573,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(prefs.options().language.as_deref(), Some("cy"));
-        for provider in [Provider::OpenAi, Provider::Xai, Provider::OpenRouter] {
+        prefs.destination = Destination::Cloud(Provider::OpenAi);
+        assert_eq!(prefs.options().language.as_deref(), Some("cy"));
+        for provider in [Provider::Xai, Provider::OpenRouter] {
             prefs.destination = Destination::Cloud(provider);
             assert!(prefs.options().language.is_none());
         }
