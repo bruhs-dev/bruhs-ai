@@ -383,7 +383,7 @@ impl Workspace {
             self.settings_row(
                 "desktop-settings-row-merge-credits",
                 CREDITS,
-                "Remove recognized agent credit lines from merge and squash commit messages. Rebases are unaffected.",
+                "Drops the co-author trailers and attribution lines that coding agents document from merge and squash messages. Rebase merges keep each commit as written.",
                 toggle(
                     "settings-delivery-credits",
                     CREDITS,
