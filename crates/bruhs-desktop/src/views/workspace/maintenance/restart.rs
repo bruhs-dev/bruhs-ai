@@ -79,8 +79,8 @@ impl Workspace {
             ScopedSwitch::Restart,
             "settings-continue-threads",
             "desktop-settings-row-continue-threads",
-            "Continue threads after restarts",
-            "Resume interrupted agent runs when Bruhs reopens.",
+            "Resume interrupted threads",
+            "When Bruhs reopens, try to continue agent runs from the last session.",
             self.maintenance.prefs.continue_threads,
             cx,
         )

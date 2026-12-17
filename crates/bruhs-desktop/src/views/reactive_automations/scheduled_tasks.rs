@@ -977,7 +977,11 @@ impl ReactiveAutomations {
                         .snapshot
                         .as_ref()
                         .is_some_and(|s| s.can_delete_task_threads),
-                |el| el.child(muted("Deleting the thread also deletes this task.")),
+                |el| {
+                    el.child(muted(
+                        "If you delete this thread, Bruhs removes its scheduled task too.",
+                    ))
+                },
             )
     }
 

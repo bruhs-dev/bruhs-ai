@@ -107,7 +107,7 @@ async fn retries_reuse_the_confirmed_request_and_refresh_the_current_slot() {
     let client = client().unwrap();
     assert!(redeem_at(&client, &m, KEY, &c).await.is_err());
     let receipt = redeem_at(&client, &m, KEY, &c).await.unwrap();
-    assert!(receipt.message.contains("already redeemed"));
+    assert!(receipt.message.contains("already used"));
     assert!(receipt.cooldown_warning);
     assert_eq!(s.received_requests().await.unwrap().len(), 5);
 }
@@ -115,9 +115,9 @@ async fn retries_reuse_the_confirmed_request_and_refresh_the_current_slot() {
 #[tokio::test]
 async fn outcomes_clear_only_the_account_that_was_reset() {
     for (code, expected, clear) in [
-        ("reset", "Reset applied.", true),
-        ("no_credit", "No reset credit left.", false),
-        ("nothing_to_reset", "Nothing to reset right now.", false),
+        ("reset", "reset this account", true),
+        ("no_credit", "no credits", false),
+        ("nothing_to_reset", "do not need a reset", false),
     ] {
         let s = MockServer::start().await;
         listed(&s, file(), 1).await;
@@ -136,7 +136,7 @@ async fn outcomes_clear_only_the_account_that_was_reset() {
         let receipt = redeem_at(&client().unwrap(), &management(&s), KEY, &credit(&s))
             .await
             .unwrap();
-        assert!(receipt.message.starts_with(expected));
+        assert!(receipt.message.contains(expected));
         assert!(!receipt.cooldown_warning);
         assert_eq!(
             s.received_requests().await.unwrap().len(),

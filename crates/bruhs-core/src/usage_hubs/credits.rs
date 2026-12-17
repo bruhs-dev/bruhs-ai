@@ -177,10 +177,10 @@ async fn redeem_at(
     })?;
     let (message, clear) =
         match result["code"].as_str() {
-            Some("reset") => ("Reset applied. Your windows have cleared.", true),
-            Some("already_redeemed") => ("That credit was already redeemed.", true),
-            Some("nothing_to_reset") => ("Nothing to reset right now.", false),
-            Some("no_credit") => ("No reset credit left.", false),
+            Some("reset") => ("The provider reset this account’s usage limits.", true),
+            Some("already_redeemed") => ("The provider already used this credit.", true),
+            Some("nothing_to_reset") => ("This account’s limits do not need a reset.", false),
+            Some("no_credit") => ("This account has no credits available for a reset.", false),
             _ => return Err(io::Error::other(
                 "The provider returned an unknown reset result. Retry to check the same credit.",
             )),

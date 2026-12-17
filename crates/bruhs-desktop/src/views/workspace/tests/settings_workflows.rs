@@ -1566,7 +1566,7 @@ fn branch_naming_edits_follow_project_scope_and_reset_to_the_inherited_field(
         ws.open_settings(&OpenSettings, window, cx);
         ws.select_settings_option("settings-project-defaults-scope", "/tmp/alpha", window, cx);
         ws.settings_search.update(cx, |field, cx| {
-            field.set_value("Worktree branch naming", window, cx)
+            field.set_value("git worktree prefix", window, cx)
         });
         ws.refresh_settings_search(cx);
         ws.open_settings_hit(0, window, cx);
@@ -1607,7 +1607,7 @@ fn branch_naming_edits_follow_project_scope_and_reset_to_the_inherited_field(
         );
         ws.select_settings_option("settings-project-defaults-scope", "/tmp/alpha", win, cx);
         ws.settings_search.update(cx, |field, cx| {
-            field.set_value("Branch naming instructions", win, cx)
+            field.set_value("rules for branch names", win, cx)
         });
         ws.refresh_settings_search(cx);
         ws.open_settings_hit(0, win, cx);
@@ -1660,7 +1660,7 @@ fn source_writer_search_reveals_the_model_and_keeps_the_controls_together(
     assert_no_rendered_bounds(cx, "settings-writer-model");
     workspace.update_in(cx, |ws, w, cx| {
         ws.settings_search.update(cx, |input, cx| {
-            input.set_value("Source control writer model", w, cx)
+            input.set_value("commit message model", w, cx)
         });
         ws.refresh_settings_search(cx);
         ws.open_settings_hit(0, w, cx);
@@ -1699,9 +1699,8 @@ fn review_guide_preferences_reveal_the_agent_and_its_instructions(cx: &mut gpui:
     cx.run_until_parked();
     assert_no_rendered_bounds(cx, "review-guide-instructions-editor");
     workspace.update_in(cx, |ws, w, cx| {
-        ws.settings_search.update(cx, |input, cx| {
-            input.set_value("Review guide instructions", w, cx)
-        });
+        ws.settings_search
+            .update(cx, |input, cx| input.set_value("review checklist", w, cx));
         ws.refresh_settings_search(cx);
         assert!(!ws.settings_search_results.is_empty());
         ws.open_settings_hit(0, w, cx);
@@ -3290,14 +3289,14 @@ fn maintenance_restart_scope_resets_to_the_environment_and_is_searchable(
     cx.simulate_resize(gpui::size(px(1040.), px(820.)));
     workspace.update_in(cx, |ws, window, cx| {
         ws.open_settings(&OpenSettings, window, cx);
-        ws.settings_search.update(cx, |input, cx| {
-            input.set_value("Continue threads after restarts", window, cx)
-        });
+        ws.settings_search
+            .update(cx, |input, cx| input.set_value("agent runs", window, cx));
         ws.refresh_settings_search(cx);
         ws.open_settings_hit(0, window, cx);
         assert_eq!(
             ws.settings_section,
-            super::super::SettingsSection::Maintenance
+            super::super::SettingsSection::Maintenance,
+            "search missed the description of the restart setting"
         );
     });
     cx.run_until_parked();

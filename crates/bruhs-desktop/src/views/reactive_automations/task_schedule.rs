@@ -93,7 +93,7 @@ impl AutomationEditor {
     ) {
         self.scheduled_form = true;
         self.task_name.update(cx, |input, cx| {
-            input.set_placeholder("e.g. Check for Sentry issues", window, cx)
+            input.set_placeholder("Summarize overnight build failures", window, cx)
         });
         if self.is_new {
             self.source.kind = "calendar";
@@ -192,7 +192,7 @@ fn schedule_occurrence(
             .into_iter()
             .find(|time| Some(time.offset()) == saved_offset)
             .unwrap_or_else(|| a.min(b))),
-        Resolved::Gap => Err("That time does not exist in your time zone."),
+        Resolved::Gap => Err("The clock skips this local time. Choose an earlier or later time."),
     }
 }
 

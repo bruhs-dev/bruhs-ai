@@ -138,8 +138,8 @@ impl TaskConversation {
         match self {
             Self::Agent => "Agent conversation",
             Self::NewThread => "New thread each run",
-            Self::Continue => "One thread, continuing the conversation",
-            Self::FreshSession => "One thread, fresh session each run",
+            Self::Continue => "Continue the same conversation",
+            Self::FreshSession => "Reuse the thread with a new session",
         }
     }
     pub const ALL: [Self; 4] = [

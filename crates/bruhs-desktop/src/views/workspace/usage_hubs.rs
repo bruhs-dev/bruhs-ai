@@ -684,9 +684,8 @@ impl Workspace {
         let mut choice = None;
         if let Some(bank) = bank {
             let summary = match bank.count {
-                0 => "No reset credits banked".into(),
-                1 => "1 reset credit banked".into(),
-                n => format!("{n} reset credits banked"),
+                1 => "1 reset credit available".into(),
+                n => format!("{n} reset credits available"),
             };
             let mut expiry_badge = None;
             if let Some(credit) = &bank.next {

@@ -5,6 +5,8 @@ use bruhs_models::{
     delivery::{DeliveryPreferenceChange, GuideModel, WriterModel, WritingStyle},
 };
 
+pub(super) const GUIDE_FOCUS: &str = "Review guide focus";
+
 pub(super) struct InstructionsEditor {
     scope: String,
     saved: String,
@@ -32,11 +34,9 @@ impl EditorKind {
     fn placeholder(self) -> &'static str {
         match self {
             Self::Writing => {
-                "Keep commit subjects under 60 characters. Keep pull request descriptions short and plain."
+                "Start with the user impact. In the pull request, list the checks you ran."
             }
-            Self::ReviewGuide => {
-                "Show service interfaces before implementations. Keep summaries to two sentences."
-            }
+            Self::ReviewGuide => "Flag data migrations and explain how to roll them back.",
         }
     }
     fn change(self, text: String) -> DeliveryPreferenceChange {
@@ -189,7 +189,7 @@ impl Workspace {
                 "Writing style",
                 mode.key(),
                 &[
-                    ("repository", "Repository conventions"),
+                    ("repository", "Match recent commits"),
                     ("conventional", "Conventional Commits"),
                     ("custom", "Custom instructions"),
                 ],
@@ -231,7 +231,7 @@ impl Workspace {
                         .debug_selector(|| "writer-instructions-editor".into())
                         .child(
                             Textarea::new(&editor.field)
-                                .aria_label("Custom commit and pull request instructions"),
+                                .aria_label("Writing style for commit messages and pull requests"),
                         ),
                 );
             }
@@ -262,8 +262,8 @@ impl Workspace {
             scoped && prefs.is_some_and(|p| p.overrides.review_guides_enabled.is_some());
         let guide_row = self.settings_row_with_reset(
             "settings-row-review-guides",
-            "Review guides (beta)",
-            "Add an agent-generated Guide tab to pull requests.",
+            "Review guides",
+            "Show an AI walkthrough in the Guide tab of each pull request. This feature is in beta.",
             None,
             false,
             Some(guide_switch),
@@ -323,15 +323,19 @@ impl Workspace {
             };
             let label = self.settings_row_with_reset(
                 "settings-row-guide-instructions",
-                "Review guide instructions",
-                "What guides should emphasize or skip.",
+                GUIDE_FOCUS,
+                "Tell the reviewer what to look for and what to leave out.",
                 None,
                 false,
                 None,
                 reset.then(|| {
                     self.writer_reset(
                         "reset-guide-instructions",
-                        "Reset review guide instructions",
+                        if scoped {
+                            "Inherit the environment’s review guide focus"
+                        } else {
+                            "Clear the review guide focus"
+                        },
                         "settings-guide-instructions",
                         cx,
                     )
@@ -344,9 +348,7 @@ impl Workspace {
                         .px_4()
                         .pb_3()
                         .debug_selector(|| "review-guide-instructions-editor".into())
-                        .child(
-                            Textarea::new(&editor.field).aria_label("Review guide instructions"),
-                        ),
+                        .child(Textarea::new(&editor.field).aria_label(GUIDE_FOCUS)),
                 );
             }
             rows.push(row.into_any_element());
@@ -382,7 +384,7 @@ impl Workspace {
             rows.push(self.settings_row_with_reset(
                 "settings-row-writer-model",
                 "Writer model",
-                "Use a separate model for commits, PRs, and branch names.",
+                "Draft commit messages, branch names and pull request text with this model.",
                 None,
                 false,
                 Some(control),
@@ -396,7 +398,7 @@ impl Workspace {
                 }),
             ));
         }
-        self.settings_card("Commits & pull requests", "", rows)
+        self.settings_card("Git writing and review", "", rows)
     }
 
     #[expect(
@@ -451,9 +453,9 @@ impl Workspace {
             }
         }
         let switch_label = if id == "settings-writer-model" {
-            "Use a separate source control writer model"
+            "Writer model override for Git drafts"
         } else {
-            "Use a separate review guide model"
+            "Review guide model independent of the writer"
         };
         controls
             .child(settings_ui::switch(
@@ -582,7 +584,7 @@ impl Workspace {
         } else if id == "settings-guide-options" {
             "Review guide model options"
         } else {
-            "Source control writer model options"
+            "Writer model options for Git drafts"
         };
         Some(
             Dropdown::new(

@@ -769,7 +769,7 @@ impl Workspace {
                 let tooltip: SharedString = if failed {
                     run.message.clone().unwrap_or_default().into()
                 } else {
-                    "New sessions will use the updated provider.".into()
+                    "Start a new session to use this version.".into()
                 };
                 pill(
                     "desktop-sidebar-update",
@@ -815,7 +815,7 @@ impl Workspace {
                             .id("desktop-sidebar-update-dismiss")
                             .debug_selector(|| "desktop-sidebar-update-dismiss".to_string())
                             .role(Role::Button)
-                            .aria_label("Dismiss")
+                            .aria_label("Hide this provider update alert")
                             .tab_index(0)
                             .border_1()
                             .border_color(gpui::transparent_black())
@@ -834,8 +834,7 @@ impl Workspace {
                             .cursor_pointer()
                             .hover(|el| el.bg(theme::fill_hover()))
                             .tooltip(|window, cx| {
-                                Tooltip::new("Dismiss until provider status changes")
-                                    .build(window, cx)
+                                Tooltip::new("Hide this provider update alert").build(window, cx)
                             })
                             .child(icon_svg(
                                 assets::CLOSE_ICON_PATH,

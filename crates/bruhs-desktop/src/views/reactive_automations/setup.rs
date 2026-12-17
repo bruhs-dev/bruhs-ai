@@ -1430,7 +1430,7 @@ fn review_fields_with(
     }
     let dedupe = &setup.subscription.webhook_dedupe;
     if !dedupe.replay_key.is_empty() {
-        fields.push(("Duplicate request key", dedupe.replay_key.clone()));
+        fields.push(("Request replay key", dedupe.replay_key.clone()));
     }
     if !dedupe.coalesce_key.is_empty() {
         fields.push(("Coalesce key", dedupe.coalesce_key.clone()));
@@ -1661,6 +1661,12 @@ mod tests {
                 .build(None, None, cx)
                 .unwrap_err()
                 .contains("10 to 3600"));
+            editor
+                .dedupe
+                .seconds
+                .update(cx, |input, cx| input.set_value("2.5", window, cx));
+            let message = editor.build(None, None, cx).unwrap_err();
+            assert!(message.contains("whole number") && message.contains("seconds"));
             editor
                 .dedupe
                 .seconds

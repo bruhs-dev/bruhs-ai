@@ -285,17 +285,17 @@ impl Workspace {
                 for (id, label, current) in [
                     (
                         "generator-assign-title",
-                        "Thread titles and other generated text",
+                        "Default text and thread titles",
                         self.text_generation_model.as_deref(),
                     ),
                     (
                         "generator-assign-writer",
-                        "Commit messages, pull requests, and branch names",
+                        "Git drafts for commits, branches and pull requests",
                         writer,
                     ),
                     (
                         "generator-assign-voice",
-                        "Voice transcript cleanup",
+                        "Edits to dictated text",
                         self.dictation_prefs.cleanup.model.as_deref(),
                     ),
                 ] {

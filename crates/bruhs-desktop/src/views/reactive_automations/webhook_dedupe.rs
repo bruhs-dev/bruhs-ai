@@ -38,7 +38,9 @@ impl DedupeFields {
             coalesce_window_seconds: (!seconds.is_empty())
                 .then(|| seconds.parse::<u32>())
                 .transpose()
-                .map_err(|_| "Coalesce window must be whole seconds from 10 to 3600.")?,
+                .map_err(|_| {
+                    "Enter a whole number from 10 to 3600 seconds for the coalesce window."
+                })?,
         };
         fields.validate()?;
         Ok(fields)
@@ -46,7 +48,7 @@ impl DedupeFields {
 
     pub(super) fn render(&self, disabled: bool) -> Div {
         div().flex().flex_col().gap_2()
-            .child(field("Duplicate request key",&self.replay,false,disabled))
+            .child(field("Request replay key",&self.replay,false,disabled))
             .child(muted("Requests with the same key run once within seven days."))
             .child(field("Coalesce key",&self.coalesce,false,disabled))
             .child(field("Coalesce window (seconds)",&self.seconds,false,disabled))

@@ -691,7 +691,7 @@ impl Workspace {
                         let label = this.simlock_label_input.read(cx).value().trim().to_owned();
                         let origin = this.simlock_origin_input.read(cx).value().trim().to_owned();
                         if label.is_empty() {
-                            this.local_tools.simlock_error = Some("Give the host a label.".into());
+                            this.local_tools.simlock_error = Some("Name this host so you can identify it in the device list.".into());
                             cx.notify();
                             return;
                         }
@@ -699,7 +699,7 @@ impl Workspace {
                             .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some());
                         if !valid_origin {
                             this.local_tools.simlock_error = Some(
-                                "Enter the gateway's origin, such as https://gateway.example.ts.net:4700."
+                                "Enter an HTTP or HTTPS gateway address, such as https://lab.example:8443."
                                     .into(),
                             );
                             cx.notify();

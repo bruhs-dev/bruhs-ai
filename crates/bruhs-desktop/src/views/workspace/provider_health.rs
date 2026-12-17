@@ -616,14 +616,15 @@ impl Workspace {
             cx,
         ));
         if self.show_settings_advanced("provider-health-advanced") {
+            const CHECKS: &str = "Provider checks (seconds)";
             rows.push(
                 self.settings_row(
                     "settings-row-provider-health-interval",
-                    "Health check interval",
-                    "30 to 86,400 seconds. Use 0 for manual checks.",
+                    CHECKS,
+                    "Enter 30 to 86,400. Set 0 to check only on request.",
                     settings_ui::control_column(
                         Input::new(&self.health_interval_input)
-                            .aria_label("Provider health check interval in seconds")
+                            .aria_label(CHECKS)
                             .into_any_element(),
                     ),
                 ),
@@ -766,6 +767,7 @@ impl Workspace {
     fn provider_source_button(
         &self,
         id: &str,
+        name: &str,
         project: bool,
         device: bool,
         cx: &Context<'_, Workspace>,
@@ -782,8 +784,8 @@ impl Workspace {
             WebButtonSize::Small,
             ButtonState::Enabled,
         )
-        .aria_label("Overridden for this project. Show where this value comes from")
-        .tooltip(|window, cx| Tooltip::new("Overridden for this project").build(window, cx))
+        .aria_label(format!("Compare project and device settings for {name}"))
+        .tooltip(|window, cx| Tooltip::new("Compare project and device settings").build(window, cx))
         .size(px(24.))
         .p_0()
         .child(icon_svg(
@@ -933,7 +935,7 @@ impl Workspace {
                 )
                 .aria_label(format!("Reset {name} to inherited setting"))
                 .child("Reset");
-                row.child(self.provider_source_button(id, enabled, environment_enabled, cx))
+                row.child(self.provider_source_button(id, name, enabled, environment_enabled, cx))
                     .child(reset.when(!disabled, |el| {
                         on_press_view(el, cx, move |ws, _, cx| {
                             let scope = scope.clone();

@@ -333,7 +333,7 @@ impl Workspace {
                 .count()
         };
         let origin = match (project.as_ref(), has_environment) {
-            (Some(_), _) => "Overridden for this project",
+            (Some(_), _) => "Project override",
             (None, true) => "Environment setting",
             _ if repo_effective => "Inherited from repository config",
             _ => "Built-in default",
@@ -363,7 +363,7 @@ impl Workspace {
             },
         )
         .debug_selector(move || trigger_id.to_string())
-        .aria_label(format!("{summary}. Show where this value comes from"))
+        .aria_label(format!("{label}. {summary}. Compare settings"))
         .aria_expanded(open)
         .tooltip(move |window, cx| Tooltip::new(summary.clone()).build(window, cx))
         .size(px(24.))

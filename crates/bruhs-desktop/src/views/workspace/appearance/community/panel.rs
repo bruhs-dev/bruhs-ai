@@ -159,7 +159,7 @@ impl Browser {
             let answer = w.prompt(
                 PromptLevel::Warning,
                 &format!("Update “{}”?", ext.name),
-                Some("This replaces its installed variants, including any local edits. Variants no longer in the extension will be removed."),
+                Some("You’ll lose edits to themes in this extension. Bruhs will also delete any themes the publisher dropped from this version."),
                 &[PromptButton::Cancel("Cancel".into()), PromptButton::Ok("Update theme".into())], cx,
             );
             cx.spawn_in(w, async move |this, cx| {
@@ -474,17 +474,15 @@ impl Browser {
                         ),
                 ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme::rambutan_400())
-                    .line_clamp(2)
-                    .child(if ext.description.is_empty() {
-                        "A community color theme for your editor.".into()
-                    } else {
-                        ext.description.clone()
-                    }),
-            )
+            .when(!ext.description.trim().is_empty(), |card| {
+                card.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::rambutan_400())
+                        .line_clamp(2)
+                        .child(ext.description.clone()),
+                )
+            })
             .child(
                 div()
                     .mt_auto()
@@ -534,23 +532,22 @@ impl Render for Browser {
                     )
                 }),
             );
+        const SEARCH: &str = "Find a theme on Open VSX";
         let mut section = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_sm().child("Search community themes"))
+            .child(div().text_sm().child(SEARCH))
             .child(
                 div()
                     .text_xs()
                     .text_color(theme::rambutan_400())
-                    .child("Find open-source themes from Open VSX."),
+                    .child("Search by theme name or publisher."),
             )
             .child(
-                div().debug_selector(|| "community-search".into()).child(
-                    Input::new(&self.query)
-                        .aria_label("Search Open VSX themes")
-                        .disabled(busy),
-                ),
+                div()
+                    .debug_selector(|| "community-search".into())
+                    .child(Input::new(&self.query).aria_label(SEARCH).disabled(busy)),
             )
             .child(
                 div()

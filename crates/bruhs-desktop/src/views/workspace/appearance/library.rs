@@ -120,8 +120,7 @@ impl ThemeLibrary {
     ) -> Result<(), String> {
         if self.collection(id) != expected {
             return Err(
-                "Your installed themes changed while this package was downloading. Try again."
-                    .into(),
+                "Bruhs kept your newer theme changes. Review them before updating again.".into(),
             );
         }
         if incoming.is_empty()

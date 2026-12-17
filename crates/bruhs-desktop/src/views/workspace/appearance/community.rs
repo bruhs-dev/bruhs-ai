@@ -107,7 +107,7 @@ fn manifest_themes(manifest: &Value) -> Result<Vec<&Value>, String> {
         .filter(|t| t.is_object())
         .collect::<Vec<_>>();
     if themes.is_empty() {
-        return Err("That extension does not contain color themes.".into());
+        return Err("This extension lists no color themes. Choose another one.".into());
     }
     Ok(themes)
 }
@@ -270,7 +270,10 @@ impl Registry {
         }
         let results = futures_util::future::join_all(requests).await;
         if !results.is_empty() && results.iter().all(Result::is_err) {
-            return Err("Open VSX theme details are unavailable right now.".into());
+            return Err(
+                "Bruhs could not load any theme details from Open VSX. Try the search again."
+                    .into(),
+            );
         }
         let supported = results.into_iter().filter_map(Result::ok).flatten().take(8);
         Ok(stream::iter(supported.map(|mut ext| async move {
@@ -318,7 +321,7 @@ impl Extension {
             .and_then(|v| v.split_whitespace().next())
             .unwrap_or("");
         if !format!("{:x}", Sha256::digest(&archive)).eq_ignore_ascii_case(expected) {
-            return Err("That Open VSX theme failed its integrity check.".into());
+            return Err("Installation stopped. The download does not match the SHA-256 checksum from Open VSX.".into());
         }
         package::convert(self, &archive)
     }

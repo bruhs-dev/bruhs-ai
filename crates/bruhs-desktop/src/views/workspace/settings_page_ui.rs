@@ -1367,6 +1367,9 @@ impl Workspace {
                             Some("desktop-settings-row-auto-link") => "linking threshold voice match",
                             Some("settings-row-background-pause") => "active idle power check interval locked low power mode on battery",
                             Some("settings-row-background-profile") => "background activity profile pause when power check interval active idle battery saver",
+                            Some("desktop-settings-row-continue-threads") => {
+                                "recovery after restarts automatically reopen desktop crash reboot machine update active work running"
+                            }
                             Some("desktop-settings-row-log-retention") => "delete old rotated logs retention cleanup delete now expired files",
                             Some("desktop-settings-row-browser-captures") => "delete old browser captures retention cleanup delete now expired files",
                             Some("desktop-settings-row-log-cleanup") => "delete now expired logs browser captures cleanup",
@@ -1376,16 +1379,16 @@ impl Workspace {
                             Some("settings-linked-shortcuts") => "shared keybindings link keybindings",
                             Some("settings-linked-projects") => "link projects",
                             Some("settings-environment-local") => "sharing access local computer",
-                            Some("worktree-naming-mode") => "git worktree branch naming",
-                            Some("worktree-naming-instructions") => "custom instructions generated branch names",
+                            Some("worktree-naming-mode") => "git worktree prefix naming rules",
+                            Some("worktree-naming-instructions") => "custom instructions generated git branch naming",
                             Some("settings-worktree-location") => "worktree location storage path copy folder",
                             Some("settings-row-cleanup-deleted") => "delete worktrees with deleted threads",
                             Some("settings-projects-empty") => "add project",
                             Some("desktop-settings-row-project-start-folder") => "add project starting folder",
                             Some("desktop-settings-row-clone-host-folders") => "clone into host folders",
                             Some("settings-project-action-add") => "add action save a command checkout worktree",
-                            Some("settings-row-writing-style") => "commit and pull request writing conventional commits custom instructions",
-                            Some("settings-row-writer-model") => "source control writer model",
+                            Some("settings-row-writing-style") => "git history conventional commits pull request PR custom instructions",
+                            Some("settings-row-writer-model") => "git commit message branch names pull request PR generator",
                             Some("desktop-settings-row-pr-templates") => "repository PR template",
                             Some("desktop-settings-row-browser-engine") => {
                                 "address bar custom search URL"
@@ -1414,7 +1417,7 @@ impl Workspace {
                                 "effort role presets models access instructions"
                             }
                             Some("settings-row-provider-health-interval") => {
-                                "provider background refresh"
+                                "automatic status refresh frequency background health interval"
                             }
                             _ => continue,
                         };
@@ -1470,13 +1473,6 @@ impl Workspace {
                         }
                     }
                 }
-                if section == SettingsSection::Maintenance {
-                    if let Some(hit) = entries.iter_mut().find(|hit| {
-                        hit.selector.as_deref() == Some("desktop-settings-row-continue-threads")
-                    }) {
-                        hit.keywords = "resume running active interrupted work restart reboot machine crash desktop update automatically".into();
-                    }
-                }
                 if section == SettingsSection::SourceControl {
                     // Keep both search entries while guides are off.
                     // They lead to the switch that reveals their controls.
@@ -1489,11 +1485,11 @@ impl Workspace {
                     for (title, keywords) in [
                         (
                             "Review guide model",
-                            "pull request PR guided review coding agent maintainer",
+                            "PR pull request guided review choose coding agent reviewer maintainer",
                         ),
                         (
-                            "Review guide instructions",
-                            "pull request PR guided review preferences prompt custom",
+                            super::source_writer::GUIDE_FOCUS,
+                            "PR pull request checklist custom instructions for guides preferences prompt",
                         ),
                     ] {
                         entries.push(SettingsHit {
@@ -3231,6 +3227,42 @@ mod ui_audit_tests {
                 "{viewport}px viewport"
             );
         }
+    }
+
+    #[gpui::test]
+    fn settings_search_finds_recovery_and_writing_controls(cx: &mut TestAppContext) {
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        workspace.update_in(cx, |ws, window, cx| {
+            ws.open_settings(&super::OpenSettings, window, cx);
+            for (query, selector) in [
+                ("reopens", "desktop-settings-row-continue-threads"),
+                (
+                    "recovery after crash",
+                    "desktop-settings-row-continue-threads",
+                ),
+                (
+                    "threads continue restart",
+                    "desktop-settings-row-continue-threads",
+                ),
+                ("conventional commits", "settings-row-writing-style"),
+                ("git branch model", "settings-row-writer-model"),
+                ("commit message model", "settings-row-writer-model"),
+                ("review checklist", "settings-row-review-guides"),
+                ("instructions for review", "settings-row-review-guides"),
+                ("health interval", "settings-row-provider-health-interval"),
+            ] {
+                ws.settings_search
+                    .update(cx, |field, cx| field.set_value(query, window, cx));
+                ws.refresh_settings_search(cx);
+                assert_eq!(
+                    ws.settings_search_results
+                        .first()
+                        .and_then(|hit| hit.selector.as_deref()),
+                    Some(selector),
+                    "{query}"
+                );
+            }
+        });
     }
 
     #[gpui::test]

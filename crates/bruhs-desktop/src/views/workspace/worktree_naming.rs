@@ -3,6 +3,8 @@ use super::setting_source::ProjectSetting;
 use super::*;
 use bruhs_models::logic::run_place::branch_naming::{Mode, Naming};
 
+const BRANCH_RULES: &str = "Rules for branch names";
+
 #[derive(Clone, Copy)]
 enum Field {
     Mode,
@@ -219,12 +221,14 @@ impl Workspace {
             return Some(source);
         }
         let (id, label) = match field {
-            Field::Mode => ("reset-branch-naming", "Reset branch naming to default"),
-            Field::Prefix => ("reset-branch-prefix", "Reset branch prefix to default"),
-            Field::Instructions => (
-                "reset-branch-instructions",
-                "Reset branch naming instructions to default",
-            ),
+            Field::Mode => ("reset-branch-naming", "branch naming mode"),
+            Field::Prefix => ("reset-branch-prefix", "branch prefix"),
+            Field::Instructions => ("reset-branch-instructions", "branch name rules"),
+        };
+        let label = if self.settings_project_scope.is_empty() {
+            format!("Restore the built-in {label}")
+        } else {
+            format!("Use the environment’s {label}")
         };
         let button = web_button(
             id,
@@ -311,7 +315,7 @@ impl Workspace {
             Mode::Custom => {
                 let heading = self.settings_row_with_reset(
                     "worktree-naming-instructions",
-                    "Branch naming instructions",
+                    BRANCH_RULES,
                     "",
                     None,
                     false,
@@ -319,7 +323,7 @@ impl Workspace {
                     self.branch_source(
                         Field::Instructions,
                         "worktree-naming-instructions",
-                        "Branch naming instructions",
+                        BRANCH_RULES,
                         cx,
                     ),
                 );
@@ -333,7 +337,7 @@ impl Workspace {
                                 .debug_selector(|| "branch-instructions-editor".into())
                                 .child(
                                     Textarea::new(&self.branch_instructions_input)
-                                        .aria_label("Branch naming instructions"),
+                                        .aria_label(BRANCH_RULES),
                                 ),
                         )
                         .into_any_element(),

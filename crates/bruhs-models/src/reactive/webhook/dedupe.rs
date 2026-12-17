@@ -23,7 +23,7 @@ impl WebhookDedupe {
 
     pub fn validate(&self) -> Result<(), String> {
         for (label, template) in [
-            ("Duplicate request key", &self.replay_key),
+            ("Request replay key", &self.replay_key),
             ("Coalesce key", &self.coalesce_key),
         ] {
             if !template.is_empty()
@@ -38,7 +38,7 @@ impl WebhookDedupe {
             .coalesce_window_seconds
             .is_some_and(|s| !(10..=3600).contains(&s))
         {
-            return Err("Coalesce window must be whole seconds from 10 to 3600.".into());
+            return Err("Choose a coalesce window of 10 to 3600 seconds.".into());
         }
         Ok(())
     }
