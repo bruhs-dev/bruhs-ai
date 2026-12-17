@@ -23,6 +23,7 @@
 .guide-stop{min-width:0;overflow-wrap:anywhere}.guide-stop-bar>span{margin-right:auto}.guide-stop-title{font-size:17px;margin:16px 0 6px}
 .guide-stop h4{margin-top:16px}.guide-stop ul{padding-left:20px;margin:6px 0}.guide-stop li{margin:6px 0}
 .guide-attention{border-left:2px solid var(--persimmon-400);padding:4px 12px;margin:16px 0;background:var(--longan-900)}
+.guide-attention h4{margin:8px 0;color:var(--rambutan-100);font-size:inherit}
 .guide-excerpt,.guide-note{margin:12px 0;border:1px solid var(--longan-700);border-radius:6px;padding:8px 12px;background:var(--longan-900)}
 .guide-excerpt figcaption{font-size:12px;color:var(--rambutan-400)}.guide-excerpt pre{white-space:pre;overflow-x:auto}.guide-code-line::before{content:attr(data-line);display:inline-block;margin-right:12px;min-width:3ch;text-align:right;color:var(--rambutan-400);user-select:none}
 @media(max-width:850px){.guide-layout{display:block}.guide-stops{display:none}.guide-panel select{display:block;margin-bottom:10px}}
@@ -222,6 +223,25 @@ function guideRepository(pullUrl, scope) {
  if (scope.forge !== 'auto' && scope.forge !== (gitLab ? 'git_lab' : 'git_hub')) return null;
  return {blob: url.origin + match[1] + (gitLab ? '/-/blob/' : '/blob/'), gitLab};
 }
+const reviewQuestions = new Map([
+ ['tradeoff', 'What do we gain and give up?'],
+ ['contract', 'What must callers be able to rely on?'],
+ ['product', 'Does this meet the user’s needs?'],
+ ['risk', 'What could go wrong?'],
+ ['accessibility', 'Who might be unable to use this?'],
+]);
+
+function appendReviewDecision(article, attention) {
+ if (!attention) return;
+ const question = reviewQuestions.get(attention.kind) ?? 'What needs a decision?';
+ const block = text('aside', '', 'guide-attention');
+ const heading = text('h4', question);
+ heading.id = 'guide-decision';
+ block.setAttribute('aria-labelledby', heading.id);
+ block.append(heading, text('p', attention.note));
+ article.append(block);
+}
+
 function showReviewGuide(output, overview, scope, revision, pullUrl) {
  const repository = guideRepository(pullUrl, scope);
  const tabs = text('div', '', 'pr-tabs');
@@ -406,12 +426,7 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
   const title = text('h3', stop.title, 'guide-stop-title');
   title.tabIndex = -1;
   article.append(bar, title, text('p', stop.summary, 'break'));
-  if (stop.attention) {
-   const attention = text('aside', '', 'guide-attention');
-   const labels = {tradeoff:'A tradeoff to weigh',contract:'A contract to check',product:'A product call',risk:'A risk to judge',accessibility:'An accessibility call'};
-   attention.append(text('strong', labels[stop.attention.kind] || stop.attention.kind), text('p', stop.attention.note));
-   article.append(attention);
-  }
+  appendReviewDecision(article, stop.attention);
   for (const excerpt of stop.excerpts) {
    const figure = text('figure', '', 'guide-excerpt');
    const side = excerpt.side === 'old' ? 'Before' : 'After';
