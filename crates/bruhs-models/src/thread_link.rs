@@ -810,7 +810,7 @@ pub fn delivered_reply(
         }
     };
     ThreadReply::ok(format!(
-        "{what} {} \"{}\". {when} Any answer arrives later as a new message in this thread, so do not wait or poll for it: finish this turn.",
+        "{what} {} \"{}\". {when} The reply reaches this thread later as its own message; end this turn now rather than waiting or checking for it.",
         short_id(recipient_id, ids),
         header_title(recipient_title),
     ))
@@ -1335,7 +1335,12 @@ mod tests {
             .text
             .starts_with("Started a new Writer thread 22222222"));
         assert!(started.text.starts_with("Started a new thread 22222222"));
-        assert!(started.text.contains("running now") && started.text.contains("do not wait"));
+        assert!(
+            started.text.contains("running now")
+                && started
+                    .text
+                    .contains("end this turn now rather than waiting")
+        );
         let not_awaited =
             delivered_reply(B, "Research", &ids, None, DeliveryState::QueuedNotAwaited);
         assert!(not_awaited.ok && not_awaited.text.contains("could not wait for it"));

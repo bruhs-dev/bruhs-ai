@@ -1,5 +1,6 @@
 //! Shortcut rules. A rule is a key, a command id, and an optional `when`
-//! clause. The last rule whose key and condition both match wins.
+//! clause. Rules are read in order and a later match overrides an earlier
+//! one, so a user rule placed after the defaults replaces them.
 //!
 //! `mod` is Command on macOS and Control on other systems. A new default is
 //! appended only when its command id is not already in the saved list, so a

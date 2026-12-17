@@ -175,8 +175,12 @@ pub enum CommandKind {
 }
 
 /// Decide the goal write, the notice, and whether this message sends.
-/// A new goal or a resume while a turn is running is queued. Clear and pause
-/// stop the turn only when it is working on an active goal.
+///
+/// While a reply streams, setting or resuming a goal waits in the queue, so the
+/// running reply keeps the goal it started with. Only an unpaused goal adds its
+/// instruction to the prompt ([`append_goal`]), so clearing or pausing
+/// interrupts the reply exactly when that reply is acting on the goal being
+/// withdrawn; otherwise it only changes the next prompt.
 pub fn prepare_command(
     text: &str,
     provider: AgentProvider,

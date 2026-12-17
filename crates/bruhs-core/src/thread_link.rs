@@ -571,12 +571,12 @@ fn tools(connection: &Connection) -> Value {
             properties["wait"] = json!({"type": "boolean", "description": "Hold this call until that thread has replied and return its reply. Use it when you need the answer to continue. Default false."});
             bruh_properties["wait"] = json!({"type": "boolean", "description": "Hold this call until the bruh has replied and return its reply. Use it when you need the answer to continue. Default false."});
             (
-                "Returns at once unless wait is true; without wait, any answer arrives later as a new message in this thread, so never poll for it.",
+                "Returns at once unless wait is true; without wait, the reply reaches this thread later as its own message, so never check for it.",
                 "Returns at once unless wait is true; without wait, its answer stays in the bruh's chat and never comes back here, so use wait when you need the answer.",
             )
         } else {
             (
-                "Returns at once; any answer arrives later as a new message in this thread, so never wait or poll for it.",
+                "Returns at once; the reply reaches this thread later as its own message, so never wait or check for it.",
                 "Returns at once; its answer stays in the bruh's chat and never comes back here, so never wait or poll for it.",
             )
         };
