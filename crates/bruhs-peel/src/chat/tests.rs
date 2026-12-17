@@ -294,6 +294,84 @@ fn sidebar_unavailable_requests_do_not_start_the_next_turn() {
     assert!(log.borrow()[0].borrow().dropped);
 }
 
+fn missing_folder_notice(
+    root: Option<String>,
+    block: impl FnOnce(&mut Conversation, &str),
+) -> String {
+    let mut model = build(
+        "Example".into(),
+        root,
+        "codex/test".into(),
+        Box::new(|request| {
+            Box::new(Stream(Rc::new(RefCell::new(Producer {
+                request,
+                events: VecDeque::new(),
+                waker: None,
+                dropped: false,
+            }))))
+        }),
+    );
+    let thread = &model.threads[&model.current];
+    let (key, path) = (thread.key, thread.reply.project_path().to_owned());
+    let id = model.current.clone();
+    let live = model.live.as_mut().unwrap();
+    live.unavailable.insert(path);
+    block(live.conversations.entry(key).or_default(), &id);
+    let ui = Session::new(model, 1280., 740.);
+    ui.node("notice").unwrap().control.name().to_owned()
+}
+
+#[test]
+fn sidebar_missing_folder_notice_names_what_blocks_a_folder_change() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let root = || {
+        Some(
+            dir.path()
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        )
+    };
+    let idle = missing_folder_notice(root(), |_, _| {});
+    assert!(
+        idle.ends_with("Choose a project folder to continue"),
+        "{idle}"
+    );
+    let fixed = missing_folder_notice(None, |_, _| {});
+    assert!(fixed.ends_with("Restore the folder to continue"), "{fixed}");
+    let running = missing_folder_notice(root(), |c, _| {
+        let turn: Box<dyn Turn> = Box::new(Stream(Rc::new(RefCell::new(Producer {
+            request: Request {
+                model: "codex/test".into(),
+                model_options: Default::default(),
+                fresh_session: false,
+                project_scoped: true,
+                project_path: None,
+                thread_id: String::new(),
+                session: None,
+                prompt: String::new(),
+                retry_prompt: None,
+            },
+            events: VecDeque::new(),
+            waker: None,
+            dropped: false,
+        }))));
+        c.running = Some(Rc::new(RefCell::new(turn)));
+    });
+    assert!(
+        running.ends_with("Interrupt the reply to change folders"),
+        "{running}"
+    );
+    let queued = missing_folder_notice(root(), |c, id| {
+        c.queue.push(id, "later", 0.);
+    });
+    assert!(
+        queued.ends_with("Remove queued messages to change folders"),
+        "{queued}"
+    );
+}
+
 #[test]
 fn archived_command_waits_for_running_and_queued_prompts() {
     let (mut ui, log) = window();

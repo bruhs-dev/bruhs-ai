@@ -498,10 +498,19 @@ impl Live {
             return button("retry-save", "Chat save failed · Retry", Action::RetrySave);
         }
         if self.missing_project(thread) {
+            let running = self
+                .conversations
+                .get(&thread.key)
+                .is_some_and(|c| c.running.is_some());
             return label(
                 "notice",
                 if self.can_change_project(thread.key) {
                     "Folder unavailable · Choose a project folder to continue"
+                } else if !self.switchable {
+                    // A fixed launcher owns its directory, so only restoring it helps.
+                    "Folder unavailable · Restore the folder to continue"
+                } else if running {
+                    "Folder unavailable · Interrupt the reply to change folders"
                 } else {
                     "Folder unavailable · Remove queued messages to change folders"
                 },
