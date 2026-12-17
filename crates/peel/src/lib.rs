@@ -39,6 +39,22 @@ pub use view::*;
 #[cfg(all(target_os = "macos", feature = "native"))]
 mod macos;
 
+#[cfg(all(target_os = "macos", feature = "native"))]
+/// Read the application color scheme before creating a window. Returns
+/// `None` off the main thread or if AppKit cannot match an appearance.
+pub fn system_dark() -> Option<bool> {
+    use objc2_app_kit::{NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication};
+    use objc2_foundation::{MainThreadMarker, NSArray};
+
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    // SAFETY: AppKit owns these immutable appearance names for the process lifetime.
+    let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+    let names = NSArray::from_slice(&[light, dark]);
+    app.effectiveAppearance()
+        .bestMatchFromAppearancesWithNames(&names)
+        .map(|name| &*name == dark)
+}
+
 mod web;
 pub use web::{WebAppearance, WebOptions, WebSession};
 

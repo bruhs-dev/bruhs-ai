@@ -116,6 +116,7 @@ impl Dictation {
 pub struct DesktopServices {
     pub(super) boards: Option<std::sync::Arc<dyn super::BoardStorage>>,
     pub(super) about: Option<super::About>,
+    pub(super) appearance: crate::appearance::Desktop,
     pub(super) phone: Option<crate::phone::Factory>,
     pub(super) desktop_history: Option<std::path::PathBuf>,
     pub(super) edit_library: bool,
@@ -146,6 +147,12 @@ impl DesktopServices {
         self
     }
 
+    #[must_use]
+    pub fn with_appearance(mut self, saved: &serde_json::Value) -> Self {
+        self.appearance = crate::appearance::Desktop::from_saved(saved);
+        self
+    }
+
     /// Attach an opt-in host to this workspace's private checkpoint.
     #[must_use]
     pub fn with_phone_host(
@@ -160,6 +167,7 @@ impl DesktopServices {
         Self {
             files,
             dictation: Some(dictation),
+            appearance: Default::default(),
             shortcuts: None,
             usage: None,
             boards: None,
@@ -265,6 +273,7 @@ impl From<FileStore> for DesktopServices {
         Self {
             files,
             dictation: None,
+            appearance: Default::default(),
             shortcuts: None,
             usage: None,
             boards: None,

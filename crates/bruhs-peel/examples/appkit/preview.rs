@@ -38,7 +38,9 @@ fn fixture(root: &std::path::Path) -> io::Result<impl peel::App> {
     let source = root.join(SOURCE);
     std::fs::write(&source, WORKSPACE)?;
     let files = FileStore::new(|_, _| panic!("unexpected upload"), |_| false);
-    let services = DesktopServices::from(files).with_desktop_history(source);
+    let services = DesktopServices::from(files)
+        .with_appearance(&serde_json::json!({"scheme":"light", "light_theme":"ocean"}))
+        .with_desktop_history(source);
     desktop_with_files(
         Some(root),
         None,
@@ -265,6 +267,9 @@ impl Probe {
         let selection = NSRange::new(5, 2);
         let (step, delay) = match self.step {
             Step::Open => {
+                let scheme = window.appearance().expect("saved desktop appearance");
+                // SAFETY: AppKit owns this immutable appearance name for the process lifetime.
+                assert_eq!(&*scheme.name(), unsafe { NSAppearanceNameAqua });
                 let editor = draft(&window);
                 assert!(window.makeFirstResponder(Some(&editor)));
                 // SAFETY: Replace an empty range in the synthetic workspace editor.

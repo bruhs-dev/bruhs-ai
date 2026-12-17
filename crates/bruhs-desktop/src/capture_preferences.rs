@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 #[serde(default)]
 pub struct Preferences {
     pub current_model: Option<String>,
+    pub appearance: Option<serde_json::Value>,
     pub maintenance: Option<Maintenance>,
     pub keybindings: Vec<bruhs_models::logic::keybindings::Keybinding>,
     pub keybinding_schema: u8,
@@ -85,6 +86,7 @@ mod tests {
         let root = bruhs_os::temp::tempdir().unwrap();
         let path = root.path().join("desktop-state.json");
         let empty = Preferences::read(&path).unwrap();
+        assert!(empty.appearance.is_none());
         assert!(empty.dictation_prefs.is_none());
         let model = "claude-sonnet-4-6";
         let automatic = default_suggestion_model(AgentProvider::for_model(model));
@@ -107,6 +109,28 @@ mod tests {
         assert_eq!(prefs.text_model(Some("inherited"), model), "local");
         assert_eq!(prefs.text_model(None, model), "local");
         assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn capture_preferences_keep_model_and_dictation_with_valid_or_malformed_appearance() {
+        for appearance in [
+            serde_json::json!({"scheme": "light", "light_theme": "grove", "dark_theme": "ocean"}),
+            serde_json::json!({"scheme": 42, "dark_theme": false}),
+            serde_json::json!("invalid"),
+        ] {
+            let prefs: Preferences = serde_json::from_value(serde_json::json!({
+                "appearance": appearance,
+                "current_model": "claude-sonnet-4-6",
+                "dictation_prefs": {"destination": "compatible"}
+            }))
+            .unwrap();
+            assert_eq!(prefs.appearance, Some(appearance));
+            assert_eq!(prefs.current_model.as_deref(), Some("claude-sonnet-4-6"));
+            assert_eq!(
+                prefs.dictation_prefs.unwrap().destination,
+                Destination::Compatible
+            );
+        }
     }
 
     #[test]

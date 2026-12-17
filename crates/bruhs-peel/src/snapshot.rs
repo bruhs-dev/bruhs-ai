@@ -23,6 +23,7 @@ use std::{
 
 #[derive(Deserialize)]
 struct Workspace {
+    appearance: Option<serde_json::Value>,
     browser_preferences: Option<Box<serde_json::value::RawValue>>,
     #[serde(default)]
     projects: Arc<Vec<super::dock::TaskProject>>,
@@ -513,6 +514,7 @@ pub(super) fn decode_with_metadata(
     now: EpochMs,
 ) -> io::Result<(Sidebar, CopyMetadata)> {
     let Workspace {
+        appearance: saved_appearance,
         browser_preferences,
         task_view_mode,
         projects,
@@ -548,6 +550,11 @@ pub(super) fn decode_with_metadata(
         sidebar_settled_open,
     } = serde_json::from_slice(bytes)
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "Invalid desktop workspace"))?;
+    let desktop = saved_appearance
+        .as_ref()
+        .map(appearance::Desktop::from_saved)
+        .unwrap_or_default();
+    let _appearance = desktop.enter();
     let permissions = permission_mode
         .as_deref()
         .or_else(|| {
@@ -664,6 +671,7 @@ pub(super) fn decode_with_metadata(
             settled: sidebar_settled_open.unwrap_or(false),
         },
     );
+    sidebar.appearance = desktop;
     sidebar.dock.board.load(
         project_list,
         projects,

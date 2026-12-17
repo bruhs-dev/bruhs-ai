@@ -5,6 +5,13 @@ in memory. It never discovers workspace files, reads credentials or contacts
 providers. The two client executables use Peel by default. Both accept
 `--features gpui` to run the previous UI.
 
+The desktop client reads the built-in light and dark theme selections at
+launch. On Mac, System uses the application appearance at startup. Other
+desktop hosts currently use the dark preset for System. Reopen the client
+to pick up changes. The imported workspace reader keeps its own palette
+and defaults to dark Bruhs if the copy has no appearance. Use the GPUI
+fallback for custom palettes, contrast adjustments and live system changes.
+
 ## Run the trial
 
 On desktop, run `cargo run -p bruhs-peel`. Search for `101: café` and press Return.

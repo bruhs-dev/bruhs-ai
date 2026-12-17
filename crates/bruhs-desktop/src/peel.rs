@@ -391,8 +391,13 @@ fn desktop_with_preferences(
     let usage = runtime.clone();
     let resources = app.clone();
     let shells = terminal::launcher(runtime.clone(), app.terminals().clone());
+    let appearance = preferences
+        .appearance
+        .take()
+        .unwrap_or_else(|| serde_json::json!({}));
     let mut services =
         chat::DesktopServices::new(store, dictation::service(runtime.clone(), preferences))
+            .with_appearance(&appearance)
             .with_about(about::service(runtime.clone()));
     if let Some(profile) =
         paths::desktop_state_file().and_then(|path| path.parent().map(Path::to_path_buf))

@@ -225,8 +225,9 @@ pub fn desktop_with_files(
     services: impl Into<DesktopServices>,
     launch: impl FnMut(Request) -> Box<dyn Turn> + 'static,
 ) -> std::io::Result<impl App> {
-    let mut sidebar = with_setup(root, model, list, account, launch)?;
     let services = services.into();
+    let _appearance = services.appearance.enter();
+    let mut sidebar = with_setup(root, model, list, account, launch)?;
     let live = sidebar.live.as_mut().expect("live chat");
     live.store = Some(services.files);
     live.sampler = services.sampler;
@@ -255,6 +256,7 @@ pub fn desktop_with_files(
     sidebar.terminal.launch = services.terminal;
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
+    sidebar.appearance = services.appearance;
     sidebar.dock.boards.storage = services.boards;
     sidebar.dock.about = services.about;
     sidebar.dock.diagnostics.read = services.diagnostics;

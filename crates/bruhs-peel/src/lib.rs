@@ -57,6 +57,7 @@ struct Thread {
 }
 
 struct Sidebar {
+    appearance: appearance::Desktop,
     dock: dock::Dock,
     terminal: terminal::Drawer,
     panel: panel::Panel,
@@ -257,6 +258,7 @@ impl Sidebar {
             }
         }
         Self {
+            appearance: Default::default(),
             dock: Default::default(),
             live: None,
             terminal: Default::default(),
@@ -748,6 +750,7 @@ impl App for Sidebar {
             .then(|| ("draft", self.threads[&self.current].key))
     }
     fn start(&mut self, cx: &mut Context<Action>) {
+        let _appearance = self.appearance.enter();
         self.arm_snooze(cx);
         self.panel_project_changed(cx);
         self.check_account(cx);
@@ -925,6 +928,7 @@ impl App for Sidebar {
     }
 
     fn prepare_view(&mut self, bounds: Rect) {
+        let _appearance = self.appearance.enter();
         if self.dock.page == dock::Page::Boards {
             self.dock.boards.prepare(bounds);
             return;
@@ -938,6 +942,7 @@ impl App for Sidebar {
     }
 
     fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let _appearance = self.appearance.enter();
         if self.picker.is_some() && self.dock.page == dock::Page::Tasks {
             return self.project_dialog(bounds);
         }
@@ -960,6 +965,7 @@ impl App for Sidebar {
     }
 
     fn dialog_backdrop(&self) -> Option<(peel::Rgb, u8)> {
+        let _appearance = self.appearance.enter();
         if self.dock.apps()
             || self.dock.agenda.drawer
             || self.dock.board.calendar_open()
@@ -976,6 +982,7 @@ impl App for Sidebar {
     }
 
     fn theme(&self) -> Option<peel::Theme> {
+        let _appearance = self.appearance.enter();
         let mut theme = appearance::theme();
         theme.heading.size = tokens::CHAT_HERO_SIZE;
         Some(theme)
@@ -990,6 +997,7 @@ impl App for Sidebar {
     }
 
     fn view_for(&self, bounds: Rect) -> View<Action> {
+        let _appearance = self.appearance.enter();
         let compact = bounds.width < bruhs_models::logic::layout::SM_BREAKPOINT;
         if compact && !self.compact_detail {
             return self.sidebar(true).padding(12);
@@ -1382,6 +1390,7 @@ impl App for Sidebar {
     }
 
     fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+        let _appearance = self.appearance.enter();
         let notify = self.dock.phone.running
             && matches!(
                 action,

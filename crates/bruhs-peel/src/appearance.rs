@@ -3,6 +3,64 @@ use bruhs_ui::{
     tokens::{ThemeFamily, ThemeMode},
 };
 use peel::{Font, Rgb, TextStyle, Theme};
+use serde::Deserialize;
+use std::cell::Cell;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Desktop {
+    mode: ThemeMode,
+    family: ThemeFamily,
+}
+
+thread_local! {
+    static CURRENT: Cell<Desktop> = const { Cell::new(Desktop {
+        mode: ThemeMode::Dark,
+        family: ThemeFamily::Bruhs,
+    }) };
+}
+
+impl Desktop {
+    pub(crate) fn from_saved(value: &serde_json::Value) -> Self {
+        let mode = match value.get("scheme") {
+            Some(serde_json::Value::String(id)) if id == "light" => ThemeMode::Light,
+            Some(serde_json::Value::String(id)) if id == "dark" => ThemeMode::Dark,
+            Some(serde_json::Value::String(id)) if id == "system" => Self::system_mode(),
+            None if value.is_object() => Self::system_mode(),
+            _ => return Self::default(),
+        };
+        let key = match mode {
+            ThemeMode::Light => "light_theme",
+            ThemeMode::Dark => "dark_theme",
+        };
+        let family = value
+            .get(key)
+            .and_then(|value| ThemeFamily::deserialize(value).ok())
+            .unwrap_or_default();
+        Self { mode, family }
+    }
+
+    fn system_mode() -> ThemeMode {
+        #[cfg(target_os = "macos")]
+        if peel::system_dark() == Some(false) {
+            return ThemeMode::Light;
+        }
+        ThemeMode::Dark
+    }
+
+    #[must_use]
+    pub(crate) fn enter(self) -> impl Drop {
+        struct Restore(Desktop, std::marker::PhantomData<*const ()>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                CURRENT.set(self.0);
+            }
+        }
+        Restore(CURRENT.replace(self), std::marker::PhantomData)
+    }
+}
 
 macro_rules! face {
     ($name:literal) => {
@@ -14,11 +72,16 @@ macro_rules! face {
 }
 
 pub fn prose() -> Prose {
-    prose_for(ThemeMode::Dark)
+    let desktop = CURRENT.get();
+    themed_prose(desktop.family, desktop.mode)
 }
 
 pub fn prose_for(mode: ThemeMode) -> Prose {
-    let palette = ThemeFamily::Bruhs.palette(mode);
+    themed_prose(ThemeFamily::Bruhs, mode)
+}
+
+fn themed_prose(family: ThemeFamily, mode: ThemeMode) -> Prose {
+    let palette = family.palette(mode);
     Prose {
         palette,
         body: TextStyle {
@@ -36,7 +99,7 @@ pub fn prose_for(mode: ThemeMode) -> Prose {
 }
 
 pub fn theme() -> Theme {
-    theme_for(ThemeMode::Dark)
+    colors(CURRENT.get().mode, prose())
 }
 
 pub fn small_label() -> TextStyle {
@@ -54,7 +117,10 @@ pub fn small_action() -> TextStyle {
 }
 
 pub fn theme_for(mode: ThemeMode) -> Theme {
-    let style = prose_for(mode);
+    colors(mode, prose_for(mode))
+}
+
+fn colors(mode: ThemeMode, style: Prose) -> Theme {
     Theme {
         dark: mode == ThemeMode::Dark,
         window: Rgb::from_hex(style.palette.surface[0]),
