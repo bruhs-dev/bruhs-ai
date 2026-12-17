@@ -3340,6 +3340,14 @@ mod ui_audit_tests {
                 ("committed template", "desktop-settings-row-pr-templates"),
                 ("instructions for review", "settings-row-review-guides"),
                 ("health interval", "settings-row-provider-health-interval"),
+                (
+                    "provider health check interval",
+                    "settings-row-provider-health-interval",
+                ),
+                (
+                    "turn off scheduled checks",
+                    "settings-row-provider-health-interval",
+                ),
             ] {
                 ws.settings_search
                     .update(cx, |field, cx| field.set_value(query, window, cx));

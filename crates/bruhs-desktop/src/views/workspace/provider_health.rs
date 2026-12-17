@@ -616,15 +616,15 @@ impl Workspace {
             cx,
         ));
         if self.show_settings_advanced("provider-health-advanced") {
-            const CHECKS: &str = "Provider checks (seconds)";
+            const INTERVAL: &str = "Provider health check interval (seconds)";
             rows.push(
                 self.settings_row(
                     "settings-row-provider-health-interval",
-                    CHECKS,
-                    "Enter 30 to 86,400. Set 0 to check only on request.",
+                    INTERVAL,
+                    "Enter 30 to 86400 seconds between checks. Set 0 to turn off scheduled checks.",
                     settings_ui::control_column(
                         Input::new(&self.health_interval_input)
-                            .aria_label(CHECKS)
+                            .aria_label(INTERVAL)
                             .into_any_element(),
                     ),
                 ),
