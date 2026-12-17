@@ -976,12 +976,12 @@ impl Mounted {
         }
         #[cfg(feature = "webview")]
         if let (
-            Widget::Web(session),
+            Widget::Web(_),
             Control::WebView {
+                session,
                 url,
                 revision,
                 name,
-                ..
             },
         ) = (&self.widget, &node.control)
         {

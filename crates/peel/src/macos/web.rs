@@ -6,7 +6,7 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSRect, NSString, NSURLRequest, NSURL, NSUUID};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
 };
 
@@ -15,6 +15,7 @@ pub(crate) struct NativePage(Rc<OnceCell<Page>>);
 
 struct Page {
     view: Retained<WKWebView>,
+    appearance: Cell<WebAppearance>,
     requested: RefCell<Option<(String, u64)>>,
 }
 
@@ -31,7 +32,7 @@ impl WebSession {
                     config.setWebsiteDataStore(&store);
                 }
             }
-            // SAFETY: The immutable session selects the store before WebKit copies this configuration.
+            // SAFETY: The session selects its fixed store before WebKit copies this configuration.
             let view = unsafe {
                 WKWebView::initWithFrame_configuration(
                     WKWebView::alloc(mtm),
@@ -39,6 +40,17 @@ impl WebSession {
                     &config,
                 )
             };
+            Page {
+                view,
+                appearance: Cell::new(WebAppearance::System),
+                requested: RefCell::new(None),
+            }
+        });
+    }
+
+    pub(super) fn place(&self, mut frame: NSRect) {
+        let page = self.native.0.get().expect("mounted web view");
+        if page.appearance.replace(self.options().appearance) != self.options().appearance {
             let appearance = match self.options().appearance {
                 WebAppearance::System => None,
                 WebAppearance::Light => {
@@ -50,16 +62,8 @@ impl WebSession {
                     NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua })
                 }
             };
-            view.setAppearance(appearance.as_deref());
-            Page {
-                view,
-                requested: RefCell::new(None),
-            }
-        });
-    }
-
-    pub(super) fn place(&self, mut frame: NSRect) {
-        let page = self.native.0.get().expect("mounted web view");
+            page.view.setAppearance(appearance.as_deref());
+        }
         let mut zoom = f64::from(self.options().zoom_percent) / 100.;
         if let Some((w, h)) = self.options().viewport {
             let (w, h) = (f64::from(w), f64::from(h));
@@ -85,7 +89,7 @@ impl WebSession {
         &self.native.0.get().expect("mounted web view").view
     }
 
-    pub(super) fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.native.0, &other.native.0)
     }
 

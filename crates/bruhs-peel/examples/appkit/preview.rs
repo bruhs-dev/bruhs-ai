@@ -1,14 +1,15 @@
 use super::mac::{
-    control, draft, enter, find_control, press, schedule_driver, shortcut, test_window,
+    control, draft, enter, find_control, press, schedule_driver, send_key, shortcut, test_window,
 };
 use super::native::search;
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::{msg_send, rc::Retained, runtime::AnyClass};
 use objc2_app_kit::{
-    NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSTextField, NSTextInputClient, NSView,
-    NSWindow,
+    NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    NSEventModifierFlags, NSTextField, NSTextInputClient, NSView, NSWindow,
 };
 use objc2_foundation::{NSRange, NSSize, NSString};
+use peel::WebAppearance::{self, Dark, Light, System};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -110,7 +111,19 @@ fn assert_draft(window: &NSWindow, selection: NSRange) {
     assert_eq!(NSTextInputClient::selectedRange(&*editor), selection);
 }
 
-fn loaded(window: &NSWindow, expected: &str) -> bool {
+#[derive(Clone, Copy)]
+enum Viewport {
+    Saved,
+    Fill(NSSize),
+}
+
+fn loaded(
+    window: &NSWindow,
+    expected: &str,
+    zoom_percent: u16,
+    appearance: WebAppearance,
+    viewport: Viewport,
+) -> bool {
     let view = page(window);
     // SAFETY: The checked WKWebView is retained on the main thread. The title getter returns a nullable NSString.
     let (loading, title): (bool, Option<Retained<NSString>>) =
@@ -119,25 +132,52 @@ fn loaded(window: &NSWindow, expected: &str) -> bool {
         return false;
     }
 
+    for key in [
+        "preview-zoom-in",
+        "preview-zoom-reset",
+        "preview-zoom-out",
+        "preview-appearance",
+        "preview-viewport",
+    ] {
+        assert!(!control(window, key).isHiddenOrHasHiddenAncestor(), "{key}");
+    }
     let size = view.frame().size;
-    let width = size.height * 375. / 667.;
-    assert!(
-        (size.width - width).abs() <= 1.,
-        "expected a 375 × 667 viewport, got {size:?}"
-    );
-    let expected_zoom = size.width / 375. * 1.25;
+    let scale = match viewport {
+        Viewport::Saved => {
+            let width = size.height * 375. / 667.;
+            assert!(
+                (size.width - width).abs() <= 1.,
+                "expected a 375 × 667 viewport, got {size:?}"
+            );
+            size.width / 375.
+        }
+        Viewport::Fill(saved) => {
+            assert!(
+                size.width >= saved.width - 1.
+                    && size.height >= saved.height - 1.
+                    && (size.width > saved.width + 1. || size.height > saved.height + 1.),
+                "expected fill to expand {saved:?}, got {size:?}"
+            );
+            1.
+        }
+    };
+    let expected_zoom = scale * f64::from(zoom_percent) / 100.;
     // SAFETY: The checked WKWebView exposes pageZoom as a CGFloat on the main thread.
     let zoom: f64 = unsafe { msg_send![&*view, pageZoom] };
     assert!(
         (zoom - expected_zoom).abs() < 0.001,
         "zoom {zoom}, expected {expected_zoom} for {size:?}"
     );
-    let appearance = view.appearance().expect("explicit web view appearance");
-    // SAFETY: AppKit owns this immutable appearance name for the lifetime of the process.
-    let dark = unsafe { NSAppearanceNameDarkAqua };
-    assert_eq!(&*appearance.name(), dark);
+    // SAFETY: AppKit owns these immutable appearance names for the lifetime of the process.
+    let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+    let name = match appearance {
+        System => None,
+        Light => Some(light),
+        Dark => Some(dark),
+    };
+    assert_eq!(view.appearance().map(|a| a.name()).as_deref(), name);
     eprintln!(
-        "WebKit {expected} at {:.2} × {:.2} pt, zoom {zoom:.4}, Dark Aqua",
+        "WebKit {expected} at {:.2} × {:.2} pt, zoom {zoom:.4}, {appearance:?}",
         size.width, size.height
     );
     true
@@ -147,6 +187,7 @@ fn loaded(window: &NSWindow, expected: &str) -> bool {
 enum Step {
     Open,
     First,
+    Compact,
     Resized,
     Files,
     Returned,
@@ -155,6 +196,7 @@ enum Step {
 }
 
 struct Probe {
+    frontmost: bool,
     root: bruhs_os::temp::TempDir,
     origin: String,
     visits: Arc<Visits>,
@@ -165,9 +207,23 @@ struct Probe {
 }
 
 impl Probe {
-    fn check_retained(&self, window: &NSWindow) {
+    fn check_source(&self) {
+        assert_eq!(
+            std::fs::read_to_string(self.root.path().join(SOURCE)).expect("source workspace"),
+            WORKSPACE
+        );
+    }
+
+    fn check_retained(
+        &self,
+        window: &NSWindow,
+        zoom: u16,
+        appearance: WebAppearance,
+        viewport: Viewport,
+    ) {
         assert_eq!(std::ptr::from_ref(&*page(window)).addr(), self.identity);
-        assert!(loaded(window, "first-1"));
+        assert!(loaded(window, "first-1", zoom, appearance, viewport));
+        self.check_source();
         assert_eq!(
             self.visits[0].load(Ordering::SeqCst),
             1,
@@ -177,6 +233,25 @@ impl Probe {
             field(window).stringValue().to_string(),
             format!("{}/first", self.origin)
         );
+    }
+
+    fn check_display_controls(&self, window: &NSWindow, saved: NSSize) {
+        use Viewport::{Fill, Saved};
+
+        for (key, zoom, appearance, viewport) in [
+            ("preview-zoom-in", 135, Dark, Saved),
+            ("preview-zoom-reset", 100, Dark, Saved),
+            ("preview-zoom-out", 90, Dark, Saved),
+            ("preview-appearance", 90, System, Saved),
+            ("preview-appearance", 90, Light, Saved),
+            ("preview-appearance", 90, Dark, Saved),
+            ("preview-viewport", 90, Dark, Fill(saved)),
+            ("preview-viewport", 90, Dark, Saved),
+        ] {
+            press(window, key);
+            self.check_retained(window, zoom, appearance, viewport);
+        }
+        assert_eq!(page(window).frame().size, saved);
     }
 
     fn advance(&mut self) -> Option<u64> {
@@ -209,19 +284,35 @@ impl Probe {
                 (Step::First, 40)
             }
             Step::First => {
-                if find_control(&window, "preview-page").is_none() || !loaded(&window, "first-1") {
+                if find_control(&window, "preview-page").is_none()
+                    || !loaded(&window, "first-1", 125, Dark, Viewport::Saved)
+                {
                     return Some(40);
                 }
                 let web = page(&window);
                 self.identity = std::ptr::from_ref(&*web).addr();
                 self.height = web.frame().size.height;
+                self.check_display_controls(&window, web.frame().size);
                 assert!(window.makeFirstResponder(Some(&draft(&window))));
+                window.setContentSize(NSSize::new(640., 620.));
+                (Step::Compact, 250)
+            }
+            Step::Compact => {
+                self.check_retained(&window, 90, Dark, Viewport::Saved);
+                assert!(window.makeFirstResponder(Some(&control(&window, "preview-zoom-reset"))));
+                send_key(&window, "\t", 48, NSEventModifierFlags::empty());
+                let zoom_in = control(&window, "preview-zoom-in");
+                assert!(window.firstResponder().as_deref() == Some(&*zoom_in));
+                enter(&window);
+                self.check_retained(&window, 100, Dark, Viewport::Saved);
+                assert!(window.firstResponder().as_deref() == Some(&*zoom_in));
+                press(&window, "preview-zoom-out");
                 window.setContentSize(NSSize::new(1220., 620.));
                 assert!(window.makeFirstResponder(Some(&field(&window))));
                 (Step::Resized, 250)
             }
             Step::Resized => {
-                self.check_retained(&window);
+                self.check_retained(&window, 90, Dark, Viewport::Saved);
                 assert!(page(&window).frame().size.height < self.height);
                 press(&window, "panel-add");
                 press(&window, "panel-files");
@@ -234,12 +325,12 @@ impl Probe {
                 (Step::Returned, 250)
             }
             Step::Returned => {
-                self.check_retained(&window);
+                self.check_retained(&window, 90, Dark, Viewport::Saved);
                 press(&window, "preview-reload");
                 (Step::Reloaded, 40)
             }
             Step::Reloaded => {
-                if !loaded(&window, "first-2") {
+                if !loaded(&window, "first-2", 90, Dark, Viewport::Saved) {
                     return Some(40);
                 }
                 let url = field(&window);
@@ -249,7 +340,7 @@ impl Probe {
                 (Step::Second, 40)
             }
             Step::Second => {
-                if !loaded(&window, "second-1") {
+                if !loaded(&window, "second-1", 90, Dark, Viewport::Saved) {
                     return Some(40);
                 }
                 assert_eq!(self.visits[0].load(Ordering::SeqCst), 2);
@@ -271,11 +362,7 @@ impl Probe {
                 assert_hidden(&window);
                 press(&window, "panel-close");
                 assert_draft(&window, selection);
-                assert_eq!(
-                    std::fs::read_to_string(self.root.path().join(SOURCE))
-                        .expect("source workspace"),
-                    WORKSPACE
-                );
+                self.check_source();
                 return None;
             }
         };
@@ -293,9 +380,14 @@ impl Probe {
                     .expect("schedule preview check");
             }
             result => {
+                let frontmost = self.frontmost;
                 drop(self);
                 if result.is_ok() {
-                    println!("AppKit preview passed");
+                    if frontmost {
+                        println!("AppKit preview passed");
+                    } else {
+                        println!("AppKit preview window passed without a foreground requirement");
+                    }
                     std::process::exit(0);
                 }
                 std::process::exit(1);
@@ -304,7 +396,7 @@ impl Probe {
     }
 }
 
-pub(super) fn run() -> io::Result<()> {
+pub(super) fn run(frontmost: bool) -> io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let model = fixture(root.path())?;
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
@@ -316,8 +408,9 @@ pub(super) fn run() -> io::Result<()> {
             let _ = respond(stream, &requests);
         }
     });
-    schedule_driver(true, move || {
+    schedule_driver(frontmost, move || {
         Probe {
+            frontmost,
             root,
             origin,
             visits,

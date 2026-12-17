@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod display;
+
 use super::{appearance, Action, Backend, Context, Event, Item, Rows, Server};
 use crate::icons;
 use bruhs_models::logic::preview::{local_server_url, normalize_preview_url};
@@ -22,6 +25,8 @@ const OPEN: Key = "preview-external";
 pub(crate) enum Change {
     #[cfg(target_os = "macos")]
     Settings(Result<peel::WebOptions, &'static str>),
+    #[cfg(target_os = "macos")]
+    Display(display::Adjust),
     Edit(String),
     Go,
     Refresh,
@@ -53,6 +58,8 @@ impl Default for Browser {
 #[derive(Default)]
 pub(super) struct State {
     browser: Browser,
+    #[cfg(target_os = "macos")]
+    saved_viewport: Option<(u16, u16)>,
     draft: String,
     url: Option<String>,
     revision: u64,
@@ -126,6 +133,10 @@ impl State {
     }
 
     pub(super) fn configure(&mut self, options: Result<peel::WebOptions, &'static str>) {
+        #[cfg(target_os = "macos")]
+        {
+            self.saved_viewport = options.as_ref().ok().and_then(|options| options.viewport);
+        }
         self.browser = match options.and_then(WebSession::new) {
             Ok(session) => Browser::Ready(session),
             Err(message) => Browser::Blocked(message),
@@ -149,6 +160,8 @@ impl State {
         };
         *self = Self {
             browser,
+            #[cfg(target_os = "macos")]
+            saved_viewport: self.saved_viewport,
             ..Default::default()
         };
     }
@@ -211,6 +224,12 @@ impl State {
             #[cfg(target_os = "macos")]
             Change::Settings(settings) if matches!(self.browser, Browser::Pending(_)) => {
                 self.configure(settings)
+            }
+            #[cfg(target_os = "macos")]
+            Change::Display(adjust) if self.url.is_some() => {
+                if let Browser::Ready(session) = &mut self.browser {
+                    adjust.apply(session, self.saved_viewport);
+                }
             }
             Change::Edit(value) => {
                 self.draft = value;
@@ -385,6 +404,8 @@ impl State {
         if let Some(url) = &self.url {
             match &self.browser {
                 Browser::Ready(session) => {
+                    #[cfg(target_os = "macos")]
+                    body.push(display::toolbar(session.options(), width));
                     page = Some(super::preview_surface(session, url, self.revision))
                 }
                 Browser::Blocked(message) => {

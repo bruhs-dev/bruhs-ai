@@ -816,6 +816,14 @@ opens the last submitted address, even if you have started editing the field.
 A Mac preview uses the saved browser profile, color scheme, viewport and
 zoom from your desktop workspace. Named profiles require macOS 14 or later.
 If Peel cannot verify the selected profile it leaves the page unloaded.
+
+On Mac, use **−** and **+** to change preview zoom from 50% to 200%.
+Click the percentage to reset to 100%. Click the appearance to cycle
+through **System**, **Light** and **Dark**. Click **Fill** to fit the
+saved viewport, or 390 × 844 if none was set. Click the dimensions to
+fill the panel again. These controls keep the page open and leave your
+saved settings untouched. They also apply to the next page in this window.
+
 **Open in browser** uses the system browser's account and settings.
 Edit profiles in the GPUI fallback and restart Peel to pick up changes.
 

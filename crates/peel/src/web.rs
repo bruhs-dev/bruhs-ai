@@ -7,7 +7,7 @@ pub enum WebAppearance {
     Dark,
 }
 
-/// Settings fixed for the lifetime of a web session.
+/// Initial display settings and website data store for a web session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WebOptions {
     pub appearance: WebAppearance,
@@ -38,13 +38,20 @@ pub struct WebSession {
     pub(crate) native: crate::macos::web::NativePage,
 }
 
+impl WebOptions {
+    fn validate_display(&self) -> Result<(), &'static str> {
+        if self.zoom_percent == 0 || matches!(self.viewport, Some((0, _) | (_, 0))) {
+            return Err("Page zoom and viewport dimensions must be positive.");
+        }
+        Ok(())
+    }
+}
+
 impl WebSession {
     /// Check the settings before allocating a page. Unsupported named stores
     /// never fall back to the default store.
     pub fn new(options: WebOptions) -> Result<Self, &'static str> {
-        if options.zoom_percent == 0 || matches!(options.viewport, Some((0, _) | (_, 0))) {
-            return Err("Page zoom and viewport dimensions must be positive.");
-        }
+        options.validate_display()?;
         if options.profile == Some([0; 16]) {
             return Err("Invalid browser profile identifier.");
         }
@@ -63,6 +70,25 @@ impl WebSession {
         &self.options
     }
 
+    /// Present the same page with new display settings on the next render.
+    /// Earlier clones retain their settings. The website data store cannot change.
+    pub fn set_display(
+        &mut self,
+        appearance: WebAppearance,
+        zoom_percent: u16,
+        viewport: Option<(u16, u16)>,
+    ) -> Result<(), &'static str> {
+        let options = WebOptions {
+            appearance,
+            zoom_percent,
+            viewport,
+            profile: self.options.profile,
+        };
+        options.validate_display()?;
+        self.options = options;
+        Ok(())
+    }
+
     /// Create an unloaded page in the same profile with the same display settings.
     pub fn fresh(&self) -> Self {
         Self {
@@ -76,6 +102,31 @@ impl WebSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn web_session_display_changes_are_atomic_and_preserve_page_identity() {
+        let mut session = WebSession::default();
+        let original = session.clone();
+        session
+            .set_display(WebAppearance::Dark, 125, Some((320, 480)))
+            .unwrap();
+        let display = *session.options();
+        assert_eq!(display.zoom_percent, 125);
+        assert_eq!(display.appearance, WebAppearance::Dark);
+        assert_eq!(display.viewport, Some((320, 480)));
+        assert_eq!(*original.options(), WebOptions::default());
+        assert!(session.set_display(WebAppearance::Light, 0, None).is_err());
+        assert!(session
+            .set_display(WebAppearance::System, 100, Some((0, 480)))
+            .is_err());
+        assert_eq!(*session.options(), display);
+        assert_eq!(*session.fresh().options(), display);
+        #[cfg(all(target_os = "macos", feature = "webview"))]
+        {
+            assert!(original.same(&session));
+            assert!(!session.same(&session.fresh()));
+        }
+    }
+
     #[test]
     fn web_session_rejects_nil_profiles_and_degenerate_geometry() {
         for options in [

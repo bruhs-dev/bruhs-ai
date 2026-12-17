@@ -2,6 +2,14 @@ use super::*;
 use peel::{Completion, Control, Input, Key, Session, Shortcut};
 use std::sync::Mutex;
 
+const DISPLAY_CONTROLS: [Key; 5] = [
+    "preview-zoom-in",
+    "preview-zoom-out",
+    "preview-zoom-reset",
+    "preview-appearance",
+    "preview-viewport",
+];
+
 #[derive(Default)]
 struct Preview {
     listeners: Mutex<Vec<Server>>,
@@ -40,9 +48,14 @@ impl Backend for Preview {
 }
 
 fn window() -> (Session<Sidebar>, Arc<Preview>) {
+    window_with(|_| {})
+}
+
+fn window_with(configure: impl FnOnce(&mut Panel)) -> (Session<Sidebar>, Arc<Preview>) {
     let service = Arc::new(Preview::default());
     let mut app = Sidebar::fixture();
     app.panel.service = Some(service.clone());
+    configure(&mut app.panel);
     let mut ui = Session::new(app, 1280., 740.);
     assert!(ui
         .take_requests()
@@ -86,12 +99,24 @@ fn enter(ui: &mut Session<Sidebar>, url: &str) {
 }
 
 #[cfg(target_os = "macos")]
-fn page(ui: &Session<Sidebar>, expected: &str) -> u64 {
-    let Control::WebView { url, revision, .. } = &ui.node("preview-page").unwrap().control else {
+fn page(ui: &Session<Sidebar>, expected: &str) -> (u64, peel::WebOptions) {
+    let Control::WebView {
+        url,
+        revision,
+        session,
+        ..
+    } = &ui.node("preview-page").unwrap().control
+    else {
         panic!("missing preview page")
     };
     assert_eq!(url, expected);
-    *revision
+    (*revision, *session.options())
+}
+
+fn assert_display_controls(ui: &Session<Sidebar>, visible: bool) {
+    for key in DISPLAY_CONTROLS {
+        assert_eq!(ui.node(key).is_some(), visible, "{key}");
+    }
 }
 
 fn assert_current(ui: &Session<Sidebar>, expected: &str) {
@@ -99,6 +124,7 @@ fn assert_current(ui: &Session<Sidebar>, expected: &str) {
     assert!(ui.node("preview-external").is_some());
     assert!(ui.node("preview-clear").is_some());
     assert!(ui.node("preview-servers").is_none());
+    assert_display_controls(ui, cfg!(target_os = "macos"));
     #[cfg(target_os = "macos")]
     page(ui, expected);
     #[cfg(not(target_os = "macos"))]
@@ -125,14 +151,15 @@ fn panel_preview_launcher_and_shortcut_keep_the_page_until_clear() {
     assert!(ui.character('p', focus));
     assert_eq!(ui.take_focus(), Some("preview-url"));
     finish(&mut ui);
+    assert_display_controls(&ui, false);
     enter(&mut ui, " 5173 ");
     let expected = "http://localhost:5173";
     assert_current(&ui, expected);
     #[cfg(target_os = "macos")]
     {
-        let previous = page(&ui, expected);
+        let (previous, _) = page(&ui, expected);
         press(&mut ui, "preview-reload");
-        assert_ne!(page(&ui, expected), previous);
+        assert_ne!(page(&ui, expected).0, previous);
     }
     toggle(&mut ui, "preview-url");
     assert!(ui.node("preview-url").is_none());
@@ -146,9 +173,146 @@ fn panel_preview_launcher_and_shortcut_keep_the_page_until_clear() {
     assert_eq!(address(&ui), "");
     assert!(ui.node("preview-page").is_none());
     assert!(ui.node("preview-clear").is_none());
+    assert_display_controls(&ui, false);
     finish(&mut ui);
     assert!(ui.node("preview-refresh").is_some());
     assert!(service.opened.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+mod display {
+    use super::*;
+    use peel::{WebAppearance, WebOptions};
+
+    const URL: &str = "https://fixture.test/inspect?q=1#target";
+    const DRAFT: &str = "localhost:8080/unsent";
+
+    fn loaded(saved: &str) -> (Session<Sidebar>, u64) {
+        let (mut ui, _) = window_with(|panel| {
+            panel.restore_browser(Some(serde_json::from_str(saved).unwrap()));
+        });
+        toggle(&mut ui, "draft");
+        finish(&mut ui);
+        enter(&mut ui, URL);
+        let (revision, _) = page(&ui, URL);
+        assert!(ui.input("preview-url", Input::Edit(DRAFT.into())));
+        (ui, revision)
+    }
+
+    fn assert_display(ui: &Session<Sidebar>, revision: u64, options: WebOptions) {
+        assert_eq!(page(ui, URL), (revision, options));
+        assert_eq!(address(ui), DRAFT);
+    }
+
+    #[test]
+    fn panel_preview_zoom_clamps_and_disables_only_the_reached_limit() {
+        for (saved, key, limit, reverse, step) in [
+            (
+                r#"{"zoom_percent":55}"#,
+                "preview-zoom-out",
+                50,
+                "preview-zoom-in",
+                60,
+            ),
+            (
+                r#"{"zoom_percent":195}"#,
+                "preview-zoom-in",
+                200,
+                "preview-zoom-out",
+                190,
+            ),
+        ] {
+            let (mut ui, revision) = loaded(saved);
+            press(&mut ui, key);
+            let mut expected = WebOptions {
+                zoom_percent: limit,
+                ..Default::default()
+            };
+            assert_display(&ui, revision, expected);
+            assert!(matches!(
+                &ui.node(key).unwrap().control,
+                Control::Button { enabled: false, .. }
+            ));
+            assert!(!ui.input(key, Input::Activate));
+            assert_display(&ui, revision, expected);
+            press(&mut ui, reverse);
+            expected.zoom_percent = step;
+            assert_display(&ui, revision, expected);
+            press(&mut ui, "preview-zoom-reset");
+            assert_display(&ui, revision, WebOptions::default());
+        }
+    }
+
+    #[test]
+    fn panel_preview_display_changes_survive_hiding_without_navigation_or_draft_loss() {
+        let (mut ui, revision) = loaded("{}");
+        let mut expected = WebOptions::default();
+        assert_display(&ui, revision, expected);
+        press(&mut ui, "preview-zoom-in");
+        expected.zoom_percent = 110;
+        assert_display(&ui, revision, expected);
+        press(&mut ui, "preview-viewport");
+        expected.viewport = Some((390, 844));
+        assert_display(&ui, revision, expected);
+        for appearance in [
+            WebAppearance::Light,
+            WebAppearance::Dark,
+            WebAppearance::System,
+        ] {
+            press(&mut ui, "preview-appearance");
+            expected.appearance = appearance;
+            assert_display(&ui, revision, expected);
+            if appearance == WebAppearance::Dark {
+                toggle(&mut ui, "preview-url");
+                assert!(ui.node("preview-page").is_none());
+                assert_display_controls(&ui, false);
+                toggle(&mut ui, "draft");
+                assert_display(&ui, revision, expected);
+            }
+        }
+        press(&mut ui, "preview-viewport");
+        expected.viewport = None;
+        assert_display(&ui, revision, expected);
+        assert!(ui.take_requests().is_empty());
+    }
+
+    #[test]
+    fn panel_preview_viewport_restores_saved_dimensions_after_fill() {
+        let (mut ui, revision) = loaded(
+            r#"{"viewport":{"mode":"responsive","width":844,"height":390},"zoom_percent":125}"#,
+        );
+        let mut expected = WebOptions {
+            zoom_percent: 125,
+            viewport: Some((844, 390)),
+            ..Default::default()
+        };
+        assert_display(&ui, revision, expected);
+        press(&mut ui, "preview-viewport");
+        expected.viewport = None;
+        assert_display(&ui, revision, expected);
+        press(&mut ui, "preview-viewport");
+        expected.viewport = Some((844, 390));
+        assert_display(&ui, revision, expected);
+        press(&mut ui, "preview-zoom-out");
+        expected.zoom_percent = 115;
+        assert_display(&ui, revision, expected);
+        press(&mut ui, "preview-zoom-reset");
+        expected.zoom_percent = 100;
+        assert_display(&ui, revision, expected);
+    }
+
+    #[test]
+    fn panel_preview_display_controls_stay_hidden_for_pending_and_blocked_settings() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let (mut ui, _) = window_with(|panel| panel.browser_source(dir.path().to_owned()));
+        toggle(&mut ui, "draft");
+        enter(&mut ui, URL);
+        assert!(ui.node("preview-wait").is_some());
+        assert_display_controls(&ui, false);
+        finish(&mut ui);
+        assert!(ui.node("preview-error").is_some());
+        assert_display_controls(&ui, false);
+    }
 }
 
 #[test]
@@ -284,17 +448,23 @@ fn panel_preview_narrow_overlay_keeps_controls_visible_and_restores_draft_focus(
     toggle(&mut ui, "draft");
     finish(&mut ui);
     enter(&mut ui, "3000");
-    for width in [640., 390.] {
+    for width in [640., 390., 320.] {
         ui.resize(width, 560.);
         let overlay = ui.dialog_bounds().expect("narrow preview overlay");
         assert!(!ui.input("draft", Input::Edit("covered".into())));
-        for key in [
+        let controls = [
             "preview-url",
             "preview-go",
             "preview-external",
             "preview-clear",
             "panel-close",
-        ] {
+        ]
+        .into_iter();
+        #[cfg(target_os = "macos")]
+        let controls = controls
+            .chain(DISPLAY_CONTROLS)
+            .chain(["preview-reload", "preview-page"]);
+        for key in controls {
             let item = ui.node(key).unwrap().bounds;
             assert!(item.width > 0. && item.height > 0., "{key}");
             assert!(

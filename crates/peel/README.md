@@ -258,7 +258,14 @@ does not expose a script bridge to the app.
 Use `WebSession::new(WebOptions { .. })` to fit a logical viewport, choose
 a color scheme, set zoom or select a persistent website data store. A named
 store needs a nonzero identifier on macOS 14 or later. Handle initialization
-errors before mounting the view. `session.fresh()` keeps the settings and
+errors before mounting the view. Call
+`session.set_display(WebAppearance::Dark, 125, Some((375, 667)))?` to
+update the page in place. Pass the updated session to the next view with
+the same address and revision to keep navigation history and page state.
+Clones share one page and carry their own display settings. The profile
+stays fixed for the lifetime of that page.
+
+`session.fresh()` keeps the settings and
 the cookie store while dropping the old page when its last owner lets go.
 A new session alone does not provide private browsing.
 
