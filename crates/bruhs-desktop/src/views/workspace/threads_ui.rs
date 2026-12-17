@@ -1096,10 +1096,10 @@ impl Workspace {
             .find(|t| t.id == id)
             .and_then(|t| self.deleted_checkout(t, cx));
         self.forget_thread(id, cx);
-        self.persist_and_notify(cx);
         if let Some(checkout) = checkout {
             self.cleanup_deleted_checkout(checkout, cx);
         }
+        self.persist_and_notify(cx);
     }
 
     pub(super) fn forget_thread(&mut self, id: &str, cx: &mut Context<'_, Self>) {

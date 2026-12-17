@@ -37,6 +37,18 @@ pub use project_setup::{
     load_project_setup, run_project_setup, ProjectAction, ProjectActionLifecycle, SetupAction,
 };
 pub use thread_worktree::{prepare_thread_worktree, ThreadCheckout};
+
+pub(crate) async fn thread_owns_branch(
+    repo: &Path,
+    branch: &str,
+    owner: &str,
+) -> Result<bool, String> {
+    let key = format!("branch.{branch}.bruhs-thread");
+    let out = git(repo, &["config", "--local", "--get-all", &key])
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(out.success() && out.stdout_lossy().trim_end() == owner)
+}
 mod cow;
 
 /// Working-tree diffs beyond this size are cut so UIs stay responsive.
@@ -1260,7 +1272,12 @@ async fn add_worktree_inner(
     }
 
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| GitError::Failed(error.to_string()))?;
+        if new_thread.is_some() {
+            crate::worktrees::create_project_dir(parent)
+        } else {
+            std::fs::create_dir_all(parent)
+        }
+        .map_err(|error| GitError::Failed(error.to_string()))?;
     }
 
     let dest_string = dest.to_string_lossy().into_owned();

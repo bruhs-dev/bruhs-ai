@@ -154,6 +154,8 @@ pub struct WorktreeTask {
 /// One worktree in bruhs's worktrees folder: chat, task or issue work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManagedWorktree {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<FolderReview>,
     pub path: String,
     /// The main checkout it belongs to, when Git can tell.
     pub project: Option<String>,
@@ -169,4 +171,11 @@ pub struct ManagedWorktree {
     pub branch_missing: bool,
     /// Why Remove is refused right now.
     pub blocked: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderReview {
+    pub kind: String,
+    pub logical_bytes: u64,
+    pub incomplete: bool,
 }

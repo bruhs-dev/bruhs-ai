@@ -663,6 +663,7 @@ impl Workspace {
             branch_naming:self.branch_naming.clone(),
             health_interval:self.health_interval,
             pending_scratch_cleanups: self.pending_scratch_cleanups.clone(),
+            pending_worktree_cleanups: self.pending_worktree_cleanups.clone(),
             cleanup_keep_when: self.cleanup_keep_when,
             cleanup_deleted_worktrees:self.cleanup_deleted_worktrees,
             worktree_retention:self.worktree_retention,

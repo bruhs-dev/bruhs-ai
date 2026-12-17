@@ -1,6 +1,6 @@
 use super::*;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .args([
             "-c",
@@ -100,9 +100,14 @@ async fn a_chat_worktree_is_removed_and_comes_back_for_the_next_turn() {
     remove(&host).await.unwrap();
     assert!(!host.chat.exists());
     let rows = list(&host.root).await;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].state, WorktreeState::Removed);
-    assert!(!rows[0].branch_missing);
+    let removed = rows
+        .iter()
+        .find(|row| row.state == WorktreeState::Removed)
+        .unwrap();
+    assert!(!removed.branch_missing);
+    assert!(rows
+        .iter()
+        .all(|row| row.state == WorktreeState::Removed || row.blocked.is_some()));
 
     // The next turn there, even in a subfolder, checks the branch out again.
     restore_for_turn_in(&host.root, &host.chat.join("src/deep"))
@@ -162,7 +167,11 @@ async fn a_deleted_branch_starts_again_from_another_base() {
     remove(&host).await.unwrap();
     git(&host.project, &["branch", "-D", "bruhs/chat"]);
     let rows = list(&host.root).await;
-    assert!(rows[0].branch_missing, "{rows:?}");
+    assert!(
+        rows.iter()
+            .any(|row| row.state == WorktreeState::Removed && row.branch_missing),
+        "{rows:?}"
+    );
     let _lock = lock(&host.root).await.unwrap();
     let error = restore_branch(&host.root, &host.project, &host.chat, "bruhs/chat", None)
         .await
@@ -309,7 +318,10 @@ async fn cleanup_rechecks_moved_files_and_recovers_interrupted_inspection() {
     assert!(refused.unwrap_err().contains("cleanup protection"));
     let pending = pending_path(&host.chat).unwrap();
     std::fs::rename(&host.chat, &pending).unwrap();
-    sweep_staging(pending.parent().unwrap());
+    assert!(list(&host.root)
+        .await
+        .iter()
+        .any(|row| Path::new(&row.path) == pending && row.blocked.is_some()));
     restore_branch(&host.root, &host.project, &host.chat, "bruhs/chat", None)
         .await
         .unwrap();
@@ -321,4 +333,83 @@ async fn cleanup_rechecks_moved_files_and_recovers_interrupted_inspection() {
         git(&host.chat, &["branch", "--show-current"]).trim(),
         "bruhs/chat"
     );
+}
+
+#[tokio::test]
+async fn orphan_review_counts_files_and_respects_archived_threads() {
+    let host = host();
+    let file = host.root.join("desktop.json");
+    let mut rows = list(&host.root).await;
+    let state = serde_json::json!({"archived_threads":[{"thread":{
+        "id":"chat", "project_path":host.chat.join("target")
+    }}]});
+    std::fs::write(&file, state.to_string()).unwrap();
+    retention::flag_orphans(&file, &mut rows).await;
+    assert!(rows[0].review.is_none());
+    std::fs::write(&file, "{}").unwrap();
+    retention::flag_orphans(&file, &mut rows).await;
+    let review = rows[0].review.as_ref().unwrap();
+    assert_eq!(review.kind, "No linked thread or task");
+    assert!(review.logical_bytes >= 16);
+    assert!(host.chat.is_dir());
+}
+
+#[tokio::test]
+async fn inventory_exposes_leftovers_without_offering_removal() {
+    let host = host();
+    let empty = host.root.join("empty");
+    let plain = host.root.join("project/leftover");
+    let broken = host.root.join("project/broken");
+    for dir in [&empty, &plain, &broken] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(plain.join("build"), "unowned").unwrap();
+    std::fs::write(broken.join(".git"), "gitdir: /missing-bruhs-test-link").unwrap();
+    let rows = list(&host.root).await;
+    for dir in [&empty, &plain, &broken] {
+        let row = rows
+            .iter()
+            .find(|r| Path::new(&r.path) == dir)
+            .expect("missing leftover folder");
+        assert!(row.blocked.is_some());
+        assert!(dir.is_dir());
+    }
+}
+
+#[test]
+fn only_prune_empty_project_directories_created_by_bruhs() {
+    let tmp = bruhs_os::temp::tempdir().unwrap();
+    let created = tmp.path().join("created");
+    let unknown = tmp.path().join("unknown");
+    std::fs::create_dir(&unknown).unwrap();
+    inventory::create_project_dir(&unknown).unwrap();
+    inventory::prune_empty(&unknown);
+    assert!(unknown.exists());
+    inventory::create_project_dir(&created).unwrap();
+    std::fs::write(created.join("mine"), "keep").unwrap();
+    inventory::prune_empty(&created);
+    assert!(created.join("mine").is_file());
+    std::fs::remove_file(created.join("mine")).unwrap();
+    inventory::prune_empty(&created);
+    assert!(!created.exists());
+}
+
+#[tokio::test]
+async fn unknown_staging_folders_survive_an_unrelated_removal() {
+    let host = host();
+    let unknown = host.chat.with_file_name(".bruhs-removing-unknown");
+    std::fs::create_dir(&unknown).unwrap();
+    std::fs::write(unknown.join("mine"), "keep").unwrap();
+    remove(&host).await.unwrap();
+    let rows = list(&host.root).await;
+    let review = rows
+        .iter()
+        .find(|r| Path::new(&r.path) == unknown)
+        .unwrap()
+        .review
+        .as_ref()
+        .unwrap();
+    assert_eq!(review.logical_bytes, 4);
+    assert!(!review.incomplete);
+    assert_eq!(std::fs::read(unknown.join("mine")).unwrap(), b"keep");
 }

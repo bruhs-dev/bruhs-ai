@@ -10,7 +10,9 @@
 //! it. A record of each removal is saved before anything moves, so a turn
 //! in that folder, in either app, checks the branch out again.
 
+mod inventory;
 pub mod locations;
+pub(crate) use inventory::create_project_dir;
 pub mod retention;
 pub mod scratch;
 
@@ -389,15 +391,16 @@ async fn move_and_unregister(
     keep: Option<KeepWhen>,
     guard: Option<&retention::Check<'_>>,
 ) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        sweep_staging(parent);
-    }
     if !path.exists() {
         return crate::git::remove_worktree(project, path)
             .await
             .map_err(|error| format!("Git kept the worktree: {error}"));
     }
     let disposable = staging_path(path)?;
+    if disposable.symlink_metadata().is_ok() {
+        return Err("The staging path is already occupied.".into());
+    }
+    let original = inventory::folder_id(path).ok_or("Cannot verify the worktree directory.")?;
     // Only a folder that Git has released can be swept after a restart.
     let staging = pending_path(path)?;
     if staging.try_exists().map_err(|e| e.to_string())? {
@@ -430,6 +433,11 @@ async fn move_and_unregister(
         (None, Some(guard)) => guard.validate(&staging).await.err(),
         (reason, _) => reason,
     };
+    let late = late.or_else(|| {
+        (path.symlink_metadata().is_ok()
+            || inventory::folder_id(&staging) != Some(original.clone()))
+        .then(|| "The worktree folder changed during removal".to_owned())
+    });
     let refusal = match late {
         Some(reason) => Some(reason),
         None => crate::git::remove_worktree(project, path)
@@ -449,7 +457,7 @@ async fn move_and_unregister(
     // A failed rename can leave recoverable files, never an unverified
     // checkout in the sweep directory.
     match std::fs::rename(&staging, &disposable) {
-        Ok(()) => delete_in_background(disposable),
+        Ok(()) => inventory::delete_registered(disposable, original),
         Err(error) => tracing::warn!("unused files remain at {}: {error}", staging.display()),
     }
     Ok(())
@@ -559,18 +567,30 @@ pub async fn list(root: &Path) -> Vec<ManagedWorktree> {
     let mut rows = Vec::new();
     // One scan of working directories for every row.
     let programs = programs().await;
-    for folder in candidate_folders(root) {
-        rows.push(describe(root, &folder, &programs).await);
+    for (folder, reason) in inventory::folders(root) {
+        let mut row = describe(root, &folder, &programs, reason.is_none()).await;
+        if let Some(kind) = reason.or_else(|| row.project.is_none().then_some("Broken Git link")) {
+            row.blocked =
+                Some("Review this folder on the host. Bruhs cannot safely remove it.".into());
+            inventory::review(&mut row, kind).await;
+        }
+        rows.push(row);
     }
     let records = read_records(root).await.unwrap_or_else(|error| {
         tracing::warn!("{error}");
         BTreeMap::new()
     });
+    let present: std::collections::BTreeSet<_> =
+        rows.iter().map(|row| key(Path::new(&row.path))).collect();
     for (path, record) in records {
+        if present.contains(&path) {
+            continue;
+        }
         let branch_missing = !crate::git::branch_exists(Path::new(&record.project), &record.branch)
             .await
             .unwrap_or(true);
         rows.push(ManagedWorktree {
+            review: None,
             path,
             project: Some(record.project),
             state: WorktreeState::Removed,
@@ -586,42 +606,16 @@ pub async fn list(root: &Path) -> Vec<ManagedWorktree> {
     rows
 }
 
-fn candidate_folders(root: &Path) -> Vec<PathBuf> {
-    let mut folders = Vec::new();
-    let Ok(projects) = std::fs::read_dir(root) else {
-        return folders;
-    };
-    for project in projects.flatten() {
-        if !project.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let Ok(worktrees) = std::fs::read_dir(project.path()) else {
-            continue;
-        };
-        for worktree in worktrees.flatten() {
-            let name = worktree.file_name();
-            let hidden = name.to_string_lossy().starts_with('.');
-            if !hidden
-                && worktree.file_type().is_ok_and(|kind| kind.is_dir())
-                && worktree.path().join(".git").is_file()
-            {
-                folders.push(worktree.path());
-            }
-        }
-    }
-    folders
-}
-
 async fn describe(
     root: &Path,
     folder: &Path,
     programs: &Result<Vec<Program>, String>,
+    linked: bool,
 ) -> ManagedWorktree {
     let mut row = ManagedWorktree {
+        review: None,
         path: folder.to_string_lossy().into_owned(),
-        project: crate::git::main_checkout(folder)
-            .await
-            .map(|path| path.to_string_lossy().into_owned()),
+        project: None,
         state: WorktreeState::Present,
         branch: None,
         changed_files: 0,
@@ -635,6 +629,15 @@ async fn describe(
         branch_missing: false,
         blocked: None,
     };
+    if !linked {
+        return row;
+    }
+    row.project = crate::git::main_checkout(folder)
+        .await
+        .map(|path| path.to_string_lossy().into_owned());
+    if row.project.is_none() {
+        return row;
+    }
     match crate::git::status(folder).await {
         Ok(status) => {
             row.branch = status.branch;
@@ -642,15 +645,12 @@ async fn describe(
         }
         Err(error) => row.blocked = Some(format!("Git cannot read this worktree: {error}")),
     }
-    if row.blocked.is_none() {
-        row.blocked = match &row.project {
-            Some(project) => match programs {
-                Ok(programs) => check_with(root, Path::new(project), folder, programs, None)
-                    .await
-                    .err(),
-                Err(error) => Some(error.clone()),
-            },
-            None => Some("Git cannot find the checkout this worktree belongs to.".into()),
+    if let (Some(project), None) = (&row.project, &row.blocked) {
+        row.blocked = match programs {
+            Ok(programs) => check_with(root, Path::new(project), folder, programs, None)
+                .await
+                .err(),
+            Err(error) => Some(error.clone()),
         };
     }
     row
@@ -885,20 +885,6 @@ fn delete_in_background(staging: PathBuf) {
             tracing::warn!("could not finish deleting {}: {error}", staging.display());
         }
     });
-}
-
-/// Finish deleting folders a stopped host left half-deleted.
-fn sweep_staging(parent: &Path) {
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let is_staging = name.to_string_lossy().starts_with(STAGING_PREFIX);
-        if is_staging && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            delete_in_background(entry.path());
-        }
-    }
 }
 
 #[cfg(test)]

@@ -93,47 +93,11 @@ pub struct PathBody {
     path: String,
 }
 
-#[derive(Deserialize)]
-pub struct Cleanup {
-    path: String,
-    branch: String,
-    #[serde(default)]
-    keep_when: bruhs_models::coordination::worktree::KeepWhen,
-}
-
 pub async fn clean_deleted_scratch(
     Extension(retention): Extension<host::retention::RetentionHost>,
     Json(body): Json<bruhs_models::coordination::worktree::ScratchCleanup>,
 ) -> Result<axum::http::StatusCode, AppError> {
     detached(async move { retention.remove_deleted_scratch(&body).await }).await?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
-}
-
-/// Release the deleted thread’s checkout when its branch, owners and local
-/// files still satisfy the policy captured at deletion.
-pub async fn clean_deleted_thread(
-    Extension(runtime): Extension<CoordinationRuntime>,
-    Json(body): Json<Cleanup>,
-) -> Result<axum::http::StatusCode, AppError> {
-    let root = root_for(&body.path)?;
-    let path = confined(&root, &body.path)?;
-    if !path.exists() {
-        return Ok(axum::http::StatusCode::NO_CONTENT);
-    }
-    detached(async move {
-        let _lock = host::lock(&root).await?;
-        if !path.exists() {
-            return Ok(());
-        }
-        if runtime.task_in_worktree(&path).await.is_some() {
-            return Err("A Workbench task uses this worktree.".into());
-        }
-        let project = bruhs_core::git::main_checkout(&path)
-            .await
-            .ok_or("Git could not identify the main checkout.")?;
-        host::cleanup_thread_checkout(&root, &project, &path, &body.branch, body.keep_when).await
-    })
-    .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -252,6 +216,9 @@ async fn rows(
                 id: task.id.clone(),
                 title: task.title.clone(),
             });
+        }
+        if let Some(file) = bruhs_core::delivery::writer::desktop_state_file() {
+            host::retention::flag_orphans(&file, &mut rows).await;
         }
     }
     Ok(rows)

@@ -1,6 +1,7 @@
 //! Edit the host's managed worktree folder from the native workspace.
 use super::*;
 use bruhs_core::worktrees::locations;
+pub(super) use bruhs_core::worktrees::retention::DeletedCheckout;
 use bruhs_models::coordination::worktree::KeepWhen;
 
 pub(super) use bruhs_models::coordination::worktree::{
@@ -14,12 +15,14 @@ pub(super) struct CleanupTarget {
     pub path: String,
     pub branch: Option<String>,
     pub thread_id: String,
+    project: PathBuf,
     pub keep: KeepWhen,
 }
 
 impl CleanupTarget {
     pub(super) fn new(
         thread_id: &str,
+        project: &str,
         path: Option<String>,
         branch: Option<String>,
         keep: KeepWhen,
@@ -35,6 +38,7 @@ impl CleanupTarget {
             branch,
             keep,
             thread_id: thread_id.to_owned(),
+            project: project.into(),
         })
     }
 }
@@ -294,10 +298,21 @@ impl Workspace {
     pub(super) fn deleted_checkout(&self, t: &DesktopThread, cx: &App) -> Option<CleanupTarget> {
         let chat = t.chat.read(cx);
         let (enabled, keep) = self.cleanup_rules(chat.settings_project_path());
-        if chat.is_streaming || !enabled {
+        if !enabled
+            || chat.is_streaming
+            || chat.handoff_pending
+            || chat.has_pending_permission()
+            || !chat.prompt_queue.for_thread(&t.id).is_empty()
+        {
             return None;
         }
-        CleanupTarget::new(&t.id, chat.worktree_path.clone(), t.branch.clone(), keep)
+        CleanupTarget::new(
+            &t.id,
+            chat.settings_project_path(),
+            chat.worktree_path.clone(),
+            t.branch.clone(),
+            keep,
+        )
     }
     pub(super) fn cleanup_deleted_checkout(
         &mut self,
@@ -309,8 +324,8 @@ impl Workspace {
             branch,
             keep,
             thread_id,
+            project,
         } = checkout;
-        let scratch = branch.is_none();
         let target = bruhs_core::worktrees::resolve(std::path::Path::new(&path));
         let shared = self
             .threads
@@ -329,28 +344,86 @@ impl Workspace {
                 bruhs_core::worktrees::resolve(std::path::Path::new(other)).starts_with(&target)
             });
         if shared {
+            self.worktree_cleanup_status =
+                Some("Another thread uses this folder. It was kept.".into());
             return;
         }
-        if scratch {
-            if let Ok(id) = bruhs_models::ids::ThreadId::try_from(thread_id.as_str()) {
-                self.pending_scratch_cleanups.push(ScratchCleanup {
-                    thread_id: id,
-                    path,
-                    keep_when: keep,
-                });
-                self.persist(cx);
-            }
-            return;
-        }
-        self.send_checkout_cleanup(
-            CleanupTarget {
-                path,
+        if let Some(branch) = branch {
+            let Some(entry) = DeletedCheckout::capture(
+                &thread_id,
+                std::path::Path::new(&path),
+                &project,
                 branch,
                 keep,
-                thread_id,
-            },
-            cx,
-        );
+            ) else {
+                self.worktree_cleanup_status = Some(
+                    "The checkout could not be verified. Review its folder in Worktrees.".into(),
+                );
+                return;
+            };
+            let start = self.pending_worktree_cleanups.is_empty();
+            self.pending_worktree_cleanups.push(entry);
+            if start {
+                self.watch_checkout_cleanup(cx);
+            }
+        } else if let Ok(id) = bruhs_models::ids::ThreadId::try_from(thread_id.as_str()) {
+            self.pending_scratch_cleanups.push(ScratchCleanup {
+                thread_id: id,
+                path,
+                keep_when: keep,
+            });
+        }
+    }
+
+    pub(super) fn watch_checkout_cleanup(&mut self, cx: &mut Context<'_, Self>) {
+        if self.pending_worktree_cleanups.is_empty() {
+            return;
+        }
+        self.worktree_cleanup_status = Some("Checkout cleanup is waiting for the host.".into());
+        #[cfg(not(test))]
+        let file = crate::paths::desktop_state_file();
+        #[cfg(test)]
+        let file = self.persistence_test_path.clone();
+        let Some(file) = file else { return };
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            let path = file.clone();
+            let results = cx
+                .background_spawn(async move {
+                    bruhs_core::worktrees::retention::cleanup_results(&path)
+                })
+                .await;
+            let Ok(waiting) = this.update(cx, |this, cx| {
+                if let Ok(results) = results {
+                    let mut changed = false;
+                    for outcome in results {
+                        if !this.pending_worktree_cleanups.contains(&outcome.request) {
+                            continue;
+                        }
+                        this.worktree_cleanup_status =
+                            Some(format!("{} · {}", outcome.request.branch, outcome.message));
+                        if outcome.finished {
+                            this.pending_worktree_cleanups
+                                .retain(|r| r != &outcome.request);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        this.persist(cx);
+                    }
+                    cx.notify();
+                }
+                !this.pending_worktree_cleanups.is_empty()
+            }) else {
+                return;
+            };
+            if !waiting {
+                return;
+            }
+        })
+        .detach();
     }
 
     pub(super) fn dispatch_saved_scratch(
@@ -364,41 +437,26 @@ impl Workspace {
                     .dispatched_scratch_cleanups
                     .insert(entry.thread_id.to_string())
             {
-                self.send_checkout_cleanup(
-                    CleanupTarget {
-                        path: entry.path,
-                        branch: None,
-                        keep: entry.keep_when,
-                        thread_id: entry.thread_id.to_string(),
-                    },
-                    cx,
-                );
+                self.send_scratch_cleanup(entry, cx);
             }
         }
     }
 
-    fn send_checkout_cleanup(&mut self, checkout: CleanupTarget, cx: &mut Context<'_, Self>) {
-        let CleanupTarget {
-            path,
-            branch,
-            keep,
-            thread_id,
-        } = checkout;
-        let scratch = branch.is_none();
+    fn send_scratch_cleanup(&mut self, checkout: ScratchCleanup, cx: &mut Context<'_, Self>) {
+        let thread_id = checkout.thread_id.to_string();
         let deleted = thread_id.clone();
         let work = crate::app_state::spawn_tokio(cx, async move {
             crate::server_client::ServerClient::workbench_client()
-                .clean_deleted_thread(&path, branch.as_deref(), &thread_id, keep)
+                .clean_deleted_scratch(&checkout)
                 .await
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                if scratch
-                    && (result.is_ok()
-                        || result
-                            .as_ref()
-                            .is_err_and(|e| e.conflict_message().is_some()))
+                if result.is_ok()
+                    || result
+                        .as_ref()
+                        .is_err_and(|e| e.conflict_message().is_some())
                 {
                     this.pending_scratch_cleanups
                         .retain(|r| r.thread_id.as_str() != deleted);
@@ -406,18 +464,13 @@ impl Workspace {
                     this.persist(cx);
                 }
                 this.worktree_cleanup_status = Some(match result {
-                    Ok(()) if scratch => "The unused scratch folder was removed.".into(),
-                    Ok(()) => "The unused checkout was removed. Its Git branch was kept.".into(),
-                    Err(e) if scratch && e.is_transport() => {
+                    Ok(()) => "The unused scratch folder was removed.".into(),
+                    Err(e) if e.is_transport() => {
                         "Scratch cleanup is pending until the host is available.".into()
                     }
                     Err(e) => {
                         let reason = e.conflict_message().unwrap_or_else(|| e.to_string());
-                        if scratch {
-                            format!("The scratch folder was kept. {reason}")
-                        } else {
-                            format!("The worktree was kept. {reason}")
-                        }
+                        format!("The scratch folder was kept. {reason}")
                     }
                 });
                 cx.notify();

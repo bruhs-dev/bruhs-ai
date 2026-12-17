@@ -1164,6 +1164,8 @@ struct PersistedWorkspaceState {
     worktree_retention: worktree_storage::WorktreeRetention,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending_scratch_cleanups: Vec<worktree_storage::ScratchCleanup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending_worktree_cleanups: Vec<worktree_storage::DeletedCheckout>,
     cleanup_deleted_worktrees: bool,
     cleanup_keep_when: bruhs_models::coordination::worktree::KeepWhen,
     health_interval: u32,
@@ -1818,6 +1820,7 @@ pub struct Workspace {
     worktree_prefs: bruhs_models::logic::run_place::WorktreePreferences,
     worktree_retention: worktree_storage::WorktreeRetention,
     pending_scratch_cleanups: Vec<worktree_storage::ScratchCleanup>,
+    pending_worktree_cleanups: Vec<worktree_storage::DeletedCheckout>,
     dispatched_scratch_cleanups: std::collections::BTreeSet<String>,
     cleanup_deleted_worktrees: bool,
     cleanup_keep_when: bruhs_models::coordination::worktree::KeepWhen,
@@ -2592,6 +2595,7 @@ impl Workspace {
 
         cx.defer_in(window, |this, _, cx| {
             this.dispatch_saved_scratch(this.pending_scratch_cleanups.clone(), cx);
+            this.watch_checkout_cleanup(cx);
             this.drive_background_automations(cx);
         });
         cx.defer_in(window, |this, _, cx| this.refresh_branch_pull(cx));
@@ -3350,6 +3354,10 @@ impl Workspace {
             pending_scratch_cleanups: persisted
                 .as_mut()
                 .map(|s| std::mem::take(&mut s.pending_scratch_cleanups))
+                .unwrap_or_default(),
+            pending_worktree_cleanups: persisted
+                .as_mut()
+                .map(|s| std::mem::take(&mut s.pending_worktree_cleanups))
                 .unwrap_or_default(),
             dispatched_scratch_cleanups: Default::default(),
             cleanup_deleted_worktrees: persisted

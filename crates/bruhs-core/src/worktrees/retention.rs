@@ -1,6 +1,7 @@
 //! Periodic removal of idle desktop checkouts. The desktop owns the atomic
 //! workspace file; the host owns the Git operations and can run while it is closed.
 use super::*;
+mod deleted;
 use crate::models::TaskStatus;
 use crate::{
     agent::ThreadStatus, coordination::CoordinationRuntime, delivery::DeliveryService,
@@ -10,6 +11,7 @@ use bruhs_models::{
     coordination::worktree::{CleanupMode, ScratchCleanup, WorktreeRetention},
     ids::ThreadId,
 };
+pub use deleted::{cleanup_results, CleanupResult, DeletedCheckout};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
@@ -27,6 +29,7 @@ struct Workspace {
     thread_origins: BTreeMap<String, serde_json::Value>,
     worktree_retention: WorktreeRetention,
     pending_scratch_cleanups: Vec<ScratchCleanup>,
+    pending_worktree_cleanups: Vec<DeletedCheckout>,
     cleanup_keep_when: KeepWhen,
     cleanup_deleted_worktrees: bool,
 }
@@ -71,6 +74,7 @@ struct Thread {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Candidate {
+    deleted: Option<DeletedCheckout>,
     id: ThreadId,
     members: BTreeMap<ThreadId, (i64, Option<i64>)>,
     path: PathBuf,
@@ -97,7 +101,11 @@ impl Workspace {
     ) -> Result<Vec<Candidate>, String> {
         let mut workspace = Self::load(file).await?;
         if !workspace.enabled() {
-            return Ok(Vec::new());
+            return Ok(workspace
+                .pending_worktree_cleanups
+                .iter()
+                .map(DeletedCheckout::candidate)
+                .collect());
         }
         // Older desktop files sometimes store the linked checkout as the project. Use its
         // original project for inheritance, including the final check after moving it aside.
@@ -150,6 +158,19 @@ impl Workspace {
         self.recent_projects
             .iter()
             .chain(&self.project_list.entries)
+    }
+    fn occupied_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.threads()
+            .flat_map(|(t, _)| {
+                [
+                    t.project_path.as_deref(),
+                    t.worktree_path.as_deref(),
+                    t.project_settings_root.as_deref(),
+                ]
+            })
+            .flatten()
+            .chain(self.projects().map(|p| p.path.as_path()))
+            .map(resolve)
     }
     fn candidates(&self) -> Vec<Candidate> {
         let mut paths = BTreeMap::<PathBuf, PathBuf>::new();
@@ -240,6 +261,11 @@ impl Workspace {
                 }
                 self.candidate(path, t, archived, activity)
             })
+            .chain(
+                self.pending_worktree_cleanups
+                    .iter()
+                    .map(DeletedCheckout::candidate),
+            )
             .collect()
     }
     fn policy(&self, scope: &Path) -> Option<(bool, WorktreeRetention, KeepWhen)> {
@@ -293,6 +319,7 @@ impl Workspace {
         }
         let activity = members.values().map(|(at, _)| *at).max()?;
         Some(Candidate {
+            deleted: None,
             members,
             id: ThreadId::try_from(t.id.as_str()).ok()?,
             path,
@@ -310,6 +337,26 @@ impl Workspace {
         })
     }
 }
+pub async fn flag_orphans(file: &Path, rows: &mut [ManagedWorktree]) {
+    let Ok(workspace) = Workspace::load(file).await else {
+        return;
+    };
+    let occupied: std::collections::BTreeSet<_> = workspace.occupied_paths().collect();
+    for row in rows {
+        if row.state != WorktreeState::Present || row.review.is_some() || row.task.is_some() {
+            continue;
+        }
+        let path = resolve(Path::new(&row.path));
+        if occupied
+            .range(path.clone()..)
+            .next()
+            .is_none_or(|p| !p.starts_with(&path))
+        {
+            inventory::review(row, "No linked thread or task").await;
+        }
+    }
+}
+
 impl Candidate {
     fn eligible(&self, now: i64) -> (bool, bool, bool) {
         if self.activity <= 0
@@ -374,7 +421,7 @@ impl RetentionHost {
             .filter_map(|t| t.cwd.as_deref())
             .any(|p| resolve(Path::new(p)).starts_with(&c.path))
     }
-    async fn scratch_available(&self, path: &Path, ids: Vec<String>) -> Result<(), String> {
+    async fn folder_available(&self, path: &Path, ids: Vec<String>) -> Result<(), String> {
         let path = resolve(path);
         if self.coordination.uses_scratch_folder(&path).await
             || self
@@ -385,7 +432,7 @@ impl RetentionHost {
                 .filter_map(|t| t.cwd.as_deref())
                 .any(|cwd| resolve(Path::new(cwd)).starts_with(&path))
         {
-            return Err("A task or terminal uses the scratch folder.".into());
+            return Err("A task or terminal uses this folder.".into());
         }
         if let Some(runtime) = self.state.reactive() {
             if runtime
@@ -393,7 +440,7 @@ impl RetentionHost {
                 .await
                 .map_err(|e| e.to_string())?
             {
-                return Err("An enabled task uses the scratch folder.".into());
+                return Err("An enabled task uses this folder.".into());
             }
         }
         Ok(())
@@ -443,7 +490,7 @@ impl RetentionHost {
             {
                 return Err("The thread, folder use, or cleanup settings changed.".into());
             }
-            self.scratch_available(path, participants.clone()).await
+            self.folder_available(path, participants.clone()).await
         })
         .await
     }
@@ -452,6 +499,7 @@ impl RetentionHost {
         let mut last = None;
         let mut next = Instant::now();
         let mut seen: Option<Vec<Candidate>> = None;
+        let mut retry = Instant::now();
         loop {
             if let Ok(meta) = tokio::fs::metadata(&file).await {
                 let version = (meta.modified().ok(), meta.len());
@@ -465,8 +513,21 @@ impl RetentionHost {
                         }
                     }
                 }
-                if hourly || last != Some(version) {
+                let retry_due = Instant::now() >= retry
+                    && seen
+                        .as_ref()
+                        .is_some_and(|rows| rows.iter().any(|c| c.deleted.is_some()));
+                if hourly || retry_due || last != Some(version) {
                     if let Ok(candidates) = Workspace::load_candidates(&file, None).await {
+                        if retry_due || seen.as_ref() != Some(&candidates) {
+                            let roots = locations::all().unwrap_or_default();
+                            if let Err(reason) =
+                                self.sweep_deleted(&file, &candidates, &roots).await
+                            {
+                                tracing::warn!(%reason, "could not complete pending checkout cleanup");
+                            }
+                            retry = Instant::now() + Duration::from_secs(60);
+                        }
                         if hourly || seen.as_ref() != Some(&candidates) {
                             self.sweep(&file, &candidates, EpochMs::now().as_millis())
                                 .await;
@@ -484,7 +545,7 @@ impl RetentionHost {
     }
     async fn sweep(&self, file: &Path, candidates: &[Candidate], now: i64) {
         let mut branches = BTreeMap::new();
-        for c in candidates {
+        for c in candidates.iter().filter(|c| c.deleted.is_none()) {
             if let Err(reason) = self.try_remove(file, c, now, &mut branches).await {
                 tracing::debug!(thread=%c.id,%reason,"worktree retained");
             }
@@ -514,7 +575,7 @@ impl RetentionHost {
                 if !current.contains(c) || self.busy(c) {
                     return Err("Thread activity or cleanup settings changed.".into());
                 }
-                self.scratch_available(&c.path, c.members.keys().map(ToString::to_string).collect())
+                self.folder_available(&c.path, c.members.keys().map(ToString::to_string).collect())
                     .await
             })
             .await;
@@ -601,6 +662,9 @@ pub(super) struct Check<'a> {
 impl Check<'_> {
     pub(super) async fn validate(&self, checkout: &Path) -> Result<(), String> {
         let c = self.candidate;
+        if let Some(request) = &c.deleted {
+            return self.validate_deleted(request, checkout).await;
+        }
         let current = Workspace::load_candidates(self.file, Some((&c.path, self.project)))
             .await?
             .into_iter()
@@ -625,6 +689,67 @@ impl Check<'_> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn restart_finds_the_checkout_after_the_last_thread_is_deleted() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let repo = dir.path().join("project");
+        let tree = dir.path().join("worktrees/project/bruhs-abc");
+        let file = dir.path().join("workspace.json");
+        std::fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=test",
+                    "-c",
+                    "user.email=t@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "bruhs/abc",
+            tree.to_str().unwrap(),
+        ]);
+        git(&["config", "branch.bruhs/abc.bruhs-thread", "bruhs/abc"]);
+        let request = json!({"thread_id":"abc","path":tree,"project":repo,"branch":"bruhs/abc",
+            "identity":"saved-at-deletion","keep_when":"uncommitted-changes"});
+        let mut state = json!({"threads":[],"archived_threads":[],"cleanup_deleted_worktrees":true,
+            "pending_worktree_cleanups":[request]});
+        std::fs::write(&file, state.to_string()).unwrap();
+        let restarted = Workspace::load_candidates(&file, None).await.unwrap();
+        assert_eq!(
+            restarted.len(),
+            1,
+            "lost checkout after deleting the last thread"
+        );
+        assert_eq!(restarted[0].path, resolve(&tree));
+        assert_eq!(restarted[0].branch.as_deref(), Some("bruhs/abc"));
+        state["pending_worktree_cleanups"] = json!([]);
+        std::fs::write(&file, state.to_string()).unwrap();
+        assert!(Workspace::load_candidates(&file, None)
+            .await
+            .unwrap()
+            .is_empty());
+    }
 
     #[test]
     fn only_related_idle_chats_share_a_cleanup_candidate() {

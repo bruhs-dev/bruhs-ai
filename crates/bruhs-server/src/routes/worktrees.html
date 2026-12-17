@@ -55,8 +55,12 @@ function sizeLine(row){const s=sizes.get(row.path);if(!s)return null;if(s.loadin
 function rowNode(row){
  const box=element('section',undefined,'row');box.setAttribute('aria-label',(row.branch||base(row.path))+' worktree');
  const top=element('div',undefined,'top');top.append(element('h2',row.branch||base(row.path)),element('span',{present:'On disk',removed:'Removed',missing:'Folder gone'}[row.state]||row.state,'state state-'+row.state));
- top.append(element('span',row.project?base(row.project):'Unknown project','muted'),element('span',row.task?'Task: '+row.task.title:'Chat or issue work','faint'),element('span',ago(row.updated_at),'faint grow'));
+ top.append(element('span',row.project?base(row.project):'Unknown project','muted'),element('span',row.task?'Task: '+row.task.title:row.review?'Review':'Chat or issue work','faint'),element('span',ago(row.updated_at),'faint grow'));
  box.append(top,element('p',row.path,'path'));
+ if(row.review){
+  const review=row.review;
+  box.append(element('p',review.kind+' · '+(review.incomplete?'At least ':'')+bytes(review.logical_bytes)+' in files'+(review.incomplete?' (partial scan)':''),'muted'));
+ }
  if(row.state!=='removed'&&row.changed_files)box.append(element('p',row.changed_files+(row.changed_files===1?' uncommitted change':' uncommitted changes'),'muted'));
  const size=sizeLine(row);if(size)box.append(element('p',size,'muted'));
  if(row.blocked&&row.state!=='removed')box.append(element('p',row.blocked,'faint'));
@@ -70,6 +74,10 @@ function rowNode(row){
   if(!row.task)actions.append(button('Forget',()=>act('/api/worktrees/forget',{path:row.path}),false,'quiet'));
  }else{
   if(row.state==='present'&&!sizes.has(row.path)){const m=button('Measure',()=>measure(row.path),false,'quiet');m.dataset.action='measure|'+row.path;actions.append(m)}
+  if(row.review){
+   actions.append(button('Copy folder path',async()=>{await navigator.clipboard.writeText(row.path);$('status').textContent='Path copied. Inspect the folder on the host before changing it.'},false,'quiet'));
+   if(row.blocked){box.append(actions);return box}
+  }
   const can=!row.blocked;
   if(confirming===row.path){box.append(element('p','This deletes the folder, including ignored files such as build output and local .env files. Commits stay on the branch.','muted'));
    const go=button('Remove worktree',()=>act('/api/worktrees/remove',{path:row.path}),!can);focusOnce(go,'confirm');
@@ -83,8 +91,8 @@ function render(){
  renderRows();
  if(focused&&!focusAfter){const again=document.querySelector('[data-action="'+CSS.escape(focused)+'"]');if(again){again.focus();if(caret!=null&&again.setSelectionRange)again.setSelectionRange(caret,caret)}}}
 function renderRows(){
- const present=rows.filter(r=>r.state!=='removed').length,removed=rows.length-present;
- $('summary').textContent=rows.length?present+(present===1?' worktree':' worktrees')+' on disk'+(removed?', '+removed+' removed':''):'';
+ const present=rows.filter(r=>r.state!=='removed').length,removed=rows.length-present,review=rows.filter(r=>r.review).length;
+ $('summary').textContent=rows.length?present+(present===1?' folder':' folders')+' on disk'+(review?', '+review+' for review':'')+(removed?', '+removed+' removed':''):'';
  $('list').replaceChildren(...(rows.length?rows.map(rowNode):[element('p','No worktrees yet. Choose New worktree when starting a chat or task to work on its own branch.','empty')]));
  $('measure-all').disabled=busy||!rows.some(r=>r.state==='present');$('refresh').disabled=busy}
 $('refresh').onclick=()=>load();$('measure-all').onclick=()=>measureAll().catch(fail);

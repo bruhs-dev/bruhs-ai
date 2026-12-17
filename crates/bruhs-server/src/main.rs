@@ -542,14 +542,6 @@ fn router_with_capture_daemon(
             post(routes::worktrees::clean_deleted_scratch),
         )
         .route(
-            "/api/worktrees/cleanup-deleted-thread",
-            post(routes::worktrees::clean_deleted_thread),
-        )
-        .route(
-            "/api/worktrees/cleanup-deleted-thread/with-file-policy",
-            post(routes::worktrees::clean_deleted_thread),
-        )
-        .route(
             "/api/worktrees/start-again",
             post(routes::worktrees::start_again),
         )

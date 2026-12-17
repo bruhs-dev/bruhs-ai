@@ -194,9 +194,10 @@ impl Workspace {
                     .or(r.thread.project_path.as_deref())
                     .unwrap_or_default();
                 let (enabled, keep) = self.cleanup_rules(project);
-                if enabled {
+                if enabled && !r.thread.cleanup_busy && r.thread.prompt_queue.is_empty() {
                     worktree_storage::CleanupTarget::new(
                         &r.thread.id,
+                        project,
                         r.thread.worktree_path,
                         r.thread.branch,
                         keep,

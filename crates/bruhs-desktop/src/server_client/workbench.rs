@@ -273,32 +273,17 @@ impl ServerClient {
         Ok(())
     }
 
-    pub async fn clean_deleted_thread(
+    pub async fn clean_deleted_scratch(
         &self,
-        path: &str,
-        branch: Option<&str>,
-        thread_id: &str,
-        keep_when: bruhs_models::coordination::worktree::KeepWhen,
+        body: &bruhs_models::coordination::worktree::ScratchCleanup,
     ) -> Result<(), ServerError> {
         let mut url = self.local_owner_base()?;
-        // Older hosts ignore extra JSON fields. Use a distinct route for an
-        // explicit policy so they cannot accidentally delete protected files.
-        url.set_path(if branch.is_none() {
-            "/api/worktrees/cleanup-deleted-scratch"
-        } else if keep_when == Default::default() {
-            "/api/worktrees/cleanup-deleted-thread"
-        } else {
-            "/api/worktrees/cleanup-deleted-thread/with-file-policy"
-        });
-        let body = match branch {
-            Some(branch) => serde_json::json!({"path":path,"branch":branch,"keep_when":keep_when}),
-            None => serde_json::json!({"path":path,"thread_id":thread_id,"keep_when":keep_when}),
-        };
+        url.set_path("/api/worktrees/cleanup-deleted-scratch");
         let response = Self::check(
             self.local_owner_http()
                 .await?
                 .post(url)
-                .json(&body)
+                .json(body)
                 .send()
                 .await,
             "Worktree cleanup",
