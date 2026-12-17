@@ -308,6 +308,9 @@ impl Workspace {
                 Some(p.merge_method)
             }
         });
+        const METHOD: &str = "Preferred merge method";
+        const CREDITS: &str = "Omit agent credits from merge messages";
+        const TEMPLATES: &str = "Use the repository template for pull request drafts";
         const METHODS: &[(&str, &str)] = &[
             ("inherit", "Environment default"),
             ("squash", "Squash"),
@@ -336,7 +339,7 @@ impl Workspace {
         } else {
             settings_ui::control_column(self.choice_control(
                 "settings-delivery-merge",
-                "Default merge method",
+                METHOD,
                 match method {
                     None => "inherit",
                     Some(MergeMethod::Merge) => "merge",
@@ -379,19 +382,19 @@ impl Workspace {
         let mut rows = vec![
             self.settings_row(
                 "desktop-settings-row-merge-credits",
-                "Remove agent credits when merging",
-                "",
+                CREDITS,
+                "Remove recognized agent credit lines from merge and squash commit messages. Rebases are unaffected.",
                 toggle(
                     "settings-delivery-credits",
-                    "Remove agent credits when merging",
+                    CREDITS,
                     credits,
                     false,
                 ),
             ),
             self.settings_row(
                 "desktop-settings-row-merge-method",
-                "Default merge method",
-                "",
+                METHOD,
+                "Choose the default for the delivery form. You can change it before merging.",
                 merge,
             ),
         ];
@@ -422,7 +425,7 @@ impl Workspace {
                 "settings-delivery-templates",
                 enabled,
                 state.saving,
-                "Follow pull request templates",
+                TEMPLATES,
                 cx,
                 move |this, _, cx| {
                     this.save_delivery_preference(
@@ -442,8 +445,8 @@ impl Workspace {
         });
         let template_row = self.settings_row_with_reset(
             "desktop-settings-row-pr-templates",
-            "Follow pull request templates",
-            "",
+            TEMPLATES,
+            "When drafting a description, Bruhs looks for a committed template in the current checkout.",
             None,
             false,
             Some(templates),

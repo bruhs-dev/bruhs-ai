@@ -3335,6 +3335,9 @@ mod ui_audit_tests {
                 ("git branch model", "settings-row-writer-model"),
                 ("commit message model", "settings-row-writer-model"),
                 ("review checklist", "settings-row-review-guides"),
+                ("squash credits", "desktop-settings-row-merge-credits"),
+                ("default merge method", "desktop-settings-row-merge-method"),
+                ("committed template", "desktop-settings-row-pr-templates"),
                 ("instructions for review", "settings-row-review-guides"),
                 ("health interval", "settings-row-provider-health-interval"),
             ] {

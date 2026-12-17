@@ -279,9 +279,9 @@ impl Workspace {
                     "desktop-settings-row-browser-search-url",
                     "Custom search URL",
                     if prefs.custom_url_valid() {
-                        "Use %s where the search terms go."
+                        "Bruhs replaces %s with your encoded search terms."
                     } else {
-                        "Include %s in an HTTP or HTTPS URL. Until then, searches use DuckDuckGo."
+                        "Use an HTTP or HTTPS URL without sign-in details. Put %s after the host, as in https://example.org/?q=%s. Until then, searches go to DuckDuckGo."
                     },
                     settings_ui::control_column(
                         Input::new(&self.browser_search_url_input)
@@ -825,11 +825,11 @@ impl Workspace {
                     .gap_1()
                     .items_center()
                     .child(div().w(px(66.)).child(
-                        Input::new(&self.viewport_fields[0]).aria_label("Default viewport width"),
+                        Input::new(&self.viewport_fields[0]).aria_label("Preview width in pixels"),
                     ))
                     .child("×")
                     .child(div().w(px(66.)).child(
-                        Input::new(&self.viewport_fields[1]).aria_label("Default viewport height"),
+                        Input::new(&self.viewport_fields[1]).aria_label("Preview height in pixels"),
                     ))
                     .child(on_press_view(rotate, cx, |this, window, cx| {
                         let viewport = &mut cx.default_global::<BrowserPreferences>().viewport;
@@ -843,7 +843,7 @@ impl Workspace {
         vec![self.settings_row(
             "desktop-settings-row-browser-viewport",
             "Viewport size",
-            "",
+            "Set the preview width and height in pixels, or let the page fill the panel.",
             settings_ui::control_column(controls.into_any_element()),
         )]
     }
