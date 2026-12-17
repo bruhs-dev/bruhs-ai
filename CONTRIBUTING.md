@@ -610,6 +610,13 @@ bruhs uses the [bruhs design system](https://design.bruhs.dev/llms.txt).
 - Make state, feedback and recovery explicit; never report a save that did
   not happen.
 
+The optional native presets use the [Bruhs design tokens](https://github.com/bryantleft/bruhs/tree/03fae952315698d004b3e1d177f0c3c05528215f/packages/ui).
+With Node 22.18 or later and a checkout of that revision, run
+`node scripts/theme-presets.mjs <bruhs-checkout>/packages/ui --check`.
+Omit `--check` to regenerate `crates/bruhs-ui/src/theme/presets.rs`.
+The Rust build uses the checked-in values. The default palette and saved
+custom themes are independent of this generator.
+
 Motion:
 
 - Typing, keyboard actions, search updates, streaming text and long lists

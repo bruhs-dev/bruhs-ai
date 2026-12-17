@@ -1,6 +1,9 @@
 use super::ThemeMode;
 use serde::{Deserialize, Serialize};
 
+#[path = "presets.rs"]
+mod presets;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeFamily {
@@ -50,56 +53,15 @@ impl ThemeFamily {
                 text: [0xf5ede7, 0xede1d8, 0xdfcfc3, 0xc3afa1, 0xab998f, 0x8b7c74],
                 accent: [0xfbe1cc, 0xf7c194, 0xf29e58, 0xec7f2c, 0xdf6815, 0xbd5310],
             },
-            (Self::Grove, ThemeMode::Light) => &const { preset(0xfafbed, 0x122c23, 0x41650b) },
-            (Self::Grove, ThemeMode::Dark) => &const { preset(0x0b1d19, 0xf6fbdc, 0xb4e45b) },
-            (Self::Ocean, ThemeMode::Light) => &const { preset(0xf0faff, 0x102442, 0x00528b) },
-            (Self::Ocean, ThemeMode::Dark) => &const { preset(0x061a30, 0xe2f8ff, 0x53d7fa) },
-            (Self::Ember, ThemeMode::Light) => &const { preset(0xfff6ec, 0x36151a, 0xaa263a) },
-            (Self::Ember, ThemeMode::Dark) => &const { preset(0x241013, 0xfff0dd, 0xff9f68) },
-            (Self::Iris, ThemeMode::Light) => &const { preset(0xfaf5ff, 0x291347, 0x5d32aa) },
-            (Self::Iris, ThemeMode::Dark) => &const { preset(0x14112b, 0xfbebff, 0xc5a2ff) },
+            (Self::Grove, ThemeMode::Light) => &presets::PANDAN_LIGHT,
+            (Self::Grove, ThemeMode::Dark) => &presets::PANDAN_DARK,
+            (Self::Ocean, ThemeMode::Light) => &presets::BLUEBERRY_LIGHT,
+            (Self::Ocean, ThemeMode::Dark) => &presets::BLUEBERRY_DARK,
+            (Self::Ember, ThemeMode::Light) => &presets::PERSIMMON_LIGHT,
+            (Self::Ember, ThemeMode::Dark) => &presets::PERSIMMON_DARK,
+            (Self::Iris, ThemeMode::Light) => &presets::MANGOSTEEN_LIGHT,
+            (Self::Iris, ThemeMode::Dark) => &presets::MANGOSTEEN_DARK,
         }
-    }
-}
-
-const fn blend(base: u32, overlay: u32, percent: u32) -> u32 {
-    let mut color = 0;
-    let mut shift = 0;
-    while shift < 24 {
-        let from = (base >> shift) & 255;
-        let to = (overlay >> shift) & 255;
-        let channel = (from * (100 - percent) + to * percent + 50) / 100;
-        color |= channel << shift;
-        shift += 8;
-    }
-    color
-}
-
-const fn preset(canvas: u32, ink: u32, action: u32) -> Palette {
-    Palette {
-        surface: [
-            canvas,
-            blend(canvas, ink, 4),
-            blend(canvas, ink, 8),
-            blend(canvas, ink, 13),
-            blend(canvas, ink, 19),
-        ],
-        text: [
-            ink,
-            blend(canvas, ink, 94),
-            blend(canvas, ink, 87),
-            blend(canvas, ink, 80),
-            blend(canvas, ink, 72),
-            blend(canvas, ink, 65),
-        ],
-        accent: [
-            blend(action, ink, 80),
-            blend(action, ink, 60),
-            blend(action, ink, 43),
-            blend(action, ink, 24),
-            action,
-            blend(action, canvas, 14),
-        ],
     }
 }
 
@@ -158,7 +120,7 @@ mod tests {
         ] {
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
                 let palette = family.palette(mode);
-                let [canvas, panel, card, ..] = palette.surface;
+                let [canvas, panel, card, floating, ..] = palette.surface;
                 let [_, soft, _, hover, primary, active] = palette.accent;
                 let check = |ink, surface, minimum| {
                     let ratio = contrast(ink, surface);
@@ -167,7 +129,7 @@ mod tests {
                         "{family:?} {mode:?} #{ink:06x} on #{surface:06x} ({ratio})"
                     );
                 };
-                for surface in [canvas, panel, card] {
+                for surface in [canvas, panel, card, floating] {
                     for &ink in palette.text[..5].iter().chain(&palette.accent[..5]) {
                         check(ink, surface, 4.5);
                     }
@@ -183,27 +145,35 @@ mod tests {
                     ThemeMode::Dark => (24, 25),
                 };
                 check(palette.text[3], overlay(panel, primary, selection), 4.5);
-                check(soft, overlay(card, primary, soft_hover), 4.5);
+                for surface in [canvas, panel, card, floating] {
+                    check(soft, overlay(surface, primary, soft_hover), 4.5);
+                }
             }
         }
     }
 
     #[test]
-    fn theme_presets_have_distinct_choices_and_consistent_elevation() {
+    fn theme_presets_share_bruhs_surfaces_and_text_with_distinct_actions() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let base = ThemeFamily::Grove.palette(mode);
             let mut actions = std::collections::BTreeSet::new();
             for family in ThemeFamily::ALL {
                 let p = family.palette(mode);
                 assert!(actions.insert(p.accent[4]));
                 if family != ThemeFamily::Bruhs {
-                    let levels = p.surface.map(luminance);
-                    assert!(
-                        levels.windows(2).all(|pair| match mode {
-                            ThemeMode::Dark => pair[1] > pair[0],
-                            ThemeMode::Light => pair[1] < pair[0],
-                        }),
-                        "{family:?} {mode:?}"
-                    );
+                    assert_eq!(p.surface, base.surface, "{family:?} {mode:?}");
+                    assert_eq!(p.text, base.text, "{family:?} {mode:?}");
+                }
+            }
+            let [canvas, panel, card, floating, hover] = base.surface.map(luminance);
+            match mode {
+                ThemeMode::Light => {
+                    assert!(panel < canvas && canvas < card);
+                    assert_eq!(card, floating);
+                    assert!(hover < card);
+                }
+                ThemeMode::Dark => {
+                    assert!(canvas < panel && panel < card && card < floating && floating < hover);
                 }
             }
         }
