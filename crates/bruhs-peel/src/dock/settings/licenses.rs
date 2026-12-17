@@ -210,7 +210,7 @@ impl Browser {
         .height(32)
         .gap(8)
         .center_items();
-        let mut field = input(SEARCH, "Search licenses", &self.query, |query| {
+        let mut field = input(SEARCH, "Search notices", &self.query, |query| {
             change(Change::Query(query))
         })
         .select_on_focus();
@@ -230,7 +230,7 @@ impl Browser {
             let message = if entries.is_empty() {
                 "No notices available."
             } else {
-                "No licenses match that search."
+                "No notices match that search."
             };
             column([label("licenses-empty", message).height(30), spacer()])
         } else {

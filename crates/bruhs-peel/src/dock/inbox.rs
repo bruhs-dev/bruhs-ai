@@ -619,7 +619,7 @@ impl Inbox {
             Work::Updating => body.push(label("inbox-status", "Updating accounts…").height(32)),
             Work::Browser => body.push(
                 row([
-                    label("inbox-status", "Finish signing in in your browser."),
+                    label("inbox-status", "Waiting for you to sign in through your browser…"),
                     button("inbox-cancel", "Cancel", edit(Edit::Cancel)).width(92),
                 ])
                 .height(38),

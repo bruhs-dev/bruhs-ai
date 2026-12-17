@@ -1127,7 +1127,7 @@ function TaskActions({
                 )
               }
             >
-              Ask a side question
+              Start a side chat
             </Button>
             <Button
               disabled={!enabled}
