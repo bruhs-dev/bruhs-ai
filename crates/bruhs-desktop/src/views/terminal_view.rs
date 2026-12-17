@@ -1367,7 +1367,7 @@ mod tests {
             assert_eq!(colors.cursor, crate::theme::persimmon_400());
             assert_eq!(
                 ansi_color(AnsiColor::Indexed(1), term.colors(), false, &colors),
-                hex(0xcd3131)
+                hex(bruhs_terminal::input::LIGHT_ANSI_NORMAL[1])
             );
             Theme::change(ThemeMode::Dark, None, cx);
         });

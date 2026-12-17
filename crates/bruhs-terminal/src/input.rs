@@ -10,11 +10,13 @@ pub const ANSI_BRIGHT: [u32; 8] = [
 pub const ANSI_DIM: [u32; 8] = [
     0x1f1a15, 0x9e5050, 0x628f62, 0xa08748, 0x5773b0, 0x8a6b9b, 0x579090, 0x968d80,
 ];
+// The light colors keep each dark hue in OKLCH and darken it until it reads on
+// the light canvas: about 6:1 for normal and 4.6:1 for bright text.
 pub const LIGHT_ANSI_NORMAL: [u32; 8] = [
-    0x000000, 0xcd3131, 0x107c10, 0x949800, 0x0451a5, 0xbc05bc, 0x0598bc, 0x555555,
+    0x2a241d, 0xae2e38, 0x216c27, 0x765a07, 0x3258b7, 0x7b4993, 0x06696a, 0x988d7a,
 ];
 pub const LIGHT_ANSI_BRIGHT: [u32; 8] = [
-    0x666666, 0xcd3131, 0x14ce14, 0xb5ba00, 0x0451a5, 0xbc05bc, 0x0598bc, 0xa5a5a5,
+    0x7c6e5b, 0xbe484f, 0x327f37, 0x8a6c09, 0x4871ac, 0x88619b, 0x127c7d, 0xd9cdb9,
 ];
 pub const DEFAULT_FOREGROUND: u32 = 0xd9cdb9;
 pub const CUBE_STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
@@ -172,5 +174,85 @@ pub fn paste_bytes(text: &str, mode: TermMode) -> Vec<u8> {
         format!("\x1b[200~{normalized}\x1b[201~").into_bytes()
     } else {
         normalized.into_bytes()
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    /// The light canvas and panel from the default Bruhs palette.
+    const LIGHT_CANVASES: [u32; 2] = [0xfaf6f1, 0xfffcf9];
+
+    fn channels(color: u32) -> [f64; 3] {
+        let [_, r, g, b] = color.to_be_bytes();
+        [r, g, b].map(|c| f64::from(c) / 255.)
+    }
+
+    fn luminance(color: u32) -> f64 {
+        let [r, g, b] = channels(color).map(|c| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    fn contrast(ink: u32) -> f64 {
+        LIGHT_CANVASES
+            .iter()
+            .map(|&canvas| {
+                let (a, b) = (luminance(ink), luminance(canvas));
+                (a.max(b) + 0.05) / (a.min(b) + 0.05)
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    fn hue(color: u32) -> f64 {
+        let [r, g, b] = channels(color);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let delta = max - min;
+        let sector = if max == r {
+            ((g - b) / delta).rem_euclid(6.)
+        } else if max == g {
+            (b - r) / delta + 2.
+        } else {
+            (r - g) / delta + 4.
+        };
+        sector * 60.
+    }
+
+    #[test]
+    fn light_ansi_colors_are_readable_distinct_and_follow_the_dark_hues() {
+        for (index, (&normal, &bright)) in
+            LIGHT_ANSI_NORMAL.iter().zip(&LIGHT_ANSI_BRIGHT).enumerate()
+        {
+            assert_ne!(normal, bright, "index {index}");
+            if (1..=6).contains(&index) {
+                // WCAG 2.2 text contrast on both light surfaces.
+                assert!(contrast(normal) >= 4.5, "normal {index}: #{normal:06x}");
+                assert!(contrast(bright) >= 4.5, "bright {index}: #{bright:06x}");
+                assert!(
+                    contrast(normal) > contrast(bright),
+                    "bright {index} is the lighter step"
+                );
+                for (light, dark) in [(normal, ANSI_NORMAL[index]), (bright, ANSI_BRIGHT[index])] {
+                    let drift = (hue(light) - hue(dark)).abs();
+                    assert!(
+                        drift.min(360. - drift) <= 10.,
+                        "hue {index}: #{light:06x} vs #{dark:06x}"
+                    );
+                }
+            }
+        }
+        // Black is ink and bright black is a readable gray. White is the
+        // conventional low-emphasis gray, and bright white stays near the canvas.
+        assert!(contrast(LIGHT_ANSI_NORMAL[0]) >= 7.);
+        assert!(contrast(LIGHT_ANSI_BRIGHT[0]) >= 4.5);
+        assert!(contrast(LIGHT_ANSI_NORMAL[7]) >= 3.);
+        assert!(contrast(LIGHT_ANSI_BRIGHT[0]) > contrast(LIGHT_ANSI_NORMAL[7]));
+        assert!(contrast(LIGHT_ANSI_BRIGHT[7]) < 3.);
     }
 }
