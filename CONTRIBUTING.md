@@ -12,11 +12,28 @@ See the crate table in the [README](README.md#architecture).
 
 ```bash
 scripts/dev.sh                      # daemon + server + desktop, Ctrl-C stops all
-cd crates/bruhs-server && cargo run        # API on :3001
-cargo run -p bruhs-desktop          # native app
+cargo run -p bruhs-server           # API on :3001
+cargo run -p bruhs-desktop          # native desktop app (Peel default)
+cargo run -p bruhs-mobile           # mobile companion (Peel default)
+scripts/mobile-ios.sh sim           # iOS simulator (Peel default)
 cargo run -p bruhs-capture          # capture daemon on :3002 (macOS)
 cargo run -p bruhs-mcp              # MCP server over stdio
-cd site && npm test           # landing page (Node 22.23.4+)
+cd site && npm test                 # landing page (Node 22.23.4+)
+```
+
+Peel is the default for both desktop and mobile clients. Peel can
+[share project chats](crates/bruhs-mobile/README.md#read-project-chats-on-the-same-network)
+with a phone on the same network; use the GPUI fallback for remote or writable
+access, embedded web previews and the full Whiteboard toolset.
+[Project boards on macOS](crates/bruhs-peel/README.md#project-boards-on-macos)
+use the same files in both clients — close the other client before switching.
+The [desktop history copy](crates/bruhs-peel/README.md#desktop-chat) is one-way;
+changes in Peel chat stay in its own checkpoint.
+
+```sh
+cargo run --locked -p bruhs-desktop --features gpui
+cargo run --locked -p bruhs-mobile --features gpui
+BRUHS_MOBILE_RENDERER=gpui scripts/mobile-ios.sh sim
 ```
 
 ## Commit subjects
@@ -112,7 +129,11 @@ normal one is busy, the extra one is free, at least 32 GiB is available and
 directory even when another process is running Cargo outside the coordinator.
 Other requests queue. The extra cache lives in `target/check-coordinator/build`.
 The runner removes it after a run if it exceeds `BRUHS_CHECK_CACHE_GIB`
-(default 16 GiB). Allow room for a larger peak during the build.
+(default 16 GiB). Allow room for a larger peak during the build. Check runs also
+sweep old `target/checks-*` and `target/coverage-*` folders and cap Cargo
+`incremental/` (`BRUHS_TARGET_INCREMENTAL_GIB`, default 8 GiB) and `deps/`
+(`BRUHS_TARGET_DEPS_GIB`, default 25 GiB) via `scripts/target_budget.py`
+(`--dry-run` reports reclaimable space; `BRUHS_TARGET_SWEEP=0` disables it).
 
 Use `--snapshot` during concurrent editing. It copies Git-visible files,
 including staged and untracked work, into a temporary local repository and
@@ -775,3 +796,30 @@ through all three entry points.
 scripts/check.sh -p bruhs-models --test prompt_link
 node --test site/test/promptLink.test.ts mobile-expo/test/promptLink.test.ts
 ```
+
+### Dictation language hints
+
+Keep the saved language when the destination changes. Settings and the
+capture service use `Provider::accepts_language` to choose what to send.
+For a new route, test the outgoing request with the loopback fixture in
+`bruhs-capture`. Use `scripts/check.sh --affected --test cloud_speech`.
+
+- The [local Whisper inventory](https://github.com/openai/whisper/blob/main/whisper/tokenizer.py)
+  supplies the picker names and codes. Exclude its historical Javanese
+  token `jw` from ISO 639-1 hints. Leave Filipino and Norwegian Bokmål
+  distinct from Tagalog and Norwegian.
+- [OpenAI](https://developers.openai.com/api/docs/guides/speech-to-text#supported-languages)
+  accepts an array of candidate languages. Offer two-letter hints and the
+  documented Cantonese code `yue`. A code can still be rejected.
+- [Grok](https://docs.grok.com/developers/model-capabilities/audio/speech-to-text#supported-languages)
+  publishes separate lists for language hints and number formatting.
+  Review both when changing the fixed model.
+- [OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/stt)
+  accepts a two-letter hint. Keep zero data retention enabled. Intersect
+  the picker with published coverage for [Cohere Transcribe 2](https://docs.cohere.com/docs/transcribe),
+  [Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3),
+  [Nova-3 monolingual](https://developers.deepgram.com/docs/models-languages-overview)
+  and [Qwen3 ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B).
+  Whisper v3 uses the shared two-letter set. Models without a reviewed
+  list use that same set as best-effort hints. A provider can ignore a
+  hint. Do not automatically resubmit a recording on failure.
