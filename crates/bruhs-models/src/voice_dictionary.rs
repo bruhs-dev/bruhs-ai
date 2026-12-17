@@ -249,69 +249,116 @@ fn match_cue(rest: &str, cue_words: &[String], prev_is_word: bool) -> Option<usi
     Some(pos)
 }
 
+/// Hesitation sounds dropped whatever the language: none of them is a word in a
+/// language Bruhs dictates. Spellings are written collapsed (see [`collapse_repeats`]),
+/// so "uhhh" and "hmmm" match "uh" and "hm".
+const ANY_LANGUAGE_HESITATIONS: &[&str] = &["uh", "uhm", "ehm", "hm", "m"];
+
+/// Hesitations that are only safe once the dictated language is known, because the
+/// same spelling is a word elsewhere: "um" is a German preposition and the
+/// Portuguese "one", "heu" is German hay. "er" is left out in English since
+/// "err" collapses to it, and "ah"/"eh" are interjections that carry meaning.
+/// Languages written without spaces between words are not listed: a hesitation
+/// there cannot be told from the start of the next word.
+fn language_hesitations(language: Option<&str>) -> &'static [&'static str] {
+    match language.and_then(|code| code.split(['-', '_']).next()) {
+        Some("en") => &["um", "erm"],
+        Some("de") => &["äh", "ähm", "öh", "öhm"],
+        Some("fr") => &["euh", "heu"],
+        Some("es") => &["em"],
+        Some("pt") => &["ahn", "hã"],
+        Some("ru") => &["э", "эм", "хм", "м"],
+        _ => &[],
+    }
+}
+
+/// Lowercase `word` and squeeze each run of one letter to a single letter.
+fn collapse_repeats(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    for ch in word.chars().flat_map(char::to_lowercase) {
+        if !out.ends_with(ch) {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Whether the dictated `word` is a hesitation sound from `sounds`.
+fn is_hesitation(word: &str, sounds: &[&str]) -> bool {
+    let letters = word.chars().count();
+    // An all-capitals word such as "UH" or "HM" is an acronym.
+    if letters > 1 && !word.chars().any(char::is_lowercase) {
+        return false;
+    }
+    let collapsed = collapse_repeats(word);
+    // A lone repeated letter needs three or more ("mmm") so units like "mm" and "м" stay.
+    if collapsed.chars().count() == 1 && letters < 3 {
+        return false;
+    }
+    sounds.contains(&collapsed.as_str())
+}
+
 /// Remove standalone speech hesitations while retaining dictated paragraphs, code and the cleanup cue.
 pub fn without_fillers(text: &str, language: Option<&str>, correction: &str) -> String {
-    let mut fillers: Vec<&'static str> = vec![
-        "uhhh", "uhh", "uhm", "umm", "uh", "ehh", "ehm", "ahm", "hmm", "hm", "mmm", "хм", "ммм",
-    ];
-    match language.and_then(|code| code.split(['-', '_']).next()) {
-        Some("en") => fillers.extend_from_slice(&["um", "ah", "eh"]),
-        Some("fr") => fillers.push("euh"),
-        Some("de") => fillers.extend_from_slice(&["ähm", "äh"]),
-        _ => {}
-    }
-    fillers.sort_by_key(|f| std::cmp::Reverse(f.len()));
-
+    let sounds: Vec<&str> = ANY_LANGUAGE_HESITATIONS
+        .iter()
+        .chain(language_hesitations(language))
+        .copied()
+        .collect();
     let cue_words: Vec<String> = correction
         .split_whitespace()
         .map(str::to_lowercase)
         .collect();
 
-    let mut filtered = String::with_capacity(text.len());
+    let mut out = String::with_capacity(text.len());
     let mut pos = 0usize;
-    let mut prev_is_word = false;
-    while pos < text.len() {
+    let mut prev: Option<char> = None;
+    while let Some(ch) = text[pos..].chars().next() {
+        let prev_is_word = prev.is_some_and(is_word_char);
         if !cue_words.is_empty() {
             if let Some(len) = match_cue(&text[pos..], &cue_words, prev_is_word) {
-                let end = pos + len;
-                filtered.push_str(&text[pos..end]);
-                prev_is_word = text[pos..end].chars().next_back().is_some_and(is_word_char);
-                pos = end;
+                out.push_str(&text[pos..pos + len]);
+                prev = text[pos..pos + len].chars().next_back();
+                pos += len;
                 continue;
             }
         }
-        if !prev_is_word {
-            let mut matched_filler = None;
-            for &filler in &fillers {
-                if let Some(len) = match_ci_prefix(&text[pos..], filler) {
-                    let mut end = pos + len;
-                    if !text[end..].chars().next().is_some_and(is_word_char) {
-                        if text[end..].starts_with([',', '.']) {
-                            end += 1;
+        if is_word_char(ch) && !prev_is_word {
+            let len = text[pos..]
+                .find(|c: char| !is_word_char(c))
+                .unwrap_or(text.len() - pos);
+            let word = &text[pos..pos + len];
+            let next = text[pos + len..].chars().next();
+            // "uh-huh" and "um's" are words, not hesitations.
+            let joined = prev == Some('-') || matches!(next, Some('-' | '\'' | '’'));
+            if !joined && is_hesitation(word, &sounds) {
+                pos += len;
+                match next {
+                    Some(',') => pos += 1,
+                    Some(end @ ('.' | '!' | '?' | '…')) => {
+                        pos += end.len_utf8();
+                        // The sentence still ends here: move its mark onto the text before.
+                        let kept = out.trim_end_matches([' ', '\t', ',']).len();
+                        out.truncate(kept);
+                        if out.ends_with(|c: char| !matches!(c, '\n' | '.' | '!' | '?' | '…')) {
+                            out.push(end);
                         }
-                        matched_filler = Some(end);
-                        break;
                     }
+                    _ => {}
                 }
-            }
-            if let Some(end) = matched_filler {
-                if text[..pos].ends_with('-') || text[end..].starts_with('-') {
-                    filtered.push_str(&text[pos..end]);
-                }
-                prev_is_word = text[pos..end].chars().next_back().is_some_and(is_word_char);
-                pos = end;
+                prev = Some(' ');
                 continue;
             }
+            out.push_str(word);
+            prev = word.chars().next_back();
+            pos += len;
+            continue;
         }
-        let Some(ch) = text[pos..].chars().next() else {
-            break;
-        };
-        filtered.push(ch);
-        prev_is_word = is_word_char(ch);
+        out.push(ch);
+        prev = Some(ch);
         pos += ch.len_utf8();
     }
-    filtered
-        .trim()
+    out.trim()
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect::<Vec<_>>()
@@ -322,26 +369,57 @@ pub fn without_fillers(text: &str, language: Option<&str>, correction: &str) -> 
 mod tests {
     use super::*;
     #[test]
-    fn filler_filter_honors_language_correction_phrases_and_paragraphs() {
+    fn hesitations_go_but_real_words_in_the_dictated_language_stay() {
+        // Stretched hesitations collapse to the same sound.
+        assert_eq!(
+            without_fillers("Ummm, so uhhhh the plan, hmmm, works.", Some("en"), ""),
+            "so the plan, works."
+        );
+        // A trailing hesitation leaves the sentence's own punctuation behind.
+        assert_eq!(
+            without_fillers("I think so, hmm.", Some("en-US"), ""),
+            "I think so."
+        );
+        assert_eq!(without_fillers("Hmm. Okay", Some("en"), ""), "Okay");
+        // Words that look like hesitations stay in the language that uses them.
+        assert_eq!(
+            without_fillers("Er kommt um acht, ähm, nach Hause.", Some("de_AT"), ""),
+            "Er kommt um acht, nach Hause."
+        );
+        assert_eq!(
+            without_fillers("Comprei um carro, ahn, ontem.", Some("pt-BR"), ""),
+            "Comprei um carro, ontem."
+        );
+        assert_eq!(
+            without_fillers("To err is human, erm, they say.", Some("en"), ""),
+            "To err is human, they say."
+        );
+        // Units, acronyms, contractions and backchannels are not hesitations.
+        assert_eq!(
+            without_fillers("Use a 5 mm bit, UH said uh-huh, um's fine", Some("en"), ""),
+            "Use a 5 mm bit, UH said uh-huh, um's fine"
+        );
+        assert_eq!(
+            without_fillers("Эм, длина 5 мм, хммм, верно", Some("ru"), ""),
+            "длина 5 мм, верно"
+        );
         assert_eq!(
             without_fillers(
                 "Euh, bonjour hmm.\n\nEuh attends, euh salut",
                 Some("fr"),
                 "euh attends"
             ),
-            "bonjour\n\nEuh attends, salut"
+            "bonjour.\n\nEuh attends, salut"
         );
+        // Without a language only sounds that are no word anywhere go.
         assert_eq!(
-            without_fillers("Ähm, der Albumtitel ist äh gut.", Some("de"), ""),
-            "der Albumtitel ist gut."
+            without_fillers("Uhm, um carro, mmm, ehm.", None, ""),
+            "um carro."
         );
+        // The correction cue survives so the correction step can find it.
         assert_eq!(
-            without_fillers("um, um actually, uh-huh", Some("en"), "um actually"),
-            "um actually, uh-huh"
-        );
-        assert_eq!(
-            without_fillers("Euh, ah, um, hmm.", None, ""),
-            "Euh, ah, um,"
+            without_fillers("um, um actually, uh it works", Some("en"), "um actually"),
+            "um actually, it works"
         );
     }
 
