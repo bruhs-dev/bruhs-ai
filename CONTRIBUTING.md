@@ -833,3 +833,28 @@ and [Universal 3.5 Pro](https://www.assemblyai.com/blog/multilingual-transcripti
 For [Nemotron Transcribe](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-FP8)
 require an ASR checkmark. For [Nemotron streaming](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)
 exclude locales requiring fine-tuning.
+
+### Pairing QR verification
+
+Check changes to the [encoder](crates/bruhs-models/src/qr.rs) against
+[DENSO WAVE’s capacities](https://www.qrcode.com/en/about/version.html)
+and the [error correction block groups](https://www.thonky.com/qr-code-tutorial/error-correction-table).
+The desktop pairs at Medium or stronger. Verify all four levels because
+the encoder may raise the level when the payload fits.
+
+```sh
+charts=$(mktemp -d)
+for range in 1_10 11_20 21_30 31_40; do
+  name="versionPage${range}.html"
+  curl -fsSL "https://www.qrcode.com/en/about/versionPage/$name" -o "$charts/$name"
+done
+curl -fsSL https://www.thonky.com/qr-code-tutorial/error-correction-table -o "$charts/blocks.html"
+uv run --script scripts/verify_pairing_qr.py "$charts"
+```
+
+The script compiles a temporary copy with `rustc`. It checks the block
+layout and three mode limits for every version and level. ZXing-C++ reads
+the full byte payloads and a synthetic link before and after one module
+is flipped. The decoder is a test dependency only. Keep the five files for
+offline reruns with `uv run --offline`. Use a real device separately to
+check the rendered code, scaling and camera focus.
