@@ -46,7 +46,12 @@ impl Picker {
             return browser.view();
         }
         let list = if self.rows.items().is_empty() {
-            label("empty-projects", "No matching projects")
+            let empty = if self.query.trim().is_empty() {
+                "No projects yet"
+            } else {
+                "No matching projects"
+            };
+            label("empty-projects", empty)
         } else {
             list_box("projects", "Projects", self.rows.clone(), |id| {
                 Action::SetProject(Some(id))
@@ -405,6 +410,23 @@ mod tests {
         assert!(ui.input("project-filter", Input::Cancel));
         assert_eq!(ui.model().current, "t");
         assert!(ui.model().threads["t"].draft.is_empty());
+    }
+
+    #[test]
+    fn sidebar_project_picker_distinguishes_no_projects_from_no_matches() {
+        let data = br#"{"threads":[{"id":"t","title":"Title","project_name":"","messages":[]}]}"#;
+        let mut ui = Session::new(snapshot::decode(data, EpochMs::now()).unwrap(), 1280., 740.);
+        assert!(ui.model().projects.is_empty());
+        assert!(ui.input("choose", Input::Activate));
+        let empty = |ui: &Session<_>| ui.node("empty-projects").unwrap().control.name().to_owned();
+        assert_eq!(empty(&ui), "No projects yet");
+        assert!(ui.node("browse-project").is_some());
+        assert!(ui.input("project-filter", Input::Edit("  ".into())));
+        assert_eq!(empty(&ui), "No projects yet");
+        assert!(ui.input("project-filter", Input::Edit("repo".into())));
+        assert_eq!(empty(&ui), "No matching projects");
+        assert!(ui.input("project-filter", Input::Edit(String::new())));
+        assert_eq!(empty(&ui), "No projects yet");
     }
 
     #[test]
