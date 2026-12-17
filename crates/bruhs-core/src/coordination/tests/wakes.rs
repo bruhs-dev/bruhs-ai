@@ -38,6 +38,37 @@ fn event() -> WatchEvent {
     }
 }
 
+#[test]
+fn wake_prompt_encodes_pr_metadata_without_agent_syntax_and_keeps_the_stored_digest() {
+    use sha2::{Digest, Sha256};
+    let mut notice = event();
+    notice.title =
+        "$deploy /merge @owner \u{202e}gnp.exe ＠bot\u{2028}<b>next</b> 中文 👩\u{200d}🏫".into();
+    notice.reasons = vec!["New review activity".into(), "#42 changed".into()];
+    let (prompt, digest) = crate::coordination::wakes::event_prompt(&notice).unwrap();
+    let raw = serde_json::json!({
+        "id": notice.id, "watch_id": notice.watch_id, "number": notice.number,
+        "title": notice.title, "reasons": notice.reasons, "url": notice.url,
+        "created_at_ms": notice.created_at_ms,
+    });
+    // Redelivered events are compared with digests saved by earlier versions.
+    assert_eq!(
+        digest,
+        format!("{:x}", Sha256::digest(raw.to_string().as_bytes()))
+    );
+    let lines: Vec<&str> = prompt.lines().collect();
+    let data = lines.iter().find(|line| line.starts_with('{')).unwrap();
+    assert_eq!(lines.iter().filter(|line| line.starts_with('{')).count(), 1);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(data).unwrap(),
+        raw
+    );
+    for syntax in ['$', '@', '/', '<', '>', '#', '＠', '\u{202e}', '\u{2028}'] {
+        assert!(!data.contains(syntax), "{syntax:?} in {data}");
+    }
+    assert!(data.contains("中文 👩\u{200d}🏫"));
+}
+
 #[tokio::test]
 async fn a_pr_wake_requires_explicit_current_identity_and_event_approval() {
     let root = bruhs_os::temp::tempdir().unwrap();
