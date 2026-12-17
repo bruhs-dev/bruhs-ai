@@ -152,16 +152,17 @@ impl Workspace {
         &self,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
+        let approval = "Require approval for new devices";
         let device_rows = vec![
             self.settings_row(
                 "settings-access-require-approval",
-                "Require approval for new devices",
+                approval,
                 "",
                 settings_ui::switch(
                     "settings-toggle-require-device-approval",
                     self.access_preferences.require_device_approval,
                     false,
-                    "Require approval for new devices",
+                    self.ui_language().text(approval),
                     cx,
                     |this, _, cx| {
                         this.access_preferences.require_device_approval =
@@ -221,7 +222,7 @@ impl Workspace {
                 id,
                 self.access_preferences.hold_webhooks_while_offline,
                 false,
-                label,
+                self.ui_language().text(label),
                 cx,
                 |this, _, cx| {
                     this.access_preferences.hold_webhooks_while_offline =

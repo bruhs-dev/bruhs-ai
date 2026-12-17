@@ -1190,6 +1190,9 @@ impl Workspace {
             "desktop-settings-row-thread-notifications"
                 | "desktop-settings-row-in-app-notifications"
                 | "settings-about-licenses"
+                | "settings-access-require-approval"
+                | "settings-access-hold-webhooks"
+                | "settings-scheduled-hold-webhooks"
         );
         let translated_title = localize.then(|| language.translation(&title)).flatten();
         let translated_description = localize
@@ -3171,6 +3174,56 @@ mod ui_audit_tests {
     use ::core::prelude::v1::test;
     use gpui::{px, size, AppContext, TestAppContext};
     use std::{cell::RefCell, rc::Rc};
+
+    #[gpui::test]
+    fn settings_search_finds_device_and_webhook_controls_in_every_locale(cx: &mut TestAppContext) {
+        use crate::views::language::{Language, LANGUAGES};
+
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        workspace.update_in(cx, |ws, window, cx| {
+            ws.open_settings(&super::OpenSettings, window, cx);
+            ws.system_language = Language::En;
+            ws.settings_search
+                .update(cx, |input, cx| input.set_value("devices", window, cx));
+            ws.refresh_language_ui(window, cx);
+            let controls = [
+                "settings-access-require-approval",
+                "settings-access-hold-webhooks",
+                "settings-scheduled-hold-webhooks",
+            ]
+            .map(|id| {
+                let hit = ws
+                    .settings_search_catalog
+                    .iter()
+                    .find(|hit| hit.selector.as_deref() == Some(id))
+                    .unwrap_or_else(|| panic!("missing settings row {id}"));
+                (id, hit.title.clone())
+            });
+            for &(locale, tag, _) in LANGUAGES {
+                if matches!(locale, Language::System | Language::En) {
+                    continue;
+                }
+                ws.system_language = locale;
+                ws.refresh_language_ui(window, cx);
+                for (id, source) in &controls {
+                    let title = locale.translation(source).expect("catalog translation");
+                    for query in [title, source.as_ref()] {
+                        ws.settings_search.update(cx, |input, cx| {
+                            input.set_value(query.to_owned(), window, cx)
+                        });
+                        ws.refresh_settings_search(cx);
+                        assert!(
+                            ws.settings_search_results
+                                .iter()
+                                .any(|hit| hit.selector.as_deref() == Some(*id)
+                                    && hit.title.as_ref() == title),
+                            "missing localized access setting {id} for {tag} using {query}"
+                        );
+                    }
+                }
+            }
+        });
+    }
 
     #[gpui::test]
     fn about_rows_navigate_across_the_whole_width(cx: &mut TestAppContext) {
