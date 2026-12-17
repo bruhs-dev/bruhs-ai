@@ -103,7 +103,7 @@ impl Workspace {
 impl LicenseBrowser {
     fn new(language: Language, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(language.text("Search licenses")));
+            cx.new(|cx| InputState::new(window, cx).placeholder(language.text("Search notices")));
         let change = cx.subscribe(
             &input,
             |this: &mut Self, _, event: &InputEvent, cx| match event {
@@ -274,7 +274,7 @@ impl LicenseBrowser {
                 .role(Role::Link)
                 .aria_label(
                     self.language
-                        .text("View project source for {name}")
+                        .text("Open website for {name}")
                         .replace("{name}", &c.name),
                 )
                 .child(
@@ -356,14 +356,33 @@ impl Render for LicenseBrowser {
                             WebButtonSize::Small,
                             ButtonState::Enabled,
                         )
+                        .debug_selector(|| "licenses-retry".into())
                         .child(self.language.text("Retry")),
                         cx,
                         |this, _, cx| this.load(cx),
                     ))
             } else {
-                root.child(self.language.text("Loading open-source notices…"))
+                root.child(
+                    div()
+                        .id("licenses-loading")
+                        .role(Role::Status)
+                        .child(self.language.text("Reading bundled notices…")),
+                )
             };
         };
+        let title = self.language.text("Third-party notices");
+        if cat.entries.is_empty() {
+            return root.child(title).child(
+                div()
+                    .id("licenses-empty")
+                    .debug_selector(|| "licenses-empty".into())
+                    .role(Role::Status)
+                    .child(
+                        self.language
+                            .text("The notice catalog for this build is empty."),
+                    ),
+            );
+        }
         let total = cat.entries.len();
         let count = if total == self.matches.len() {
             self.language
@@ -379,24 +398,20 @@ impl Render for LicenseBrowser {
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.language.text("Third-party notices")),
-            )
+            .child(div().flex_1().min_w_0().child(title))
             .child(
                 div()
                     .text_xs()
                     .text_color(theme::rambutan_400())
                     .child(count),
             );
+        let search_label = self.language.text("Search notices");
         if self.search_open {
             header = header.child(
-                div().w(px(150.)).min_w_0().child(
-                    Input::new(&self.input)
-                        .aria_label(self.language.text("Search open-source licenses")),
-                ),
+                div()
+                    .w(px(150.))
+                    .min_w_0()
+                    .child(Input::new(&self.input).aria_label(search_label)),
             );
         } else {
             header = header.child(on_press_view(
@@ -408,7 +423,7 @@ impl Render for LicenseBrowser {
                 )
                 .debug_selector(|| "licenses-search".into())
                 .track_focus(&self.search_button)
-                .aria_label(self.language.text("Search open-source licenses"))
+                .aria_label(search_label)
                 .child(
                     svg()
                         .path(assets::TOOL_SEARCH_ICON_PATH)
@@ -427,8 +442,14 @@ impl Render for LicenseBrowser {
         if self.matches.is_empty() {
             return root.child(
                 div()
+                    .id("licenses-no-match")
+                    .debug_selector(|| "licenses-no-match".into())
+                    .role(Role::Status)
                     .p_4()
-                    .child(self.language.text("No licenses match that search.")),
+                    .child(
+                        self.language
+                            .text("No matches. Try a component name, version, bundle or license."),
+                    ),
             );
         }
         root.child(
@@ -484,5 +505,80 @@ mod tests {
             .iter()
             .any(|component| component.matches(&["lucide", "isc", "assets"])));
         assert!(Catalog::from_zip(b"incomplete download").is_err());
+    }
+
+    #[gpui::test]
+    fn empty_notice_archive_has_no_search(cx: &mut gpui::TestAppContext) {
+        use super::{theme, Language, LicenseBrowser};
+        use std::io::{Cursor, Write};
+        use zip::{write::SimpleFileOptions, ZipWriter};
+
+        let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+        archive
+            .start_file("notices.json", SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(br#"{"entries":[],"texts":[]}"#).unwrap();
+        let empty = Catalog::from_zip(&archive.finish().unwrap().into_inner()).unwrap();
+
+        cx.update(|cx| {
+            bruhs_ui::init(cx);
+            theme::apply_bruhs_theme(cx);
+        });
+        let (browser, cx) =
+            cx.add_window_view(|window, cx| LicenseBrowser::new(Language::En, window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("licenses-search").is_some());
+
+        browser.update(cx, |view, cx| {
+            view.catalog = Some(empty);
+            view.filter(cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("licenses-search").is_none(),
+            "empty notice archive still offers search"
+        );
+        assert!(cx.debug_bounds("licenses-empty").is_some());
+    }
+
+    #[gpui::test]
+    fn notice_search_recovers_from_no_matches_and_read_errors(cx: &mut gpui::TestAppContext) {
+        use super::{theme, Language, LicenseBrowser};
+
+        cx.update(|cx| {
+            bruhs_ui::init(cx);
+            theme::apply_bruhs_theme(cx);
+        });
+        let (browser, cx) =
+            cx.add_window_view(|window, cx| LicenseBrowser::new(Language::De, window, cx));
+        cx.run_until_parked();
+        let search = cx.debug_bounds("licenses-search").unwrap();
+        cx.simulate_click(search.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_input("absent-fixture-62de");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("licenses-no-match").is_some());
+        assert!(cx.debug_bounds("licenses-empty").is_none());
+
+        browser.update_in(cx, |view, window, cx| {
+            assert!(view.escape_search(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("licenses-no-match").is_none());
+        assert!(cx.debug_bounds("license-notice-0").is_some());
+
+        browser.update(cx, |view, cx| {
+            view.catalog = None;
+            view.error = Some(Catalog::from_zip(b"broken").err().unwrap());
+            view.filter(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("licenses-empty").is_none());
+        assert!(cx.debug_bounds("licenses-search").is_none());
+        let retry = cx.debug_bounds("licenses-retry").unwrap();
+        cx.simulate_click(retry.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("license-notice-0").is_some());
+        assert!(cx.debug_bounds("licenses-retry").is_none());
     }
 }
