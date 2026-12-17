@@ -83,6 +83,8 @@ def run(args, folder, summary):
         raise ValueError("Install matching tools with rustup component add llvm-tools-preview")
     Path("target").mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(dir="target", prefix="coverage-")).resolve()
+    from target_budget import prune_runs
+    prune_runs(Path("target"), ("coverage-",), keep=5, active={directory.name})
     print(directory, flush=True)
     env = dict(os.environ, CARGO_TARGET_DIR=str(Path("target/coverage-build").resolve()),
                RUSTFLAGS="-C instrument-coverage", CARGO_PROFILE_TEST_DEBUG="0",

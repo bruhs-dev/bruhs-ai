@@ -101,6 +101,9 @@ def coordinate(report, env, paths):
         finally:
             with lock(ROOT / "registry"):
                 entry.unlink(missing_ok=True)
+                still_active = {d.name for d, _ in active_runs()} | {directory.name}
+                from target_budget import prune_runs
+                prune_runs(ROOT.parent, ("checks-",), keep=10, active=still_active)
 
 
 def enforce_budget(folder, limit):
@@ -130,6 +133,15 @@ def build_slot(report, env):
         finally:
             if isolated:
                 report["coordination"]["cache_evicted"] = enforce_budget(SPARE, report["cache_gib"] * GIB)
+            else:
+                from target_budget import sweep_target
+                sweep = sweep_target(
+                    Path(env.get("CARGO_TARGET_DIR", ROOT.parent)),
+                    keep_runs=10,
+                    check_processes=True,
+                )
+                if sweep.get("bytes_freed"):
+                    report["coordination"]["target_bytes_freed"] = sweep["bytes_freed"]
 
 
 @contextmanager

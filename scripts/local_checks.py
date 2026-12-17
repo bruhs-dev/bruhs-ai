@@ -58,7 +58,7 @@ def select(metadata, paths, packages, affected):
     for name in paths:
         if name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "clippy.toml", "rustfmt.toml",
                     "scripts/local_checks.py", "scripts/check_coordinator.py", "scripts/feature_tests.py",
-                    "scripts/check_linker/cc"} or name.startswith((".cargo/", "third_party/")):
+                    "scripts/target_budget.py", "scripts/check_linker/cc"} or name.startswith((".cargo/", "third_party/")):
             selected.update(all_names)
             continue
         owner = next((members[d]["name"] for d in (root / name).parents if d in members), None)
