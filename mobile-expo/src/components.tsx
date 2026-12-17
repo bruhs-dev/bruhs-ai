@@ -33,6 +33,7 @@ export function Button({
   disabled = false,
   primary = false,
   quiet = false,
+  expanded,
   danger = false,
   testID,
 }: Readonly<{
@@ -41,13 +42,14 @@ export function Button({
   disabled?: boolean;
   primary?: boolean;
   quiet?: boolean;
+  expanded?: boolean;
   danger?: boolean;
   testID?: string;
 }>) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, expanded }}
       disabled={disabled}
       onPress={onPress}
       testID={testID}

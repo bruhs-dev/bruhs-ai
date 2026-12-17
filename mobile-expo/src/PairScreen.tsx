@@ -4,6 +4,7 @@ import { Text, View } from 'react-native';
 import { type Pairing, parsePairing } from './domain';
 import { Button, Field, Notice, PageScroll } from './components';
 import { styles as s } from './theme';
+import { AssetLicenseDetails } from './AssetLicenseDetails';
 
 export function PairScreen({
   busy,
@@ -218,6 +219,7 @@ export function PairScreen({
           relay or cloud worker. A loopback address points to this phone, not your computer.
         </Text>
       </View>
+      <AssetLicenseDetails />
     </PageScroll>
   );
 }

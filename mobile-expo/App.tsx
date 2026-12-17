@@ -26,6 +26,7 @@ import { Button, Field, Notice, PageNotices, PageScroll, StateBadge } from './sr
 import { QuestionCard } from './src/QuestionCard';
 import { Dictation } from './src/Dictation';
 import { PairScreen } from './src/PairScreen';
+import { AssetLicenseDetails } from './src/AssetLicenseDetails';
 import { color, styles as s } from './src/theme';
 
 type Companion = ReturnType<typeof useCompanion>;
@@ -424,6 +425,7 @@ function CompanionApp() {
                       remains on the computer.
                     </Text>
                   )}
+                  <AssetLicenseDetails />
                 </PageScroll>
               )
             ) : null}
