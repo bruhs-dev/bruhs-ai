@@ -35,7 +35,7 @@ pub enum MobilePending {
     Command {
         lease: MobileLease,
         ticket: MobileCommandTicket,
-        respond: MobileResponder<MobileCommandReceipt>,
+        respond: MobileResponder<MobileCompletion>,
     },
     QuestionFile {
         lease: MobileLease,
@@ -149,7 +149,6 @@ impl MobileBroker {
         };
         let ticket = match authority.reserve(&lease, &command).await? {
             MobileReservation::Existing(receipt) => {
-                // A previous HTTP task may have stopped after native acceptance but before save.
                 authority.persist().await?;
                 lease.check(command.action.scope())?;
                 return Ok(receipt);
@@ -158,7 +157,7 @@ impl MobileBroker {
         };
         let queued_ticket = ticket.clone();
         let queued_lease = lease.clone();
-        tokio::time::timeout(REQUEST_TIMEOUT, async {
+        let completion = tokio::time::timeout(REQUEST_TIMEOUT, async {
             self.0
                 .try_send(MobilePending::Command {
                     lease: queued_lease,
@@ -170,7 +169,7 @@ impl MobileBroker {
         })
         .await
         .map_err(|_| MobileError::Unavailable)??;
-        authority.finish(&lease, &ticket).await
+        authority.finish(&lease, &ticket, completion).await
     }
 
     pub(super) async fn question_file(

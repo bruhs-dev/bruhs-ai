@@ -5,7 +5,7 @@ mod linked_drafts;
 mod tests;
 use super::*;
 use bruhs_core::mobile::{
-    authority::{MobileAuthority, MobileLaunch, MobilePairingOffer},
+    authority::{MobileAuthority, MobileDispatch, MobileLaunch, MobilePairingOffer},
     MobileError, MobileHost, MobileHostConfig, MobileIdentity, MobilePending, MobileQr,
     MobileResult, MobileTransport,
 };
@@ -836,7 +836,7 @@ impl Workspace {
                                     || MobileError::Conflict("No terminal is active.".into()),
                                 )?;
                             active.read(cx).remote_input(*session, input)?;
-                            return Ok(MobileCommandOutcome::Accepted { queued: true });
+                            return Ok(MobileDispatch::Queued);
                         }
                         MobileAction::SetModel {
                             thread_id, model, ..
@@ -861,15 +861,15 @@ impl Workspace {
                         | MobileAction::ContinueLinkedDraft { .. } => {
                             link_work =
                                 Some(self.reserve_mobile_link(device, ticket.id(), action)?);
-                            return Ok(MobileCommandOutcome::Accepted { queued: true });
+                            return Ok(MobileDispatch::Queued);
                         }
                     };
                     let chat = self.mobile_thread(thread_id, device, cx)?.chat.clone();
                     chat.update(cx, |chat, cx| chat.mobile_action(action, device, cx))
                 });
-                let accepted = result.as_ref().is_ok_and(|receipt| {
-                    matches!(receipt.outcome, MobileCommandOutcome::Accepted { .. })
-                });
+                let accepted = result
+                    .as_ref()
+                    .is_ok_and(|completion| completion.accepted());
                 if let Some((id, model)) = model_change.filter(|_| accepted) {
                     if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
                         thread.model_id = model;

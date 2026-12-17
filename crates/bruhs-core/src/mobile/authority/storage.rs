@@ -80,38 +80,46 @@ pub(super) fn open(path: &Path) -> MobileResult<(Catalog, File)> {
     }
     Ok((catalog, owner))
 }
-pub(super) fn save(path: &Path, catalog: &Catalog) -> MobileResult<()> {
-    #[cfg(test)]
-    pause_write(path);
-    let directory = path.parent().ok_or(MobileError::Storage)?;
-    if std::fs::symlink_metadata(directory)
-        .map_err(|_| MobileError::Storage)?
-        .file_type()
-        .is_symlink()
-    {
-        return Err(MobileError::Storage);
+pub(super) trait CatalogWriter: Send + Sync {
+    fn save(&self, catalog: &Catalog) -> MobileResult<()>;
+}
+
+pub(super) struct FileCatalog(pub(super) std::path::PathBuf);
+impl CatalogWriter for FileCatalog {
+    fn save(&self, catalog: &Catalog) -> MobileResult<()> {
+        let path = self.0.as_path();
+        #[cfg(test)]
+        pause_write(path);
+        let directory = path.parent().ok_or(MobileError::Storage)?;
+        if std::fs::symlink_metadata(directory)
+            .map_err(|_| MobileError::Storage)?
+            .file_type()
+            .is_symlink()
+        {
+            return Err(MobileError::Storage);
+        }
+        if std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| !meta.is_file() || meta.file_type().is_symlink())
+        {
+            return Err(MobileError::Storage);
+        }
+        let bytes = serde_json::to_vec(catalog).map_err(|_| MobileError::Storage)?;
+        if bytes.len() > CATALOG_BYTES {
+            return Err(MobileError::Storage);
+        }
+        let mut file =
+            bruhs_os::temp::NamedTempFile::new_in(directory).map_err(|_| MobileError::Storage)?;
+        file.write_all(&bytes)
+            .and_then(|()| file.flush())
+            .and_then(|()| file.as_file().sync_all())
+            .map_err(|_| MobileError::Storage)?;
+        file.persist(path).map_err(|_| MobileError::Storage)?;
+        #[cfg(unix)]
+        File::open(directory)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| MobileError::Storage)?;
+        Ok(())
     }
-    if std::fs::symlink_metadata(path)
-        .is_ok_and(|meta| !meta.is_file() || meta.file_type().is_symlink())
-    {
-        return Err(MobileError::Storage);
-    }
-    let bytes = serde_json::to_vec(catalog).map_err(|_| MobileError::Storage)?;
-    if bytes.len() > CATALOG_BYTES {
-        return Err(MobileError::Storage);
-    }
-    let mut file =
-        bruhs_os::temp::NamedTempFile::new_in(directory).map_err(|_| MobileError::Storage)?;
-    file.write_all(&bytes)
-        .and_then(|()| file.flush())
-        .and_then(|()| file.as_file().sync_all())
-        .map_err(|_| MobileError::Storage)?;
-    file.persist(path).map_err(|_| MobileError::Storage)?;
-    #[cfg(unix)]
-    File::open(directory)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|_| MobileError::Storage)?;
-    Ok(())
 }
 
 #[cfg(test)]

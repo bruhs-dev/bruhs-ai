@@ -149,6 +149,7 @@ struct Inner {
     path: PathBuf,
     owner: Mutex<Option<File>>,
     writer: Arc<tokio::sync::Mutex<()>>,
+    catalog_writer: Box<dyn storage::CatalogWriter>,
     launch: MobileLaunch,
     clock: Arc<dyn MobileClock>,
     active: AtomicBool,
@@ -196,7 +197,7 @@ pub struct MobilePairingOffer {
     pub url: Zeroizing<String>,
     pub expires_at_ms: i64,
 }
-pub enum MobileReservation {
+pub(super) enum MobileReservation {
     Existing(MobileCommandReceipt),
     New(MobileCommandTicket),
 }
@@ -209,10 +210,10 @@ struct Ticket {
     sequence: u64,
     digest: [u8; 32],
     command: MobileCommand,
-    receipt: Mutex<Option<MobileCommandReceipt>>,
+    dispatched: AtomicBool,
 }
 impl MobileCommandTicket {
-    pub fn action(&self) -> &MobileAction {
+    fn action(&self) -> &MobileAction {
         &self.0.command.action
     }
     pub fn id(&self) -> Uuid {
@@ -222,6 +223,61 @@ impl MobileCommandTicket {
         self.0.sequence
     }
 }
+/// A native handler can apply or queue the authorized action, or return a mobile error.
+///
+/// ```compile_fail,E0308
+/// use bruhs_core::mobile::authority::{MobileAuthority, MobileCommandTicket, MobileLease};
+/// use bruhs_models::mobile::MobileCommandOutcome;
+/// fn dispatch(host: &MobileAuthority, lease: &MobileLease, ticket: &MobileCommandTicket) {
+///     let _ = host.commit(lease, ticket, |_| Ok(MobileCommandOutcome::Pending));
+/// }
+/// ```
+pub enum MobileDispatch {
+    Applied,
+    Queued,
+}
+
+/// Proof of native dispatch for a single reservation. Only the broker can publish it.
+///
+/// ```compile_fail,E0308
+/// use bruhs_core::mobile::{authority::MobileCompletion, MobileResponder};
+/// use bruhs_models::mobile::MobileCommandReceipt;
+/// fn bypass(reply: MobileResponder<MobileCompletion>, receipt: MobileCommandReceipt) {
+///     let _ = reply.send(Ok(receipt));
+/// }
+/// ```
+pub struct MobileCompletion {
+    ticket: MobileCommandTicket,
+    receipt: MobileCommandReceipt,
+}
+
+impl MobileCompletion {
+    pub fn accepted(&self) -> bool {
+        matches!(self.receipt.outcome, MobileCommandOutcome::Accepted { .. })
+    }
+
+    fn apply(&self, catalog: &mut Catalog) -> MobileResult<()> {
+        let ticket = &self.ticket.0;
+        let last = catalog
+            .devices
+            .get_mut(&ticket.device_id)
+            .and_then(|row| row.last.as_mut())
+            .filter(|last| last.matches_pending(ticket))
+            .ok_or(MobileError::Storage)?;
+        last.outcome = self.receipt.outcome.clone();
+        Ok(())
+    }
+}
+
+impl CommandRow {
+    fn matches_pending(&self, ticket: &Ticket) -> bool {
+        self.id == ticket.id
+            && self.sequence == ticket.sequence
+            && same_hash(&self.digest, &ticket.digest)
+            && matches!(self.outcome, MobileCommandOutcome::Pending)
+    }
+}
+
 impl Drop for Ticket {
     fn drop(&mut self) {
         if let Ok(mut state) = self.authority.state() {
@@ -286,6 +342,7 @@ impl MobileAuthority {
                 persisted_revocations: 0,
                 inflight: BTreeMap::new(),
             }),
+            catalog_writer: Box::new(storage::FileCatalog(path.clone())),
             path,
             owner: Mutex::new(Some(owner)),
             writer: Arc::new(tokio::sync::Mutex::new(())),
@@ -621,7 +678,7 @@ impl MobileAuthority {
         require_row(row, lease.launch_id, self.0.clock.now_ms())?;
         Ok(row)
     }
-    pub async fn reserve(
+    pub(super) async fn reserve(
         &self,
         lease: &MobileLease,
         command: &MobileCommand,
@@ -690,7 +747,7 @@ impl MobileAuthority {
             sequence: command.sequence,
             digest,
             command: command.clone(),
-            receipt: Mutex::new(None),
+            dispatched: AtomicBool::new(false),
         }));
         self.persist().await?;
         lease.check(command.action.scope())?;
@@ -701,10 +758,10 @@ impl MobileAuthority {
         &self,
         lease: &MobileLease,
         ticket: &MobileCommandTicket,
-        operation: impl FnOnce(&MobileAction) -> MobileResult<MobileCommandOutcome>,
-    ) -> MobileResult<MobileCommandReceipt> {
+        operation: impl FnOnce(&MobileAction) -> MobileResult<MobileDispatch>,
+    ) -> MobileResult<MobileCompletion> {
         self.require_active()?;
-        let mut state = self.state()?;
+        let state = self.state()?;
         let row = self.row(&state, lease)?;
         if !row.device.scopes.contains(&ticket.action().scope())
             || !Arc::ptr_eq(&self.0, &ticket.0.authority.0)
@@ -712,95 +769,88 @@ impl MobileAuthority {
         {
             return Err(MobileError::Forbidden);
         }
-        let last = row
+        if !row
             .last
             .as_ref()
-            .filter(|last| {
-                last.id == ticket.0.id
-                    && last.sequence == ticket.0.sequence
-                    && same_hash(&last.digest, &ticket.0.digest)
-                    && matches!(last.outcome, MobileCommandOutcome::Pending)
-            })
-            .ok_or_else(|| {
-                MobileError::Conflict("This command has already been accepted or withdrawn.".into())
-            })?;
-        let _ = last;
+            .is_some_and(|last| last.matches_pending(&ticket.0))
+            || ticket.0.dispatched.swap(true, Ordering::AcqRel)
+        {
+            return Err(MobileError::Conflict(
+                "This command has already been accepted or withdrawn.".into(),
+            ));
+        }
         let outcome = match operation(ticket.action()) {
-            Ok(outcome) => outcome,
+            Ok(dispatch) => MobileCommandOutcome::Accepted {
+                queued: matches!(dispatch, MobileDispatch::Queued),
+            },
             Err(error) => MobileCommandOutcome::Rejected {
                 reason: error.to_string(),
             },
         };
-        if matches!(outcome, MobileCommandOutcome::Pending) {
-            return Err(MobileError::Invalid(
-                "Native dispatch must finish with an accepted or rejected receipt.".into(),
-            ));
-        }
-        let last = state
-            .catalog
-            .devices
-            .get_mut(&lease.device_id)
-            .and_then(|row| row.last.as_mut())
-            .ok_or(MobileError::Unauthorized)?;
-        last.outcome = outcome;
-        let receipt = last.receipt();
-        *ticket.0.receipt.lock().map_err(|_| MobileError::Storage)? = Some(receipt.clone());
         drop(state);
-        self.changed();
-        Ok(receipt)
+        Ok(MobileCompletion {
+            ticket: ticket.clone(),
+            receipt: MobileCommandReceipt {
+                id: ticket.id(),
+                sequence: ticket.sequence(),
+                outcome,
+            },
+        })
     }
-    pub async fn finish(
+
+    pub(super) async fn finish(
         &self,
         lease: &MobileLease,
         ticket: &MobileCommandTicket,
+        completion: MobileCompletion,
     ) -> MobileResult<MobileCommandReceipt> {
-        if !Arc::ptr_eq(&self.0, &ticket.0.authority.0)
+        if !Arc::ptr_eq(&ticket.0, &completion.ticket.0)
+            || !Arc::ptr_eq(&self.0, &ticket.0.authority.0)
             || ticket.0.device_id != lease.device_id
             || !Arc::ptr_eq(&self.0, &lease.authority.0)
         {
             return Err(MobileError::Forbidden);
         }
-        let receipt = ticket
-            .0
-            .receipt
-            .lock()
-            .map_err(|_| MobileError::Storage)?
-            .clone()
-            .ok_or_else(|| {
-                MobileError::Conflict(
-                    "Native delivery has not completed. Check the same command again.".into(),
-                )
-            })?;
-        self.persist().await?;
+        let receipt = completion.receipt.clone();
+        self.persist_with(Some(completion)).await?;
         lease.check(ticket.action().scope())?;
-        let mut state = self.state()?;
-        if state.inflight.get(&lease.device_id) == Some(&(ticket.id(), ticket.sequence())) {
-            state.inflight.remove(&lease.device_id);
-        }
-        drop(state);
         Ok(receipt)
     }
+
     pub async fn persist(&self) -> MobileResult<()> {
+        self.persist_with(None).await
+    }
+
+    async fn persist_with(&self, completion: Option<MobileCompletion>) -> MobileResult<()> {
         self.require_active()?;
         let writer = Arc::clone(&self.0.writer).lock_owned().await;
         self.require_active()?;
-        let (catalog, revocations) = {
+        let (mut catalog, revocations) = {
             let state = self.state()?;
             (state.catalog.clone(), state.revocations)
         };
-        let path = self.0.path.clone();
+        if let Some(completed) = &completion {
+            completed.apply(&mut catalog)?;
+        }
         let authority = self.clone();
         // Cancellation cannot release serialization while a blocking atomic write still runs.
         tokio::task::spawn_blocking(move || {
             let _writer = writer;
             let mut failure = WriteFailure(authority.0.launch.clone(), false);
-            let result = storage::save(&path, &catalog);
+            let result = authority.0.catalog_writer.save(&catalog);
             if result.is_err() {
                 authority.0.launch.poison();
                 authority.changed();
             }
             if result.is_ok() {
-                authority.state()?.persisted_revocations = revocations;
+                let mut state = authority.state()?;
+                state.persisted_revocations = revocations;
+                if let Some(completed) = &completion {
+                    completed.apply(&mut state.catalog)?;
+                    state.inflight.remove(&completed.ticket.0.device_id);
+                    drop(state);
+                    authority.changed();
+                }
             }
             failure.1 = true;
             result

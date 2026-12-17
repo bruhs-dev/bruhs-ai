@@ -1,4 +1,4 @@
-#![deny(clippy::disallowed_types)]
+#![deny(clippy::disallowed_types, clippy::disallowed_methods)]
 
 //! Pure data types for bruhs-ai. No async, no I/O, no platform deps —
 //! safe to compile to any Rust target including `wasm32-unknown-unknown`.

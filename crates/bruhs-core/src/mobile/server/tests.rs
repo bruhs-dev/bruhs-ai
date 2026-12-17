@@ -773,9 +773,9 @@ async fn exercise_peer(admission: Option<String>) {
             };
             let result = lease.authority().commit(&lease, &ticket, |action| {
                 assert_eq!(action, &key.action);
-                Ok(MobileCommandOutcome::Accepted { queued: true })
+                Ok(MobileDispatch::Queued)
             });
-            respond.send(result).unwrap();
+            assert!(respond.send(result).is_ok());
         };
         let (receipt, ()) = tokio::join!(client.command(&key), verify);
         assert_eq!(receipt.unwrap(), client.command(&key).await.unwrap());

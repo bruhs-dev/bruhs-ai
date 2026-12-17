@@ -122,17 +122,29 @@ async fn mobile_completion_is_saved_before_a_later_sequence_and_uuid_reuse_canno
     let (_, lease) = f.pair(scopes()).await;
     let first = command(1);
     let reserved = ticket(f.authority.reserve(&lease, &first).await.unwrap());
-    f.authority
-        .commit(&lease, &reserved, |_| {
-            Ok(MobileCommandOutcome::Accepted { queued: false })
-        })
+    let completion = f
+        .authority
+        .commit(&lease, &reserved, |_| Ok(MobileDispatch::Applied))
         .unwrap();
     let (entered, resume) = storage::pause_next(&f.path);
     let authority = f.authority.clone();
     let finish_lease = lease.clone();
     let finishing = reserved.clone();
-    let task = tokio::spawn(async move { authority.finish(&finish_lease, &finishing).await });
+    let task = tokio::spawn(async move {
+        authority
+            .finish(&finish_lease, &finishing, completion)
+            .await
+    });
     entered.await.unwrap();
+    assert!(matches!(
+        f.authority
+            .session(&lease)
+            .unwrap()
+            .last_command
+            .unwrap()
+            .outcome,
+        MobileCommandOutcome::Pending
+    ));
     let mut second = command(2);
     second.id = first.id;
     assert!(matches!(
@@ -148,16 +160,22 @@ async fn mobile_completion_is_saved_before_a_later_sequence_and_uuid_reuse_canno
     ));
     let next = ticket(f.authority.reserve(&lease, &second).await.unwrap());
     drop(reserved);
-    f.authority
-        .commit(&lease, &next, |_| {
-            Ok(MobileCommandOutcome::Accepted { queued: true })
-        })
+    let completion = f
+        .authority
+        .commit(&lease, &next, |_| Ok(MobileDispatch::Queued))
         .unwrap();
     assert!(matches!(
         f.authority.reserve(&lease, &command(3)).await,
         Err(MobileError::Conflict(_))
     ));
-    assert_eq!(f.authority.finish(&lease, &next).await.unwrap().sequence, 2);
+    assert_eq!(
+        f.authority
+            .finish(&lease, &next, completion)
+            .await
+            .unwrap()
+            .sequence,
+        2
+    );
     assert!(matches!(
         f.authority.reserve(&lease, &command(3)).await,
         Ok(MobileReservation::New(_))
@@ -318,19 +336,28 @@ async fn mobile_mutations_are_immutable_and_retries_never_dispatch_twice() {
     }
     assert!(f.authority.reserve(&lease, &changed).await.is_err());
     let calls = AtomicUsize::new(0);
-    let receipt = f
+    let completion = f
         .authority
         .commit(&lease, &reserved, |action| {
             assert_eq!(action, &original.action);
             calls.fetch_add(1, Ordering::AcqRel);
-            Ok(MobileCommandOutcome::Accepted { queued: true })
+            Ok(MobileDispatch::Queued)
         })
+        .unwrap();
+    assert!(completion.accepted());
+    assert!(f
+        .authority
+        .commit(&lease, &reserved, |_| panic!("duplicate native call"))
+        .is_err());
+    let receipt = f
+        .authority
+        .finish(&lease, &reserved, completion)
+        .await
         .unwrap();
     assert!(matches!(
         receipt.outcome,
         MobileCommandOutcome::Accepted { queued: true }
     ));
-    f.authority.finish(&lease, &reserved).await.unwrap();
     assert!(f
         .authority
         .commit(&lease, &reserved, |_| panic!(
@@ -348,12 +375,14 @@ async fn mobile_mutations_are_immutable_and_retries_never_dispatch_twice() {
     assert!(f.authority.reserve(&lease, &command(3)).await.is_err());
     let next = command(2);
     let reserved = ticket(f.authority.reserve(&lease, &next).await.unwrap());
-    f.authority
-        .commit(&lease, &reserved, |_| {
-            Ok(MobileCommandOutcome::Accepted { queued: false })
-        })
+    let completion = f
+        .authority
+        .commit(&lease, &reserved, |_| Ok(MobileDispatch::Applied))
         .unwrap();
-    f.authority.finish(&lease, &reserved).await.unwrap();
+    f.authority
+        .finish(&lease, &reserved, completion)
+        .await
+        .unwrap();
     assert!(f.authority.reserve(&lease, &original).await.is_err());
 }
 #[tokio::test]
@@ -362,12 +391,14 @@ async fn mobile_listener_restart_preserves_receipts_and_process_restart_invalida
     let (issued, lease) = f.pair(scopes()).await;
     let request = command(1);
     let reserved = ticket(f.authority.reserve(&lease, &request).await.unwrap());
-    f.authority
-        .commit(&lease, &reserved, |_| {
-            Ok(MobileCommandOutcome::Accepted { queued: false })
-        })
+    let completion = f
+        .authority
+        .commit(&lease, &reserved, |_| Ok(MobileDispatch::Applied))
         .unwrap();
-    f.authority.finish(&lease, &reserved).await.unwrap();
+    f.authority
+        .finish(&lease, &reserved, completion)
+        .await
+        .unwrap();
     let reopened = f.reopen().await;
     let lease = reopened.authenticate(&issued.token).unwrap();
     assert!(matches!(
@@ -652,4 +683,134 @@ async fn crash_with_reserved_command_revokes_the_previous_launch() {
     let devices = restart.devices().unwrap();
     assert_eq!(devices.len(), 1);
     assert!(devices[0].revoked);
+}
+
+#[test]
+fn mobile_receipt_waits_for_durable_completion() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let f = Fixture::new().await;
+            let (_, lease) = f.pair(scopes()).await;
+            let request = command(1);
+            let reserved = ticket(f.authority.reserve(&lease, &request).await.unwrap());
+            let completion = f
+                .authority
+                .commit(&lease, &reserved, |_| Err(MobileError::Forbidden))
+                .unwrap();
+            let visible = f.authority.session(&lease).unwrap().last_command.unwrap();
+            assert_eq!(
+                visible.outcome,
+                MobileCommandOutcome::Pending,
+                "receipt visible before durable completion"
+            );
+            drop(completion);
+        });
+}
+
+#[tokio::test]
+async fn mobile_approval_requires_scope_and_a_matching_completion() {
+    let f = Fixture::new().await;
+    let (_, reader) = f
+        .pair([MobileScope::Read, MobileScope::Prompt].into())
+        .await;
+    let (_, approver) = f.pair(scopes()).await;
+    let mut request = command(1);
+    request.action = MobileAction::Permission {
+        thread_id: "synthetic-thread".into(),
+        turn_generation: 1,
+        request_id: "review".into(),
+        review_hash: "a".repeat(64),
+        decision: MobileDecision::Allow,
+    };
+    assert!(matches!(
+        f.authority.reserve(&reader, &request).await,
+        Err(MobileError::Forbidden)
+    ));
+    let first = ticket(f.authority.reserve(&approver, &request).await.unwrap());
+    assert!(matches!(
+        f.authority
+            .commit(&reader, &first, |_| panic!("wrong device")),
+        Err(MobileError::Forbidden)
+    ));
+    let done = f
+        .authority
+        .commit(&approver, &first, |action| {
+            assert_eq!(action, &request.action);
+            Ok(MobileDispatch::Applied)
+        })
+        .unwrap();
+    let second = ticket(f.authority.reserve(&reader, &command(1)).await.unwrap());
+    assert!(matches!(
+        f.authority.finish(&reader, &second, done).await,
+        Err(MobileError::Forbidden)
+    ));
+    assert!(matches!(
+        f.authority
+            .session(&reader)
+            .unwrap()
+            .last_command
+            .unwrap()
+            .outcome,
+        MobileCommandOutcome::Pending
+    ));
+    drop(first);
+    assert!(matches!(
+        f.authority.reserve(&approver, &request).await.unwrap(),
+        MobileReservation::Existing(MobileCommandReceipt {
+            outcome: MobileCommandOutcome::Unconfirmed,
+            ..
+        })
+    ));
+}
+
+struct RejectWrite(Arc<AtomicBool>);
+impl storage::CatalogWriter for RejectWrite {
+    fn save(&self, _: &Catalog) -> MobileResult<()> {
+        if self.0.load(Ordering::Acquire) {
+            return Err(MobileError::Storage);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn mobile_catalog_failures_block_dispatch_and_receipt_publication() {
+    for fail_reservation in [true, false] {
+        let mut f = Fixture::new().await;
+        let fail = Arc::new(AtomicBool::new(false));
+        Arc::get_mut(&mut f.authority.0).unwrap().catalog_writer =
+            Box::new(RejectWrite(fail.clone()));
+        let (_, lease) = f.pair(scopes()).await;
+        fail.store(fail_reservation, Ordering::Release);
+        let reservation = f.authority.reserve(&lease, &command(1)).await;
+        if fail_reservation {
+            assert!(matches!(reservation, Err(MobileError::Storage)));
+        } else {
+            let reserved = ticket(reservation.unwrap());
+            let done = f
+                .authority
+                .commit(&lease, &reserved, |_| Ok(MobileDispatch::Applied))
+                .unwrap();
+            fail.store(true, Ordering::Release);
+            assert!(matches!(
+                f.authority.finish(&lease, &reserved, done).await,
+                Err(MobileError::Storage)
+            ));
+            assert!(matches!(
+                f.authority.state().unwrap().catalog.devices[&lease.id()]
+                    .last
+                    .as_ref()
+                    .unwrap()
+                    .outcome,
+                MobileCommandOutcome::Pending
+            ));
+        }
+        assert!(matches!(
+            f.authority.session(&lease),
+            Err(MobileError::Storage)
+        ));
+    }
 }

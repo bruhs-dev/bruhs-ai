@@ -513,7 +513,7 @@ fn mobile_native_projection_pages_live_text_and_rejects_local_racing_or_incomple
             }
             assert!(matches!(
                 chat.mobile_action(&action, device, cx),
-                Ok(MobileCommandOutcome::Accepted { .. })
+                Ok(MobileDispatch::Applied)
             ));
             assert!(!chat.has_pending_permission());
             let mut failed = message("", false);

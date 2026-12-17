@@ -2,7 +2,7 @@
 #[path = "mobile_companion_host/tasks.rs"]
 mod tasks;
 use bruhs_core::mobile::{
-    authority::{MobileAuthority, MobileLaunch},
+    authority::{MobileAuthority, MobileDispatch, MobileLaunch},
     MobileError, MobileHost, MobileHostConfig, MobileIdentity, MobilePending, MobileResult,
     MobileTransport,
 };
@@ -356,7 +356,7 @@ impl Desktop {
         }
     }
 
-    fn dispatch(&mut self, id: Uuid, action: &MobileAction) -> MobileResult<MobileCommandOutcome> {
+    fn dispatch(&mut self, id: Uuid, action: &MobileAction) -> MobileResult<MobileDispatch> {
         match action {
             MobileAction::SetModel {
                 thread_id,
@@ -483,7 +483,7 @@ impl Desktop {
                 ));
             }
         }
-        Ok(MobileCommandOutcome::Accepted { queued: false })
+        Ok(MobileDispatch::Applied)
     }
 }
 

@@ -201,9 +201,26 @@ check the whole repository, including benchmarks and tools.
 Keep the shared models free of native I/O. The architecture check reads Cargo
 metadata for all platforms and features, including renamed dependencies.
 Classify new crates in `scripts/architecture.py`. Development dependencies can
-use test fixtures. Models also use Clippy to flag direct uses of File, TcpStream
-and Command. Pass a stream to the WAV codec and use the capture file adapters
-for native paths.
+use test fixtures. The Peel framework must build and test without Bruhs or
+GPUI, including indirect dependencies. The architecture check walks the
+all-feature dependency trees for Peel and the shared models separately.
+Clippy also checks native types and filesystem calls in models, including
+renamed imports. Pass data or a stream to shared code and keep file access
+in a native adapter.
+
+Mobile commands need a durable reservation before native dispatch. Only
+the authorized callback sees the action. Return `MobileDispatch::Applied`,
+`MobileDispatch::Queued` or a mobile error. Send the resulting completion
+back through the broker. The session stays pending until the catalog writer
+saves the outcome. An abandoned ticket becomes unconfirmed and cannot
+replay the operation. Exercise these boundaries with synthetic devices,
+including a failed save, a revoked permission and an exact retry.
+
+```sh
+python3 scripts/architecture.py
+python3 -m unittest discover -s scripts -p test_boundaries.py
+scripts/check.sh -p bruhs-core --test mobile::
+```
 
 For changed-line coverage install `rustup component add llvm-tools-preview`.
 The optional command below instruments the package's library and binary unit

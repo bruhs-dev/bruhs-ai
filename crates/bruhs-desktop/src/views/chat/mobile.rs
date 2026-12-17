@@ -1,6 +1,8 @@
 //! The mobile projection borrows the native conversation, never the companion store.
 use super::*;
-use bruhs_core::mobile::{MobileError, MobileQuestionFile, MobileResult};
+use bruhs_core::mobile::{
+    authority::MobileDispatch, MobileError, MobileQuestionFile, MobileResult,
+};
 use bruhs_models::mobile::*;
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -312,7 +314,7 @@ impl ChatView {
         action: &MobileAction,
         device: bruhs_models::Uuid,
         cx: &mut Context<'_, Self>,
-    ) -> MobileResult<MobileCommandOutcome> {
+    ) -> MobileResult<MobileDispatch> {
         match action {
             MobileAction::TerminalInput { .. } => Err(MobileError::Forbidden),
             MobileAction::OpenLinkedDraft { .. } | MobileAction::ContinueLinkedDraft { .. } => Err(
@@ -337,7 +339,7 @@ impl ChatView {
                     ));
                 }
                 self.set_model(model.clone(), cx);
-                Ok(MobileCommandOutcome::Accepted { queued: false })
+                Ok(MobileDispatch::Applied)
             }
             MobileAction::Prompt { text, .. } => {
                 let thread = self.thread_id.as_deref().ok_or_else(changed)?;
@@ -352,7 +354,11 @@ impl ChatView {
                             .into(),
                     ));
                 }
-                Ok(MobileCommandOutcome::Accepted { queued: busy })
+                Ok(if busy {
+                    MobileDispatch::Queued
+                } else {
+                    MobileDispatch::Applied
+                })
             }
             MobileAction::Permission {
                 turn_generation,
@@ -372,7 +378,7 @@ impl ChatView {
                     return Err(MobileError::Forbidden);
                 }
                 self.respond_to_permission(*decision == MobileDecision::Allow, cx);
-                Ok(MobileCommandOutcome::Accepted { queued: false })
+                Ok(MobileDispatch::Applied)
             }
             MobileAction::AnswerQuestion {
                 turn_generation,
@@ -385,7 +391,7 @@ impl ChatView {
                 self.start_question_reply(request_id, reply.clone().into(), Some(device), cx)
                     .map_err(|error| MobileError::Invalid(error.into()))?;
                 self.mark_question_prompt_sending(cx);
-                Ok(MobileCommandOutcome::Accepted { queued: false })
+                Ok(MobileDispatch::Applied)
             }
         }
     }

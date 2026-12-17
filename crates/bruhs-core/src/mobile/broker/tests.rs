@@ -62,9 +62,9 @@ async fn mobile_broker_exact_retries_dispatch_once_and_revocation_rejects_queued
     let calls = AtomicUsize::new(0);
     let receipt = queued.authority().commit(&queued, &ticket, |_| {
         calls.fetch_add(1, Ordering::AcqRel);
-        Ok(MobileCommandOutcome::Accepted { queued: false })
+        Ok(MobileDispatch::Applied)
     });
-    respond.send(receipt).unwrap();
+    assert!(respond.send(receipt).is_ok());
     drop(ticket);
     let first = task.await.unwrap().unwrap();
     assert_eq!(broker.command(lease.clone(), request).await.unwrap(), first);
@@ -87,7 +87,7 @@ async fn mobile_broker_exact_retries_dispatch_once_and_revocation_rejects_queued
     queued.authority().persist_revocation().await.unwrap();
     let receipt = queued.authority().commit(&queued, &ticket, |_| {
         calls.fetch_add(1, Ordering::AcqRel);
-        Ok(MobileCommandOutcome::Accepted { queued: false })
+        Ok(MobileDispatch::Applied)
     });
     assert!(matches!(receipt, Err(MobileError::Unauthorized)));
     let _ = respond.send(receipt);
