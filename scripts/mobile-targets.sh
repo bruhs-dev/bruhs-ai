@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 installed=$(rustup target list --installed)
 if [[ $(uname -s) == Darwin && "$installed" == *aarch64-apple-ios-sim* ]]; then
     IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo clippy --locked -p bruhs-mobile -p bruhs-device -p bruhs-mobile-client --target aarch64-apple-ios-sim -- -D warnings
+    IPHONEOS_DEPLOYMENT_TARGET=15.0 python3 scripts/feature_tests.py --ios
 else
     echo 'Skipping iOS target check (requires macOS and the aarch64-apple-ios-sim target).'
 fi

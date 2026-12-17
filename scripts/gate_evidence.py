@@ -14,7 +14,7 @@ from local_checks import passed_tests, workspace
 
 
 GATE = Path("target/gate")
-COMMON = "architecture fmt rust-comments clippy test wasm-check node-install site-test site-types mobile mobile-targets bench-check bench-integrity script-tests bench-extra".split()
+COMMON = "architecture fmt rust-comments clippy test feature-tests wasm-check node-install site-test site-types mobile mobile-targets bench-check bench-integrity script-tests bench-extra".split()
 EXTRA = "shellcheck actionlint regressions inventory bench-projects workbench-flow desktop-release rustdoc deny npm-audit".split()
 
 
@@ -57,7 +57,11 @@ def finish(directory):
         errors.append("No passing Rust tests recorded.")
     if workspace() != report["source"] or toolchain() != report["tools"]:
         errors.append("Source or toolchain changed during the gate. Run it again.")
+    variants = directory / "feature-tests.log"
+    feature_count = passed_tests(variants) if variants.exists() else 0
+    tests += feature_count
     report.update(status="failed" if errors else "passed", steps=steps, tests_passed=tests,
+                  feature_tests_passed=feature_count,
                   optional_skips=skipped, errors=errors)
     write(path, json.dumps(report, indent=2))
     # The ledger is a convenience. Release verification reads the original gate evidence.

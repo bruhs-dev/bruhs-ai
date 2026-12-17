@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Time link driver invocations without retaining compiler arguments."""
+
+import os
+import subprocess
+import sys
+import time
+
+args = sys.argv[1:]
+driver = os.environ["BRUHS_REAL_CC"]
+if "-o" not in args or any(flag in args for flag in ("-c", "-E", "-S")):
+    os.execv(driver, [driver, *args])
+start = time.monotonic()
+code = subprocess.call([driver, *args])
+with open(os.environ["BRUHS_LINK_TIMES"], "a") as output:
+    output.write(f"{start} {time.monotonic()}\n")
+sys.exit(code)

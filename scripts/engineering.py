@@ -175,13 +175,15 @@ def priority(packages):
 def check(args, folder, report):
     selection = argparse.Namespace(**vars(args), plan=True)
     report.update(filter=args.test, prioritized=[], failed_tests=[])
-    if not args.test:
+    if not args.test and not args.snapshot:
         packages = focused(selection)["packages"]
         for package, name in list(priority(packages))[:5]:
             report["prioritized"].append(run_test(folder, len(report["prioritized"]), package, name=name))
     # The full selected scope is always run, even if a prioritized test has gone away.
     selection.plan = False
     result = report["checks"] = focused(selection)
+    if args.snapshot:
+        report["source"] = result["source"]
     packages = report["packages"] = result["packages"]
     test = result["steps"].get("test", {})
     failed = failures(Path(test["log"])) if test else []
@@ -194,7 +196,9 @@ def check(args, folder, report):
         message = check_summary(result)
     if result["status"] == "passed" and any(item["outcome"] == "failed" for item in report["prioritized"]):
         return "flaky", "A previously failing test failed in isolation but passed in the suite"
-    prefix = "Fast test only · " if args.fast else ""
+    prefix = "Snapshot · " if args.snapshot else ""
+    if args.fast:
+        prefix += "Fast test only · "
     return result["status"], prefix + ", ".join(packages) + " · " + message
 
 
@@ -266,7 +270,7 @@ def once(args):
     folder, report = begin(args.action)
     try:
         status, summary = args.run(args, folder, report)
-        if report["source"] != workspace():
+        if not report.get("checks", {}).get("snapshot") and report["source"] != workspace():
             status, summary = "stale", "Checkout changed during the run. Repeat on the final source."
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         status, summary = "invalid", str(error)

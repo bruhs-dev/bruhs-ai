@@ -91,10 +91,65 @@ saves logs and a report under `target/checks-*/`. Fix the first failed step and
 rerun if the checkout changed. These offline Cargo checks leave site, Expo,
 standalone benchmarks, tooling and platform validation to the merge gate.
 
+### Concurrent checks
+
+Overlapping `scripts/check.sh` and `scripts/engineering.py check` requests
+with the same source, plan and environment share a running check and its
+logs. Subsequent requests run fresh. A warning lists pending paths shared
+by distinct checks. This describes check scope and does not lock edits.
+Raw Cargo commands and the merge gate run independently.
+
+```sh
+scripts/check.sh --affected --snapshot --json
+scripts/check.sh --isolated -p bruhs-mobile --test outbox_
+scripts/check.sh --fast -p peel-ui --lib --test typing_coalesces --time-links --json
+```
+
+The normal build directory and one extra directory can run concurrently.
+A single-package check can use the extra directory automatically when the
+normal one is busy, the extra one is free, at least 32 GiB is available and
+`CARGO_TARGET_DIR` is unset. Use `--isolated` to explicitly select the extra
+directory even when another process is running Cargo outside the coordinator.
+Other requests queue. The extra cache lives in `target/check-coordinator/build`.
+The runner removes it after a run if it exceeds `BRUHS_CHECK_CACHE_GIB`
+(default 16 GiB). Allow room for a larger peak during the build.
+
+Use `--snapshot` during concurrent editing. It copies Git-visible files,
+including staged and untracked work, into a temporary local repository and
+uses the extra build directory. Ignored files and symlinks are unsupported.
+Checks replan up to twice if the input changes before execution. Edits in
+the tested copy still fail verification. A report with `checkout_changed`
+set to true applies only to the recorded snapshot. The history command
+skips priority reruns against the live checkout in this mode.
+
+Reports include coordinator wait time and whether Cargo reported a lock.
+Test steps split elapsed time at Cargo's finished-build message, so the
+first interval includes Cargo waits and linking. On Unix, `--time-links`
+also records elapsed time in observed `cc` link calls, counting overlapping
+intervals once. These times overlap the build. Cached artifacts or other
+linker drivers can leave the observed link count at zero.
+
+### Feature-aware tests
+
+Regular checks run default tests and discover testable targets whose
+`required-features` are disabled by default. Each variant runs in a separate
+Cargo invocation with default features disabled. In a checkout with Peel,
+the matrix includes the desktop client, mobile reader with and without
+actions, the headless framework and portable UI. Inspect the full list with
+`python3 scripts/feature_tests.py --plan`.
+
+`--changed` also checks alternative configurations of dependent packages.
+Use `--affected` for their default tests too. Explicit `-p` limits selection
+to the named packages unless combined with `--affected`. A substring filter
+may match only an alternative target. Without a filter, each test command
+must run at least one passing test. Reports count executions across
+configurations, so the same test can contribute more than once.
+
 ### Fast test iterations
 
 Use `--fast` between edits when you know the package and test name. It runs
-only `cargo test`, skipping architecture, formatting, comment lint and Clippy. Run the
+only the requested `cargo test`, skipping architecture, formatting, comment
+lint, Clippy and automatic feature variants. Run the
 usual focused or affected checks when the change is ready for verification.
 
 ```sh
@@ -322,9 +377,10 @@ Missing required checks fail the gate.
 | Both modes | Coverage |
 |---|---|
 | `architecture`, `fmt`, `rust-comments`, `clippy`, `test` | Dependency boundaries, workspace formatting, new Rust comments, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
+| `feature-tests` | Alternative Rust targets and portable UI tests, with each feature combination isolated |
 | `wasm-check` | Models and backup on wasm32-unknown-unknown |
 | `node-install`, `site-test`, `site-types`, `mobile` | Installed versions against both lockfiles, site build and tests, Expo reference tests, TypeScript checks for both |
-| `mobile-targets` | iOS simulator lint and Android checks when the corresponding Rust targets are installed. Check this log for skips. Android requires the NDK. |
+| `mobile-targets` | iOS simulator lint including available Peel reader variants, and Android checks when the corresponding Rust targets are installed. Check this log for skips. Android requires the NDK. |
 | `bench-check`, `bench-integrity`, `bench-extra`, `script-tests` | Task fixture self-checks, Python benchmark and tooling suites, embedded notice versions |
 
 | Full run only (omitted by `--quick`) | Coverage |

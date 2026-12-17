@@ -1,3 +1,4 @@
+import argparse
 import contextlib
 import json
 import os
@@ -5,9 +6,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
+import check_coordinator as coordinator
+import feature_tests
 import gate_evidence as gate
 import local_checks as checks
 
@@ -37,6 +41,87 @@ class SelectionTests(unittest.TestCase):
         for paths, names in [(["site/file"], []), ([], ["missing"])]:
             with self.assertRaises(ValueError):
                 checks.select(self.meta, paths, names, False)
+
+
+class FeatureTests(unittest.TestCase):
+    def test_changed_dependency_selects_alternative_clients_and_skips_disabled_targets(self):
+        root = Path("/repo")
+        members = []
+        for name in ("bruhs-mobile-client", "bruhs-mobile", "other"):
+            members.append(dict(name=name, id=name, features={}, targets=[], dependencies=[],
+                                manifest_path=str(root / name / "Cargo.toml")))
+        mobile = members[1]
+        mobile["dependencies"] = [{"path": str(root / "bruhs-mobile-client"), "optional": True}]
+        mobile["features"] = {"default": ["native"], "native": ["gpui"], "gpui": [],
+                              "peel-reader": [], "peel-actions": ["peel-reader"]}
+        mobile["targets"] = [
+            {"name": "phone", "kind": ["bin"], "test": True, "required-features": ["gpui"]},
+            {"name": "perf", "kind": ["bin"], "test": False, "required-features": ["profiling"]},
+            {"name": "bruhs-mobile-peel", "kind": ["bin"], "test": True, "required-features": ["peel-reader"]},
+        ]
+        meta = dict(workspace_root=str(root), packages=members, workspace_members=[p["id"] for p in members])
+        packages, _ = checks.select(meta, ["bruhs-mobile-client/src/delivery.rs"], [], True)
+        plan = feature_tests.commands(meta, packages)
+        self.assertEqual(list(plan), ["test-bruhs-mobile-peel", "test-bruhs-mobile-peel-actions"])
+        for command, feature in zip(plan.values(), ("peel-reader", "peel-actions")):
+            self.assertEqual(command[command.index("--features") + 1], feature)
+            self.assertIn("--no-default-features", command)
+            self.assertIn("--offline", command)
+        self.assertEqual(feature_tests.commands(meta, ["other"]), {})
+        args = argparse.Namespace(base=None, package=[], affected=False, test=None, test_flags=[],
+                                  fast=False, plan=True, snapshot=False, isolated=False, time_links=False)
+        with (patch.object(checks, "workspace", return_value={}),
+              patch.object(checks, "changed_paths", return_value={"bruhs-mobile-client/src/delivery.rs"}),
+              patch.object(subprocess, "check_output", return_value=json.dumps(meta))):
+            changed = checks.run(args)
+            self.assertEqual(changed["packages"], ["bruhs-mobile-client"])
+            self.assertLessEqual(plan.keys(), changed["commands"].keys())
+            args.affected = True
+            self.assertEqual(checks.run(args)["packages"], ["bruhs-mobile", "bruhs-mobile-client"])
+
+
+class CoordinationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.enterContext(contextlib.chdir(temp.name))
+
+    def test_busy_default_routes_fast_request_to_bounded_cache_and_warns_on_overlap(self):
+        paths = {"src/input.rs", "src/main.rs"}
+        self.enterContext(patch("check_coordinator.shutil.disk_usage",
+                                return_value=argparse.Namespace(free=100 * coordinator.GIB)))
+        regular = dict(mode="focused", isolated=False)
+        with coordinator.coordinate(regular, {}, paths):
+            fast = dict(mode="fast", isolated=False)
+            with coordinator.coordinate(fast, {}, {"src/input.rs"}) as (_, result):
+                self.assertTrue(result["isolated"])
+                self.assertEqual(result["coordination"]["overlapping_paths"], ["src/input.rs"])
+        self.assertFalse(list(coordinator.ROOT.glob("checks-*.json")))
+        cache = coordinator.SPARE
+        cache.mkdir()
+        (cache / "artifact").write_bytes(b"foo")
+        self.assertFalse(coordinator.enforce_budget(cache, 3))
+        self.assertTrue(coordinator.enforce_budget(cache, 2))
+        self.assertFalse(cache.exists())
+
+    def test_abandoned_lease_and_different_environments_do_not_share_results(self):
+        root = coordinator.ROOT
+        root.mkdir(parents=True)
+        stale = Path("target/checks-old")
+        stale.mkdir()
+        (root / "checks-old.json").write_text("interrupted")
+        request = dict(mode="focused", isolated=False)
+        with coordinator.coordinate(request.copy(), {"RUSTFLAGS": "one"}, set()) as (first, _):
+            self.assertFalse((root / "checks-old.json").exists())
+            with coordinator.coordinate(request.copy(), {"RUSTFLAGS": "two"}, set()) as (second, _):
+                self.assertIsNotNone(second)
+                self.assertNotEqual(first, second)
+
+    def test_snapshot_replans_before_retrying(self):
+        passed = {"status": "passed"}
+        with patch.object(checks, "run_once", side_effect=[{"replan": True}, passed]) as run:
+            self.assertEqual(checks.run(None), passed)
+            self.assertEqual(run.call_count, 2)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -137,9 +222,13 @@ class EvidenceTests(unittest.TestCase):
 
     def test_manifest_tracks_step_order_and_optional_skips(self):
         self.prepare()
+        (self.directory / "feature-tests.log").write_text(
+            "     Running unittests src/reader.rs\ntest result: ok. 2 passed;\n"
+            "     Running unittests src/actions.rs\ntest result: ok. 4 passed;\n")
         gate.finish(self.directory)
         report = json.loads((self.directory / "report.json").read_text())
-        self.assertEqual(report["tests_passed"], 3)
+        self.assertEqual(report["feature_tests_passed"], 6)
+        self.assertEqual(report["tests_passed"], 9)
         self.assertEqual(report["optional_skips"], ["Skipping Android target check (fixture)."])
         script = Path(__file__).with_name("gate.sh").read_text()
         self.assertEqual([line.split()[1] for line in script.splitlines() if line.lstrip().startswith("step ")],
@@ -173,6 +262,105 @@ class FocusedCommandTests(unittest.TestCase):
                              cwd=self.root, text=True, capture_output=True)
         self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
         return json.loads(run.stdout)
+
+    def launch_blocking_check(self, *flags):
+        (self.root / "src/lib.rs").write_text('''#[test]
+fn wait_for_release() {
+    let root = std::path::PathBuf::from(std::env::var_os("CONTROL").unwrap());
+    std::fs::OpenOptions::new().write(true).create_new(true).open(root.join("started")).unwrap();
+    for _ in 0..600 {
+        if root.join("release").exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("timed out");
+}
+''')
+        self.env["CONTROL"] = str(self.root / "target")
+        args = ["--fast", "-p", "fixture", "--lib", "--test", "wait_for_release", *flags]
+        command = [sys.executable, checks.__file__, "--json", *args]
+        proc = subprocess.Popen(command, cwd=self.root, env=self.env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop_child, proc)
+        self.wait_for_path("target/started", proc)
+        return proc, command
+
+    def stop_child(self, proc):
+        (self.root / "target/release").touch()
+        proc.communicate(timeout=40)
+
+    def wait_for_path(self, name, proc):
+        for _ in range(600):
+            if (self.root / name).exists():
+                return
+            if proc.poll() is not None:
+                self.fail(str(proc.communicate()))
+            time.sleep(0.05)
+        self.fail(f"Timed out waiting for {name}")
+
+    def test_identical_requests_share_only_a_live_run(self):
+        owner, command = self.launch_blocking_check()
+        second = subprocess.Popen(command, cwd=self.root, env=self.env, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(self.stop_child, second)
+        for _ in range(200):
+            if list(self.root.glob("target/checks-*/joined-*")) or second.poll() is not None:
+                break
+            time.sleep(0.03)
+        (self.root / "target/release").touch()
+        first, other = (json.loads(p.communicate(timeout=40)[0]) for p in (owner, second))
+        self.assertEqual(first["status"], "passed", first)
+        self.assertEqual(other["status"], "passed", other)
+        self.assertEqual(first["report"], other["report"])
+        self.assertTrue(other["coordination"]["joined"])
+        rerun = self.invoke(*command[3:], expected=1)
+        self.assertNotEqual(first["report"], rerun["report"])
+
+    def test_snapshot_holds_pending_inputs_and_marks_later_live_changes(self):
+        (self.root / "src/lib.rs").write_text("fn staged() {}")
+        subprocess.run(["git", "add", "src/lib.rs"], cwd=self.root, env=self.env, check=True)
+        (self.root / "src/main.rs").unlink()
+        (self.root / "tests/unstaged.rs").write_text("fn sample() {}")
+        proc, _ = self.launch_blocking_check("--snapshot")
+        (self.root / "src/lib.rs").write_text("invalid Rust")
+        (self.root / "target/release").touch()
+        out, diagnostics = proc.communicate(timeout=40)
+        result = json.loads(out)
+        self.assertEqual(result["status"], "passed", diagnostics + out)
+        self.assertTrue(result["checkout_changed"])
+        self.assertTrue(result["snapshot"])
+        self.assertEqual((self.root / "src/lib.rs").read_text(), "invalid Rust")
+
+    def install_reader(self, body=""):
+        with (self.root / "Cargo.toml").open("a") as manifest:
+            manifest.write('[[bin]]\nname="phone"\npath="src/phone.rs"\nrequired-features=["reader"]\n')
+        (self.root / "src/phone.rs").write_text(
+            'fn main() {}\n#[test]\nfn phone_case() {\n' + body + '}\n')
+
+    def test_required_feature_target_runs_with_defaults_off_and_filter_across_variants(self):
+        self.install_reader('    assert!(!std::hint::black_box(cfg!(feature = "native")));\n')
+        result = self.invoke("-p", "fixture", "--test", "phone_case")
+        self.assertEqual(result["steps"]["test"]["passed"], 0)
+        self.assertEqual(result["steps"]["test-phone"]["passed"], 1)
+        self.assertEqual(result["tests_passed"], 1)
+        self.assertIn("--no-default-features", result["commands"]["test-phone"])
+        self.assertIn("reader", result["commands"]["test-phone"])
+        self.assertIn("No passing", self.invoke("-p", "fixture", "--test", "missing", expected=1)["error"])
+
+    @unittest.skipIf(os.name == "nt", "Unix cc measurement")
+    def test_separates_build_and_test_and_observes_real_link(self):
+        report = self.invoke("--fast", "-p", "fixture", "--lib", "--test", "real_case", "--time-links")
+        step = report["steps"]["test"]
+        self.assertGreater(step["cc_links"], 0)
+        self.assertGreaterEqual(step["build_seconds"], step["cc_link_seconds"])
+        self.assertAlmostEqual(step["build_seconds"] + step["test_seconds"], step["seconds"], delta=0.002)
+
+    def test_nondefault_failure_cannot_hide_behind_a_passing_default(self):
+        self.install_reader('    panic!("only fails in phone");\n')
+        result = self.invoke("-p", "fixture", expected=1)
+        self.assertEqual(result["steps"]["test"]["exit"], 0)
+        self.assertNotEqual(result["steps"]["test-phone"]["exit"], 0)
 
     def test_cargo_success_with_zero_matching_tests_is_a_failure(self):
         # Use real libtest output. A typo in a filter still exits zero in Cargo.

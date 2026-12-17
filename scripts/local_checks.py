@@ -8,12 +8,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
-import time
 
 
-def git(*args):
-    return subprocess.check_output(["git", *args])
+def git(*args, cwd=None):
+    return subprocess.check_output(["git", *args], cwd=cwd)
 
 
 def changed_paths(base):
@@ -23,9 +21,9 @@ def changed_paths(base):
     return {os.fsdecode(name) for name in (changed + new).split(b"\0") if name}
 
 
-def workspace():
-    head = git("rev-parse", "HEAD").decode().strip()
-    status = git("status", "--porcelain=v2", "--no-renames", "-z", "--untracked-files=all")
+def workspace(root=Path(".")):
+    head = git("rev-parse", "HEAD", cwd=root).decode().strip()
+    status = git("status", "--porcelain=v2", "--no-renames", "-z", "--untracked-files=all", cwd=root)
     digest = hashlib.sha256(status)
     # Status includes index object IDs. Hash the actual pending bytes too,
     # including untracked files and files changed again after staging.
@@ -34,7 +32,7 @@ def workspace():
             continue
         if entry.startswith(b"u "):
             raise ValueError("Resolve the Git conflicts before checking this checkout.")
-        path = Path(os.fsdecode(entry[2:] if entry.startswith(b"? ") else entry.split(b" ", 8)[8]))
+        path = root / Path(os.fsdecode(entry[2:] if entry.startswith(b"? ") else entry.split(b" ", 8)[8]))
         if path.is_symlink():
             content = hashlib.sha256(os.fsencode(os.readlink(path)))
         elif path.is_file():
@@ -58,7 +56,9 @@ def select(metadata, paths, packages, affected):
         raise ValueError(f"Unknown workspace packages: {sorted(selected - all_names)}")
     outside = []
     for name in paths:
-        if name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "clippy.toml", "rustfmt.toml"} or name.startswith((".cargo/", "third_party/")):
+        if name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "clippy.toml", "rustfmt.toml",
+                    "scripts/local_checks.py", "scripts/check_coordinator.py", "scripts/feature_tests.py",
+                    "scripts/check_linker/cc"} or name.startswith((".cargo/", "third_party/")):
             selected.update(all_names)
             continue
         owner = next((members[d]["name"] for d in (root / name).parents if d in members), None)
@@ -101,12 +101,17 @@ def check_summary(report):
     if "error" in report:
         return report["error"]
     step = report["steps"]["test"]
-    count = step["passed"]
+    count = report["tests_passed"]
     timing = f' (cargo test took {step["seconds"]:.3f}s)' if report["mode"] == "fast" else ""
-    return f"{count} {'test' if count == 1 else 'tests'} passed{timing}"
+    note = "Snapshot only. Checkout changed. " if report.get("checkout_changed") else ""
+    return note + f"{count} {'test' if count == 1 else 'tests'} passed{timing}"
 
 
 def add_fast_options(parser):
+    coordination = parser.add_argument_group("concurrent checks")
+    coordination.add_argument("--snapshot", action="store_true", help="check a private copy of Git-visible inputs")
+    coordination.add_argument("--isolated", action="store_true", help="use the bounded secondary build directory")
+    coordination.add_argument("--time-links", action="store_true", help="measure links using cc on Unix")
     group = parser.add_argument_group("fast iteration", "Target and feature options require --fast.")
     group.add_argument("--fast", action="store_true",
                        help="only run cargo test for one -p PACKAGE and --test FILTER")
@@ -144,20 +149,35 @@ def fast_flags(args):
 
 
 def run(args):
+    for attempt in range(3):
+        result = run_once(args)
+        if not result.get("replan") or attempt == 2:
+            return result
+        print("Checkout changed before checks started. Replanning.", file=sys.stderr, flush=True)
+
+
+def run_once(args):
+    from feature_tests import commands as feature_commands
+
     start = workspace()
     metadata = json.loads(subprocess.check_output([
         "cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"]))
-    paths = set() if args.package else changed_paths(args.base or "HEAD")
+    base = args.base
+    if base:
+        base = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode().strip()
+    paths = set() if args.package else changed_paths(base or "HEAD")
     packages, outside = select(metadata, paths, args.package, args.affected)
     flags = [flag for package in packages for flag in ("-p", package)]
     cargo = ["--offline", "--locked", *flags]
     comments = [sys.executable, str(Path(__file__).with_name("rust_comments.py"))]
-    if args.base:
-        comments.extend(["--base", args.base])
+    if base:
+        comments.extend(["--base", base])
+    scopes = []
     if args.package:
         for package in metadata["packages"]:
             if package["name"] in packages and package["id"] in metadata["workspace_members"]:
                 folder = Path(package["manifest_path"]).parent.relative_to(metadata["workspace_root"])
+                scopes.append(folder)
                 comments.extend(["--scope", str(folder)])
     commands = {
         "architecture": [sys.executable, str(Path(__file__).with_name("architecture.py"))],
@@ -167,6 +187,10 @@ def run(args):
         "test": ["cargo", "test", *cargo, *args.test_flags, "--no-fail-fast",
                  *(["--", args.test] if args.test else [])],
     }
+    feature_packages = packages
+    if not args.package and not args.affected:
+        feature_packages, _ = select(metadata, paths, [], True)
+    commands.update(feature_commands(metadata, feature_packages, args.test))
     skipped = []
     if args.fast:
         skipped = [name for name in commands if name != "test"]
@@ -174,39 +198,75 @@ def run(args):
     report = {"source": start, "packages": packages, "outside_rust": outside,
               "mode": "fast" if args.fast else "focused", "skipped": skipped,
               "commands": commands, "steps": {}, "status": "plan"}
+    report.update(snapshot=args.snapshot, isolated=args.isolated or args.snapshot,
+                  time_links=args.time_links, cache_gib=int(os.environ.get("BRUHS_CHECK_CACHE_GIB", "16")))
+    if report["cache_gib"] < 1:
+        raise ValueError("BRUHS_CHECK_CACHE_GIB must be a positive integer")
     if args.plan:
         return report
-    Path("target").mkdir(exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix="checks-", dir="target"))
-    report["report"] = str(directory / "report.json")
+
+    from check_coordinator import SourceChanged, build_slot, coordinate, snapshot
+
     env = dict(os.environ, CARGO_TERM_COLOR="never", CARGO_NET_OFFLINE="true",
                BRUHS_SERVER_URL="http://127.0.0.1:0", BRUHS_CAPTURE_URL="http://127.0.0.1:0")
-    report["status"] = "failed"
-    if skipped:
-        print("Fast test only. Skipping " + ", ".join(skipped) + ".", file=sys.stderr, flush=True)
-    for name, command in commands.items():
-        log = directory / f"{name}.log"
-        print(f"{name}  {' '.join(packages)}  ({log})", file=sys.stderr, flush=True)
-        before = time.monotonic()
-        with log.open("wb") as handle:
-            result = subprocess.run(command, env=env, stdout=handle, stderr=subprocess.STDOUT)
-        step = {"seconds": round(time.monotonic() - before, 3), "exit": result.returncode, "log": str(log)}
-        report["steps"][name] = step
-        if result.returncode:
-            report["error"] = f"{name} failed. See {log}"
-            break
-        if name == "test":
-            step["passed"] = passed_tests(log)
-            if not step["passed"]:
-                report["error"] = "No passing Rust tests recorded. Check the package and test filter."
-                break
-    else:
-        if workspace() != start:
-            report["error"] = "Workspace changed during checks. Run again on the final files."
-        else:
+    pending = {path for path in changed_paths("HEAD")
+               if not scopes or any(Path(path).is_relative_to(scope) for scope in scopes)}
+    with coordinate(report, env, pending) as (directory, result):
+        if directory is None:
+            if result.get("replan"):
+                return result
+            if not args.snapshot and workspace() != start:
+                raise ValueError("Workspace changed while waiting. Run again on the final files.")
+            if args.snapshot:
+                result["checkout_changed"] = workspace() != start
+            return result
+        report["status"] = "failed"
+        try:
+            with snapshot(args.snapshot, start, workspace) as root, build_slot(report, env):
+                if workspace(root) != start:
+                    raise SourceChanged("Workspace changed while queued. Run again on the final files.")
+                execute(report, directory, root, env, args.test)
+                if workspace(root) != start:
+                    raise ValueError("Workspace changed during checks. Run again on the final files.")
+            if args.snapshot:
+                report["checkout_changed"] = workspace() != start
             report["status"] = "passed"
-    Path(report["report"]).write_text(json.dumps(report, indent=2) + "\n")
-    return report
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            if isinstance(error, SourceChanged):
+                report["replan"] = True
+            report["error"] = str(error)
+        path = Path(report["report"])
+        stage = path.with_suffix(".tmp")
+        stage.write_text(json.dumps(report, indent=2) + "\n")
+        stage.replace(path)
+        return report
+
+
+def execute(report, directory, root, env, test_filter):
+    from check_coordinator import run_step
+
+    if report["skipped"]:
+        print("Fast test only. Skipping " + ", ".join(report["skipped"]) + ".", file=sys.stderr, flush=True)
+    for name, command in report["commands"].items():
+        log = directory / f"{name}.log"
+        packages = [command[command.index("-p") + 1]] if name.startswith("test-") else report["packages"]
+        print(f"{name}  {' '.join(packages)}  ({log})", file=sys.stderr, flush=True)
+        if report["snapshot"] and name in ("architecture", "rust-comments"):
+            script = root / "scripts" / Path(command[1]).name
+            if script.is_file():
+                command = [command[0], str(script), *command[2:]]
+        test = name == "test" or name.startswith("test-")
+        step = run_step(command, env, root, log, report["time_links"] and test)
+        report["steps"][name] = step
+        if test:
+            step["passed"] = passed_tests(log)
+            report["tests_passed"] = report.get("tests_passed", 0) + step["passed"]
+        if step["exit"]:
+            raise ValueError(f"{name} failed. See {log}")
+        if test and not step["passed"] and not test_filter:
+            raise ValueError(f"No passing Rust tests recorded for {name}. See {log}")
+    if not report.get("tests_passed"):
+        raise ValueError("No passing Rust tests recorded. Check the package and test filter.")
 
 
 def main():

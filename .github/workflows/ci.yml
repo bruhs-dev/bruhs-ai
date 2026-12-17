@@ -119,6 +119,9 @@ jobs:
       - name: Tests
         run: cargo test -p bruhs-desktop -p bruhs-capture --all-features --locked
 
+      - name: Alternative Rust configurations
+        run: python3 scripts/feature_tests.py
+
       - name: Rustdoc (broken links and bad markup fail the build)
         env:
           RUSTDOCFLAGS: -D warnings
