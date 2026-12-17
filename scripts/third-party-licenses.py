@@ -12,9 +12,13 @@ def output(*args):
 
 
 def generate(destination):
-    about = json.loads(output("cargo", "about", "generate", "--fail", "--locked", "--workspace",
-                              "-c", "packaging/licenses/about.toml", "--format", "json"))
     packages = json.loads(output("cargo", "metadata", "--format-version", "1", "--locked"))["packages"]
+    # The shared catalog covers both renderers when GPUI is an optional feature.
+    gpui = [p["name"] + "/gpui" for p in packages
+            if p["name"] in {"bruhs-desktop", "bruhs-mobile"} and "gpui" in p["features"]]
+    features = ["--features", " ".join(gpui)] if gpui else []
+    about = json.loads(output("cargo", "about", "generate", "--fail", "--locked", "--workspace",
+                              *features, "-c", "packaging/licenses/about.toml", "--format", "json"))
     crate_dirs = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
     texts, components = {}, {}
 
@@ -81,6 +85,11 @@ def generate(destination):
 
     section("Unicode Character Database and Emoji", "Unicode-3.0", "Assets", "third_party/unicode/LICENSE",
             "https://www.unicode.org/Public/17.0.0/", "17.0.0")
+
+    section("Primer Octicons", "MIT", "Assets", "packaging/licenses/octicons-LICENSE",
+            "https://www.npmjs.com/package/@primer/octicons/v/19.21.1", "19.21.1")
+    section("Simple Icons", "CC0-1.0", "Assets", "crates/bruhs-models/assets/app-logos/LICENSE",
+            "https://simpleicons.org", "13.0.0")
 
     entries = sorted(components.values(), key=lambda e: (e["name"].casefold(), e["version"] or "", e["bundle"]))
     catalog = dict(entries=entries, texts=list(texts))

@@ -54,7 +54,8 @@ if [[ "$mode" != sim ]]; then
         --target "$triple" --config packaging/licenses/about.toml \
         -o "$notices" crates/bruhs-mobile/ios/notices.hbs
     for license in LICENSE third_party/gpui-ios/LICENSE-APACHE crates/bruhs-ui/assets/BRUHS-LICENSE \
-        crates/bruhs-ui/assets/icons/LICENSE-LUCIDE crates/bruhs-desktop/assets/fonts/LICENSE; do
+        crates/bruhs-ui/assets/icons/LICENSE-LUCIDE packaging/licenses/octicons-LICENSE \
+        crates/bruhs-models/assets/app-logos/LICENSE crates/bruhs-desktop/assets/fonts/LICENSE; do
         printf '\n%s\n\n' "$license" >>"$notices"
         cat "$license" >>"$notices"
     done

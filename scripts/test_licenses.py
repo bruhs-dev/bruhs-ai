@@ -32,6 +32,26 @@ class EmbeddedNoticesTests(unittest.TestCase):
         self.assertEqual(notice["license"], "Unicode-3.0")
         self.assertEqual(catalog["texts"][notice["text"]], (root / "third_party/unicode/LICENSE").read_text())
 
+    def test_native_icon_notices(self):
+        root = Path(__file__).resolve().parents[1]
+        with ZipFile(root / "crates/bruhs-desktop/assets/THIRD_PARTY_LICENSES.zip") as archive:
+            catalog = json.loads(archive.read("notices.json"))
+        mobile = (root / "scripts/mobile-ios.sh").read_text()
+        for name, version, license_id, path in [
+            ("Primer Octicons", "19.21.1", "MIT", "packaging/licenses/octicons-LICENSE"),
+            ("Simple Icons", "13.0.0", "CC0-1.0", "crates/bruhs-models/assets/app-logos/LICENSE"),
+        ]:
+            with self.subTest(name=name):
+                entries = [e for e in catalog["entries"] if e["name"] == name]
+                self.assertEqual(len(entries), 1)
+                entry, = entries
+                self.assertEqual(entry["bundle"], "Assets")
+                self.assertEqual(entry["version"], version)
+                notice, = entry["notices"]
+                self.assertEqual(notice["license"], license_id)
+                self.assertEqual(catalog["texts"][notice["text"]], (root / path).read_text())
+                self.assertIn(path, mobile)
+
     def test_release_targets_are_included(self):
         root = Path(__file__).resolve().parents[1]
         with (root / "packaging/licenses/about.toml").open("rb") as handle:
