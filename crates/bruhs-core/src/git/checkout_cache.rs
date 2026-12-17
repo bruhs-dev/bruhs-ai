@@ -3,10 +3,12 @@
 mod index;
 
 use super::{clone_fs, git, register_checkout, GitCommand, GitError};
+use bruhs_models::Uuid;
+use bruhs_os::temp::NamedTempFile;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io,
+    io::{self, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{DirBuilderExt, MetadataExt},
@@ -35,21 +37,39 @@ impl Cache {
         })
     }
 
-    fn lock(&self) -> io::Result<File> {
-        let data = self
-            .flag
+    fn data_dir(&self) -> io::Result<&Path> {
+        self.flag
             .parent()
-            .ok_or_else(|| io::Error::other("missing cache data directory"))?;
+            .ok_or_else(|| io::Error::other("missing cache data directory"))
+    }
+
+    fn pending_flag(&self, value: &str) -> io::Result<NamedTempFile> {
+        let mut pending = NamedTempFile::new_in(self.data_dir()?)?;
+        pending.write_all(value.as_bytes())?;
+        pending.as_file().sync_all()?;
+        Ok(pending)
+    }
+
+    fn lock(&self) -> io::Result<File> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(data)?;
+            .create(self.data_dir()?)?;
+        let lock_path = self.flag.with_extension("lock");
+        if !lock_path.try_exists()? && !self.flag.try_exists()? {
+            let pending = self.pending_flag(&Uuid::nil().to_string())?;
+            if let Err(error) = pending.persist_noclobber(&self.flag) {
+                if error.error.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(error.error);
+                }
+            }
+        }
         File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(self.flag.with_extension("lock"))
+            .open(lock_path)
     }
 
     fn set(&self, on: bool) -> io::Result<()> {
@@ -57,21 +77,11 @@ impl Cache {
         lock.lock()?;
         if on {
             if self.generation().is_none() {
-                use std::io::Write;
-                let parent = self
-                    .flag
-                    .parent()
-                    .ok_or_else(|| io::Error::other("missing cache data directory"))?;
-                let mut pending = bruhs_os::temp::NamedTempFile::new_in(parent)?;
-                pending.write_all(bruhs_models::Uuid::new_v4().to_string().as_bytes())?;
-                pending.as_file().sync_all()?;
-                pending.persist(&self.flag)?;
+                self.pending_flag(&Uuid::new_v4().to_string())?
+                    .persist(&self.flag)?;
             }
         } else {
-            match fs::remove_file(&self.flag) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
-            }
+            self.pending_flag("off")?.persist(&self.flag)?;
             // Hide the old generation before another process can enable caching.
             if self.root.try_exists()? {
                 let parent = self
@@ -89,10 +99,15 @@ impl Cache {
         Ok(())
     }
 
-    fn generation(&self) -> Option<String> {
-        let flag = fs::read_to_string(&self.flag).ok()?;
-        bruhs_models::Uuid::parse_str(&flag).ok()?;
-        Some(flag)
+    fn generation(&self) -> Option<Uuid> {
+        match fs::read_to_string(&self.flag) {
+            Ok(flag) => Uuid::parse_str(&flag).ok(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let legacy_opt_out = self.flag.with_extension("lock").try_exists().ok()?;
+                (!legacy_opt_out).then_some(Uuid::nil())
+            }
+            Err(_) => None,
+        }
     }
 }
 
@@ -145,7 +160,7 @@ async fn describe(cache: &Cache, repo: &Path, start: &str) -> Option<Tree> {
             "--path-format=absolute",
             "--git-common-dir",
             "--git-path",
-            "hooks/post-index-change",
+            "hooks",
             "--git-path",
             "info/attributes",
             &spec,
@@ -154,12 +169,11 @@ async fn describe(cache: &Cache, repo: &Path, start: &str) -> Option<Tree> {
     .await?;
     let mut lines = desc.lines();
     let common = Path::new(lines.next()?).canonicalize().ok()?;
-    let hook = Path::new(lines.next()?);
-    match hook.try_exists() {
-        Ok(true) => return None,
-        Ok(false) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotADirectory => {}
-        Err(_) => return None,
+    let hooks = Path::new(lines.next()?);
+    if hooks != Path::new(super::EMPTY_HOOKS_PATH)
+        && hooks.join("post-index-change").try_exists().ok()?
+    {
+        return None;
     }
     let info_attrs = PathBuf::from(lines.next()?);
     let id = lines.next()?.to_owned();
@@ -406,10 +420,10 @@ fn entries(tree: &Tree) -> io::Result<Vec<(SystemTime, String, PathBuf)>> {
     Ok(list)
 }
 
-async fn warm(cache: Cache, generation: String, repo: PathBuf) -> Option<()> {
+async fn warm(cache: Cache, generation: Uuid, repo: PathBuf) -> Option<()> {
     let lock = cache.lock().ok()?;
     lock.try_lock_shared().ok()?;
-    if cache.generation().as_ref() != Some(&generation) {
+    if cache.generation() != Some(generation) {
         return None;
     }
     let tree = describe(&cache, &repo, "HEAD").await?;
@@ -751,6 +765,75 @@ mod tests {
     use crate::git::tests::Repo;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
+    fn test_cache(dir: &Path) -> Cache {
+        Cache {
+            flag: dir.join("fast-worktree-checkout"),
+            root: dir.join("worktree-checkouts"),
+        }
+    }
+
+    #[test]
+    fn checkout_cache_defaults_on_and_remembers_opt_out() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let cache = test_cache(dir.path());
+        let initial = cache.generation().expect("enabled on a fresh Mac");
+        assert!(!cache.flag.exists());
+        cache.set(false).unwrap();
+        let reopened = test_cache(dir.path());
+        assert!(reopened.generation().is_none());
+        reopened.set(true).unwrap();
+        let generation = cache.generation().unwrap();
+        assert_ne!(generation, initial);
+        cache.set(true).unwrap();
+        assert_eq!(cache.generation(), Some(generation));
+        fs::write(&cache.flag, "invalid").unwrap();
+        assert!(cache.generation().is_none());
+    }
+
+    #[test]
+    fn checkout_cache_keeps_legacy_opt_out_until_reenabled() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let cache = test_cache(dir.path());
+        File::create(cache.flag.with_extension("lock")).unwrap();
+        assert!(cache.generation().is_none());
+        cache.set(true).unwrap();
+        assert!(cache.generation().is_some());
+    }
+
+    #[tokio::test]
+    async fn checkout_cache_reuses_untrusted_tree_without_running_hooks() {
+        let repo = Repo::new();
+        let project = repo.path();
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let cache = test_cache(dir.path());
+        let marker = dir.path().join("ran-hook");
+        for name in ["post-index-change", "post-checkout"] {
+            let hook = project.join(".git/hooks").join(name);
+            fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+            fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(!crate::workspace_trust::is_trusted(project));
+        let generation = cache.generation().unwrap();
+        warm(test_cache(dir.path()), generation, project.to_owned())
+            .await
+            .expect("untrusted checkout should warm the cache");
+        let dest = dir.path().join("warm");
+        assert!(
+            use_cache(&cache, project, &dest, Some("bruhs/warm"), "main")
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("README.md")).unwrap(),
+            "hello\n"
+        );
+        assert_eq!(
+            value(&dest, &["status", "--porcelain"]).await.as_deref(),
+            Some("")
+        );
+        assert!(!marker.exists());
+    }
+
     #[tokio::test]
     async fn mac_checkout_cache_matches_git_and_keeps_live_files_private() {
         const NAME: &str="git::checkout_cache::tests::mac_checkout_cache_matches_git_and_keeps_live_files_private";
@@ -806,8 +889,12 @@ mod tests {
         .unwrap();
         fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
         crate::workspace_trust::set_trusted(project, true).unwrap();
-        assert!(!enabled());
-        set_enabled(true).await.unwrap();
+        assert!(enabled());
+        let index_hook = project.join(".git/hooks/post-index-change");
+        fs::write(&index_hook, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&index_hook, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(describe(&cache, project, "main").await.is_none());
+        fs::remove_file(index_hook).unwrap();
         let first = dests.path().join("first");
         super::super::add_worktree(project, "main", &first, "bruhs/cold")
             .await

@@ -11,6 +11,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
+- On macOS, new worktrees reuse cached copies of committed files by default, including in untrusted projects with Git hooks disabled. Turn off **Fast worktree checkout** in Settings → Labs to clear the cache.
+
 - On desktop, check the project and branch above your draft, adjust reasoning effort beside the model, and see what each access mode allows for the selected provider. Thread titles come first in the sidebar. Change summaries show two files up front, with the full list and diff a click away.
 
 - On iPhone, switch models from an idle thread or choose a default for new threads in Settings. The thread context view now lives in the Threads filter. Usage keeps its cost, token and limit reports.
