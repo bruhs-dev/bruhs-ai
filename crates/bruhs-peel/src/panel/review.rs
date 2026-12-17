@@ -463,6 +463,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn panel_turn_diff_working_filters_count_visible_edits_and_remember_marks() {
+        let load = |result: &str| {
+            let mut body = String::new();
+            for (path, value) in [
+                ("src/contest.rs", "winner"),
+                ("src/contest_tests.rs", result),
+                ("tests/fixtures/rules.md", "sample"),
+                ("generated/result.rs", "output"),
+            ] {
+                writeln!(
+                    body,
+                    "diff --git a/{path} b/{path}\n@@ -1 +1 @@\n-old\n+{value}"
+                )
+                .unwrap();
+            }
+            Arc::new(Patch::working("/league", body, 4, false))
+        };
+        let mut panel = Panel::default();
+        panel.patch_loaded(load("draw"));
+        let all = panel.rows.items();
+        assert_eq!(all.len(), 4);
+        assert_eq!(panel.changes.totals, "+4 −4");
+        let fixture = all[2].id;
+        assert!(panel.review_file(fixture, "view"));
+
+        panel.filter_files(Filter::Tests);
+        let [test] = panel.rows.items() else {
+            panic!("expected only the Rust test module");
+        };
+        assert_eq!(&*test.label, "src/contest_tests.rs");
+        let id = test.id;
+        assert_eq!(panel.changes.totals, "+1 −1");
+        assert_eq!(panel.changes.viewed, 0);
+        assert!(!panel.review_file(fixture, "unview"));
+        assert!(panel.review_file(id, "view"));
+
+        panel.filter_files(Filter::Code);
+        assert_eq!(panel.rows.items().len(), 1);
+        assert_eq!(&*panel.rows.items()[0].label, "src/contest.rs");
+        assert_eq!(panel.changes.viewed, 0);
+        panel.filter_files(Filter::Docs);
+        assert_eq!(panel.note, "No doc changes.");
+        assert!(panel.rows.items().is_empty());
+        assert!(panel.document.is_none());
+        assert_eq!(panel.changes.totals, "+0 −0");
+
+        panel.filter_files(Filter::All);
+        assert_eq!(panel.rows.items().len(), 4);
+        assert_eq!(panel.changes.viewed, 2);
+        assert_eq!(panel.changes.totals, "+4 −4");
+        panel.patch_loaded(load("draw"));
+        assert_eq!(panel.changes.viewed, 2);
+        panel.patch_loaded(load("tie"));
+        assert_eq!(panel.changes.viewed, 1);
+        panel.filter_files(Filter::Tests);
+        assert_eq!(panel.changes.viewed, 0);
+        assert!(panel.rows.items()[0].primary_text().contains("Changed"));
+    }
+
+    #[test]
     fn panel_turn_diff_git_review_uses_source_rows_and_counts_skipped_lines() {
         let source = concat!(
             "diff --git a/demo.rs b/demo.rs\n--- a/demo.rs\n+++ b/demo.rs\n",

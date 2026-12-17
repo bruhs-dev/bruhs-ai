@@ -85,19 +85,44 @@ fn dictation_loopback_cancel_insert_and_reopen() {
                         if bytes.len() >= end + 4 + wav.len() {
                             let head = std::str::from_utf8(&bytes[..end]).unwrap();
                             let path = head.lines().next().unwrap();
-                            let route = match calls {
-                                1..=3 | 6 => "POST /dictation?",
-                                4 => "POST /dictation/compatible?remote_model=fixture",
-                                5 => "POST /dictation/cloud/openrouter/transcribe?remote_model=fixture",
+                            let (route, model, language) = match calls {
+                                1 => ("/dictation", None, Some("en")),
+                                2 | 3 => ("/dictation", None, Some("ja")),
+                                4 => ("/dictation/compatible", Some("fixture"), Some("ja")),
+                                5 => (
+                                    "/dictation/cloud/openrouter/transcribe",
+                                    Some("nvidia/parakeet-tdt-0.6b-v3"),
+                                    None,
+                                ),
+                                6 => (
+                                    "/dictation/cloud/openrouter/transcribe",
+                                    Some("cohere/transcribe-2"),
+                                    Some("ja"),
+                                ),
+                                7 => ("/dictation", None, Some("fr")),
                                 _ => panic!("unexpected request"),
                             };
-                            assert!(path.starts_with(route), "{path}");
+                            let target = path
+                                .strip_prefix("POST ")
+                                .unwrap()
+                                .split_once(' ')
+                                .unwrap()
+                                .0;
+                            let url =
+                                reqwest::Url::parse(&format!("http://localhost{target}")).unwrap();
+                            assert_eq!(url.path(), route);
+                            for (key, expected) in [("remote_model", model), ("language", language)]
+                            {
+                                let mut values = url.query_pairs().filter(|(name, _)| name == key);
+                                assert_eq!(
+                                    values.next().map(|(_, v)| v).as_deref(),
+                                    expected,
+                                    "{path}"
+                                );
+                                assert!(values.next().is_none(), "duplicate {key} in {path}");
+                            }
                             if calls > 1 {
-                                for pair in [
-                                    "model=large_v3_turbo",
-                                    "language=fr",
-                                    "silence_filtering=true",
-                                ] {
+                                for pair in ["model=large_v3_turbo", "silence_filtering=true"] {
                                     assert!(path.contains(pair), "{path}");
                                 }
                                 assert!(path.contains(if calls == 2 {
@@ -121,7 +146,7 @@ fn dictation_loopback_cancel_insert_and_reopen() {
             }
             if let Some(status) = child.try_wait().unwrap() {
                 assert!(status.success());
-                assert_eq!(calls, if cfg!(unix) { 6 } else { 5 });
+                assert_eq!(calls, if cfg!(unix) { 7 } else { 6 });
                 break;
             }
             if Instant::now() > deadline {
@@ -214,26 +239,31 @@ async fn configured_routes(root: &std::path::Path) {
     use chat::Recording;
     use serde_json::json;
     let project = root.to_str().unwrap();
-    for destination in [
-        json!("local"),
-        json!("compatible"),
-        json!({"cloud":"openrouter"}),
+    let profile = root.join("desktop-state.json");
+    let mut prefs = json!({
+        "dictation_prefs":{
+            "streaming":true, "language":"ja",
+            "remote_model":"fixture",
+            "model":"large_v3_turbo", "silence_filtering":true,
+            "microphone_order":["Studio","Desk","Studio"],
+            "dictionary":{"Global":["pear"]},
+            "project_dictionaries":{(project):{"Project":["pear"]}}
+        },
+        "text_generation_model":"automatic",
+        "project_defaults":{(project):{"text_generation_model":"local"}}
+    });
+    for (destination, model) in [
+        (json!("local"), ""),
+        (json!("compatible"), ""),
+        (json!({"cloud":"openrouter"}), "nvidia/parakeet-tdt-0.6b-v3"),
+        (json!({"cloud":"openrouter"}), "cohere/transcribe-2"),
     ] {
         let local = destination == "local";
-        let prefs = json!({
-            "dictation_prefs":{
-                "destination":destination, "streaming":true, "language":"fr",
-                "remote_model":"fixture", "openrouter_model":"fixture",
-                "model":"large_v3_turbo", "silence_filtering":true,
-                "microphone_order":["Studio","Desk","Studio"],
-                "dictionary":{"Global":["pear"]},
-                "project_dictionaries":{(project):{"Project":["pear"]}},
-                "cleanup":{"enabled":local}
-            },
-            "text_generation_model":"automatic",
-            "project_defaults":{(project):{"text_generation_model":"local"}}
-        });
-        fs::write(root.join("desktop-state.json"), prefs.to_string()).unwrap();
+        let voice = &mut prefs["dictation_prefs"];
+        voice["destination"] = destination;
+        voice["openrouter_model"] = json!(model);
+        voice["cleanup"] = json!({"enabled":local});
+        fs::write(&profile, prefs.to_string()).unwrap();
         let settings = Preferences::load();
         let input = chat::DictationInput {
             model: "codex/fixture",
@@ -282,6 +312,8 @@ async fn configured_routes(root: &std::path::Path) {
         } else {
             assert!(matches!(result, Speech::Text(text) if text=="green Project"));
         }
+        prefs = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
+        assert_eq!(prefs["dictation_prefs"]["language"], "ja");
     }
 }
 
