@@ -730,6 +730,7 @@ impl Mounted {
                     unreachable!()
                 };
                 session.mount(mtm);
+                session.view().setAccessibilityHidden(false);
                 Widget::Web(session.clone())
             }
             Role::Divider => Widget::Divider(divider::Divider::make(mtm, key)),
@@ -1660,6 +1661,12 @@ impl<M: App> Host<M> {
             self.content = previous.content;
             self.mounted = previous.controls;
             for control in self.mounted.values() {
+                #[cfg(feature = "webview")]
+                if let Widget::Web(page) = &control.widget {
+                    if !page.view().isDescendantOf(&self.content) {
+                        self.content.addSubview(page.view());
+                    }
+                }
                 control.view().setAccessibilityHidden(false);
             }
         }
