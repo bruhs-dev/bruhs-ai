@@ -6,7 +6,7 @@ fn is_test(function: &ItemFn) -> bool {
         let path = attr.path();
         path.is_ident("test")
             || (path.segments.len() == 2
-                && path.segments[0].ident == "tokio"
+                && (path.segments[0].ident == "tokio" || path.segments[0].ident == "gpui")
                 && path.segments[1].ident == "test")
     })
 }
@@ -91,7 +91,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut found = Vec::new();
     candidates(&syn::parse_file(&new)?.items, "", name, &mut found);
     let [(path, source)] = found.as_slice() else {
-        return Err(format!("Expected one #[test] or #[tokio::test] function for {name}").into());
+        return Err(format!(
+            "Expected one #[test], #[tokio::test] or #[gpui::test] function for {name}"
+        )
+        .into());
     };
     let target = destination(&syn::parse_file(&old)?, old.len(), path)?;
     println!(
@@ -112,4 +115,17 @@ fn recognizes_tokio_tests_without_matching_other_attributes() {
     candidates(&file.items, "", "tests::restart", &mut found);
     assert_eq!(found.len(), 1);
     assert_eq!(destination(&file, 0, "restart").unwrap(), found[0].1);
+}
+
+#[test]
+fn recognizes_the_desktop_workflow_test_and_its_original_span() {
+    let source = "#[gpui::test] fn search(cx: &mut gpui::TestAppContext) {}";
+    let file = syn::parse_file(source).unwrap();
+    let mut found = Vec::new();
+    candidates(&file.items, "", "settings::search", &mut found);
+    assert_eq!(found, vec![("search".to_owned(), 0..source.len())]);
+    assert_eq!(
+        destination(&file, source.len(), "search").unwrap(),
+        0..source.len()
+    );
 }
