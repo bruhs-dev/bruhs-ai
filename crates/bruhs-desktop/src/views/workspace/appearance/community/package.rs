@@ -3,7 +3,7 @@ use super::super::{
     vscode,
 };
 use super::{
-    check_license, jsonc, manifest_themes, theme_id, Extension, InstalledTheme, FILE_LIMIT,
+    check_license, jsonc, limits, manifest_themes, theme_id, Extension, InstalledTheme, FILE_LIMIT,
 };
 use serde_json::{Map, Value};
 use std::{
@@ -63,7 +63,7 @@ fn color_layers(zip: &mut Archive<'_>, root: &str) -> Result<Vec<Map<String, Val
     let mut visited = HashSet::new();
     let mut layers = Vec::new();
     loop {
-        if visited.len() >= 8 || !visited.insert(path.clone()) {
+        if visited.len() >= limits::INCLUDE_DEPTH || !visited.insert(path.clone()) {
             return Err("Theme includes are cyclic or nested too deeply.".into());
         }
         let mut document = read_json(zip, &path)?;
@@ -98,17 +98,24 @@ fn check_directory(bytes: &[u8]) -> Result<(), String> {
     let count = u16::from_le_bytes([tail[10], tail[11]]);
     let length = u32::from_le_bytes([tail[12], tail[13], tail[14], tail[15]]) as usize;
     let start = u32::from_le_bytes([tail[16], tail[17], tail[18], tail[19]]) as usize;
-    if count > 5000 || tail[4..8] != [0; 4] || start.checked_add(length) != Some(end) {
+    if usize::from(count) > limits::ENTRIES
+        || tail[4..8] != [0; 4]
+        || start.checked_add(length) != Some(end)
+    {
         return Err("The extension exceeds the supported ZIP directory limits.".into());
     }
     Ok(())
+}
+
+fn inflates_too_far(size: u64, compressed: u64) -> bool {
+    size > compressed.saturating_mul(limits::RATIO)
 }
 
 pub(super) fn convert(ext: &Extension, bytes: &[u8]) -> Result<Vec<Arc<InstalledTheme>>, String> {
     check_directory(bytes)?;
     let mut zip = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| format!("Could not open the extension. {e}"))?;
-    if zip.len() > 5000 {
+    if zip.len() > limits::ENTRIES {
         return Err("The extension contains too many files.".into());
     }
     let mut expanded = 0u64;
@@ -116,9 +123,7 @@ pub(super) fn convert(ext: &Extension, bytes: &[u8]) -> Result<Vec<Arc<Installed
         let entry = zip.by_index_raw(index).map_err(|e| e.to_string())?;
         relative_path(&entry.name().map_err(|e| e.to_string())?, "extension/")?;
         expanded = expanded.saturating_add(entry.size());
-        if expanded > 100 * 1024 * 1024
-            || entry.size() > entry.compressed_size().saturating_mul(200)
-        {
+        if expanded > limits::EXPANDED || inflates_too_far(entry.size(), entry.compressed_size()) {
             return Err("The extension exceeds the supported package limits.".into());
         }
     }
@@ -137,7 +142,7 @@ pub(super) fn convert(ext: &Extension, bytes: &[u8]) -> Result<Vec<Arc<Installed
         );
     }
     let themes = manifest_themes(&manifest)?;
-    if themes.len() > 40 {
+    if themes.len() > limits::THEMES {
         return Err("The extension contains too many themes.".into());
     }
     let id = ext.id.to_lowercase();

@@ -14,19 +14,50 @@ use std::{
     time::Duration,
 };
 
-const FILE_LIMIT: usize = 256 * 1024;
-const PACKAGE_LIMIT: usize = 20 * 1024 * 1024;
-const LICENSES: &[&str] = &[
-    "0BSD",
-    "Apache-2.0",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "CC0-1.0",
-    "ISC",
-    "MIT",
-    "MPL-2.0",
-    "Unlicense",
-];
+use limits::{FILE_LIMIT, LICENSES, PACKAGE_LIMIT};
+
+/// Bounds for reading Open VSX and unpacking a color-theme package.
+///
+/// Measured on 2026-12-17 over the 200 most-downloaded extensions in Open
+/// VSX's Themes category. The 153 that contribute color themes set each
+/// maximum below, and every limit leaves headroom above it. One language
+/// extension that also ships a theme expanded to 315 MB; it is the one
+/// measured package left out on purpose.
+mod limits {
+    /// Registry JSON and each theme file. Largest theme file: 233,708 bytes.
+    pub(super) const FILE_LIMIT: usize = 512 * 1024;
+    /// Downloaded package. Largest: 27.6 MB.
+    pub(super) const PACKAGE_LIMIT: usize = 64 * 1024 * 1024;
+    /// Files in the package. Most: 6,752.
+    pub(super) const ENTRIES: usize = 16_384;
+    /// All files expanded. Largest: 34.0 MB.
+    pub(super) const EXPANDED: u64 = 128 * 1024 * 1024;
+    /// Expanded size per compressed byte. Highest: 25. 100 is the default
+    /// floor of Apache POI's `ZipSecureFile` (minimum inflate ratio 0.01).
+    pub(super) const RATIO: u64 = 100;
+    /// Color themes in one package. Most: 652.
+    pub(super) const THEMES: usize = 1_024;
+    /// Theme files in one `include` chain. Longest: 4.
+    pub(super) const INCLUDE_DEPTH: usize = 16;
+    /// An installed theme is a converted copy kept in the user's library, so
+    /// its license must allow copying, changing and passing on that copy
+    /// without attaching terms to it. These SPDX ids do. File-level copyleft
+    /// (MPL-2.0) and the GPL family attach terms to the converted file, and a
+    /// package that only points at a license file cannot be checked.
+    pub(super) const LICENSES: &[&str] = &[
+        "0BSD",
+        "Apache-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "BSL-1.0",
+        "CC0-1.0",
+        "ISC",
+        "MIT",
+        "MIT-0",
+        "Unlicense",
+        "Zlib",
+    ];
+}
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(10))
