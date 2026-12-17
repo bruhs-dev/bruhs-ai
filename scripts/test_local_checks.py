@@ -151,6 +151,15 @@ class EvidenceTests(unittest.TestCase):
         (self.directory / "test.log").write_text("test result: ok. 3 passed; 0 failed; 0 ignored\n")
         (self.directory / "mobile-targets.log").write_text("Skipping Android target check (fixture).\n")
 
+    def test_gate_records_noisy_and_skipped_performance_workloads(self):
+        self.prepare()
+        (self.directory / "perf-models.log").write_text("target/engineering/report.json\nnoisy hotpaths\n")
+        (self.directory / "perf-peel.log").write_text("skipped Peel unavailable\n")
+        gate.finish(self.directory)
+        report = json.loads((self.directory / "report.json").read_text())
+        self.assertIn("perf-models noisy hotpaths", report["optional_skips"])
+        self.assertIn("perf-peel skipped Peel unavailable", report["optional_skips"])
+
     def test_rejects_stale_dirty_and_interrupted_runs(self):
         self.prepare()
         gate.finish(self.directory)

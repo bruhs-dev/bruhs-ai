@@ -467,21 +467,74 @@ inference requires explicit approval and `--approve-live`.
 
 ### Performance checks
 
+Run on a quiet host with the pinned toolchain. Each run prints a path under
+`target/engineering/perf-*/`. Keep these hardware-specific measurements local.
+The report includes the source revision and pending changes digest, raw
+samples, medians, build identity, thresholds and a `reproduce` command.
+
 ```sh
 python3 scripts/engineering_perf.py hotpaths
+python3 scripts/engineering_perf.py peel
+python3 scripts/engineering_perf.py peel --prove
 python3 scripts/engineering_perf.py desktop
 python3 scripts/engineering_perf.py server --samples 5
 python3 scripts/engineering_perf.py server --samples 5 --baseline perf-ID --max-slowdown 20
 ```
 
-Use the ID printed by an earlier run for that suite on the same quiet
-machine. Each run keeps raw samples and medians. The release workloads
-measure model algorithms, headless GPUI actions, and elapsed time from
-launch to a successful local Workbench API response with resident memory
-at readiness. Server measurements include polling and startup I/O.
-A regression must exceed both the percentage budget and an absolute
-noise floor of 0.05 ms for actions, 5 ms for startup or 1 MiB for memory.
-Treat a failure as a signal to repeat under comparable load.
+`hotpaths` runs six optimized Bruhs model benchmarks. `desktop` measures
+headless GPUI actions. `server` measures elapsed time to a successful local
+Workbench API response and resident memory at readiness, including polling
+and startup I/O.
+
+The [Peel probe](bench/ui-replay/perf.rs) builds the headless library and a
+chat workload with optimized rustc and no native features. Each process warms
+each batch once, then records batch latency and Rust allocation calls
+(including zeroed allocations and reallocations).
+
+| Batch | Work per measurement |
+| --- | --- |
+| Launch | Initialize and drop 512 chat sessions with a transcript and composer |
+| Editing | Apply 1,024 Unicode edits with undo history and update the draft |
+| Scrolling | Resolve 65,536 visible ranges across 10,000 variable-height rows |
+| Streaming | Start a chat session and dispatch 1,024 reply chunks |
+
+These measurements exclude native rendering, process startup, OS allocations
+and provider latency. For a positive control, `peel --prove` runs the same
+binary again with a 50 ms delay in editing. It succeeds only if the normal
+comparison detects an editing slowdown. Proof runs cannot become baselines.
+
+#### Local gate budgets
+
+The full gate runs `hotpaths` and `peel` with five samples each. Warm scrolling
+must always allocate zero times. Other metrics start in reporting mode.
+To enforce a local baseline, use the directory ID from a stable run for the
+same suite. The confirmation repeats the measurements before adopting it.
+
+```sh
+python3 scripts/engineering_perf.py hotpaths --baseline perf-ID --pin
+python3 scripts/engineering_perf.py peel --baseline perf-ID --pin
+```
+
+Both runs need five or more samples and must agree within budget. A successful
+confirmation writes the original ID to `target/engineering/budget-hotpaths`
+or `target/engineering/budget-peel`. The gate never advances a pin. Repeat the
+two runs to replace a pin after a host, toolchain, workload or build settings
+change. Removing the corresponding pin restores reporting mode.
+
+A regression must exceed both 20% and an absolute floor of 0.05 ms for
+action batches, 5 ms for server startup or 1 MiB for resident memory.
+Allocation counts have no absolute tolerance. Timing noise uses the spread
+after trimming one fifth of samples at each end, rounded down. A spread
+above both 10% of the median and the absolute floor flags the metric.
+Any variation in allocation counts is flagged. The gate reports noise
+separately. For a noisy metric, it only reports a regression if the best
+new sample exceeds the worst baseline sample by the full budget. Repeat
+inconclusive runs on an idle machine.
+
+Missing measurements, incompatible pinned baselines, changed sources during
+a run and stable regressions fail the step. A checkout without Peel source,
+manifest dependency or pin records an explicit skip. The gate report lists
+skips and noise under `optional_skips`. See the step logs for run paths.
 
 ## The gate
 
@@ -504,6 +557,7 @@ Missing required checks fail the gate.
 |---|---|
 | `shellcheck`, `actionlint`, `inventory` | Tracked shell scripts at warning severity, workflow lint, performance action discovery |
 | `regressions` | Offline Rust fault injection with named failing tests |
+| `perf-models`, `perf-peel` | Bruhs hotpaths and headless Peel performance budgets |
 | `bench-projects`, `workbench-flow` | Locked metadata for standalone crates, unit tests for SSE, transcription and native parity, isolated server acceptance with a synthetic provider |
 | `desktop-release`, `rustdoc`, `deny` | Release check, workspace docs with warnings denied, dependency policy |
 | `npm-audit` | Registry checks for both npm lockfiles. High or critical reports fail the gate. |

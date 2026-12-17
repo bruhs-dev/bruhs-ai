@@ -124,6 +124,8 @@ if [ "$mode" = full ]; then
   step actionlint actionlint
   step regressions python3 scripts/rust_regressions.py
   step inventory python3 scripts/performance-action-inventory.py --output "$logs/inventory.json"
+  step perf-models python3 scripts/engineering_perf.py hotpaths --gate
+  step perf-peel python3 scripts/engineering_perf.py peel --gate
   step bench-projects bench_projects
   step workbench-flow workbench_checks
   step desktop-release cargo check -p bruhs-desktop --release --locked

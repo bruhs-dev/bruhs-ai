@@ -16,7 +16,7 @@ from local_checks import passed_tests, workspace
 
 GATE = Path("target/gate")
 COMMON = "architecture fmt rust-comments clippy test feature-tests wasm-check node-install site-test site-types mobile mobile-targets bench-check bench-integrity script-tests bench-extra".split()
-EXTRA = "shellcheck actionlint regressions inventory bench-projects workbench-flow desktop-release rustdoc deny npm-audit".split()
+EXTRA = "shellcheck actionlint regressions inventory perf-models perf-peel bench-projects workbench-flow desktop-release rustdoc deny npm-audit".split()
 
 
 def write(path, content):
@@ -49,6 +49,11 @@ def finish(directory):
     tests = passed_tests(directory / "test.log")
     skipped = [line for line in (directory / "mobile-targets.log").read_text().splitlines()
                if line.startswith("Skipping ")]
+    for check in ("perf-models", "perf-peel"):
+        log = directory / f"{check}.log"
+        if log.exists():
+            skipped.extend(f"{check} {line}" for line in log.read_text(errors="replace").splitlines()
+                           if line.startswith(("skipped ", "noisy ")))
     errors = []
     if [step["name"] for step in steps] != expected:
         errors.append("Incomplete gate step list. Check scripts/gate.sh against gate_evidence.py.")
