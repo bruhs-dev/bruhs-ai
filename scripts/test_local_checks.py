@@ -184,7 +184,15 @@ class FocusedCommandTests(unittest.TestCase):
                 self.assertEqual(step["exit"], 0)
                 self.assertEqual(step["passed"], count)
                 if not extra:
-                    self.assertEqual(list(result["steps"]), ["architecture", "fmt", "clippy", "test"])
+                    self.assertEqual(list(result["steps"]), ["architecture", "fmt", "rust-comments", "clippy", "test"])
+
+    def test_regular_checks_stop_at_new_implementation_comments(self):
+        (self.root / "tests/new.rs").write_text("// TODO add case\n")
+        result = self.invoke("-p", "fixture", expected=1)
+        step = result["steps"]["rust-comments"]
+        self.assertEqual(step["exit"], 1)
+        self.assertIn("tests/new.rs:1:", (self.root / step["log"]).read_text())
+        self.assertNotIn("clippy", result["steps"])
 
     def test_fast_builds_only_the_selected_target_with_requested_features(self):
         # Neither --all-targets Clippy nor a package-wide cargo test can pass this fixture.
@@ -199,7 +207,7 @@ class FocusedCommandTests(unittest.TestCase):
             "--features", "reader", "--test", "runtime", "--no-fail-fast", "--", "real_case"]})
         result = self.invoke(*args)
         self.assertEqual(result["mode"], "fast")
-        self.assertEqual(result["skipped"], ["architecture", "fmt", "clippy"])
+        self.assertEqual(result["skipped"], ["architecture", "fmt", "rust-comments", "clippy"])
         self.assertEqual(result["commands"], plan["commands"])
         self.assertEqual(list(result["steps"]), ["test"])
         self.assertEqual(result["steps"]["test"]["passed"], 1)

@@ -141,37 +141,63 @@ fn wrong_passwords_and_changes_fail() {
     ));
 }
 
+fn backup_with_short_final_chunk() -> &'static [u8] {
+    static BACKUP: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    BACKUP.get_or_init(|| sealed(&pattern(chunk() + 10), &full()))
+}
+
 #[test]
-fn short_and_cut_streams_fail() {
-    let c = chunk();
-    let blob = sealed(&pattern(c + 10), &full());
-    // Cut inside the last (short) chunk.
+fn truncated_short_final_chunk_fails_authentication() {
+    let blob = backup_with_short_final_chunk();
     assert!(matches!(
         read_all(&blob[..blob.len() - 1], PW),
         Err(FormatError::WrongPasswordOrDamaged)
     ));
-    // Cut right after the first, non-last chunk.
+}
+
+#[test]
+fn stream_ending_after_nonfinal_chunk_is_truncated() {
+    let blob = backup_with_short_final_chunk();
     assert!(matches!(
-        read_all(&blob[..HEADER_LEN + c + 16], PW),
+        read_all(&blob[..HEADER_LEN + chunk() + 16], PW),
         Err(FormatError::Truncated)
     ));
-    // Nothing after the header.
+}
+
+#[test]
+fn header_without_chunks_is_truncated() {
+    let blob = backup_with_short_final_chunk();
     assert!(matches!(
         read_all(&blob[..HEADER_LEN], PW),
         Err(FormatError::Truncated)
     ));
-    // Part of a header.
+}
+
+#[test]
+fn partial_header_is_truncated() {
+    let blob = backup_with_short_final_chunk();
     assert!(matches!(
         read_all(&blob[..20], PW),
         Err(FormatError::Truncated)
     ));
+}
+
+#[test]
+fn empty_input_is_not_a_backup() {
     assert!(matches!(read_all(b"", PW), Err(FormatError::NotABackup)));
+}
+
+#[test]
+fn zip_signature_is_not_a_backup() {
     assert!(matches!(
         read_all(b"PK\x03\x04", PW),
         Err(FormatError::NotABackup)
     ));
-    // A short last chunk with a byte after it still fails.
-    let mut extra = blob;
+}
+
+#[test]
+fn extra_byte_after_short_final_chunk_is_rejected() {
+    let mut extra = backup_with_short_final_chunk().to_vec();
     extra.push(0);
     assert!(read_all(&extra, PW).is_err());
 }

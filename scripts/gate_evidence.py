@@ -14,7 +14,7 @@ from local_checks import passed_tests, workspace
 
 
 GATE = Path("target/gate")
-COMMON = "architecture fmt clippy test wasm-check node-install site-test site-types mobile mobile-targets bench-check bench-integrity script-tests bench-extra".split()
+COMMON = "architecture fmt rust-comments clippy test wasm-check node-install site-test site-types mobile mobile-targets bench-check bench-integrity script-tests bench-extra".split()
 EXTRA = "shellcheck actionlint regressions inventory bench-projects workbench-flow desktop-release rustdoc deny npm-audit".split()
 
 

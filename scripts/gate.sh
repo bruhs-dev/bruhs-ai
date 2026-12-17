@@ -13,12 +13,21 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 
 mode=full
-if [ "$#" -eq 1 ] && [ "$1" = "--quick" ]; then
-  mode=quick
-elif [ "$#" -ne 0 ]; then
-  echo "usage: scripts/gate.sh [--quick]" >&2
-  exit 2
-fi
+comments=(python3 scripts/rust_comments.py)
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --quick) mode=quick ;;
+    --base)
+      if [ -z "${2:-}" ]; then
+        echo "Supply a Git revision after --base." >&2
+        exit 2
+      fi
+      comments+=(--base "$2")
+      shift ;;
+    *) echo "usage: scripts/gate.sh [--quick] [--base REV]" >&2; exit 2 ;;
+  esac
+  shift
+done
 
 mkdir -p target/gate || exit 1
 logs=$(mktemp -d target/gate/run.XXXXXXXX) || exit 1
@@ -41,6 +50,7 @@ step() {
 
 step architecture python3 scripts/architecture.py
 step fmt cargo fmt --all --check
+step rust-comments "${comments[@]}"
 step clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 # Keep the desktop fixtures independent of a running Bruhs server or capture daemon.
 step test env BRUHS_SERVER_URL=http://127.0.0.1:0 BRUHS_CAPTURE_URL=http://127.0.0.1:0 \

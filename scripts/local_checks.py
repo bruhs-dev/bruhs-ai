@@ -151,9 +151,18 @@ def run(args):
     packages, outside = select(metadata, paths, args.package, args.affected)
     flags = [flag for package in packages for flag in ("-p", package)]
     cargo = ["--offline", "--locked", *flags]
+    comments = [sys.executable, str(Path(__file__).with_name("rust_comments.py"))]
+    if args.base:
+        comments.extend(["--base", args.base])
+    if args.package:
+        for package in metadata["packages"]:
+            if package["name"] in packages and package["id"] in metadata["workspace_members"]:
+                folder = Path(package["manifest_path"]).parent.relative_to(metadata["workspace_root"])
+                comments.extend(["--scope", str(folder)])
     commands = {
         "architecture": [sys.executable, str(Path(__file__).with_name("architecture.py"))],
         "fmt": ["cargo", "fmt", *flags, "--check"],
+        "rust-comments": comments,
         "clippy": ["cargo", "clippy", *cargo, "--all-targets", "--all-features", "--", "-D", "warnings"],
         "test": ["cargo", "test", *cargo, *args.test_flags, "--no-fail-fast",
                  *(["--", args.test] if args.test else [])],

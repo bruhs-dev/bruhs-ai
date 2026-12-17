@@ -78,9 +78,10 @@ scripts/check.sh --affected --base origin/main --plan
 scripts/check.sh -p bruhs-models --test coordination::board --json
 ```
 
-The default checks dependency boundaries, formatting, strict Clippy and tests in the changed workspace
-crates. Use `--affected` to include transitive dependents, including development
-and platform-specific dependencies. Shared toolchain, manifest, lockfile or
+The default checks dependency boundaries, formatting, new Rust comments,
+strict Clippy and tests in the changed workspace crates. Use `--affected` to
+include transitive dependents, including development and platform-specific
+dependencies. Shared toolchain, manifest, lockfile or
 vendored changes select all crates. `--base` compares the named revision directly
 with the working tree. Repeat `-p` to select packages explicitly. `--test` filters
 the whole selection by substring. A run with no passing tests fails.
@@ -93,7 +94,7 @@ standalone benchmarks, tooling and platform validation to the merge gate.
 ### Fast test iterations
 
 Use `--fast` between edits when you know the package and test name. It runs
-only `cargo test`, skipping architecture, formatting and Clippy. Run the
+only `cargo test`, skipping architecture, formatting, comment lint and Clippy. Run the
 usual focused or affected checks when the change is ready for verification.
 
 ```sh
@@ -115,6 +116,30 @@ Fast runs keep the offline lockfile, isolated server URLs, source checks
 and zero-test failure. The report records skipped steps and Cargo's elapsed
 time, including compilation. The same options work with
 `python3 scripts/engineering.py check` and its `--watch` mode.
+
+### New Rust comments
+
+Express implementation intent in names, types, assertions and regression tests.
+For example, give each cut in a backup stream its own named test. New standalone,
+trailing and block comments in first-party Rust fail the check, including private
+docs, commented-out code, TODOs and `WHY:` notes. This includes tests. Keep
+public API docs, legal notices and `// SAFETY:` explanations immediately above
+unsafe operations. Clippy still checks for missing safety explanations.
+
+```sh
+# Populate the offline parser cache once if needed.
+cargo fetch --locked --manifest-path tools/rust-comments/Cargo.toml
+python3 scripts/rust_comments.py
+python3 scripts/rust_comments.py --base HEAD~3
+```
+
+The lint compares the working tree, including untracked files, with the parent
+of the commit that introduced the lint. Earlier comments can stay. To select a
+different comparison, pass `--base REV` to the lint, `scripts/check.sh` or
+`scripts/gate.sh`. Choose a revision before the changes under review. A shallow
+checkout needs that revision locally and an explicit base. Focused checks with
+`-p` limit comment checks to the selected packages. Both gate modes and CI
+check the whole repository, including benchmarks and tools.
 
 ## Rust regression checks
 
@@ -296,7 +321,7 @@ Missing required checks fail the gate.
 
 | Both modes | Coverage |
 |---|---|
-| `architecture`, `fmt`, `clippy`, `test` | Dependency boundaries, workspace formatting, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
+| `architecture`, `fmt`, `rust-comments`, `clippy`, `test` | Dependency boundaries, workspace formatting, new Rust comments, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
 | `wasm-check` | Models and backup on wasm32-unknown-unknown |
 | `node-install`, `site-test`, `site-types`, `mobile` | Installed versions against both lockfiles, site build and tests, Expo reference tests, TypeScript checks for both |
 | `mobile-targets` | iOS simulator lint and Android checks when the corresponding Rust targets are installed. Check this log for skips. Android requires the NDK. |

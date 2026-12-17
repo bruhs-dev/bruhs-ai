@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Install repository-pinned Rust toolchain
         run: rustup toolchain install
@@ -46,6 +47,12 @@ jobs:
           libxcb-xfixes0-dev libwayland-dev libfontconfig1-dev libfreetype6-dev
           libssl-dev libwebkit2gtk-4.1-dev gstreamer1.0-plugins-base
           gstreamer1.0-plugins-good xvfb xauth fonts-dejavu-core mesa-vulkan-drivers
+
+      - name: Rust implementation comments
+        if: runner.os == 'Linux'
+        run: |
+          cargo fetch --locked --manifest-path tools/rust-comments/Cargo.toml
+          python3 scripts/rust_comments.py
 
       - name: Strict native lint
         run: cargo clippy -p bruhs-desktop --all-targets --locked -- -D warnings
