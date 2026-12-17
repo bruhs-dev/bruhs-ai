@@ -7,16 +7,27 @@ pub(super) enum ThemeChoice {
     BuiltIn(ThemeFamily),
     Custom(Arc<InstalledTheme>),
 }
+fn distinguish_preset(name: &str, kind: &str) -> String {
+    if ThemeFamily::ALL
+        .iter()
+        .any(|f| f.label().eq_ignore_ascii_case(name.trim()))
+    {
+        format!("{kind} {name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 impl ThemeChoice {
-    pub(super) fn label(&self) -> &str {
+    pub(super) fn label(&self) -> String {
         match self {
-            Self::BuiltIn(f) => f.label(),
-            Self::Custom(t) => &t.file.name,
+            Self::BuiltIn(f) => f.label().to_owned(),
+            Self::Custom(t) => distinguish_preset(&t.file.name, "Custom"),
         }
     }
     pub(super) fn key(&self) -> String {
         match self {
-            Self::BuiltIn(f) => f.label().into(),
+            Self::BuiltIn(f) => f.picker_key().into(),
             Self::Custom(t) => format!("custom-{}", t.file.id),
         }
     }
@@ -27,10 +38,9 @@ impl ThemeChoice {
         }
     }
     pub(super) fn duplicate(&self) -> ThemeFile {
-        let name = format!("{} copy", self.label().chars().take(43).collect::<String>());
         match self {
             Self::BuiltIn(f) => ThemeFile::seed(
-                &name,
+                &format!("{} copy", f.label()),
                 f.palette(ThemeMode::Light),
                 f.palette(ThemeMode::Dark),
             ),
@@ -297,10 +307,10 @@ impl Workspace {
         cx: &Context<'_, Self>,
     ) -> Stateful<Div> {
         let collection = group.first().filter(|_| group.len() > 1).map(|t| &t.file);
-        let label = collection
+        let collection_label = collection
             .and_then(ThemeFile::collection_label)
-            .unwrap_or(choice.label())
-            .to_string();
+            .map(|name| distinguish_preset(name, "Collection"));
+        let label = collection_label.clone().unwrap_or_else(|| choice.label());
         let key = collection
             .and_then(ThemeFile::collection)
             .map_or_else(|| choice.key(), |id| format!("collection-{id}"));
@@ -393,7 +403,7 @@ impl Workspace {
                 action,
                 choice.clone(),
                 &key,
-                collection.and_then(ThemeFile::collection_label),
+                collection_label.as_deref(),
                 cx,
             )
         })
@@ -432,5 +442,51 @@ impl Workspace {
                     .children(actions),
             )
             .child(swatches)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::library::ThemeLibrary;
+    use super::{distinguish_preset, ThemeChoice, ThemeFamily, ThemeMode};
+
+    #[test]
+    fn theme_preset_names_keep_picker_keys_and_custom_choices_separate() {
+        for (family, key, label) in [
+            (ThemeFamily::Bruhs, "Bruhs", "Bruhs"),
+            (ThemeFamily::Grove, "Grove", "Pandan"),
+            (ThemeFamily::Ocean, "Ocean", "Blueberry"),
+            (ThemeFamily::Ember, "Ember", "Persimmon"),
+            (ThemeFamily::Iris, "Iris", "Mangosteen"),
+        ] {
+            let preset = ThemeChoice::BuiltIn(family);
+            assert_eq!(preset.key(), key);
+            assert_eq!(preset.label(), label);
+            assert_eq!(preset.duplicate().name, format!("{label} copy"));
+            let id = label.to_ascii_lowercase();
+            let custom_id = if family == ThemeFamily::Bruhs {
+                "handmade"
+            } else {
+                id.as_str()
+            };
+            let saved = serde_json::json!({
+                "themes": [{"version":1, "id":custom_id, "name":label, "appearance":"dark",
+                    "colors":{"canvas":"#151921"}}],
+                "dark":custom_id
+            });
+            let library: ThemeLibrary = serde_json::from_value(saved).unwrap();
+            assert_eq!(library.selection(ThemeMode::Dark), Some(custom_id));
+            let installed = library.find(custom_id).unwrap().clone();
+            let custom = ThemeChoice::Custom(installed.clone());
+            assert_eq!(custom.label(), format!("Custom {label}"));
+            assert_eq!(custom.key(), format!("custom-{custom_id}"));
+            assert_eq!(custom.duplicate().name, format!("{label} copy"));
+            assert_eq!(installed.file.name, label);
+            assert_eq!(
+                distinguish_preset(&id, "Collection"),
+                format!("Collection {id}")
+            );
+        }
+        assert_eq!(distinguish_preset("Nightfall", "Custom"), "Nightfall");
     }
 }

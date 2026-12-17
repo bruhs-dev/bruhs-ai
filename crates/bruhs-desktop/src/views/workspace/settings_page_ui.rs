@@ -1445,9 +1445,11 @@ impl Workspace {
                         match hit.selector.as_deref() {
                             Some("desktop-settings-row-themes") => {
                                 let names = theme::ThemeFamily::ALL
-                                    .map(|family| family.label())
+                                    .map(|family| {
+                                        format!("{} {}", family.label(), family.picker_key())
+                                    })
                                     .join(" ");
-                                hit.keywords = format!("color scheme system light dark appearance mode themes palette create add import edit copy customize duplicate export remove {names}").into();
+                                hit.keywords = format!("color scheme system light dark mode themes palette add theme import export duplicate edit copy remove customize create VS Code Open VSX CSS {names}").into();
                             }
                             Some("desktop-settings-row-zoom") => {
                                 hit.keywords = "interface size scale".into()
@@ -3229,6 +3231,38 @@ mod ui_audit_tests {
                 "{viewport}px viewport"
             );
         }
+    }
+
+    #[gpui::test]
+    fn theme_settings_search_finds_current_names_and_previous_choices(cx: &mut TestAppContext) {
+        let (workspace, cx, _, _) = super::super::tests::thread_menu_workspace(cx);
+        workspace.update_in(cx, |ws, window, cx| {
+            ws.open_settings(&super::OpenSettings, window, cx);
+            for query in [
+                "Pandan",
+                "blueberry dark",
+                "PERSIMMON",
+                "light Mangosteen",
+                "Grove",
+                "Ocean",
+                "Ember",
+                "Iris",
+                "theme CSS",
+                "VS Code theme",
+                "Open VSX",
+            ] {
+                ws.settings_search
+                    .update(cx, |input, cx| input.set_value(query, window, cx));
+                ws.refresh_settings_search(cx);
+                assert_eq!(
+                    ws.settings_search_results
+                        .first()
+                        .and_then(|hit| hit.selector.as_deref()),
+                    Some("desktop-settings-row-themes"),
+                    "{query}"
+                );
+            }
+        });
     }
 
     #[gpui::test]

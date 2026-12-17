@@ -35,6 +35,15 @@ impl ThemeFamily {
     pub fn label(self) -> &'static str {
         match self {
             Self::Bruhs => "Bruhs",
+            Self::Grove => "Pandan",
+            Self::Ocean => "Blueberry",
+            Self::Ember => "Persimmon",
+            Self::Iris => "Mangosteen",
+        }
+    }
+    pub fn picker_key(self) -> &'static str {
+        match self {
+            Self::Bruhs => "Bruhs",
             Self::Grove => "Grove",
             Self::Ocean => "Ocean",
             Self::Ember => "Ember",
