@@ -19,7 +19,7 @@ function controls() {
   document.querySelectorAll("[data-mutation]").forEach(n => {n.disabled = (n.dataset.mutation==="terminal_input"&&!terminalSession) || n.dataset.blocked === "true" || !online || sending || !!pendingCommand || !scopes().includes(n.dataset.mutation);});
   const retry = document.querySelector("#retry-command"); if (retry) retry.disabled = !online || sending;
   document.querySelectorAll("[data-scope]").forEach(n=>n.disabled=!online||!scopes().includes(n.dataset.scope));
-  connection.textContent = !token ? (stopped?"Not paired":"Ready to pair") : online ? "Laptop connected" : "Offline · showing last received data";
+  connection.textContent = !token ? (stopped?"Not paired":"Ready to pair") : online ? "Laptop connected" : "Offline. Showing last received data";
   connection.className = online ? "busy" : "muted";
   disconnect.hidden = !token;
 }
@@ -110,7 +110,7 @@ async function sendKey(input) {
 function renderView(next){
   if (next.kind==="threads") {app.append(el("h1","Your desktop threads"),el("p","Read current and future project chats on this device.","muted"),Object.assign(el("section"),{id:"threads"}));}
   else if (next.kind==="terminal") {
-    app.append(button("← Threads",()=>setView({kind:"threads",offset:0})),el("h1",scopes().includes("terminal_input")?"Terminal control":"Active terminal · Read only"),Object.assign(el("pre","Connecting…"),{id:"terminal"}));
+    app.append(button("← Threads",()=>setView({kind:"threads",offset:0})),el("h1",scopes().includes("terminal_input")?"Terminal control":"Active terminal (read only)"),Object.assign(el("pre","Connecting…"),{id:"terminal"}));
     if(scopes().includes("terminal_input"))terminalControls();
   }
   else if (next.kind==="thread") {
@@ -140,7 +140,7 @@ function renderThreads(page) {
   const list=document.querySelector("#threads");if(!list)return;list.replaceChildren();
   if(scopes().includes("terminal"))list.append(button("View active terminal",()=>setView({kind:"terminal"})));
   if(!page.threads.length)list.append(el("p","No project threads on this desktop page.","muted"));
-  for(const thread of page.threads){const b=button("",()=>setView({kind:"thread",id:thread.id} ),"thread");b.append(el("strong",thread.title||"Untitled thread"),el("small",`${thread.project} · ${thread.needs_answer ? "needs answer" : thread.state.replaceAll("_"," ")}`,"muted"));list.append(b);}
+  for(const thread of page.threads){const b=button("",()=>setView({kind:"thread",id:thread.id} ),"thread");b.append(el("strong",thread.title||"Untitled thread"),el("small",`${thread.project}, ${thread.needs_answer ? "needs answer" : thread.state.replaceAll("_"," ")}`,"muted"));list.append(b);}
   const row=el("div",undefined,"row");if(view.offset)row.append(button("First page",()=>setView({kind:"threads",offset:0})));if(page.next_offset!==null)row.append(button("More threads",()=>setView({kind:"threads",offset:page.next_offset})));list.append(row);
 }
 function renderThread(value) {
@@ -153,7 +153,7 @@ function renderThread(value) {
     if(value.laptop_action_required&&!value.question)box.append(el("p","A private action needs the laptop. Credential forms are not shared here.","notice"));
     if(value.queued_prompts)box.append(el("p",`${value.queued_prompts} prompt(s) waiting in the desktop queue.`,"muted"));
     if(value.question)box.append(questionCard(value.thread.id,value.question));
-    if(value.permission){const p=value.permission,card=el("section",undefined,"approval");card.append(el("h2",`Tool approval · ${p.tool}`),el("pre",p.input));
+    if(value.permission){const p=value.permission,card=el("section",undefined,"approval");card.append(el("h2",`Tool approval: ${p.tool}`),el("pre",p.input));
       if(!p.can_allow)card.append(el("p","This review is incomplete. Review and allow it on the laptop; you can deny it here.","muted"));
       const row=el("div",undefined,"row");
       for(const [label,decision] of [["Allow this tool","allow"],["Deny","deny"]]){if(decision==="allow"&&!p.can_allow)continue;const b=button(label,()=>permission(p,decision),decision==="allow"?"primary":"danger");b.dataset.mutation="approve";row.append(b);}card.append(row);box.append(card);
@@ -162,7 +162,7 @@ function renderThread(value) {
   }
   const messagesKey=JSON.stringify(value.messages);
   if(messagesKey!==messageSignature){messageSignature=messagesKey;const list=document.querySelector("#messages");list.replaceChildren();
-    for(const m of value.messages){const article=el("article");article.append(el("h2",`${m.role}${m.streaming?" · live":""}`),el("pre",m.text));
+    for(const m of value.messages){const article=el("article");article.append(el("h2",`${m.role}${m.streaming?", live":""}`),el("pre",m.text));
       if(m.byte_offset||m.full_bytes>new TextEncoder().encode(m.text).length)article.append(button("Read full message",()=>openMessage(m)));
       list.append(article);
     }

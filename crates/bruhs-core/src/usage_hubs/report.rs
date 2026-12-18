@@ -497,7 +497,9 @@ fn windows(v: &Value, provider: &str, account: &str, plan: Option<&str>) -> Vec<
                     "five_hour" => "5-hour".into(),
                     "seven_day" => "Weekly".into(),
                     "monthly_spend" => "Monthly spend".into(),
-                    other => other.replace("seven_day_", "Weekly · "),
+                    other => other
+                        .strip_prefix("seven_day_")
+                        .map_or_else(|| other.to_owned(), |model| format!("Weekly ({model})")),
                 };
             }
         }

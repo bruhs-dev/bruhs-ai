@@ -210,7 +210,7 @@ pub fn source_consumers(id: &str) -> io::Result<Vec<String>> {
     for agent in super::load_config()?.acp {
         for (name, v) in &agent.environment {
             if matches!(v,AcpVariable::OnePassword{source,..} if source==id) {
-                uses.push(format!("{} · {name}", agent.name));
+                uses.push(format!("{} ({name})", agent.name));
             }
         }
     }

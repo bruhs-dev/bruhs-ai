@@ -371,7 +371,7 @@ pub fn source_consumers(source: &str) -> io::Result<Vec<String>> {
     Ok(list()?
         .into_iter()
         .filter(|hub| uses(hub, source))
-        .map(|hub| format!("{} · Hub management key", hub.label))
+        .map(|hub| format!("{} (Hub management key)", hub.label))
         .collect())
 }
 pub(crate) fn unset_source(source: &str) -> io::Result<()> {

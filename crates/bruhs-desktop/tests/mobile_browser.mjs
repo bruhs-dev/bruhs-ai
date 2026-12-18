@@ -70,7 +70,7 @@ try{
   await stage("approval and drafts");
   check(await page.getByText("A private action needs the laptop",{exact:false}).isVisible(),"credential action remains laptop-only");
   await page.getByRole("button",{name:"Allow this tool",exact:true}).click();
-  await page.getByRole("heading",{name:"Tool approval · Read"}).waitFor({state:"detached"});check(true,"exact native approval consumed");
+  await page.getByRole("heading",{name:"Tool approval: Read"}).waitFor({state:"detached"});check(true,"exact native approval consumed");
   await page.locator("#prompt").fill("Draft on first thread");await home(page);await thread(page,"Second native thread");
   check(await page.locator("#prompt").inputValue()==="","phone draft does not cross threads");
   await page.locator("#prompt").fill("Draft on second thread");await home(page);await thread(page);
@@ -111,7 +111,7 @@ try{
   await second.locator("#prompt-status").filter({hasText:"delivery cannot be established"}).waitFor();
   await send(second,"Recovered second tab command");check(true,"stale sequence reconciles and unlocks second tab");
   await stage("offline recovery");
-  await context.setOffline(true);await page.getByText("Offline · showing last received data",{exact:true}).waitFor();
+  await context.setOffline(true);await page.getByText("Offline. Showing last received data",{exact:true}).waitFor();
   check(await page.getByRole("button",{name:"Send prompt",exact:true}).isDisabled(),"offline disables mutation controls");
   check(await page.getByText(/Live update from actual native ChatView/).count()>0,"offline retains marked stale snapshot");
   await context.setOffline(false);await page.getByText("Laptop connected",{exact:true}).waitFor();check(true,"reconnect resnapshots native state");
