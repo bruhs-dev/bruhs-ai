@@ -422,14 +422,25 @@ impl History {
                 message.duration_ms,
             );
             let label = turn_fold_label(elapsed, message.stopped);
+            let chevron = appearance::overlay(
+                Rgb::from_hex(prose.palette.surface[0]),
+                Rgb::from_hex(prose.palette.text[4]),
+                70,
+            );
             line(
                 buffer,
-                &format!("{label} {}", if expanded { "⌄" } else { "›" }),
+                &label,
                 row,
                 Paragraph {
                     inset: ACTIVITY_INSET,
                     line_height: ROW_HEIGHT,
                     after: FOLD_AFTER,
+                    decoration: Some(TextDecoration::Disclosure {
+                        color: chevron,
+                        gap: 4,
+                        size: 12,
+                        open: expanded,
+                    }),
                     ..Paragraph::default()
                 },
                 Some(toggle(&label)),
@@ -1014,6 +1025,19 @@ mod tests {
         text.text()
     }
 
+    fn fold_open(ui: &Session<Sidebar>) -> Option<bool> {
+        let Control::Document { text, .. } = &ui.node("reply").expect("visible reply").control
+        else {
+            panic!("expected transcript")
+        };
+        text.runs()
+            .iter()
+            .find_map(|run| match run.paragraph?.decoration? {
+                TextDecoration::Disclosure { open, .. } => Some(open),
+                _ => None,
+            })
+    }
+
     #[test]
     fn sidebar_loads_the_desktop_compatibility_fixture_and_restores_message_states() {
         let bytes =
@@ -1026,8 +1050,13 @@ mod tests {
         assert!(model.threads.values().all(|t| t.reply.text.get().is_none()));
         let mut ui = Session::new(model, 1280., 800.);
         let original = transcript(&ui);
-        assert_eq!(original, "hello\n\nWorked for 1.5s ›\nHi! Running a command.\n\npartial\nStopped\nProvider error");
+        assert_eq!(
+            original,
+            "hello\n\nWorked for 1.5s\nHi! Running a command.\n\npartial\nStopped\nProvider error"
+        );
+        assert_eq!(fold_open(&ui), Some(false));
         assert!(toggle_activity(&mut ui));
+        assert_eq!(fold_open(&ui), Some(true));
         let expanded = transcript(&ui);
         assert!(
             expanded.contains(
@@ -1035,7 +1064,10 @@ mod tests {
             ),
             "{expanded}"
         );
-        assert!(expanded.contains("Worked for 1.5s ⌄"), "{expanded}");
+        assert!(
+            expanded.starts_with("hello\n\nWorked for 1.5s\nThought process"),
+            "{expanded}"
+        );
         assert!(toggle_activity(&mut ui));
         assert_eq!(transcript(&ui), original);
         assert!(ui.model().threads["thread-b"].reply.text.get().is_none());

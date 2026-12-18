@@ -132,6 +132,30 @@ pub(super) struct Live {
     last_queue_key: u64,
 }
 
+pub(crate) fn disabled_send_button(height: u16) -> View<Action> {
+    use crate::{appearance, icons};
+    use peel::{ControlStyle, Rgb, TextStyle};
+    let theme = appearance::theme();
+    let fill = Rgb::from_hex(appearance::prose().palette.accent[4]);
+    button("send", action_label(ComposerAction::Send), Action::Submit)
+        .enabled(false)
+        .width(height)
+        .height(height)
+        .background(appearance::overlay(theme.surface, fill, 30))
+        .corner_radius(height / 2)
+        .control_style(ControlStyle {
+            text: TextStyle {
+                foreground: Some(appearance::overlay(theme.surface, theme.window, 30)),
+                ..appearance::small_action()
+            },
+            icon_only: true,
+            svg: Some(appearance::icon(icons::ARROW_UP, "").bytes),
+            svg_size: Some(16),
+            accessibility_label: Some("Send message".into()),
+            ..Default::default()
+        })
+}
+
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
 /// selected project. Each turn carries its own model and options.
 pub fn desktop(
@@ -628,10 +652,13 @@ impl Live {
                 theme.window,
             )
         };
-        let background = if enabled {
-            fill
+        let (background, ink) = if enabled {
+            (fill, ink)
         } else {
-            appearance::overlay(theme.surface, fill, 30)
+            (
+                appearance::overlay(theme.surface, fill, 30),
+                appearance::overlay(theme.surface, ink, 30),
+            )
         };
         let name = if send {
             "Send message"

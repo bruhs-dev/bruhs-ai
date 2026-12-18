@@ -191,9 +191,10 @@ impl Sidebar {
             Action::Prompt(action),
         );
         trigger_style.accessibility_label = Some(title);
+        let chip = cfg!(target_os = "macos") && !compact;
         if cfg!(target_os = "macos") {
             let bookmark = crate::appearance::icon(crate::icons::BOOKMARK, "").bytes;
-            if native_files {
+            if chip || native_files {
                 trigger_style.svg = Some(bookmark);
                 trigger_style.svg_size = Some(12);
                 trigger_style.icon_only = true;
@@ -242,11 +243,7 @@ impl Sidebar {
         }
         let left;
         if cfg!(target_os = "macos") {
-            let (width, chip_height) = if native_files && !compact {
-                (30, 24)
-            } else {
-                (height, height)
-            };
+            let (width, chip_height) = if chip { (30, 24) } else { (height, height) };
             controls.push(trigger.width(width).height(chip_height));
             if count > 0 && pane_width - f64::from(file_width + mic_width) >= 350. {
                 controls.push(
@@ -278,19 +275,25 @@ impl Sidebar {
         } else {
             None
         };
-        let submit = self.live.as_ref().map(|live| {
-            self.mention_button(height)
-                .or_else(|| self.local_button(height))
-                .unwrap_or_else(|| live.button(&self.threads[&self.current], height, tight))
-        });
+        let submit = match &self.live {
+            Some(live) => Some(
+                self.mention_button(height)
+                    .or_else(|| self.local_button(height))
+                    .unwrap_or_else(|| live.button(&self.threads[&self.current], height, tight)),
+            ),
+            None if chip => Some((crate::chat::disabled_send_button(height), height)),
+            None => None,
+        };
         let gap = if cfg!(target_os = "macos") { 8 } else { 0 };
         let left = if split { 0 } else { left + file_width };
         let trailing = u16::from(native_files && mic_width != 0);
+        let offline = self.live.is_none() && submit.is_some();
+        let lead = if offline { 9 + height + 6 } else { gap };
         let reserved =
-            left + mic_width + trailing + submit.as_ref().map_or(0, |(_, width)| width + gap);
+            left + mic_width + trailing + submit.as_ref().map_or(0, |(_, width)| width + lead);
         self.model_controls(&mut controls, height, pane_width, reserved);
         if let Some((button, _)) = submit {
-            controls.push(spacer().width(gap));
+            controls.push(spacer().width(lead));
             if let Some(voice) = self.dictation() {
                 use crate::chat::DictationCommand::Start;
                 let title = voice.label;
@@ -318,14 +321,14 @@ impl Sidebar {
                 controls.push(spacer().width(mic_gap));
             }
             controls.push(button);
-            controls.push(spacer().width(11 + trailing));
+            controls.push(spacer().width(if offline { 12 } else { 11 + trailing }));
         }
         let footer = row(controls).gap(0);
         if let Some(top) = top {
             column([top, footer.height(height)])
                 .gap(4)
                 .height(height * 2 + 4)
-        } else if native_files && !compact {
+        } else if chip {
             footer.center_items().height(height + 1)
         } else {
             footer.height(height)

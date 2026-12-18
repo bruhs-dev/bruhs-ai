@@ -2318,12 +2318,22 @@ mod tests {
         assert_eq!(inner.bounds.height, outer.bounds.height - 2.);
         assert_eq!(draft.y, outer.bounds.y + 1.);
         let bookmark = ui.node("stash").unwrap().bounds;
-        assert_eq!(bookmark.x, outer.bounds.x + 12.);
-        assert_eq!(bookmark.y, draft.y + draft.height);
+        assert_eq!(
+            (bookmark.x, bookmark.width, bookmark.height),
+            (outer.bounds.x + 12., 30., 24.)
+        );
+        assert_eq!(bookmark.y, draft.y + draft.height + 4.5);
         assert_eq!(
             bookmark.y + bookmark.height,
-            outer.bounds.y + outer.bounds.height - 13.
+            outer.bounds.y + outer.bounds.height - 13. - 4.5
         );
+        let send = ui.node("send").unwrap().bounds;
+        assert_eq!((send.width, send.height), (32., 32.));
+        assert_eq!(
+            send.x + send.width,
+            outer.bounds.x + outer.bounds.width - 13.
+        );
+        assert!(!ui.input("send", Input::Activate));
         assert_eq!(
             ui.node("hero").unwrap().control.name(),
             tokens::CHAT_HERO_GENERAL

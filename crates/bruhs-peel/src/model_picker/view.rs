@@ -32,9 +32,7 @@ impl Sidebar {
         let provider = AgentProvider::for_model(&selection.id);
         let original = cfg!(target_os = "macos") && provider == AgentProvider::Claude;
         let mark: Option<&'static [u8]> = match provider {
-            AgentProvider::Claude => Some(include_bytes!(
-                "../../../bruhs-desktop/assets/logos/claude.svg"
-            )),
+            AgentProvider::Claude => Some(appearance::claude_mark_in_link_color()),
             AgentProvider::Codex => Some(include_bytes!(
                 "../../../bruhs-desktop/assets/logos/openai.svg"
             )),
@@ -89,13 +87,6 @@ impl Sidebar {
                         ..Default::default()
                     }),
             );
-        }
-        if fitted && self.live.is_none() {
-            let used = width + gap + effort_width;
-            let actions = 2 * (32 + 8) + 11;
-            if budget >= f64::from(used + actions) {
-                controls.push(peel::spacer().width(actions));
-            }
         }
     }
 }

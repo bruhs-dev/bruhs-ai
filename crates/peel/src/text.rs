@@ -63,6 +63,14 @@ pub struct Paragraph {
     pub before: u16,
     pub after: u16,
     pub decoration: Option<TextDecoration>,
+    /// A list marker's gap on Apple hosts. In a hanging first line, a
+    /// leading tab right-aligns the marker to end this many points before
+    /// the inset, and the next tab starts the item's text at the inset.
+    pub marker_gap: Option<u16>,
+    /// Points of horizontal padding inside the background of each run that
+    /// has its own, as an inline code chip has. AppKit draws the padding;
+    /// other hosts keep the background tight around the text.
+    pub run_padding: u16,
 }
 
 /// A noninteractive backdrop or trailing rule for a single styled run.
@@ -80,6 +88,15 @@ pub enum TextDecoration {
     Rule {
         color: crate::Rgb,
         gap: u16,
+    },
+    /// A chevron after the run's last line, pointing right when closed and
+    /// down when open, drawn in a square of `size` points. It is not part of
+    /// the text, so it is never copied or read aloud.
+    Disclosure {
+        color: crate::Rgb,
+        gap: u16,
+        size: u16,
+        open: bool,
     },
 }
 

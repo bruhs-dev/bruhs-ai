@@ -26,6 +26,10 @@ pub struct Layout {
     pub gap: u16,
     pub item_gap: u16,
     pub list_indent: u16,
+    /// Points between a list marker's end and its item's text on Apple hosts.
+    pub marker_gap: u16,
+    /// Horizontal points inside an inline code chip on each side.
+    pub chip_padding: u16,
     pub marker: Rgb,
     pub chip: Rgb,
     pub code: CodePanel,
@@ -88,6 +92,7 @@ impl Layout {
             inset: self.inset + indent,
             end_inset: self.end_inset,
             line_height: self.line_height,
+            run_padding: self.chip_padding,
             ..Paragraph::default()
         }
     }
@@ -185,18 +190,25 @@ impl Prose {
                     if index > 0 {
                         self.gap(out, layout.item_gap.max(1));
                     }
+                    let tabbed = cfg!(any(target_os = "macos", target_os = "ios"));
                     out.set_paragraph(Some(Paragraph {
                         first_line_inset: Some(indent),
+                        marker_gap: tabbed.then_some(layout.marker_gap),
                         ..layout.paragraph(indent + layout.list_indent)
                     }));
                     let label = match (item.task, start) {
-                        (Some(true), _) => "☑ ".to_owned(),
-                        (Some(false), _) => "☐ ".to_owned(),
+                        (Some(true), _) => "☑".to_owned(),
+                        (Some(false), _) => "☐".to_owned(),
                         (None, Some(number)) => format!(
-                            "{}. ",
+                            "{}.",
                             number.saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
                         ),
-                        (None, None) => "• ".to_owned(),
+                        (None, None) => "•".to_owned(),
+                    };
+                    let label = if tabbed {
+                        format!("\t{label}\t")
+                    } else {
+                        format!("{label} ")
                     };
                     out.push_styled(&label, marker);
                     let mut first = true;

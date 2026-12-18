@@ -4,7 +4,8 @@ use objc2::{rc::Retained, sel, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSRange, NSString};
 use objc2_ui_kit::{
-    NSObjectUIAccessibility, UIButton, UIButtonType, UITextInput, UITextView, UIView,
+    NSObjectUIAccessibility, UIButton, UIButtonType, UIImage, UIImageView, UITextInput, UITextView,
+    UIView, UIViewContentMode,
 };
 use std::cell::RefCell;
 
@@ -12,6 +13,7 @@ use std::cell::RefCell;
 pub(super) struct Anchors {
     controls: RefCell<Vec<Retained<UIButton>>>,
     fills: RefCell<Vec<Retained<UIView>>>,
+    marks: RefCell<Vec<Retained<UIImageView>>>,
     labels: RefCell<Vec<Retained<UIView>>>,
 }
 
@@ -100,7 +102,9 @@ impl Anchors {
         drop(labels);
         if layout_changed {
             let mut fills = self.fills.borrow_mut();
+            let mut marks = self.marks.borrow_mut();
             let mut used = 0;
+            let mut marked = 0;
             let spans = crate::text::decorated_spans(&text.suffix_runs(0));
             for (range, p) in spans {
                 let Some(decoration) = p.decoration else {
@@ -110,6 +114,41 @@ impl Anchors {
                 let (Some(first), Some(last)) = (caret(range.start), caret(end)) else {
                     continue;
                 };
+                if let TextDecoration::Disclosure {
+                    color,
+                    gap,
+                    size,
+                    open,
+                } = decoration
+                {
+                    let size = f64::from(size);
+                    let frame = CGRect::new(
+                        CGPoint::new(
+                            last.origin.x + f64::from(gap),
+                            last.origin.y + (last.size.height - size) * 0.5,
+                        ),
+                        CGSize::new(size, size),
+                    );
+                    if marked == marks.len() {
+                        let mark = UIImageView::new(view.mtm());
+                        mark.setUserInteractionEnabled(false);
+                        mark.setContentMode(UIViewContentMode::ScaleAspectFit);
+                        view.addSubview(&mark);
+                        marks.push(mark);
+                    }
+                    let mark = &marks[marked];
+                    let name = if open {
+                        "chevron.down"
+                    } else {
+                        "chevron.right"
+                    };
+                    mark.setImage(UIImage::systemImageNamed(&NSString::from_str(name)).as_deref());
+                    // SAFETY: UIImageView retains the color for template rendering.
+                    unsafe { mark.setTintColor(Some(&super::color(color))) };
+                    mark.setFrame(frame);
+                    marked += 1;
+                    continue;
+                }
                 let (frame, color, radius, border) = match decoration {
                     TextDecoration::Rule { color, gap } => {
                         let x = last.origin.x + f64::from(gap);
@@ -151,6 +190,7 @@ impl Anchors {
                             border,
                         )
                     }
+                    TextDecoration::Disclosure { .. } => continue,
                 };
                 if used == fills.len() {
                     let fill = UIView::new(view.mtm());
@@ -172,6 +212,9 @@ impl Anchors {
                 used += 1;
             }
             for old in fills.drain(used..) {
+                old.removeFromSuperview();
+            }
+            for old in marks.drain(marked..) {
                 old.removeFromSuperview();
             }
         }

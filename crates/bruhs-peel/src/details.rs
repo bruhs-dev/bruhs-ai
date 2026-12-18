@@ -660,7 +660,7 @@ mod tests {
         assert!(!ui.input("detail-children", Input::Open(4)));
         assert!(ui.input("detail-children", Input::Open(1)));
         assert_eq!(ui.model().current, "c");
-        assert!(ui.node("send").is_none());
+        assert!(!ui.input("send", Input::Activate));
         assert!(ui.input("details-toggle", Input::Activate));
         assert_eq!(
             ui.node("detail-parent").unwrap().control.name(),

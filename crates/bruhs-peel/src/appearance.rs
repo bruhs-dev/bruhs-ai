@@ -342,6 +342,8 @@ pub fn transcript() -> Prose {
             gap: 8,
             item_gap: 5,
             list_indent: 18,
+            marker_gap: 5,
+            chip_padding: 8,
             marker: Rgb::from_hex(palette.text[4]),
             chip: overlay(Rgb::from_hex(palette.surface[0]), ink, 5),
             code: bruhs_ui::text::CodePanel {
@@ -452,6 +454,25 @@ pub fn icon(path: &str, alt: &'static str) -> peel::SvgIcon {
         bytes: bruhs_ui::icons::load(path).expect("embedded Bruhs icon"),
         alt,
     }
+}
+
+pub(crate) fn claude_mark_in_link_color() -> &'static [u8] {
+    use std::cell::RefCell;
+    thread_local! {
+        static MARKS: RefCell<Vec<(Rgb, &'static [u8])>> = const { RefCell::new(Vec::new()) };
+    }
+    let ink = Rgb::from_hex(prose().palette.accent[3]);
+    MARKS.with_borrow_mut(|cache| {
+        if let Some(&(_, bytes)) = cache.iter().find(|(color, _)| *color == ink) {
+            return bytes;
+        }
+        let Rgb(r, g, b) = ink;
+        let svg = include_str!("../../bruhs-desktop/assets/logos/claude.svg")
+            .replace("#D97757", &format!("#{r:02X}{g:02X}{b:02X}"));
+        let bytes: &'static [u8] = Box::leak(svg.into_bytes().into_boxed_slice());
+        cache.push((ink, bytes));
+        bytes
+    })
 }
 
 pub use bruhs_ui::controls::overlay;
