@@ -56,7 +56,7 @@
 1089 crates/bruhs-desktop/src/views/usage.rs
 1305 crates/bruhs-desktop/src/views/usage/history.rs
 1316 crates/bruhs-desktop/src/views/usage/pricing.rs
-5024 crates/bruhs-desktop/src/views/workspace.rs
+2834 crates/bruhs-desktop/src/views/workspace.rs
 1351 crates/bruhs-desktop/src/views/workspace/appearance/editor.rs
 1734 crates/bruhs-desktop/src/views/workspace/apps_settings.rs
 1081 crates/bruhs-desktop/src/views/workspace/apps_settings/inbox.rs
@@ -65,6 +65,7 @@
 2596 crates/bruhs-desktop/src/views/workspace/calendar_ui.rs
 1999 crates/bruhs-desktop/src/views/workspace/connected_inbox.rs
 2137 crates/bruhs-desktop/src/views/workspace/connected_inbox/live_tests.rs
+1462 crates/bruhs-desktop/src/views/workspace/construct.rs
 1280 crates/bruhs-desktop/src/views/workspace/crew_ui.rs
 1082 crates/bruhs-desktop/src/views/workspace/import_ui.rs
 2421 crates/bruhs-desktop/src/views/workspace/inbox_ui.rs
