@@ -510,6 +510,57 @@ fn background_inset_keeps_the_entire_hit_target_even_when_the_fill_collapses() {
 }
 
 #[test]
+fn square_edges_join_stacked_rounded_fills_into_one_card() {
+    struct Section;
+    impl App for Section {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            let fill = Rgb(30, 25, 20);
+            column([
+                spacer()
+                    .height(40)
+                    .background(fill)
+                    .corner_radius(14)
+                    .square_corners(false, true),
+                spacer()
+                    .height(40)
+                    .background(fill)
+                    .corner_radius(14)
+                    .square_corners(true, false),
+                spacer().height(10).background(fill).corner_radius(14),
+                spacer()
+                    .height(8)
+                    .background(fill)
+                    .corner_radius(14)
+                    .square_corners(true, true),
+            ])
+            .gap(0)
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let ui = Session::new(Section, 100., 98.);
+    let painted: Vec<_> = ui
+        .backgrounds()
+        .iter()
+        .flat_map(peel::Background::layers)
+        .map(|fill| (fill.bounds.y, fill.bounds.height, fill.radius))
+        .collect();
+    assert_eq!(
+        painted,
+        [
+            (0., 40., 14),
+            (26., 14., 0),
+            (40., 40., 14),
+            (40., 14., 0),
+            (80., 10., 14),
+            (90., 8., 14),
+            (90., 8., 0),
+            (90., 8., 0),
+        ]
+    );
+}
+
+#[test]
 fn prepare_view_runs_before_dialog_selection_on_initial_layout_resize_and_action() {
     struct Adaptive {
         wide: bool,

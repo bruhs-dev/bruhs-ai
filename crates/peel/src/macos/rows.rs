@@ -200,10 +200,12 @@ impl Target {
         let common = prior.min(count);
         let heights_moved = (previous.has_variable_cells() || next.has_variable_cells())
             && (0..common).any(|i| previous.cell_height_at(i) != next.cell_height_at(i));
+        let cards_moved = (0..common).any(|i| previous.card_at(i) != next.card_at(i));
         if prior != previous.items().len()
             || (common > 0
                 && (height_changed
                     || heights_moved
+                    || cards_moved
                     || previous.check_style.is_some() != next.check_style.is_some()))
         {
             table.reloadData();
@@ -526,15 +528,44 @@ impl Target {
 
 objc2::define_class!(
     // SAFETY: AppKit maintains the row's interaction and accessibility state.
-    // The override only draws the selected background inside the row bounds.
+    // The overrides only draw the card and selected background inside the row bounds.
     #[unsafe(super=NSTableRowView)]
     #[thread_kind=MainThreadOnly]
     #[name="PeelTableRow"]
-    #[ivars=(crate::Rgb, bool, std::cell::Cell<f64>)]
+    #[ivars=(crate::Rgb, bool, std::cell::Cell<f64>, std::cell::Cell<Option<crate::CardSegment>>)]
     struct TableRow;
     impl TableRow {
+        #[unsafe(method(drawBackgroundInRect:))]
+        fn background(&self, dirty:NSRect) {
+            let Some(card) = self.ivars().3.get() else {
+                // SAFETY: Forwards the same rectangle to NSTableRowView's own drawing.
+                unsafe { objc2::msg_send![super(self), drawBackgroundInRect: dirty] }
+                return;
+            };
+            let outer = self.card_bounds();
+            let style = card.style;
+            let square = crate::SquareEdges { top: !card.first, bottom: !card.last };
+            fill_flipped(outer, style.radius, square, style.ring);
+            let inner = card_inner(outer, card);
+            fill_flipped(inner, style.radius.saturating_sub(1), square, style.fill);
+            if !card.last {
+                fill_flipped(
+                    crate::Rect { y: inner.y + inner.height, height: 1., ..inner },
+                    0,
+                    crate::SquareEdges::default(),
+                    style.divider,
+                );
+            }
+        }
+
         #[unsafe(method(drawSelectionInRect:))]
         fn selection(&self, _dirty:NSRect) {
+            if let Some(card) = self.ivars().3.get() {
+                let square = crate::SquareEdges { top: !card.first, bottom: !card.last };
+                let inner = card_inner(self.card_bounds(), card);
+                fill_flipped(inner, card.style.radius.saturating_sub(1), square, self.ivars().0);
+                return;
+            }
             let size = self.bounds().size;
             let bottom = if self.ivars().1 { 1. } else { 5. };
             let flipped_section_band = self.ivars().2.get();
@@ -557,11 +588,58 @@ objc2::define_class!(
     }
 );
 
+impl TableRow {
+    fn card_bounds(&self) -> crate::Rect {
+        let size = self.bounds().size;
+        let band = self.ivars().2.get();
+        crate::Rect {
+            x: 0.,
+            y: band,
+            width: size.width,
+            height: (size.height - band).max(0.),
+        }
+    }
+}
+
+fn card_inner(outer: crate::Rect, card: crate::CardSegment) -> crate::Rect {
+    let top = if card.first { 1. } else { 0. };
+    crate::Rect {
+        x: outer.x + 1.,
+        y: outer.y + top,
+        width: (outer.width - 2.).max(0.),
+        height: (outer.height - top - 1.).max(0.),
+    }
+}
+
+fn fill_flipped(bounds: crate::Rect, radius: u16, square: crate::SquareEdges, color: crate::Rgb) {
+    let fill = crate::Background {
+        scroll: None,
+        bounds,
+        color,
+        radius,
+        drop_list: None,
+        ring: None,
+        square,
+    };
+    for layer in fill.layers() {
+        let b = layer.bounds;
+        style::color(layer.color).setFill();
+        let rect = NSRect::new(NSPoint::new(b.x, b.y), NSSize::new(b.width, b.height));
+        if layer.radius == 0 {
+            NSRectFill(rect);
+        } else {
+            let radius = f64::from(layer.radius).min(b.width / 2.).min(b.height / 2.);
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
+        }
+    }
+}
+
 pub(super) fn row(
     table: &NSTableView,
     selection: crate::Rgb,
     outlined: bool,
     header: u16,
+    card: Option<crate::CardSegment>,
 ) -> Retained<NSTableRowView> {
     let id = if outlined {
         ns_string!("PeelOutlinedRow")
@@ -572,6 +650,7 @@ pub(super) fn row(
     if let Some(reused) = unsafe { table.makeViewWithIdentifier_owner(id, None) } {
         let row: Retained<TableRow> = reused.downcast().expect("Peel table row");
         row.ivars().2.set(f64::from(header));
+        row.ivars().3.set(card);
         row.setNeedsDisplay(true);
         return row.into_super();
     }
@@ -579,6 +658,7 @@ pub(super) fn row(
         selection,
         outlined,
         std::cell::Cell::new(f64::from(header)),
+        std::cell::Cell::new(card),
     ));
     // SAFETY: TableRow inherits NSTableRowView's designated initializer.
     let view: Retained<TableRow> =

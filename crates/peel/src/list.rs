@@ -234,6 +234,26 @@ struct Cells {
     measure: Option<Measurements>,
     layout: Arc<Layout>,
     header: Option<fn(&Item) -> u16>,
+    card: Option<CardStyle>,
+}
+
+/// A grouped section drawn behind template cells: each run of rows that
+/// starts at a header band joins into one rounded card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardStyle {
+    pub fill: crate::Rgb,
+    pub ring: crate::Rgb,
+    pub divider: crate::Rgb,
+    pub radius: u16,
+}
+
+/// The part of a card one row draws. The first row draws the top ring and
+/// corners, the last the bottom ones; every other row ends in a divider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardSegment {
+    pub style: CardStyle,
+    pub first: bool,
+    pub last: bool,
 }
 
 struct Measurements {
@@ -320,6 +340,7 @@ impl Rows {
             measure: None,
             layout: Arc::new(layout),
             header: None,
+            card: None,
         }));
         self
     }
@@ -337,6 +358,7 @@ impl Rows {
         self.cells = Some(Arc::new(Cells {
             height: estimate.max(1),
             header: None,
+            card: None,
             measure: Some(Measurements {
                 measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -361,12 +383,53 @@ impl Rows {
             height: cells.height,
             layout: cells.layout.clone(),
             header: Some(header),
+            card: cells.card,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
             }),
         }));
         self
+    }
+
+    /// Draw each section as a card behind its cells, below the header bands.
+    /// AppKit draws the selection inside the card; other hosts keep their
+    /// own row backgrounds. Requires a cell template set earlier.
+    ///
+    /// # Panics
+    /// Without a cell template.
+    pub fn with_cards(mut self, style: CardStyle) -> Self {
+        let cells = self.cells.take().expect("with_cards needs a cell template");
+        self.cells = Some(Arc::new(Cells {
+            height: cells.height,
+            layout: cells.layout.clone(),
+            header: cells.header,
+            card: Some(style),
+            measure: cells.measure.as_ref().map(|m| Measurements {
+                measure: m.measure,
+                values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
+            }),
+        }));
+        self
+    }
+
+    pub fn has_cards(&self) -> bool {
+        self.cells.as_ref().is_some_and(|c| c.card.is_some())
+    }
+
+    /// The card part a row draws; `None` without cards or past the end.
+    pub fn card_at(&self, index: usize) -> Option<CardSegment> {
+        let style = self.cells.as_ref()?.card?;
+        let count = self.items().len();
+        if index >= count {
+            return None;
+        }
+        let starts = |i: usize| i == 0 || self.header_height_at(i) > 0;
+        Some(CardSegment {
+            style,
+            first: starts(index),
+            last: index + 1 == count || starts(index + 1),
+        })
     }
 
     /// Height of the section band at the top of a row; zero without one.
@@ -492,6 +555,7 @@ impl Rows {
                 height: cells.height,
                 layout: cells.layout.clone(),
                 header: cells.header,
+                card: cells.card,
                 measure: Some(Measurements {
                     measure: heights.measure,
                     values: (0..rows.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -522,6 +586,7 @@ impl Rows {
                     height: cells.height,
                     layout: cells.layout.clone(),
                     header: cells.header,
+                    card: cells.card,
                     measure: Some(Measurements {
                         measure: heights.measure,
                         values: indices

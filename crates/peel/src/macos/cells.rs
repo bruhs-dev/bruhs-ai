@@ -66,13 +66,18 @@ pub(super) fn render(
     } else {
         0.
     };
+    let gutter = if target.ivars().rows.borrow().has_cards() {
+        0.
+    } else {
+        super::rows::SCROLLER_INSET
+    };
     let mut fills = cell.ivars().borrow_mut();
     fills.clear();
     let mut supported = true;
     layout.place(
         crate::Rect {
             x: inset,
-            width: (width - super::rows::SCROLLER_INSET - inset).max(0.),
+            width: (width - gutter - inset).max(0.),
             height,
             ..Default::default()
         },

@@ -72,6 +72,7 @@ impl Gesture {
                 radius: 5,
                 drop_list: None,
                 ring: None,
+                square: crate::SquareEdges::default(),
             });
         }
     }
@@ -413,6 +414,7 @@ impl<M: App> Session<M> {
                 scroll: None,
                 drop_list: None,
                 ring: None,
+                square: crate::SquareEdges::default(),
                 radius: 6,
             },
             hit.action,

@@ -5,10 +5,11 @@ use bruhs_models::logic::{
     },
     settings_search::{normalize_search, rank},
 };
+use bruhs_ui::controls::overlay;
 use bruhs_ui::shortcuts::{
     chord_caps, command_group, command_label, condition_label, GROUP_TITLES,
 };
-use peel::{input, RowSearch, Shortcut, TextStyle};
+use peel::{input, CardStyle, Rgb, RowSearch, Shortcut, TextStyle};
 use std::{cell::OnceCell, collections::BTreeMap, sync::Arc};
 
 pub(super) const LINK: Key = "settings-keyboard";
@@ -17,8 +18,23 @@ const LIST: Key = "keyboard-list";
 const FILTER: Key = "keyboard-search";
 const RECORD: Key = "keyboard-record";
 const SHORTCUT_ROW_HEIGHT: u16 = 36;
-const CONDITION_CAPTION_HEIGHT: u16 = 14;
-const SECTION_TITLE_HEIGHT: u16 = 28;
+const CARD_RULE: u16 = 1;
+const CARD_RADIUS: u16 = 14;
+const CONDITION_CAPTION_HEIGHT: u16 = 18;
+const SECTION_GAP: u16 = 26;
+const SECTION_TITLE_LINE: u16 = 20;
+const SECTION_TITLE_GAP: u16 = 6;
+const LABEL_LINE: u16 = 16;
+const SECTION_TITLE_HEIGHT: u16 = SECTION_GAP + SECTION_TITLE_LINE + SECTION_TITLE_GAP;
+const SECTION_TITLE_INSET: u16 = 16;
+const ROW_LEADING_INSET: u16 = 12;
+const ROW_TRAILING_INSET: u16 = 14;
+const OPTIONS_WIDTH: u16 = 24;
+const OPTIONS_GAP: u16 = 12;
+const OPTIONS_DOT: u16 = 2;
+const OPTIONS_DOT_GAP: u16 = 3;
+const KEYCAP_TOP: u16 = 6;
+const TOOLBAR_HEIGHT: u16 = 32;
 const CAPTION_TOP_INSET: u16 = 5;
 const CAPTION_CHAR_WIDTH: u16 = 8;
 const UNSET: &str = "Set shortcut";
@@ -159,18 +175,67 @@ fn caps(raw: &str) -> Option<(Vec<String>, String)> {
     parse_chord(raw, mac).map(|chord| chord_caps(&chord, mac))
 }
 
-fn row_height(item: &Item) -> u16 {
+fn line_height(item: &Item) -> u16 {
     SHORTCUT_ROW_HEIGHT
         + if item.detail.is_some() {
             CONDITION_CAPTION_HEIGHT
         } else {
             0
         }
+}
+
+fn row_height(item: &Item) -> u16 {
+    line_height(item)
+        + CARD_RULE
         + if item.leading.is_some() {
-            SECTION_TITLE_HEIGHT
+            SECTION_TITLE_HEIGHT + CARD_RULE
         } else {
             0
         }
+}
+
+fn options_dots(color: Rgb) -> View<()> {
+    let dot = || {
+        spacer()
+            .width(OPTIONS_DOT)
+            .height(OPTIONS_DOT)
+            .background(color)
+            .corner_radius(OPTIONS_DOT / 2)
+    };
+    let gap = || spacer().width(OPTIONS_DOT_GAP);
+    let inset = (OPTIONS_WIDTH - 3 * OPTIONS_DOT - 2 * OPTIONS_DOT_GAP) / 2;
+    column([
+        spacer().height((24 - OPTIONS_DOT) / 2),
+        row([
+            spacer().width(inset),
+            dot(),
+            gap(),
+            dot(),
+            gap(),
+            dot(),
+            spacer(),
+        ])
+        .gap(0)
+        .height(OPTIONS_DOT),
+    ])
+    .gap(0)
+    .height(24)
+}
+
+fn section_cards() -> CardStyle {
+    let palette = appearance::prose().palette;
+    let fill = Rgb::from_hex(palette.surface[1]);
+    let ink = if appearance::theme().dark {
+        Rgb(255, 255, 255)
+    } else {
+        Rgb(0, 0, 0)
+    };
+    CardStyle {
+        fill,
+        ring: overlay(fill, ink, 5),
+        divider: overlay(fill, Rgb::from_hex(palette.surface[2]), 70),
+        radius: CARD_RADIUS,
+    }
 }
 
 fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding]) -> View<()> {
@@ -225,11 +290,17 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
                 };
                 let w = u16::try_from(text.chars().count()).unwrap_or(32) * 8 + 8;
                 (
-                    row([label("keyboard-unset", text).control_style(ControlStyle {
-                        text: theme.secondary,
-                        trailing: true,
-                        ..Default::default()
-                    })]),
+                    row([column([
+                        spacer().height((24 - LABEL_LINE) / 2),
+                        label("keyboard-unset", text)
+                            .control_style(ControlStyle {
+                                text: theme.secondary,
+                                trailing: true,
+                                ..Default::default()
+                            })
+                            .height(LABEL_LINE),
+                    ])
+                    .gap(0)]),
                     w,
                 )
             }
@@ -269,36 +340,57 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
     }
     let gaps = u16::try_from(widths.len().saturating_sub(1)).unwrap_or(0) * 6;
     let width = widths.iter().sum::<u16>() + gaps;
-    let height = if captioned {
-        24 + CONDITION_CAPTION_HEIGHT
-    } else {
-        24
-    };
+    let height = line_height(item);
+    let title_top = (height - LABEL_LINE) / 2;
+    let options = options_dots(Rgb::from_hex(appearance::prose().palette.text[3]));
     let line = row([
-        label("action", item.label.as_ref())
-            .control_style(ControlStyle {
-                text: theme.body,
-                ..Default::default()
-            })
-            .height(24),
-        row(keys).gap(6).width(width).height(height),
-    ])
-    .gap(8)
-    .padding_xy(12, 6);
-    match item.leading.as_deref() {
-        Some(title) => column([
-            spacer().height(SECTION_TITLE_HEIGHT - 18),
-            label("keyboard-section", title)
+        spacer().width(ROW_LEADING_INSET),
+        column([
+            spacer().height(title_top),
+            label("action", item.label.as_ref())
                 .control_style(ControlStyle {
-                    text: appearance::small_label(),
+                    text: theme.body,
                     ..Default::default()
                 })
-                .height(18)
-                .padding_xy(12, 0),
-            line,
+                .height(24),
         ])
         .gap(0),
-        None => line,
+        column([
+            spacer().height(KEYCAP_TOP),
+            row(keys).gap(6).height(height - KEYCAP_TOP),
+        ])
+        .gap(0)
+        .width(width),
+        spacer().width(OPTIONS_GAP),
+        column([spacer().height(KEYCAP_TOP), options])
+            .gap(0)
+            .width(OPTIONS_WIDTH),
+        spacer().width(ROW_TRAILING_INSET),
+    ])
+    .gap(0)
+    .height(height);
+    let edge = || spacer().height(CARD_RULE);
+    match item.leading.as_deref() {
+        Some(title) => column([
+            spacer().height(SECTION_GAP),
+            label("keyboard-section", title)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        size: 14,
+                        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
+                        ..theme.body
+                    },
+                    ..Default::default()
+                })
+                .height(SECTION_TITLE_LINE)
+                .padding_xy(SECTION_TITLE_INSET, 0),
+            spacer().height(SECTION_TITLE_GAP),
+            edge(),
+            line,
+            edge(),
+        ])
+        .gap(0),
+        None => column([line, edge()]).gap(0),
     }
 }
 
@@ -568,6 +660,7 @@ impl Keyboard {
                     0
                 }
             })
+            .with_cards(section_cards())
         };
         let mut commands = commands.into_iter();
         let mut list = rows.searchable(normalize_search, |_| {
@@ -890,14 +983,25 @@ impl Sidebar {
             label("keyboard-empty", "No matching commands")
         } else {
             field = field.navigates(LIST);
-            list_box(LIST, TITLE, rows.clone(), |key| change(Edit::Select(key))).wrap_navigation()
+            let list = list_box(LIST, TITLE, rows.clone(), |key| change(Edit::Select(key)))
+                .wrap_navigation();
+            if page.query.is_empty() && !page.choosing {
+                list.without_default_selection()
+            } else {
+                list
+            }
         };
         let button = if page.choosing {
             button("keyboard-back", "Back", change(Edit::Cancel))
         } else {
             button("keyboard-new", "Add shortcut", change(Edit::New))
         };
-        column([row([field, button.width(110)]).height(34), list]).gap(8)
+        let sectioned = !page.choosing && !rows.items().is_empty();
+        column([row([field, button.width(110)]).height(TOOLBAR_HEIGHT), list]).gap(if sectioned {
+            0
+        } else {
+            8
+        })
     }
 }
 #[cfg(test)]
@@ -977,6 +1081,29 @@ mod tests {
         assert!(full.cell_height_at(0) > full.cell_height_at(1));
         assert_eq!(full.header_height_at(0), SECTION_TITLE_HEIGHT);
         assert_eq!(full.header_height_at(1), 0);
+        let edges = |r: &Rows| {
+            (0..r.items().len())
+                .map(|i| r.card_at(i).map(|card| (card.first, card.last)).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let full_edges = edges(&full);
+        let threads = full
+            .items()
+            .iter()
+            .position(|item| item.leading.as_deref() == Some("Threads"))
+            .unwrap();
+        assert_eq!(full_edges[0], (true, false));
+        assert_eq!(full_edges[threads - 1], (false, true));
+        assert!(full_edges[threads].0);
+        assert!(full_edges.last().unwrap().1);
+        assert_eq!(
+            full_edges.iter().filter(|(first, _)| *first).count(),
+            GROUP_TITLES.len()
+        );
+        assert_eq!(
+            full.cell_height_at(1),
+            Some(SHORTCUT_ROW_HEIGHT + CARD_RULE)
+        );
         let pin = full
             .items()
             .iter()
@@ -988,6 +1115,7 @@ mod tests {
         assert_eq!(headings(&filtered), ["Threads"]);
         assert_eq!(filtered.items()[0].id, pin.id);
         assert_eq!(filtered.cell_height_at(0), full.cell_height_at(0));
+        assert_eq!(edges(&filtered), [(true, true)]);
         assert!(ui.input(FILTER, Input::Edit(String::new())));
         assert_eq!(rows(&ui).items(), full.items());
         assert!(ui.input(FILTER, Input::Edit("Outside terminal".into())));

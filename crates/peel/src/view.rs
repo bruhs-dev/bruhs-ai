@@ -433,10 +433,20 @@ pub struct Background {
     pub radius: u16,
     pub drop_list: Option<Key>,
     pub(crate) ring: Option<crate::Rgb>,
+    pub(crate) square: SquareEdges,
+}
+
+/// Edges of a rounded fill that keep square corners, so stacked fills join
+/// into one rounded group.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SquareEdges {
+    pub top: bool,
+    pub bottom: bool,
 }
 
 impl Background {
-    /// Paint the drop indicator inside the same outer bounds on every host.
+    /// Paint the drop indicator inside the same outer bounds on every host,
+    /// and cover the corners of square edges with flat strips.
     pub fn layers(&self) -> impl Iterator<Item = Self> {
         let outer = self.ring.map(|color| Self {
             color,
@@ -453,7 +463,34 @@ impl Background {
         } else {
             *self
         };
-        outer.into_iter().chain(std::iter::once(inner))
+        outer
+            .into_iter()
+            .chain(std::iter::once(inner))
+            .flat_map(Self::with_square_edges)
+    }
+
+    fn with_square_edges(self) -> impl Iterator<Item = Self> {
+        let strip = f64::from(self.radius).min(self.bounds.height);
+        let flat = |y| Self {
+            bounds: Rect {
+                y,
+                height: strip,
+                ..self.bounds
+            },
+            radius: 0,
+            square: SquareEdges::default(),
+            ..self
+        };
+        let rounded = self.radius > 0;
+        let top = (rounded && self.square.top).then(|| flat(self.bounds.y));
+        let bottom = (rounded && self.square.bottom)
+            .then(|| flat(self.bounds.y + self.bounds.height - strip));
+        std::iter::once(Self {
+            square: SquareEdges::default(),
+            ..self
+        })
+        .chain(top)
+        .chain(bottom)
     }
 }
 
@@ -477,6 +514,7 @@ pub struct View<A> {
     background_inset: u16,
     drop_list: Option<Key>,
     radius: u16,
+    square: SquareEdges,
 }
 
 enum Kind<A> {
@@ -562,6 +600,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         background_inset: 0,
         drop_list: None,
         radius: 0,
+        square: SquareEdges::default(),
     }
 }
 
@@ -977,6 +1016,13 @@ impl<A> View<A> {
     /// Round the background fill on UIKit and AppKit. Does not clip child controls.
     pub fn corner_radius(mut self, radius: u16) -> Self {
         self.radius = radius;
+        self
+    }
+
+    /// Keep the top or bottom corners of the rounded fill square, so the
+    /// rows of a grouped section join into one rounded card.
+    pub fn square_corners(mut self, top: bool, bottom: bool) -> Self {
+        self.square = SquareEdges { top, bottom };
         self
     }
 
@@ -1414,6 +1460,7 @@ impl<A> View<A> {
                 radius: self.radius,
                 drop_list: self.drop_list,
                 ring: None,
+                square: self.square,
             });
         }
         let (x, y) = self.padding;

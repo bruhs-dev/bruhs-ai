@@ -319,6 +319,7 @@ impl<M: App> Host<M> {
                 CGSize::new(b.width, b.height),
             ));
             view.layer().setCornerRadius(fill.radius.into());
+            view.layer().setMaskedCorners(rounded_corners(fill.square));
             view.setBackgroundColor(Some(&style::color(fill.color)));
         }
         self.mounted.retain(|key, mounted| {
@@ -404,4 +405,10 @@ pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Res
         Some(&NSString::from_str("PeelApplicationDelegate")),
         mtm,
     )
+}
+
+fn rounded_corners(square: crate::SquareEdges) -> objc2_quartz_core::CACornerMask {
+    let top = if square.top { 0 } else { 0b0011 };
+    let bottom = if square.bottom { 0 } else { 0b1100 };
+    objc2_quartz_core::CACornerMask(top | bottom)
 }

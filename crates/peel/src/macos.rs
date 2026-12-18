@@ -590,8 +590,10 @@ define_class!(
         fn row_view(&self, table:&NSTableView, index:isize)->Option<Retained<NSTableRowView>> {
             let rows = self.ivars().rows.borrow();
             let outlined = rows.check_style.is_some() && !rows.has_check_template();
-            let header = usize::try_from(index).map_or(0, |i| rows.header_height_at(i));
-            self.ivars().theme.map(|theme| rows::row(table, theme.selection, outlined, header))
+            let position = usize::try_from(index).ok();
+            let header = position.map_or(0, |i| rows.header_height_at(i));
+            let card = position.and_then(|i| rows.card_at(i));
+            self.ivars().theme.map(|theme| rows::row(table, theme.selection, outlined, header, card))
         }
 
         #[unsafe(method(tableView:heightOfRow:))]
@@ -1483,6 +1485,10 @@ impl Mounted {
                     } else {
                         28.
                     };
+                    let spacing = if rows.has_cards() { 0. } else { 2. };
+                    if table.intercellSpacing().height != spacing {
+                        table.setIntercellSpacing(NSSize::new(0., spacing));
+                    }
                     let height_changed = table.rowHeight() != height;
                     if height_changed {
                         table.setRowHeight(height);
