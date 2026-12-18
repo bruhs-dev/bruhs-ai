@@ -246,10 +246,8 @@ mod tests {
         matches!((script.find(first), script.find(then)), (Some(a), Some(b)) if a < b)
     }
 
-    /// The tested pool maths (tests/usage_pools.test.mjs) is the code the
-    /// page runs: it is served first, in the same script as its callers.
     #[tokio::test]
-    async fn pools_script_serves_the_tested_maths_before_the_cards() {
+    async fn pools_script_serves_the_maths_usage_pools_test_mjs_tests_first_beside_its_callers() {
         let script = body(super::pools_script().await).await;
         assert!(before(
             &script,
@@ -277,9 +275,8 @@ mod tests {
         ));
     }
 
-    /// prices.js reads one input per tier and rate; the page must have them all.
     #[test]
-    fn price_form_has_every_rate_the_rules_read() {
+    fn price_form_has_one_input_for_every_tier_and_rate_prices_js_reads() {
         let page = include_str!("agent_extensions.html");
         for tier in ["standard", "fast"] {
             for rate in ["input", "output", "read", "write"] {
@@ -305,10 +302,8 @@ mod tests {
         }
     }
 
-    /// The page keeps its scripts in served files; new code adds no inline
-    /// handlers.
     #[test]
-    fn usage_page_has_no_inline_event_handlers() {
+    fn usage_page_keeps_scripts_in_served_files_with_no_inline_event_handlers() {
         let page = include_str!("agent_extensions.html");
         assert!(!page.contains(" onclick="), "inline handler");
         assert!(!page.contains(" oninput="), "inline handler");

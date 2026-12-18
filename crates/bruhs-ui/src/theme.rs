@@ -28,8 +28,7 @@ thread_local! {
     static ACTIVE_PALETTE: std::cell::Cell<Palette> = const { std::cell::Cell::new(*ThemeFamily::Bruhs.palette(ThemeMode::Dark)) };
     static GLASS_OPACITY: std::cell::Cell<u8> = const { std::cell::Cell::new(100) };
     static CONTRAST: std::cell::Cell<u8> = const { std::cell::Cell::new(100) };
-    // The active theme's `ring` ink, when it sets one.
-    static RING: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static ACTIVE_THEME_RING_INK: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 fn palette_color(dark: u32, light: u32) -> Hsla {
@@ -55,7 +54,7 @@ fn toned_color(color: u32) -> Hsla {
 }
 
 fn surface_ring(alpha: f32) -> Hsla {
-    if let Some(ring) = RING.get() {
+    if let Some(ring) = ACTIVE_THEME_RING_INK.get() {
         return Hsla::from(rgb(ring)).opacity(alpha);
     }
     hsla(
@@ -361,7 +360,7 @@ impl Theme {
     ) {
         PALETTE_MODE.set(mode);
         ACTIVE_PALETTE.set(palette);
-        RING.set(roles.as_ref().and_then(|roles| {
+        ACTIVE_THEME_RING_INK.set(roles.as_ref().and_then(|roles| {
             let &[r, g, b, _] = roles.get(Role::Ring.id())?;
             Some(u32::from_be_bytes([0, r, g, b]))
         }));

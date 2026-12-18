@@ -10,11 +10,13 @@ pub const ANSI_BRIGHT: [u32; 8] = [
 pub const ANSI_DIM: [u32; 8] = [
     0x1f1a15, 0x9e5050, 0x628f62, 0xa08748, 0x5773b0, 0x8a6b9b, 0x579090, 0x968d80,
 ];
-// The light colors keep each dark hue in OKLCH and darken it until it reads on
-// the light canvas: about 6:1 for normal and 4.6:1 for bright text.
+/// The normal ANSI colors on a light theme: each dark hue kept in OKLCH and
+/// darkened until it reads on the light canvas, about 6:1.
 pub const LIGHT_ANSI_NORMAL: [u32; 8] = [
     0x2a241d, 0xae2e38, 0x216c27, 0x765a07, 0x3258b7, 0x7b4993, 0x06696a, 0x988d7a,
 ];
+/// The bright ANSI colors on a light theme: each dark hue kept in OKLCH and
+/// darkened until it reads on the light canvas, about 4.6:1.
 pub const LIGHT_ANSI_BRIGHT: [u32; 8] = [
     0x7c6e5b, 0xbe484f, 0x327f37, 0x8a6c09, 0x4871ac, 0x88619b, 0x127c7d, 0xd9cdb9,
 ];
@@ -181,8 +183,9 @@ pub fn paste_bytes(text: &str, mode: TermMode) -> Vec<u8> {
 mod palette_tests {
     use super::*;
 
-    /// The light canvas and panel from the default Bruhs palette.
-    const LIGHT_CANVASES: [u32; 2] = [0xfaf6f1, 0xfffcf9];
+    const DEFAULT_BRUHS_PALETTE_LIGHT_CANVAS_AND_PANEL: [u32; 2] = [0xfaf6f1, 0xfffcf9];
+
+    const WCAG_2_2_TEXT_CONTRAST: f64 = 4.5;
 
     fn channels(color: u32) -> [f64; 3] {
         let [_, r, g, b] = color.to_be_bytes();
@@ -201,7 +204,7 @@ mod palette_tests {
     }
 
     fn contrast(ink: u32) -> f64 {
-        LIGHT_CANVASES
+        DEFAULT_BRUHS_PALETTE_LIGHT_CANVAS_AND_PANEL
             .iter()
             .map(|&canvas| {
                 let (a, b) = (luminance(ink), luminance(canvas));
@@ -231,9 +234,14 @@ mod palette_tests {
         {
             assert_ne!(normal, bright, "index {index}");
             if (1..=6).contains(&index) {
-                // WCAG 2.2 text contrast on both light surfaces.
-                assert!(contrast(normal) >= 4.5, "normal {index}: #{normal:06x}");
-                assert!(contrast(bright) >= 4.5, "bright {index}: #{bright:06x}");
+                assert!(
+                    contrast(normal) >= WCAG_2_2_TEXT_CONTRAST,
+                    "normal {index}: #{normal:06x}"
+                );
+                assert!(
+                    contrast(bright) >= WCAG_2_2_TEXT_CONTRAST,
+                    "bright {index}: #{bright:06x}"
+                );
                 assert!(
                     contrast(normal) > contrast(bright),
                     "bright {index} is the lighter step"
@@ -247,10 +255,16 @@ mod palette_tests {
                 }
             }
         }
-        // Black is ink and bright black is a readable gray. White is the
-        // conventional low-emphasis gray, and bright white stays near the canvas.
+    }
+
+    #[test]
+    fn light_black_is_ink_and_bright_black_a_readable_gray() {
         assert!(contrast(LIGHT_ANSI_NORMAL[0]) >= 7.);
-        assert!(contrast(LIGHT_ANSI_BRIGHT[0]) >= 4.5);
+        assert!(contrast(LIGHT_ANSI_BRIGHT[0]) >= WCAG_2_2_TEXT_CONTRAST);
+    }
+
+    #[test]
+    fn light_white_is_a_low_emphasis_gray_and_bright_white_stays_near_the_canvas() {
         assert!(contrast(LIGHT_ANSI_NORMAL[7]) >= 3.);
         assert!(contrast(LIGHT_ANSI_BRIGHT[0]) > contrast(LIGHT_ANSI_NORMAL[7]));
         assert!(contrast(LIGHT_ANSI_BRIGHT[7]) < 3.);
