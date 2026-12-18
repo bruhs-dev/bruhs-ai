@@ -1136,14 +1136,33 @@ impl Workspace {
                 }
                 if any {
                     if draft.advanced {
+                        let heading = div()
+                            .id(SharedString::from(format!(
+                                "theme-group-{}",
+                                section.label()
+                            )))
+                            .role(Role::Heading)
+                            .aria_label(section.label())
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(section.label());
                         content = content.child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(section.label()),
+                                .id(SharedString::from(format!(
+                                    "theme-group-roles-{}",
+                                    section.label()
+                                )))
+                                .role(Role::Group)
+                                .aria_label(section.label())
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(heading)
+                                .child(group),
                         );
+                    } else {
+                        content = content.child(group);
                     }
-                    content = content.child(group);
                     matched = true;
                 }
             }

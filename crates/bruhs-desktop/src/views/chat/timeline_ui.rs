@@ -557,6 +557,7 @@ impl ChatView {
             .gap_2()
             .role(Role::Group)
             .aria_label("Rewind conversation")
+            .aria_description(copy)
             .child(div().text_color(theme::rambutan_400()).child(copy))
             .child(self.user_text_button(
                 SharedString::from(format!("desktop-rewind-confirm-{index}")),
