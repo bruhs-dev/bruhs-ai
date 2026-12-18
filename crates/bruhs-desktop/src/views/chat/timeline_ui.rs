@@ -521,8 +521,8 @@ impl ChatView {
     fn render_edit_from_here(&self, index: usize, cx: &Context<'_, Self>) -> AnyElement {
         self.user_text_button(
             SharedString::from(format!("desktop-edit-from-here-{index}")),
-            "Edit from here",
-            "Edit from here",
+            "Rewind and edit",
+            "Rewind and edit",
             theme::rambutan_400(),
             cx.listener(move |this, _, _, cx| {
                 this.request_rewind_confirm(index, cx);
@@ -541,17 +541,13 @@ impl ChatView {
             .as_deref()
             .is_some_and(|path| !path.trim().is_empty());
         let copy = if in_worktree && has_checkpoint {
-            "Revert files too also undoes your own edits."
+            "Restoring files also rolls back edits you made yourself."
         } else if in_worktree {
             "No checkpoint for this message."
         } else {
-            "The next turn starts a new session. Project files stay as they are."
+            "Your next message starts a fresh session. Bruhs leaves project files alone."
         };
-        let keep = if in_worktree {
-            "Revert and keep changes"
-        } else {
-            "Rewind"
-        };
+        let keep = if in_worktree { "Rewind only" } else { "Rewind" };
         div()
             .id(SharedString::from(format!("desktop-rewind-group-{index}")))
             .flex()
@@ -574,8 +570,8 @@ impl ChatView {
             .when(in_worktree && has_checkpoint, |row| {
                 row.child(self.user_text_button(
                     SharedString::from(format!("desktop-rewind-files-{index}")),
-                    "Revert files too",
-                    "Revert files too",
+                    "Rewind and restore files",
+                    "Rewind and restore files",
                     theme::rambutan_400(),
                     cx.listener(move |this, _, _, cx| {
                         if this.is_streaming {
@@ -1684,9 +1680,9 @@ impl ChatView {
                     ButtonState::Enabled,
                 )
                 .debug_selector(|| "open-fork-source".into())
-                .aria_label("Open source conversation")
+                .aria_label("Open the thread this one was forked from")
                 .flex_shrink_0()
-                .child("Open source");
+                .child("Open original");
                 row.child(on_press_view(link, cx, |_, _, cx| {
                     cx.emit(ChatViewEvent::OpenForkSource)
                 }))

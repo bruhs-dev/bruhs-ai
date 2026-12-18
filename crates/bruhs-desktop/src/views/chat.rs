@@ -550,7 +550,7 @@ pub enum ChatViewEvent {
         project: Option<String>,
         source: bool,
     },
-    /// Edit from here asked to restore this user message's worktree checkpoint.
+    /// Rewind and edit asked to restore this user message's worktree checkpoint.
     RevertFiles {
         index: usize,
     },

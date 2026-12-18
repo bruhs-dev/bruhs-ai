@@ -1,6 +1,6 @@
 //! Git working-tree queries shared by bruhs-server (HTTP routes) and
 //! bruhs-desktop (direct calls): status, unified diff, branch list, checkout,
-//! adding a worktree, and checkpointing that worktree for Edit from here.
+//! adding a worktree, and checkpointing that worktree for Rewind and edit.
 //! New worktrees reuse the checkout's build folders through copy-on-write
 //! clones where the filesystem allows (`docs/workbench.md`).
 //!

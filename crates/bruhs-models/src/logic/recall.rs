@@ -1,4 +1,4 @@
-//! Sent prompts the composer can bring back, and the text Edit from here
+//! Sent prompts the composer can bring back, and the text Rewind and edit
 //! returns. History is the user messages loaded in the thread. Nothing here
 //! is stored on its own.
 

@@ -1,4 +1,4 @@
-//! Whether Edit from here may put a worktree's files back.
+//! Whether Rewind and edit may put a worktree's files back.
 //!
 //! The snapshot itself is git on the host. This module only decides when the
 //! conversation rewind may also restore that snapshot.

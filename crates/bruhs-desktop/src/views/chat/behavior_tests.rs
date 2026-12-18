@@ -1277,7 +1277,6 @@ fn a_reported_session_is_kept_and_a_rejected_one_dropped(cx: &mut TestAppContext
         assert_eq!(chat.session_id, None);
         assert_eq!(chat.session_provider, None);
 
-        // Edit from here forgets the session.
         chat.session_id = Some("codex-2".into());
         chat.session_provider = Some(AgentProvider::Codex);
         assert!(chat.rewind_at(0, ""));
