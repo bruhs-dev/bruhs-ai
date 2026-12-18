@@ -517,7 +517,7 @@ impl Workspace {
                     }
                 })
             }));
-        let help = "Select the variants you want to remove. You can restore them by importing the collection again.";
+        let help = "Choose the themes to remove. Importing the collection again brings them back.";
         let content = div()
             .px_6()
             .pb_6()

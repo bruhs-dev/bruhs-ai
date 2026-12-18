@@ -6709,7 +6709,7 @@ fn command_actions_should_match_web_reference() {
             (
                 "copy-prompt-link-with-context",
                 "Actions",
-                "Copy prompt link with repo and model",
+                "Copy prompt link for this repository and model",
                 ""
             ),
             ("settings", "Actions", "Settings", "preferences"),
@@ -6789,7 +6789,7 @@ fn command_action_filter_should_match_web_raw_query_behavior() {
             "Stash prompt",
             "Open project in editor",
             "Model",
-            "Copy prompt link with repo and model",
+            "Copy prompt link for this repository and model",
             "Report a bug",
             "Focus next workspace area",
             "Focus previous workspace area",

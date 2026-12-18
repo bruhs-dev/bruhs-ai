@@ -453,9 +453,9 @@ impl Workspace {
             }
         }
         let switch_label = if id == "settings-writer-model" {
-            "Writer model override for Git drafts"
+            "Use a different model for Git drafts"
         } else {
-            "Review guide model independent of the writer"
+            "Use a different model for review guides"
         };
         controls
             .child(settings_ui::switch(

@@ -445,7 +445,7 @@ impl Workspace {
     fn keep_awake_row(&self, cx: &Context<'_, Self>) -> AnyElement {
         self.environment_maintenance_row(
             "desktop-settings-row-keep-awake",
-            "Keep awake while agents work",
+            "Prevent sleep while threads run",
             self.maintenance
                 .sleep_error
                 .as_deref()
@@ -460,7 +460,7 @@ impl Workspace {
                 "settings-keep-awake",
                 self.maintenance.prefs.keep_awake,
                 false,
-                "Keep awake while agents work",
+                "Prevent sleep while threads run",
                 cx,
                 |this, _, cx| {
                     this.maintenance.prefs.keep_awake = !this.maintenance.prefs.keep_awake;

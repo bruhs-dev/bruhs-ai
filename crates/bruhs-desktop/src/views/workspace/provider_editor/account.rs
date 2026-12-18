@@ -121,7 +121,7 @@ impl Workspace {
         e.account.menu = false;
         e.error = None;
         e.account.message = Some(match action {
-            Action::Discover => "Discovering sign-in methods…",
+            Action::Discover => "Asking the agent how it signs in…",
             Action::SignIn(_) => "Signing in…",
             Action::SignOut => "Signing out…",
         });
@@ -332,7 +332,7 @@ impl Workspace {
             } else if a.state.is_none() && e.error.is_some() {
                 "Sign-in discovery failed."
             } else if !has_methods {
-                "No in-app sign-in advertised. Follow the provider’s documentation to finish setup."
+                "This agent lists no sign-in that Bruhs can start. Sign in with the agent’s own tool, then come back here."
             } else if a.state.as_ref().is_some_and(|s| s.ready) {
                 "This provider can open a session."
             } else {

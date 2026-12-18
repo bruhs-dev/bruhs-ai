@@ -161,7 +161,7 @@ pub async fn read(
         .timeout(std::time::Duration::from_secs(60))
         .send()
         .await
-        .map_err(|_| "Could not reach the environment.")?;
+        .map_err(|_| "The environment did not respond. Check that it is online.")?;
     match response.status() {
         reqwest::StatusCode::OK => (),
         reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::UNAUTHORIZED => {
@@ -318,7 +318,7 @@ async fn fetch_history(
         .timeout(std::time::Duration::from_secs(30))
         .send()
         .await
-        .map_err(|_| "Could not reach the environment.")?;
+        .map_err(|_| "The environment did not respond. Check that it is online.")?;
     match response.status() {
         reqwest::StatusCode::OK => (),
         reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::UNAUTHORIZED => {
@@ -439,7 +439,7 @@ pub async fn read_model_prices(
         .bearer_auth(token.as_str())
         .send()
         .await
-        .map_err(|_| "Could not reach the environment.")?;
+        .map_err(|_| "The environment did not respond. Check that it is online.")?;
     if response.status() != reqwest::StatusCode::OK {
         return Err(price_request_error(response.status()));
     }
@@ -470,7 +470,7 @@ pub async fn save_model_prices(
         .json(changes)
         .send()
         .await
-        .map_err(|_| "Could not reach the environment.")?;
+        .map_err(|_| "The environment did not respond. Check that it is online.")?;
     if response.status() != reqwest::StatusCode::NO_CONTENT {
         return Err(price_request_error(response.status()));
     }

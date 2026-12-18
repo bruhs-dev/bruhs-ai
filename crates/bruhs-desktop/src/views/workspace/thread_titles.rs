@@ -352,7 +352,7 @@ impl Workspace {
             }
             Ok(_) if regenerate => self.meetings_hub.update(cx, |hub, cx| {
                 hub.show_notice(
-                    "Title kept. The current title already fits this thread.",
+                    "The suggested title matched the current one, so nothing changed.",
                     false,
                     cx,
                 )
@@ -494,7 +494,7 @@ mod tests {
                 assert!(notice.message.contains(if warning {
                     "unreadable title"
                 } else {
-                    "Title kept"
+                    "nothing changed"
                 }));
             }
         });

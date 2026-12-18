@@ -822,7 +822,7 @@ impl Workspace {
             let multiple_checkouts = group.members.len() > 1;
             let permitted = group.members.iter().all(|p| p.host.is_none());
             let title = if multiple_checkouts {
-                "Remove this project everywhere"
+                "Remove every checkout of this project"
             } else {
                 "Remove project"
             };

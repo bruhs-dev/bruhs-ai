@@ -958,13 +958,13 @@ impl ReactiveAutomations {
             )
             .child(muted(match editor.task_conversation() {
                 TaskConversation::NewThread => {
-                    "Each run starts a new thread with the selected workspace and model."
+                    "Every run opens a fresh thread with the workspace and model chosen above."
                 }
                 TaskConversation::Continue if editor.picker.displayed_thread().is_some() => {
-                    "Each run continues this conversation in its workspace with its current model."
+                    "Runs add to this thread and use whatever workspace and model it has at the time."
                 }
                 TaskConversation::Continue => {
-                    "The first run starts a thread. Later runs continue its conversation."
+                    "Bruhs creates the thread on the first run and adds each later run to it."
                 }
                 TaskConversation::FreshSession => {
                     "Runs post to the same thread. Each starts a fresh provider session."

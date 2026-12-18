@@ -1333,6 +1333,7 @@ impl Workspace {
                             Some("desktop-settings-row-observations") => "person observations people meeting summary",
                             Some("desktop-settings-row-subspeaker") => "distinguish multiple speakers max speakers",
                             Some("desktop-settings-row-auto-link") => "linking threshold voice match",
+                            Some("desktop-settings-row-keep-awake") => "keep awake agents working idle sleep power",
                             Some("settings-row-background-pause") => "active idle power check interval locked low power mode on battery",
                             Some("settings-row-background-profile") => "background activity profile pause when power check interval active idle battery saver",
                             Some("desktop-settings-row-continue-threads") => {
@@ -2044,7 +2045,7 @@ impl Workspace {
             .gap(px(24.))
             .child(self.settings_card(
                 "Thread notifications",
-                "When a thread finishes, fails, or needs input.",
+                "Alerts when a thread is done, hits an error or is waiting on you.",
                 self.thread_notification_rows(cx),
             ))
             .child(

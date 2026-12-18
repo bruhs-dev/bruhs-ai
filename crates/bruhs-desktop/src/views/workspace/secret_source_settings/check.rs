@@ -83,7 +83,7 @@ impl RenderOnce for CheckButton {
             Status::Ready => (
                 "icons/shield-check.svg",
                 theme::rambutan_400(),
-                "Check that the secret resolves",
+                "Test reading this secret",
                 self.label,
                 "ready",
             ),

@@ -263,7 +263,7 @@ impl Workspace {
                 ),
             ]
         } else {
-            let label = "Cleanup after a pull request merges";
+            let label = "Remove worktrees after their pull request merges";
             vec![
                 self.settings_row(
                     "settings-row-cleanup-merged",

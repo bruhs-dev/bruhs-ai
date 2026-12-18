@@ -173,7 +173,7 @@ impl DeliveryService {
         };
         if model == "local" || model.is_empty() {
             return Err(DeliveryError::Invalid(
-                "Choose a source control writer model in Settings to generate delivery text."
+                "Git drafts need a language model. Choose a text generation model in Settings, or turn on a different model for Git drafts."
                     .into(),
             ));
         }
@@ -239,7 +239,7 @@ impl DeliveryService {
                 "Match the repository's recent commit and pull request conventions."
             }
             WritingStyle::Conventional => {
-                "Use Conventional Commits for commit subjects. Keep pull request titles and descriptions short."
+                "Format commit subjects as Conventional Commits, such as fix(parser): handle empty input. Give each pull request a brief title and a few plain sentences on what changed and why."
             }
             WritingStyle::Custom => &prefs.writer_instructions,
         };

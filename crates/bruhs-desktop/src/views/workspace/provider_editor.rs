@@ -800,7 +800,7 @@ impl Workspace {
                 body = body
                     .child(described_field(
                         "Label",
-                        Some("Shown in the provider list."),
+                        Some("The name Bruhs shows for this provider in menus and lists."),
                         &e.name,
                         e.busy,
                         wide,

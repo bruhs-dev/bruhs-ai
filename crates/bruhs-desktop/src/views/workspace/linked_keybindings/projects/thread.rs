@@ -165,8 +165,9 @@ impl ThreadPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let input =
-            cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply to this conversation"));
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder("Write a reply for this task’s thread")
+        });
         let input_events = cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();

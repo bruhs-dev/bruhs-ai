@@ -440,7 +440,7 @@ impl Workspace {
         let (title, description) = if by_id {
             (
                 "Enter manually",
-                "Enter an official registry ID and any executable or authentication override.",
+                "Pick an agent by its ACP Registry ID. You can also change its command or sign-in method.",
             )
         } else {
             (
@@ -484,7 +484,7 @@ impl Workspace {
             fields = fields
                 .child(described_field(
                     "Registry agent ID",
-                    Some("Agent identifier from the official ACP Registry."),
+                    Some("The ID the ACP Registry lists for this agent."),
                     &e.registry.agent_id,
                     e.busy,
                     wide,

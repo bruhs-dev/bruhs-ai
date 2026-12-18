@@ -238,7 +238,7 @@ impl Workspace {
                 "Loading checkouts…".to_owned()
             }
             Some(_) if members.is_empty() && path.is_some() => {
-                "This checkout is no longer available in the selected environment.".to_owned()
+                "The selected environment no longer lists this checkout.".to_owned()
             }
             Some(_) if members.is_empty() => "This environment has no saved checkouts.".to_owned(),
             Some(_) => checkout_count(members.len(), "linked"),

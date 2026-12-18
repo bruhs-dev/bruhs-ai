@@ -1972,7 +1972,7 @@ impl Workspace {
                     .child(copy_button(
                         copy_id,
                         command,
-                        "Copy update command. Run it in a terminal when you are ready to update.",
+                        "Copy the update command to run in your own terminal.",
                         self.updates.read(cx).copied.is_shown(copy_id),
                         cx,
                     ))

@@ -85,7 +85,9 @@ impl Workspace {
         let instructions = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(4)
-                .placeholder("Use team/ followed by the issue ID and a short description.")
+                .placeholder(
+                    "Example: issue key first, then a few words, like bnle-42-login-timeout",
+                )
                 .default_value(naming.instructions.clone())
         });
         subscriptions.push(

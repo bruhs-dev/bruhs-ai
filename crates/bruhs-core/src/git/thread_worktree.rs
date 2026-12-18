@@ -137,7 +137,7 @@ fn local_suggestion(prompt: &str, mode: Mode) -> Result<String, String> {
             Ok(format!("{prefix}/{text}"))
         }
         Mode::Custom | Mode::ThreadId => {
-            Err("Select a text generation model to use custom branch naming instructions.".into())
+            Err("Custom branch names need a text generation model. Choose one in Settings.".into())
         }
     }
 }

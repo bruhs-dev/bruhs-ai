@@ -423,7 +423,7 @@ pub const PALETTE_ACTIONS: &[PaletteAction] = &[
         action: PaletteActionId::CopyPromptLinkWithContext,
         id: "copy-prompt-link-with-context",
         group: "Actions",
-        label: "Copy prompt link with repo and model",
+        label: "Copy prompt link for this repository and model",
         hint: "",
     },
     PaletteAction {

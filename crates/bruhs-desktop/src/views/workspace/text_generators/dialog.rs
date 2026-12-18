@@ -285,7 +285,7 @@ impl Workspace {
                 for (id, label, current) in [
                     (
                         "generator-assign-title",
-                        "Default text and thread titles",
+                        "Default model, used for thread titles",
                         self.text_generation_model.as_deref(),
                     ),
                     (
@@ -295,7 +295,7 @@ impl Workspace {
                     ),
                     (
                         "generator-assign-voice",
-                        "Edits to dictated text",
+                        "Dictation cleanup",
                         self.dictation_prefs.cleanup.model.as_deref(),
                     ),
                 ] {

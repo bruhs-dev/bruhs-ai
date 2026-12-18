@@ -149,7 +149,7 @@ impl SourceSettings {
         {
             None
         } else if account.is_empty() {
-            Some("Enter the 1Password account.")
+            Some("Enter the 1Password sign-in address or account ID.")
         } else if account.len() > 253
             || !account.as_bytes()[0].is_ascii_alphanumeric()
             || !account

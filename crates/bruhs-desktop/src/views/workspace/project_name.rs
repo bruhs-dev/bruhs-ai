@@ -84,7 +84,8 @@ impl Workspace {
                 && self.settings_project_scope != *path
                 && !self.listed_projects().iter().any(|p| &p.path == path)
             {
-                self.project_names.error = Some("This checkout is no longer available.".into());
+                self.project_names.error =
+                    Some("This computer no longer lists this checkout.".into());
                 cx.notify();
                 return;
             }
@@ -278,7 +279,7 @@ impl Workspace {
         let description = if read_only {
             "Each linked checkout needs rename access to edit the shared name."
         } else {
-            "The shared name for this project group in the sidebar and project lists."
+            "Every checkout in this group appears under this name in the sidebar and project pickers."
         };
         self.project_name_row(
             self.name_target(
