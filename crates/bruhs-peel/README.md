@@ -1088,6 +1088,12 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --outbox` | Suspends the loopback host and queues a reply in each client. Switches builds before reconnecting to check delivery across both upgrade and rollback |
 | `python3 scripts/peel_ios.py` | Runs the sidebar, offline companion and synthetic pairing, computer selection, refresh and disconnect flows on fresh iPhone and iPad simulators, then deletes those devices |
 
+The Mac control probe keeps the reference accessibility group separate from the
+window so the controls appear only once to assistive tools. It compares presses
+on drawn accessibility elements with clicks on native buttons, checks screen
+frames after a move and rejects stale presses after removal and remounting.
+VoiceOver routing through the window and text input still need separate checks.
+
 The [mobile launch comparison](../bruhs-mobile/README.md#peel-reader)
 also checks both real mobile executables on empty simulators.
 

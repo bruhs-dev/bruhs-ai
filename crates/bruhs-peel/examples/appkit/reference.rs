@@ -59,6 +59,7 @@ fn compare(directory: &Path, light: bool) {
     press(&window, "reset");
     assert!(ui.input("reset", Input::Activate));
     compare_buttons(&ui);
+    compare_accessibility(light);
 }
 
 fn compare_buttons(ui: &Session<impl App>) {
@@ -120,4 +121,154 @@ fn compare_buttons(ui: &Session<impl App>) {
         }
     }
     assert_eq!(count, 6);
+}
+
+fn compare_accessibility(light: bool) {
+    use objc2::Message;
+    use objc2_foundation::MainThreadMarker;
+    use peel::reference::ButtonGroup;
+    use std::{cell::RefCell, rc::Rc};
+
+    let window = test_window();
+    let content = window.contentView().expect("content");
+    let screen = window.convertRectToScreen(content.convertRect_toView(content.bounds(), None));
+    let session = Rc::new(RefCell::new(Session::new(
+        reference_controls(light),
+        screen.size.width,
+        screen.size.height,
+    )));
+    let model = session.clone();
+    let mut group = ButtonGroup::new(MainThreadMarker::new().expect("main thread"), move |key| {
+        model
+            .try_borrow_mut()
+            .is_ok_and(|mut ui| ui.input(key, Input::Activate))
+    });
+    let sync = |group: &mut ButtonGroup, focus| {
+        let ui = session.borrow();
+        group.sync(&ui, screen, focus);
+        let children = group
+            .root()
+            .accessibilityChildren()
+            .expect("accessible children");
+        assert_eq!(children.len(), 6);
+        for (index, key) in ["day", "week", "month", "reset", "cancel", "save"]
+            .into_iter()
+            .enumerate()
+        {
+            let button = control(&window, key)
+                .downcast::<NSButton>()
+                .expect("native button");
+            let drawn = group.button(key).expect("drawn button");
+            assert!(drawn.isAccessibilityElement());
+            assert!(std::ptr::eq(
+                &*children.objectAtIndex(index),
+                drawn.as_ref()
+            ));
+            assert!(std::ptr::eq(
+                &*drawn.accessibilityParent().expect("drawn group"),
+                group.root().as_ref()
+            ));
+            assert_eq!(
+                drawn.accessibilityRole(),
+                button.accessibilityRole(),
+                "role {key}"
+            );
+            assert_eq!(
+                drawn.accessibilityLabel(),
+                button.accessibilityLabel(),
+                "label {key}"
+            );
+            assert_eq!(
+                drawn.isAccessibilityEnabled(),
+                button.isAccessibilityEnabled(),
+                "enabled {key}"
+            );
+            assert_eq!(
+                drawn.isAccessibilityFocused(),
+                focus == Some(key),
+                "focus {key}"
+            );
+            let a = drawn.accessibilityFrame();
+            let b = button.accessibilityFrame();
+            for diff in [
+                a.origin.x - b.origin.x,
+                a.origin.y - b.origin.y,
+                a.size.width - b.size.width,
+                a.size.height - b.size.height,
+            ] {
+                assert!(diff.abs() <= 0.5, "AX frame {key} {a:?} vs {b:?}");
+            }
+            if index < 3 {
+                let value = |v: objc2::rc::Retained<objc2::runtime::AnyObject>| {
+                    v.downcast::<NSNumber>()
+                        .expect("selected number")
+                        .boolValue()
+                };
+                assert_eq!(
+                    value(drawn.accessibilityValue().expect("drawn value")),
+                    value(button.accessibilityValue().expect("native value"))
+                );
+            }
+        }
+    };
+    sync(&mut group, None);
+    let save = group.button("save").expect("original save").retain();
+    let original = save.accessibilityFrame();
+    let mut moved = screen;
+    moved.origin.x -= 37.;
+    group.sync(&session.borrow(), moved, Some("save"));
+    assert_eq!(save.accessibilityFrame().origin.x, original.origin.x - 37.);
+    assert!(save.isAccessibilityFocused());
+    sync(&mut group, None);
+    for key in ["month", "save", "reset"] {
+        assert!(
+            group
+                .button(key)
+                .expect("drawn button")
+                .accessibilityPerformPress(),
+            "drawn {key}"
+        );
+        press(&window, key);
+        let focus = session.borrow_mut().take_focus();
+        sync(&mut group, focus);
+        assert!(std::ptr::eq(
+            group.button("save").expect("updated save"),
+            &*save
+        ));
+        if key == "save" {
+            assert!(!save.accessibilityPerformPress());
+        }
+    }
+    assert!(group
+        .button("cancel")
+        .expect("cancel")
+        .accessibilityPerformPress());
+    press(&window, "cancel");
+    group.sync(&session.borrow(), screen, None);
+    assert_eq!(
+        group
+            .root()
+            .accessibilityChildren()
+            .expect("after cancel")
+            .len(),
+        5
+    );
+    assert!(group.button("save").is_none());
+    assert!(save.accessibilityParent().is_none());
+    assert!(!save.accessibilityPerformPress());
+    assert!(group
+        .button("reset")
+        .expect("reset")
+        .accessibilityPerformPress());
+    press(&window, "reset");
+    sync(&mut group, None);
+    let current = group.button("save").expect("remounted save").retain();
+    assert!(!std::ptr::eq(&*current, &*save));
+    assert!(!save.accessibilityPerformPress());
+    drop(group);
+    assert_eq!(Rc::strong_count(&session), 1);
+    assert!(current.accessibilityParent().is_none());
+    assert!(!current.accessibilityPerformPress());
+    assert!(save.accessibilityParent().is_none());
+    assert!(!save.accessibilityPerformPress());
 }

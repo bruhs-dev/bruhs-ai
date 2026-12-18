@@ -30,6 +30,7 @@ peel = { workspace = true, features = ["fontations"] }
 bruhs-ui = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+peel = { workspace = true, features = ["reference-accessibility"] }
 libc = "0.2"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink"] }

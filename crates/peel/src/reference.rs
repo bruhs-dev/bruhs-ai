@@ -6,6 +6,10 @@
 //! buttons also need a native bezel. The renderer rejects the entire frame
 //! when any control needs native support. It does not install a window host.
 use crate::{App, Control, ControlStyle, Key, Node, Rect, Rgb, Role, Scene, Session, Theme};
+#[cfg(all(target_os = "macos", feature = "reference-accessibility"))]
+mod accessibility;
+#[cfg(all(target_os = "macos", feature = "reference-accessibility"))]
+pub use accessibility::ButtonGroup;
 #[cfg(feature = "fontations")]
 mod font;
 mod pixels;

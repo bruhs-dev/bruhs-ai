@@ -15,6 +15,7 @@ pub fn reference_controls(light: bool) -> impl App<Action = Key> {
         },
         active: "day",
         saved: false,
+        cancelled: false,
     }
 }
 
@@ -22,6 +23,7 @@ struct Fixture {
     palette: Desktop,
     active: Key,
     saved: bool,
+    cancelled: bool,
 }
 
 impl App for Fixture {
@@ -54,12 +56,16 @@ impl App for Fixture {
             row([
                 btn("reset", "Reset", ButtonStyle::Ghost),
                 btn("cancel", "Cancel", ButtonStyle::Outline),
-                btn(
-                    "save",
-                    if self.saved { "Saved" } else { "Save" },
-                    ButtonStyle::Soft,
-                )
-                .enabled(!self.saved),
+                if self.cancelled {
+                    peel::spacer()
+                } else {
+                    btn(
+                        "save",
+                        if self.saved { "Saved" } else { "Save" },
+                        ButtonStyle::Soft,
+                    )
+                    .enabled(!self.saved)
+                },
             ])
             .height(32)
             .gap(10),
@@ -69,6 +75,7 @@ impl App for Fixture {
     }
 
     fn update(&mut self, key: Key, cx: &mut Context<Key>) {
+        self.cancelled = key == "cancel";
         match key {
             "reset" | "cancel" => {
                 self.active = "day";
