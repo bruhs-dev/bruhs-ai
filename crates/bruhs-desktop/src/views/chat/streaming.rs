@@ -529,8 +529,6 @@ impl ChatView {
         now.saturating_sub(then).to_f64_lossy()
     }
 
-    /// The cache of this large Claude thread has lapsed, so the next send
-    /// summarizes first unless the user keeps the full thread.
     pub(super) fn summary_offer_visible(&self) -> bool {
         if self.is_streaming || !self.is_claude_model() {
             return false;
@@ -546,10 +544,6 @@ impl ChatView {
         )
     }
 
-    /// Send `/compact` while this thread's cache can still be read cheaply.
-    /// Skipped while anything else is going on in the thread (a turn, a queued
-    /// prompt, a placement), since the summary would land between them.
-    /// Whatever the user is typing stays in the composer.
     pub(crate) fn summarize_if_warm_due(&mut self, cx: &mut Context<'_, Self>) {
         if self.is_streaming || self.placing || self.queue_held || !self.is_claude_model() {
             return;

@@ -513,7 +513,7 @@ impl UsageWindow {
         let refill = member
             .refill_at
             .filter(|at| *at > now)
-            .map(|at| pools::clock(at, now));
+            .map(|at| pools::clock_with_enough_date_to_be_unambiguous(at, now));
         let stats = detail_section()
             .child(detail_row("Left", format!("{}%", percent(member.left))))
             .when_some(member.resets_at.filter(|at| *at > now), |el, reset| {
@@ -521,7 +521,7 @@ impl UsageWindow {
                     "Resets",
                     format!(
                         "{}, {}",
-                        pools::clock(reset, now),
+                        pools::clock_with_enough_date_to_be_unambiguous(reset, now),
                         quota_countdown(reset, now)
                     ),
                 ))

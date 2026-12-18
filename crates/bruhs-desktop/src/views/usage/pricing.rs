@@ -226,20 +226,14 @@ impl PricePage {
     }
 }
 
-/// The Model prices form for one model on every chosen environment
-/// (BNLE-123). What it may write, and what blank and differing fields mean,
-/// is `bruhs_models::logic::usage_prices`, shared with the server's form.
 struct PriceForm {
     model: Entity<InputState>,
     existing_model: Option<String>,
-    /// `None` until chosen when the environments price the model differently.
     source: Option<PriceSource>,
     alias: Entity<InputState>,
-    /// By tier (standard, fast), then field.
     rates: [[Entity<InputState>; 4]; 2],
     drop_fast: bool,
     has_fast: bool,
-    /// One line per field the chosen environments disagree on.
     differences: Vec<String>,
     _input_observers: Vec<Subscription>,
 }
@@ -286,12 +280,14 @@ impl PriceForm {
             cx,
         );
         let model_input = input(Some(model.clone().unwrap_or_default()), "", window, cx);
-        // The scroll container's children: ID, source, alias or help, then the
-        // Standard and Fast rate sections.
-        let input_observers = [(&model_input, 0), (&alias, 2)]
+        const ID_ROW: usize = 0;
+        const ALIAS_OR_HELP_ROW: usize = 2;
+        const STANDARD_RATES_ROW: usize = 3;
+        const FAST_RATES_ROW: usize = 4;
+        let input_observers = [(&model_input, ID_ROW), (&alias, ALIAS_OR_HELP_ROW)]
             .into_iter()
-            .chain(rates[0].iter().map(|field| (field, 3)))
-            .chain(rates[1].iter().map(|field| (field, 4)))
+            .chain(rates[0].iter().map(|field| (field, STANDARD_RATES_ROW)))
+            .chain(rates[1].iter().map(|field| (field, FAST_RATES_ROW)))
             .map(|(field, row)| {
                 let scroll = scroll.clone();
                 let focus = field.focus_handle(cx);
@@ -320,7 +316,6 @@ impl PriceForm {
         }
     }
 
-    /// What the form holds now.
     fn input(&self, cx: &App) -> PriceInput {
         let text = |field: &Entity<InputState>| field.read(cx).value().to_string();
         PriceInput {
@@ -1451,13 +1446,13 @@ mod tests {
             let attempt = page.batch.attempts().next().unwrap();
             let changes = attempt.changes(&page.batch.rows[&0]).unwrap();
             assert!(changes[0].edit.price.is_some());
-            // Counting as another model stores only the other model.
             assert_eq!(
                 changes[1].edit,
                 UsageModelPricing {
                     price: None,
                     alias: Some("codex/canonical".into())
-                }
+                },
+                "counting as another model stores only the other model"
             );
         });
         assert!(visual.debug_bounds("usage-price-save").is_some());
@@ -1543,9 +1538,11 @@ mod tests {
                     price.cache_read_per_million,
                 ]);
             }
-            // Each environment keeps its own input and cache rates; the cache
-            // rate never takes the input rate.
-            assert_eq!(written, [[2., 9., 0.5], [3., 9., 1.]]);
+            assert_eq!(
+                written,
+                [[2., 9., 0.5], [3., 9., 1.]],
+                "each environment keeps its own input and cache rates; the cache rate never takes the input rate"
+            );
         });
     }
 

@@ -408,8 +408,6 @@ pub(super) fn initial_permission_mode_from_persisted(
         .unwrap_or(PermissionMode::Default)
 }
 
-/// The idle summary choice saved under `compact_idle`. Spellings from builds
-/// before BNLE-123 load as the option that behaves the same.
 pub(super) fn saved_idle_summary(state: Option<&PersistedWorkspaceState>) -> IdleSummary {
     state
         .and_then(|state| state.compact_idle.as_deref())

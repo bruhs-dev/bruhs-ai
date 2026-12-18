@@ -1169,8 +1169,6 @@ struct PersistedWorkspaceState {
     /// Claude `--autocompact` token count. Absent omits the flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claude_autocompact: Option<String>,
-    /// The idle summary choice, read with [`IdleSummary::parse`] so values
-    /// saved by earlier builds keep working. Absent is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compact_idle: Option<String>,
     /// Agent-to-agent messages allowed in a row. Absent means the default.
@@ -3597,10 +3595,8 @@ impl Workspace {
             }
         }
         workspace.resume_title_requests(cx);
-        // Saved themes read from the earlier format are written back once
-        // in the current one, through the atomic writer and its backup.
         if !untrusted_workspace_state && workspace.custom_themes.migrated() {
-            workspace.persist_view(cx);
+            workspace.write_migrated_themes_back_once_through_the_atomic_writer(cx);
         }
         #[cfg(debug_assertions)]
         if let (Some(prompt), Some(thread)) = (
@@ -3658,8 +3654,13 @@ impl Workspace {
         workspace
     }
 
-    /// Run on every idle poll. Only the thread on screen is checked: a warm
-    /// summary posts a visible `/compact` turn, which the user should see.
+    fn write_migrated_themes_back_once_through_the_atomic_writer(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.persist_view(cx);
+    }
+
     fn summarize_if_warm_due(&mut self, cx: &mut Context<'_, Self>) {
         let Some(chat) = self.active_thread().map(|thread| thread.chat.clone()) else {
             return;

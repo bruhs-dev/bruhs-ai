@@ -1868,8 +1868,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// A toggle shown once a large Claude thread's cache has lapsed. Off, the
-    /// next send summarizes the thread first; on, it keeps the full thread.
     fn render_summary_offer(&self, cx: &Context<'_, Self>) -> AnyElement {
         let full = self.compact_full;
         let effect = if full {

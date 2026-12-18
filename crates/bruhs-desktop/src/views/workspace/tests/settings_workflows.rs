@@ -3350,11 +3350,11 @@ async fn theme_editor_previews_filters_and_restores_the_saved_palette(
             cx.theme().role(ThemeRole::AccentFill),
             Some(gpui::rgb(0x62b8aa).into())
         );
-        // The guided colors set every role: the cursor is the accent mark.
         assert!(cx.theme().role(ThemeRole::Accent).is_some());
         assert_eq!(
             cx.theme().role(ThemeRole::TerminalCursor),
-            cx.theme().role(ThemeRole::Accent)
+            cx.theme().role(ThemeRole::Accent),
+            "the guided colors set every role: the cursor is the accent mark"
         );
         assert!(cx.theme().role(ThemeRole::Sidebar).is_some());
         assert!(ws.custom_themes.empty());
@@ -3369,9 +3369,11 @@ async fn theme_editor_previews_filters_and_restores_the_saved_palette(
     workspace.read_with(cx, |_, cx| {
         let background = cx.theme().role(ThemeRole::Terminal);
         assert_eq!(background, Some(gpui::rgb(0xfafafa).into()));
-        // The terminal text set for the dark canvas moves to stay readable.
         let text = cx.theme().role(ThemeRole::TerminalText).unwrap();
-        assert!(text.l < 0.5, "terminal text {text:?} on a light terminal");
+        assert!(
+            text.l < 0.5,
+            "terminal text {text:?} set for the dark canvas moves to stay readable on a light terminal"
+        );
     });
     click_debug_selector(cx, "theme-advanced-colors");
     type_in(cx, "theme-role-accent-fill", "#408080");

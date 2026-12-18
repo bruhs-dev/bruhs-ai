@@ -1,7 +1,3 @@
-//! Staged model price edits across environments (BNLE-123). A draft keeps
-//! each form submitted for a model; each environment applies them in order
-//! to the row it held when the form read it, by the rules in
-//! `bruhs_models::logic::usage_prices`, which the server's form shares.
 use bruhs_models::agent_extensions::{UsageModelPricing, UsageModelPricingChange};
 use bruhs_models::logic::usage_prices::{self as rules, PriceInput};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +15,6 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    /// The row these edits leave on the environment called `name`.
     fn apply(&self, name: &str, row: &UsageModelPricing) -> Result<UsageModelPricing, String> {
         self.edits
             .iter()
@@ -76,7 +71,6 @@ impl Attempt {
 
 #[derive(Debug, Default)]
 pub(super) struct Batch {
-    /// Each environment's name, by index.
     pub names: Vec<String>,
     pub selected: BTreeSet<usize>,
     pub rows: BTreeMap<usize, PriceRows>,
@@ -122,8 +116,6 @@ impl Batch {
             .collect()
     }
 
-    /// What each chosen, readable environment holds for `model` once its
-    /// pending edits apply.
     pub fn effective_rows(&self, model: &str) -> Vec<(usize, UsageModelPricing)> {
         self.selected
             .iter()
@@ -142,8 +134,6 @@ impl Batch {
             .collect()
     }
 
-    /// Adds a submitted form to the model's draft. Validation runs for every
-    /// chosen environment before anything is staged.
     pub fn stage(&mut self, input: PriceInput) -> Result<(), String> {
         rules::check(&input)?;
         let model = input.model.clone();
@@ -377,8 +367,11 @@ mod tests {
         assert!(batch.conflict(MODEL).is_none());
         let attempt = batch.attempts().next().unwrap();
         let change = &attempt.changes(&batch.rows[&0]).unwrap()[0];
-        // The cache rate stays as saved: a blank field never writes.
-        assert_eq!(rates(&change.edit), [4., 6., 7., 0.]);
+        assert_eq!(
+            rates(&change.edit),
+            [4., 6., 7., 0.],
+            "the cache rate stays as saved: a blank field never writes"
+        );
     }
 
     #[test]
@@ -406,8 +399,10 @@ mod tests {
         batch.stage(typed(MODEL, ["4", "", "", ""])).unwrap();
         batch.stage(typed(MODEL, ["", "5", "", ""])).unwrap();
         assert_eq!(rates(&batch.effective_rows(MODEL)[0].1), [4., 5., 3., 0.]);
-        // Back where it started: nothing is left to save.
         batch.stage(typed(MODEL, ["1", "2", "", ""])).unwrap();
-        assert!(batch.drafts.is_empty());
+        assert!(
+            batch.drafts.is_empty(),
+            "back where it started, nothing is left to save"
+        );
     }
 }

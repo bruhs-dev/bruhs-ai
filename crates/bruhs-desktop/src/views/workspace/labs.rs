@@ -47,8 +47,6 @@ pub(super) fn folder<'a>(thread: &'a DesktopThread, cx: &'a App) -> &'a str {
     }
 }
 
-/// The "Reuse worktree files" switch. The setting lives in bruhs-core so the
-/// task host reads the same choice.
 #[cfg(target_os = "macos")]
 const WORKTREE_REUSE: &str = "Reuse worktree files";
 

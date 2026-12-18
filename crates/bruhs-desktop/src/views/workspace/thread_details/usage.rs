@@ -195,8 +195,9 @@ pub(in crate::views::workspace) fn countdown(seconds: i64) -> String {
 
 pub(in crate::views::workspace) fn window_row(w: &QuotaWindow, now: i64) -> AnyElement {
     let (label, _) = label_and_minutes(w);
-    // Shares round down, so a row never shows more than is left (BNLE-123).
-    let left = (100. - w.used_percent).clamp(0., 100.).floor();
+    let left_rounded_down_never_above_what_is_left =
+        (100. - w.used_percent).clamp(0., 100.).floor();
+    let left = left_rounded_down_never_above_what_is_left;
     let remaining = w.resets_at.map(|end| end.saturating_sub(now).max(0));
     let mut hint = format!("{label}: {left:.0}% left");
     if let Some(outlook) = crate::views::usage::pools::window_outlook(w, now) {
