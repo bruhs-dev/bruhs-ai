@@ -322,11 +322,6 @@ pub fn small_action() -> TextStyle {
     }
 }
 
-/// Monaspace Argon Medium, GPUI's medium interface weight.
-pub fn medium() -> Font {
-    face!("Argon-Medium.otf")
-}
-
 /// Monaspace Neon Medium, the calendar page's medium body face.
 pub fn neon_medium() -> Font {
     face!("Neon-Medium.otf")
