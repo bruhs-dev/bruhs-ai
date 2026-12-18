@@ -52,11 +52,7 @@ impl ThemeFamily {
     }
     pub const fn palette(self, mode: ThemeMode) -> &'static Palette {
         match (self, mode) {
-            (Self::Bruhs, ThemeMode::Light) => &Palette {
-                surface: [0xfaf6f1, 0xfffcf9, 0xe8dfd5, 0xdbcebf, 0xc7b6a5],
-                text: [0x211b16, 0x302720, 0x44382e, 0x594a3e, 0x69594b, 0x806f60],
-                accent: [0x5e2606, 0x773107, 0x893904, 0xa84209, 0xb94a0e, 0x83350b],
-            },
+            (Self::Bruhs, ThemeMode::Light) => &super::BRUHS_LIGHT,
             (Self::Bruhs, ThemeMode::Dark) => &Palette {
                 surface: [0x141210, 0x1d1916, 0x2f2922, 0x443a2c, 0x594a36],
                 text: [0xf5ede7, 0xede1d8, 0xdfcfc3, 0xc3afa1, 0xab998f, 0x8b7c74],
@@ -159,6 +155,68 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn theme_preset_accent_text_reads_on_card_and_canvas_given_or_derived() {
+        use bruhs_models::theme::{color, derive, Role, Tokens};
+        let mut measured = Vec::new();
+        for family in ThemeFamily::ALL {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let palette = family.palette(mode);
+                let [canvas, _, card, ..] = palette.surface;
+                let [strong, _, text, _, fill, _] = palette.accent;
+                let mut measure = |what: &str, ink: u32, surface: u32| {
+                    let ratio = contrast(ink, surface);
+                    measured.push((
+                        ratio,
+                        format!(
+                            "{family:?} {mode:?} {what} #{ink:06x} on #{surface:06x} {ratio:.2}"
+                        ),
+                    ));
+                };
+                for (on, surface) in [("canvas", canvas), ("card", card)] {
+                    measure(
+                        &format!("palette accent-text-strong on {on}"),
+                        strong,
+                        surface,
+                    );
+                    measure(&format!("palette accent-text on {on}"), text, surface);
+                }
+                let css = |rgb: u32| format!("#{rgb:06x}");
+                let default_accent_as_text = Tokens::from([
+                    (Role::Canvas, css(canvas)),
+                    (Role::AccentFill, css(fill)),
+                    (Role::AccentTextStrong, css(fill)),
+                    (Role::AccentText, css(fill)),
+                ]);
+                let derived = derive(mode.into(), &default_accent_as_text, &(*palette).into());
+                let painted = |role: Role| {
+                    color::over(color::Rgb::hex(canvas), &derived[&role])
+                        .map(color::Rgb::to_hex)
+                        .unwrap()
+                };
+                for (on, surface) in [("canvas", Role::Canvas), ("card", Role::SurfaceCard)] {
+                    for role in [Role::AccentTextStrong, Role::AccentText] {
+                        measure(
+                            &format!("derived {} on {on}", role.id()),
+                            painted(role),
+                            painted(surface),
+                        );
+                    }
+                }
+            }
+        }
+        let unreadable: Vec<_> = measured
+            .iter()
+            .filter(|(ratio, _)| *ratio < 4.5)
+            .map(|(_, line)| line.as_str())
+            .collect();
+        assert!(
+            unreadable.is_empty(),
+            "below 4.5:1:\n{}",
+            unreadable.join("\n")
+        );
     }
 
     #[test]

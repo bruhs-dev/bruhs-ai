@@ -18,7 +18,9 @@
 //!    `ring` is `text`.
 //! 3. **Floors.** Text roles keep 4.5:1 against the surface they sit on,
 //!    and marks (`accent`, `text-faint`, the terminal cursor and scroll
-//!    thumbs) keep 3:1: the design system's contrast checks. A color that
+//!    thumbs) keep 3:1: the design system's contrast checks. Brand text on
+//!    plain surfaces (`accent-text`, `accent-text-strong`) sits on cards as
+//!    well as the canvas, so it keeps 4.5:1 against both. A color that
 //!    falls short, given or derived, moves toward the readable end until it
 //!    clears.
 //! 4. **Overlays.** `sidebar-selection` and `terminal-selection` are the
@@ -40,6 +42,7 @@ use std::collections::BTreeMap;
 const TEXT_FLOOR: f64 = 4.5;
 const MARK_FLOOR: f64 = 3.;
 const RAMP_STEP_WITHOUT_FLOOR: f64 = 1.;
+const ACCENT_TEXT_ALSO_READ_ON_CARDS: [Role; 2] = [Role::AccentTextStrong, Role::AccentText];
 
 struct DesignSystemOverlayStrengths {
     selection: f64,
@@ -89,6 +92,21 @@ fn point_on_canvas_anchor_end_path_with_contrast_or_end(
         }
     }
     at(high)
+}
+
+fn readable_on_the_canvas_and_on_cards_when_both_can_hold(
+    ink: Rgb,
+    canvas: Rgb,
+    card: Rgb,
+    floor: f64,
+) -> Rgb {
+    let on_canvas = ink.contrasting(canvas, floor);
+    let on_both = on_canvas.contrasting(card, floor);
+    if on_both.contrast(canvas.rounded()) >= floor {
+        on_both
+    } else {
+        on_canvas
+    }
 }
 
 struct Reference {
@@ -302,7 +320,11 @@ pub fn derive(mode: Mode, given: &Tokens, reference: &Ramps) -> Tokens {
     ];
     for (role, derived, background, floor) in rules_3_6_inks_and_floors {
         let shown = literal(role).map_or(derived, |((rgb, a), _)| background.mix(rgb, a).rounded());
-        let readable = shown.contrasting(background, floor);
+        let readable = if ACCENT_TEXT_ALSO_READ_ON_CARDS.contains(&role) {
+            readable_on_the_canvas_and_on_cards_when_both_can_hold(shown, background, card, floor)
+        } else {
+            shown.contrasting(background, floor)
+        };
         let value = match literal(role) {
             Some((_, written)) if readable == shown.rounded() => written.clone(),
             _ => readable.css(),

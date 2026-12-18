@@ -3,6 +3,22 @@
 mod palettes;
 pub use palettes::{Palette, ThemeFamily};
 
+/// The Bruhs family's light ramps: the default theme in light mode.
+///
+/// None of these 17 colors is a step of the bruhs design tokens
+/// (`packages/ui/src/lib/tokens.json` and `semantic.ts` in
+/// `bryantleft/bruhs` at `03fae95`). They were tuned by hand in this
+/// repository when the theme families landed (commit `3bd3d4224`,
+/// 2026-11-20): warm neutrals beside the longan and rambutan steps, and a
+/// persimmon accent between persimmon-600 and persimmon-900. Each sits
+/// within 0.05 in OKLab of its nearest token step. The Pandan, Blueberry,
+/// Persimmon and Mangosteen families' light ramps are token steps.
+pub const BRUHS_LIGHT: Palette = Palette {
+    surface: [0xfaf6f1, 0xfffcf9, 0xe8dfd5, 0xdbcebf, 0xc7b6a5],
+    text: [0x211b16, 0x302720, 0x44382e, 0x594a3e, 0x69594b, 0x806f60],
+    accent: [0x5e2606, 0x773107, 0x893904, 0xa84209, 0xb94a0e, 0x83350b],
+};
+
 /// Dark-mode status colors for the native clients.
 pub const PANDAN_400_DARK: u32 = 0x5ab44a;
 pub const LYCHEE_300_DARK: u32 = 0xf8a09c;
