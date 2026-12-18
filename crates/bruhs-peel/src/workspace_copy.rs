@@ -16,6 +16,7 @@ use std::{
 };
 
 mod creation;
+mod folders;
 
 /// Create a private, independent working copy. Existing paths are refused,
 /// including the input itself. Persists new threads, project moves, shortcut edits, archived thread changes, edited prompts, model choices, titles, pins, tasks, local events, meeting notes, chat width, sidebar filters, inline card visibility and shelf folds.
@@ -130,6 +131,7 @@ struct Changes {
     deleted_projects: HashSet<String>,
     deleted_tasks: HashSet<String>,
     calendar_rail_hidden: Option<bool>,
+    meeting_folders: Option<Arc<Vec<bruhs_models::MeetingFolder>>>,
     scheduling: Option<Arc<bruhs_models::SchedulingPreferences>>,
     day_plan: Option<Option<Arc<super::dock::DayPlanReceipt>>>,
     width: Option<super::details::ChatWidth>,
@@ -518,7 +520,12 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
             prompt_bytes(fields.get("saved_prompts").copied(), entries)?,
         );
     }
-    if let (Some(folders), Some(notes)) = (
+    if let Some(folders) = &changes.meeting_folders {
+        add(
+            "meeting_folders",
+            folders::encode(fields.get("meeting_folders").copied(), folders)?,
+        );
+    } else if let (Some(folders), Some(notes)) = (
         fields.get("meeting_folders"),
         changes.agenda.get("meeting_notes"),
     ) {
@@ -981,6 +988,15 @@ impl CopyWriter {
 
     pub fn save_task_mode(&mut self, mode: bruhs_models::TaskViewMode, cx: &mut Context<Action>) {
         self.pending.get_or_insert_default().task_view_mode = Some(mode);
+        self.schedule(cx);
+    }
+
+    pub fn save_meeting_folders(
+        &mut self,
+        folders: Arc<Vec<bruhs_models::MeetingFolder>>,
+        cx: &mut Context<Action>,
+    ) {
+        self.pending.get_or_insert_default().meeting_folders = Some(folders);
         self.schedule(cx);
     }
 

@@ -4,6 +4,8 @@ use peel::{
     Key, Rect, Rows, View,
 };
 mod agenda;
+mod keys;
+use keys::Keys;
 mod apps;
 pub(crate) mod boards;
 pub(crate) mod inbox;

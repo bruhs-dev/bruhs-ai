@@ -1371,3 +1371,136 @@ fn agenda_task_board_drag_to_empty_column_preserves_details_and_recurrence() {
     assert_eq!(tasks[1]["status"], "backlog");
     assert_eq!(fs::read_to_string(source).unwrap(), original);
 }
+
+#[test]
+fn meetings_folders_filter_notes_and_keep_recording_metadata_after_refiling() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let copy = dir.path().join("copy");
+    let original = json!({
+        "threads":[{"id":"a","title":"A","project_name":"","messages":[]}],
+        "meeting_notes":[
+            {"id":"other","title":"Private","body":"unfiled","created_at":1,"updated_at":2},
+            {"id":"same","title":"Plan","body":"remember","created_at":1,"updated_at":2}
+        ],
+        "meeting_folders":[
+            {"id":"design","name":"Design","future":42,"items":[{"kind":"meeting","id":"same","keep":11},{"kind":"note","id":"same"}]},
+            {"id":"launch","name":"Launch"}]
+    });
+    fs::write(&source, original.to_string()).unwrap();
+    let mut ui = Session::new(
+        bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),
+        1280.,
+        900.,
+    );
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("agenda-meetings", Input::Activate));
+    assert!(
+        ui.input("meeting-folders", Input::Activate),
+        "missing meeting folder navigation"
+    );
+    assert!(ui.input("agenda-list", Input::Activate));
+    assert!(
+        matches!(&ui.node("agenda-title").unwrap().control, Control::Field{value,..} if value=="Plan")
+    );
+    assert!(ui.input("note-folders", Input::ToggleCheck));
+    assert!(ui.input("agenda-cancel", Input::Activate));
+    assert!(ui.input("agenda-list", Input::Activate));
+    assert!(ui.input("note-folders", Input::ToggleCheck));
+    assert_eq!(ui.node("note-folders").unwrap().selected, Some(0));
+    assert!(ui.input("note-folders", Input::Down));
+    assert_eq!(ui.node("note-folders").unwrap().selected, Some(1));
+    assert!(ui.input("note-folders", Input::ToggleCheck));
+    assert!(ui.input("agenda-save", Input::Activate));
+    assert!(ui.node("agenda-list").is_none());
+    assert_eq!(ui.node("meeting-folders").unwrap().selected, Some(0));
+    assert!(ui.input("meeting-folders", Input::Down));
+    assert_eq!(ui.node("meeting-folders").unwrap().selected, Some(1));
+    assert!(ui.input("meeting-folders", Input::Activate));
+    assert!(ui.node("agenda-list").is_some());
+    assert!(ui.input("meeting-folder-rename", Input::Activate));
+    assert!(ui.input("meeting-folder-name", Input::Edit("  Rollout 🍊 ".into())));
+    assert!(ui.input("meeting-folder-save", Input::Activate));
+    drop(ui);
+    let saved: Value = serde_json::from_slice(&fs::read(copy).unwrap()).unwrap();
+    assert_eq!(saved["meeting_notes"], original["meeting_notes"]);
+    let folders = &saved["meeting_folders"];
+    assert_eq!(folders[0]["future"], 42);
+    assert_eq!(
+        folders[0]["items"],
+        json!([{"kind":"meeting","id":"same","keep":11}])
+    );
+    assert_eq!(folders[1]["name"], "Rollout 🍊");
+    assert_eq!(folders[1]["items"], json!([{"kind":"note","id":"same"}]));
+    assert_eq!(fs::read_to_string(source).unwrap(), original.to_string());
+}
+
+#[test]
+fn meetings_compact_folder_creation_and_deletion_leave_the_note_and_guard_stale_rows() {
+    let mut ui = Session::new(bruhs_peel::sidebar(), 390., 740.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("agenda-meetings", Input::Activate));
+    assert!(ui.input("meeting-folder-choose", Input::Activate));
+    assert!(ui.input("meeting-folder-new", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("meeting-folder-name"));
+    assert!(ui.input("meeting-folder-name", Input::Edit("   ".into())));
+    assert!(!ui.input("meeting-folder-save", Input::Activate));
+    assert!(ui.input("meeting-folder-name", Input::Edit("Work".into())));
+    assert!(ui.input("meeting-folder-save", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("meeting-folder-choose"));
+    assert!(ui.input("agenda-new", Input::Activate));
+    assert!(ui.input("agenda-title", Input::Edit("A note".into())));
+    assert!(ui.input("agenda-save", Input::Activate));
+    assert!(ui.node("agenda-list").is_some());
+    assert!(ui.input("meeting-folder-choose", Input::Activate));
+    assert!(ui.input("meeting-folder-delete", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("meeting-folder-cancel"));
+    assert!(ui.input("meeting-folder-cancel", Input::Activate));
+    assert!(ui.input("meeting-folder-choose", Input::Activate));
+    ui.resize(1280., 900.);
+    assert!(ui.dialog_bounds().is_none());
+    assert!(ui.input("meeting-folder-delete", Input::Activate));
+    assert!(ui.input("meeting-folder-confirm", Input::Activate));
+    assert!(ui.node("meeting-folders").is_none());
+    assert!(ui.node("agenda-list").is_some());
+    assert!(ui.input("meeting-folder-new", Input::Activate));
+    assert!(ui.input("meeting-folder-name", Input::Edit("Second".into())));
+    assert!(ui.input("meeting-folder-save", Input::Activate));
+    assert!(!ui.input("meeting-folders", Input::Open(0)));
+    assert!(ui.node("agenda-list").is_none());
+    assert!(ui.input("meeting-notes", Input::Activate));
+    assert!(ui.input("agenda-list", Input::Activate));
+    assert!(
+        matches!(&ui.node("agenda-title").unwrap().control, Control::Field{value,..} if value=="A note")
+    );
+}
+
+#[test]
+fn meetings_unknown_folder_links_do_not_block_chat_or_rewrite_foreign_records() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let copy = dir.path().join("copy");
+    let original = json!({
+        "threads":[{"id":"a","title":"A","project_name":"","messages":[]}],
+        "meeting_folders":[{"id":"folder","name":"Research","items":[{"kind":"future","id":"unknown"}]}]
+    });
+    fs::write(&source, original.to_string()).unwrap();
+    let app = bruhs_peel::open_workspace_copy(&source, &copy)
+        .expect("newer folder data must not block the workspace");
+    let mut ui = Session::new(app, 1280., 900.);
+    assert!(ui.node("draft").is_some());
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(2)));
+    assert!(ui.input("agenda-meetings", Input::Activate));
+    assert!(ui.node("meeting-folder-unavailable").is_some());
+    assert!(!ui.input("meeting-folder-new", Input::Activate));
+    assert!(ui.input("agenda-new", Input::Activate));
+    assert!(ui.input("agenda-title", Input::Edit("New".into())));
+    assert!(ui.input("agenda-save", Input::Activate));
+    drop(ui);
+    let saved: Value = serde_json::from_slice(&fs::read(copy).unwrap()).unwrap();
+    assert_eq!(saved["meeting_folders"], original["meeting_folders"]);
+    assert_eq!(saved["meeting_notes"][0]["title"], "New");
+}

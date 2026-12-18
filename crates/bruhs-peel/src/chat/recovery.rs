@@ -83,6 +83,8 @@ struct Workspace {
     calendar_sources: Arc<crate::dock::inbox::CalendarSources>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     meeting_notes: Arc<Vec<bruhs_models::MeetingNote>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    meeting_folders: Arc<Vec<bruhs_models::MeetingFolder>>,
     saved_prompts: Vec<StashEntry>,
     favorite_models: BTreeSet<String>,
     recent_projects: Vec<Project>,
@@ -217,6 +219,7 @@ impl Workspace {
             scheduling_preferences: (sidebar.dock.agenda.preferences.updated_at_ms != 0)
                 .then(|| sidebar.dock.agenda.preferences.clone()),
             meeting_notes: sidebar.dock.agenda.notes.clone(),
+            meeting_folders: sidebar.dock.agenda.meeting_folders.clone(),
             saved_prompts: sidebar
                 .prompts
                 .snapshot()
@@ -380,6 +383,7 @@ impl Workspace {
         sidebar.dock.agenda.day_plan_undo = self.day_plan_undo;
         sidebar.dock.agenda.preferences = self.scheduling_preferences.unwrap_or_default();
         sidebar.dock.agenda.notes = self.meeting_notes;
+        sidebar.dock.agenda.load_folders(self.meeting_folders)?;
         sidebar.panel.editor_id = self.editor_id;
         sidebar.panel.preferred_width = self.right_panel_width.filter(|width| {
             width.is_finite() && *width >= bruhs_models::logic::layout::RIGHT_PANEL_MIN_WIDTH
@@ -969,6 +973,12 @@ mod tests {
             ("agenda-meetings", "Notes"),
         ] {
             assert!(ui.input(tab, Input::Activate));
+            if tab == "agenda-meetings" {
+                ui.resize(1280., 900.);
+                assert!(ui.input("meeting-folder-new", Input::Activate));
+                assert!(ui.input("meeting-folder-name", Input::Edit("Research".into())));
+                assert!(ui.input("meeting-folder-save", Input::Activate));
+            }
             assert!(ui.input("agenda-new", Input::Activate));
             assert!(ui.input("agenda-title", Input::Edit(title.into())));
             assert!(ui.input("agenda-body", Input::Edit("🍊".into())));
@@ -980,6 +990,11 @@ mod tests {
         assert_eq!(agenda.events[0].title, "Planning");
         assert_eq!(agenda.events[0].notes.as_deref(), Some("🍊"));
         assert_eq!(agenda.notes[0].title, "Notes");
+        assert_eq!(agenda.meeting_folders[0].name, "Research");
+        assert_eq!(
+            agenda.meeting_folders[0].note_ids().collect::<Vec<_>>(),
+            [agenda.notes[0].id.as_str()]
+        );
         assert_eq!(agenda.notes[0].body, "🍊");
         assert!(ui.take_requests().is_empty());
     }

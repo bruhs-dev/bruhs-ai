@@ -258,6 +258,9 @@ impl Agenda {
         )
     }
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if self.folder_open() {
+            return self.folder_dialog(bounds);
+        }
         if self.drawer {
             let width = 264_f64.min(bounds.width);
             let close = edit(Edit::Drawer(false));
@@ -386,6 +389,19 @@ impl Agenda {
             fields.push(editor("agenda-body", "Notes", self.editor_id, body, |s| {
                 edit(Edit::Body(s))
             }));
+            if matches!(form, Form::Note(_)) {
+                if let Some(folders) = self.filing_list() {
+                    fields.push(
+                        label("note-folders-label", "Folders")
+                            .height(18)
+                            .control_style(ControlStyle {
+                                text: appearance::small_label(),
+                                ..Default::default()
+                            }),
+                    );
+                    fields.push(folders);
+                }
+            }
             if existing {
                 actions.push(button("agenda-delete", "Delete", edit(Edit::Delete)));
             }
@@ -420,13 +436,7 @@ impl Sidebar {
         let mut body = vec![tabs(meetings)];
         if meetings {
             a.coming_up(&mut body);
-            body.push(
-                label(
-                    "agenda-notes-count",
-                    format!("Meeting notes   {}", a.notes.len()),
-                )
-                .height(28),
-            );
+            a.folder_section(&mut body);
             body.push(
                 input("agenda-search", "Search meeting notes", &a.query, |v| {
                     edit(Edit::Search(v))
@@ -520,7 +530,9 @@ impl Sidebar {
                 );
             }
         }
-        body.push(spacer());
+        if !meetings || a.meeting_folders.len() <= 3 {
+            body.push(spacer());
+        }
         if !cfg!(target_os = "macos") {
             body.push(button("agenda-chat", "Chat", action(Event::Chat)).height(30));
         }
@@ -531,6 +543,9 @@ impl Sidebar {
         let a = &mut self.dock.agenda;
         if self.dock.page == Page::Meetings {
             a.prepare_upcoming();
+            a.prepare_folders(
+                !self.visible || bounds.width < bruhs_models::logic::layout::SM_BREAKPOINT,
+            );
         }
         if a.narrow != narrow {
             a.narrow = narrow;
@@ -575,7 +590,8 @@ impl Sidebar {
         };
         let docked = !meetings && width >= DOCK_MIN;
         let title = if meetings {
-            "Meetings".into()
+            a.current_folder()
+                .map_or_else(|| "Meetings".to_owned(), |folder| folder.name.clone())
         } else {
             a.range_title()
         };
@@ -654,6 +670,7 @@ impl Sidebar {
                 .height(32),
             );
             if meetings {
+                body.push(a.folder_button());
                 body.push(
                     input("agenda-search", "Search meeting notes", &a.query, |v| {
                         edit(Edit::Search(v))
@@ -728,7 +745,13 @@ impl Sidebar {
                 centered(
                     "agenda-empty",
                     if meetings {
-                        "No meeting notes"
+                        if !a.query.trim().is_empty() {
+                            "No matching notes"
+                        } else if a.current_folder().is_some() {
+                            "No notes in this folder"
+                        } else {
+                            "No meeting notes"
+                        }
                     } else if day_list {
                         "No events or tasks for this day."
                     } else {

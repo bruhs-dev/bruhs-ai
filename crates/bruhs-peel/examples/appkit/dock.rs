@@ -761,7 +761,27 @@ fn check() {
     assert!(find_control(&window, "booking-slot-0").is_none());
     press(&window, "booking-back");
     press(&window, "agenda-meetings");
+    press(&window, "meeting-folder-new");
+    let folder = control(&window, "meeting-folder-name")
+        .downcast::<NSTextField>()
+        .expect("folder field");
+    assert!(folder.currentEditor().is_some());
+    super::native::search(&folder, "Planning");
+    enter(&window);
+    control(&window, "meeting-folders");
     press(&window, "agenda-new");
+    let folders = control(&window, "note-folders")
+        .downcast::<objc2_app_kit::NSTableView>()
+        .expect("note filing");
+    let cell = folders
+        .viewAtColumn_row_makeIfNecessary(0, 0, true)
+        .expect("first folder");
+    let entries = cell.subviews().to_vec();
+    let check = entries
+        .iter()
+        .find_map(|v| v.downcast_ref::<objc2_app_kit::NSButton>())
+        .expect("folder checkbox");
+    assert_eq!(check.state(), objc2_app_kit::NSControlStateValueOn);
     let field = control(&window, "agenda-title")
         .downcast::<NSTextField>()
         .expect("note title");
@@ -784,6 +804,13 @@ fn check() {
     }
     press(&window, "agenda-save");
     assert!(find_control(&window, "agenda-empty").is_none());
+    press(&window, "meeting-folder-delete");
+    let cancel = control(&window, "meeting-folder-cancel");
+    assert!(window.firstResponder().as_deref() == Some(&*cancel));
+    press(&window, "meeting-folder-confirm");
+    control(&window, "agenda-list");
+    assert!(find_control(&window, "meeting-folders").is_none());
+    println!("AppKit meeting folder creation, filing and removal kept the note");
     press(&window, "apps");
     for _ in 0..3 {
         send_key(&window, "\u{f700}", 126, Mod::Function);

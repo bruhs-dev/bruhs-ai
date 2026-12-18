@@ -9,6 +9,7 @@ use bruhs_ui::calendar::{
 use std::{collections::HashSet, sync::Arc};
 mod booking;
 mod day_plan;
+mod folders;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
 mod time_grid;
@@ -23,6 +24,7 @@ pub(crate) enum Edit {
     Booking(booking::Command),
     Calendar,
     Meetings,
+    Folder(folders::Command),
     Upcoming { id: Arc<str>, read_only: bool },
     Mode(Mode),
     Shift(i32),
@@ -94,6 +96,8 @@ enum Target {
 pub(crate) struct Agenda {
     pub events: Arc<Vec<Appointment>>,
     pub notes: Arc<Vec<MeetingNote>>,
+    pub(crate) meeting_folders: Arc<Vec<bruhs_models::MeetingFolder>>,
+    folders: folders::Folders,
     pub(crate) google_events: Arc<Vec<CalendarEvent>>,
     provider: Vec<Appointment>,
     upcoming: Option<upcoming::Upcoming>,
@@ -130,6 +134,8 @@ impl Default for Agenda {
         Self {
             events: Arc::default(),
             notes: Arc::default(),
+            meeting_folders: Arc::default(),
+            folders: Default::default(),
             google_events: Arc::default(),
             provider: vec![],
             upcoming: None,
@@ -281,7 +287,7 @@ enum Form {
 
 impl Agenda {
     pub fn editing(&self) -> bool {
-        self.form.is_some() || self.drawer
+        self.form.is_some() || self.drawer || self.folder_open()
     }
     pub fn load_provider(&mut self, events: Vec<CalendarEvent>) {
         self.google_events = Arc::new(events);
@@ -358,6 +364,9 @@ impl Agenda {
         if meetings {
             let query = self.query.trim().to_lowercase();
             for (i, n) in self.notes.iter().enumerate() {
+                if !self.folders.includes(&n.id) {
+                    continue;
+                }
                 if query.is_empty()
                     || n.title.to_lowercase().contains(&query)
                     || n.body.to_lowercase().contains(&query)
@@ -465,6 +474,9 @@ impl Agenda {
         } else {
             "agenda-title"
         });
+        if let Form::Note(draft) = &form {
+            self.begin_filing(draft);
+        }
         self.form = Some(form);
     }
 
@@ -537,8 +549,13 @@ impl Agenda {
                             .map_err(|e| e.message())?,
                     )
                 };
+                let id = draft.id.clone();
+                let filed = self.save_filing(&id, delete);
                 if let Some(writer) = copy.take() {
-                    writer.save_agenda("meeting_notes", &draft.id, saved.as_ref(), cx);
+                    writer.save_agenda("meeting_notes", &id, saved.as_ref(), cx);
+                    if filed {
+                        writer.save_meeting_folders(self.meeting_folders.clone(), cx);
+                    }
                 }
                 self.query.clear();
             }
@@ -620,6 +637,15 @@ impl Sidebar {
         }
         let meetings = self.dock.page == Page::Meetings;
         let a = &mut self.dock.agenda;
+        if let Edit::Folder(command) = cmd {
+            if meetings {
+                self.edit_folder(command, cx);
+            }
+            return;
+        }
+        if a.folder_open() {
+            return;
+        }
         if let Edit::Booking(command) = cmd {
             if !meetings && a.form.is_none() {
                 self.booking(command, cx);

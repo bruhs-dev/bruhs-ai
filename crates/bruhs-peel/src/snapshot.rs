@@ -42,6 +42,7 @@ struct Workspace {
     day_plan_undo: Option<Arc<super::dock::DayPlanReceipt>>,
     #[serde(default)]
     meeting_notes: Arc<Vec<bruhs_models::MeetingNote>>,
+    meeting_folders: Option<Box<serde_json::value::RawValue>>,
     #[serde(default)]
     google_events: Vec<bruhs_models::CalendarEvent>,
     chat_width: Option<super::details::ChatWidth>,
@@ -533,6 +534,7 @@ pub(super) fn decode_with_metadata(
         scheduling_preferences,
         day_plan_undo,
         meeting_notes,
+        meeting_folders,
         google_events,
         chat_width,
         hidden_inline_thread_details,
@@ -690,6 +692,9 @@ pub(super) fn decode_with_metadata(
     sidebar.dock.agenda.preferences = scheduling_preferences;
     sidebar.dock.agenda.day_plan_undo = day_plan_undo;
     sidebar.dock.agenda.notes = meeting_notes;
+    if let Some(folders) = meeting_folders {
+        sidebar.dock.agenda.import_folders(&folders);
+    }
     sidebar.dock.agenda.load_provider(google_events);
     sidebar.layout.width = chat_width.unwrap_or_default();
     sidebar.layout.hidden = hidden_inline_thread_details

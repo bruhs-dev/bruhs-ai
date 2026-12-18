@@ -146,8 +146,18 @@ option, color and notes. Cached invitations open read-only. Under
 **Meetings**, create, search, edit or delete local notes. The desktop
 sidebar shows up to three timed events in progress or starting through
 tomorrow. Open one to edit a local event or read a synced invitation.
-Searching notes leaves these events in place. The live desktop
-stores saved events and notes in its private checkpoint. Selecting a
+Searching notes leaves these events in place.
+
+Use **New folder** to organize meeting notes. On narrow windows, open
+**Folders** first. A new note starts in the selected folder. Check as
+many folders as you like in the note editor and choose **Save**. Cancel
+discards changes to the note and its filing. Select **Notes** to return
+to all notes. Deleting a folder keeps its notes and recordings.
+
+The live desktop stores events, notes and folders in its private
+checkpoint. The workspace copy keeps its own edits and leaves the
+original untouched. If Peel cannot read the folder format, chat and
+notes remain available and folder editing is disabled. Selecting a
 different app keeps the chat draft.
 
 Open Settings with Command+Comma on macOS or Ctrl+Comma on other desktops.

@@ -17,7 +17,7 @@ use bruhs_models::{
 use peel::input;
 pub(crate) use projects::Project;
 use projects::{Picker, Projects};
-use removal::{Confirmation, Keys, Remove};
+use removal::{Confirmation, Remove};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
