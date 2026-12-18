@@ -175,6 +175,29 @@ pub(crate) struct Board {
     selected: Option<u64>,
 }
 
+const SIDEBAR_ICON_GAP: u16 = 6;
+const HEADING_DROP: u16 = 9;
+
+fn sidebar_item(
+    key: Key,
+    title: impl Into<peel::Caption>,
+    icon: &str,
+    action: Action,
+    selected: bool,
+) -> View<Action> {
+    let theme = appearance::theme();
+    appearance::controls()
+        .sidebar_action(key, title, icon, action, selected)
+        .control_style(ControlStyle {
+            text: theme.body,
+            leading: true,
+            svg: Some(appearance::icon(icon, "").bytes),
+            svg_spacing: SIDEBAR_ICON_GAP,
+            text_padding: Some((8, 0)),
+            ..Default::default()
+        })
+}
+
 const NEW_KEYS: [Key; 4] = [
     "board-new-backlog",
     "board-new-todo",
@@ -299,14 +322,13 @@ impl Board {
 
     pub(crate) fn sidebar(&self) -> View<Action> {
         let theme = appearance::theme();
-        let controls = appearance::controls();
         let mut body = vec![];
         for (key, filter, path) in [
             ("task-all", Filter::All, icons::LIST_CHECKS),
             ("task-overdue", Filter::Overdue, icons::ALERT_TRIANGLE),
             ("task-waiting", Filter::Waiting, icons::CLOCK),
         ] {
-            body.push(controls.sidebar_action(
+            body.push(sidebar_item(
                 key,
                 self.counts.title(filter),
                 path,
@@ -317,19 +339,29 @@ impl Board {
         body.push(spacer().height(8));
         body.push(
             row([
-                label("task-projects-heading", "Projects")
-                    .width(72)
-                    .control_style(ControlStyle {
-                        text: appearance::small_label(),
-                        ..Default::default()
-                    }),
-                spacer()
-                    .height(1)
-                    .background(peel::Rgb::from_hex(appearance::prose().palette.surface[2])),
+                spacer().width(5),
+                row([
+                    column([
+                        spacer().height(HEADING_DROP),
+                        label("task-projects-heading", "Projects").control_style(ControlStyle {
+                            text: appearance::small_label(),
+                            ..Default::default()
+                        }),
+                    ])
+                    .gap(0)
+                    .width(64),
+                    spacer().height(1).background(appearance::overlay(
+                        appearance::sidebar(),
+                        peel::Rgb::from_hex(appearance::prose().palette.surface[2]),
+                        80,
+                    )),
+                ])
+                .center_items()
+                .gap(8),
             ])
+            .gap(0)
             .center_items()
-            .height(32)
-            .padding_xy(8, 0),
+            .height(32),
         );
         let count = self.projects.records.len();
         if count > 0 {
@@ -340,7 +372,7 @@ impl Board {
                 list
             });
         }
-        body.push(controls.sidebar_action(
+        body.push(sidebar_item(
             "task-folder",
             "Choose project folder…",
             icons::FOLDER,
@@ -353,9 +385,9 @@ impl Board {
                 .control_style(ControlStyle {
                     leading: true,
                     svg: Some(appearance::icon(icons::PLUS, "").bytes),
-                    svg_spacing: 8,
+                    svg_spacing: SIDEBAR_ICON_GAP,
                     text: peel::TextStyle {
-                        foreground: theme.secondary.foreground,
+                        foreground: Some(peel::Rgb::from_hex(appearance::prose().palette.text[3])),
                         ..theme.body
                     },
                     text_padding: Some((8, 0)),
@@ -367,15 +399,14 @@ impl Board {
         }
         if self.projects.picker.is_none() {
             body.push(
-                controls
-                    .sidebar_action(
-                        "tasks-chat",
-                        "Chat",
-                        icons::MESSAGE_SQUARE,
-                        action(Event::Chat),
-                        false,
-                    )
-                    .height(30),
+                sidebar_item(
+                    "tasks-chat",
+                    "Chat",
+                    icons::MESSAGE_SQUARE,
+                    action(Event::Chat),
+                    false,
+                )
+                .height(30),
             );
         }
         column(body).gap(2)
@@ -428,12 +459,14 @@ impl Board {
                 if cfg!(target_os = "macos") && groups.is_none() {
                     row.check_label = Some(row.display_text(", ").as_ref().into());
                     row.detail = task.due_date.as_deref().map(Into::into);
+                    row = row.indent(cards::CHECK_INDENT);
                 }
                 Some(row)
             });
         let rows = Rows::new(rows).expect("distinct task indices");
         self.rows = if cfg!(target_os = "macos") && self.columns.is_none() {
-            rows.with_cells(36, cards::list_row)
+            rows.with_cells(cards::ROW_HEIGHT, cards::list_row)
+                .with_selection(cards::selection(appearance::theme()))
         } else {
             rows
         };
@@ -747,7 +780,7 @@ impl Sidebar {
         let mut bar = vec![
             self.dock_back(compact),
             column([
-                spacer().height(6),
+                spacer().height(9),
                 heading("tasks-heading", board.title()).control_style(ControlStyle {
                     text: peel::TextStyle {
                         font: components.prose.heading,
@@ -758,9 +791,15 @@ impl Sidebar {
                     ..Default::default()
                 }),
             ])
-            .gap(0),
+            .gap(0)
+            .padding_xy(1, 0),
         ];
-        let mut controls = vec![modes, hide];
+        let wide_controls = width >= 700.;
+        let mut controls = if wide_controls {
+            vec![row([modes, hide.width(96)]).gap(0).width(130 + 96)]
+        } else {
+            vec![modes, hide]
+        };
         if !self.visible || compact {
             controls.push(
                 button(
@@ -789,7 +828,7 @@ impl Sidebar {
         if inline_search && !board.items.is_empty() {
             bar.push(search().width(148).height(28));
         }
-        if width >= 700. {
+        if wide_controls {
             bar.append(&mut controls);
         }
         let palette = components.prose.palette;
@@ -956,8 +995,14 @@ impl Sidebar {
             }
             _ => list,
         });
+        let bleed = cfg!(target_os = "macos") && !narrow && board.columns.is_none();
         if let Some(copy) = &self.workspace_copy {
-            body.push(copy.notice().height(32));
+            let notice = copy.notice().height(32);
+            body.push(if bleed {
+                column([notice]).padding_xy(16, 0).height(32)
+            } else {
+                notice
+            });
         }
         let pane = if narrow {
             column(body).padding_xy(16, 6)
@@ -974,7 +1019,7 @@ impl Sidebar {
             ])
             .gap(0)
             .height(44);
-            let content = column(body).padding_xy(16, 0);
+            let content = column(body).padding_xy(if bleed { 0 } else { 16 }, 0);
             column([
                 top,
                 match docked {

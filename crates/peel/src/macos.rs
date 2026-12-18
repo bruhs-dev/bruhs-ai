@@ -622,7 +622,8 @@ define_class!(
             let position = usize::try_from(index).ok();
             let header = position.map_or(0, |i| rows.header_height_at(i));
             let card = position.and_then(|i| rows.card_at(i));
-            self.ivars().theme.map(|theme| rows::row(table, theme.selection, outlined, header, card))
+            let flat = rows.selection_style();
+            self.ivars().theme.map(|theme| rows::row(table, theme.selection, outlined, header, card, flat))
         }
 
         #[unsafe(method(tableView:heightOfRow:))]

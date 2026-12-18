@@ -108,7 +108,7 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
         )
         .enabled((year, month) > (1, 1)),
         column([
-            spacer().height(2),
+            spacer().height(5),
             label("month", format!("{} {}", MONTHS[index], year)).control_style(ControlStyle {
                 centered: true,
                 text: medium(14, ink(0)),

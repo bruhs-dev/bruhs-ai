@@ -66,8 +66,13 @@ fn priority_bars(
     .height(13)
 }
 
-const DUE: u16 = 92;
-const PRIORITY: u16 = 48;
+const DUE: u16 = 80;
+const PRIORITY: u16 = 32;
+const GUTTER: u16 = 20;
+const COLUMN_GAP: u16 = 8;
+const STATUS_SLOT: u16 = 24;
+pub(super) const ROW_HEIGHT: u16 = 34;
+pub(super) const CHECK_INDENT: u16 = 16;
 
 pub(super) fn list_header() -> View<Action> {
     let theme = appearance::theme();
@@ -82,11 +87,13 @@ pub(super) fn list_header() -> View<Action> {
     column([
         spacer().height(9),
         row([
-            spacer().width(33),
+            spacer().width(GUTTER + STATUS_SLOT + COLUMN_GAP - CAPTION_INSET),
             caption("task-column-title", "Title", false, false),
+            spacer().width(COLUMN_GAP),
             caption("task-column-priority", "Pri", true, false).width(PRIORITY),
+            spacer().width(COLUMN_GAP),
             caption("task-column-due", "Due", false, true).width(DUE),
-            spacer().width(14),
+            spacer().width(GUTTER - CAPTION_INSET),
         ])
         .center_items()
         .gap(0)
@@ -114,32 +121,64 @@ pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {
     let priority = match symbol {
         Some(_) => row([
             spacer(),
-            priority_bars(symbol, &appearance::prose().palette, theme.window),
+            priority_bars(symbol, &appearance::prose().palette, theme.window).height(10),
             spacer(),
         ])
         .center_items()
         .gap(0),
         None => spacer(),
     };
+    let prose = appearance::prose();
+    let leading = GUTTER + STATUS_SLOT + COLUMN_GAP - CHECK_INDENT - CHECK_CELL_INSET - 1;
     row([
-        label("title", item.label.as_ref()).control_style(ControlStyle {
-            text: peel::TextStyle {
-                strikethrough: item.checked == Some(true),
-                ..theme.body
-            },
-            ..Default::default()
-        }),
+        spacer().width(leading),
+        column([
+            spacer().height(TITLE_DROP),
+            label("title", item.label.as_ref()).control_style(ControlStyle {
+                text: peel::TextStyle {
+                    font: prose.code,
+                    size: 12,
+                    foreground: Some(Rgb::from_hex(prose.palette.text[1])),
+                    strikethrough: item.checked == Some(true),
+                    ..theme.body
+                },
+                ..Default::default()
+            }),
+        ])
+        .gap(0),
+        spacer().width(COLUMN_GAP - 1),
         priority.width(PRIORITY),
+        spacer().width(COLUMN_GAP + 1),
         label("due", item.detail.as_deref().unwrap_or_default())
             .control_style(ControlStyle {
-                text: theme.secondary,
+                text: peel::TextStyle {
+                    font: prose.code,
+                    ..theme.secondary
+                },
                 trailing: true,
                 ..Default::default()
             })
             .width(DUE),
+        spacer().width(GUTTER - SCROLLER_GUTTER),
     ])
     .gap(0)
     .center_items()
+}
+
+const CHECK_CELL_INSET: u16 = 33;
+const CAPTION_INSET: u16 = 2;
+const TITLE_DROP: u16 = 8;
+const SCROLLER_GUTTER: u16 = 14;
+
+pub(super) fn selection(theme: Theme) -> peel::SelectionStyle {
+    peel::SelectionStyle {
+        fill: appearance::overlay(
+            theme.window,
+            Rgb::from_hex(appearance::prose().palette.accent[4]),
+            24,
+        ),
+        radius: 8,
+    }
 }
 
 fn layout(item: &Item, theme: Theme) -> View<()> {

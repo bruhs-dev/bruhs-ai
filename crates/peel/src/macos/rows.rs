@@ -538,7 +538,13 @@ objc2::define_class!(
     #[unsafe(super=NSTableRowView)]
     #[thread_kind=MainThreadOnly]
     #[name="PeelTableRow"]
-    #[ivars=(crate::Rgb, bool, std::cell::Cell<f64>, std::cell::Cell<Option<crate::CardSegment>>)]
+    #[ivars=(
+        crate::Rgb,
+        bool,
+        std::cell::Cell<f64>,
+        std::cell::Cell<Option<crate::CardSegment>>,
+        std::cell::Cell<Option<crate::SelectionStyle>>,
+    )]
     struct TableRow;
     impl TableRow {
         #[unsafe(method(drawBackgroundInRect:))]
@@ -570,6 +576,10 @@ objc2::define_class!(
                 let square = crate::SquareEdges { top: !card.first, bottom: !card.last, ..Default::default() };
                 let inner = card_inner(self.card_bounds(), card);
                 fill_flipped(inner, card.style.radius.saturating_sub(1), square, self.ivars().0);
+                return;
+            }
+            if let Some(flat) = self.ivars().4.get() {
+                fill_flipped(self.card_bounds(), flat.radius, crate::SquareEdges::default(), flat.fill);
                 return;
             }
             let size = self.bounds().size;
@@ -651,6 +661,7 @@ pub(super) fn row(
     outlined: bool,
     header: u16,
     card: Option<crate::CardSegment>,
+    flat: Option<crate::SelectionStyle>,
 ) -> Retained<NSTableRowView> {
     let id = if outlined {
         ns_string!("PeelOutlinedRow")
@@ -662,6 +673,7 @@ pub(super) fn row(
         let row: Retained<TableRow> = reused.downcast().expect("Peel table row");
         row.ivars().2.set(f64::from(header));
         row.ivars().3.set(card);
+        row.ivars().4.set(flat);
         row.setNeedsDisplay(true);
         return row.into_super();
     }
@@ -670,6 +682,7 @@ pub(super) fn row(
         outlined,
         std::cell::Cell::new(f64::from(header)),
         std::cell::Cell::new(card),
+        std::cell::Cell::new(flat),
     ));
     // SAFETY: TableRow inherits NSTableRowView's designated initializer.
     let view: Retained<TableRow> =

@@ -1,5 +1,7 @@
 use super::*;
 
+const LABEL_INSET: u16 = 2;
+
 #[derive(Clone, Copy)]
 pub(crate) enum Remove {
     Project(u64),
@@ -58,8 +60,10 @@ impl Confirmation {
                     },
                     ..Default::default()
                 }),
+            spacer().width(LABEL_INSET),
         ])
-        .padding_xy(16, 10)
+        .gap(0)
+        .padding_xy(16 - LABEL_INSET, 10)
         .height(48);
         let mut body = vec![
             spacer().height(5),
@@ -96,27 +100,31 @@ impl Confirmation {
         body.push(spacer().height(14));
         body.push(
             row([
-                spacer(),
-                controls
-                    .button(
-                        "remove-cancel",
-                        "Cancel",
-                        dismiss.clone(),
-                        bruhs_ui::controls::ButtonStyle::Ghost,
-                        controls.modal_surface(),
+                row([
+                    spacer(),
+                    controls
+                        .button(
+                            "remove-cancel",
+                            "Cancel",
+                            dismiss.clone(),
+                            bruhs_ui::controls::ButtonStyle::Ghost,
+                            controls.modal_surface(),
+                        )
+                        .width(70),
+                    appearance::destructive(
+                        "remove-confirm",
+                        "Delete",
+                        edit(Edit::Remove(Remove::Confirm)),
                     )
-                    .width(70),
-                appearance::destructive(
-                    "remove-confirm",
-                    "Delete",
-                    edit(Edit::Remove(Remove::Confirm)),
-                )
-                .width(64),
+                    .width(64),
+                ])
+                .gap(8),
+                spacer().width(LABEL_INSET),
             ])
-            .gap(8)
+            .gap(0)
             .height(28),
         );
-        let body = column([header, column(body).gap(0).padding(16)]).gap(0);
+        let body = column([header, column(body).gap(0).padding_xy(16 - LABEL_INSET, 16)]).gap(0);
         Dialog {
             bounds: Rect {
                 x: (bounds.width - width) / 2.,

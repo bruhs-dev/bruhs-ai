@@ -18,12 +18,16 @@ const CHIP_HEIGHT: u16 = 28;
 const CHIP_GAP: u16 = 6;
 const DESCRIPTION_HEIGHT: u16 = 118;
 const PLANNING_GAP: u16 = 12;
+const PLANNING_HEADING_DROP: u16 = 2;
 const SMALL_CHAR_WIDTH: f64 = 7.57;
-const CHIP_INSET: u16 = 10;
+const CHIP_INSET: u16 = 11;
 const LABEL_INSET: u16 = 3;
 const SELECT_INSET: u16 = 8;
-const DUE_ICON_INSET: u16 = 12;
+const DUE_ICON_INSET: u16 = 11;
+const DUE_TEXT_GAP: u16 = 6;
 const GRID_GAP: u16 = 12;
+const TEXT_INSET: u16 = 2;
+const SELECT_CHEVRON: &[u8] = br#"<svg width="12" height="12" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="black" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M5.25 8.25 8 11l2.75-2.75"/></svg>"#;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Menu {
@@ -58,12 +62,12 @@ fn glyph_svg(status: Status, ink: Rgb) -> String {
         Status::InProgress => format!(
             r#"<circle cx="6" cy="7" r="4.6" fill="none" stroke="{color}" stroke-width="0.9"/><path d="M6 2.4a4.6 4.6 0 0 0 0 9.2z" fill="{color}"/>"#
         ),
-        Status::Done => format!(r#"<circle cx="3.7" cy="7" r="2.65" fill="{color}"/>"#),
+        Status::Done => format!(r#"<circle cx="3.7" cy="6" r="2.65" fill="{color}"/>"#),
         Status::Canceled => format!(
             r#"<circle cx="4.4" cy="7" r="3.1" fill="none" stroke="{color}" stroke-width="0.8"/><path d="M2.3 9.1L6.5 4.9" stroke="{color}" stroke-width="0.8"/>"#
         ),
     };
-    let side = if status == Status::Todo { 16 } else { 14 };
+    let side = glyph_metrics(status).0;
     format!(
         r#"<svg width="{side}" height="{side}" viewBox="0 0 {side} {side}" xmlns="http://www.w3.org/2000/svg">{shape}</svg>"#
     )
@@ -121,11 +125,11 @@ fn priority_text(priority: Priority) -> String {
 
 fn glyph_metrics(status: Status) -> (u16, u16, f64) {
     match status {
-        Status::Backlog => (14, 5, 19.),
-        Status::Todo => (16, 3, 19.3),
-        Status::InProgress => (14, 4, 18.3),
-        Status::Done => (14, 0, 14.3),
-        Status::Canceled => (14, 2, 15.5),
+        Status::Backlog => (14, 3, 19.),
+        Status::Todo => (16, 1, 19.3),
+        Status::InProgress => (14, 2, 18.3),
+        Status::Done => (12, 0, 14.3),
+        Status::Canceled => (14, 0, 15.5),
     }
 }
 
@@ -196,10 +200,25 @@ fn field_label(key: Key, text: &str, tones: &Tones) -> View<Action> {
     .height(LABEL_HEIGHT)
 }
 
+fn inset(control: View<Action>) -> View<Action> {
+    row([
+        spacer().width(TEXT_INSET),
+        control,
+        spacer().width(TEXT_INSET),
+    ])
+    .gap(0)
+}
+
 fn field(label: View<Action>, control: View<Action>, height: u16) -> View<Action> {
-    column([label, control.height(height)])
+    column([label, inset(control.height(height)).height(height)])
         .gap(FIELD_GAP)
         .height(LABEL_HEIGHT + FIELD_GAP + height)
+}
+
+fn grid(left: View<Action>, right: View<Action>, height: u16) -> View<Action> {
+    row([left, right])
+        .gap(GRID_GAP - 2 * TEXT_INSET)
+        .height(height)
 }
 
 fn select(key: Key, value: String, name: &str, action: Action, tones: &Tones) -> View<Action> {
@@ -213,7 +232,7 @@ fn select(key: Key, value: String, name: &str, action: Action, tones: &Tones) ->
         },
         leading: true,
         text_padding: Some((SELECT_INSET, 0)),
-        accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
+        accessory: Some((SELECT_CHEVRON, 12)),
         accessibility_label: Some(format!(
             "{name}, {}",
             value.trim_start_matches(|c: char| !c.is_alphanumeric())
@@ -247,13 +266,16 @@ fn edit_detail(change: details::Change) -> Action {
 
 impl Board {
     fn chips(&self, key: u64, current: Status, width: u16) -> View<Action> {
-        let theme = appearance::theme();
         let tones = tones();
         let prose = appearance::prose();
         let accent = Rgb::from_hex(prose.palette.accent[3]);
         let chip = |status: Status| {
             let active = status == current;
-            let fill = if active { theme.selection } else { tones.chip };
+            let fill = if active {
+                overlay(tones.surface, Rgb::from_hex(prose.palette.accent[4]), 24)
+            } else {
+                tones.chip
+            };
             let (side, spacing, _) = glyph_metrics(status);
             let name = status.label();
             button(status_key(status), name, edit(Edit::Set(key, status)))
@@ -311,9 +333,8 @@ impl Board {
         current_row.push(spacer());
         rows.push(row(current_row).gap(CHIP_GAP).height(CHIP_HEIGHT));
         let count = u16::try_from(rows.len()).unwrap_or(u16::MAX);
-        column(rows)
-            .gap(CHIP_GAP)
-            .height(count * (CHIP_HEIGHT + CHIP_GAP) - CHIP_GAP)
+        let height = count * (CHIP_HEIGHT + CHIP_GAP) - CHIP_GAP;
+        inset(column(rows).gap(CHIP_GAP).height(height)).height(height)
     }
 
     pub(super) fn panel(&self, key: u64) -> View<Action> {
@@ -327,9 +348,11 @@ impl Board {
         let input_style = |multiline| {
             let mut style = appearance::field_style(multiline, Some(tones.surface));
             style.text.font = prose.code;
-            if !multiline {
-                style.text_padding = Some((10, CONTROL / 2));
-            }
+            style.text_padding = Some(if multiline {
+                (11, 11)
+            } else {
+                (9, CONTROL / 2)
+            });
             style
         };
         let header = row([
@@ -363,8 +386,10 @@ impl Board {
                 icon_only: true,
                 ..Default::default()
             }),
+            spacer().width(TEXT_INSET),
         ])
-        .padding_xy(PAD, 12)
+        .gap(0)
+        .padding_xy(PAD - TEXT_INSET, 12)
         .height(52);
         let mut body = vec![self.chips(key, status, content)];
         body.push(field(
@@ -389,66 +414,63 @@ impl Board {
             DESCRIPTION_HEIGHT,
         ));
         let status_value = format!("{} {}", glyph_text(status), status.label());
-        body.push(
-            row([
-                field(
-                    field_label("task-detail-project-label", "Project", &tones),
-                    select(
-                        Picker::Detail(key).origin(),
-                        self.projects
-                            .name(task.project_id.as_deref())
-                            .unwrap_or("No project")
-                            .to_owned(),
-                        "Project",
-                        edit(Edit::PickProject(Picker::Detail(key))),
-                        &tones,
-                    ),
-                    CONTROL,
+        body.push(grid(
+            field(
+                field_label("task-detail-project-label", "Project", &tones),
+                select(
+                    Picker::Detail(key).origin(),
+                    self.projects
+                        .name(task.project_id.as_deref())
+                        .unwrap_or("No project")
+                        .to_owned(),
+                    "Project",
+                    edit(Edit::PickProject(Picker::Detail(key))),
+                    &tones,
                 ),
-                field(
-                    field_label("task-detail-status-label", "Status", &tones),
-                    select(
-                        Menu::Status.origin(),
-                        status_value,
-                        "Status",
-                        edit_detail(details::Change::Menu(Menu::Status)),
-                        &tones,
-                    ),
-                    CONTROL,
+                CONTROL,
+            ),
+            field(
+                field_label("task-detail-status-label", "Status", &tones),
+                select(
+                    Menu::Status.origin(),
+                    status_value,
+                    "Status",
+                    edit_detail(details::Change::Menu(Menu::Status)),
+                    &tones,
                 ),
-            ])
-            .gap(GRID_GAP)
-            .height(LABEL_HEIGHT + FIELD_GAP + CONTROL),
-        );
-        body.push(
-            row([
-                field(
-                    field_label("task-detail-priority-label", "Priority", &tones),
-                    select(
-                        Menu::Priority.origin(),
-                        priority_text(priority),
-                        "Priority",
-                        edit_detail(details::Change::Menu(Menu::Priority)),
-                        &tones,
-                    ),
-                    CONTROL,
+                CONTROL,
+            ),
+            LABEL_HEIGHT + FIELD_GAP + CONTROL,
+        ));
+        body.push(grid(
+            field(
+                field_label("task-detail-priority-label", "Priority", &tones),
+                select(
+                    Menu::Priority.origin(),
+                    priority_text(priority),
+                    "Priority",
+                    edit_detail(details::Change::Menu(Menu::Priority)),
+                    &tones,
                 ),
-                field(
-                    field_label("task-detail-due-label", "Due date", &tones),
-                    self.due_field(key, task.due_date.as_deref(), &tones),
-                    CONTROL,
-                ),
-            ])
-            .gap(GRID_GAP)
-            .height(LABEL_HEIGHT + FIELD_GAP + CONTROL),
-        );
+                CONTROL,
+            ),
+            field(
+                field_label("task-detail-due-label", "Due date", &tones),
+                self.due_field(key, task.due_date.as_deref(), &tones),
+                CONTROL,
+            ),
+            LABEL_HEIGHT + FIELD_GAP + CONTROL,
+        ));
         if self.inline_planning {
             body.push(planning(&task.planning, &tones));
         } else {
             body.push(
-                column([line(tones.ring), self.planning_button()])
-                    .gap(PLANNING_GAP)
-                    .height(41),
+                inset(
+                    column([line(tones.ring), self.planning_button()])
+                        .gap(PLANNING_GAP)
+                        .height(41),
+                )
+                .height(41),
             );
         }
         body.push(spacer());
@@ -461,7 +483,9 @@ impl Board {
         let panel = column([
             header,
             line(tones.ring),
-            column(body).gap(SECTION_GAP).padding_xy(PAD, PAD),
+            column(body)
+                .gap(SECTION_GAP)
+                .padding_xy(PAD - TEXT_INSET, PAD),
             line(tones.ring),
             column([delete]).padding_xy(PAD, 12).height(52),
         ])
@@ -518,12 +542,12 @@ impl Board {
         .on_cancel(edit_detail(details::Change::Close));
         framed(
             row([
-                spacer().width(DUE_ICON_INSET - 1 - 4),
+                spacer().width(DUE_ICON_INSET - 1),
                 trigger,
-                spacer().width(4),
+                spacer().width(DUE_TEXT_GAP),
                 value,
             ])
-            .gap(4)
+            .gap(0)
             .center_items(),
             tones,
         )
@@ -654,26 +678,34 @@ fn planning(plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
         tones,
     );
     column([
-        line(tones.ring),
-        heading,
-        row([
-            ghost(
-                "task-estimate",
-                &estimate,
-                "Cycle task estimate",
-                planning::Command::Estimate,
-            ),
-            ghost(
-                "task-repeat",
-                repeat,
-                "Cycle task recurrence",
-                planning::Command::Repeat,
-            ),
-            spacer(),
+        inset(line(tones.ring)).height(1),
+        column([
+            spacer().height(PLANNING_HEADING_DROP),
+            heading.height(18 - PLANNING_HEADING_DROP),
         ])
-        .gap(8)
+        .gap(0)
+        .height(18),
+        inset(
+            row([
+                ghost(
+                    "task-estimate",
+                    &estimate,
+                    "Cycle task estimate",
+                    planning::Command::Estimate,
+                ),
+                ghost(
+                    "task-repeat",
+                    repeat,
+                    "Cycle task recurrence",
+                    planning::Command::Repeat,
+                ),
+                spacer(),
+            ])
+            .gap(8)
+            .height(28),
+        )
         .height(28),
-        row([
+        grid(
             field(
                 field_label("task-cycle-label", "Cycle", tones),
                 text_field("task-cycle", "Cycle", plan.cycle.as_deref(), |s| {
@@ -691,9 +723,8 @@ fn planning(plan: &WorkItemPlanning, tones: &Tones) -> View<Action> {
                 ),
                 CONTROL,
             ),
-        ])
-        .gap(12)
-        .height(pair),
+            pair,
+        ),
         field(
             field_label("task-dependencies-label", "Dependencies", tones),
             dependencies,

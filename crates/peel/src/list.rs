@@ -236,6 +236,7 @@ struct Cells {
     header: Option<fn(&Item) -> u16>,
     card: Option<CardStyle>,
     plain: bool,
+    selection: Option<SelectionStyle>,
 }
 
 /// A grouped section drawn behind template cells: each run of rows that
@@ -264,6 +265,14 @@ impl CardStyle {
         };
         ((width - card) / 2., card)
     }
+}
+
+/// A flat selection that fills the whole row, for template rows that sit
+/// edge to edge. AppKit draws it without a ring; other hosts keep their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectionStyle {
+    pub fill: crate::Rgb,
+    pub radius: u16,
 }
 
 /// The part of a card one row draws. The first row draws the top ring and
@@ -361,6 +370,7 @@ impl Rows {
             header: None,
             card: None,
             plain: false,
+            selection: None,
         }));
         self
     }
@@ -380,6 +390,7 @@ impl Rows {
             header: None,
             card: None,
             plain: false,
+            selection: None,
             measure: Some(Measurements {
                 measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -406,6 +417,7 @@ impl Rows {
             header: Some(header),
             card: cells.card,
             plain: cells.plain,
+            selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -428,6 +440,7 @@ impl Rows {
             header: cells.header,
             card: Some(style),
             plain: cells.plain,
+            selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -453,12 +466,43 @@ impl Rows {
             header: cells.header,
             card: cells.card,
             plain: true,
+            selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
             }),
         }));
         self
+    }
+
+    /// Fill the selected row edge to edge with this style instead of the
+    /// host's inset selection. Requires a cell template set earlier.
+    ///
+    /// # Panics
+    /// Without a cell template.
+    pub fn with_selection(mut self, style: SelectionStyle) -> Self {
+        let cells = self
+            .cells
+            .take()
+            .expect("with_selection needs a cell template");
+        self.cells = Some(Arc::new(Cells {
+            height: cells.height,
+            layout: cells.layout.clone(),
+            header: cells.header,
+            card: cells.card,
+            plain: cells.plain,
+            selection: Some(style),
+            measure: cells.measure.as_ref().map(|m| Measurements {
+                measure: m.measure,
+                values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
+            }),
+        }));
+        self
+    }
+
+    /// The flat selection set by [`Rows::with_selection`].
+    pub fn selection_style(&self) -> Option<SelectionStyle> {
+        self.cells.as_ref()?.selection
     }
 
     pub fn has_cards(&self) -> bool {
@@ -615,6 +659,7 @@ impl Rows {
                 header: cells.header,
                 card: cells.card,
                 plain: cells.plain,
+                selection: cells.selection,
                 measure: Some(Measurements {
                     measure: heights.measure,
                     values: (0..rows.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -647,6 +692,7 @@ impl Rows {
                     header: cells.header,
                     card: cells.card,
                     plain: cells.plain,
+                    selection: cells.selection,
                     measure: Some(Measurements {
                         measure: heights.measure,
                         values: indices
