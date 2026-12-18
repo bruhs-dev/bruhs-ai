@@ -59,7 +59,7 @@ pub(super) fn render(
             .downcast::<NSButton>()
             .expect("checkbox");
         Target::sync_check(&check, cell.bounds(), item, value, palette);
-        if item.check_label.is_none() {
+        if item.check_label.is_none() && !target.ivars().rows.borrow().plain_checks() {
             check.setAccessibilityLabel(cell.accessibilityLabel().as_deref());
         }
         super::rows::LEADING + super::rows::CHECK + f64::from(item.indent)

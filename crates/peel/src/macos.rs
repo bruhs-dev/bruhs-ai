@@ -617,7 +617,7 @@ define_class!(
         #[unsafe(method_id(tableView:rowViewForRow:))]
         fn row_view(&self, table:&NSTableView, index:isize)->Option<Retained<NSTableRowView>> {
             let rows = self.ivars().rows.borrow();
-            let outlined = rows.check_style.is_some() && !rows.has_check_template();
+            let outlined = rows.check_style.is_some() && !rows.fills_check_selection();
             let position = usize::try_from(index).ok();
             let header = position.map_or(0, |i| rows.header_height_at(i));
             let card = position.and_then(|i| rows.card_at(i));

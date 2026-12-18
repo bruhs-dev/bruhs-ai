@@ -1,3 +1,4 @@
+pub(super) mod patch;
 use super::{review::Find, Action, Event, Panel, Sidebar, Tool};
 use crate::{appearance, icons};
 use bruhs_models::{
@@ -143,25 +144,26 @@ impl Panel {
                     tool.name()
                 };
                 let active = tool == self.active;
+                let palette = appearance::prose().palette;
                 let mut tab = panel_button(tool.key(), title, Event::Open(tool))
                     .height(24)
                     .width(tool.tab_width())
                     .control_style(ControlStyle {
                         text: TextStyle {
-                            foreground: if active {
-                                theme.body.foreground
-                            } else {
-                                theme.secondary.foreground
-                            },
+                            foreground: Some(Rgb::from_hex(
+                                palette.text[if active { 0 } else { 3 }],
+                            )),
                             ..appearance::small_label()
                         },
                         svg: Some(tool.icon()),
                         svg_size: Some(12),
-                        svg_spacing: 4,
+                        svg_spacing: 2,
+                        text_padding: Some((9, 0)),
+                        leading: true,
                         ..Default::default()
                     });
                 if active {
-                    tab = tab.background(theme.selection).corner_radius(5);
+                    tab = tab.background(theme.selection).corner_radius(4);
                 }
                 tabs.push(tab);
             }
@@ -539,6 +541,9 @@ impl Panel {
     }
 
     fn project(&self) -> View<Action> {
+        if cfg!(target_os = "macos") && self.active == Tool::Diff && self.width >= 496 {
+            return self.wide_diff();
+        }
         let mut header = Vec::new();
         let wide = self.active == Tool::Diff && self.width >= 496;
         let totals = wide && self.changes.available() && !self.rows.items().is_empty();

@@ -235,6 +235,7 @@ struct Cells {
     layout: Arc<Layout>,
     header: Option<fn(&Item) -> u16>,
     card: Option<CardStyle>,
+    plain: bool,
 }
 
 /// A grouped section drawn behind template cells: each run of rows that
@@ -341,6 +342,7 @@ impl Rows {
             layout: Arc::new(layout),
             header: None,
             card: None,
+            plain: false,
         }));
         self
     }
@@ -359,6 +361,7 @@ impl Rows {
             height: estimate.max(1),
             header: None,
             card: None,
+            plain: false,
             measure: Some(Measurements {
                 measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -384,6 +387,7 @@ impl Rows {
             layout: cells.layout.clone(),
             header: Some(header),
             card: cells.card,
+            plain: cells.plain,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -405,6 +409,32 @@ impl Rows {
             layout: cells.layout.clone(),
             header: cells.header,
             card: Some(style),
+            plain: cells.plain,
+            measure: cells.measure.as_ref().map(|m| Measurements {
+                measure: m.measure,
+                values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
+            }),
+        }));
+        self
+    }
+
+    /// Keep plain checked-row behavior on AppKit when a cell template only
+    /// restyles the row: an outlined selection and a checkbox named by the
+    /// row label. Requires a cell template set earlier.
+    ///
+    /// # Panics
+    /// Without a cell template.
+    pub fn with_plain_checks(mut self) -> Self {
+        let cells = self
+            .cells
+            .take()
+            .expect("with_plain_checks needs a cell template");
+        self.cells = Some(Arc::new(Cells {
+            height: cells.height,
+            layout: cells.layout.clone(),
+            header: cells.header,
+            card: cells.card,
+            plain: true,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -474,8 +504,13 @@ impl Rows {
     }
 
     #[cfg(all(feature = "native", target_os = "macos"))]
-    pub(crate) fn has_check_template(&self) -> bool {
-        self.data.checkable && self.cells.is_some()
+    pub(crate) fn fills_check_selection(&self) -> bool {
+        self.data.checkable && self.cells.as_ref().is_some_and(|c| !c.plain)
+    }
+
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn plain_checks(&self) -> bool {
+        self.cells.as_ref().is_some_and(|c| c.plain)
     }
 
     #[cfg(all(feature = "native", target_os = "macos"))]
@@ -556,6 +591,7 @@ impl Rows {
                 layout: cells.layout.clone(),
                 header: cells.header,
                 card: cells.card,
+                plain: cells.plain,
                 measure: Some(Measurements {
                     measure: heights.measure,
                     values: (0..rows.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -587,6 +623,7 @@ impl Rows {
                     layout: cells.layout.clone(),
                     header: cells.header,
                     card: cells.card,
+                    plain: cells.plain,
                     measure: Some(Measurements {
                         measure: heights.measure,
                         values: indices
@@ -982,4 +1019,18 @@ fn list_status_survives_without_image_support() {
         row.detail_icons(&PROJECT, None).display_text("\n"),
         "Title\nProject"
     );
+}
+
+#[cfg(all(feature = "native", target_os = "macos"))]
+#[test]
+fn list_plain_checks_keep_the_outlined_selection_through_edits() {
+    let rows = Rows::new([Item::new(1, "a.rs").checked(false), Item::new(2, "b.rs")])
+        .expect("unique rows")
+        .with_cells(30, |item, _| crate::label("cell", item.label.as_ref()));
+    assert!(rows.fills_check_selection() && !rows.plain_checks());
+    let plain = rows.with_plain_checks();
+    assert!(!plain.fills_check_selection() && plain.plain_checks());
+    let edited = plain.map_items(|item| item.clone().leading("Changed"));
+    assert!(edited.plain_checks() && edited.excluding(0).plain_checks());
+    assert_eq!(edited.cell_height(), Some(30));
 }

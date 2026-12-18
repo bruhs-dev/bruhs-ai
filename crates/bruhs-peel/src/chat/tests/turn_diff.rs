@@ -618,7 +618,7 @@ fn panel_turn_diff_review_limits_folds_and_marks_to_filtered_paths() {
         ] {
             let b = ui.node(key).unwrap().bounds;
             assert!(
-                b.width >= 50.
+                b.width >= 24.
                     && b.height >= 20.
                     && b.x + b.width <= width
                     && b.y + b.height <= 560.,

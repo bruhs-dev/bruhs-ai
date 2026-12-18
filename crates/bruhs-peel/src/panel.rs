@@ -460,10 +460,18 @@ fn code(body: &str, lines: Option<PatchLines<'_>>) -> TextSnapshot {
         foreground: theme.secondary.foreground,
         ..style
     };
-    let tint = |ink, wash| TextStyle {
-        foreground: Some(Rgb::from_hex(ink)),
-        background: Some(appearance::overlay(theme.window, Rgb::from_hex(wash), 10)),
-        ..style
+    let tint = |ink, wash| {
+        let background = appearance::overlay(theme.window, Rgb::from_hex(wash), 10);
+        let line = TextStyle {
+            foreground: Some(Rgb::from_hex(ink)),
+            background: Some(background),
+            ..style
+        };
+        let sign = TextStyle {
+            foreground: Some(appearance::overlay(background, Rgb::from_hex(ink), 60)),
+            ..line
+        };
+        (sign, line)
     };
     let heading = TextStyle {
         background: Some(appearance::overlay(
@@ -480,9 +488,18 @@ fn code(body: &str, lines: Option<PatchLines<'_>>) -> TextSnapshot {
     let added = tint(0x7fcc6e, 0x5ab44a);
     let removed = tint(0xf8a09c, 0xf06b65);
     for (i, line) in body.split_inclusive('\n').enumerate() {
+        let edit = match columns[i] {
+            [None, Some(_)] => Some(added),
+            [Some(_), None] => Some(removed),
+            _ => None,
+        };
+        if let Some((sign, text)) = edit {
+            let split = line.chars().next().map_or(0, char::len_utf8);
+            buffer.push_styled(&line[..split], sign);
+            buffer.push_styled(&line[split..], text);
+            continue;
+        }
         let run = match columns[i] {
-            [None, Some(_)] => added,
-            [Some(_), None] => removed,
             [None, None] if gaps.binary_search(&i).is_ok() => {
                 buffer.set_paragraph(Some(peel::Paragraph {
                     line_height: 26,

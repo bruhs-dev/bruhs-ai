@@ -452,7 +452,13 @@ impl Panel {
                 self.changes.totals
             ),
         };
-        self.rows = Rows::new(rows).expect("unique file ids");
+        self.rows = Rows::new(rows)
+            .expect("unique file ids")
+            .with_cells(
+                if cfg!(target_os = "macos") { 30 } else { 40 },
+                super::view::patch::file_cell,
+            )
+            .with_plain_checks();
         self.document =
             (!self.rows.items().is_empty()).then(|| code(&body, Some((&columns, &gaps))));
     }
