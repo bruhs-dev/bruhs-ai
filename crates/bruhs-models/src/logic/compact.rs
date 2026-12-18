@@ -56,10 +56,11 @@ pub const LAST_REPLY_BUDGET_MS: f64 = 30_000.0;
 /// 30 s poll + 30 s turn start + 30 s last reply = 90 s. A due period of
 /// at least one poll guarantees a check lands in it, and the latest such
 /// check still leaves the start and reply budgets before the cache lapses.
+/// The lead fits inside the shorter cache lifetime as well, which a
+/// compile-time assertion checks.
 pub const SUMMARY_LEAD_MS: f64 =
     IDLE_POLL.as_secs_f64() * 1000.0 + TURN_START_BUDGET_MS + LAST_REPLY_BUDGET_MS;
 
-// The lead has to fit inside the shorter cache lifetime as well.
 const _: () = assert!(SUMMARY_LEAD_MS < CACHE_API_MS);
 
 /// Claude Code's auto-compact window takes a token count of at least 100000
@@ -218,8 +219,10 @@ mod tests {
 
     #[test]
     fn the_floor_matches_the_cli_idle_compaction_default() {
-        // The documented default of CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS.
-        assert_eq!(IDLE_TOKEN_FLOOR, 200_000);
+        assert_eq!(
+            IDLE_TOKEN_FLOOR, 200_000,
+            "the documented default of CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS"
+        );
     }
 
     #[test]
@@ -238,9 +241,8 @@ mod tests {
     fn some_poll_starts_the_summary_in_time_at_any_phase() {
         let poll_ms = IDLE_POLL.as_secs_f64() * 1000.0;
         for window in [CACHE_API_MS, CACHE_OAUTH_MS] {
-            // Ticks every poll period, offset by any whole second of phase.
-            for phase in 0..30u32 {
-                let mut tick = f64::from(phase) * 1000.0;
+            for whole_second_phase in 0..30u32 {
+                let mut tick = f64::from(whole_second_phase) * 1000.0;
                 let mut first_due = None;
                 while tick < window {
                     if warm_summary_due(IdleSummary::WhileWarm, IDLE_TOKEN_FLOOR, tick, window) {
@@ -250,11 +252,11 @@ mod tests {
                     tick += poll_ms;
                 }
                 let due = first_due.expect("a poll lands inside the lead");
-                // The resumed turn reaches the API before the cache lapses,
-                // even after a last reply that took the whole allowance.
                 assert!(
                     due + TURN_START_BUDGET_MS + LAST_REPLY_BUDGET_MS <= window,
-                    "phase {phase}: due at {due} in window {window}"
+                    "phase {whole_second_phase}: due at {due} in window {window}: the resumed \
+                     turn must reach the API before the cache lapses, even after a last \
+                     reply that took the whole allowance"
                 );
             }
         }

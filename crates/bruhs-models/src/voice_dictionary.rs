@@ -249,17 +249,8 @@ fn match_cue(rest: &str, cue_words: &[String], prev_is_word: bool) -> Option<usi
     Some(pos)
 }
 
-/// Hesitation sounds dropped whatever the language: none of them is a word in a
-/// language Bruhs dictates. Spellings are written collapsed (see [`collapse_repeats`]),
-/// so "uhhh" and "hmmm" match "uh" and "hm".
 const ANY_LANGUAGE_HESITATIONS: &[&str] = &["uh", "uhm", "ehm", "hm", "m"];
 
-/// Hesitations that are only safe once the dictated language is known, because the
-/// same spelling is a word elsewhere: "um" is a German preposition and the
-/// Portuguese "one", "heu" is German hay. "er" is left out in English since
-/// "err" collapses to it, and "ah"/"eh" are interjections that carry meaning.
-/// Languages written without spaces between words are not listed: a hesitation
-/// there cannot be told from the start of the next word.
 fn language_hesitations(language: Option<&str>) -> &'static [&'static str] {
     match language.and_then(|code| code.split(['-', '_']).next()) {
         Some("en") => &["um", "erm"],
@@ -272,8 +263,7 @@ fn language_hesitations(language: Option<&str>) -> &'static [&'static str] {
     }
 }
 
-/// Lowercase `word` and squeeze each run of one letter to a single letter.
-fn collapse_repeats(word: &str) -> String {
+fn lowercase_with_letter_runs_squeezed(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
     for ch in word.chars().flat_map(char::to_lowercase) {
         if !out.ends_with(ch) {
@@ -283,22 +273,46 @@ fn collapse_repeats(word: &str) -> String {
     out
 }
 
-/// Whether the dictated `word` is a hesitation sound from `sounds`.
 fn is_hesitation(word: &str, sounds: &[&str]) -> bool {
     let letters = word.chars().count();
-    // An all-capitals word such as "UH" or "HM" is an acronym.
-    if letters > 1 && !word.chars().any(char::is_lowercase) {
+    let is_acronym = letters > 1 && !word.chars().any(char::is_lowercase);
+    if is_acronym {
         return false;
     }
-    let collapsed = collapse_repeats(word);
-    // A lone repeated letter needs three or more ("mmm") so units like "mm" and "м" stay.
-    if collapsed.chars().count() == 1 && letters < 3 {
+    let collapsed = lowercase_with_letter_runs_squeezed(word);
+    let could_be_a_unit = collapsed.chars().count() == 1 && letters < 3;
+    if could_be_a_unit {
         return false;
     }
     sounds.contains(&collapsed.as_str())
 }
 
+fn move_sentence_end_onto_text_before(out: &mut String, end: char) {
+    let kept = out.trim_end_matches([' ', '\t', ',']).len();
+    out.truncate(kept);
+    if out.ends_with(|c: char| !matches!(c, '\n' | '.' | '!' | '?' | '…')) {
+        out.push(end);
+    }
+}
+
 /// Remove standalone speech hesitations while retaining dictated paragraphs, code and the cleanup cue.
+///
+/// Some hesitation sounds are dropped whatever the language: none of them
+/// is a word in a language Bruhs dictates. Others are only safe once the
+/// dictated language is known, because the same spelling is a word
+/// elsewhere: "um" is a German preposition and the Portuguese "one", "heu"
+/// is German hay. "er" is left out in English since "err" collapses to it,
+/// and "ah"/"eh" are interjections that carry meaning. Languages written
+/// without spaces between words have none: a hesitation there cannot be
+/// told from the start of the next word.
+///
+/// Words compare lowercased with each run of one letter squeezed, so
+/// "uhhh" and "hmmm" match "uh" and "hm". An all-capitals word such as "UH"
+/// or "HM" is an acronym, and a lone repeated letter needs three or more
+/// ("mmm") so units like "mm" and "м" stay. "uh-huh" and "um's" are words,
+/// not hesitations, and one right after an opening quote, bracket or colon
+/// is quoted or labelled on purpose. When a hesitation ends a sentence, the
+/// sentence's mark moves onto the text before.
 pub fn without_fillers(text: &str, language: Option<&str>, correction: &str) -> String {
     let sounds: Vec<&str> = ANY_LANGUAGE_HESITATIONS
         .iter()
@@ -329,24 +343,19 @@ pub fn without_fillers(text: &str, language: Option<&str>, correction: &str) -> 
                 .unwrap_or(text.len() - pos);
             let word = &text[pos..pos + len];
             let next = text[pos + len..].chars().next();
-            // "uh-huh" and "um's" are words, not hesitations, and one right after an
-            // opening quote, bracket or colon is quoted or labelled on purpose.
-            let opener = out
+            let quoted_or_labelled = out
                 .trim_end_matches([' ', '\t'])
                 .ends_with(['"', '“', '\'', '‘', '(', '[', '{', ':']);
-            let joined = opener || prev == Some('-') || matches!(next, Some('-' | '\'' | '’'));
+            let part_of_a_hyphenated_or_contracted_word =
+                prev == Some('-') || matches!(next, Some('-' | '\'' | '’'));
+            let joined = quoted_or_labelled || part_of_a_hyphenated_or_contracted_word;
             if !joined && is_hesitation(word, &sounds) {
                 pos += len;
                 match next {
                     Some(',') => pos += 1,
                     Some(end @ ('.' | '!' | '?' | '…')) => {
                         pos += end.len_utf8();
-                        // The sentence still ends here: move its mark onto the text before.
-                        let kept = out.trim_end_matches([' ', '\t', ',']).len();
-                        out.truncate(kept);
-                        if out.ends_with(|c: char| !matches!(c, '\n' | '.' | '!' | '?' | '…')) {
-                            out.push(end);
-                        }
+                        move_sentence_end_onto_text_before(&mut out, end);
                     }
                     _ => {}
                 }
@@ -373,19 +382,24 @@ pub fn without_fillers(text: &str, language: Option<&str>, correction: &str) -> 
 mod tests {
     use super::*;
     #[test]
-    fn hesitations_go_but_real_words_in_the_dictated_language_stay() {
-        // Stretched hesitations collapse to the same sound.
+    fn stretched_hesitations_collapse_to_the_same_sound() {
         assert_eq!(
             without_fillers("Ummm, so uhhhh the plan, hmmm, works.", Some("en"), ""),
             "so the plan, works."
         );
-        // A trailing hesitation leaves the sentence's own punctuation behind.
+    }
+
+    #[test]
+    fn a_trailing_hesitation_leaves_the_sentence_punctuation_behind() {
         assert_eq!(
             without_fillers("I think so, hmm.", Some("en-US"), ""),
             "I think so."
         );
         assert_eq!(without_fillers("Hmm. Okay", Some("en"), ""), "Okay");
-        // Words that look like hesitations stay in the language that uses them.
+    }
+
+    #[test]
+    fn words_that_look_like_hesitations_stay_in_the_language_that_uses_them() {
         assert_eq!(
             without_fillers("Er kommt um acht, ähm, nach Hause.", Some("de_AT"), ""),
             "Er kommt um acht, nach Hause."
@@ -398,7 +412,10 @@ mod tests {
             without_fillers("To err is human, erm, they say.", Some("en"), ""),
             "To err is human, they say."
         );
-        // Units, acronyms, contractions and backchannels are not hesitations.
+    }
+
+    #[test]
+    fn units_acronyms_contractions_and_backchannels_are_not_hesitations() {
         assert_eq!(
             without_fillers("Use a 5 mm bit, UH said uh-huh, um's fine", Some("en"), ""),
             "Use a 5 mm bit, UH said uh-huh, um's fine"
@@ -415,17 +432,26 @@ mod tests {
             ),
             "bonjour.\n\nEuh attends, salut"
         );
-        // Without a language only sounds that are no word anywhere go.
+    }
+
+    #[test]
+    fn without_a_language_only_sounds_that_are_no_word_anywhere_go() {
         assert_eq!(
             without_fillers("Uhm, um carro, mmm, ehm.", None, ""),
             "um carro."
         );
-        // A quoted or labelled hesitation is deliberate text, so it stays.
+    }
+
+    #[test]
+    fn a_quoted_or_labelled_hesitation_is_deliberate_text_and_stays() {
         assert_eq!(
             without_fillers("He said \"hmm.\" Note: um, (uh) later", Some("en"), ""),
             "He said \"hmm.\" Note: um, (uh) later"
         );
-        // The correction cue survives so the correction step can find it.
+    }
+
+    #[test]
+    fn the_correction_cue_survives_for_the_correction_step() {
         assert_eq!(
             without_fillers("um, um actually, uh it works", Some("en"), "um actually"),
             "um actually, it works"

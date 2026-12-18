@@ -484,12 +484,12 @@ mod tests {
 
     #[test]
     fn a_cleared_cache_rate_never_takes_the_input_rate() {
-        // Nothing typed in a cache field: the saved cache rates stay, whatever input becomes.
         let here = priced(rates(3., 15., 0.3, 3.75));
         let input = typed(["5", "", "", ""], BLANK);
         assert_eq!(
             edits(&[(HERE, &here)], &input),
-            [Some(priced(rates(5., 15., 0.3, 3.75)))]
+            [Some(priced(rates(5., 15., 0.3, 3.75)))],
+            "with nothing typed in a cache field the saved cache rates stay, whatever input becomes"
         );
     }
 

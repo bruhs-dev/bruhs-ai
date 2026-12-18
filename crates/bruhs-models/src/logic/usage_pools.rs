@@ -46,6 +46,8 @@ impl Period {
 
 /// The period a window meters, from the provider's window ids and lengths:
 /// 300 minutes is the five-hour session, 10080 a week, 43200 a 30-day month.
+/// Grok's window id is its period; reports from before ids named it in the
+/// window name.
 pub fn period(window: &QuotaWindow) -> Period {
     let provider = window.provider.to_lowercase();
     let name = window.name.to_lowercase();
@@ -53,7 +55,6 @@ pub fn period(window: &QuotaWindow) -> Period {
     match provider.as_str() {
         "cursor" => return Period::Monthly,
         "grok" => {
-            // Grok's window id is its period; reports from before ids named it.
             let id = window
                 .window_id
                 .as_deref()
@@ -134,9 +135,6 @@ pub fn plan_size(account: &UsageLimitAccount, period: Period) -> Option<f64> {
     }
 }
 
-/// Codex numbers its windows by slot (primary, secondary), and a slot holds
-/// a different limit on different plans, so Codex pools by period alone.
-/// Other providers name the limit itself, so their ids keep pools apart.
 fn pool_key(account: &UsageLimitAccount, window: &QuotaWindow, period: Period) -> String {
     if account.provider == "Codex" {
         return period.label().into();
@@ -148,8 +146,7 @@ fn pool_key(account: &UsageLimitAccount, window: &QuotaWindow, period: Period) -
     format!("{}/{id}", period.label())
 }
 
-/// The all-model weekly window that caps this account's sessions.
-fn weekly_cap(account: &UsageLimitAccount) -> Option<usize> {
+fn all_model_weekly_window_capping_sessions(account: &UsageLimitAccount) -> Option<usize> {
     account.windows.iter().position(|window| {
         period(window) == Period::Weekly
             && match account.provider.as_str() {
@@ -188,7 +185,7 @@ fn member(
         adds: 0.,
     };
     let Some(cap) = (period == Period::Session)
-        .then(|| weekly_cap(account))
+        .then(|| all_model_weekly_window_capping_sessions(account))
         .flatten()
     else {
         return m;
@@ -197,7 +194,6 @@ fn member(
     if week.used_percent < 100. {
         return m;
     }
-    // The week is spent: nothing in this session is usable until it resets.
     m.waits_on = Some(cap);
     m.left = 0.;
     let Some(week_reset) = week.resets_at.filter(|at| *at > now) else {
@@ -213,9 +209,7 @@ fn member(
     m
 }
 
-/// Share of its own capacity an account uses per second, or `None` while
-/// the window is too young (or untimed) to call a pace.
-fn rate(m: &Member, now: i64) -> Option<f64> {
+fn share_of_own_capacity_used_per_second(m: &Member, now: i64) -> Option<f64> {
     if m.waits_on.is_some() {
         return None;
     }
@@ -278,7 +272,18 @@ pub struct Pools {
     pub pools: Vec<Pool>,
 }
 
-/// Groups one provider's accounts into pools.
+/// Groups one provider's accounts into pools, in the order their first
+/// window appears, with windows by account. Accounts that reset at the same
+/// moment refill together.
+///
+/// Codex numbers its windows by slot (primary, secondary), and a slot holds
+/// a different limit on different plans, so Codex pools by period alone.
+/// Other providers name the limit itself, so their ids keep pools apart.
+///
+/// A session window waits on the account's all-model weekly window: once
+/// the week is spent, nothing in the session is usable until it resets.
+/// Pace is the share of its own capacity an account uses per second, and
+/// there is none while the window is too young (or untimed) to call one.
 pub fn build_pools(accounts: &[&UsageLimitAccount], now: i64) -> Pools {
     let mut order: Vec<usize> = (0..accounts.len()).collect();
     order.sort_by(|&a, &b| {
@@ -288,7 +293,6 @@ pub fn build_pools(accounts: &[&UsageLimitAccount], now: i64) -> Pools {
             .cmp(&b.label.to_lowercase())
             .then_with(|| a.sources.join(",").cmp(&b.sources.join(",")))
     });
-    // Pools in the order their first window appears, windows by account.
     let mut pools: Vec<(Pool, Vec<(usize, usize)>)> = Vec::new();
     for &index in &order {
         let account = accounts[index];
@@ -354,7 +358,6 @@ pub fn build_pools(accounts: &[&UsageLimitAccount], now: i64) -> Pools {
                     _ => 0.,
                 };
             }
-            // Accounts that reset at the same moment refill together.
             let due = || pool.members.values().filter(|m| m.adds > 0.);
             pool.next = due().filter_map(|m| m.refill_at).min().map(|at| Refill {
                 at,
@@ -400,7 +403,7 @@ fn project<'a>(
     let mut burn = 0.;
     let mut paced = false;
     for m in members.clone() {
-        if let Some(rate) = rate(m, now) {
+        if let Some(rate) = share_of_own_capacity_used_per_second(m, now) {
             paced = true;
             burn += m.size * rate / capacity;
         }
@@ -480,10 +483,10 @@ pub fn percent(fraction: f64) -> u32 {
 
 /// Cursor's cards: its usage API reports a first-party and a third-party
 /// pool and their total. Both split pools replace the total; a single pool
-/// shows as included usage; otherwise every reported pool shows.
+/// shows as included usage; otherwise every reported pool shows. Cursor's
+/// docs say plans split included usage into a first-party and a third-party
+/// pool, and some plans have a single pool.
 pub fn cursor_cards(pools: Vec<Pool>) -> Vec<Pool> {
-    // Cursor's docs: plans split included usage into a first-party and a
-    // third-party pool; some plans have a single pool.
     const TOTAL: &str = "totalPercentUsed";
     const FIRST: &str = "autoPercentUsed";
     const THIRD: &str = "apiPercentUsed";
@@ -546,8 +549,12 @@ mod tests {
     use super::*;
 
     const HOUR: i64 = 3600;
-    // On a quarter hour, so rounded clock times stay exact.
     const NOW: i64 = 1_000_800;
+
+    #[test]
+    fn now_sits_on_a_quarter_hour_so_rounded_clock_times_stay_exact() {
+        assert_eq!(NOW % QUARTER_HOUR, 0);
+    }
 
     fn account(provider: &str, label: &str, windows: Vec<QuotaWindow>) -> UsageLimitAccount {
         UsageLimitAccount {
@@ -676,10 +683,10 @@ mod tests {
         assert_eq!(length("Codex", "individual", None, None), Period::Monthly);
         assert_eq!(length("Cursor", "Total", None, None), Period::Monthly);
         assert_eq!(length("Grok", "weekly", None, None), Period::Weekly);
-        // Grok names its period in the window id; older reports put it in the name.
         assert_eq!(
             length("Grok", "SuperGrok", None, Some("monthly")),
-            Period::Monthly
+            Period::Monthly,
+            "Grok names its period in the window id; older reports put it in the name"
         );
         assert_eq!(
             length("Grok", "Weekly", None, Some("period")),
@@ -703,7 +710,6 @@ mod tests {
 
     #[test]
     fn pooled_left_is_capacity_weighted_by_plan_size_when_every_plan_is_known() {
-        // Anthropic publishes Max 5x as five times Pro's session capacity.
         let pro = planned(
             account("Claude", "pro", vec![claude("five_hour", 100.)]),
             "pro",
@@ -715,8 +721,12 @@ mod tests {
         let built = pools(&[pro, max]);
         let session = pool(&built, Period::Session);
         assert!(!session.equal);
-        // (1·0 + 5·1) / 6 left.
-        assert!(close(session.left, 5. / 6.));
+        let (pro_size, max_size_as_published_by_anthropic) = (1., 5.);
+        let (pro_left, max_left) = (0., 1.);
+        let expected_left = (pro_size * pro_left + max_size_as_published_by_anthropic * max_left)
+            / (pro_size + max_size_as_published_by_anthropic);
+        assert!(close(session.left, expected_left));
+        assert!(close(expected_left, 5. / 6.));
     }
 
     #[test]
@@ -871,27 +881,36 @@ mod tests {
 
     #[test]
     fn pace_needs_a_twentieth_of_the_window_behind_it() {
-        // 5-hour window, 10 minutes in: 1/30 of the window has passed.
+        let ten_minutes_into_a_five_hour_window = 5 * HOUR - 600;
         let built = pools(&[account(
             "Claude",
             "a",
-            vec![resets("five_hour", 30., 5 * HOUR - 600)],
+            vec![resets(
+                "five_hour",
+                30.,
+                ten_minutes_into_a_five_hour_window,
+            )],
         )]);
         assert_eq!(outlook(pool(&built, Period::Session), NOW), None);
     }
 
     #[test]
     fn a_pace_that_empties_the_pool_before_the_refill_says_when_to_the_quarter_hour() {
-        // Two hours in, 80% used: 40% an hour, so the last 20% lasts 30 minutes.
+        let two_hours_into_five_with_80_percent_used_at_40_an_hour = 3 * HOUR;
         let built = pools(&[account(
             "Claude",
             "a",
-            vec![resets("five_hour", 80., 3 * HOUR)],
+            vec![resets(
+                "five_hour",
+                80.,
+                two_hours_into_five_with_80_percent_used_at_40_an_hour,
+            )],
         )]);
+        let the_last_20_percent_lasts = 30 * 60;
         assert_eq!(
             outlook(pool(&built, Period::Session), NOW),
             Some(Outlook::RunsOut {
-                at: NOW + 30 * 60,
+                at: NOW + the_last_20_percent_lasts,
                 refill_at: NOW + 3 * HOUR
             })
         );
@@ -899,19 +918,26 @@ mod tests {
 
     #[test]
     fn a_pace_that_lasts_to_the_refill_says_what_will_be_left_to_five_points() {
-        // Four hours in, 20% used: 5% an hour, one hour to go leaves 75%.
-        let built = pools(&[account("Claude", "a", vec![resets("five_hour", 20., HOUR)])]);
+        let four_hours_in_with_20_percent_used_at_5_an_hour = HOUR;
+        let built = pools(&[account(
+            "Claude",
+            "a",
+            vec![resets(
+                "five_hour",
+                20.,
+                four_hours_in_with_20_percent_used_at_5_an_hour,
+            )],
+        )]);
         let Some(Outlook::Lasts { left, refill_at }) = outlook(pool(&built, Period::Session), NOW)
         else {
             panic!("the pool lasts");
         };
-        assert!(close(left, 0.75));
+        assert!(close(left, 0.75), "one hour to go at 5% an hour leaves 75%");
         assert_eq!(refill_at, NOW + HOUR);
     }
 
     #[test]
     fn pooled_pace_is_the_capacity_weighted_sum_of_account_paces() {
-        // Pro burns 50% an hour of its capacity, Max 10% an hour of its five-times capacity.
         let pro = planned(
             account("Claude", "pro", vec![resets("five_hour", 100., 3 * HOUR)]),
             "pro",
@@ -921,17 +947,27 @@ mod tests {
             "max",
         );
         let built = pools(&[pro, max]);
-        // Pool rate (1·0.5 + 5·0.1)/6 = 1/6 an hour; left (0 + 5·0.8)/6 = 2/3; empty in
-        // 4 hours, after the three-hour refill, so it reports what is left then: 1/6 → 15%.
+        let (pro_per_hour, max_per_hour) = (0.5, 0.1);
+        let pool_per_hour = (1. * pro_per_hour + 5. * max_per_hour) / 6.;
+        let pool_left_now = (0. + 5. * 0.8) / 6.;
+        let hours_until_empty = pool_left_now / pool_per_hour;
+        assert!(close(pool_per_hour, 1. / 6.));
+        assert!(close(pool_left_now, 2. / 3.));
+        assert!(
+            hours_until_empty > 3.,
+            "empties after the three-hour refill"
+        );
         let Some(Outlook::Lasts { left, .. }) = outlook(pool(&built, Period::Session), NOW) else {
             panic!("the pool lasts");
         };
-        assert!(close(left, 0.15));
+        assert!(
+            close(left, 0.15),
+            "what is left at the refill, 1/6, is reported to five points"
+        );
     }
 
     #[test]
     fn an_account_on_its_own_projects_against_its_own_reset() {
-        // In a pool with a fresh Max account, the Pro account still runs out by itself.
         let pro = planned(
             account("Claude", "pro", vec![resets("five_hour", 80., 3 * HOUR)]),
             "pro",
@@ -985,8 +1021,11 @@ mod tests {
             outlook_text(&lasts, "the next refill", clock),
             "About 40% left at the next refill"
         );
-        // 0.29 × 100 is 28.999…: float noise doesn't cost a point.
-        assert_eq!(percent(0.29), 29);
+        assert_eq!(
+            percent(0.29),
+            29,
+            "0.29 × 100 is 28.999…: float noise doesn't cost a point"
+        );
         assert_eq!(percent(0.629), 62);
     }
 
