@@ -905,13 +905,13 @@ fn cost_breakdowns(breakdown: &UsageHistoryBreakdown, narrow: bool) -> impl Into
         .border_color(theme::longan_800())
         .pt_4()
         .child(usage_bar(
-            "Spend per token kind",
+            "Cost by type",
             (!speed.is_empty()).then_some(by_type).into_iter().flatten(),
             None,
             dollars,
         ))
         .child(
-            usage_bar("Spend per speed tier", by_speed, premium, dollars)
+            usage_bar("Cost by speed", by_speed, premium, dollars)
                 .children(fast_pricing_details(breakdown)),
         )
 }
@@ -949,7 +949,7 @@ fn fast_pricing_details(breakdown: &UsageHistoryBreakdown) -> Vec<Div> {
 
 fn token_breakdown(row: &UsageTotal) -> Div {
     usage_bar(
-        "Tokens per kind",
+        "Tokens by type",
         [
             ("Input", row.input.to_f64_lossy(), theme::blueberry_400()),
             (
@@ -1011,7 +1011,7 @@ fn usage_bar(
                 .children(header),
         )
         .when(parts.is_empty(), |el| {
-            el.child(muted(if label == "Tokens per kind" {
+            el.child(muted(if label == "Tokens by type" {
                 "No tokens in this period."
             } else {
                 "No priced usage in this period."
