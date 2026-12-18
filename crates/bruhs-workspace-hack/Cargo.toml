@@ -13,6 +13,11 @@ publish = false
 description = "Builds the app-side crates' third-party dependencies with one feature set, managed by cargo-hakari"
 # build.rs is empty: Cargo only unifies build-dependencies for a package with a build script.
 
+[lib]
+# No doctests here, so skip building an empty doctest binary. scripts/architecture.py
+# fails if a doc example appears; remove this line to run it.
+doctest = false
+
 # The parts of the file between the BEGIN HAKARI SECTION and END HAKARI SECTION comments
 # are managed by hakari.
 

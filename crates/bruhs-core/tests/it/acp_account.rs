@@ -147,7 +147,13 @@ fn account_discovery_sign_in_consent_terminal_and_logout() {
     let result = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "account_discovery_sign_in_consent_terminal_and_logout",
+            concat!(
+                module_path!(),
+                "::account_discovery_sign_in_consent_terminal_and_logout"
+            )
+            .split_once("::")
+            .unwrap()
+            .1,
             "--nocapture",
         ])
         .env_clear()

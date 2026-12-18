@@ -24,8 +24,16 @@ def baseline(base):
     return parents[0].decode() if parents else None
 
 
+def renamed_from(revision):
+    """Map each staged or committed renamed path to its path at `revision`, so moved comments stay old."""
+    fields = git("diff", "--find-renames", "--name-status", "--diff-filter=R", "-z", revision, "--").split(b"\0")
+    return {os.fsdecode(new): old for status, old, new in zip(fields[::3], fields[1::3], fields[2::3])
+            if status.startswith(b"R")}
+
+
 def sources(revision, scopes):
     tracked = set(git("ls-tree", "-rz", "--name-only", revision).split(b"\0")) if revision else set()
+    renamed = renamed_from(revision) if revision else {}
     paths = changed_paths(revision) if revision else {
         os.fsdecode(p) for p in git("ls-files", "-co", "--exclude-standard", "-z").split(b"\0") if p}
     for name in sorted(paths):
@@ -37,6 +45,8 @@ def sources(revision, scopes):
         before = None
         if os.fsencode(name) in tracked:
             before = git("cat-file", "blob", f"{revision}:{name}").decode()
+        elif name in renamed:
+            before = git("cat-file", "blob", f"{revision}:{os.fsdecode(renamed[name])}").decode()
         yield path, before, path.read_text(encoding="utf-8")
 
 

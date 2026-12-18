@@ -20,7 +20,13 @@ fn scheduled_tasks_bind_only_the_selected_desktop_conversation() {
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "scheduled_tasks_bind_only_the_selected_desktop_conversation",
+            concat!(
+                module_path!(),
+                "::scheduled_tasks_bind_only_the_selected_desktop_conversation"
+            )
+            .split_once("::")
+            .unwrap()
+            .1,
             "--nocapture",
         ])
         .env(FIXTURE, directory.path())

@@ -1,6 +1,7 @@
 """Check production boundaries and keep Peel builds and tests independent of GPUI."""
 
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -111,6 +112,42 @@ def violations(metadata):
                 yield f"{name} -> {target}: {package['manifest_path']}: move the dependency to a higher layer or inject an adapter"
 
 
+DOC_LINE = re.compile(r"\s*(?:///|//!)\s?(.*)")
+# Info strings rustdoc compiles: none, `rust`, or only test attributes.
+DOCTEST_WORDS = {"rust", "no_run", "should_panic", "compile_fail", "test_harness", "standalone_crate"}
+
+
+def doctests(text):
+    """Yield the line numbers of doc-comment code blocks that rustdoc would run."""
+    fence = None
+    for number, line in enumerate(text.splitlines(), 1):
+        match = DOC_LINE.fullmatch(line)
+        if not match or not match[1].startswith(("```", "~~~")):
+            continue
+        marker = match[1][:3]
+        if fence is None:
+            words = {w.strip() for w in match[1][3:].replace(",", " ").split() if w.strip()}
+            fence = marker
+            if all(w in DOCTEST_WORDS or w.startswith("edition") for w in words):
+                yield number
+        elif marker == fence:
+            fence = None
+
+
+def doctest_violations(metadata):
+    for package in metadata["packages"]:
+        if package["id"] not in metadata["workspace_members"]:
+            continue
+        lib = next((t for t in package["targets"] if "lib" in t["kind"]), None)
+        if lib is None or lib["doctest"]:
+            continue
+        source = Path(lib["src_path"]).parent
+        for path in sorted(source.rglob("*.rs")):
+            for number in doctests(path.read_text()):
+                yield (f"{path}:{number}: {package['name']} sets `doctest = false`; "
+                       "mark the example `text` or `ignore`, or turn doctests back on")
+
+
 def renderer_dependencies(tree):
     # Cargo resolves optional and transitive edges for each package separately
     # from the other clients. A combined workspace build unifies features.
@@ -133,6 +170,7 @@ if __name__ == "__main__":
         "cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"]))
     errors = list(violations(data))
     errors.extend(resolved_violations(data))
+    errors.extend(doctest_violations(data))
     members = {p["name"] for p in data["packages"] if p["id"] in data["workspace_members"]}
     for package, features in [
         ("bruhs-ui", ["--no-default-features"]),

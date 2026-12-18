@@ -13,7 +13,7 @@ struct Vector {
 #[test]
 fn shared_prompt_links() {
     let vectors: Vec<Vector> =
-        serde_json::from_str(include_str!("fixtures/prompt-links.json")).unwrap();
+        serde_json::from_str(include_str!("../fixtures/prompt-links.json")).unwrap();
     for v in vectors {
         let input = v.input.clone() + &"x".repeat(v.repeat_x);
         let (kind, thread, text) = match parse_prompt_link(&input) {

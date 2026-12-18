@@ -15,6 +15,20 @@ class DependencyBoundaries(unittest.TestCase):
                        dependencies=[dict(name=dependency, **options)])
         return list(architecture.violations(dict(packages=[package], workspace_members=[name])))
 
+    def test_crates_without_doctests_reject_a_runnable_doc_example(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lib = Path(temp) / "src" / "lib.rs"
+            lib.parent.mkdir()
+            lib.write_text("/// ```text\n/// shown, not run\n/// ```\n//! ```json\n//! {}\n//! ```\npub fn f() {}\n")
+            package = dict(name="bruhs-x", id="x", targets=[dict(kind=["lib"], doctest=False, src_path=str(lib))])
+            metadata = dict(packages=[package], workspace_members=["x"])
+            self.assertEqual(list(architecture.doctest_violations(metadata)), [])
+            lib.write_text(lib.read_text() + "/// ```no_run\n/// f();\n/// ```\npub fn g() {}\n")
+            [error] = architecture.doctest_violations(metadata)
+            self.assertIn("lib.rs:8: bruhs-x sets `doctest = false`", error)
+            package["targets"][0]["doctest"] = True
+            self.assertEqual(list(architecture.doctest_violations(metadata)), [])
+
     def test_peel_rejects_renamed_optional_build_and_test_edges(self):
         self.assertEqual(self.check_edge("peel-ui", "serde", kind="dev"), [])
         for dep, kind in [("gpui", "dev"), ("gpui_macos", "build"), ("bruhs-models", None)]:

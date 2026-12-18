@@ -217,6 +217,14 @@ still builds the package's usual test targets. Add `--lib`, `--bin NAME` or
 `--integration runtime`. Keep the same feature selection between edits so
 Cargo can reuse the build. Use native features for platform behavior.
 
+Integration tests in bruhs-core, -desktop, -mcp, -mobile-client, -models and
+-server link as one binary per crate: add a file to `tests/it/` and a `mod`
+line to `tests/it/main.rs`, and select it with `--integration it`. Each extra
+binary costs a link and a reload of the crate's metadata on every rebuild.
+Keep a test that changes process-wide state, such as environment variables,
+in its own `tests/NAME.rs`. Crates without doctests set `doctest = false`;
+`scripts/architecture.py` reports a doc example that would then not run.
+
 Fast runs keep the offline lockfile, isolated server URLs, source checks
 and zero-test failure. The report records skipped steps and Cargo's elapsed
 time, including compilation. The same options work with

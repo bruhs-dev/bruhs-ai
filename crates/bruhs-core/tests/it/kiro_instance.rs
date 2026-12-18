@@ -217,7 +217,15 @@ fn named_kiro_instances_authenticate_select_models_and_confirm_access() {
     let directory = bruhs_os::temp::tempdir().unwrap();
     let result = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
-        .arg("named_kiro_instances_authenticate_select_models_and_confirm_access")
+        .arg(
+            concat!(
+                module_path!(),
+                "::named_kiro_instances_authenticate_select_models_and_confirm_access"
+            )
+            .split_once("::")
+            .unwrap()
+            .1,
+        )
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", directory.path())

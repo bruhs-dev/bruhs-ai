@@ -8,6 +8,11 @@ rust-version.workspace = true
 publish = false
 description = "Instants, civil dates and times, IANA time zones and strftime-style formatting for bruhs"
 
+[lib]
+# No doctests here, so skip building an empty doctest binary. scripts/architecture.py
+# fails if a doc example appears; remove this line to run it.
+doctest = false
+
 [lints]
 workspace = true
 

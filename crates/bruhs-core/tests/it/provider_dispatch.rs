@@ -79,7 +79,13 @@ fn builtin_headless_providers_stream_and_resume_through_the_turn_api() {
     child
         .args([
             "--exact",
-            "builtin_headless_providers_stream_and_resume_through_the_turn_api",
+            concat!(
+                module_path!(),
+                "::builtin_headless_providers_stream_and_resume_through_the_turn_api"
+            )
+            .split_once("::")
+            .unwrap()
+            .1,
             "--nocapture",
         ])
         .env_clear()

@@ -13,7 +13,13 @@ fn hub_replacement_and_source_removal_survive_reopen() {
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "hub_replacement_and_source_removal_survive_reopen",
+                concat!(
+                    module_path!(),
+                    "::hub_replacement_and_source_removal_survive_reopen"
+                )
+                .split_once("::")
+                .unwrap()
+                .1,
             ])
             .env("BRUHS_TEST_HUB_PROFILE", "1")
             .env("HOME", profile)

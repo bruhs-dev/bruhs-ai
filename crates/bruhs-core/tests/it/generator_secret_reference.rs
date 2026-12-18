@@ -41,7 +41,13 @@ fn generator_resolves_rotated_keys_and_unsets_removed_sources() {
     let status = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "generator_resolves_rotated_keys_and_unsets_removed_sources",
+            concat!(
+                module_path!(),
+                "::generator_resolves_rotated_keys_and_unsets_removed_sources"
+            )
+            .split_once("::")
+            .unwrap()
+            .1,
             "--nocapture",
         ])
         .env("BRUHS_REFERENCE_FIXTURE", root)

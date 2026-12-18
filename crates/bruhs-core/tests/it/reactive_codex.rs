@@ -45,7 +45,13 @@ fn codex_worker_requires_a_successful_completion_receipt() {
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "codex_worker_requires_a_successful_completion_receipt",
+                concat!(
+                    module_path!(),
+                    "::codex_worker_requires_a_successful_completion_receipt"
+                )
+                .split_once("::")
+                .unwrap()
+                .1,
                 "--nocapture",
             ])
             .env(FIXTURE_MODE, mode)

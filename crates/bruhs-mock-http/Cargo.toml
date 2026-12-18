@@ -8,6 +8,11 @@ rust-version.workspace = true
 publish = false
 description = "A local HTTP server for tests: requests matched against mounted mocks, canned or computed responses, and expectations checked on drop"
 
+[lib]
+# No doctests here, so skip building an empty doctest binary. scripts/architecture.py
+# fails if a doc example appears; remove this line to run it.
+doctest = false
+
 [lints]
 workspace = true
 
