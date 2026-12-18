@@ -483,6 +483,7 @@ struct TargetState {
     theme: Option<Theme>,
     key: Key,
     rows: RefCell<Rows>,
+    column_width: std::cell::Cell<f64>,
     wrap: std::cell::Cell<bool>,
 }
 
@@ -585,7 +586,7 @@ define_class!(
         fn column_resized(&self, note: &NSNotification) {
             let Some(object) = note.object() else { return };
             if let Ok(table) = object.downcast::<NSTableView>() {
-                rows::refresh_visible(&table, |_| true);
+                self.resize_rows(&table);
             }
         }
         #[unsafe(method(tableViewSelectionDidChange:))]
@@ -661,6 +662,7 @@ impl Target {
             theme,
             key,
             rows: RefCell::default(),
+            column_width: Default::default(),
             transfer: Default::default(),
             wrap: Default::default(),
             press: Default::default(),
@@ -1409,16 +1411,25 @@ impl<M: App> Host<M> {
 
     fn dialog_button(&mut self, key: DialogKey) -> bool {
         let first = self.window.firstResponder();
+        if matches!(
+            key,
+            DialogKey::Move(Input::Up | Input::Down) | DialogKey::Cancel
+        ) {
+            if let Some((&id, _)) = self.mounted.iter().find(|(_, control)| {
+                matches!(&control.widget, Widget::Editor(editor) if control.focused(first.as_deref())
+                    && !NSTextInputClient::hasMarkedText(&*editor.view))
+            }) {
+                let input = match key {
+                    DialogKey::Move(direction) => direction,
+                    _ => Input::Cancel,
+                };
+                return self.event(Event::Input(id, input));
+            }
+        }
         if matches!(key, DialogKey::Cancel) {
             if let Some((&id, _)) = self.mounted.iter().find(|(_, control)| {
                 control.focused(first.as_deref())
-                    && match &control.widget {
-                        Widget::Editor(editor) => {
-                            self.covered.is_some()
-                                && !NSTextInputClient::hasMarkedText(&*editor.view)
-                        }
-                        _ => matches!(control.role, Role::Document | Role::List | Role::Button),
-                    }
+                    && matches!(control.role, Role::Document | Role::List | Role::Button)
             }) {
                 return self.event(Event::Input(id, Input::Cancel));
             }

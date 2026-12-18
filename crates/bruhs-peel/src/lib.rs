@@ -64,6 +64,7 @@ struct Sidebar {
     panel: panel::Panel,
     live: Option<chat::Live>,
     models: model_picker::Models,
+    slash: chat::slash::State,
     prompts: prompts::Prompts,
     workspace_copy: Option<workspace_copy::CopyWriter>,
     projects: Vec<projects::Project>,
@@ -101,6 +102,7 @@ enum Action {
     Checkpoint,
     CheckSaved(Result<(), String>),
     RetrySave,
+    Slash(chat::slash::Event),
     Submit,
     Files(chat::FileEvent),
     Dictate(chat::DictationCommand),
@@ -266,6 +268,7 @@ impl Sidebar {
             terminal: Default::default(),
             panel: Default::default(),
             models: Default::default(),
+            slash: Default::default(),
             prompts: prompts::Prompts::default(),
             workspace_copy: None,
             projects,
@@ -816,7 +819,8 @@ impl App for Sidebar {
         if self.dock.page.away() {
             return self.library_cancel();
         }
-        self.panel.cancel_find(focus)
+        self.slash_cancel(focus)
+            .or_else(|| self.panel.cancel_find(focus))
     }
 
     fn dialog_key(&self, ch: char, _: Option<Key>) -> Option<Action> {
@@ -1000,7 +1004,8 @@ impl App for Sidebar {
         if self.dock.open() {
             return self.dock_dialog(bounds);
         }
-        self.dictation_dialog(bounds)
+        self.slash_dialog(bounds)
+            .or_else(|| self.dictation_dialog(bounds))
             .or_else(|| self.models.dialog(bounds))
             .or_else(|| self.project_dialog(bounds))
             .or_else(|| self.navigation_dialog(bounds))
@@ -1090,7 +1095,7 @@ impl App for Sidebar {
             ..ControlStyle::default()
         });
         let input = if self.live.is_some() {
-            input.on_command(chat_edit).on_submit(Action::Submit)
+            self.slash_input(input.on_command(chat_edit).on_submit(Action::Submit))
         } else {
             input.on_command(markdown_edit)
         };
@@ -1129,6 +1134,7 @@ impl App for Sidebar {
             };
         let panel = current.files.panel();
         let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
+        let draft_height = if compact { 112 } else { 100 } + extra_height;
         let draft = column([column(panel.into_iter().chain([
             input,
             self.prompt_footer(compact, content_width),
@@ -1138,9 +1144,10 @@ impl App for Sidebar {
         .background(surface)
         .corner_radius(radius - 1)])
         .padding(1)
-        .height(if compact { 112 } else { 100 } + extra_height)
+        .height(draft_height)
         .background(ring)
         .corner_radius(radius);
+        let (draft, menu_height) = self.with_suggestions(draft, draft_height, compact);
         let reply = current
             .reply
             .snapshot(self.panel.available().then_some(current.key));
@@ -1182,7 +1189,7 @@ impl App for Sidebar {
                             .corner_radius(14)
                     }),
                     draft,
-                    spacer(),
+                    spacer().flex_basis(menu_height),
                 ])
             } else {
                 let answering = self
@@ -1462,6 +1469,7 @@ impl App for Sidebar {
             && matches!(
                 action,
                 Action::Received { .. }
+                    | Action::Slash(chat::slash::Event::Confirm(_))
                     | Action::Submit
                     | Action::Queue(_)
                     | Action::RetryTurn(_)
@@ -1530,6 +1538,7 @@ impl Sidebar {
             Action::RetrySave => return self.saved_chat(Ok(()), cx),
             Action::Files(event) => return self.file_event(event, cx),
             Action::Dictate(cmd) => return self.dictate(cmd, cx),
+            Action::Slash(event) => return self.slash_event(event, cx),
             Action::Submit => return self.submit(cx),
             Action::Permission(command) => return self.permission_command(command, cx),
             Action::Setup(event) => return self.setup_event(event, cx),
@@ -1596,6 +1605,7 @@ impl Sidebar {
                         &value,
                     );
                     thread.draft = value;
+                    self.slash_edited();
                 }
                 return;
             }

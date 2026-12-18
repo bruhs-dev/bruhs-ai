@@ -222,6 +222,27 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_slash_clear_persists_without_editing_the_import_source() {
+        let data = bruhs_os::temp::tempdir().unwrap();
+        let path = data.path().join("workspace.json");
+        let original = br#"{"threads":[{"id":"old","title":"Keep title","messages":[{"role":"user","content":"Private text"}]}]}"#;
+        fs::write(&path, original).unwrap();
+        let mut ui = Session::new(window(data.path(), &path).unwrap(), 1280., 740.);
+        assert!(ui.node("reply").is_some());
+        assert!(ui.input("draft", Input::Edit("/clear".into())));
+        assert!(ui.input("draft", Input::Activate));
+        assert!(ui.input("slash-confirm", Input::Activate));
+        drop(ui);
+        let restored = window(data.path(), &path).unwrap();
+        let thread = &restored.threads[&restored.current];
+        assert_eq!(thread.title, "Keep title");
+        assert!(thread.reply.checkpoint().is_empty());
+        assert!(thread.draft.is_empty());
+        assert!(restored.live.as_ref().unwrap().conversations[&thread.key].import_history);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
     fn desktop_history_reply_uses_only_fresh_user_input() {
         struct Pending;
         impl crate::chat::Turn for Pending {

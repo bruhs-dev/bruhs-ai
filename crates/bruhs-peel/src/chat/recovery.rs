@@ -562,7 +562,12 @@ impl Sidebar {
                 event.as_ref(),
                 super::Event::Thinking(_) | super::Event::Text(_)
             ),
-            Action::Checkpoint
+            Action::Slash(
+                super::slash::Event::Step(_)
+                | super::slash::Event::Dismiss
+                | super::slash::Event::Close,
+            )
+            | Action::Checkpoint
             | Action::Phone(_)
             | Action::Archive(_)
             | Action::Dock(_)

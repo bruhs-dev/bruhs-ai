@@ -19,6 +19,7 @@ mod phone_prompt;
 mod queued;
 mod recovery;
 mod setup;
+pub(crate) mod slash;
 pub(crate) use setup::Event as SetupEvent;
 pub use setup::{Account, Operation as AccountOperation, Status as AccountStatus};
 #[cfg(test)]
@@ -517,7 +518,7 @@ impl Live {
                 },
             );
         }
-        if let Some(message) = invalid(thread) {
+        if let Some(message) = self.command_notice(thread).or_else(|| invalid(thread)) {
             return label("notice", message);
         }
         let state = self.conversations.get(&thread.key);
@@ -586,11 +587,7 @@ impl Live {
         let (command, available) = action(state, thread);
         let enabled = available
             && invalid(thread).is_none()
-            && (command == ComposerAction::Interrupt
-                || self.can_send(thread)
-                || (!self.missing_project(thread)
-                    && thread.draft.trim() == "/model"
-                    && thread.chips.is_empty()));
+            && (command == ComposerAction::Interrupt || self.can_send(thread));
         let control = button("send", action_label(command), Action::Submit)
             .enabled(enabled)
             .height(height);
@@ -731,17 +728,7 @@ impl Sidebar {
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Action>) {
-        let thread = self.threads.get_mut(&self.current).expect("active thread");
-        if thread.draft.trim() == "/model" && thread.chips.is_empty() {
-            if self
-                .live
-                .as_ref()
-                .is_some_and(|l| l.missing_project(thread))
-            {
-                return;
-            }
-            thread.draft.clear();
-            cx.emit(super::model_picker::open(false));
+        if self.submit_local(cx) {
             return;
         }
         let Some(live) = &mut self.live else { return };

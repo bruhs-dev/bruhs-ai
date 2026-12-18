@@ -845,8 +845,8 @@ impl Mounted {
     pub fn keystroke(&self, code: u32) -> Option<Input> {
         let key = u16::try_from(code).ok()?;
         match (self.role, key) {
-            (Role::Button, VK_UP) if unmodified() => Some(Input::Up),
-            (Role::Button, VK_DOWN) if unmodified() => Some(Input::Down),
+            (Role::Button | Role::Editor, VK_UP) if unmodified() => Some(Input::Up),
+            (Role::Button | Role::Editor, VK_DOWN) if unmodified() => Some(Input::Down),
             (Role::Button, VK_HOME) if unmodified() => Some(Input::Home),
             (Role::Button, VK_END) if unmodified() => Some(Input::End),
             (Role::List, VK_UP) if self.wrap && unmodified() => Some(Input::Up),
@@ -855,11 +855,10 @@ impl Mounted {
             (Role::List, VK_F2) if unmodified() => Some(Input::EditRow),
             (Role::Field, VK_UP) => Some(Input::Up),
             (Role::Field, VK_DOWN) => Some(Input::Down),
-            (Role::Field | Role::List | Role::Document | Role::Button, VK_ESCAPE)
-                if unmodified() =>
-            {
-                Some(Input::Cancel)
-            }
+            (
+                Role::Field | Role::List | Role::Document | Role::Button | Role::Editor,
+                VK_ESCAPE,
+            ) if unmodified() => Some(Input::Cancel),
             (Role::Field | Role::List, VK_RETURN) => Some(if shifted() {
                 Input::Extend
             } else {

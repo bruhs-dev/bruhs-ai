@@ -64,6 +64,9 @@ fn main() -> std::io::Result<()> {
                 };
                 return native::run(&input, count(), count());
             }
+            Some("--commands") => {
+                return mac::commands(args.next().expect("capture directory").into())
+            }
             Some("--chrome") => {
                 return chrome::run(
                     args.next().expect("capture directory").into(),
@@ -784,6 +787,65 @@ mod mac {
             }
         });
         peel::run("Peel checks", 1280, 740, model)
+    }
+
+    pub(super) fn commands(folder: std::path::PathBuf) -> std::io::Result<()> {
+        std::fs::create_dir_all(&folder)?;
+        schedule_driver(true, move || {
+            let result = std::panic::catch_unwind(|| {
+                let window = test_window();
+                let type_text = |text: &str| {
+                    let view = focus_draft(&window);
+                    // SAFETY: The range covers the mounted editor’s current UTF-16 string.
+                    unsafe {
+                        view.insertText_replacementRange(
+                            &NSString::from_str(text),
+                            NSRange::new(0, view.string().length()),
+                        )
+                    };
+                };
+                let key =
+                    |chars, code| send_key(&window, chars, code, NSEventModifierFlags::empty());
+                let focused =
+                    || assert!(window.firstResponder().as_deref() == Some(&*draft(&window)));
+                type_text("/");
+                focused();
+                control(&window, "slash-settings");
+                key("\u{f701}", 125);
+                focused();
+                save_window(&window, &folder.join("commands.png"));
+                enter(&window);
+                control(&window, "slash-hint");
+                save_window(&window, &folder.join("help.png"));
+                key("\u{1b}", 53);
+                focused();
+                assert_eq!(draft(&window).string().length(), 0);
+                type_text("/set");
+                key("\u{1b}", 53);
+                focused();
+                assert!(find_control(&window, "slash-settings").is_none());
+                assert_eq!(draft(&window).string().to_string(), "/set");
+                type_text("/settings");
+                enter(&window);
+                press(&window, "settings-close");
+                focused();
+                type_text("/mod");
+                press(&window, "slash-model");
+                control(&window, "model-query");
+                key("\u{1b}", 53);
+                focused();
+                type_text("/clear");
+                enter(&window);
+                control(&window, "slash-confirm");
+                save_window(&window, &folder.join("clear.png"));
+                key("\u{1b}", 53);
+                focused();
+                assert_eq!(draft(&window).string().to_string(), "/clear");
+                println!("AppKit command filtering, selection, dialogs and composer focus passed");
+            });
+            std::process::exit(i32::from(result.is_err()));
+        });
+        peel::run("Peel checks", 1280, 740, super::chat::fixture(false))
     }
 
     pub fn chat() -> std::io::Result<()> {
@@ -2160,6 +2222,23 @@ mod mac {
                 .all(|(s, (field, _))| std::ptr::eq(&**s, &*field.stringValue())),
             "getter copied the string"
         );
+        let column = table.tableColumns().objectAtIndex(0);
+        let width = column.width();
+        let title_width = before[0].0.frame().size.width;
+        let badge_x = before[0].1.frame().origin.x;
+        for delta in [12., 0.] {
+            column.setWidth(width - delta);
+            window.displayIfNeeded();
+            let after = visible();
+            assert!(
+                std::ptr::eq(&*strings[0], &*after[0].0.stringValue()),
+                "resizing an unchanged row reassigned its title"
+            );
+            let shift = width - column.width();
+            assert!(delta == 0. || shift > 0.);
+            assert!((title_width - after[0].0.frame().size.width - shift).abs() < 1.);
+            assert!((badge_x - after[0].1.frame().origin.x - shift).abs() < 1.);
+        }
         for expected in [384, 512] {
             press(window, "settled");
             window.displayIfNeeded();

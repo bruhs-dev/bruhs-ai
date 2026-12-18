@@ -546,10 +546,13 @@ impl<M: App> Host<M> {
                 }
             }
             Event::Move(hwnd, code) => {
-                let (&key, control) = self
-                    .controls
-                    .iter()
-                    .find(|(_, c)| c.hwnd == hwnd && c.role == crate::Role::Button)?;
+                let (&key, control) = self.controls.iter().find(|(_, c)| c.hwnd == hwnd)?;
+                if control.role == crate::Role::Editor && !controls::composing(hwnd) {
+                    return self.event(Event::Key(hwnd, u32::from(code)));
+                }
+                if control.role != crate::Role::Button {
+                    return None;
+                }
                 if !self.session.input(key, control.keystroke(u32::from(code))?) {
                     return None;
                 }

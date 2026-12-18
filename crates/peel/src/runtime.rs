@@ -1394,6 +1394,13 @@ impl<M: App> Session<M> {
             (Control::Divider { change, .. }, Input::Divider(event)) => change(event),
             (
                 Control::Editor {
+                    arrows: Some(actions),
+                    ..
+                },
+                key @ (Input::Up | Input::Down),
+            ) => actions[usize::from(matches!(key, Input::Down))].clone(),
+            (
+                Control::Editor {
                     submit: Some(action),
                     ..
                 },

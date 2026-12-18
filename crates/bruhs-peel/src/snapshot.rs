@@ -289,6 +289,13 @@ impl History {
         }
     }
 
+    pub(super) fn clear(&mut self) {
+        *self = Self {
+            root: self.root.take(),
+            ..Default::default()
+        };
+    }
+
     pub(super) fn matches_message(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
         self.messages
             .iter()

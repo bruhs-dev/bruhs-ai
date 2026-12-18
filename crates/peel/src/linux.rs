@@ -288,22 +288,26 @@ impl<M: App> Host<M> {
                 }
             }
             Event::Move(input) => {
-                let Some((&key, _)) = self.mounted.iter().find(|(_, m)| m.responder().is_focus())
+                let Some((&key, focused)) =
+                    self.mounted.iter().find(|(_, m)| m.responder().is_focus())
                 else {
                     return false;
                 };
-                if !self
-                    .session
-                    .node(key)
-                    .is_some_and(|n| n.control.role() == crate::Role::Button)
+                let role = self.session.node(key).map(|n| n.control.role());
+                if !matches!(role, Some(crate::Role::Button | crate::Role::Editor))
+                    || focused.composing()
                     || !self.session.input(key, input)
                 {
                     return false;
                 }
-                if let Some(target) = self.session.take_focus().and_then(|k| self.mounted.get(k)) {
-                    target.responder().grab_focus();
+                if role == Some(crate::Role::Button) {
+                    if let Some(target) =
+                        self.session.take_focus().and_then(|k| self.mounted.get(k))
+                    {
+                        target.responder().grab_focus();
+                    }
+                    return true;
                 }
-                return true;
             }
             Event::Character(_) | Event::Shortcut(..) => {
                 let focused = self.mounted.iter().find(|(_, m)| m.responder().is_focus());

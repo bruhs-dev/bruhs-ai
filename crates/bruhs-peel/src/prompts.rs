@@ -273,10 +273,10 @@ impl Sidebar {
         } else {
             None
         };
-        let submit = self
-            .live
-            .as_ref()
-            .map(|live| live.button(&self.threads[&self.current], height, tight));
+        let submit = self.live.as_ref().map(|live| {
+            self.local_button(height)
+                .unwrap_or_else(|| live.button(&self.threads[&self.current], height, tight))
+        });
         let gap = if cfg!(target_os = "macos") { 8 } else { 0 };
         let left = if split { 0 } else { left + file_width };
         let trailing = u16::from(native_files && mic_width != 0);

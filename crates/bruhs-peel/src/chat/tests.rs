@@ -639,6 +639,127 @@ fn sidebar_navigation_palette_keeps_the_live_turn_and_draft_until_completion() {
 }
 
 #[test]
+fn sidebar_slash_settings_stays_local() {
+    let (mut ui, log) = window();
+    send(&mut ui, "/settings");
+    assert!(
+        log.borrow().is_empty(),
+        "local settings reached the provider"
+    );
+    assert!(ui.input("settings-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(draft(&ui), "");
+}
+
+#[test]
+fn sidebar_slash_filter_keeps_the_empty_composer_in_place() {
+    let (mut ui, _) = window();
+    let y = ui.node("draft").unwrap().bounds.y;
+    for query in ["/", "/e", "/mo", "/model", "/tmp/file"] {
+        assert!(ui.input("draft", Input::Edit(query.into())));
+        assert_eq!(
+            ui.node("draft").unwrap().bounds.y,
+            y,
+            "suggestions moved the composer"
+        );
+    }
+}
+
+#[test]
+fn sidebar_slash_navigation_wraps_and_escape_preserves_draft() {
+    let (mut ui, log) = window();
+    assert!(!ui.input("draft", Input::Down));
+    assert!(ui.input("draft", Input::Edit("/".into())));
+    for key in ["slash-clear", "slash-help", "slash-model", "slash-settings"] {
+        let row = ui.node(key).unwrap();
+        assert!(row.bounds.y + row.bounds.height <= ui.node("draft").unwrap().bounds.y);
+    }
+    assert!(ui.input("draft", Input::Up));
+    assert!(ui.input("draft", Input::Activate));
+    assert!(ui.input("settings-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("draft", Input::Edit("/".into())));
+    assert!(ui.input("draft", Input::Down));
+    assert!(ui.input("draft", Input::Down));
+    assert!(ui.input("send", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("model-query"));
+    assert!(ui.input("model-query", Input::Cancel));
+    assert!(ui.input("draft", Input::Edit("/ttI".into())));
+    assert!(ui.node("slash-settings").is_some());
+    assert!(ui.node("slash-model").is_none());
+    assert!(ui.input("draft", Input::Cancel));
+    assert_eq!(draft(&ui), "/ttI");
+    assert!(ui.node("slash-settings").is_none());
+    assert!(!ui.input("draft", Input::Up));
+    assert!(ui.input("draft", Input::Edit("/HELP".into())));
+    assert!(ui.input("slash-help", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("slash-close"));
+    assert!(ui.node("slash-hint").is_some());
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(draft(&ui), "");
+    assert!(ui.node("reply").is_none());
+    assert!(log.borrow().is_empty());
+    send(&mut ui, "/tmp/settings");
+    assert_eq!(log.borrow()[0].borrow().request.prompt, "/tmp/settings");
+}
+
+#[test]
+fn sidebar_slash_clear_rejects_confirmation_when_the_draft_changed() {
+    let (model, log) = test_model(None);
+    let mut ui = Session::new(model, 1280., 740.);
+    send(&mut ui, "Keep this");
+    log.borrow()[0].borrow_mut().send(Event::Done);
+    ui.poll_local(|| {});
+    assert!(ui.input("draft", Input::Edit("/clear".into())));
+    assert!(ui.input("draft", Input::Activate));
+    ui.dispatch(Action::Draft("Replacement".into()));
+    assert!(ui.input("slash-confirm", Input::Activate));
+    assert!(reply(&ui).text().contains("Keep this"));
+    assert_eq!(draft(&ui), "Replacement");
+    assert_eq!(log.borrow().len(), 1);
+}
+
+#[test]
+fn sidebar_slash_clear_waits_for_idle_and_confirmation_then_resets_context() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Earlier");
+    let tx = log.borrow()[0].clone();
+    for event in [
+        Event::Session(Some("old".into())),
+        Event::Text("prior content".into()),
+    ] {
+        tx.borrow_mut().send(event);
+        ui.poll_local(|| {});
+    }
+    assert!(ui.input("draft", Input::Edit("/clear".into())));
+    assert!(!ui.input("send", Input::Activate));
+    assert!(ui.input("draft", Input::Activate));
+    assert_eq!(draft(&ui), "/clear");
+    assert!(ui.node("slash-confirm").is_none());
+    tx.borrow_mut().send(Event::Done);
+    ui.poll_local(|| {});
+    assert!(ui.input("draft", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("slash-close"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(draft(&ui), "/clear");
+    assert!(reply(&ui).text().contains("prior content"));
+    assert!(ui.input("send", Input::Activate));
+    assert!(ui.input("slash-confirm", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.node("reply").is_none());
+    assert_eq!(draft(&ui), "");
+    assert_eq!(log.borrow().len(), 1);
+    send(&mut ui, "Next");
+    let calls = log.borrow();
+    let next = calls[1].borrow();
+    assert_eq!(next.request.thread_id, calls[0].borrow().request.thread_id);
+    assert_eq!(next.request.prompt, "Next");
+    assert!(next.request.session.is_none());
+    assert!(next.request.fresh_session);
+}
+
+#[test]
 fn sidebar_model_slash_opens_picker_without_contacting_the_provider() {
     let (mut ui, log) = window();
     send(&mut ui, "/model");

@@ -235,6 +235,7 @@ pub enum Control<A> {
         change: fn(String) -> A,
         document_id: u64,
         command: Option<crate::edit::CommandHandler>,
+        arrows: Option<Box<[A; 2]>>,
         submit: Option<A>,
     },
     Field {
@@ -737,6 +738,7 @@ pub fn editor<A>(
             document_id,
             change,
             command: None,
+            arrows: None,
             submit: None,
         },
     ))
@@ -1023,6 +1025,16 @@ impl<A> View<A> {
             panic!("on_command requires an editor")
         };
         *command = Some(handler);
+        self
+    }
+
+    /// Route unmodified desktop Up and Down to a visible suggestion menu.
+    /// Omit the binding to keep native caret movement.
+    pub fn on_arrows(mut self, up: A, down: A) -> Self {
+        let Kind::Leaf(_, Control::Editor { arrows, .. }) = &mut self.kind else {
+            panic!("on_arrows requires an editor")
+        };
+        *arrows = Some(Box::new([up, down]));
         self
     }
 

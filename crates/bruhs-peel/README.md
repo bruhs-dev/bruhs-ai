@@ -599,8 +599,21 @@ exit. A provider could have received work after the last checkpoint.
 If another checkout has moved, you can read its history and choose a valid
 folder before sending. The previous session stays with its original folder.
 
-The launch model is the default for new conversations. Submit `/model` alone
-to open the picker without sending a turn. The live picker requests the selected provider’s
+In a live desktop chat, type `/` at the start of an empty draft. Keep typing
+to filter, use Up and Down to select, and press Return or click a command.
+Escape hides the suggestions and preserves the draft. Submitting an exact
+local command still runs it locally after dismissal.
+
+- `/help` shows the supported commands and keyboard controls.
+- `/settings` opens Settings and returns focus to the composer when closed.
+- `/model` opens the model picker.
+- `/clear` asks before removing the current chat’s messages from Peel and
+  starting fresh provider context. Finish any active reply and empty the queue
+  first. The title, project, other chats and original import file stay intact.
+  This does not delete provider-side records.
+
+The launch model is the default for new conversations. The live picker
+requests the selected provider’s
 metadata for the current folder on a worker. If the CLI cannot list its
 models, you can still enter a model ID for that provider. A disabled provider stays
 unavailable. Each turn uses the conversation's model and explicit options
@@ -1008,6 +1021,7 @@ Run these commands from the repository root.
 | `scripts/check.sh -p bruhs-desktop --test peel_matches_desktop_visible_turn_endings` | Replays stop, failure, success and empty completion in both chat views |
 | `cargo run -p bruhs-peel --example appkit -- --dock` | Checks Settings, task and meeting note creation, keyboard switching, focus, emoji selection and editor identity across threads |
 | `cargo run -p bruhs-peel --example appkit -- --activity` | Opens the archive, expands activity, saves and inserts a prompt with Return, then selects and clears a project |
+| `cargo run -p bruhs-peel --example appkit -- --commands target/peel-commands` | Exercises local commands, native keyboard selection and focus restoration with a synthetic chat and captures the picker, help and confirmation |
 | `cargo run -p bruhs-peel --example appkit -- --save-on-quit` | Quits an isolated AppKit child after stashing two prompts and starting a chat and side chat and checks the copy after process exit |
 | `cargo run -p bruhs-peel --example appkit -- --inbox` | Selects a synthetic account by keyboard, grants mailbox access, checks focus after reordering, pauses Calendar and cancels disconnection |
 | `cargo run -p bruhs-peel --example appkit -- --stream` | Checks UTF-16 selection, scroll anchoring and following the tail while appending styled text to 10,000 paragraphs |

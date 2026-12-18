@@ -149,7 +149,7 @@ impl super::Mounted {
     }
 }
 
-pub(super) fn refresh_visible(table: &NSTableView, include: impl Fn(usize) -> bool) {
+fn refresh_visible(table: &NSTableView, include: impl Fn(usize) -> bool) {
     use objc2_foundation::{NSIndexSet, NSMutableIndexSet};
     let dirty = NSMutableIndexSet::new();
     table.enumerateAvailableRowViewsUsingBlock(&block2::StackBlock::new(
@@ -166,6 +166,28 @@ pub(super) fn refresh_visible(table: &NSTableView, include: impl Fn(usize) -> bo
 }
 
 impl Target {
+    pub(super) fn resize_rows(&self, table: &NSTableView) {
+        let width = table.tableColumns().objectAtIndex(0).width();
+        let previous = self.ivars().column_width.replace(width);
+        if previous == width {
+            return;
+        }
+        let rows = self.ivars().rows.borrow();
+        refresh_visible(table, |i| {
+            let Some(item) = rows.items().get(i) else {
+                return false;
+            };
+            if rows.cell_height().is_some() || item.checked.is_some() || !rows.buttons().is_empty()
+            {
+                return true;
+            }
+            let inset = leading(item, false) + trailing(item, false);
+            let old = previous - inset;
+            let new = width - inset;
+            old.min(new) < 64. || trailing_width(item, old) != trailing_width(item, new)
+        });
+    }
+
     pub(super) fn sync_rows(&self, table: &NSTableView, next: &crate::Rows, height_changed: bool) {
         use objc2_foundation::{NSIndexSet, NSRange};
         let prior = usize::try_from(table.numberOfRows()).expect("nonnegative row count");
