@@ -84,15 +84,14 @@ impl WebhookMetadata {
 /// Bruhs masks before an agent or the delivery history sees it.
 ///
 /// The name is split into words at `_`, `-`, `.`, spaces and camelCase or digit
-/// boundaries. It is masked when a word is a credential word (`token`,
-/// `secret`, `password`, `passwd`, `authorization`, `cookie`, `signature`,
-/// `credential`, `apikey`, `privatekey`, `sessionid` or `auth`), when a word
-/// ends in one of the longer ones, such as `accesstoken` or `clientsecret`, or
-/// when two words spell one, such as `api_key`, `private_key` or `session_id`.
-/// The whole names `key` and `session` are masked too. A plural count such as
-/// `input_tokens` or `tokens_used` stays visible.
+/// boundaries. It is masked when its words, joined, contain a credential word
+/// (`token`, `secret`, `password`, `passwd`, `authorization`, `cookie`,
+/// `signature`, `credential`, `apikey`, `privatekey` or `sessionid`), when a
+/// word is `auth`, or when the whole name is `key` or `session`. Two kinds of
+/// name stay visible: model token counts such as `input_tokens`, `tokens_used`
+/// or `tokenCount`, and `tokenizer` words.
 pub fn sensitive_webhook_field(name: &str) -> bool {
-    const WORDS: [&str; 12] = [
+    const CREDENTIALS: [&str; 11] = [
         "token",
         "secret",
         "password",
@@ -104,32 +103,59 @@ pub fn sensitive_webhook_field(name: &str) -> bool {
         "apikey",
         "privatekey",
         "sessionid",
-        "auth",
     ];
-    const PLURALS: [&str; 6] = [
-        "secrets",
-        "passwords",
-        "cookies",
-        "signatures",
-        "credentials",
-        "apikeys",
-    ];
-    const PAIRS: [(&str, &str); 3] = [("api", "key"), ("private", "key"), ("session", "id")];
+    const NOT_CREDENTIALS: [&str; 4] = ["tokenizer", "tokenize", "tokenized", "tokenization"];
     let words = field_words(name);
     if let [only] = words.as_slice() {
         if matches!(only.as_str(), "key" | "session") {
             return true;
         }
     }
-    words.iter().any(|word| {
-        WORDS.contains(&word.as_str())
-            || PLURALS.contains(&word.as_str())
-            || WORDS[..WORDS.len() - 1]
-                .iter()
-                .any(|credential| word.ends_with(credential))
-    }) || words
-        .windows(2)
-        .any(|pair| PAIRS.contains(&(pair[0].as_str(), pair[1].as_str())))
+    if words.iter().any(|word| word == "auth") {
+        return true;
+    }
+    let words: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|word| !NOT_CREDENTIALS.contains(word))
+        .collect();
+    let joined = words.concat();
+    CREDENTIALS
+        .iter()
+        .any(|credential| joined.contains(credential))
+        && !token_count(&words)
+}
+
+fn token_count(words: &[&str]) -> bool {
+    const COUNTS: [&str; 20] = [
+        "input",
+        "output",
+        "prompt",
+        "completion",
+        "cache",
+        "cached",
+        "creation",
+        "read",
+        "write",
+        "reasoning",
+        "total",
+        "max",
+        "min",
+        "used",
+        "remaining",
+        "limit",
+        "count",
+        "num",
+        "usage",
+        "per",
+    ];
+    let (tokens, rest): (Vec<&str>, Vec<&str>) = words
+        .iter()
+        .partition(|word| matches!(**word, "token" | "tokens"));
+    !tokens.is_empty()
+        && !rest.is_empty()
+        && rest.iter().all(|word| COUNTS.contains(word))
+        && (tokens.contains(&"tokens") || rest.contains(&"count"))
 }
 
 fn field_words(name: &str) -> Vec<String> {
@@ -339,7 +365,7 @@ mod request_body_tests {
     use serde_json::json;
 
     #[test]
-    fn credential_names_are_masked_by_whole_segment_and_usage_counts_stay_visible() {
+    fn credential_names_are_masked_wherever_they_appear_and_token_counts_stay_visible() {
         for visible in [
             "input_tokens",
             "output_tokens",
@@ -351,6 +377,11 @@ mod request_body_tests {
             "session_count",
             "monkey",
             "tokenizer",
+            "token_count",
+            "tokenCount",
+            "total_tokens",
+            "cache_creation_input_tokens",
+            "max_output_tokens",
         ] {
             assert!(!sensitive_webhook_field(visible), "{visible}");
         }
@@ -385,6 +416,20 @@ mod request_body_tests {
             "session",
             "x-auth",
             "token",
+            "tokens",
+            "refresh_tokens",
+            "id_tokens",
+            "read_token",
+            "api_keys",
+            "apiKeys",
+            "private_keys",
+            "clientsecrets",
+            "secretkey",
+            "SECRETKEY",
+            "tokenid",
+            "apikeyvalue",
+            "passwordconfirmation",
+            "auth_header",
         ] {
             assert!(sensitive_webhook_field(masked), "{masked}");
         }
