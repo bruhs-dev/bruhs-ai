@@ -1,96 +1,76 @@
-//! Remove AI agent credits from the merge message a forge proposes, before a
-//! reviewed merge command is frozen.
-//!
-//! Only credits that an agent documents, or that GitHub writes for the
-//! account an agent commits as, are recognized. Each [`AGENTS`] entry names
-//! its source. Agents without a published attribution format are left alone
-//! rather than guessed at: for example the `cursoragent@cursor.com` co-author
-//! and the older `claude.ai/code` footer link appear in real commits, but
-//! neither vendor documents them, so they stay. Human co-authors, code
-//! blocks and every other line stay as the forge wrote them.
 use super::*;
 use serde_json::Value;
 
-/// How one coding agent credits itself in commit and pull request text.
 struct Agent {
-    /// Addresses the agent writes in its `Co-authored-by` trailer. The name
-    /// beside them varies (Claude Code writes the model's name), so only the
-    /// address is compared.
-    emails: &'static [&'static str],
-    /// GitHub accounts (id, lowercase login) that author the agent's commits.
-    /// A squash merge credits every commit author as a co-author with the
-    /// account's `ID+LOGIN@users.noreply.github.com` address
-    /// (docs.github.com/en/account-and-profile/reference/email-addresses-reference).
-    accounts: &'static [(u64, &'static str)],
-    /// Other trailer keys (lowercase) that only link the agent's session.
-    trailers: &'static [&'static str],
-    /// Whole attribution lines (lowercase, without a leading robot emoji or a
-    /// final period).
-    lines: &'static [&'static str],
+    coauthor_emails: &'static [&'static str],
+    github_ids_and_lowercase_logins: &'static [(u64, &'static str)],
+    lowercase_session_trailer_keys: &'static [&'static str],
+    lowercase_attribution_lines: &'static [&'static str],
 }
 
 const NONE: Agent = Agent {
-    emails: &[],
-    accounts: &[],
-    trailers: &[],
-    lines: &[],
+    coauthor_emails: &[],
+    github_ids_and_lowercase_logins: &[],
+    lowercase_session_trailer_keys: &[],
+    lowercase_attribution_lines: &[],
+};
+
+const CLAUDE_CODE: Agent = Agent {
+    coauthor_emails: &["noreply@anthropic.com"],
+    lowercase_session_trailer_keys: &["claude-session"],
+    lowercase_attribution_lines: &["generated with [claude code](https://claude.com/claude-code)"],
+    ..NONE
+};
+
+const CODEX: Agent = Agent {
+    coauthor_emails: &["noreply@openai.com"],
+    lowercase_attribution_lines: &["generated with [codex](https://openai.com/codex/)"],
+    ..NONE
+};
+
+const AIDER: Agent = Agent {
+    coauthor_emails: &["aider@aider.chat"],
+    ..NONE
+};
+
+const AMP: Agent = Agent {
+    coauthor_emails: &["amp@ampcode.com"],
+    lowercase_session_trailer_keys: &["amp-thread-id"],
+    ..NONE
+};
+
+const CURSOR: Agent = Agent {
+    lowercase_attribution_lines: &["made with cursor"],
+    ..NONE
+};
+
+const GITHUB_COPILOT_CODING_AGENT: Agent = Agent {
+    github_ids_and_lowercase_logins: &[(198_982_749, "copilot")],
+    ..NONE
+};
+
+const JULES: Agent = Agent {
+    github_ids_and_lowercase_logins: &[(161_369_871, "google-labs-jules[bot]")],
+    ..NONE
+};
+
+const DEVIN: Agent = Agent {
+    github_ids_and_lowercase_logins: &[(158_243_242, "devin-ai-integration[bot]")],
+    ..NONE
 };
 
 const AGENTS: &[Agent] = &[
-    // Claude Code: the `attribution` setting's defaults and session link,
-    // code.claude.com/docs/en/settings-reference.
-    Agent {
-        emails: &["noreply@anthropic.com"],
-        trailers: &["claude-session"],
-        lines: &["generated with [claude code](https://claude.com/claude-code)"],
-        ..NONE
-    },
-    // Codex: github.com/openai/codex, codex-rs/ext/git-attribution.
-    Agent {
-        emails: &["noreply@openai.com"],
-        lines: &["generated with [codex](https://openai.com/codex/)"],
-        ..NONE
-    },
-    // Aider: `--attribute-co-authored-by`, github.com/Aider-AI/aider aider/repo.py.
-    Agent {
-        emails: &["aider@aider.chat"],
-        ..NONE
-    },
-    // Amp: `amp.git.commit.coauthor` and `amp.git.commit.ampThread`,
-    // ampcode.com/docs/cli/settings.
-    Agent {
-        emails: &["amp@ampcode.com"],
-        trailers: &["amp-thread-id"],
-        ..NONE
-    },
-    // Cursor: the "Made with Cursor" attribution. Cursor's help pages now
-    // redirect to xAI's docs.grok.com/build/agents-window/help/integrations/git,
-    // which documents it.
-    Agent {
-        lines: &["made with cursor"],
-        ..NONE
-    },
-    // GitHub Copilot coding agent: its commits are authored by the Copilot
-    // account (docs.github.com/en/copilot/concepts/agents/coding-agent/risks-and-mitigations,
-    // api.github.com/users/Copilot).
-    Agent {
-        accounts: &[(198_982_749, "copilot")],
-        ..NONE
-    },
-    // Jules: sole author by default (jules.google/docs/changelog/2026-02-19).
-    Agent {
-        accounts: &[(161_369_871, "google-labs-jules[bot]")],
-        ..NONE
-    },
-    // Devin: commits as its app account (docs.devin.ai/integrations/gh).
-    Agent {
-        accounts: &[(158_243_242, "devin-ai-integration[bot]")],
-        ..NONE
-    },
+    CLAUDE_CODE,
+    CODEX,
+    AIDER,
+    AMP,
+    CURSOR,
+    GITHUB_COPILOT_CODING_AGENT,
+    JULES,
+    DEVIN,
 ];
 
-/// Whether `email` is GitHub's noreply address for one of `accounts`.
-fn github_account(email: &str, accounts: &[(u64, &str)]) -> bool {
+fn is_github_noreply_address_of(email: &str, accounts: &[(u64, &str)]) -> bool {
     let Some((id, login)) = email
         .strip_suffix("@users.noreply.github.com")
         .and_then(|local| local.split_once('+'))
@@ -102,8 +82,7 @@ fn github_account(email: &str, accounts: &[(u64, &str)]) -> bool {
         .any(|(known, name)| id == known.to_string() && login == *name)
 }
 
-/// Whether `line` only credits an agent.
-fn agent_credit(line: &str) -> bool {
+fn only_credits_an_agent(line: &str) -> bool {
     let text = line.trim().to_lowercase();
     if let Some((key, value)) = text.split_once(':') {
         if !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
@@ -117,24 +96,29 @@ fn agent_credit(line: &str) -> bool {
                     return false;
                 };
                 return AGENTS.iter().any(|agent| {
-                    agent.emails.contains(&email) || github_account(email, agent.accounts)
+                    agent.coauthor_emails.contains(&email)
+                        || is_github_noreply_address_of(
+                            email,
+                            agent.github_ids_and_lowercase_logins,
+                        )
                 });
             }
-            if !value.is_empty() && AGENTS.iter().any(|agent| agent.trailers.contains(&key)) {
+            if !value.is_empty()
+                && AGENTS
+                    .iter()
+                    .any(|agent| agent.lowercase_session_trailer_keys.contains(&key))
+            {
                 return true;
             }
         }
     }
     let text = text.trim_start_matches('🤖').trim();
     let text = text.strip_suffix('.').unwrap_or(text);
-    AGENTS.iter().any(|agent| agent.lines.contains(&text))
+    AGENTS
+        .iter()
+        .any(|agent| agent.lowercase_attribution_lines.contains(&text))
 }
 
-/// The message without agent credits, or `None` when it has none.
-///
-/// Fenced (``` or ~~~) and indented code is never changed. Blank lines that
-/// the removal leaves at the ends or in a row collapse the way
-/// `git stripspace` cleans a commit message.
 fn cleaned(message: &str) -> Option<String> {
     let mut fence: Option<(u8, usize)> = None;
     let mut kept: Vec<(&str, bool)> = Vec::new();
@@ -157,7 +141,7 @@ fn cleaned(message: &str) -> Option<String> {
                 }
                 _ => {}
             }
-        } else if !in_code && agent_credit(line) {
+        } else if !in_code && only_credits_an_agent(line) {
             removed = true;
             continue;
         }
@@ -303,18 +287,16 @@ mod tests {
         assert_eq!(cleaned(claude).as_deref(), Some("Fix parser"));
         let codex = "Body\n\nGenerated with [Codex](https://openai.com/codex/).\n\nCo-authored-by: Codex <noreply@openai.com>";
         assert_eq!(cleaned(codex).as_deref(), Some("Body"));
-        // A squash merge credits each commit author with GitHub's noreply address.
-        let squash = "* Add thing\n\nCo-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>\nCo-authored-by: Dana <123+dana@users.noreply.github.com>";
+        let squash_crediting_each_author_by_noreply_address = "* Add thing\n\nCo-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>\nCo-authored-by: Dana <123+dana@users.noreply.github.com>";
         assert_eq!(
-            cleaned(squash).as_deref(),
+            cleaned(squash_crediting_each_author_by_noreply_address).as_deref(),
             Some("* Add thing\n\nCo-authored-by: Dana <123+dana@users.noreply.github.com>")
         );
         let others = "Co-authored-by: aider (gpt-5) <aider@aider.chat>\nAmp-Thread-ID: https://ampcode.com/threads/T-1\nCo-authored-by: Amp <amp@ampcode.com>\nMade with Cursor";
         assert_eq!(cleaned(others).as_deref(), Some(""));
-        // Look-alikes, code and line endings stay; removal leaves no doubled blank line.
-        let kept = "A\r\n\r\nCo-authored-by: Codex <noreply@openai.com>\r\n\r\nB\r\nCo-authored-by: Copilot <999+copilot@users.noreply.github.com>\r\nGenerated with [Codex](https://evil.example/)\r\n~~~text\r\nCo-authored-by: Codex <noreply@openai.com>\r\n~~~\r\n    Made with Cursor\r\n";
+        let look_alikes_code_and_crlf_kept_without_doubled_blank_lines = "A\r\n\r\nCo-authored-by: Codex <noreply@openai.com>\r\n\r\nB\r\nCo-authored-by: Copilot <999+copilot@users.noreply.github.com>\r\nGenerated with [Codex](https://evil.example/)\r\n~~~text\r\nCo-authored-by: Codex <noreply@openai.com>\r\n~~~\r\n    Made with Cursor\r\n";
         assert_eq!(
-            cleaned(kept).as_deref(),
+            cleaned(look_alikes_code_and_crlf_kept_without_doubled_blank_lines).as_deref(),
             Some("A\r\n\r\nB\r\nCo-authored-by: Copilot <999+copilot@users.noreply.github.com>\r\nGenerated with [Codex](https://evil.example/)\r\n~~~text\r\nCo-authored-by: Codex <noreply@openai.com>\r\n~~~\r\n    Made with Cursor")
         );
         assert_eq!(cleaned("Co-authored-by: Human <dev@example.org>"), None);

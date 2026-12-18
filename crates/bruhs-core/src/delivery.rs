@@ -1,4 +1,47 @@
 //! Local delivery host: review frozen commands, execute once, retain receipts and PR events.
+//!
+//! # Agent credits in merge messages
+//!
+//! Before a reviewed merge command is frozen, AI agent credits are removed
+//! from the merge message the forge proposes. Only credits that an agent
+//! documents, or that GitHub writes for the account an agent commits as, are
+//! recognized. Agents without a published attribution format are left alone
+//! rather than guessed at: for example the `cursoragent@cursor.com` co-author
+//! and the older `claude.ai/code` footer link appear in real commits, but
+//! neither vendor documents them, so they stay. Human co-authors, code blocks
+//! and every other line stay as the forge wrote them.
+//!
+//! A credit is a `Co-authored-by` trailer whose address an agent writes (the
+//! name beside it varies, for example Claude Code writes the model's name, so
+//! only the address is compared), a trailer that only links the agent's
+//! session, or a whole attribution line (compared in lowercase, without a
+//! leading robot emoji or a final period). A squash merge credits every
+//! commit author as a co-author with the account's
+//! `ID+LOGIN@users.noreply.github.com` address
+//! (docs.github.com/en/account-and-profile/reference/email-addresses-reference),
+//! so agents that commit as a GitHub account are recognized by that address.
+//! Sources:
+//!
+//! - Claude Code: the `attribution` setting's defaults and session link,
+//!   code.claude.com/docs/en/settings-reference.
+//! - Codex: github.com/openai/codex, codex-rs/ext/git-attribution.
+//! - Aider: `--attribute-co-authored-by`, github.com/Aider-AI/aider
+//!   aider/repo.py.
+//! - Amp: `amp.git.commit.coauthor` and `amp.git.commit.ampThread`,
+//!   ampcode.com/docs/cli/settings.
+//! - Cursor: the "Made with Cursor" attribution. Cursor's help pages now
+//!   redirect to xAI's docs.grok.com/build/agents-window/help/integrations/git,
+//!   which documents it.
+//! - GitHub Copilot coding agent: its commits are authored by the Copilot
+//!   account
+//!   (docs.github.com/en/copilot/concepts/agents/coding-agent/risks-and-mitigations,
+//!   api.github.com/users/Copilot).
+//! - Jules: sole author by default (jules.google/docs/changelog/2026-02-19).
+//! - Devin: commits as its app account (docs.devin.ai/integrations/gh).
+//!
+//! Fenced (` ``` ` or `~~~`) and indented code is never changed. Blank lines
+//! that the removal leaves at the ends or in a row collapse the way
+//! `git stripspace` cleans a commit message.
 
 use bruhs_models::delivery::*;
 use serde::{Deserialize, Serialize};
