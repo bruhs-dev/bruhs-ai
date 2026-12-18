@@ -408,7 +408,17 @@ pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Res
 }
 
 fn rounded_corners(square: crate::SquareEdges) -> objc2_quartz_core::CACornerMask {
-    let top = if square.top { 0 } else { 0b0011 };
-    let bottom = if square.bottom { 0 } else { 0b1100 };
-    objc2_quartz_core::CACornerMask(top | bottom)
+    let corner = |vertical: bool, horizontal: bool, bit| {
+        if vertical || horizontal {
+            0
+        } else {
+            bit
+        }
+    };
+    objc2_quartz_core::CACornerMask(
+        corner(square.top, square.left, 0b0001)
+            | corner(square.top, square.right, 0b0010)
+            | corner(square.bottom, square.left, 0b0100)
+            | corner(square.bottom, square.right, 0b1000),
+    )
 }

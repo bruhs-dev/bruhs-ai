@@ -544,7 +544,7 @@ objc2::define_class!(
             };
             let outer = self.card_bounds();
             let style = card.style;
-            let square = crate::SquareEdges { top: !card.first, bottom: !card.last };
+            let square = crate::SquareEdges { top: !card.first, bottom: !card.last, ..Default::default() };
             fill_flipped(outer, style.radius, square, style.ring);
             let inner = card_inner(outer, card);
             fill_flipped(inner, style.radius.saturating_sub(1), square, style.fill);
@@ -561,7 +561,7 @@ objc2::define_class!(
         #[unsafe(method(drawSelectionInRect:))]
         fn selection(&self, _dirty:NSRect) {
             if let Some(card) = self.ivars().3.get() {
-                let square = crate::SquareEdges { top: !card.first, bottom: !card.last };
+                let square = crate::SquareEdges { top: !card.first, bottom: !card.last, ..Default::default() };
                 let inner = card_inner(self.card_bounds(), card);
                 fill_flipped(inner, card.style.radius.saturating_sub(1), square, self.ivars().0);
                 return;

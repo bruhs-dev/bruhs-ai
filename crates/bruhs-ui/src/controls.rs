@@ -10,6 +10,11 @@ use peel::{button, column, label, row, spacer, ControlStyle, Key, Rgb, TextStyle
 
 const KEYCAP_TEXT_TOP_INSET: u16 = 2;
 const KEYCAP_LINE_HEIGHT: u16 = 18;
+const KBD_HEIGHT: u16 = 18;
+const KBD_TEXT_SIZE: u16 = 11;
+const KBD_TEXT_TOP_INSET: u16 = 1;
+const KBD_CHAR_WIDTH: u16 = 7;
+const KBD_PADDING: u16 = 7;
 
 #[derive(Clone, Copy)]
 pub struct Controls {
@@ -50,12 +55,23 @@ impl Controls {
     /// Wrap modal content in the themed card and its one-point border.
     pub fn modal_panel<A>(&self, content: View<A>, ring: Option<Rgb>) -> View<A> {
         let fill = self.modal_surface();
+        framed_panel(
+            content,
+            fill,
+            self.modal_ring(fill, ring),
+            tokens::DIALOG_RADIUS,
+        )
+    }
+
+    /// The one-point modal border over `fill`: the theme's ring ink, or
+    /// white in dark and black in light themes, at 20%.
+    pub fn modal_ring(&self, fill: Rgb, ring: Option<Rgb>) -> Rgb {
         let ink = ring.unwrap_or(if self.theme.dark {
             Rgb(255, 255, 255)
         } else {
             Rgb(0, 0, 0)
         });
-        framed_panel(content, fill, overlay(fill, ink, 20), tokens::DIALOG_RADIUS)
+        overlay(fill, ink, 20)
     }
 
     /// Width of [`Self::keycap`] for `text`: a 24-point square for one
@@ -94,6 +110,41 @@ impl Controls {
             .height(24)
     }
 
+    /// Width of [`Self::kbd`] for `text`.
+    pub fn kbd_width(text: &str) -> u16 {
+        let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX / KBD_CHAR_WIDTH);
+        (chars * KBD_CHAR_WIDTH + 2 * KBD_PADDING).max(KBD_HEIGHT)
+    }
+
+    /// An inline shortcut hint, smaller than [`Self::keycap`]: the card
+    /// tone, the card ring and 11-point text.
+    pub fn kbd<A>(&self, key: Key, text: &str) -> View<A> {
+        let p = self.prose.palette;
+        let fill = Rgb::from_hex(p.surface[2]);
+        let ink = if self.theme.dark {
+            Rgb(255, 255, 255)
+        } else {
+            Rgb(0, 0, 0)
+        };
+        let hint = label(key, text).control_style(ControlStyle {
+            text: TextStyle {
+                size: KBD_TEXT_SIZE,
+                foreground: Some(Rgb::from_hex(p.text[0])),
+                ..self.small
+            },
+            centered: true,
+            ..Default::default()
+        });
+        let hint = column([
+            spacer().height(KBD_TEXT_TOP_INSET),
+            hint.height(KBD_HEIGHT - 2 - KBD_TEXT_TOP_INSET),
+        ])
+        .gap(0);
+        framed_panel(hint, fill, overlay(fill, ink, 10), 4)
+            .width(Self::kbd_width(text))
+            .height(KBD_HEIGHT)
+    }
+
     pub fn date_picker_panel<A>(&self, content: View<A>) -> View<A> {
         framed_panel(
             content,
@@ -107,6 +158,19 @@ impl Controls {
         &self,
         key: Key,
         title: &str,
+        action: A,
+        variant: ButtonStyle,
+        surface: Rgb,
+    ) -> View<A> {
+        self.icon_button(key, title, None, action, variant, surface)
+    }
+
+    /// A [`Self::button`] with a 14-point icon before its title.
+    pub fn icon_button<A>(
+        &self,
+        key: Key,
+        title: &str,
+        icon: Option<&'static [u8]>,
         action: A,
         variant: ButtonStyle,
         surface: Rgb,
@@ -140,6 +204,9 @@ impl Controls {
             },
             radius: 8,
             border,
+            svg: icon,
+            svg_size: icon.map(|_| 14),
+            svg_spacing: 6,
             ..Default::default()
         });
         match fill {

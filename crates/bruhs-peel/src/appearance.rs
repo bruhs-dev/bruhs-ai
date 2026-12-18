@@ -222,8 +222,19 @@ pub(crate) fn sidebar_selection() -> Rgb {
 }
 
 pub(crate) fn modal_panel<A>(content: peel::View<A>) -> peel::View<A> {
-    let ring = CURRENT.get().fields.ring.map(|[r, g, b, _]| Rgb(r, g, b));
-    controls().modal_panel(content, ring)
+    controls().modal_panel(content, ring_ink())
+}
+
+pub(crate) fn modal_ring(fill: Rgb) -> Rgb {
+    controls().modal_ring(fill, ring_ink())
+}
+
+pub(crate) fn pane_border(fill: Rgb) -> Rgb {
+    bruhs_ui::controls::overlay(fill, Rgb::from_hex(CURRENT.get().palette.surface[2]), 50)
+}
+
+fn ring_ink() -> Option<Rgb> {
+    CURRENT.get().fields.ring.map(|[r, g, b, _]| Rgb(r, g, b))
 }
 
 pub(crate) fn composer() -> FieldColors {
@@ -247,6 +258,28 @@ pub(crate) fn field_style(multiline: bool, background: Option<Rgb>) -> peel::Con
             None,
         )
         .style(prose().body, multiline)
+}
+
+pub(crate) fn sidebar_search() -> (peel::ControlStyle, Rgb) {
+    let colors = CURRENT.get();
+    let base = sidebar();
+    let fill = colors.fields.fill.map_or_else(
+        || overlay(base, Rgb::from_hex(colors.palette.surface[0]), 65),
+        |rgba| composite(rgba, base),
+    );
+    let style = colors
+        .fields
+        .resolve(
+            &colors.palette,
+            colors.mode,
+            fill,
+            colors.palette.text[0],
+            None,
+        )
+        .style(prose().body, false);
+    let border =
+        ring_ink().unwrap_or_else(|| overlay(base, Rgb::from_hex(colors.palette.surface[2]), 90));
+    (style, border)
 }
 
 fn themed_prose(palette: Palette) -> Prose {

@@ -994,10 +994,17 @@ impl Sidebar {
         let button = if page.choosing {
             button("keyboard-back", "Back", change(Edit::Cancel))
         } else {
-            button("keyboard-new", "Add shortcut", change(Edit::New))
+            appearance::controls().icon_button(
+                "keyboard-new",
+                "Add shortcut",
+                Some(appearance::icon(icons::PLUS, "").bytes),
+                change(Edit::New),
+                bruhs_ui::controls::ButtonStyle::Outline,
+                appearance::theme().surface,
+            )
         };
         let sectioned = !page.choosing && !rows.items().is_empty();
-        column([row([field, button.width(110)]).height(TOOLBAR_HEIGHT), list]).gap(if sectioned {
+        column([row([field, button.width(130)]).height(TOOLBAR_HEIGHT), list]).gap(if sectioned {
             0
         } else {
             8

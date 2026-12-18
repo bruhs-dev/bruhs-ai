@@ -442,6 +442,8 @@ pub struct Background {
 pub struct SquareEdges {
     pub top: bool,
     pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
 }
 
 impl Background {
@@ -470,27 +472,42 @@ impl Background {
     }
 
     fn with_square_edges(self) -> impl Iterator<Item = Self> {
-        let strip = f64::from(self.radius).min(self.bounds.height);
-        let flat = |y| Self {
-            bounds: Rect {
-                y,
-                height: strip,
-                ..self.bounds
-            },
+        let b = self.bounds;
+        let tall = f64::from(self.radius).min(b.height);
+        let wide = f64::from(self.radius).min(b.width);
+        let flat = |bounds| Self {
+            bounds,
             radius: 0,
             square: SquareEdges::default(),
             ..self
         };
         let rounded = self.radius > 0;
-        let top = (rounded && self.square.top).then(|| flat(self.bounds.y));
-        let bottom = (rounded && self.square.bottom)
-            .then(|| flat(self.bounds.y + self.bounds.height - strip));
+        let edge = |square: bool, bounds: Rect| (rounded && square).then(|| flat(bounds));
+        let strips = [
+            edge(self.square.top, Rect { height: tall, ..b }),
+            edge(
+                self.square.bottom,
+                Rect {
+                    y: b.y + b.height - tall,
+                    height: tall,
+                    ..b
+                },
+            ),
+            edge(self.square.left, Rect { width: wide, ..b }),
+            edge(
+                self.square.right,
+                Rect {
+                    x: b.x + b.width - wide,
+                    width: wide,
+                    ..b
+                },
+            ),
+        ];
         std::iter::once(Self {
             square: SquareEdges::default(),
             ..self
         })
-        .chain(top)
-        .chain(bottom)
+        .chain(strips.into_iter().flatten())
     }
 }
 
@@ -1022,7 +1039,16 @@ impl<A> View<A> {
     /// Keep the top or bottom corners of the rounded fill square, so the
     /// rows of a grouped section join into one rounded card.
     pub fn square_corners(mut self, top: bool, bottom: bool) -> Self {
-        self.square = SquareEdges { top, bottom };
+        self.square.top = top;
+        self.square.bottom = bottom;
+        self
+    }
+
+    /// Keep the left or right corners of the rounded fill square, so panes
+    /// side by side join into one rounded frame.
+    pub fn square_sides(mut self, left: bool, right: bool) -> Self {
+        self.square.left = left;
+        self.square.right = right;
         self
     }
 

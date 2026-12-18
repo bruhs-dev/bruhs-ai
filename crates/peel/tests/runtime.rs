@@ -561,6 +561,50 @@ fn square_edges_join_stacked_rounded_fills_into_one_card() {
 }
 
 #[test]
+fn square_sides_join_side_by_side_fills_into_one_frame() {
+    struct Panes;
+    impl App for Panes {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            row([
+                spacer()
+                    .width(30)
+                    .background(Rgb(30, 25, 20))
+                    .corner_radius(10)
+                    .square_sides(false, true),
+                spacer()
+                    .background(Rgb(20, 18, 16))
+                    .corner_radius(10)
+                    .square_sides(true, false)
+                    .square_corners(false, true),
+            ])
+            .gap(0)
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {}
+    }
+    let ui = Session::new(Panes, 100., 50.);
+    let painted: Vec<_> = ui
+        .backgrounds()
+        .iter()
+        .flat_map(peel::Background::layers)
+        .map(|fill| {
+            let b = fill.bounds;
+            (b.x, b.y, b.width, b.height, fill.radius)
+        })
+        .collect();
+    assert_eq!(
+        painted,
+        [
+            (0., 0., 30., 50., 10),
+            (20., 0., 10., 50., 0),
+            (30., 0., 70., 50., 10),
+            (30., 40., 70., 10., 0),
+            (30., 0., 10., 50., 0),
+        ]
+    );
+}
+
+#[test]
 fn prepare_view_runs_before_dialog_selection_on_initial_layout_resize_and_action() {
     struct Adaptive {
         wide: bool,

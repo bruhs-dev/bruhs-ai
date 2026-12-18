@@ -5,7 +5,7 @@ mod restore;
 mod sharing;
 use super::*;
 use bruhs_models::logic::settings_search;
-use peel::input;
+use peel::{input, Rgb, TextStyle};
 
 const SEARCH: Key = "settings-search";
 const RESULTS: Key = "settings-results";
@@ -17,6 +17,17 @@ const ARCHIVED: u64 = 4;
 const KEYBOARD: u64 = 5;
 const DIAGNOSTICS: u64 = 6;
 const SHARING: u64 = 7;
+const HEADER_HEIGHT: u16 = 43;
+const BREADCRUMB_LINE: u16 = 20;
+const GROUP_LABEL_TOP: u16 = 17;
+const GROUP_LABEL_LINE: u16 = 13;
+const GROUP_LABEL_INSET: u16 = 6;
+const SEARCH_HEIGHT: u16 = 30;
+const SEARCH_RADIUS: u16 = 8;
+const SEARCH_INSET: u16 = 8;
+const SEARCH_ICON: u16 = 14;
+const SEARCH_ICON_GAP: u16 = 6;
+const KBD: u16 = 18;
 const ABOUT: u64 = 8;
 const LICENSES: u64 = 9;
 const NOTICES: Key = "settings-notices";
@@ -230,7 +241,7 @@ impl Settings {
         } else {
             let mut field = input(SEARCH, "Search", &self.query, |s| edit(Edit::Query(s)))
                 .select_on_focus()
-                .height(30);
+                .height(SEARCH_HEIGHT - 2);
             if !self.query.is_empty() {
                 field = field.on_cancel(edit(Edit::Clear));
             } else if compact {
@@ -239,7 +250,7 @@ impl Settings {
             if !self.results.items().is_empty() {
                 field = field.navigates(RESULTS);
             }
-            let mut parts = vec![field];
+            let mut parts = vec![search_box(field, self.query.is_empty())];
             if !self.query.is_empty() || compact {
                 let (name, change) = if self.query.is_empty() {
                     ("Back", Edit::Collapse)
@@ -324,10 +335,18 @@ impl Settings {
                 keyboard,
             ));
             let group = |key, title: &'static str| {
-                label(key, title).height(30).control_style(ControlStyle {
-                    text: appearance::sidebar_label(),
-                    ..Default::default()
-                })
+                column([
+                    spacer().height(GROUP_LABEL_TOP),
+                    label(key, title)
+                        .height(GROUP_LABEL_LINE)
+                        .control_style(ControlStyle {
+                            text: appearance::sidebar_label(),
+                            ..Default::default()
+                        }),
+                ])
+                .gap(0)
+                .padding_xy(GROUP_LABEL_INSET, 0)
+                .height(GROUP_LABEL_TOP + GROUP_LABEL_LINE)
             };
             if !rail && height >= 410. {
                 content.push(group("settings-connections", "Connections"));
@@ -369,11 +388,64 @@ impl Settings {
                 ));
             }
         }
-        let header = header.height(44).padding_xy(8, 7);
-        column([header, column(content).padding(8).center_items().gap(4)])
-            .gap(0)
-            .background(appearance::sidebar())
+        let header = header.height(HEADER_HEIGHT).padding_xy(8, 6);
+        let rule = spacer()
+            .height(1)
+            .background(appearance::pane_border(appearance::sidebar()));
+        column([
+            header,
+            rule,
+            column(content).padding(8).center_items().gap(2),
+        ])
+        .gap(0)
+        .background(appearance::sidebar())
     }
+}
+
+fn search_box(field: View<Action>, empty: bool) -> View<Action> {
+    let palette = appearance::prose().palette;
+    let (mut style, border) = appearance::sidebar_search();
+    let fill = style.fill.unwrap_or(border);
+    style.border = None;
+    style.radius = 0;
+    style.text_padding = Some((0, style.text_padding.map_or(0, |(_, y)| y)));
+    let icon = label("settings-search-icon", "")
+        .control_style(ControlStyle {
+            svg: Some(appearance::icon(icons::SEARCH, "").bytes),
+            text: TextStyle {
+                foreground: Some(Rgb::from_hex(palette.text[4])),
+                ..TextStyle::default()
+            },
+            ..Default::default()
+        })
+        .width(SEARCH_ICON)
+        .height(SEARCH_ICON);
+    let mut parts = vec![
+        spacer().width(SEARCH_INSET - 1),
+        column([spacer().height((SEARCH_HEIGHT - 2 - SEARCH_ICON) / 2), icon])
+            .gap(0)
+            .width(SEARCH_ICON),
+        spacer().width(SEARCH_ICON_GAP),
+        field.control_style(style),
+    ];
+    if empty {
+        let hint = appearance::controls().kbd("settings-search-hint", "/");
+        parts.push(
+            column([spacer().height((SEARCH_HEIGHT - 2 - KBD) / 2), hint])
+                .gap(0)
+                .width(bruhs_ui::controls::Controls::kbd_width("/")),
+        );
+    }
+    parts.push(spacer().width(SEARCH_INSET - 1));
+    column([row(parts)
+        .gap(0)
+        .background(fill)
+        .corner_radius(SEARCH_RADIUS - 1)])
+    .gap(0)
+    .padding(1)
+    .background(border)
+    .corner_radius(SEARCH_RADIUS)
+    .height(SEARCH_HEIGHT)
 }
 
 impl Dock {
@@ -666,8 +738,10 @@ impl Sidebar {
         } else {
             action(Event::Close)
         };
+        let radius = bruhs_ui::tokens::DIALOG_RADIUS;
+        let pane = radius - 1;
         let body = if compact && settings.expanded {
-            nav
+            nav.corner_radius(pane)
         } else {
             let title = if keyboard.is_some() {
                 keyboard::TITLE
@@ -696,11 +770,12 @@ impl Sidebar {
             let header = row([
                 label("settings-breadcrumb", "Settings  ›")
                     .width(88)
+                    .height(BREADCRUMB_LINE)
                     .control_style(ControlStyle {
                         text: theme.secondary,
                         ..Default::default()
                     }),
-                label("dock-title", title),
+                label("dock-title", title).height(BREADCRUMB_LINE),
                 button("settings-close", "Close", close.clone())
                     .height(28)
                     .width(68)
@@ -708,12 +783,16 @@ impl Sidebar {
             ])
             .center_items()
             .gap(0)
-            .height(44)
+            .height(HEADER_HEIGHT)
             .padding_xy(16, 0);
+            let rule = spacer()
+                .height(1)
+                .background(appearance::pane_border(theme.window));
             let padding = if height < 520. { 6 } else { 16 };
             let horizontal = if compact { 12 } else { 20 };
-            let page_width = (width - f64::from(rail) - 2. * f64::from(horizontal)).clamp(0., 704.);
-            let page_height = height - 44. - 2. * f64::from(padding);
+            let page_width =
+                (width - 2. - f64::from(rail) - 2. * f64::from(horizontal)).clamp(0., 704.);
+            let page_height = height - 2. - f64::from(HEADER_HEIGHT) - 1. - 2. * f64::from(padding);
             let page = if let Some(keyboard) = keyboard {
                 let page = self.keyboard_page();
                 if keyboard.cancel().is_some() {
@@ -753,13 +832,23 @@ impl Sidebar {
             };
             let main = column([
                 header,
+                rule,
                 column([page.width(704)])
                     .center_items()
                     .padding_xy(horizontal, padding),
             ])
             .gap(0)
-            .background(theme.window);
-            row([nav.width(rail), main]).gap(0)
+            .background(theme.window)
+            .corner_radius(pane)
+            .square_sides(true, false);
+            let nav = nav
+                .width(rail - 1)
+                .corner_radius(pane)
+                .square_sides(false, true);
+            let divider = spacer()
+                .width(1)
+                .background(appearance::pane_border(appearance::sidebar()));
+            row([nav, divider, main]).gap(0)
         };
         Dialog {
             bounds: Rect {
@@ -768,7 +857,11 @@ impl Sidebar {
                 width,
                 height,
             },
-            body: body.corner_radius(16),
+            body: column([body])
+                .gap(0)
+                .padding(1)
+                .background(appearance::modal_ring(theme.window))
+                .corner_radius(radius),
             dismiss: if browsing { edit(Edit::Back) } else { close },
         }
     }
@@ -811,8 +904,8 @@ mod tests {
             let dialog = ui.dialog_bounds().unwrap();
             assert!(
                 ui.backgrounds().iter().any(|fill| {
-                    fill.bounds.x == dialog.x
-                        && fill.bounds.height == dialog.height
+                    fill.bounds.x == dialog.x + 1.
+                        && fill.bounds.height == dialog.height - 2.
                         && fill.color == Rgb::from_hex(0x112233)
                 }),
                 "Settings ignored the custom sidebar background"
