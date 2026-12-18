@@ -383,7 +383,7 @@ impl Workspace {
             self.settings_row(
                 "desktop-settings-row-merge-credits",
                 CREDITS,
-                "Drops the co-author trailers and attribution lines that coding agents document from merge and squash messages. Rebase merges keep each commit as written.",
+                "Removes coding agents' co-author trailers and attribution lines from merge and squash messages. Rebase merges keep each commit as written.",
                 toggle(
                     "settings-delivery-credits",
                     CREDITS,

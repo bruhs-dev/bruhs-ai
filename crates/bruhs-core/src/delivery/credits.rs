@@ -4,8 +4,10 @@
 //! Only credits that an agent documents, or that GitHub writes for the
 //! account an agent commits as, are recognized. Each [`AGENTS`] entry names
 //! its source. Agents without a published attribution format are left alone
-//! rather than guessed at. Human co-authors, code blocks and every other line
-//! stay as the forge wrote them.
+//! rather than guessed at: for example the `cursoragent@cursor.com` co-author
+//! and the older `claude.ai/code` footer link appear in real commits, but
+//! neither vendor documents them, so they stay. Human co-authors, code
+//! blocks and every other line stay as the forge wrote them.
 use super::*;
 use serde_json::Value;
 
@@ -61,8 +63,9 @@ const AGENTS: &[Agent] = &[
         trailers: &["amp-thread-id"],
         ..NONE
     },
-    // Cursor: the "Made with Cursor" attribution,
-    // docs.grok.com/build/agents-window/help/integrations/git.
+    // Cursor: the "Made with Cursor" attribution. Cursor's help pages now
+    // redirect to xAI's docs.grok.com/build/agents-window/help/integrations/git,
+    // which documents it.
     Agent {
         lines: &["made with cursor"],
         ..NONE
