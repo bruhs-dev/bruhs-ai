@@ -562,7 +562,13 @@ impl Sidebar {
                 event.as_ref(),
                 super::Event::Thinking(_) | super::Event::Text(_)
             ),
-            Action::Slash(
+            Action::Mention(
+                super::mentions::Event::Move(_)
+                | super::mentions::Event::Dismiss
+                | super::mentions::Event::Search
+                | super::mentions::Event::Matches(_),
+            )
+            | Action::Slash(
                 super::slash::Event::Step(_)
                 | super::slash::Event::Dismiss
                 | super::slash::Event::Close,

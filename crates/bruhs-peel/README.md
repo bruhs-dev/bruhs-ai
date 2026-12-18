@@ -599,7 +599,15 @@ exit. A provider could have received work after the last checkpoint.
 If another checkout has moved, you can read its history and choose a valid
 folder before sending. The previous session stays with its original folder.
 
-In a live desktop chat, type `/` at the start of an empty draft. Keep typing
+In a live desktop chat, type `@` at a word boundary or use **Cmd+P** on
+macOS (**Ctrl+P** elsewhere) to append a mention. Search other chats by
+title or search the current project's Git-tracked paths. A slash in a path
+such as `@src/ma` lists matching directory entries, including untracked files.
+Use Up and Down to choose, then Return or **Insert** to add the reference.
+Escape keeps the typed text. A file reference supplies its path to the
+prompt. It does not upload the file as an attachment.
+
+Type `/` at the start of an empty draft. Keep typing
 to filter, use Up and Down to select, and press Return or click a command.
 Escape hides the suggestions and preserves the draft. Submitting an exact
 local command still runs it locally after dismissal.
@@ -1021,6 +1029,7 @@ Run these commands from the repository root.
 | `scripts/check.sh -p bruhs-desktop --test peel_matches_desktop_visible_turn_endings` | Replays stop, failure, success and empty completion in both chat views |
 | `cargo run -p bruhs-peel --example appkit -- --dock` | Checks Settings, task and meeting note creation, keyboard switching, focus, emoji selection and editor identity across threads |
 | `cargo run -p bruhs-peel --example appkit -- --activity` | Opens the archive, expands activity, saves and inserts a prompt with Return, then selects and clears a project |
+| `cargo run -p bruhs-peel --example appkit -- --mentions` | Checks the shortcut, Escape, keyboard selection, focus and Unicode caret restoration. Append a directory to capture the picker and inserted reference in the active window. |
 | `cargo run -p bruhs-peel --example appkit -- --commands target/peel-commands` | Exercises local commands, native keyboard selection and focus restoration with a synthetic chat and captures the picker, help and confirmation |
 | `cargo run -p bruhs-peel --example appkit -- --save-on-quit` | Quits an isolated AppKit child after stashing two prompts and starting a chat and side chat and checks the copy after process exit |
 | `cargo run -p bruhs-peel --example appkit -- --inbox` | Selects a synthetic account by keyboard, grants mailbox access, checks focus after reordering, pauses Calendar and cancels disconnection |

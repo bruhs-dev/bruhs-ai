@@ -20,6 +20,9 @@ mod folders;
 #[path = "appkit/library.rs"]
 mod library;
 #[cfg(target_os = "macos")]
+#[path = "appkit/mentions.rs"]
+mod mentions;
+#[cfg(target_os = "macos")]
 #[path = "appkit/native.rs"]
 mod native;
 #[cfg(target_os = "macos")]
@@ -64,6 +67,7 @@ fn main() -> std::io::Result<()> {
                 };
                 return native::run(&input, count(), count());
             }
+            Some("--mentions") => return mentions::run(args.next().map(Into::into)),
             Some("--commands") => {
                 return mac::commands(args.next().expect("capture directory").into())
             }

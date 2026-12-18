@@ -31,7 +31,27 @@ fn project_file(root: &Path, path: &str) -> Result<std::path::PathBuf, String> {
     Ok(actual)
 }
 
+async fn mention_files(root: &str, query: &str) -> Result<Vec<Entry>, String> {
+    let root = project_root(root)?;
+    match bruhs_core::files::search(root, query).await {
+        Ok(files) => Ok(files
+            .into_iter()
+            .map(|file| Entry {
+                name: file.name,
+                path: file.path,
+                directory: file.is_directory,
+            })
+            .collect()),
+        Err(bruhs_core::files::FileSearchError::NotARepository(_)) => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 impl Backend for Tools {
+    fn mentions(&self, root: &str, query: &str) -> Result<Vec<Entry>, String> {
+        self.0.block_on(mention_files(root, query))
+    }
+
     fn preview_servers(&self) -> Vec<bruhs_peel::panel::Server> {
         self.0
             .block_on(bruhs_core::preview::scan_local_servers(&[]))
@@ -172,5 +192,61 @@ impl Backend for Tools {
     }
     fn dismiss(&self, id: &str) -> Result<(), String> {
         self.1.registry().remove(id).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mention_files;
+    use std::{fs, process::Command};
+
+    #[tokio::test]
+    async fn peel_mention_search_respects_git_tracking_and_the_project_root() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap().join("project");
+        let root = project.to_str().unwrap();
+        fs::create_dir_all(project.join("src")).unwrap();
+        fs::write(project.join("src/fruit.rs"), "").unwrap();
+        fs::write(project.join("src/fruit-local.rs"), "").unwrap();
+        fs::write(dir.path().join("fruit-private.rs"), "").unwrap();
+        let git = |args: &[&str]| {
+            let mut command = Command::new("git");
+            for (key, _) in std::env::vars_os() {
+                if key.to_string_lossy().starts_with("GIT_") {
+                    command.env_remove(key);
+                }
+            }
+            let result = command
+                .current_dir(&project)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", dir.path().join("empty-config"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        };
+        git(&["init", "--quiet", "--template="]);
+        git(&["add", "--", "src/fruit.rs"]);
+        let files = mention_files(root, "FRUIT").await.unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "src/fruit.rs");
+        assert!(!files[0].directory);
+        let folder = mention_files(root, "src").await.unwrap();
+        assert!(folder
+            .iter()
+            .any(|item| item.directory && item.path == "src/"));
+        let listed = mention_files(root, "src/fruit").await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(mention_files(root, "../fruit").await.unwrap().is_empty());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path(), project.join("outside")).unwrap();
+            assert!(mention_files(root, "outside/fruit")
+                .await
+                .unwrap()
+                .is_empty());
+        }
+        fs::rename(&project, project.with_file_name("moved")).unwrap();
+        assert!(mention_files(root, "fruit").await.is_err());
     }
 }

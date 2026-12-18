@@ -419,10 +419,23 @@ impl<M: App> Host<M> {
             });
             mount.sync(&self.layout, node);
         }
-        if let Some(key) = self.session.take_focus() {
+        if let Some((key, caret)) = self.session.take_editor_focus() {
             if let Some(control) = self.mounted.get(key) {
                 let view = control.responder();
                 view.grab_focus();
+                if let (Some(byte), Some(editor), Some(crate::Control::Editor { value, .. })) = (
+                    caret,
+                    view.downcast_ref::<gtk::TextView>(),
+                    self.session.node(key).map(|node| &node.control),
+                ) {
+                    if let Some(buffer) = editor.buffer() {
+                        let offset =
+                            i32::try_from(value[..byte].chars().count()).unwrap_or(i32::MAX);
+                        let mut iter = buffer.iter_at_offset(offset);
+                        buffer.place_cursor(&iter);
+                        editor.scroll_to_iter(&mut iter, 0., false, 0., 0.);
+                    }
+                }
                 if matches!(
                     self.session.node(key).map(|node| &node.control),
                     Some(crate::Control::Field {

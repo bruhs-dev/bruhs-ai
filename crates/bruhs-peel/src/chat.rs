@@ -15,6 +15,7 @@ mod permission;
 pub(crate) const QUESTION_ADVANCE: &str = "advance-answer";
 pub(crate) use permission::Command as PermissionCommand;
 pub use permission::Permission;
+pub(crate) mod mentions;
 mod phone_prompt;
 mod queued;
 mod recovery;
@@ -728,7 +729,7 @@ impl Sidebar {
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Action>) {
-        if self.submit_local(cx) {
+        if self.accept_mention(cx) || self.submit_local(cx) {
             return;
         }
         let Some(live) = &mut self.live else { return };

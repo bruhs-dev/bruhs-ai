@@ -434,6 +434,7 @@ pub struct Context<A> {
     local: HashMap<(Key, Option<u64>), local::Local<A>>,
     ready: Option<Arc<std::sync::Mutex<local::Ready>>>,
     focus: Option<Key>,
+    caret: Option<usize>,
     selections: HashMap<Key, (u64, bool)>,
 }
 
@@ -500,6 +501,14 @@ impl<A> Context<A> {
 
     pub fn focus(&mut self, key: Key) {
         self.focus = Some(key);
+        self.caret = None;
+    }
+
+    /// Focus a desktop editor and place the caret at a UTF-8 byte boundary
+    /// in the next committed value. Invalid offsets leave selection alone.
+    pub fn focus_at(&mut self, key: Key, byte: usize) {
+        self.focus = Some(key);
+        self.caret = Some(byte);
     }
 
     /// Read plain text on explicit paste. Headless hosts provide no clipboard by default.
@@ -788,6 +797,7 @@ impl<M: App> Session<M> {
                 local: HashMap::new(),
                 ready: None,
                 focus: None,
+                caret: None,
                 selections: HashMap::new(),
             },
         };
@@ -838,7 +848,19 @@ impl<M: App> Session<M> {
         self.revision
     }
     pub fn take_focus(&mut self) -> Option<Key> {
-        self.context.focus.take()
+        self.take_editor_focus().map(|(key, _)| key)
+    }
+
+    /// Consume a focus request and its optional validated editor caret.
+    pub fn take_editor_focus(&mut self) -> Option<(Key, Option<usize>)> {
+        let key = self.context.focus.take()?;
+        let byte = self.context.caret.take().filter(|byte| {
+            matches!(
+                self.node(key).map(|n| &n.control),
+                Some(Control::Editor { value, .. }) if value.is_char_boundary(*byte)
+            )
+        });
+        Some((key, byte))
     }
     /// Hosts and headless tests return the result with `Session::complete`.
     pub fn take_file_prompt(&mut self) -> Option<FilePrompt<M::Action>> {
@@ -1297,36 +1319,62 @@ impl<M: App> Session<M> {
         Some(change.selection)
     }
 
-    /// Native desktop hosts supply the editor snapshot lazily, only for
-    /// buttons that request one. Reject stale, composing or invalid ranges.
+    /// Native desktop hosts supply a snapshot lazily for buttons and
+    /// selection-aware edits. Reject stale, composing or invalid ranges.
     pub fn input_with_selection(
         &mut self,
         key: &str,
         event: Input,
         read: impl FnOnce(Key) -> Option<(String, std::ops::Range<usize>)>,
     ) -> bool {
-        if let (
-            Input::Activate,
-            Some(Node {
-                bounds,
-                scroll,
-                control:
-                    Control::Button {
-                        selection: Some(binding),
-                        enabled: true,
-                        ..
-                    },
-                ..
-            }),
-        ) = (&event, self.node(key))
-        {
-            let Some(range) = self.editor_range(binding.editor, read) else {
-                return false;
-            };
-            self.dispatch_button(scroll.is_none().then_some(*bounds), (binding.action)(range));
-            return true;
+        let Some(node) = self.node(key) else {
+            return false;
+        };
+        match (&node.control, event) {
+            (
+                Control::Editor {
+                    value,
+                    change_at: Some(binding),
+                    ..
+                },
+                Input::Edit(next),
+            ) if *value != next && (binding.when)(&next) => {
+                let range = read(node.key).and_then(|(source, range)| {
+                    (source == next && next.get(range.clone()).is_some()).then_some(range)
+                });
+                self.dispatch((binding.action)(next, range));
+            }
+            (
+                Control::Editor {
+                    caret_guard: Some(guard),
+                    ..
+                },
+                event @ (Input::Activate | Input::Up | Input::Down),
+            ) => {
+                if self.editor_range(node.key, read) == Some(guard.0..guard.0) {
+                    return self.input(key, event);
+                }
+                self.dispatch(guard.1.clone());
+            }
+            (
+                Control::Button {
+                    selection: Some(binding),
+                    enabled: true,
+                    ..
+                },
+                Input::Activate,
+            ) => {
+                let Some(range) = self.editor_range(binding.editor, read) else {
+                    return false;
+                };
+                self.dispatch_button(
+                    node.scroll.is_none().then_some(node.bounds),
+                    (binding.action)(range),
+                );
+            }
+            (_, other) => return self.input(key, other),
         }
-        self.input(key, event)
+        true
     }
 
     fn dispatch_button(&mut self, anchor: Option<Rect>, action: M::Action) {

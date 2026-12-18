@@ -64,6 +64,7 @@ struct Sidebar {
     panel: panel::Panel,
     live: Option<chat::Live>,
     models: model_picker::Models,
+    mentions: chat::mentions::State,
     slash: chat::slash::State,
     prompts: prompts::Prompts,
     workspace_copy: Option<workspace_copy::CopyWriter>,
@@ -102,6 +103,7 @@ enum Action {
     Checkpoint,
     CheckSaved(Result<(), String>),
     RetrySave,
+    Mention(chat::mentions::Event),
     Slash(chat::slash::Event),
     Submit,
     Files(chat::FileEvent),
@@ -268,6 +270,7 @@ impl Sidebar {
             terminal: Default::default(),
             panel: Default::default(),
             models: Default::default(),
+            mentions: Default::default(),
             slash: Default::default(),
             prompts: prompts::Prompts::default(),
             workspace_copy: None,
@@ -819,7 +822,8 @@ impl App for Sidebar {
         if self.dock.page.away() {
             return self.library_cancel();
         }
-        self.slash_cancel(focus)
+        self.mention_cancel(focus)
+            .or_else(|| self.slash_cancel(focus))
             .or_else(|| self.panel.cancel_find(focus))
     }
 
@@ -915,6 +919,11 @@ impl App for Sidebar {
             return None;
         }
         match command {
+            "mention.file"
+                if self.live.is_some() && !self.prompts.is_open() && self.slash.dialog_closed() =>
+            {
+                Some(Action::Mention(chat::mentions::Event::Start))
+            }
             "calendar.planDay" => Some(Action::Dock(dock::Event::PlanDay)),
             "settings.open" => Some(Action::Dock(dock::Event::Settings(
                 focus.unwrap_or(self.dock.page.focus()),
@@ -1095,7 +1104,9 @@ impl App for Sidebar {
             ..ControlStyle::default()
         });
         let input = if self.live.is_some() {
-            self.slash_input(input.on_command(chat_edit).on_submit(Action::Submit))
+            self.mention_input(
+                self.slash_input(input.on_command(chat_edit).on_submit(Action::Submit)),
+            )
         } else {
             input.on_command(markdown_edit)
         };
@@ -1147,7 +1158,7 @@ impl App for Sidebar {
         .height(draft_height)
         .background(ring)
         .corner_radius(radius);
-        let (draft, menu_height) = self.with_suggestions(draft, draft_height, compact);
+        let (draft, menu_height) = self.mention_view(draft, draft_height, compact);
         let reply = current
             .reply
             .snapshot(self.panel.available().then_some(current.key));
@@ -1485,6 +1496,7 @@ impl App for Sidebar {
         let in_boards = self.dock.page == dock::Page::Boards;
         let in_life = self.dock.page == dock::Page::Life;
         self.apply_action(action, cx);
+        self.reconcile_mentions(cx);
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
         }
@@ -1538,6 +1550,7 @@ impl Sidebar {
             Action::RetrySave => return self.saved_chat(Ok(()), cx),
             Action::Files(event) => return self.file_event(event, cx),
             Action::Dictate(cmd) => return self.dictate(cmd, cx),
+            Action::Mention(event) => return self.mention_event(event, cx),
             Action::Slash(event) => return self.slash_event(event, cx),
             Action::Submit => return self.submit(cx),
             Action::Permission(command) => return self.permission_command(command, cx),
@@ -1598,16 +1611,8 @@ impl Sidebar {
                 return;
             }
             Action::Draft(value) => {
-                if let Some(thread) = self.threads.get_mut(&self.current) {
-                    thread.chips = bruhs_models::logic::context_chip::retarget(
-                        &thread.chips,
-                        &thread.draft,
-                        &value,
-                    );
-                    thread.draft = value;
-                    self.slash_edited();
-                }
-                return;
+                let end = value.len();
+                return self.edit_draft(value, Some(end), cx);
             }
             Action::Step(delta) => {
                 if let Some(index) = step_thread_index(&self.order(), Some(&self.current), delta) {

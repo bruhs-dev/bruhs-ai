@@ -130,6 +130,11 @@ pub struct EditorSelection<A> {
     pub(crate) action: fn(std::ops::Range<usize>) -> A,
 }
 
+pub struct EditorChange<A> {
+    pub(crate) when: fn(&str) -> bool,
+    pub(crate) action: fn(String, Option<std::ops::Range<usize>>) -> A,
+}
+
 pub struct DocumentScroll<A> {
     pub(crate) line_height: u16,
     pub(crate) action: fn(i32) -> A,
@@ -235,6 +240,8 @@ pub enum Control<A> {
         change: fn(String) -> A,
         document_id: u64,
         command: Option<crate::edit::CommandHandler>,
+        change_at: Option<EditorChange<A>>,
+        caret_guard: Option<Box<(usize, A)>>,
         arrows: Option<Box<[A; 2]>>,
         submit: Option<A>,
     },
@@ -738,6 +745,8 @@ pub fn editor<A>(
             document_id,
             change,
             command: None,
+            change_at: None,
+            caret_guard: None,
             arrows: None,
             submit: None,
         },
@@ -1025,6 +1034,31 @@ impl<A> View<A> {
             panic!("on_command requires an editor")
         };
         *command = Some(handler);
+        self
+    }
+
+    /// Read the desktop selection only for edits matching the predicate. The
+    /// handler receives UTF-8 byte offsets, or None during composition or if
+    /// the native editor no longer matches this edit.
+    pub fn on_edit_selection(
+        mut self,
+        when: fn(&str) -> bool,
+        action: fn(String, Option<std::ops::Range<usize>>) -> A,
+    ) -> Self {
+        let Kind::Leaf(_, Control::Editor { change_at, .. }) = &mut self.kind else {
+            panic!("on_edit_selection requires an editor")
+        };
+        *change_at = Some(EditorChange { when, action });
+        self
+    }
+
+    /// Dismiss a desktop suggestion instead of accepting or navigating it
+    /// when the native caret no longer matches the triggering byte offset.
+    pub fn guard_suggestions(mut self, byte: usize, dismiss: A) -> Self {
+        let Kind::Leaf(_, Control::Editor { caret_guard, .. }) = &mut self.kind else {
+            panic!("guard_suggestions requires an editor")
+        };
+        *caret_guard = Some(Box::new((byte, dismiss)));
         self
     }
 

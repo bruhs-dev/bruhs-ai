@@ -274,7 +274,8 @@ impl Sidebar {
             None
         };
         let submit = self.live.as_ref().map(|live| {
-            self.local_button(height)
+            self.mention_button(height)
+                .or_else(|| self.local_button(height))
                 .unwrap_or_else(|| live.button(&self.threads[&self.current], height, tight))
         });
         let gap = if cfg!(target_os = "macos") { 8 } else { 0 };

@@ -356,6 +356,17 @@ pub fn with_tools(
                 _ => panic!("wrong editor line {line:?}"),
             })
         }
+        fn mentions(&self, _: &str, query: &str) -> Result<Vec<bruhs_peel::panel::Entry>, String> {
+            Ok(["src/bin/", "src/café.rs", "src/main.rs"]
+                .into_iter()
+                .filter(|path| path.starts_with(query))
+                .map(|path| bruhs_peel::panel::Entry {
+                    name: path.trim_start_matches("src/").into(),
+                    path: path.into(),
+                    directory: path.ends_with('/'),
+                })
+                .collect())
+        }
         fn read(
             &self,
             _: &str,

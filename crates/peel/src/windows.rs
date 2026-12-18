@@ -651,11 +651,31 @@ impl<M: App> Host<M> {
             };
             control.sync(node, dpi, &mut self.style)?;
         }
-        let focus = self.session.take_focus();
+        let request = self.session.take_editor_focus();
+        let focus = request.map(|(key, _)| key);
         if let Some(control) = focus.and_then(|key| self.controls.get(key)) {
             // SAFETY: This is a freshly mounted child of the active window.
             unsafe {
                 SetFocus(control.hwnd);
+                if let Some((key, Some(byte))) = request {
+                    if let Some(crate::Control::Editor { value, .. }) =
+                        self.session.node(key).map(|n| &n.control)
+                    {
+                        let units = controls::native(&value[..byte]).encode_utf16().count();
+                        SendMessageW(
+                            control.hwnd,
+                            windows_sys::Win32::UI::Controls::EM_SETSEL,
+                            units,
+                            isize::try_from(units).expect("native caret"),
+                        );
+                        SendMessageW(
+                            control.hwnd,
+                            windows_sys::Win32::UI::Controls::EM_SCROLLCARET,
+                            0,
+                            0,
+                        );
+                    }
+                }
                 if matches!(
                     focus
                         .and_then(|key| self.session.node(key))

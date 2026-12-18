@@ -628,7 +628,7 @@ impl Drop for Mounted {
     }
 }
 
-fn native(value: &str) -> String {
+pub(super) fn native(value: &str) -> String {
     value.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 fn source(value: &str) -> String {

@@ -1821,7 +1821,8 @@ impl<M: App> Host<M> {
                 }
             }
         }
-        let focus = self.ui.take_focus().or_else(|| {
+        let request = self.ui.take_editor_focus();
+        let focus = request.map(|(key, _)| key).or_else(|| {
             if !initial {
                 return None;
             }
@@ -1833,6 +1834,18 @@ impl<M: App> Host<M> {
         });
         if let Some(control) = focus.and_then(|k| self.mounted.get(k)) {
             self.window.makeFirstResponder(Some(control.responder()));
+            if let (Some((key, Some(byte))), Widget::Editor(editor)) = (request, &control.widget) {
+                if let Some(Control::Editor { value, .. }) =
+                    self.ui.node(key).map(|node| &node.control)
+                {
+                    let text: &NSText = &editor.view;
+                    text.setSelectedRange(objc2_foundation::NSRange::new(
+                        crate::edit::to_utf16(value, byte),
+                        0,
+                    ));
+                    text.scrollRangeToVisible(text.selectedRange());
+                }
+            }
             if let Widget::Field(field, _) = &control.widget {
                 if matches!(
                     focus

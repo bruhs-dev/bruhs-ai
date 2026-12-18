@@ -1,4 +1,5 @@
 mod dictation;
+mod mentions;
 use super::*;
 use peel::{edit, Control, Input, Session, TextSnapshot};
 use std::{collections::VecDeque, task::Waker};
@@ -636,6 +637,21 @@ fn sidebar_navigation_palette_keeps_the_live_turn_and_draft_until_completion() {
     let done = reply(&ui);
     assert_eq!(done.appended_since(&initial), Some(initial.text().len()));
     assert!(done.text().ends_with("Example\n\nTail continues"));
+}
+
+#[test]
+fn sidebar_mention_shortcut_keeps_the_draft_and_focus() {
+    let (mut ui, log) = window();
+    assert!(ui.input("draft", Input::Edit("Review 🍊".into())));
+    assert!(
+        ui.shortcut(peel::Shortcut::character('p', false, false), Some("draft")),
+        "mention shortcut unavailable"
+    );
+    assert_eq!(draft(&ui), "Review 🍊 @");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.input("draft", Input::Cancel));
+    assert_eq!(draft(&ui), "Review 🍊 @");
+    assert!(log.borrow().is_empty());
 }
 
 #[test]

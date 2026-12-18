@@ -22,6 +22,7 @@ pub enum Read {
     File(String),
     Diff { hide_whitespace: bool },
 }
+#[derive(Clone)]
 pub struct Entry {
     pub name: String,
     pub path: String,
@@ -61,6 +62,10 @@ pub struct Server {
 
 /// Reads run on a worker. The registry future waits for a change without a timer.
 pub trait Backend: Send + Sync + 'static {
+    /// Return ranked project-relative paths. Folder paths end in a slash.
+    fn mentions(&self, _root: &str, _query: &str) -> Result<Vec<Entry>, String> {
+        Ok(Vec::new())
+    }
     fn preview_servers(&self) -> Vec<Server> {
         Vec::new()
     }

@@ -9,6 +9,12 @@ pub(crate) struct State {
     dialog: Option<Popup>,
 }
 
+impl State {
+    pub(crate) fn dialog_closed(&self) -> bool {
+        self.dialog.is_none()
+    }
+}
+
 struct Popup {
     owner: u64,
     command: Command,
