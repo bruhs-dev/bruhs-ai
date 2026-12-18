@@ -1013,7 +1013,7 @@ impl Mounted {
                                 hwnd,
                                 LB_ADDSTRING,
                                 0,
-                                wide(&item.display_text(" · ")).as_ptr() as isize,
+                                wide(&item.display_text(", ")).as_ptr() as isize,
                             ) < 0
                             {
                                 return Err(io::Error::other("failed to populate list"));

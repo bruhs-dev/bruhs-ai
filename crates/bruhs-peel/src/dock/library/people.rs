@@ -62,7 +62,7 @@ fn profile_text(person: &PersonProfile, profiles: &Relationships) -> TextSnapsho
         "\nNot tracked"
     });
     if person.voice_embedding.is_some() {
-        text.push(" · Voice enrolled");
+        text.push(", voice enrolled");
     }
     text.push("\n\n");
     if let Some(profile) = profiles.get(&person.id) {
@@ -87,9 +87,9 @@ fn profile_text(person: &PersonProfile, profiles: &Relationships) -> TextSnapsho
                 text.push("\n");
                 text.push(item.kind.label());
                 if item.completed_at_ms.is_some() {
-                    text.push(" · Completed");
+                    text.push(", completed");
                 }
-                text.push(" · ");
+                text.push(": ");
                 text.push(&item.text);
             }
             text.push("\n\n");
@@ -112,7 +112,7 @@ fn profile_text(person: &PersonProfile, profiles: &Relationships) -> TextSnapsho
             text.push_styled(kind, theme.heading);
             last = Some(kind);
         }
-        text.push("\n• ");
+        text.push("\n");
         text.push(&item.text);
     }
     text.snapshot().start_at_top(true)
@@ -243,13 +243,13 @@ impl State {
             }
             .to_owned();
             if person.voice_embedding.is_some() {
-                detail.push_str(" · Voice enrolled");
+                detail.push_str(", voice enrolled");
             }
             let count = person.observations.len();
             if count == 1 {
-                detail.push_str(" · 1 observation");
+                detail.push_str(", 1 observation");
             } else if count > 1 {
-                detail.push_str(&format!(" · {count} observations"));
+                detail.push_str(&format!(", {count} observations"));
             }
             Item::new(key, person.display_name.as_str()).detail(detail)
         }))

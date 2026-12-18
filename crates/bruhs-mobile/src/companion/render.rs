@@ -208,7 +208,7 @@ impl Companion {
                 .chars()
                 .take(90)
                 .collect();
-            format!("Draft · {preview}")
+            format!("Draft: {preview}")
         } else if !show_project && !thread.branch.is_empty() {
             thread.branch.clone()
         } else {

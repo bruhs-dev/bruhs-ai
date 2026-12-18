@@ -155,7 +155,7 @@ impl Usage {
             text.push("No usage recorded in this period.");
         } else {
             text.push(&format!(
-                "{} turns · {} tokens · {} estimated cost",
+                "{} turns, {} tokens, {} estimated cost",
                 total.turns,
                 processed(&total),
                 row_cost(&total)
@@ -167,7 +167,7 @@ impl Usage {
             };
             for row in ranked_models(&data.report, metric) {
                 text.push_styled(
-                    &format!("\n\n{} · {}", row.provider.as_str(), row.model),
+                    &format!("\n\n{}: {}", row.provider.as_str(), row.model),
                     theme.body,
                 );
                 let value = if self.cost {
@@ -175,7 +175,7 @@ impl Usage {
                 } else {
                     format!("{} tokens", processed(row.total))
                 };
-                text.push(&format!("\n{} turns · {value}", row.total.turns));
+                text.push(&format!("\n{} turns, {value}", row.total.turns));
             }
         }
         for model in &data.local_unpriced_models {

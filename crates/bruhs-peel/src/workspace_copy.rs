@@ -945,13 +945,13 @@ impl CopyWriter {
 
     pub fn notice(&self) -> View<Action> {
         if self.failure.is_some() {
-            button("retry-copy", "Save failed · Retry", Action::RetryCopy)
+            button("retry-copy", "Save failed, retry", Action::RetryCopy)
         } else if self.pending.is_some() {
             label("notice", "Saving changes…")
         } else {
             label(
                 "notice",
-                "Offline · Prompts, models and sidebar changes saved to copy",
+                "Offline. Prompts, models and sidebar changes saved to copy",
             )
         }
     }

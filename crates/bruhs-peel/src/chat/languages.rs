@@ -99,7 +99,7 @@ impl State {
             many => format!("{} blocks", many.len()),
         };
         let controls = appearance::controls();
-        let title = format!("Code language · {label} ▾");
+        let title = format!("Code language: {label} ▾");
         let width = u16::try_from(title.chars().take(30).count()).expect("bounded label") * 8 + 24;
         let trigger = controls
             .button(
@@ -141,7 +141,7 @@ impl State {
                     .unwrap_or("");
                 Item::new(
                     self.next_block,
-                    format!("{} · {}", i + 1, index.label(fence)),
+                    format!("Block {}: {}", i + 1, index.label(fence)),
                 )
                 .detail(line.trim().chars().take(80).collect::<String>())
             }))

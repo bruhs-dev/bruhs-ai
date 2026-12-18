@@ -85,18 +85,19 @@ impl Record {
             if !summary.decisions.is_empty() {
                 text.push_styled("\n\nDecisions", theme.heading);
                 for decision in &summary.decisions {
-                    text.push("\n• ");
+                    text.push("\n");
                     text.push(decision);
                 }
             }
             if !summary.action_items.is_empty() {
                 text.push_styled("\n\nAction items", theme.heading);
                 for action in &summary.action_items {
-                    text.push("\n• ");
+                    text.push("\n");
                     text.push(&action.text);
                     if let Some(due) = &action.due_hint {
-                        text.push(" · ");
+                        text.push(" (");
                         text.push(due);
+                        text.push(")");
                     }
                 }
             }
@@ -104,7 +105,7 @@ impl Record {
                 text.push("\n\n");
                 text.push_styled(&topic.title, theme.heading);
                 for point in &topic.bullets {
-                    text.push("\n• ");
+                    text.push("\n");
                     text.push(point);
                 }
             }

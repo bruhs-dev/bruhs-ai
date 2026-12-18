@@ -188,7 +188,7 @@ fn title(window: &NSWindow) -> String {
 fn inactivity(window: &NSWindow, expected: &str) {
     assert_eq!(
         reachable(window, "sharing-lifetime"),
-        format!("Inactivity · {expected}")
+        format!("Inactivity: {expected}")
     );
     assert!(find_control(window, "sharing-qr").is_none());
     assert!(find_control(window, "sharing-copy").is_none());

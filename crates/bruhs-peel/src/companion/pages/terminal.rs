@@ -393,7 +393,7 @@ impl Inbox {
                 if controller.is_some() {
                     "Terminal control"
                 } else {
-                    "Terminal · Read only"
+                    "Terminal (read only)"
                 },
             ),
         ])

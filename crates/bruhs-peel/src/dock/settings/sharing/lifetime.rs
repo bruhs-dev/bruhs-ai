@@ -13,7 +13,7 @@ pub(super) fn button_for(period: Lifetime, width: f64) -> View<Action> {
     let title = if width < 210. {
         period.label().to_string()
     } else {
-        format!("Inactivity · {}", period.label())
+        format!("Inactivity: {}", period.label())
     };
     button(LINK, title, change(Change::ReviewLifetime))
 }

@@ -259,7 +259,7 @@ impl Sidebar {
                 let detail = if project.is_empty() {
                     timing
                 } else {
-                    [project, " · ", timing.as_str()].concat()
+                    [project, ", ", timing.as_str()].concat()
                 };
                 Item::new(thread.key, thread.title.as_str())
                     .detail(detail)

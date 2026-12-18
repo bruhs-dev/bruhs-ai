@@ -475,13 +475,13 @@ impl Page {
             let heading = heading(
                 "sharing-title",
                 if status.running && status.remote {
-                    "Remote · On"
+                    "Remote: On"
                 } else if status.running {
-                    "Same network · On"
+                    "Same network: On"
                 } else if status.remote {
-                    "Remote · Off"
+                    "Remote: Off"
                 } else {
-                    "Same network · Off"
+                    "Same network: Off"
                 },
             )
             .height(28);

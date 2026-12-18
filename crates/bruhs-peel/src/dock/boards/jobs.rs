@@ -176,9 +176,7 @@ impl Boards {
                 self.notice = if stale == 0 {
                     "All linked sources are current.".into()
                 } else {
-                    format!(
-                        "Changed or unavailable sources · {stale}. Diagram edits are preserved."
-                    )
+                    format!("Changed or unavailable sources: {stale}. Diagram edits are preserved.")
                 };
                 self.save(cx);
             }

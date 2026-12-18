@@ -294,7 +294,7 @@ impl Sidebar {
         let current = &self.threads[&self.current];
         let environment = current.project.map_or_else(
             || "Local environment".to_owned(),
-            |index| format!("{} · Local checkout", self.projects[index].name),
+            |index| format!("{} (local checkout)", self.projects[index].name),
         );
         let palette = appearance::prose().palette;
         let secondary = peel::TextStyle {

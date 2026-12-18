@@ -125,7 +125,7 @@ impl Inbox {
                 });
                 let state = context.as_deref().unwrap_or_else(|| status.label());
                 let pinned = self.pinned.contains(&t.id);
-                let pin = if pinned { "Pinned · " } else { "" };
+                let pin = if pinned { "Pinned, " } else { "" };
                 let project = if t.project.is_empty() {
                     "Without project"
                 } else {
@@ -140,7 +140,7 @@ impl Inbox {
                     .filter(|v| !v.trim().is_empty() && filter != Filter::Context)
                     .map(|value| {
                         format!(
-                            "Draft · {}",
+                            "Draft: {}",
                             value
                                 .trim_start()
                                 .lines()
@@ -152,7 +152,7 @@ impl Inbox {
                         )
                     });
                 items.push(
-                    Item::new(id, t.title.as_str()).detail(format!("{pin}{project} · {state}")),
+                    Item::new(id, t.title.as_str()).detail(format!("{pin}{project}, {state}")),
                 );
                 cells.insert(
                     id,

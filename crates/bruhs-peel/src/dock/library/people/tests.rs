@@ -92,7 +92,7 @@ fn people_search_opens_aliases_and_keeps_profile_and_rows_across_resizes() {
     assert_eq!(ui.take_focus(), Some(BACK));
     let doc = profile(&ui).clone();
     let text = doc.text();
-    assert!(text.contains("Zoë") && text.contains("François") && text.contains("Voice enrolled"));
+    assert!(text.contains("Zoë") && text.contains("François") && text.contains("voice enrolled"));
     assert!(!text.contains("0.123456") && !text.contains("not shown"));
     assert!(text.find("Latest decision").unwrap() < text.find("Earlier decision").unwrap());
     ui.resize(430., 570.);

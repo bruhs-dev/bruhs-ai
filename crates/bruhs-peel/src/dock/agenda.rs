@@ -422,7 +422,7 @@ impl Agenda {
                     )
                 };
                 let mut item =
-                    Item::new(0, a.title.as_str()).detail(format!("{} · {time}", s.date()));
+                    Item::new(0, a.title.as_str()).detail(format!("{}, {time}", s.date()));
                 if matches!(target, Target::Provider(_)) {
                     item = item.trailing("Read only");
                 }

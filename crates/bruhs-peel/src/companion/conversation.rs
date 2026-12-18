@@ -58,7 +58,7 @@ impl Inbox {
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
-                .join(" · ");
+                .join(", ");
             detail.push(label("status", summary).height(32));
         } else {
             detail.extend([

@@ -34,7 +34,7 @@ impl Entry {
             Some(version) => format!("{}  {version}", component.name),
             None => component.name,
         };
-        let detail = format!("{} · {}", component.license, component.bundle);
+        let detail = format!("{}, {}", component.license, component.bundle);
         let keywords = format!("{name} {} {}", component.bundle, component.license).to_lowercase();
         Self {
             row: Item::new(u64::try_from(index).expect("catalog row index"), name).detail(detail),

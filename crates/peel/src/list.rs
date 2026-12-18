@@ -124,7 +124,7 @@ impl Item {
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
-                .join(" · ")
+                .join(", ")
                 .into(),
         )
     }
@@ -164,7 +164,7 @@ impl Item {
             .as_deref()
             .map_or_else(|| self.title(), std::borrow::Cow::Borrowed);
         match &self.trailing {
-            Some(note) => format!("{title} · {note}").into(),
+            Some(note) => format!("{title}, {note}").into(),
             None => title,
         }
     }
@@ -891,11 +891,11 @@ impl Heights {
 #[test]
 fn list_supplemental_text_stays_on_the_title_line() {
     let item = Item::new(7, "Café").detail("Garden").trailing("5m");
-    assert_eq!(item.display_text("\n"), "Café · 5m\nGarden");
-    assert_eq!(item.display_text(" · "), "Café · 5m · Garden");
+    assert_eq!(item.display_text("\n"), "Café, 5m\nGarden");
+    assert_eq!(item.display_text(", "), "Café, 5m, Garden");
     let marked = item.clone().leading("☑");
     assert_eq!(&*marked.label, "Café");
-    assert_eq!(marked.display_text("\n"), "☑  Café · 5m\nGarden");
+    assert_eq!(marked.display_text("\n"), "☑  Café, 5m\nGarden");
     assert_eq!(item.trailing("").display_text("\n"), "Café\nGarden");
 }
 
@@ -912,7 +912,7 @@ fn list_status_survives_without_image_support() {
     let row = Item::new(1, "Title")
         .detail("Project")
         .detail_icons(&PROJECT, Some(&PIN));
-    assert_eq!(row.display_text("\n"), "Title\nProject · Pinned");
+    assert_eq!(row.display_text("\n"), "Title\nProject, Pinned");
     assert_eq!(
         row.detail_icons(&PROJECT, None).display_text("\n"),
         "Title\nProject"

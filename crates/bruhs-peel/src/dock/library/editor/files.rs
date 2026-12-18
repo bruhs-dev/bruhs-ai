@@ -53,7 +53,7 @@ impl Panel {
         };
         column([
             button(ADD, "Attach files", file(Event::Pick)).height(34),
-            label("knowledge-file-limit", "Private copies · 10 MB per file").height(24),
+            label("knowledge-file-limit", "Private copies, 10 MB per file").height(24),
             list,
         ])
         .gap(6)

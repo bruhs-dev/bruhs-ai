@@ -401,7 +401,7 @@ impl Board {
                 }
                 let mut detail = status.label().to_owned();
                 if let Some(due) = &task.due_date {
-                    detail.push_str(" · ");
+                    detail.push_str(", due ");
                     detail.push_str(due);
                 }
                 let mut row = Item::new(id, task.title.as_str())

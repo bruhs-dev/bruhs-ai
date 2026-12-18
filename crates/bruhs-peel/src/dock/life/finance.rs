@@ -71,7 +71,7 @@ pub(super) fn summary(data: &LifeContext) -> String {
 fn summary_at(data: &LifeContext, now: i64) -> String {
     let ledger = &data.finance;
     format!(
-        "Manual net worth {} · Spend, trailing 30 days {} · Expected monthly income {} · {}",
+        "Manual net worth {}; spend, trailing 30 days {}; expected monthly income {}; {}",
         format_money_totals(ledger.net_worth_totals()),
         format_money_totals(ledger.trailing_spend_totals(now, 30)),
         format_money_totals(ledger.monthly_income_totals()),
@@ -88,7 +88,7 @@ pub(super) fn records(data: &LifeContext, kind: Kind, _now: i64) -> Vec<Record> 
             .map(|account| Record {
                 title: account.name.clone(),
                 detail: format!(
-                    "{} · {}",
+                    "{}: {}",
                     account.kind.label(),
                     format_money(i128::from(account.balance_minor), &account.currency)
                 ),
@@ -102,7 +102,7 @@ pub(super) fn records(data: &LifeContext, kind: Kind, _now: i64) -> Vec<Record> 
             .map(|transaction| Record {
                 title: transaction.merchant.clone(),
                 detail: format!(
-                    "{} · {}",
+                    "{}: {}",
                     transaction.category,
                     format_money(i128::from(transaction.amount_minor), &transaction.currency)
                 ),

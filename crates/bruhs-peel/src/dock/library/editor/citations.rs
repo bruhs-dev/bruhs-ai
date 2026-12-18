@@ -79,7 +79,7 @@ impl Panel {
                     items.push(
                         Item::new(
                             position as u64,
-                            format!("Missing source · {}", citation.clip_id),
+                            format!("Missing source: {}", citation.clip_id),
                         )
                         .trailing("Restore"),
                     );
@@ -134,7 +134,7 @@ impl Panel {
                 if i < available {
                     item.detail(link.kind.label()).trailing("Connect")
                 } else {
-                    item.detail(format!("{} · Unavailable", link.kind.label()))
+                    item.detail(format!("{} (unavailable)", link.kind.label()))
                         .trailing("Restore")
                 }
             })
@@ -239,7 +239,7 @@ impl Panel {
                         .into_iter()
                         .filter(|value| !value.is_empty())
                         .collect::<Vec<_>>()
-                        .join(" · ");
+                        .join(", ");
                     if !detail.is_empty() {
                         item = item.detail(detail);
                     }

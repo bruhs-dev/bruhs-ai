@@ -61,7 +61,7 @@ pub(super) fn view(version: &str, phone: bool, compact: bool, height: f64) -> Vi
             icons::CHEVRON_RIGHT
         };
         let label = match site {
-            Some(site) if !dense => format!("{title}   ·   {site}"),
+            Some(site) if !dense => format!("{title}     {site}"),
             _ => title.to_owned(),
         };
         button(key, label, action)
@@ -78,7 +78,7 @@ pub(super) fn view(version: &str, phone: bool, compact: bool, height: f64) -> Vi
                 ..Default::default()
             })
     };
-    let mut app = vec![label("about-version", format!("Bruhs · Version {version}"))
+    let mut app = vec![label("about-version", format!("Bruhs version {version}"))
         .height(if short { 24 } else { 34 })
         .control_style(ControlStyle {
             text: theme.body,

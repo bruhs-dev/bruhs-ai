@@ -288,9 +288,9 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
     ));
     let mut footer = vec![if boards.notice.is_empty() {
         let text = if bounds.width >= 580. {
-            format!("{tool}   ·   {privacy}   ·   {selection}")
+            format!("{tool}     {privacy}     {selection}")
         } else {
-            format!("{tool} · {selection}")
+            format!("{tool}, {selection}")
         };
         caption("board-selection", &text).fill_height()
     } else {

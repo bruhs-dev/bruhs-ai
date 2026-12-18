@@ -356,7 +356,7 @@ impl Sidebar {
                 providers
                     .into_iter()
                     .map(|p| Record {
-                        title: format!("{} · {:?}", p.name, p.status),
+                        title: format!("{} ({:?})", p.name, p.status),
                         detail: format!("{}\n{}", p.capabilities.join(", "), p.privacy_note),
                         operation: None,
                     })

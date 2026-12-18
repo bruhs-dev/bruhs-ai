@@ -302,7 +302,7 @@ impl Sidebar {
             label(
                 "library-source",
                 if !library.writable {
-                    "Saved workspace · Read only"
+                    "Saved workspace (read only)"
                 } else {
                     "Saved workspace"
                 },

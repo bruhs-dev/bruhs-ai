@@ -221,17 +221,17 @@ mod tests {
             limit_environment: Some("Remote".into()),
             limit_provider: Some("Claude".into()),
         };
-        assert_eq!(applied.summary(Metric::Cost), "2 providers · Local");
+        assert_eq!(applied.summary(Metric::Cost), "2 providers, Local");
         let mut draft = applied.clone();
         draft.reset(Metric::Tokens);
         assert!(applied.filtered(Metric::Tokens));
         assert!(!draft.filtered(Metric::Cost));
         assert_eq!(draft.query.days, 7);
-        assert_eq!(draft.summary(Metric::Limits), "Claude · Remote");
+        assert_eq!(draft.summary(Metric::Limits), "Claude, Remote");
         assert!(applied.requires_reload(&draft, Metric::Cost));
         applied.reset(Metric::Limits);
         assert!(!applied.filtered(Metric::Limits));
-        assert_eq!(applied.summary(Metric::Tokens), "2 providers · Local");
+        assert_eq!(applied.summary(Metric::Tokens), "2 providers, Local");
     }
 
     #[test]

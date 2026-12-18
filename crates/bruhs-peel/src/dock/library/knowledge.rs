@@ -540,7 +540,7 @@ impl State {
 
 fn card_item(id: u64, kind: Kind, card: &Card) -> Item {
     let mut line = if kind == Kind::Sources {
-        format!("Source · {}", card.detail)
+        format!("Source: {}", card.detail)
     } else {
         "Document".to_owned()
     };
@@ -549,7 +549,7 @@ fn card_item(id: u64, kind: Kind, card: &Card) -> Item {
         line.push_str(tag);
     }
     if !card.preview.is_empty() {
-        line.push_str(" · ");
+        line.push_str(", ");
         line.push_str(&card.preview.replace(['\r', '\n'], " "));
     }
     Item::new(id, card.title.as_str()).detail(line)
@@ -587,7 +587,7 @@ fn snapshot(data: &Documents, target: &Target) -> Option<(TextSnapshot, bool, bo
             if !doc.links.is_empty() {
                 text.push_styled("\n\nLinks", strong);
                 for link in &doc.links {
-                    text.push_styled(&format!("\n{} · {}", link.kind.label(), link.label), p.body);
+                    text.push_styled(&format!("\n{}: {}", link.kind.label(), link.label), p.body);
                 }
             }
             has_files = !doc.attachments.is_empty();
@@ -596,7 +596,7 @@ fn snapshot(data: &Documents, target: &Target) -> Option<(TextSnapshot, bool, bo
                 for attachment in &doc.attachments {
                     text.push_styled(
                         &format!(
-                            "\n{} · {}",
+                            "\n{}: {}",
                             attachment.file_name,
                             bruhs_models::backup::format_bytes(attachment.size_bytes)
                         ),

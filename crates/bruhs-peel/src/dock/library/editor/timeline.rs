@@ -111,7 +111,7 @@ impl Panel {
                         detail.push_str(", due");
                     }
                     if complete {
-                        detail.push_str(" · Completed");
+                        detail.push_str(", completed");
                     }
                     Item::new(key, item.text.as_str())
                         .detail(detail)

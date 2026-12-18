@@ -198,7 +198,7 @@ impl Sidebar {
         let enabled_name = if can_choose {
             name
         } else {
-            format!("{title} · Project locked")
+            format!("{title} (project locked)")
         };
         if narrow && cfg!(target_os = "macos") {
             return button("project-crumb", enabled_name, Action::Projects)

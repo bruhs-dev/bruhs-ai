@@ -1194,7 +1194,7 @@ impl App for Sidebar {
             live.notice(current)
         } else {
             self.workspace_copy.as_ref().map_or_else(
-                || label("notice", "Offline · Drafts stay in memory"),
+                || label("notice", "Offline. Drafts stay in memory"),
                 workspace_copy::CopyWriter::notice,
             )
         };

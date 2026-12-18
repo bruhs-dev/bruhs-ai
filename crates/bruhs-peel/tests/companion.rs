@@ -197,7 +197,7 @@ fn companion_keeps_partial_and_streaming_text_literal_and_notices_unique() {
     let result = read(&mut ui);
     assert!(ui.complete(result));
     let text = transcript(&ui).text();
-    assert!(text.contains("Streaming\n**stream**"));
+    assert!(text.contains("streaming\n**stream**"));
     assert!(text.contains("…**fragment**"));
     assert_eq!(text.matches("Interrupted").count(), 1);
     assert!(text.ends_with("No reply received. Check the agent on your computer."));

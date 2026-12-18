@@ -91,10 +91,7 @@ impl Overview {
             } else {
                 &address
             };
-            push(
-                Target::Manage,
-                Item::new(0, name).indent(30).trailing("•••"),
-            );
+            push(Target::Manage, Item::new(0, name).indent(30).trailing("⋯"));
             let mut mail = Item::new(0, INBOX_MAIL)
                 .switch(account.mail.is_some())
                 .check_label(format!("{INBOX_MAIL}: {name}"))
@@ -120,7 +117,7 @@ impl Overview {
                 if expanded {
                     for (key, agent) in access.agents() {
                         let label = match &agent.detail {
-                            Some(detail) => format!("{} · {detail}", agent.label),
+                            Some(detail) => format!("{}, {detail}", agent.label),
                             None => agent.label.to_string(),
                         };
                         push(

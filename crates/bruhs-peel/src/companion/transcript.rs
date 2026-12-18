@@ -299,10 +299,10 @@ fn render(
         } else {
             out.push_styled(display.author, theme.heading);
             if let Some(worked) = display.worked {
-                out.push_styled(&format!(" · {worked}"), theme.secondary);
+                out.push_styled(&format!(", {worked}"), theme.secondary);
             }
             if message.streaming {
-                out.push_styled(" · Streaming", theme.secondary);
+                out.push_styled(", streaming", theme.secondary);
             }
             if display.has_text {
                 out.push("\n");

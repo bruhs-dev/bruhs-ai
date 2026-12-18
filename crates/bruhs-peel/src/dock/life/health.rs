@@ -98,7 +98,7 @@ pub(super) fn summary(data: &LifeContext) -> String {
     );
     let active = health.habits.iter().filter(|habit| !habit.archived).count();
     format!(
-        "Workouts logged {} · Latest recovery {recovery} · Active habits {active}",
+        "Workouts logged {}; latest recovery {recovery}; active habits {active}",
         health.workouts.len()
     )
 }

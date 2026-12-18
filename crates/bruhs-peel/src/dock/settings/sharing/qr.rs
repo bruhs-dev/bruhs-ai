@@ -63,7 +63,7 @@ impl PairingQr {
         let mut parts = vec![offer_title(status).height(if compact { 24 } else { 28 })];
         let period = status.lifetime.label();
         let (message, lines) = if compact && status.notice.is_some() {
-            (format!("Renews with use · {period}"), 20)
+            (format!("Renews with use: {period}"), 20)
         } else if compact {
             (
                 format!("Keep this code private. Each use renews access for {period}."),

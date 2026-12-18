@@ -41,7 +41,7 @@ impl Panel {
                 let number = document.versions.len() - index;
                 let date = recorded_at(version.recorded_at_ms);
                 let item =
-                    Item::new(row, version.title.as_str()).detail(format!("{number} · {date}"));
+                    Item::new(row, version.title.as_str()).detail(format!("{number}, {date}"));
                 if valid {
                     item
                 } else {
@@ -155,7 +155,7 @@ fn preview(version: &DocumentVersion, detail: &str, restorable: bool) -> TextSna
     if !version.links.is_empty() {
         text.push_styled("\n\nLinks", strong);
         for link in &version.links {
-            text.push_styled(&format!("\n{} · {}", link.kind.label(), link.label), p.body);
+            text.push_styled(&format!("\n{}: {}", link.kind.label(), link.label), p.body);
         }
     }
     if !version.citations.is_empty() {

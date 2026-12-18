@@ -347,7 +347,7 @@ impl Sidebar {
                 );
             }
             if !writable {
-                parts.push(label("life-read-only", "Saved workspace · Read only").height(22));
+                parts.push(label("life-read-only", "Saved workspace (read only)").height(22));
             }
             if life.panel == Panel::Privacy {
                 parts.push(life.privacy(data, writable));

@@ -252,7 +252,7 @@ impl Companion {
                     Source::Terminal if self.has_scope(MobileScope::TerminalInput) => {
                         "Terminal control"
                     }
-                    Source::Terminal => "Active terminal · Read only",
+                    Source::Terminal => "Active terminal (read only)",
                     Source::QuestionLink(..) => "Preview",
                 }
             } else if self.task_form.is_some() {

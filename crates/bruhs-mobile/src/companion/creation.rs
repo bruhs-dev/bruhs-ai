@@ -230,7 +230,7 @@ impl Companion {
                         .iter()
                         .any(|p| p.id != project.id && p.name == project.name)
                     {
-                        format!("{} · {}", project.name, &project.id.to_string()[..6])
+                        format!("{} ({})", project.name, &project.id.to_string()[..6])
                     } else {
                         project.name.clone()
                     };

@@ -229,7 +229,7 @@ impl Form {
             q.header.as_str()
         };
         let mut title = if self.collapsed {
-            format!("▸ {heading} · {}", q.question)
+            format!("▸ {heading}: {}", q.question)
         } else {
             format!("▾ {heading}")
         };

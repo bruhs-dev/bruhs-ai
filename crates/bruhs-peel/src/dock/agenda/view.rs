@@ -134,7 +134,7 @@ impl Agenda {
                 let title = if mini || count == 0 {
                     day.day().to_string()
                 } else {
-                    format!("{} •", day.day())
+                    format!("{} ({count})", day.day())
                 };
                 let highlight = if mini {
                     day == self.anchor
@@ -529,7 +529,7 @@ impl Sidebar {
                 body.push(
                     label(
                         "calendar-cached",
-                        format!("•  Google Calendar     {}", a.provider.len()),
+                        format!("Google Calendar: {}", a.provider.len()),
                     )
                     .height(24),
                 );
@@ -799,7 +799,7 @@ impl Sidebar {
         if let Some(copy) = &self.workspace_copy {
             body.push(copy.notice().height(32));
         } else if self.live.as_ref().is_some_and(|l| l.failed_save()) {
-            body.push(button("retry-save", "Save failed · Retry", Action::RetrySave).height(32));
+            body.push(button("retry-save", "Save failed, retry", Action::RetrySave).height(32));
         }
         row(sidebar
             .then(|| self.sidebar(false))

@@ -97,12 +97,12 @@ fn finance_amounts_above_the_exact_float_range_keep_every_cent_and_timestamp() {
     assert_eq!(ledger.holdings[0].symbol, "EXACT");
     assert_eq!(
         records(&data, Kind::Spend, 42)[0].detail,
-        "Other · −$90071992547409.93 USD"
+        "Other: −$90071992547409.93 USD"
     );
     assert_eq!(records(&data, Kind::Account, 42)[0].title, "Exact");
     assert_eq!(
         records(&data, Kind::Account, 42)[0].detail,
-        "Checking · $90071992547409.93 USD"
+        "Checking: $90071992547409.93 USD"
     );
 }
 
@@ -164,7 +164,7 @@ fn csv_import_preserves_sign_and_order_and_only_projects_eight_recent_rows() {
     );
     let listed = records(&data, Kind::Spend, 19);
     assert_eq!(listed.len(), 8);
-    assert_eq!(listed[0].detail, "Category · −$1.50 USD");
+    assert_eq!(listed[0].detail, "Category: −$1.50 USD");
     assert_eq!(
         records(&data, Kind::Csv, 19)[0].detail,
         "Nothing is uploaded."
@@ -194,7 +194,7 @@ fn finance_summary_respects_currency_boundaries_time_window_and_linked_holdings(
     ledger
         .income_streams
         .extend([inactive, IncomeStream::monthly("New", 700)]);
-    assert_eq!(summary_at(&data,now), "Manual net worth JPY 123 minor units, $0.25 USD · Spend, trailing 30 days $0.05 USD · Expected monthly income $7.00 USD · 0 budgets, 2 income streams");
+    assert_eq!(summary_at(&data,now), "Manual net worth JPY 123 minor units, $0.25 USD; spend, trailing 30 days $0.05 USD; expected monthly income $7.00 USD; 0 budgets, 2 income streams");
 }
 
 #[test]

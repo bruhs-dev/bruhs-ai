@@ -500,7 +500,7 @@ impl Live {
 
     pub fn notice(&self, thread: &Thread) -> View<Action> {
         if self.failed_save() {
-            return button("retry-save", "Chat save failed · Retry", Action::RetrySave);
+            return button("retry-save", "Chat save failed, retry", Action::RetrySave);
         }
         if self.missing_project(thread) {
             let running = self
@@ -540,12 +540,12 @@ impl Live {
         } else if queued > 0 {
             "Queue paused"
         } else if state.is_some_and(|c| c.desktop_history) {
-            "Imported history · Replies start a new session"
+            "Imported history. Replies start a new session"
         } else {
             self.storage_status()
         };
         let suffix = if queued > 0 {
-            format!(" · {queued} queued")
+            format!(", {queued} queued")
         } else {
             String::new()
         };
@@ -555,7 +555,7 @@ impl Live {
         };
         label(
             "notice",
-            format!("{} · {mode} · {status}{suffix}", thread.model.label()),
+            format!("{}, {mode}, {status}{suffix}", thread.model.label()),
         )
     }
 

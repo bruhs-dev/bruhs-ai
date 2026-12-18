@@ -83,7 +83,7 @@ impl UsageFilters {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
-            .join(" · ")
+            .join(", ")
     }
 
     pub fn requires_reload(&self, next: &Self, metric: Metric) -> bool {

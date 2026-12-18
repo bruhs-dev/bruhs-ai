@@ -105,7 +105,7 @@ impl Inbox {
         Some(
             button(
                 "outbox",
-                format!("Outbox · {} · {status}", rows.len()),
+                format!("Outbox ({}), {status}", rows.len()),
                 Action::Outbox(Event::Show),
             )
             .height(44),

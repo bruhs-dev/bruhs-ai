@@ -96,7 +96,7 @@ pub(super) fn computer(host: Host) -> Computer {
     let managed = host.clone();
     let computer = match host.authority {
         #[cfg(feature = "peel-actions")]
-        Authority::Tasks => Computer::task_host(format!("Tasks · {}", host.name), move || {
+        Authority::Tasks => Computer::task_host(format!("Tasks on {}", host.name), move || {
             tasks::connect(&host)
         }),
         _ => Computer::new(host.name.clone(), move || connect(&host)),
