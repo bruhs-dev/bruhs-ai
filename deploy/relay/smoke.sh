@@ -15,7 +15,8 @@ export BRUHS_RELAY_HOST=localhost BRUHS_RELAY_SECRETS="$work" TMPDIR="$work"
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 export BRUHS_RELAY_PORT="$port" BRUHS_RELAY_PUBLIC_PORT="$port" BRUHS_CONNECT_RELAY="https://localhost:$port/"
 openssl rand -hex 32 > "$work/token"
-export BRUHS_CONNECT_RELAY_TOKEN="$(cat "$work/token")"
+BRUHS_CONNECT_RELAY_TOKEN="$(cat "$work/token")"
+export BRUHS_CONNECT_RELAY_TOKEN
 openssl req -newkey rsa:2048 -nodes -x509 -days 1 -subj /CN=local-test-ca -keyout "$work/root.key" -out "$work/root.pem" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout "$work/key.pem" -out "$work/request" 2>/dev/null
 printf '%s\n' 'subjectAltName=DNS:localhost' 'basicConstraints=CA:FALSE' 'extendedKeyUsage=serverAuth' > "$work/ext"
@@ -51,6 +52,7 @@ if [ "${BRUHS_RELAY_SLOW_LINK:-0}" = 1 ]; then
         sleep 0.1
     done
     test -s "$work/port"
-    export BRUHS_CONNECT_RELAY="https://localhost:$(cat "$work/port")/"
+    BRUHS_CONNECT_RELAY="https://localhost:$(cat "$work/port")/"
+    export BRUHS_CONNECT_RELAY
 fi
 cargo test --locked --offline -p bruhs-connect --lib remote_sync_authenticated_relay -- --ignored

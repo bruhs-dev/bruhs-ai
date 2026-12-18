@@ -152,7 +152,7 @@ def registered_function(path, name, **context):
     start = text.index("{", declaration.start())
     body = balanced(text, start, "{", "}")
     # Keep child composition explicit so new routers cannot disappear.
-    children = {"crates/bruhs-server/src/routes/mail.rs": ("mail", {"outlook", "compose"}, {"outlook"}),
+    children = {"crates/bruhs-server/src/routes/mail.rs": ("mail", {"outlook", "compose", "events", "schedule"}, {"outlook"}),
                 "crates/bruhs-server/src/routes/backup.rs": ("backup", {"restore"}, {"restore"})}
     if path in children:
         module, allowed, required = children[path]
