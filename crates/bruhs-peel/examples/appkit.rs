@@ -94,7 +94,7 @@ fn main() -> std::io::Result<()> {
                     args.next().is_some_and(|s| s == "--fullscreen"),
                 )
             }
-            Some("--dock") => return dock::run(),
+            Some("--dock") => return dock::run(args.next().map(Into::into)),
             Some("--boards") => return boards::run(),
             Some("--preview") => return preview::run(true),
             Some("--preview-window") => return preview::run(false),

@@ -634,6 +634,14 @@ exit. A provider could have received work after the last checkpoint.
 If another checkout has moved, you can read its history and choose a valid
 folder before sending. The previous session stays with its original folder.
 
+In the desktop composer, put the caret or selection in a fenced block
+and open **Code language** above the draft. If there are several blocks
+and the selection is outside them, choose a block first. Search by name
+or alias, move with the arrow keys and press Return to change the tag.
+Escape restores the selection without changing the draft. The editor
+keeps the Markdown source visible and uses one menu for the whole draft.
+On macOS the tag change is a separate native undo step.
+
 In a live desktop chat, type `@` at a word boundary or use **Cmd+P** on
 macOS (**Ctrl+P** elsewhere) to append a mention. Search other chats by
 title or search the current project's Git-tracked paths. A slash in a path
@@ -1081,7 +1089,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --question-preview` | Opens the same project preview in both apps and returns to the form before answering |
 | `python3 scripts/peel_ios_pair.py --approval` | Checks review text and both buttons in each client, then denies the synthetic request in Peel |
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
-| `python3 scripts/peel_appkit.py --dock` | Runs the same synthetic workspace through native and drawn buttons. Checks task modes, keyboard and draft selection, calendar scrolling and gestures, settings, archive recovery and meeting notes. |
+| `python3 scripts/peel_appkit.py --dock [CAPTURES]` | Runs the same synthetic workspace through native and drawn buttons. Checks code language selection and undo, task modes, keyboard and draft selection, calendar scrolling and gestures, settings, archive recovery and meeting notes. Supply a directory to save composer and picker screenshots. |
 | `python3 scripts/peel_appkit.py --reference target/control-pairs` | Compares native buttons, full CPU frames and drawn buttons in a Mac window. Saves six light and dark states for each path. See `report.json` for CPU frames and `drawn-report.json` for the window. Add `--require-match` to fail on differences beyond the perceptual limits. |
 | `python3 scripts/peel_ios_pair.py --tasks` | Checks owner and guest task access, interrupted delivery, fallback and upgrade using a local synthetic task host |
 | `python3 scripts/peel_ios_pair.py --links --review` | Tests plain and URL launches, pairing, fallback and upgrade, terminal viewing and a simulated pull request checkout |

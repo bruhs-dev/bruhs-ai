@@ -13,6 +13,24 @@ pub struct Fence {
     pub closing: Range<usize>,
 }
 
+/// Discover fenced code blocks without laying out the full Markdown projection.
+pub fn blocks(source: &str) -> impl Iterator<Item = Fence> + '_ {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    Parser::new_ext(source, options)
+        .into_offset_iter()
+        .filter_map(move |(event, range)| {
+            if matches!(
+                event,
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+            ) {
+                Fence::parse(source, range)
+            } else {
+                None
+            }
+        })
+}
+
 impl Fence {
     pub fn parse(source: &str, range: Range<usize>) -> Option<Self> {
         let raw = &source[range.clone()];

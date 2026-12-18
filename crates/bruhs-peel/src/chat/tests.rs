@@ -1,4 +1,5 @@
 mod dictation;
+mod languages;
 mod mentions;
 use super::*;
 use peel::{edit, Control, Input, Session, TextSnapshot};

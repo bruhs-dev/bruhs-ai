@@ -1,0 +1,161 @@
+use super::*;
+use bruhs_models::logic::context_chip::{expand_prompt, insert_chip, ChipKind};
+
+fn editor() -> (Session<Sidebar>, Log) {
+    let (app, log) = test_model(None);
+    (Session::new(app, 1120., 720.), log)
+}
+
+fn open(ui: &mut Session<Sidebar>, selection: std::ops::Range<usize>) {
+    let source = draft(ui).to_owned();
+    assert!(
+        ui.input_with_selection("draft-language", Input::Activate, |key| {
+            assert_eq!(key, "draft");
+            Some((source, selection))
+        })
+    );
+}
+
+#[test]
+fn composer_language_preserves_selected_block_metadata_and_chips() {
+    let (mut app, log) = test_model(None);
+    let text = "🍎\n```py\npass\n```\n~~~js title=demo\n🍊 café\n~~~\n";
+    let (source, _, chips) = insert_chip(
+        text,
+        &[],
+        text.len(),
+        "source",
+        ChipKind::File {
+            path: "src/a.rs".into(),
+        },
+    );
+    let thread = app.threads.get_mut(&app.current).unwrap();
+    thread.draft.clone_from(&source);
+    thread.chips = chips;
+    let mut ui = Session::new(app, 1120., 720.);
+    let start = source.find("🍊").unwrap();
+    let end = start + "🍊 café".len();
+    open(&mut ui, start..end);
+    assert_eq!(ui.take_focus(), Some("language-search"));
+    assert!(ui.input("language-search", Input::Edit("RS".into())));
+    assert!(ui.input("language-search", Input::Activate));
+    let expected = source.replace("~~~js", "~~~rust");
+    assert_eq!(draft(&ui), expected);
+    assert_eq!(
+        ui.take_editor_selection(),
+        Some(("draft", Some(start + 2..end + 2)))
+    );
+    let model = ui.model();
+    let thread = &model.threads[&model.current];
+    assert_eq!(thread.chips.len(), 1);
+    assert!(expand_prompt(&thread.draft, &thread.chips).contains("File: src/a.rs"));
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn composer_language_ignores_inline_ticks_and_retains_original_tags() {
+    let (mut ui, log) = editor();
+    for text in ["x ```example```", "    ```rs\n    42", "x\n~\n"] {
+        assert!(ui.input("draft", Input::Edit(text.into())));
+        assert!(ui.node("draft-language").is_none(), "{text}");
+    }
+    for (tag, query, result) in [
+        ("JS title=x", "javascript", "JS title=x"),
+        ("custom語", "", "custom語"),
+        ("ts title=x", "plaintext", "text title=x"),
+        ("", "py", "python"),
+        ("  rs  ", "text", ""),
+    ] {
+        let source = format!("```{tag}\n42\n```");
+        assert!(ui.input("draft", Input::Edit(source.clone())));
+        open(&mut ui, 0..0);
+        if !query.is_empty() {
+            assert!(ui.input("language-search", Input::Edit(query.into())));
+        }
+        assert!(ui.input("language-search", Input::Activate));
+        assert_eq!(draft(&ui), format!("```{result}\n42\n```"));
+        assert_eq!(ui.take_editor_selection(), Some(("draft", Some(0..0))));
+    }
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn composer_language_asks_which_block_and_keeps_selection_on_cancel() {
+    let (mut ui, log) = editor();
+    let source = "outside\n```rs\na\n```\n\n~~~py\nb\n~~~\nafter";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    open(&mut ui, 0..7);
+    assert_eq!(ui.take_focus(), Some("language-blocks"));
+    ui.resize(315., 540.);
+    let bounds = ui.dialog_bounds().unwrap();
+    assert!(bounds.x >= 8. && bounds.x + bounds.width <= 307.);
+    assert!(bounds.y >= 8. && bounds.y + bounds.height <= 532.);
+    assert!(ui.input("language-blocks", Input::Down));
+    assert!(ui.input("language-blocks", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("language-search"));
+    assert!(ui.input("language-search", Input::Edit("nothing matches".into())));
+    assert!(ui.node("language-empty").is_some());
+    assert!(ui.node("language-options").is_none());
+    ui.input("language-search", Input::Activate);
+    assert!(ui.node("language-empty").is_some());
+    assert!(ui.input("language-search", Input::Cancel));
+    assert_eq!(draft(&ui), source);
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(0..7))));
+    open(&mut ui, 0..7);
+    assert!(ui.input("language-blocks", Input::Down));
+    assert!(ui.input("language-blocks", Input::Activate));
+    assert!(ui.input("language-search", Input::Edit("c++".into())));
+    assert!(ui.input("language-search", Input::Activate));
+    assert_eq!(draft(&ui), source.replace("~~~py", "~~~cpp"));
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn composer_language_rejects_composition_stale_selection_and_late_results() {
+    let (mut ui, log) = editor();
+    let source = "🍎\n```rs\ncode\n```";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    for old in [
+        None,
+        Some(("old".to_string(), 0..0)),
+        Some((source.to_owned(), 1..2)),
+    ] {
+        assert!(!ui.input_with_selection("draft-language", Input::Activate, |_| old));
+        assert!(ui.dialog_bounds().is_none());
+    }
+    open(&mut ui, 0..0);
+    assert!(ui.input("language-search", Input::Edit("json".into())));
+    let id = ui.node("language-options").unwrap().selected.unwrap();
+    ui.dispatch(Action::Draft("updated".into()));
+    assert!(ui.dialog_bounds().is_none());
+    ui.dispatch(Action::Language(super::super::languages::Event::Choose(id)));
+    assert_eq!(draft(&ui), "updated");
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    open(&mut ui, 0..0);
+    ui.dispatch(Action::Language(super::super::languages::Event::Choose(id)));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(draft(&ui), source);
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn composer_language_survives_streaming_and_resize_without_sending() {
+    let (mut ui, log) = editor();
+    send(&mut ui, "first");
+    let source = "```js\n42\n```";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    open(&mut ui, 6..8);
+    assert!(ui.input("language-search", Input::Edit("toml".into())));
+    let id = ui.node("language-options").unwrap().selected;
+    log.borrow()[0]
+        .borrow_mut()
+        .send(Event::Text("answer".into()));
+    ui.poll_local(|| {});
+    ui.resize(640., 480.);
+    assert_eq!(ui.node("language-options").unwrap().selected, id);
+    assert!(ui.input("language-search", Input::Activate));
+    assert_eq!(draft(&ui), source.replace("js", "toml"));
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(8..10))));
+    assert!(reply(&ui).text().contains("answer"));
+    assert_eq!(log.borrow().len(), 1);
+}

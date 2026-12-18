@@ -572,6 +572,7 @@ impl Sidebar {
                 | super::mentions::Event::Search
                 | super::mentions::Event::Matches(_),
             )
+            | Action::Language(_)
             | Action::Slash(
                 super::slash::Event::Step(_)
                 | super::slash::Event::Dismiss
@@ -1578,6 +1579,27 @@ mod tests {
         let ui = window(dir.path()).unwrap();
         assert_eq!(ui.model().order(), [second.as_str(), first.as_str()]);
         assert!(ui.model().groups.pinned.is_empty());
+    }
+
+    #[test]
+    fn composer_language_survives_close_and_recovery_without_persisting_search() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let mut ui = window(dir.path()).unwrap();
+        let original = "```js title=demo\n42\n```";
+        assert!(ui.input("draft", Input::Edit(original.into())));
+        step(&mut ui);
+        step(&mut ui);
+        assert!(ui.input("draft-language", Input::Activate));
+        assert!(ui.input("language-search", Input::Edit("rs".into())));
+        assert!(ui.take_requests().is_empty());
+        assert!(ui.input("language-search", Input::Activate));
+        drop(ui);
+        let reopened = window(dir.path()).unwrap();
+        assert!(reopened.dialog_bounds().is_none());
+        let Control::Editor { value, .. } = &reopened.node("draft").unwrap().control else {
+            unreachable!()
+        };
+        assert_eq!(value, &original.replace("js", "rust"));
     }
 
     #[test]

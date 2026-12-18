@@ -41,7 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Meetings, Life and license browsing with synthetic data")
     parser.add_argument("--boards", action="store_true", help="Exercise native whiteboard gestures and keyboard editing")
-    parser.add_argument("--dock", action="store_true", help="Exercise the workspace with both native and drawn buttons")
+    parser.add_argument("--dock", nargs="?", const=True, type=Path, metavar="CAPTURES", help="Exercise the workspace with native and drawn buttons and optionally save composer captures")
     parser.add_argument("--preview", action="store_true", help="Exercise the preview with an isolated loopback page")
     parser.add_argument("--hybrid", action="store_true", help="Require the Metal compositor in the whiteboard probe")
     parser.add_argument("--reference", type=Path, help="Compare CPU and native Bruhs controls and save paired PNGs")
@@ -100,6 +100,8 @@ def main():
                 backend = "reference" if option.startswith("--drawn-") else "native"
                 renderer = ["--env", f"PEEL_RENDERER={backend}"]
             args = [str(options.reference.resolve() / option.rsplit("-", 1)[1])] if options.reference else []
+            if isinstance(options.dock, Path):
+                args = [str(options.dock.resolve() / backend)]
             action = "--dock" if options.dock else option
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock else 30)

@@ -66,6 +66,7 @@ struct Sidebar {
     panel: panel::Panel,
     live: Option<chat::Live>,
     models: model_picker::Models,
+    languages: chat::languages::State,
     mentions: chat::mentions::State,
     slash: chat::slash::State,
     prompts: prompts::Prompts,
@@ -105,6 +106,7 @@ enum Action {
     Checkpoint,
     CheckSaved(Result<(), String>),
     RetrySave,
+    Language(chat::languages::Event),
     Mention(chat::mentions::Event),
     Slash(chat::slash::Event),
     Submit,
@@ -272,6 +274,7 @@ impl Sidebar {
             terminal: Default::default(),
             panel: Default::default(),
             models: Default::default(),
+            languages: Default::default(),
             mentions: Default::default(),
             slash: Default::default(),
             prompts: prompts::Prompts::default(),
@@ -1016,7 +1019,8 @@ impl App for Sidebar {
         if self.dock.open() {
             return self.dock_dialog(bounds);
         }
-        self.slash_dialog(bounds)
+        self.language_dialog(bounds)
+            .or_else(|| self.slash_dialog(bounds))
             .or_else(|| self.dictation_dialog(bounds))
             .or_else(|| self.models.dialog(bounds))
             .or_else(|| self.project_dialog(bounds))
@@ -1035,6 +1039,7 @@ impl App for Sidebar {
     fn dialog_backdrop(&self) -> Option<(peel::Rgb, u8)> {
         let _appearance = self.appearance.enter();
         if self.dock.apps()
+            || self.languages.is_open()
             || self.dock.agenda.drawer
             || self.dock.board.calendar_open()
             || self.details_modal()
@@ -1157,8 +1162,15 @@ impl App for Sidebar {
             };
         let panel = current.files.panel();
         let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
-        let draft_height = if compact { 112 } else { 100 } + extra_height;
-        let draft = column([column(panel.into_iter().chain([
+        let language = self.languages.trigger(&current.draft);
+        let draft_height = if compact { 112 } else { 100 }
+            + extra_height
+            + if language.is_some() {
+                tokens::CONTROL_HEIGHT
+            } else {
+                0
+            };
+        let draft = column([column(panel.into_iter().chain(language).chain([
             input,
             self.prompt_footer(compact, content_width),
             spacer().height(11),
@@ -1510,6 +1522,7 @@ impl App for Sidebar {
         let in_life = self.dock.page == dock::Page::Life;
         self.apply_action(action, cx);
         self.reconcile_mentions(cx);
+        self.reconcile_language();
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
         }
@@ -1566,6 +1579,7 @@ impl Sidebar {
             Action::RetrySave => return self.saved_chat(Ok(()), cx),
             Action::Files(event) => return self.file_event(event, cx),
             Action::Dictate(cmd) => return self.dictate(cmd, cx),
+            Action::Language(event) => return self.language_event(event, cx),
             Action::Mention(event) => return self.mention_event(event, cx),
             Action::Slash(event) => return self.slash_event(event, cx),
             Action::Submit => return self.submit(cx),

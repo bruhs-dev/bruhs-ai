@@ -1,5 +1,8 @@
 //! Shared Bruhs controls for Peel. The caller owns actions and selection.
 
+mod language_picker;
+pub use language_picker::LanguagePicker;
+
 use crate::{text::Prose, tokens};
 use peel::{button, column, label, row, ControlStyle, Key, Rgb, TextStyle, View};
 
