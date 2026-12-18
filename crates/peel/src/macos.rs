@@ -5,6 +5,8 @@ mod chrome;
 mod divider;
 mod document;
 mod drawing;
+#[cfg(feature = "reference-appkit")]
+mod drawn;
 mod editor;
 mod gutter;
 mod metal;
@@ -41,6 +43,8 @@ enum Event {
     Character(char),
     DialogButton(DialogKey),
     Input(Key, Input),
+    #[cfg(feature = "reference-appkit")]
+    DrawnPress(Key),
     Drawing(Key, crate::DrawEvent),
     Resize,
     Local,
@@ -696,6 +700,8 @@ enum Widget {
     Label(Retained<NSTextField>),
     Image(Retained<NSImageView>),
     Button(Retained<NSButton>),
+    #[cfg(feature = "reference-appkit")]
+    Drawn(Retained<drawn::Surface>),
     Field(Retained<NSTextField>, Option<Retained<NSView>>),
     List(Retained<NSScrollView>, Retained<NSTableView>),
 }
@@ -923,6 +929,23 @@ impl Mounted {
         mounted
     }
 
+    #[cfg(feature = "reference-appkit")]
+    fn replace_button(&self, window: &NSWindow) -> bool {
+        let focused = self.focused(window.firstResponder().as_deref());
+        self.unmount();
+        focused
+    }
+
+    fn unmount(&self) {
+        match &self.widget {
+            Widget::Button(button) => button.setEnabled(false),
+            #[cfg(feature = "reference-appkit")]
+            Widget::Drawn(view) => view.detach(),
+            _ => {}
+        }
+        self.view().removeFromSuperview();
+    }
+
     fn view(&self) -> &NSView {
         match &self.widget {
             Widget::Divider(v) => v,
@@ -934,6 +957,8 @@ impl Mounted {
             Widget::Document(d) => &d.scroll,
             Widget::Unavailable(v) => v,
             Widget::Button(v) => v,
+            #[cfg(feature = "reference-appkit")]
+            Widget::Drawn(v) => v,
             Widget::Image(v) => v,
             Widget::Field(_, Some(frame)) => frame,
             Widget::Field(v, None) | Widget::Label(v) => v,
@@ -1422,6 +1447,8 @@ struct Host<M: App> {
     window: Retained<NSWindow>,
     content: Retained<Content>,
     mounted: HashMap<Key, Mounted>,
+    #[cfg(feature = "reference-appkit")]
+    drawn: Option<drawn::Buttons>,
     ui: Session<M>,
 }
 
@@ -1472,8 +1499,13 @@ impl<M: App> Host<M> {
             return false;
         }
         let Some((&id, control)) = self.mounted.iter().find(|(_, control)| {
-            matches!(&control.widget, Widget::Button(button) if button.isEnabled())
-                && control.focused(first.as_deref())
+            let enabled = match &control.widget {
+                Widget::Button(button) => button.isEnabled(),
+                #[cfg(feature = "reference-appkit")]
+                Widget::Drawn(button) => button.enabled(),
+                _ => false,
+            };
+            enabled && control.focused(first.as_deref())
         }) else {
             return false;
         };
@@ -1531,6 +1563,14 @@ impl<M: App> Host<M> {
 
     fn event(&mut self, event: Event) -> bool {
         let handled = match event {
+            #[cfg(feature = "reference-appkit")]
+            Event::DrawnPress(key) => {
+                if !matches!(self.mounted.get(key).map(|m| &m.widget), Some(Widget::Drawn(view)) if view.enabled())
+                {
+                    return false;
+                }
+                return self.event(Event::Input(key, Input::Activate));
+            }
             Event::ScrollbarHover(key, over) => {
                 if self.ui.hover_scrollbar(key, over) {
                     self.sync_fills();
@@ -1538,6 +1578,14 @@ impl<M: App> Host<M> {
                 return true;
             }
             Event::Range(_) | Event::CancelRange => {
+                #[cfg(feature = "reference-appkit")]
+                if matches!(event, Event::CancelRange) && self.drawn.is_some() {
+                    for m in self.mounted.values() {
+                        if let Widget::Drawn(view) = &m.widget {
+                            view.cancel();
+                        }
+                    }
+                }
                 use crate::ViewportPointer::*;
                 let pointer = if let Event::Range(event) = event {
                     let point = self
@@ -1810,10 +1858,7 @@ impl<M: App> Host<M> {
                         _ => node.control.role() == mounted.role,
                     });
             if !keep {
-                if let Widget::Button(button) = &mounted.widget {
-                    button.setEnabled(false);
-                }
-                mounted.view().removeFromSuperview();
+                mounted.unmount();
             }
             keep
         });
@@ -1837,6 +1882,28 @@ impl<M: App> Host<M> {
                     ),
                 )
             };
+            #[cfg(feature = "reference-appkit")]
+            let mut restore = false;
+            #[cfg(feature = "reference-appkit")]
+            if node.control.role() == Role::Button {
+                if self.covered.is_none()
+                    && self.drawn.as_mut().is_some_and(|drawn| {
+                        self.theme
+                            .is_some_and(|theme| drawn.sync(node, theme, parent, &mut self.mounted))
+                    })
+                {
+                    continue;
+                }
+                if matches!(
+                    self.mounted.get(node.key).map(|m| &m.widget),
+                    Some(Widget::Drawn(_))
+                ) {
+                    restore = self
+                        .mounted
+                        .remove(node.key)
+                        .is_some_and(|m| m.replace_button(&self.window));
+                }
+            }
             let control = self.mounted.entry(node.key).or_insert_with(|| {
                 let mounted =
                     Mounted::make(mtm, node.key, &node.control, self.theme, self.scrollbars);
@@ -1850,6 +1917,10 @@ impl<M: App> Host<M> {
                 self.ui.backgrounds(),
                 fills_changed,
             );
+            #[cfg(feature = "reference-appkit")]
+            if restore {
+                self.window.makeFirstResponder(Some(control.responder()));
+            }
         }
         if self.covered.is_some() {
             let keys = self.dialog_keys();
@@ -2086,6 +2157,8 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         window: window.clone(),
         content,
         mounted: HashMap::new(),
+        #[cfg(feature = "reference-appkit")]
+        drawn: drawn::Buttons::requested(),
         ui,
     };
     host.sync(true);

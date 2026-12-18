@@ -63,10 +63,11 @@ fn main() -> std::io::Result<()> {
         use reader::Scene;
         match option.to_str() {
             #[cfg(feature = "test-support")]
-            Some("--reference-light" | "--reference-dark") => {
+            Some("--reference-light" | "--reference-dark" | "--drawn-light" | "--drawn-dark") => {
                 return reference::run(
                     args.next().expect("capture directory").into(),
-                    option == "--reference-light",
+                    option == "--reference-light" || option == "--drawn-light",
+                    option == "--drawn-light" || option == "--drawn-dark",
                 );
             }
             Some("--native-sidebar") => {
@@ -307,10 +308,32 @@ mod mac {
         search(layer, key)
     }
 
+    pub(super) fn drawn_button(view: &NSView) -> Retained<NSAccessibilityElement> {
+        assert!(!view.isAccessibilityElement());
+        let children = view.accessibilityChildren().expect("surface children");
+        assert_eq!(children.len(), 1);
+        let element = children
+            .objectAtIndex(0)
+            .downcast::<NSAccessibilityElement>()
+            .expect("drawn button");
+        assert_eq!(
+            element.accessibilityIdentifier(),
+            NSAccessibility::accessibilityIdentifier(view)
+        );
+        element
+    }
+
     pub(super) fn press(window: &NSWindow, key: &str) {
-        let button = control(window, key)
-            .downcast::<NSButton>()
-            .expect("expected button");
+        let view = control(window, key);
+        let Some(button) = view.downcast_ref::<NSButton>() else {
+            let element = drawn_button(&view);
+            assert_eq!(
+                element.isAccessibilityEnabled(),
+                element.accessibilityPerformPress(),
+                "activation {key}"
+            );
+            return;
+        };
         // SAFETY: The sender is optional and this button belongs to our test window.
         unsafe { button.performClick(None) };
     }

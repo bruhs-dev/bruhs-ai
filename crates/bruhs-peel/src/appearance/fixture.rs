@@ -55,7 +55,15 @@ impl App for Fixture {
             ),
             row([
                 btn("reset", "Reset", ButtonStyle::Ghost),
-                btn("cancel", "Cancel", ButtonStyle::Outline),
+                btn(
+                    "cancel",
+                    if self.active == "month" {
+                        "キャンセル"
+                    } else {
+                        "Cancel"
+                    },
+                    ButtonStyle::Outline,
+                ),
                 if self.cancelled {
                     peel::spacer()
                 } else {
@@ -130,6 +138,36 @@ mod tests {
             assert_eq!(renderer.render(&ui, 1.25, None).unwrap().size(), (401, 248));
             ui.resize(384., 180.);
             assert_eq!(renderer.render(&ui, 2., None).unwrap().rgba(), start);
+        }
+    }
+
+    #[test]
+    fn reference_controls_snap_both_tile_edges_before_rasterization() {
+        let mut renderer = Renderer::default();
+        let mut ui = Session::new(reference_controls(false), 384., 180.);
+        let palette = ui.model().theme().unwrap();
+        for width in [384., 385., 467.] {
+            ui.resize(width, 180.);
+            for scale in [1., 1.25, 2., 3.] {
+                for key in ["day", "week", "month"] {
+                    let node = ui.node(key).unwrap();
+                    let b = node.bounds;
+                    let tile = renderer.button(node, &palette, scale, false).unwrap();
+                    let left = (b.x * scale).round();
+                    let right = ((b.x + b.width) * scale).round();
+                    assert_eq!(
+                        f64::from(tile.width),
+                        right - left,
+                        "tile would resample the glyphs for {key}"
+                    );
+                    let (pixels, []) = tile.pixels.as_chunks::<4>() else {
+                        panic!("invalid tile");
+                    };
+                    assert!(pixels.contains(&[0; 4]));
+                    assert!(pixels.iter().any(|p| p[3] > 0 && p[3] < 255));
+                    assert!(pixels.iter().all(|p| p[..3].iter().all(|c| *c <= p[3])));
+                }
+            }
         }
     }
 

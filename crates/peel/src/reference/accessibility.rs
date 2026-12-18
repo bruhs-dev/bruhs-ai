@@ -13,7 +13,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-struct Action {
+pub(crate) struct Action {
     key: Key,
     active: Cell<bool>,
     revision: Cell<Option<u64>>,
@@ -27,7 +27,7 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[name = "PeelDrawnButton"]
     #[ivars = Action]
-    struct Button;
+    pub(crate) struct Button;
 
     impl Button {
         #[unsafe(method(accessibilityPerformPress))]
@@ -39,7 +39,58 @@ define_class!(
 );
 
 impl Button {
-    fn detach(&self) {
+    pub(crate) fn make(
+        mtm: MainThreadMarker,
+        key: Key,
+        press: Weak<dyn Fn(Key) -> bool>,
+    ) -> Retained<Self> {
+        let allocated = Self::alloc(mtm).set_ivars(Action {
+            key,
+            active: Cell::new(false),
+            revision: Cell::new(None),
+            press,
+        });
+        // SAFETY: Initialize the allocated NSAccessibilityElement subclass
+        // once and retain the parent until the child is detached.
+        let element: Retained<Button> = unsafe { msg_send![super(allocated), init] };
+        element.setAccessibilityElement(true);
+        element.setAccessibilityIdentifier(Some(&NSString::from_str(key)));
+        element
+    }
+
+    pub(crate) fn sync<A>(&self, node: &crate::Node<A>) {
+        let Control::Button {
+            title,
+            radio,
+            enabled,
+            ..
+        } = &node.control
+        else {
+            return;
+        };
+        let action = self.ivars();
+        if action.revision.replace(Some(node.presentation_revision))
+            != Some(node.presentation_revision)
+        {
+            let label = node.control.accessibility_label().unwrap_or(title);
+            self.setAccessibilityLabel(Some(&NSString::from_str(label)));
+            // SAFETY: AppKit owns the roles. The optional selected value
+            // is a retained NSNumber, which AppKit accepts for radio buttons.
+            unsafe {
+                self.setAccessibilityRole(Some(if radio.is_some() {
+                    NSAccessibilityRadioButtonRole
+                } else {
+                    NSAccessibilityButtonRole
+                }));
+                let value = radio.map(|(_, on)| NSNumber::numberWithBool(on));
+                self.setAccessibilityValue(value.as_deref().map(AsRef::as_ref));
+            }
+            action.active.set(*enabled);
+            self.setAccessibilityEnabled(*enabled);
+        }
+    }
+
+    pub(crate) fn detach(&self) {
         self.ivars().active.set(false);
         self.setAccessibilityEnabled(false);
         self.setAccessibilityFocused(false);
@@ -101,32 +152,13 @@ impl ButtonGroup {
         let mut count = 0;
         let mut changed = false;
         for node in ui.nodes() {
-            let Control::Button {
-                title,
-                radio,
-                enabled,
-                ..
-            } = &node.control
-            else {
-                continue;
-            };
-            if node.scroll.is_some() {
+            if node.scroll.is_some() || !matches!(node.control, Control::Button { .. }) {
                 continue;
             }
             let button = self.buttons.entry(node.key).or_insert_with(|| {
-                let allocated = Button::alloc(self.mtm).set_ivars(Action {
-                    key: node.key,
-                    active: Cell::new(false),
-                    revision: Cell::new(None),
-                    press: Rc::downgrade(&self.press),
-                });
-                // SAFETY: Initialize the allocated NSAccessibilityElement subclass
-                // once and retain the parent until the child is detached.
-                let element: Retained<Button> = unsafe { msg_send![super(allocated), init] };
+                let element = Button::make(self.mtm, node.key, Rc::downgrade(&self.press));
                 // SAFETY: The root is a live accessibility element in this group.
                 unsafe { element.setAccessibilityParent(Some(&self.root)) }
-                element.setAccessibilityElement(true);
-                element.setAccessibilityIdentifier(Some(&NSString::from_str(node.key)));
                 element
             });
             let frame = button_frame(screen, node.bounds);
@@ -139,27 +171,8 @@ impl ButtonGroup {
                 changed = true;
             }
             count += 1;
-            let action = button.ivars();
-            if action.revision.replace(Some(node.presentation_revision))
-                != Some(node.presentation_revision)
-            {
-                let label = node.control.accessibility_label().unwrap_or(title);
-                button.setAccessibilityLabel(Some(&NSString::from_str(label)));
-                // SAFETY: AppKit owns the roles. The optional selected value
-                // is a retained NSNumber, which AppKit accepts for radio buttons.
-                unsafe {
-                    button.setAccessibilityRole(Some(if radio.is_some() {
-                        NSAccessibilityRadioButtonRole
-                    } else {
-                        NSAccessibilityButtonRole
-                    }));
-                    let value = radio.map(|(_, on)| NSNumber::numberWithBool(on));
-                    button.setAccessibilityValue(value.as_deref().map(AsRef::as_ref));
-                }
-                action.active.set(*enabled);
-                button.setAccessibilityEnabled(*enabled);
-            }
-            let focused = *enabled && focus == Some(node.key);
+            button.sync(node);
+            let focused = button.ivars().active.get() && focus == Some(node.key);
             if button.isAccessibilityFocused() != focused {
                 button.setAccessibilityFocused(focused);
             }

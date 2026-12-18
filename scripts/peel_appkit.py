@@ -13,7 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def compare_controls(directory):
+def compare_controls(directory, candidate):
     import numpy as np
     from PIL import Image
     from peel_perceptual import LIMITS, failures, measure
@@ -23,14 +23,14 @@ def compare_controls(directory):
         base = directory / mode
         scale = float((base / "scale.txt").read_text())
         for state in ("day", "week", "saved"):
-            with Image.open(base / f"{state}-appkit.png") as native, Image.open(base / f"{state}-cpu.png") as cpu:
+            with Image.open(base / f"{state}-appkit.png") as native, Image.open(base / f"{state}-{candidate}.png") as cpu:
                 metrics = measure(native, cpu, scale)
                 changed = np.any(np.asarray(native) != np.asarray(cpu), axis=2)
                 name = f"{mode}/{state}"
                 failed = failures(metrics)
                 cases[name] = dict(metrics, scale=scale, failures=failed, changed_pixels=int(changed.sum()))
                 print(name, "failed " + ", ".join(failed) if failed else "passed")
-    report = directory / "report.json"
+    report = directory / ("report.json" if candidate == "cpu" else "drawn-report.json")
     report.write_text(json.dumps(dict(limits=LIMITS, cases=cases), indent=2) + "\n")
     passed = sum(not case["failures"] for case in cases.values())
     print(f"{passed}/{len(cases)} pairs within visual limits. See {report}")
@@ -41,11 +41,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Meetings, Life and license browsing with synthetic data")
     parser.add_argument("--boards", action="store_true", help="Exercise native whiteboard gestures and keyboard editing")
+    parser.add_argument("--dock", action="store_true", help="Exercise the workspace with both native and drawn buttons")
     parser.add_argument("--preview", action="store_true", help="Exercise the preview with an isolated loopback page")
     parser.add_argument("--hybrid", action="store_true", help="Require the Metal compositor in the whiteboard probe")
     parser.add_argument("--reference", type=Path, help="Compare CPU and native Bruhs controls and save paired PNGs")
     parser.add_argument("--require-match", action="store_true", help="Fail when a control pair exceeds the perceptual limits")
     options = parser.parse_args()
+    if options.dock and (options.library or options.boards or options.preview or options.reference or options.hybrid):
+        parser.error("--dock needs a separate run")
     if options.require_match and not options.reference:
         parser.error("--require-match needs --reference")
     if options.reference and (options.library or options.boards or options.preview or options.hybrid):
@@ -62,9 +65,12 @@ def main():
         ("--licenses", "AppKit license browser passed"),
     ] if library else [("--boards", "AppKit whiteboards passed")] if options.boards else [("--preview", "AppKit preview passed")] if options.preview else [("--sharing-frontmost", "AppKit phone access passed")]
     features = []
+    if options.dock:
+        probes = [("--dock", "AppKit dock passed"), ("--drawn-dock", "AppKit dock passed")]
     if options.reference:
         features = ["--features", "test-support"]
-        probes = [(f"--reference-{mode}", "AppKit reference controls passed") for mode in ("light", "dark")]
+        probes = [(f"--{host}-{mode}", "AppKit reference controls passed")
+                  for host in ("reference", "drawn") for mode in ("light", "dark")]
     result = subprocess.check_output(
         ["cargo", "build", "--locked", "-p", "bruhs-peel", "--example", "appkit",
          *features, "--message-format=json-render-diagnostics"], cwd=ROOT, text=True,
@@ -90,16 +96,22 @@ def main():
         for option, marker in probes:
             stdout, stderr = root / f"{option}.out", root / f"{option}.err"
             renderer = ["--env", "PEEL_RENDERER=hybrid"] if options.hybrid else []
-            args = [str(options.reference.resolve() / option.removeprefix("--reference-"))] if options.reference else []
+            if options.reference or options.dock:
+                backend = "reference" if option.startswith("--drawn-") else "native"
+                renderer = ["--env", f"PEEL_RENDERER={backend}"]
+            args = [str(options.reference.resolve() / option.rsplit("-", 1)[1])] if options.reference else []
+            action = "--dock" if options.dock else option
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
-                            app, "--args", option, *args], check=True, timeout=30)
+                            app, "--args", action, *args], check=True, timeout=60 if options.dock else 30)
             if marker not in stdout.read_text():
                 raise RuntimeError(f"{option} or key window check failed. {stderr.read_text()}")
             if options.hybrid and "Metal board attached" not in stdout.read_text():
                 raise RuntimeError("Missing Metal board layer")
             print(stdout.read_text().strip())
-    if options.reference and not compare_controls(options.reference) and options.require_match:
-        raise SystemExit(1)
+    if options.reference:
+        outcomes = [compare_controls(options.reference, host) for host in ("cpu", "drawn")]
+        if options.require_match and not all(outcomes):
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

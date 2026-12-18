@@ -3,11 +3,11 @@
 //! The optional `fontations` host supplies outlines for embedded faces.
 //! It accepts single lines of printable ASCII with per-glyph advances. Runs
 //! requiring shaping or fallback fonts need native text services. Unstyled
-//! buttons also need a native bezel. The renderer rejects the entire frame
-//! when any control needs native support. It does not install a window host.
+//! buttons also need a native bezel. Full-frame rendering rejects unsupported
+//! controls. Hosts can use [Renderer::button] for independent fallback.
 use crate::{App, Control, ControlStyle, Key, Node, Rect, Rgb, Role, Scene, Session, Theme};
 #[cfg(all(target_os = "macos", feature = "reference-accessibility"))]
-mod accessibility;
+pub(crate) mod accessibility;
 #[cfg(all(target_os = "macos", feature = "reference-accessibility"))]
 pub use accessibility::ButtonGroup;
 #[cfg(feature = "fontations")]
@@ -39,7 +39,71 @@ pub struct Renderer {
     fonts: font::Cache,
 }
 
+/// Transparent foreground of a single control, in top-down premultiplied
+/// sRGB RGBA. Paint the session backgrounds underneath this tile.
+pub struct Tile<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: &'a [u8],
+}
+
+pub(crate) fn snap(bounds: Rect, scale: f64) -> Result<Rect, Error> {
+    if !scale.is_finite() || scale <= 0. {
+        return Err(Error::InvalidSize);
+    }
+    let b = BoxPx::from_rect(bounds, scale);
+    Ok(Rect {
+        x: f64::from(b.x0) / scale,
+        y: f64::from(b.y0) / scale,
+        width: (f64::from(b.x1) - f64::from(b.x0)) / scale,
+        height: (f64::from(b.y1) - f64::from(b.y0)) / scale,
+    })
+}
+
+pub(crate) fn button_candidate<A>(node: &Node<A>) -> bool {
+    node.scroll.is_none()
+        && matches!(&node.control,
+            Control::Button { binding: None, range: None, selection: None, style: Some(_), icon: None, title, .. }
+                if !title.is_empty()
+        )
+}
+
 impl Renderer {
+    /// Rasterize one styled button in local coordinates. Leave a native
+    /// control in place when a gesture, input binding or title requires it.
+    /// Snap opposite edges independently when placing the result so adjacent
+    /// controls agree on their shared edge without resampling the glyphs.
+    pub fn button<A>(
+        &mut self,
+        node: &Node<A>,
+        theme: &Theme,
+        scale: f64,
+        focused: bool,
+    ) -> Result<Tile<'_>, Error> {
+        let native = Error::Native {
+            key: node.key,
+            role: node.control.role(),
+        };
+        if !button_candidate(node) {
+            return Err(native);
+        }
+        let rect = Rect {
+            x: 0.,
+            y: 0.,
+            ..snap(node.bounds, scale)?
+        };
+        self.frame.clear(rect, scale, [0; 4])?;
+        if !self.paint(node, rect, scale, theme, focused) {
+            return Err(native);
+        }
+        let (width, height) = self.frame.size();
+        Ok(Tile {
+            width,
+            height,
+            pixels: self.frame.rgba(),
+        })
+    }
+
     /// Paint the current tree at physical pixels per logical point. Pass the
     /// keyboard focus visible to the user. On error discard the partial frame.
     pub fn render<M: App>(
@@ -64,7 +128,7 @@ impl Renderer {
             );
         }
         for node in ui.nodes() {
-            if !self.paint(node, scale, &theme, focus == Some(node.key)) {
+            if !self.paint(node, node.bounds, scale, &theme, focus == Some(node.key)) {
                 return Err(Error::Native {
                     key: node.key,
                     role: node.control.role(),
@@ -74,8 +138,15 @@ impl Renderer {
         Ok(&self.frame)
     }
 
-    fn paint<A>(&mut self, node: &Node<A>, scale: f64, theme: &Theme, focused: bool) -> bool {
-        let bounds = BoxPx::from_rect(node.bounds, scale);
+    fn paint<A>(
+        &mut self,
+        node: &Node<A>,
+        rect: Rect,
+        scale: f64,
+        theme: &Theme,
+        focused: bool,
+    ) -> bool {
+        let bounds = BoxPx::from_rect(rect, scale);
         let (title, style, button, enabled, base) = match &node.control {
             Control::Canvas {
                 scene,

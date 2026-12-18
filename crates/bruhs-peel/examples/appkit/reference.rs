@@ -8,10 +8,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn run(directory: PathBuf, light: bool) -> std::io::Result<()> {
+pub fn run(directory: PathBuf, light: bool, drawn: bool) -> std::io::Result<()> {
     std::fs::create_dir_all(&directory)?;
     schedule_driver(true, move || {
-        let passed = std::panic::catch_unwind(|| compare(&directory, light)).is_ok();
+        let passed = std::panic::catch_unwind(|| {
+            if drawn {
+                exercise_surface(&directory);
+            } else {
+                compare(&directory, light);
+            }
+        })
+        .is_ok();
         if passed {
             println!("AppKit reference controls passed");
         }
@@ -271,4 +278,121 @@ fn compare_accessibility(light: bool) {
     assert!(!current.accessibilityPerformPress());
     assert!(save.accessibilityParent().is_none());
     assert!(!save.accessibilityPerformPress());
+}
+
+fn exercise_surface(directory: &Path) {
+    use objc2_app_kit::{NSEvent, NSEventType};
+    use objc2_foundation::NSPoint;
+    let window = test_window();
+    let element = |key: &str| {
+        let view = control(&window, key);
+        assert!(view.downcast_ref::<NSButton>().is_none(), "native {key}");
+        let button = super::mac::drawn_button(&view);
+        let frame = window.convertRectToScreen(view.convertRect_toView(view.bounds(), None));
+        let ax = button.accessibilityFrame();
+        assert!(
+            (ax.origin.x - frame.origin.x + 1.).abs() < 0.5
+                && (ax.origin.y - frame.origin.y + 1.).abs() < 0.5,
+            "screen position {key}: {ax:?} vs {frame:?}"
+        );
+        assert!((ax.size.width - frame.size.width - 2.).abs() < 0.5);
+        assert!((ax.size.height - frame.size.height - 2.).abs() < 0.5);
+        button
+    };
+    let selected = |key: &str| {
+        element(key)
+            .accessibilityValue()
+            .expect("radio state")
+            .downcast::<NSNumber>()
+            .expect("selected number")
+            .boolValue()
+    };
+    let focus = |key: &str| {
+        assert_eq!(
+            window.firstResponder().as_deref(),
+            Some(&**control(&window, key)),
+            "responder {key}, actual {:?}",
+            window
+                .firstResponder()
+                .and_then(|v| v.downcast::<objc2_app_kit::NSView>().ok())
+                .and_then(|v| v.accessibilityIdentifier())
+        );
+        assert!(element(key).isAccessibilityFocused(), "AX focus {key}");
+    };
+    let pointer = |key: &str, kind: NSEventType| {
+        let view = control(&window, key);
+        let size = view.bounds().size;
+        let point = view.convertPoint_toView(NSPoint::new(size.width / 2., size.height / 2.), None);
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, point, Mod::empty(), 0., window.windowNumber(), None, 1, 1, 1.,
+        ).expect("button pointer");
+        window.sendEvent(&event);
+    };
+    let capture = |state: &str| save_window(&window, &directory.join(format!("{state}-drawn.png")));
+    assert!(selected("day") && !selected("week"));
+    let save = element("save");
+    assert_eq!(
+        save.accessibilityLabel().expect("save title").to_string(),
+        "Save"
+    );
+    capture("day");
+    assert!(window.makeFirstResponder(Some(&control(&window, "day"))));
+    focus("day");
+    send_key(&window, "\u{f703}", 124, Mod::Function);
+    assert!(!selected("day") && selected("week"));
+    focus("week");
+    capture("week");
+    send_key(&window, "\t", 48, Mod::empty());
+    focus("reset");
+    send_key(&window, "\u{19}", 48, Mod::Shift);
+    focus("week");
+    let initial_size = window.contentView().expect("content").bounds().size;
+    let old_frame = save.accessibilityFrame();
+    window.setContentSize(objc2_foundation::NSSize::new(467., 231.));
+    assert_eq!(save, element("save"));
+    assert_ne!(save.accessibilityFrame(), old_frame);
+    focus("week");
+    window.setContentSize(initial_size);
+    assert_eq!(save.accessibilityFrame(), old_frame);
+    pointer("save", NSEventType::LeftMouseDown);
+    pointer("reset", NSEventType::LeftMouseDragged);
+    pointer("reset", NSEventType::LeftMouseUp);
+    assert!(selected("week") && save.isAccessibilityEnabled());
+    pointer("save", NSEventType::LeftMouseDown);
+    pointer("save", NSEventType::LeftMouseUp);
+    assert_eq!(save, element("save"));
+    assert!(!save.isAccessibilityEnabled());
+    assert!(!save.accessibilityPerformPress());
+    focus("reset");
+    capture("saved");
+    send_key(&window, "\t", 48, Mod::empty());
+    focus("cancel");
+    send_key(&window, "\t", 48, Mod::empty());
+    focus("week");
+    send_key(&window, "\t", 48, Mod::empty());
+    focus("reset");
+    send_key(&window, " ", 49, Mod::empty());
+    assert!(selected("day") && save.isAccessibilityEnabled());
+    let cancel = element("cancel");
+    assert!(element("month").accessibilityPerformPress());
+    assert!(selected("month"));
+    focus("month");
+    assert!(!cancel.accessibilityPerformPress());
+    let native = control(&window, "cancel")
+        .downcast::<NSButton>()
+        .expect("complex script fallback");
+    assert_eq!(native.title().to_string(), "キャンセル");
+    assert_eq!(save, element("save"));
+    press(&window, "cancel");
+    assert!(!save.accessibilityPerformPress());
+    assert!(save.accessibilityParent().is_none());
+    assert!(element("reset").accessibilityPerformPress());
+    assert!(!std::ptr::eq(&*save, &*element("save")));
+    assert!(!save.accessibilityPerformPress());
+    let current = element("save");
+    assert!(window.makeFirstResponder(Some(&control(&window, "save"))));
+    send_key(&window, "\r", 36, Mod::empty());
+    focus("reset");
+    assert!(!current.isAccessibilityEnabled());
+    println!("Mounted CPU buttons passed");
 }

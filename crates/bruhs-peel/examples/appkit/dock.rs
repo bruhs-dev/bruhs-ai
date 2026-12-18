@@ -298,14 +298,21 @@ fn check() {
         "Due must align with the date column"
     );
     let list = control(&window, "task-mode-list");
+    let drawn = std::env::var_os("PEEL_RENDERER").as_deref() == Some("reference".as_ref());
+    assert_eq!(
+        list.downcast_ref::<objc2_app_kit::NSButton>().is_none(),
+        drawn
+    );
     let radio = |button: &objc2_app_kit::NSView| {
         use objc2_app_kit::NSAccessibility;
-        assert_eq!(
-            button.accessibilityRole().expect("role").to_string(),
-            "AXRadioButton"
-        );
-        button
-            .accessibilityValue()
+        let (role, value) = if button.downcast_ref::<objc2_app_kit::NSButton>().is_some() {
+            (button.accessibilityRole(), button.accessibilityValue())
+        } else {
+            let child = super::mac::drawn_button(button);
+            (child.accessibilityRole(), child.accessibilityValue())
+        };
+        assert_eq!(role.expect("role").to_string(), "AXRadioButton");
+        value
             .expect("selection")
             .downcast::<objc2_foundation::NSNumber>()
             .expect("numeric selection")
@@ -647,10 +654,24 @@ fn check() {
     press(&window, "apps");
     send_key(&window, "\u{f700}", 126, Mod::Function);
     enter(&window);
-    let meeting = control(&window, "agenda-new")
-        .downcast::<objc2_app_kit::NSButton>()
-        .expect("Meetings action");
-    assert_eq!(meeting.title().to_string(), "New note");
+    let meeting = control(&window, "agenda-new");
+    if drawn {
+        use objc2_app_kit::NSAccessibility;
+        let child = super::mac::drawn_button(&meeting);
+        assert_eq!(
+            child
+                .accessibilityLabel()
+                .expect("Meetings action")
+                .to_string(),
+            "New note"
+        );
+        assert!(child.isAccessibilityFocused());
+    } else {
+        let button = meeting
+            .downcast_ref::<objc2_app_kit::NSButton>()
+            .expect("Meetings action");
+        assert_eq!(button.title().to_string(), "New note");
+    }
     let hint = control(&window, "meeting-upcoming-empty")
         .downcast::<NSTextField>()
         .expect("empty upcoming events");

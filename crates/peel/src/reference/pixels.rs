@@ -71,6 +71,10 @@ impl Frame {
     }
 
     pub(super) fn reset(&mut self, bounds: Rect, scale: f64, color: Rgb) -> Result<(), Error> {
+        self.clear(bounds, scale, [color.0, color.1, color.2, 255])
+    }
+
+    pub(super) fn clear(&mut self, bounds: Rect, scale: f64, clear: [u8; 4]) -> Result<(), Error> {
         if !scale.is_finite() || scale <= 0. {
             return Err(Error::InvalidSize);
         }
@@ -84,7 +88,6 @@ impl Frame {
         self.pixels
             .try_reserve(len.saturating_sub(self.pixels.len()))
             .map_err(|_| Error::InvalidSize)?;
-        let clear = [color.0, color.1, color.2, 255];
         self.pixels.truncate(len);
         self.pixels.fill(clear);
         self.pixels.resize(len, clear);
@@ -111,7 +114,7 @@ impl Frame {
         let idx = self.index(x, y);
         let dest = &mut self.pixels[idx];
         let a = u32::from(alpha);
-        for (channel, src) in dest.iter_mut().zip([color.0, color.1, color.2]) {
+        for (channel, src) in dest.iter_mut().zip([color.0, color.1, color.2, 255]) {
             *channel =
                 u8::try_from((u32::from(src) * a + u32::from(*channel) * (255 - a) + 127) / 255)
                     .expect("weighted average");

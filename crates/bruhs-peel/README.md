@@ -1081,18 +1081,25 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --question-preview` | Opens the same project preview in both apps and returns to the form before answering |
 | `python3 scripts/peel_ios_pair.py --approval` | Checks review text and both buttons in each client, then denies the synthetic request in Peel |
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
-| `python3 scripts/peel_appkit.py --reference target/control-pairs` | Checks button names, roles, keyboard selection, focus, bounds and disabled state against AppKit. Saves six light and dark AppKit and CPU image pairs and perceptual results in `report.json`. Add `--require-match` to fail on visual differences beyond the calibrated limits. |
+| `python3 scripts/peel_appkit.py --dock` | Runs the same synthetic workspace through native and drawn buttons. Checks task modes, keyboard and draft selection, calendar scrolling and gestures, settings, archive recovery and meeting notes. |
+| `python3 scripts/peel_appkit.py --reference target/control-pairs` | Compares native buttons, full CPU frames and drawn buttons in a Mac window. Saves six light and dark states for each path. See `report.json` for CPU frames and `drawn-report.json` for the window. Add `--require-match` to fail on differences beyond the perceptual limits. |
 | `python3 scripts/peel_ios_pair.py --tasks` | Checks owner and guest task access, interrupted delivery, fallback and upgrade using a local synthetic task host |
 | `python3 scripts/peel_ios_pair.py --links --review` | Tests plain and URL launches, pairing, fallback and upgrade, terminal viewing and a simulated pull request checkout |
 | `python3 scripts/peel_ios_pair.py --actions` | Compares thread views, then checks the default mobile actions, keyboard, draft recovery, streaming and new-thread errors against the synthetic host |
 | `python3 scripts/peel_ios_pair.py --outbox` | Suspends the loopback host and queues a reply in each client. Switches builds before reconnecting to check delivery across both upgrade and rollback |
 | `python3 scripts/peel_ios.py` | Runs the sidebar, offline companion and synthetic pairing, computer selection, refresh and disconnect flows on fresh iPhone and iPad simulators, then deletes those devices |
 
-The Mac control probe keeps the reference accessibility group separate from the
-window so the controls appear only once to assistive tools. It compares presses
-on drawn accessibility elements with clicks on native buttons, checks screen
-frames after a move and rejects stale presses after removal and remounting.
-VoiceOver routing through the window and text input still need separate checks.
+The Mac control probe runs the same calendar controls in separate native and
+drawn windows. It checks keyboard selection, focus, pointer cancellation,
+resize, accessible names and actions, and rejects stale presses after remount.
+Each drawn button exposes a single accessibility child. Switching one title
+to Japanese exercises native fallback while adjacent buttons stay mounted.
+VoiceOver and IME still need hands-on checks.
+
+For a local experiment on macOS, run
+`PEEL_RENDERER=reference cargo run -p bruhs-desktop --bin bruhs-desktop --features peel/reference-appkit`.
+Only eligible styled buttons and segmented choices use the CPU path.
+The default desktop build keeps native buttons.
 
 The [mobile launch comparison](../bruhs-mobile/README.md#peel-reader)
 also checks both real mobile executables on empty simulators.
