@@ -4,7 +4,7 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityGroupRole,
-    NSAccessibilityRadioButtonRole,
+    NSAccessibilityRadioButtonRole, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use std::{
@@ -34,6 +34,22 @@ define_class!(
         fn press(&self) -> bool {
             let action = self.ivars();
             action.active.get() && action.press.upgrade().is_some_and(|f| f(action.key))
+        }
+
+        #[unsafe(method(setAccessibilityFocused:))]
+        fn request_focus(&self, focused: bool) {
+            if !focused || !self.ivars().active.get() {
+                return;
+            }
+            let Some(view) = self.accessibilityParent().and_then(|p| p.downcast::<NSView>().ok()) else {
+                return;
+            };
+            if view.isAccessibilityHidden() || !view.acceptsFirstResponder() {
+                return;
+            }
+            if let Some(window) = view.window() {
+                window.makeFirstResponder(Some(&view));
+            }
         }
     }
 );
@@ -90,10 +106,17 @@ impl Button {
         }
     }
 
+    pub(crate) fn sync_focus(&self, focused: bool) {
+        // SAFETY: Publish the actual responder state via the inherited setter without requesting focus again.
+        unsafe {
+            let _: () = msg_send![super(self), setAccessibilityFocused: focused];
+        }
+    }
+
     pub(crate) fn detach(&self) {
         self.ivars().active.set(false);
         self.setAccessibilityEnabled(false);
-        self.setAccessibilityFocused(false);
+        self.sync_focus(false);
         // SAFETY: Clear the reference before the group can be released.
         unsafe { self.setAccessibilityParent(None) }
     }
@@ -174,7 +197,7 @@ impl ButtonGroup {
             button.sync(node);
             let focused = button.ivars().active.get() && focus == Some(node.key);
             if button.isAccessibilityFocused() != focused {
-                button.setAccessibilityFocused(focused);
+                button.sync_focus(focused);
             }
         }
         if !changed && count == self.order.len() {

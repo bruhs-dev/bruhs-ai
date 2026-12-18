@@ -181,7 +181,7 @@ impl Surface {
 
     fn set_focused(&self, focused: bool) {
         self.ivars().focused.set(focused);
-        self.ivars().element.setAccessibilityFocused(focused);
+        self.ivars().element.sync_focus(focused);
         self.setNeedsDisplay(true);
     }
 

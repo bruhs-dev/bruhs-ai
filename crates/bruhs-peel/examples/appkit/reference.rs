@@ -51,6 +51,19 @@ fn compare(directory: &Path, light: bool) {
         save_window(&window, &path("appkit"));
     };
     capture(&ui, "day", None);
+    let target = control(&window, "reset");
+    target.setAccessibilityFocused(true);
+    assert_eq!(
+        window.firstResponder().as_deref(),
+        Some(&**target),
+        "native accessibility focus must move keyboard focus"
+    );
+    target.setAccessibilityFocused(false);
+    assert_eq!(
+        window.firstResponder().as_deref(),
+        Some(&**target),
+        "clearing native AX focus"
+    );
     assert!(window.makeFirstResponder(Some(&control(&window, "day"))));
     send_key(&window, "\u{f703}", 124, Mod::Function);
     assert!(ui.input("day", Input::Right));
@@ -336,7 +349,13 @@ fn exercise_surface(directory: &Path) {
         "Save"
     );
     capture("day");
+    let target = element("reset");
+    target.setAccessibilityFocused(true);
+    focus("reset");
+    target.setAccessibilityFocused(false);
+    focus("reset");
     assert!(window.makeFirstResponder(Some(&control(&window, "day"))));
+    assert!(!target.isAccessibilityFocused());
     focus("day");
     send_key(&window, "\u{f703}", 124, Mod::Function);
     assert!(!selected("day") && selected("week"));
@@ -363,6 +382,11 @@ fn exercise_surface(directory: &Path) {
     assert_eq!(save, element("save"));
     assert!(!save.isAccessibilityEnabled());
     assert!(!save.accessibilityPerformPress());
+    save.setAccessibilityFocused(true);
+    assert!(
+        !save.isAccessibilityFocused(),
+        "disabled button took AX focus"
+    );
     focus("reset");
     capture("saved");
     send_key(&window, "\t", 48, Mod::empty());
@@ -386,6 +410,11 @@ fn exercise_surface(directory: &Path) {
     press(&window, "cancel");
     assert!(!save.accessibilityPerformPress());
     assert!(save.accessibilityParent().is_none());
+    save.setAccessibilityFocused(true);
+    assert!(
+        !save.isAccessibilityFocused(),
+        "detached button took AX focus"
+    );
     assert!(element("reset").accessibilityPerformPress());
     assert!(!std::ptr::eq(&*save, &*element("save")));
     assert!(!save.accessibilityPerformPress());

@@ -335,7 +335,28 @@ fn check() {
     println!("AppKit task mode arrow selection, focus and wrapping passed");
     press(&window, "task-folder");
     control(&window, "project-filter");
+    if drawn {
+        use objc2_app_kit::NSAccessibility;
+        let covered = super::mac::drawn_button(&list);
+        let before = window.firstResponder().expect("project filter responder");
+        assert!(list.isAccessibilityHidden());
+        assert!(!covered.accessibilityPerformPress());
+        covered.setAccessibilityFocused(true);
+        assert_eq!(
+            window.firstResponder().as_deref(),
+            Some(&*before),
+            "covered button stole keyboard focus from project picker"
+        );
+        assert!(!covered.isAccessibilityFocused());
+    }
     press(&window, "cancel-project");
+    if drawn {
+        use objc2_app_kit::NSAccessibility;
+        let restored = super::mac::drawn_button(&list);
+        restored.setAccessibilityFocused(true);
+        assert!(restored.isAccessibilityFocused());
+        assert!(window.firstResponder().as_deref() == Some(&*list));
+    }
     press(&window, "task-new-project");
     control(&window, "task-projects");
     press(&window, "task-mode-board");
