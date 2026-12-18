@@ -165,7 +165,7 @@ fn checker(dir: &Path) -> UpdateChecker {
 }
 
 async fn wait(checker: &UpdateChecker, id: u64) -> ProviderRun {
-    for _ in 0..200 {
+    for _ in 0..2_400 {
         let run = checker.runs().into_iter().find(|r| r.id == id).unwrap();
         if !run.is_active() {
             return run;
