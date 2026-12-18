@@ -5,8 +5,10 @@ use bruhs_models::logic::{
     },
     settings_search::{normalize_search, rank},
 };
-use bruhs_ui::shortcuts::command_label;
-use peel::{input, RowSearch, Shortcut};
+use bruhs_ui::shortcuts::{
+    chord_caps, command_group, command_label, condition_label, GROUP_TITLES,
+};
+use peel::{input, RowSearch, Shortcut, TextStyle};
 use std::{cell::OnceCell, collections::BTreeMap, sync::Arc};
 
 pub(super) const LINK: Key = "settings-keyboard";
@@ -14,6 +16,13 @@ pub(super) const TITLE: &str = "Keyboard shortcuts";
 const LIST: Key = "keyboard-list";
 const FILTER: Key = "keyboard-search";
 const RECORD: Key = "keyboard-record";
+const SHORTCUT_ROW_HEIGHT: u16 = 36;
+const CONDITION_CAPTION_HEIGHT: u16 = 14;
+const SECTION_TITLE_HEIGHT: u16 = 28;
+const CAPTION_TOP_INSET: u16 = 5;
+const CAPTION_CHAR_WIDTH: u16 = 8;
+const UNSET: &str = "Set shortcut";
+const OR_SEPARATOR_WIDTH: u16 = 24;
 pub(super) const COMMAND_BASE: u64 = 100;
 
 pub(crate) struct Shortcuts {
@@ -137,11 +146,160 @@ fn terms(rule: &Keybinding) -> String {
         .replace("Option+", "⌥")
         .replace("Shift+", "⇧")
         .replace("Cmd+", "⌘");
+    let when = rule.when.as_deref().unwrap_or("");
     format!(
-        "{} {named} {readable} {symbols} {}",
+        "{} {named} {readable} {symbols} {when} {}",
         rule.key,
-        rule.when.as_deref().unwrap_or("")
+        condition_label(when)
     )
+}
+
+fn caps(raw: &str) -> Option<(Vec<String>, String)> {
+    let mac = cfg!(target_os = "macos");
+    parse_chord(raw, mac).map(|chord| chord_caps(&chord, mac))
+}
+
+fn row_height(item: &Item) -> u16 {
+    SHORTCUT_ROW_HEIGHT
+        + if item.detail.is_some() {
+            CONDITION_CAPTION_HEIGHT
+        } else {
+            0
+        }
+        + if item.leading.is_some() {
+            SECTION_TITLE_HEIGHT
+        } else {
+            0
+        }
+}
+
+fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding]) -> View<()> {
+    let controls = appearance::controls();
+    let captioned = item.detail.is_some();
+    let caption = TextStyle {
+        size: 11,
+        ..appearance::small_label()
+    };
+    let command = usize::try_from(item.id)
+        .ok()
+        .and_then(|i| rules.get(i))
+        .map(|rule| rule.command.as_str());
+    let mut keys = Vec::new();
+    let mut widths = Vec::new();
+    for (n, rule) in rules
+        .iter()
+        .filter(|rule| Some(rule.command.as_str()) == command)
+        .enumerate()
+    {
+        if n > 0 {
+            let or = label("keyboard-or", "or").control_style(ControlStyle {
+                text: caption,
+                centered: true,
+                ..Default::default()
+            });
+            keys.push(
+                column([
+                    spacer().height(CAPTION_TOP_INSET),
+                    or.height(24 - CAPTION_TOP_INSET),
+                ])
+                .gap(0)
+                .width(OR_SEPARATOR_WIDTH),
+            );
+            widths.push(OR_SEPARATOR_WIDTH);
+        }
+        let (group, group_width) = match caps(&rule.key) {
+            Some((caps, _)) => {
+                let w = caps
+                    .iter()
+                    .map(|cap| bruhs_ui::controls::Controls::keycap_width(cap) + 4)
+                    .sum::<u16>()
+                    - 4;
+                let caps = caps.iter().map(|cap| controls.keycap("keyboard-cap", cap));
+                (row(caps).gap(4), w)
+            }
+            None => {
+                let text = if rule.key.is_empty() {
+                    UNSET
+                } else {
+                    &rule.key
+                };
+                let w = u16::try_from(text.chars().count()).unwrap_or(32) * 8 + 8;
+                (
+                    row([label("keyboard-unset", text).control_style(ControlStyle {
+                        text: theme.secondary,
+                        trailing: true,
+                        ..Default::default()
+                    })]),
+                    w,
+                )
+            }
+        };
+        let group = group.width(group_width).height(24);
+        widths.push(if captioned {
+            let scope = rule
+                .when
+                .as_deref()
+                .filter(|w| !w.is_empty())
+                .map(condition_label);
+            let scope_width = scope.map_or(0, |s| {
+                u16::try_from(s.chars().count()).unwrap_or(48) * CAPTION_CHAR_WIDTH + 4
+            });
+            let w = group_width.max(scope_width);
+            let under = match scope {
+                Some(scope) => label("keyboard-when", scope).control_style(ControlStyle {
+                    text: caption,
+                    trailing: true,
+                    ..Default::default()
+                }),
+                None => spacer(),
+            };
+            keys.push(
+                column([
+                    row([spacer(), group]).height(24),
+                    under.height(CONDITION_CAPTION_HEIGHT),
+                ])
+                .gap(0)
+                .width(w),
+            );
+            w
+        } else {
+            keys.push(group);
+            group_width
+        });
+    }
+    let gaps = u16::try_from(widths.len().saturating_sub(1)).unwrap_or(0) * 6;
+    let width = widths.iter().sum::<u16>() + gaps;
+    let height = if captioned {
+        24 + CONDITION_CAPTION_HEIGHT
+    } else {
+        24
+    };
+    let line = row([
+        label("action", item.label.as_ref())
+            .control_style(ControlStyle {
+                text: theme.body,
+                ..Default::default()
+            })
+            .height(24),
+        row(keys).gap(6).width(width).height(height),
+    ])
+    .gap(8)
+    .padding_xy(12, 6);
+    match item.leading.as_deref() {
+        Some(title) => column([
+            spacer().height(SECTION_TITLE_HEIGHT - 18),
+            label("keyboard-section", title)
+                .control_style(ControlStyle {
+                    text: appearance::small_label(),
+                    ..Default::default()
+                })
+                .height(18)
+                .padding_xy(12, 0),
+            line,
+        ])
+        .gap(0),
+        None => line,
+    }
 }
 
 fn record_key(press: Shortcut) -> Option<String> {
@@ -195,24 +353,33 @@ impl Command {
     }
 
     fn row(&self, rules: &[Keybinding]) -> Item {
+        let mut scopes = Vec::new();
         let keys = self
             .indices
             .iter()
             .map(|&index| {
-                let label = display(&rules[index].key);
-                if cfg!(target_os = "macos") {
-                    label
-                        .replace("Ctrl+", "⌃")
-                        .replace("Option+", "⌥")
-                        .replace("Shift+", "⇧")
-                        .replace("Cmd+", "⌘")
-                } else {
-                    label
+                let rule = &rules[index];
+                if let Some(when) = rule.when.as_deref().filter(|w| !w.is_empty()) {
+                    let scope = condition_label(when);
+                    if !scopes.contains(&scope) {
+                        scopes.push(scope);
+                    }
+                }
+                match caps(&rule.key) {
+                    Some((caps, _)) if cfg!(target_os = "macos") => caps.concat(),
+                    Some((caps, _)) => caps.join("+"),
+                    None if rule.key.is_empty() => UNSET.into(),
+                    None => rule.key.clone(),
                 }
             })
             .collect::<Vec<_>>()
             .join(" or ");
-        Item::new(self.index as u64, self.title.as_str()).trailing(keys)
+        let item = Item::new(self.index as u64, self.title.as_str()).trailing(keys);
+        if scopes.is_empty() {
+            item
+        } else {
+            item.detail(scopes.join(", "))
+        }
     }
 }
 
@@ -367,6 +534,8 @@ impl Draft {
 pub(super) struct Keyboard {
     query: String,
     list: RowSearch,
+    sectioned: Rows,
+    rules: Arc<Vec<Keybinding>>,
     choosing: bool,
     draft: Option<Draft>,
 }
@@ -388,15 +557,16 @@ impl Keyboard {
         let rows = if choosing {
             rows
         } else {
-            rows.with_cells(36, |item, _| {
-                let keys = item.trailing.as_deref().unwrap_or_default();
-                let width = u16::try_from(keys.chars().take(32).count()).unwrap_or(32) * 9 + 16;
-                row([
-                    label("action", item.label.as_ref()),
-                    label("keys", keys).width(width),
-                ])
-                .padding_xy(12, 8)
-                .gap(6)
+            let rules = bindings.rules.clone();
+            rows.with_variable_cells(SHORTCUT_ROW_HEIGHT, row_height, move |item, theme| {
+                command_shortcuts_cell(item, theme, &rules)
+            })
+            .with_headers(|item| {
+                if item.leading.is_some() {
+                    SECTION_TITLE_HEIGHT
+                } else {
+                    0
+                }
             })
         };
         let mut commands = commands.into_iter();
@@ -405,12 +575,50 @@ impl Keyboard {
             format!("{} {}", cmd.title, cmd.terms)
         });
         list.set_query(&query);
-        Self {
+        let mut page = Self {
             query,
+            sectioned: list.rows().clone(),
             list,
+            rules: bindings.rules.clone(),
             choosing,
             draft: None,
+        };
+        page.title_first_row_of_each_group();
+        page
+    }
+
+    fn rows(&self) -> &Rows {
+        &self.sectioned
+    }
+
+    fn filter(&mut self, query: &str) {
+        if self.list.set_query(query) {
+            self.title_first_row_of_each_group();
         }
+    }
+
+    fn title_first_row_of_each_group(&mut self) {
+        if self.choosing {
+            self.sectioned = self.list.rows().clone();
+            return;
+        }
+        let rules = &self.rules;
+        let mut last = None;
+        self.sectioned = self.list.rows().map_items(|item| {
+            let group = usize::try_from(item.id)
+                .ok()
+                .and_then(|i| rules.get(i))
+                .map(|rule| command_group(&rule.command));
+            let next = item.clone();
+            if group == last {
+                return next;
+            }
+            last = group;
+            match group.and_then(|g| GROUP_TITLES.get(g)) {
+                Some(title) => next.leading(*title),
+                None => next,
+            }
+        });
     }
 
     pub(super) fn cancel(&self) -> Option<Action> {
@@ -458,9 +666,9 @@ impl Sidebar {
         let mut replacement = None;
         match edit {
             Edit::Filter(query) if page.draft.is_none() => {
-                page.list.set_query(&query);
+                page.filter(&query);
                 page.query = query;
-                if let Some(first) = page.list.rows().items().first() {
+                if let Some(first) = page.rows().items().first() {
                     cx.select(LIST, first.id);
                 }
             }
@@ -468,9 +676,7 @@ impl Sidebar {
                 *page = Keyboard::new(&self.keybindings, String::new(), true);
                 cx.focus(FILTER);
             }
-            Edit::Select(key)
-                if page.draft.is_none() && page.list.rows().position(key).is_some() =>
-            {
+            Edit::Select(key) if page.draft.is_none() && page.rows().position(key).is_some() => {
                 let index = usize::try_from(key).expect("keyboard index");
                 let index = self
                     .keybindings
@@ -576,7 +782,7 @@ impl Sidebar {
                 std::mem::take(&mut page.query)
             };
             *page = Keyboard::new(&self.keybindings, query, false);
-            cx.focus(if page.list.rows().items().is_empty() {
+            cx.focus(if page.rows().items().is_empty() {
                 FILTER
             } else {
                 LIST
@@ -679,7 +885,7 @@ impl Sidebar {
         if !page.query.is_empty() {
             field = field.on_cancel(change(Edit::Filter(String::new())));
         }
-        let rows = page.list.rows();
+        let rows = page.rows();
         let list = if rows.items().is_empty() {
             label("keyboard-empty", "No matching commands")
         } else {
@@ -745,6 +951,54 @@ mod tests {
         assert!(ui.shortcut(undo, Some("threads")));
         assert!(ui.node("undo-shelf").is_none());
         assert!(!ui.shortcut(undo, Some("draft")));
+    }
+
+    #[test]
+    fn shortcut_sections_keep_command_identity_and_follow_the_first_match() {
+        let mut ui = page();
+        let rows = |ui: &Session<Sidebar>| {
+            let peel::Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+                panic!("shortcut list")
+            };
+            rows.clone()
+        };
+        let full = rows(&ui);
+        let headings = |r: &Rows| {
+            r.items()
+                .iter()
+                .filter_map(|item| item.leading.as_deref().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            headings(&full),
+            ["Navigation", "Threads", "Composer", "Workspace"],
+            "shortcut section headings missing"
+        );
+        assert!(full.cell_height_at(0) > full.cell_height_at(1));
+        assert_eq!(full.header_height_at(0), SECTION_TITLE_HEIGHT);
+        assert_eq!(full.header_height_at(1), 0);
+        let pin = full
+            .items()
+            .iter()
+            .find(|item| item.label.as_ref() == "Pin thread")
+            .unwrap();
+        assert!(pin.leading.is_none());
+        assert!(ui.input(FILTER, Input::Edit("Pin thread".into())));
+        let filtered = rows(&ui);
+        assert_eq!(headings(&filtered), ["Threads"]);
+        assert_eq!(filtered.items()[0].id, pin.id);
+        assert_eq!(filtered.cell_height_at(0), full.cell_height_at(0));
+        assert!(ui.input(FILTER, Input::Edit(String::new())));
+        assert_eq!(rows(&ui).items(), full.items());
+        assert!(ui.input(FILTER, Input::Edit("Outside terminal".into())));
+        let scoped = rows(&ui);
+        assert!(scoped
+            .items()
+            .iter()
+            .any(|i| i.label.as_ref() == "Go back"
+                && i.detail.as_deref() == Some("Outside terminal")));
+        assert!(ui.input("keyboard-new", Input::Activate));
+        assert!(headings(&rows(&ui)).is_empty());
     }
 
     #[test]

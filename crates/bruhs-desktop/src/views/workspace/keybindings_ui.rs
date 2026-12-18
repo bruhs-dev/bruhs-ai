@@ -923,10 +923,7 @@ impl Workspace {
         if groups.iter().all(Vec::is_empty) && !self.linked_keybindings.selected_unavailable() {
             layout = layout.child(div().p_4().child("No matching shortcuts"));
         }
-        for (title, rows) in ["Navigation", "Threads", "Composer", "Workspace"]
-            .into_iter()
-            .zip(groups)
-        {
+        for (title, rows) in bruhs_ui::shortcuts::GROUP_TITLES.into_iter().zip(groups) {
             if !rows.is_empty() {
                 layout = layout.child(self.settings_card(title, "", rows));
             }
@@ -1282,19 +1279,7 @@ pub(super) fn shortcut_caps<E: StatefulInteractiveElement + ParentElement + Styl
 }
 
 fn scope_label(scope: &str) -> &str {
-    match scope {
-        "composerFocus" => "In composer",
-        "terminalFocus" => "In terminal",
-        "isWeb" => "Web only",
-        "isDesktop" => "Desktop only",
-        "!modelPickerOpen" => "Model picker closed",
-        "!editableFocus" => "Outside text fields",
-        "!terminalFocus" => "Outside terminal",
-        "!terminalFocus && !previewFocus" => "Outside terminal and preview",
-        "usagePageOpen && !editableFocus" => "In Usage, outside text fields",
-        "calendarPageOpen && !editableFocus" => "In Calendar, outside text fields",
-        other => other,
-    }
+    bruhs_ui::shortcuts::condition_label(scope)
 }
 
 pub(super) fn shortcut_label(raw: &str) -> String {

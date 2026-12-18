@@ -60,8 +60,21 @@ fn check(folder: Option<&std::path::Path>) {
         .viewAtColumn_row_makeIfNecessary(0, 0, true)
         .expect("command row");
     let labels = cell.subviews().to_vec();
-    assert_eq!(labels.len(), 2);
-    let bounds = labels[1].frame();
+    assert!(
+        bindings.rectOfRow(0).size.height > bindings.rectOfRow(1).size.height,
+        "missing space for the first shortcut section"
+    );
+    let titles = labels
+        .iter()
+        .map(|v| {
+            v.downcast_ref::<NSTextField>()
+                .expect("shortcut cell holds only labels")
+                .stringValue()
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["Navigation", "Open command palette", "⌘", "K"]);
+    let bounds = labels.last().expect("shortcut keycap").frame();
     let edge = bounds.origin.x + bounds.size.width;
     assert!(
         edge <= bindings.visibleRect().size.width - 7.,
@@ -80,7 +93,12 @@ fn check(folder: Option<&std::path::Path>) {
         let row = bindings
             .viewAtColumn_row_makeIfNecessary(0, 0, true)
             .expect("resized command row");
-        let trailing = row.subviews().objectAtIndex(1).frame();
+        let trailing = row
+            .subviews()
+            .to_vec()
+            .last()
+            .expect("resized shortcut keycap")
+            .frame();
         let width = bindings.visibleRect().size.width;
         if mode == NSScrollerStyle::Overlay {
             overlay = Some(width);
@@ -94,6 +112,53 @@ fn check(folder: Option<&std::path::Path>) {
         );
     }
     println!("AppKit shortcut inset stayed {inset} pt across scroller styles");
+    let texts = |row: isize| {
+        bindings
+            .viewAtColumn_row_makeIfNecessary(0, row, true)
+            .expect("shortcut row")
+            .subviews()
+            .to_vec()
+            .into_iter()
+            .filter_map(|v| {
+                let field = v.downcast::<NSTextField>().ok()?;
+                Some((field.stringValue().to_string(), field.frame()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let plain = bindings.rectOfRow(1).size.height;
+    let rows = (0..bindings.numberOfRows()).map(|r| (r, texts(r)));
+    let (threads, scoped) = rows.fold((None, None), |(threads, scoped), (r, t)| {
+        let section = t.first().is_some_and(|(s, _)| s == "Threads");
+        let back = t.iter().any(|(s, _)| s == "Go back");
+        (
+            threads.or(section.then_some(r)),
+            scoped.or(back.then_some((r, t))),
+        )
+    });
+    let threads = threads.expect("Threads section title on its first row");
+    assert!(bindings.rectOfRow(threads).size.height > plain);
+    let (back, labels) = scoped.expect("Go back row");
+    let cap = labels
+        .iter()
+        .find(|(s, _)| s == "[")
+        .expect("Go back keycap")
+        .1;
+    let when = labels
+        .iter()
+        .find(|(s, _)| s == "Outside terminal")
+        .expect("Go back condition caption")
+        .1;
+    assert!(
+        when.origin.y + when.size.height <= cap.origin.y + 1.,
+        "condition caption {when:?} must sit under its keycap {cap:?}"
+    );
+    assert!(bindings.rectOfRow(back).size.height > plain);
+    if let Some(dir) = folder {
+        bindings.scrollRowToVisible(threads);
+        super::mac::save_window(&window, &dir.join("keyboard-sections.png"));
+        bindings.scrollRowToVisible(0);
+    }
+    println!("AppKit shortcut sections and condition captions passed");
     let field = control(&window, "keyboard-search")
         .downcast::<NSTextField>()
         .expect("binding filter");

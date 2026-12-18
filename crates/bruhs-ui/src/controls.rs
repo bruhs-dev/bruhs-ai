@@ -6,7 +6,10 @@ mod language_picker;
 pub use language_picker::LanguagePicker;
 
 use crate::{text::Prose, tokens};
-use peel::{button, column, label, row, ControlStyle, Key, Rgb, TextStyle, View};
+use peel::{button, column, label, row, spacer, ControlStyle, Key, Rgb, TextStyle, View};
+
+const KEYCAP_TEXT_TOP_INSET: u16 = 2;
+const KEYCAP_LINE_HEIGHT: u16 = 18;
 
 #[derive(Clone, Copy)]
 pub struct Controls {
@@ -53,6 +56,42 @@ impl Controls {
             Rgb(0, 0, 0)
         });
         framed_panel(content, fill, overlay(fill, ink, 20), tokens::DIALOG_RADIUS)
+    }
+
+    /// Width of [`Self::keycap`] for `text`: a 24-point square for one
+    /// character, wider for named keys.
+    pub fn keycap_width(text: &str) -> u16 {
+        let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
+        chars.saturating_mul(9).saturating_add(12).max(24)
+    }
+
+    /// One key of a shortcut, as Settings → Keybindings draws it: the card
+    /// tone with the card ring, medium text, 24 points tall.
+    pub fn keycap<A>(&self, key: Key, text: &str) -> View<A> {
+        let p = self.prose.palette;
+        let fill = Rgb::from_hex(p.surface[2]);
+        let ink = if self.theme.dark {
+            Rgb(255, 255, 255)
+        } else {
+            Rgb(0, 0, 0)
+        };
+        let cap = label(key, text).control_style(ControlStyle {
+            text: TextStyle {
+                size: 14,
+                foreground: Some(Rgb::from_hex(p.text[1])),
+                ..self.small
+            },
+            centered: true,
+            ..Default::default()
+        });
+        let cap = column([
+            spacer().height(KEYCAP_TEXT_TOP_INSET),
+            cap.height(KEYCAP_LINE_HEIGHT),
+        ])
+        .gap(0);
+        framed_panel(cap, fill, overlay(fill, ink, 10), 4)
+            .width(Self::keycap_width(text))
+            .height(24)
     }
 
     pub fn date_picker_panel<A>(&self, content: View<A>) -> View<A> {

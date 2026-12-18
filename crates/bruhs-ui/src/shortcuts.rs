@@ -95,3 +95,116 @@ pub fn command_group(command: &str) -> usize {
         _ => 0,
     }
 }
+
+/// Section titles, indexed by [`command_group`].
+pub const GROUP_TITLES: [&str; 4] = ["Navigation", "Threads", "Composer", "Workspace"];
+
+/// A shortcut's `when` condition in words. Unknown conditions read as written.
+pub fn condition_label(when: &str) -> &str {
+    match when {
+        "composerFocus" => "In composer",
+        "terminalFocus" => "In terminal",
+        "isWeb" => "Web only",
+        "isDesktop" => "Desktop only",
+        "!modelPickerOpen" => "Model picker closed",
+        "!editableFocus" => "Outside text fields",
+        "!terminalFocus" => "Outside terminal",
+        "!terminalFocus && !previewFocus" => "Outside terminal and preview",
+        "usagePageOpen && !editableFocus" => "In Usage, outside text fields",
+        "calendarPageOpen && !editableFocus" => "In Calendar, outside text fields",
+        other => other,
+    }
+}
+
+/// A chord as Settings shows it: one cap per key, modifiers first, and the
+/// spoken names joined with ` + `. `⌘` `⇧` `O` on macOS, `Ctrl` `Shift` `O`
+/// elsewhere.
+pub fn chord_caps(
+    chord: &bruhs_models::logic::keybindings::Chord,
+    mac: bool,
+) -> (Vec<String>, String) {
+    let mut caps = Vec::new();
+    let mut names = Vec::new();
+    let modifiers = [
+        (chord.ctrl, if mac { "⌃" } else { "Ctrl" }, "Control"),
+        (
+            chord.alt,
+            if mac { "⌥" } else { "Alt" },
+            if mac { "Option" } else { "Alt" },
+        ),
+        (chord.shift, if mac { "⇧" } else { "Shift" }, "Shift"),
+        (
+            chord.command,
+            if mac { "⌘" } else { "Super" },
+            if mac { "Command" } else { "Super" },
+        ),
+    ];
+    for (pressed, symbol, name) in modifiers {
+        if pressed {
+            caps.push(symbol.to_owned());
+            names.push(name.to_owned());
+        }
+    }
+    let key = match chord.key.as_str() {
+        "space" => "Space".to_owned(),
+        "escape" => "Esc".to_owned(),
+        "enter" => "Enter".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "left" => "←".to_owned(),
+        "right" => "→".to_owned(),
+        "up" => "↑".to_owned(),
+        "down" => "↓".to_owned(),
+        "backspace" if mac => "⌫".to_owned(),
+        "delete" if mac => "⌦".to_owned(),
+        other => {
+            let mut chars = other.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        }
+    };
+    names.push(match chord.key.as_str() {
+        "left" | "right" | "up" | "down" => format!("{} arrow", chord.key),
+        "escape" => "Escape".to_owned(),
+        "backspace" => "Backspace".to_owned(),
+        "delete" => "Delete".to_owned(),
+        _ => key.clone(),
+    });
+    caps.push(key);
+    (caps, names.join(" + "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bruhs_models::logic::keybindings::parse_chord;
+
+    #[test]
+    fn chord_caps_split_modifiers_and_name_keys_per_platform() {
+        let chord = parse_chord("mod+shift+o", true).unwrap();
+        assert_eq!(
+            chord_caps(&chord, true),
+            (
+                vec!["⇧".into(), "⌘".into(), "O".into()],
+                "Shift + Command + O".into()
+            )
+        );
+        let chord = parse_chord("ctrl+alt+left", false).unwrap();
+        assert_eq!(
+            chord_caps(&chord, false),
+            (
+                vec!["Ctrl".into(), "Alt".into(), "←".into()],
+                "Control + Alt + left arrow".into()
+            )
+        );
+        let chord = parse_chord("escape", true).unwrap();
+        assert_eq!(
+            chord_caps(&chord, true),
+            (vec!["Esc".into()], "Escape".into())
+        );
+        let chord = parse_chord("mod+/", true).unwrap();
+        assert_eq!(chord_caps(&chord, true).0, ["⌘", "/"]);
+        assert_eq!(condition_label("!terminalFocus"), "Outside terminal");
+        assert_eq!(condition_label("custom && flag"), "custom && flag");
+    }
+}
