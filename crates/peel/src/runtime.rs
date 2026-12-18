@@ -240,6 +240,8 @@ pub enum Input {
     Cancel,
     Up,
     Down,
+    Left,
+    Right,
     Home,
     End,
     Select(u64),
@@ -1423,6 +1425,46 @@ impl<M: App> Session<M> {
         let action = match (&node.control, event) {
             (
                 Control::Button {
+                    radio: Some((group, _)),
+                    enabled: true,
+                    ..
+                },
+                direction @ (Input::Left | Input::Right | Input::Home | Input::End),
+            ) => {
+                let eligible = |n: &&Node<M::Action>| {
+                    n.bounds.height > 0.
+                        && n.bounds.width > 0.
+                        && matches!(&n.control, Control::Button { radio: Some((g, _)), enabled: true, .. } if g == group)
+                };
+                let target = match direction {
+                    Input::Left => self.nodes[..index]
+                        .iter()
+                        .rev()
+                        .find(eligible)
+                        .or_else(|| self.nodes.iter().rev().find(eligible)),
+                    Input::Right => self.nodes[index + 1..]
+                        .iter()
+                        .find(eligible)
+                        .or_else(|| self.nodes.iter().find(eligible)),
+                    Input::Home => self.nodes.iter().find(eligible),
+                    Input::End => self.nodes.iter().rev().find(eligible),
+                    _ => unreachable!(),
+                };
+                let Some(target) = target else { return false };
+                let Control::Button { action, .. } = &target.control else {
+                    unreachable!()
+                };
+                self.context.focus(target.key);
+                if target.key != node.key {
+                    self.dispatch_button(
+                        target.scroll.is_none().then_some(target.bounds),
+                        action.clone(),
+                    );
+                }
+                return true;
+            }
+            (
+                Control::Button {
                     focus_group: Some(group),
                     enabled: true,
                     ..
@@ -1566,10 +1608,14 @@ impl<M: App> Session<M> {
                 Control::Button {
                     action,
                     enabled: true,
+                    radio,
                     ..
                 },
                 Input::Activate,
             ) => {
+                if radio.is_some() {
+                    self.context.focus(node.key);
+                }
                 self.dispatch_button(node.scroll.is_none().then_some(node.bounds), action.clone());
                 return true;
             }

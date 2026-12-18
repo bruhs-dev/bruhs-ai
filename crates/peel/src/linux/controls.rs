@@ -899,12 +899,23 @@ impl Mounted {
                 });
                 v.set_xalign(if style.as_ref().is_some_and(|s| s.centered) {
                     0.5
+                } else if style.as_ref().is_some_and(|s| s.trailing) {
+                    1.
                 } else {
                     0.
                 });
                 v.set_text(text);
             }
-            (Widget::Button(v), Control::Button { title, enabled, .. }) => {
+            (
+                Widget::Button(v),
+                Control::Button {
+                    title,
+                    enabled,
+                    radio,
+                    ..
+                },
+            ) => {
+                v.set_can_focus(!matches!(radio, Some((_, false))));
                 if node.control.hit_label().is_some() {
                     v.style_context().add_class("peel-hit");
                 } else {

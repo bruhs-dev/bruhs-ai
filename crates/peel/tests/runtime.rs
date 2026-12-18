@@ -2269,3 +2269,44 @@ fn commit_tracks_presentation_independently_of_action_and_geometry() {
         "native editor still reconciles"
     );
 }
+
+#[test]
+fn radio_group_arrows_select_and_wrap_without_visiting_disabled_or_hidden_buttons() {
+    struct Choice(Key, usize);
+    impl App for Choice {
+        type Action = Key;
+        fn view(&self) -> View<Key> {
+            let item = |key| button(key, key, key).radio_group("mode", self.0 == key);
+            row([
+                item("list"),
+                item("disabled").enabled(false),
+                item("hidden").width(0),
+                item("other").radio_group("side", false),
+                item("board"),
+                item("calendar"),
+            ])
+        }
+        fn update(&mut self, key: Key, _: &mut Context<Key>) {
+            self.0 = key;
+            self.1 += 1;
+        }
+    }
+    let mut ui = Session::new(Choice("list", 0), 500., 100.);
+    for (from, input, to) in [
+        ("list", Input::Right, "board"),
+        ("board", Input::Home, "list"),
+        ("list", Input::Left, "calendar"),
+        ("calendar", Input::Right, "list"),
+        ("list", Input::End, "calendar"),
+        ("calendar", Input::Left, "board"),
+        ("list", Input::Activate, "list"),
+    ] {
+        assert!(ui.input(from, input));
+        assert_eq!(ui.take_focus(), Some(to));
+        assert_eq!(ui.model().0, to);
+    }
+    assert!(!ui.input("disabled", Input::Left));
+    assert!(!ui.input("board", Input::Up));
+    assert!(ui.input("list", Input::Home));
+    assert_eq!(ui.model().1, 7);
+}

@@ -127,22 +127,7 @@ impl Board {
             body.push(self.projects.button(Picker::New, f.project_id.as_deref()));
         }
         let width = (bounds.width - 24.).clamp(0., 576.);
-        let choice = |key: Key, name: &str, action: Field, selected: bool| {
-            let b = button(key, name, field(action)).control_style(ControlStyle {
-                text: appearance::small_action(),
-                accessibility_label: Some(if selected {
-                    format!("{name}, selected")
-                } else {
-                    name.into()
-                }),
-                ..Default::default()
-            });
-            if selected {
-                b.background(theme.selection).corner_radius(6)
-            } else {
-                b
-            }
-        };
+        let controls = appearance::controls();
         body.push(label("task-status-label", "Status"));
         let statuses = [
             ("new-backlog", Status::Backlog),
@@ -153,9 +138,15 @@ impl Board {
         ];
         for group in statuses.chunks(if width < 480. { 3 } else { 5 }) {
             body.push(
-                row(group
-                    .iter()
-                    .map(|&(key, s)| choice(key, s.label(), Field::Status(s), s == f.status)))
+                row(group.iter().map(|&(key, s)| {
+                    controls.choice(
+                        ("new-task-status", "Status"),
+                        key,
+                        s.label(),
+                        field(Field::Status(s)),
+                        s == f.status,
+                    )
+                }))
                 .gap(2)
                 .height(30),
             );
@@ -170,19 +161,35 @@ impl Board {
         ];
         for group in priorities.chunks(if width < 400. { 3 } else { 5 }) {
             body.push(
-                row(group
-                    .iter()
-                    .map(|&(key, p)| choice(key, p.label(), Field::Priority(p), p == f.priority)))
+                row(group.iter().map(|&(key, p)| {
+                    controls.choice(
+                        ("new-task-priority", "Priority"),
+                        key,
+                        p.label(),
+                        field(Field::Priority(p)),
+                        p == f.priority,
+                    )
+                }))
                 .gap(2)
                 .height(30),
             );
         }
         body.push(
             row([
-                button("task-form-cancel", "Cancel", dismiss.clone()),
-                button("task-create", "Create task", edit(Edit::Create))
-                    .background(theme.selection)
-                    .corner_radius(7),
+                controls.button(
+                    "task-form-cancel",
+                    "Cancel",
+                    dismiss.clone(),
+                    bruhs_ui::controls::ButtonStyle::Ghost,
+                    theme.surface,
+                ),
+                controls.button(
+                    "task-create",
+                    "Create task",
+                    edit(Edit::Create),
+                    bruhs_ui::controls::ButtonStyle::Soft,
+                    theme.surface,
+                ),
             ])
             .height(34),
         );

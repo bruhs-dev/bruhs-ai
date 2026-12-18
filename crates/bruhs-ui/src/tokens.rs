@@ -40,7 +40,13 @@ pub const HEADING_FONT_FAMILY: &str = "Monaspace Xenon";
 pub const TOUCH_TARGET_PT: f32 = 44.0;
 /// Default control: buttons, inputs in bars and menus, menu and list rows
 /// (shadcn `h-8`).
-pub const CONTROL_PX: f32 = 32.0;
+pub const CONTROL_HEIGHT: u16 = 32;
+pub const CONTROL_PX: f32 = CONTROL_HEIGHT as f32;
+pub const SEGMENT_RADIUS: u16 = 8;
+pub const TAB_RADIUS: u16 = 4;
+pub const SEGMENT_INSET: u16 = 3;
+pub const EMPTY_STATE_GAP: u16 = 8;
+pub const EMPTY_STATE_PADDING_Y: u16 = 64;
 /// Compact control: icon toggles in bars and headers (shadcn `size-7`).
 pub const CONTROL_SM_PX: f32 = 28.0;
 /// Actions inside rows and cards.

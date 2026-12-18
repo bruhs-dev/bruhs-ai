@@ -65,7 +65,7 @@ default and GPUI fallback).
 | [`crates/bruhs-sherpa/`](crates/bruhs-sherpa/) | Speaker embeddings for the capture daemon, from sherpa-onnx's C API (macOS) |
 | [`crates/peel/`](crates/peel/README.md) | Rust UI framework with a portable core and native desktop and iOS backends |
 | [`crates/bruhs-peel/`](crates/bruhs-peel/README.md) | Peel desktop chat and offline workspace views, companion views and desktop reference checks |
-| [`crates/bruhs-ui/`](crates/bruhs-ui/) | Shared theme, document and composer logic, plus the current GPUI controls |
+| [`crates/bruhs-ui/`](crates/bruhs-ui/) | Shared design tokens, Peel controls, documents and composer logic, plus optional GPUI controls |
 | [`crates/bruhs-desktop/`](crates/bruhs-desktop/) | [Peel desktop](crates/bruhs-peel/README.md#desktop-chat) with shared provider transport and GPUI fallback |
 | [`crates/bruhs-mobile/`](crates/bruhs-mobile/README.md) | Peel iOS companion for paired threads with GPUI fallback |
 | [`crates/bruhs-mobile-client/`](crates/bruhs-mobile-client/) | Shared pairing, transport, command recovery and secure-storage protocol |

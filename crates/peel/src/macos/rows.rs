@@ -4,8 +4,8 @@ use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
 
 pub(super) const SCROLLER_INSET: f64 = crate::view::scrollbar::TRACK - 2.;
-const LEADING: f64 = 9.;
-const CHECK: f64 = 24.;
+pub(super) const LEADING: f64 = 9.;
+pub(super) const CHECK: f64 = 24.;
 
 const SWITCH: f64 = 36.;
 const SWITCH_INSET: f64 = crate::view::scrollbar::TRACK;
@@ -232,19 +232,76 @@ impl Target {
         });
     }
 
+    pub(super) fn make_check(
+        &self,
+        palette: Option<crate::CheckStyle>,
+        switch: bool,
+    ) -> Retained<NSButton> {
+        if let Some(palette) = palette {
+            let check =
+                Checkbox::alloc(self.mtm()).set_ivars(std::cell::Cell::new((palette, switch)));
+            // SAFETY: Checkbox inherits NSButton's designated initializer.
+            let check: Retained<Checkbox> =
+                unsafe { objc2::msg_send![super(check), initWithFrame: NSRect::default()] };
+            check.setButtonType(NSButtonType::Switch);
+            check.setTitle(&NSString::new());
+            // SAFETY: The table retains the target for the cell's lifetime.
+            // AppKit passes the button to the single-argument action.
+            unsafe {
+                check.setTarget(Some(self));
+                check.setAction(Some(objc2::sel!(peelCheck:)));
+            }
+            check.into_super()
+        } else {
+            // SAFETY: The table retains the target while the checkbox is mounted.
+            // AppKit passes the button to the single-argument action.
+            unsafe {
+                NSButton::checkboxWithTitle_target_action(
+                    &NSString::new(),
+                    Some(self),
+                    Some(objc2::sel!(peelCheck:)),
+                    self.mtm(),
+                )
+            }
+        }
+    }
+
+    pub(super) fn sync_check(
+        check: &NSButton,
+        frame: NSRect,
+        item: &crate::Item,
+        value: bool,
+        palette: Option<crate::CheckStyle>,
+    ) {
+        check.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
+        check.setState(if value {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+        check.setAccessibilityLabel(Some(&NSString::from_str(
+            item.check_label.as_deref().unwrap_or(&item.label),
+        )));
+        check.setAutoresizingMask(if item.switch && palette.is_some() {
+            NSAutoresizingMaskOptions::ViewMinXMargin
+        } else {
+            NSAutoresizingMaskOptions::empty()
+        });
+        check.setFrame(check_rect(frame, item, palette.is_some()));
+        if let Some(palette) = palette {
+            check
+                .downcast_ref::<Checkbox>()
+                .expect("styled checkbox")
+                .ivars()
+                .set((palette, item.switch));
+            NSView::setNeedsDisplay(check, true);
+        }
+    }
+
     pub(super) fn cell(&self, table: &NSTableView, index: isize) -> Option<Retained<NSView>> {
         let state = self.ivars();
         let rows = state.rows.borrow();
         let item = rows.items().get(usize::try_from(index).ok()?)?;
-        if let (Some(theme), Some(height), None) =
-            (state.theme, rows.fixed_cell_height(), item.checked)
-        {
-            if let Some(layout) = rows.cell(usize::try_from(index).ok()?, theme) {
-                if let Some(view) = super::cells::render(table, layout, item, theme, height) {
-                    return Some(view);
-                }
-            }
-        }
         let palette = rows
             .check_style
             .filter(|_| item.checked.is_some())
@@ -255,6 +312,17 @@ impl Target {
                 palette
             });
         let reserved = button_width(&rows, item);
+        if let (Some(theme), Some(height), false) =
+            (state.theme, rows.fixed_cell_height(), item.switch)
+        {
+            if let Some(layout) = rows.cell(usize::try_from(index).ok()?, theme) {
+                if let Some(view) =
+                    super::cells::render(table, layout, item, theme, height, self, palette)
+                {
+                    return Some(view);
+                }
+            }
+        }
         let id = if reserved > 0. {
             ns_string!("PeelListButtonCell")
         } else if palette.is_some() {
@@ -291,33 +359,7 @@ impl Target {
                 cell.addSubview(&image);
             }
             if item.checked.is_some() {
-                let check = if let Some(palette) = palette {
-                    let check = Checkbox::alloc(self.mtm())
-                        .set_ivars(std::cell::Cell::new((palette, item.switch)));
-                    // SAFETY: Checkbox inherits NSButton's designated initializer.
-                    let check: Retained<Checkbox> =
-                        unsafe { objc2::msg_send![super(check), initWithFrame: NSRect::default()] };
-                    check.setButtonType(NSButtonType::Switch);
-                    check.setTitle(&NSString::new());
-                    // SAFETY: The table retains the target for the cell's lifetime.
-                    // AppKit passes the button to the single-argument action.
-                    unsafe {
-                        check.setTarget(Some(self));
-                        check.setAction(Some(objc2::sel!(peelCheck:)));
-                    }
-                    check.into_super()
-                } else {
-                    // SAFETY: The table retains the target while the checkbox is mounted.
-                    // AppKit passes the button to the single-argument action.
-                    unsafe {
-                        NSButton::checkboxWithTitle_target_action(
-                            &NSString::new(),
-                            Some(self),
-                            Some(objc2::sel!(peelCheck:)),
-                            self.mtm(),
-                        )
-                    }
-                };
+                let check = self.make_check(palette, item.switch);
                 cell.addSubview(&check);
             }
             cell
@@ -331,29 +373,7 @@ impl Target {
                 .objectAtIndex(5)
                 .downcast::<NSButton>()
                 .expect("row checkbox");
-            check.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
-            check.setState(if value {
-                NSControlStateValueOn
-            } else {
-                NSControlStateValueOff
-            });
-            check.setAccessibilityLabel(Some(&NSString::from_str(
-                item.check_label.as_deref().unwrap_or(&item.label),
-            )));
-            check.setAutoresizingMask(if item.switch && palette.is_some() {
-                NSAutoresizingMaskOptions::ViewMinXMargin
-            } else {
-                NSAutoresizingMaskOptions::empty()
-            });
-            check.setFrame(check_rect(cell.bounds(), item, palette.is_some()));
-            if let Some(palette) = palette {
-                check
-                    .downcast_ref::<Checkbox>()
-                    .expect("styled checkbox")
-                    .ivars()
-                    .set((palette, item.switch));
-                NSView::setNeedsDisplay(&check, true);
-            }
+            Self::sync_check(&check, cell.bounds(), item, value, palette);
         }
         let leading = leading(item, palette.is_some());
         let available = (width - leading - trailing(item, palette.is_some()) - reserved).max(0.);

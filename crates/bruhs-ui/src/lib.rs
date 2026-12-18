@@ -1,6 +1,6 @@
 //! Shared Bruhs typography, colors, rich documents and composer behavior.
-//! The `gpui` feature adds the current desktop and mobile controls.
-//! Disable default features for the independent Peel client.
+//! [controls] provides Peel components. The optional `gpui` feature adds
+//! the fallback desktop and mobile controls.
 
 #[cfg(feature = "gpui")]
 pub mod actions;
@@ -23,6 +23,7 @@ pub mod checkbox;
 pub mod clock_format;
 #[cfg(feature = "gpui")]
 pub mod composer;
+pub mod controls;
 #[cfg(feature = "gpui")]
 pub mod copy_feedback;
 #[cfg(feature = "gpui")]

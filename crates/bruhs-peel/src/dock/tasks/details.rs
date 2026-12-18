@@ -1,4 +1,6 @@
 use super::*;
+use bruhs_ui::tokens::APP_INPUT_TEXT_SIZE;
+use peel::{Rgb, TextStyle};
 
 #[derive(Clone)]
 pub(crate) enum Change {
@@ -88,21 +90,93 @@ impl Board {
     pub(super) fn details(&self, key: u64, width: f64, stacked: bool) -> View<Action> {
         let task = &self.items[self.keys.index(key).expect("loaded task index")];
         let theme = appearance::theme();
+        let prose = appearance::prose();
+        let fill = Rgb::from_hex(prose.palette.surface[2]);
+        let field_height = if stacked { 30 } else { 32 };
+        let field = |padding| ControlStyle {
+            text: TextStyle {
+                font: prose.code,
+                size: APP_INPUT_TEXT_SIZE,
+                ..theme.body
+            },
+            fill: Some(fill),
+            text_padding: Some((10, padding)),
+            ..appearance::outline(&theme, fill)
+        };
         let caption = |key: Key, text: &str| {
             label(key, text).height(18).control_style(ControlStyle {
-                text: appearance::small_label(),
+                text: TextStyle {
+                    foreground: theme.body.foreground,
+                    ..appearance::small_action()
+                },
                 ..Default::default()
             })
         };
-        let mut body = vec![row([
-            label("task-detail-heading", "Task").control_style(ControlStyle {
-                text: theme.body,
-                ..Default::default()
-            }),
-            button("task-detail-close", "Close", change(Change::Close)).width(68),
-        ])
-        .height(30)
-        .center_items()];
+        let status = task.status();
+        let set = |id, target: Status| {
+            let active = status == target;
+            let name = target.label();
+            let color = if active { theme.selection } else { fill };
+            let mut style = ControlStyle {
+                text: TextStyle {
+                    foreground: theme.heading.foreground,
+                    ..appearance::small_action()
+                },
+                accessibility_label: Some(if active {
+                    format!("Status, {name}, selected")
+                } else {
+                    format!("Set status to {name}")
+                }),
+                ..appearance::outline(&theme, color)
+            };
+            if active {
+                style.border = Some(appearance::overlay(
+                    color,
+                    Rgb::from_hex(prose.palette.accent[3]),
+                    30,
+                ));
+                style.svg = Some(appearance::icon(icons::CHECK, "").bytes);
+                style.svg_size = Some(12);
+                style.svg_spacing = 4;
+            }
+            button(id, name, edit(Edit::Set(key, target)))
+                .enabled(!active)
+                .background(color)
+                .corner_radius(style.radius)
+                .control_style(style)
+        };
+        let mut body = vec![
+            row([
+                label("task-detail-heading", "Task").control_style(ControlStyle {
+                    text: TextStyle {
+                        font: prose.strong,
+                        size: APP_INPUT_TEXT_SIZE,
+                        ..theme.body
+                    },
+                    ..Default::default()
+                }),
+                button("task-detail-close", "Close", change(Change::Close))
+                    .width(60)
+                    .height(28)
+                    .icon(appearance::icon(icons::CLOSE, "").bytes),
+            ])
+            .height(30)
+            .center_items(),
+            row([
+                set("task-backlog", Status::Backlog).flex_basis(24),
+                set("task-todo", Status::Todo),
+                set("task-progress", Status::InProgress).flex_basis(56),
+            ])
+            .gap(6)
+            .height(28),
+            row([
+                set("task-done", Status::Done),
+                set("task-cancel", Status::Canceled).flex_basis(24),
+                spacer().flex_basis(56),
+            ])
+            .gap(6)
+            .height(28),
+        ];
         if !stacked {
             body.push(caption("task-detail-title-label", "Title"));
         }
@@ -110,6 +184,8 @@ impl Board {
             input("task-detail-title", "Task title", &task.title, |s| {
                 change(Change::Title(s))
             })
+            .height(field_height)
+            .control_style(field(5))
             .on_cancel(change(Change::Close)),
         );
         if !stacked {
@@ -124,13 +200,7 @@ impl Board {
                 |s| change(Change::Description(s)),
             )
             .flex_basis(54)
-            .control_style(ControlStyle {
-                fill: Some(peel::Rgb::from_hex(appearance::prose().palette.surface[2])),
-                radius: 6,
-                text: theme.body,
-                text_padding: Some((10, 8)),
-                ..Default::default()
-            }),
+            .control_style(field(8)),
         );
         let mut meta = vec![self
             .projects
@@ -143,9 +213,11 @@ impl Board {
                 task.due_date.as_deref().unwrap_or_default(),
                 |s| change(Change::Due(s)),
             )
+            .height(field_height)
+            .control_style(field(5))
             .on_cancel(change(Change::Close)),
         );
-        body.push(row(meta).height(30).gap(6));
+        body.push(row(meta).height(field_height).center_items().gap(6));
         if !stacked {
             body.push(caption("task-detail-priority-label", "Priority"));
         }
@@ -156,66 +228,110 @@ impl Board {
             ("task-detail-medium", Priority::Medium),
             ("task-detail-low", Priority::Low),
         ];
+        let controls = appearance::controls();
         for group in choices.chunks(if width < 370. { 3 } else { 5 }) {
             body.push(
-                row(group.iter().map(|&(key, p)| {
-                    let active = p.as_str() == task.priority;
-                    let name = p.label();
-                    let b = button(key, name, change(Change::Priority(p))).control_style(
-                        ControlStyle {
-                            text: appearance::small_action(),
-                            accessibility_label: Some(format!(
-                                "Priority, {name}{}",
-                                if active { ", selected" } else { "" }
-                            )),
-                            ..Default::default()
-                        },
-                    );
-                    if active {
-                        b.background(theme.selection).corner_radius(6)
-                    } else {
-                        b
-                    }
+                row(group.iter().map(|&(key, priority)| {
+                    controls.choice(
+                        ("task-detail-priority", "Priority"),
+                        key,
+                        priority.label(),
+                        change(Change::Priority(priority)),
+                        priority.as_str() == task.priority,
+                    )
                 }))
                 .height(30)
                 .gap(2),
             );
         }
+        let delete = appearance::destructive(
+            "task-delete",
+            "Delete task",
+            edit(Edit::Remove(Remove::Task(key))),
+        );
         if stacked {
             body.push(
-                button(
-                    "task-planning",
-                    "Planning",
-                    change(Change::Plan(planning::Command::Show)),
-                )
+                row([
+                    button(
+                        "task-planning",
+                        "Planning",
+                        change(Change::Plan(planning::Command::Show)),
+                    ),
+                    delete.width(112),
+                ])
                 .height(30),
             );
+            column(body).gap(4).padding(8).background(theme.surface)
         } else {
             body.push(caption("task-planning-label", "Planning"));
             body.push(planning::fields(&task.planning));
+            body.push(spacer().height(1).background(fill));
+            body.push(delete);
+            column(body)
+                .gap(6)
+                .padding_xy(16, 12)
+                .background(theme.surface)
         }
-        let status = task.status();
-        let set = |id, name: &str, target| {
-            button(id, name, edit(Edit::Set(key, target))).enabled(status != target)
-        };
-        body.extend([
-            row([
-                set("task-todo", "Todo", Status::Todo),
-                set("task-progress", "In Progress", Status::InProgress),
-                set("task-done", "Done", Status::Done),
-            ])
-            .height(32),
-            row([
-                set("task-backlog", "Backlog", Status::Backlog),
-                set("task-cancel", "Canceled", Status::Canceled),
-                appearance::destructive(
-                    "task-delete",
-                    "Delete task",
-                    edit(Edit::Remove(Remove::Task(key))),
-                ),
-            ])
-            .height(32),
-        ]);
-        column(body).gap(4).padding(8).background(theme.surface)
     }
+}
+
+#[test]
+fn task_detail_shows_current_status_above_the_editor() {
+    use peel::{Input, Session};
+
+    let mut ui = Session::new(Sidebar::fixture(), 1280., 800.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+
+    for (width, height, selected) in [
+        (1280., 800., "task-backlog"),
+        (390., 740., "task-progress"),
+        (1280., 620., "task-cancel"),
+    ] {
+        ui.resize(width, height);
+        if selected != "task-backlog" {
+            assert!(ui.input(selected, Input::Activate));
+        }
+        let title = ui.node("task-detail-title").unwrap().bounds;
+        let close = ui.node("task-detail-close").unwrap().bounds;
+        for id in [
+            "task-backlog",
+            "task-todo",
+            "task-progress",
+            "task-done",
+            "task-cancel",
+        ] {
+            let node = ui.node(id).unwrap();
+            assert!(
+                node.bounds.y >= close.y + close.height
+                    && node.bounds.y + node.bounds.height <= title.y,
+                "status actions must sit between the header and title"
+            );
+            assert_eq!(
+                node.control
+                    .accessibility_label()
+                    .unwrap()
+                    .ends_with(", selected"),
+                id == selected
+            );
+            assert_eq!(
+                ui.backgrounds()
+                    .iter()
+                    .any(|fill| fill.bounds == node.bounds
+                        && fill.color == appearance::theme().selection),
+                id == selected
+            );
+        }
+        assert!(ui.node("task-progress").unwrap().bounds.width >= 108.);
+        let editor = ui.node("task-body").unwrap().bounds;
+        let delete = ui.node("task-delete").unwrap().bounds;
+        assert!(editor.height >= 44. && editor.y + editor.height < delete.y);
+        assert!(!ui.input(selected, Input::Activate));
+    }
+    assert!(ui.input("task-detail-close", Input::Activate));
+    assert!(ui.node("task-body").is_none());
 }

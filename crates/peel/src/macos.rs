@@ -68,6 +68,8 @@ fn dialog_key(event: &NSEvent) -> Option<DialogKey> {
     let reverse = flags.contains(NSEventModifierFlags::Shift);
     match event.keyCode() {
         48 => Some(DialogKey::Tab { reverse }),
+        123 if !reverse => Some(DialogKey::Move(Input::Left)),
+        124 if !reverse => Some(DialogKey::Move(Input::Right)),
         126 if !reverse => Some(DialogKey::Move(Input::Up)),
         125 if !reverse => Some(DialogKey::Move(Input::Down)),
         115 if !reverse => Some(DialogKey::Move(Input::Home)),
@@ -576,7 +578,8 @@ define_class!(
         #[unsafe(method_id(tableView:rowViewForRow:))]
         fn row_view(&self, table:&NSTableView, _:isize)->Option<Retained<NSTableRowView>> {
             let rows = self.ivars().rows.borrow();
-            self.ivars().theme.map(|theme| rows::row(table, theme.selection, rows.check_style.is_some()))
+            let outlined = rows.check_style.is_some() && !rows.has_check_template();
+            self.ivars().theme.map(|theme| rows::row(table, theme.selection, outlined))
         }
 
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
@@ -1117,6 +1120,8 @@ impl Mounted {
                 });
                 widget.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
                     NSTextAlignment::Center
+                } else if hints.as_ref().is_some_and(|s| s.trailing) {
+                    NSTextAlignment::Right
                 } else {
                     NSTextAlignment::Natural
                 });
@@ -1143,10 +1148,23 @@ impl Mounted {
                 Control::Button {
                     enabled,
                     icon,
+                    radio,
                     style: hints,
                     ..
                 },
             ) => {
+                widget.setRefusesFirstResponder(matches!(radio, Some((_, false))));
+                // SAFETY: AppKit owns the role constants and retains the numeric radio value.
+                unsafe {
+                    widget.setAccessibilityRole(Some(if radio.is_some() {
+                        NSAccessibilityRadioButtonRole
+                    } else {
+                        NSAccessibilityButtonRole
+                    }));
+                    let value = radio
+                        .map(|(_, selected)| objc2_foundation::NSNumber::numberWithBool(selected));
+                    widget.setAccessibilityValue(value.as_deref().map(|v| v.as_ref()));
+                }
                 let image = if let Some(bytes) = icon {
                     style::template(bytes)
                 } else {
@@ -1416,7 +1434,7 @@ impl<M: App> Host<M> {
                 let control = &self.mounted[node.key];
                 let view = control.responder();
                 let focusable = match &control.widget {
-                    Widget::Button(button) => button.isEnabled(),
+                    Widget::Button(button) => button.isEnabled() && !button.refusesFirstResponder(),
                     _ => view.acceptsFirstResponder(),
                 };
                 focusable.then_some(view)
@@ -1461,8 +1479,13 @@ impl<M: App> Host<M> {
         };
         match key {
             DialogKey::Move(direction) => {
+                let revision = self.ui.revision();
                 if !self.ui.input(id, direction) {
                     return false;
+                }
+                if self.ui.revision() != revision {
+                    self.sync(false);
+                    return true;
                 }
                 self.ui
                     .take_focus()

@@ -228,6 +228,7 @@ pub enum Control<A> {
         digit: Option<char>,
         access_key: Option<(Key, char)>,
         focus_group: Option<Key>,
+        radio: Option<(Key, bool)>,
         icon: Option<&'static [u8]>,
         action: A,
         enabled: bool,
@@ -324,6 +325,7 @@ impl<A> Control<A> {
                 Self::Button {
                     title,
                     enabled,
+                    radio,
                     style,
                     icon,
                     ..
@@ -331,11 +333,12 @@ impl<A> Control<A> {
                 Self::Button {
                     title: t,
                     enabled: e,
+                    radio: r,
                     style: s,
                     icon: i,
                     ..
                 },
-            ) => enabled == e && title == t && style == s && icon == i,
+            ) => enabled == e && radio == r && title == t && style == s && icon == i,
             _ => false,
         }
     }
@@ -720,6 +723,7 @@ pub fn button<A>(key: Key, title: impl Into<Caption>, action: A) -> View<A> {
             digit: None,
             access_key: None,
             focus_group: None,
+            radio: None,
             icon: None,
             action,
             enabled: true,
@@ -1313,6 +1317,16 @@ impl<A> View<A> {
             panic!("access_key requires a button")
         };
         *access_key = Some((group, letter.to_ascii_lowercase()));
+        self
+    }
+
+    /// A mutually exclusive choice. Left and Right wrap through the enabled
+    /// buttons in view order. Home and End select the first and last choices.
+    pub fn radio_group(mut self, group: Key, selected: bool) -> Self {
+        let Kind::Leaf(_, Control::Button { radio, .. }) = &mut self.kind else {
+            panic!("radio_group requires a button")
+        };
+        *radio = Some((group, selected));
         self
     }
 

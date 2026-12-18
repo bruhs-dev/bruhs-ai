@@ -289,6 +289,43 @@ fn check() {
     send_key(&window, "\u{f701}", 125, Mod::Function);
     enter(&window);
     assert!(find_control(&window, "draft").is_none());
+    let due = control(&window, "task-column-due")
+        .downcast::<NSTextField>()
+        .expect("due heading");
+    assert_eq!(
+        due.alignment(),
+        objc2_app_kit::NSTextAlignment::Right,
+        "Due must align with the date column"
+    );
+    let list = control(&window, "task-mode-list");
+    let radio = |button: &objc2_app_kit::NSView| {
+        use objc2_app_kit::NSAccessibility;
+        assert_eq!(
+            button.accessibilityRole().expect("role").to_string(),
+            "AXRadioButton"
+        );
+        button
+            .accessibilityValue()
+            .expect("selection")
+            .downcast::<objc2_foundation::NSNumber>()
+            .expect("numeric selection")
+            .boolValue()
+    };
+    assert!(radio(&list));
+    assert!(window.makeFirstResponder(Some(&list)));
+    send_key(&window, "\u{f703}", 124, Mod::Function);
+    assert!(
+        find_control(&window, "board-new-todo").is_some(),
+        "right arrow did not open Board"
+    );
+    let board = control(&window, "task-mode-board");
+    assert!(radio(&board));
+    assert!(!radio(&list));
+    assert!(window.firstResponder().as_deref() == Some(&*board));
+    send_key(&window, "\u{f703}", 124, Mod::Function);
+    assert!(window.firstResponder().as_deref() == Some(&*list));
+    control(&window, "task-empty");
+    println!("AppKit task mode arrow selection, focus and wrapping passed");
     press(&window, "task-folder");
     control(&window, "project-filter");
     press(&window, "cancel-project");
@@ -308,7 +345,19 @@ fn check() {
     unsafe {
         input.insertText_replacementRange(&NSString::from_str("Review"), NSRange::new(0, 0));
     }
-    press(&window, "task-priority-low");
+    let todo = control(&window, "new-todo");
+    assert!(window.makeFirstResponder(Some(&todo)));
+    send_key(&window, "\t", 48, Mod::empty());
+    let priority = control(&window, "task-priority-none");
+    assert!(
+        window.firstResponder().as_deref() == Some(&*priority),
+        "Tab must skip the remaining status choices"
+    );
+    send_key(&window, "\u{f702}", 123, Mod::Function);
+    assert!(radio(&control(&window, "task-priority-low")));
+    send_key(&window, "\t", 48, Mod::Shift);
+    assert!(window.firstResponder().as_deref() == Some(&*todo));
+    println!("AppKit task dialog Tab, Shift-Tab and priority selection passed");
     press(&window, "new-task-project");
     control(&window, "task-project-options");
     press(&window, "task-project-cancel");
@@ -397,6 +446,45 @@ fn check() {
         );
     }
     assert!(count >= 2);
+    let task_check = |state, toggle: bool| {
+        let cell = list
+            .viewAtColumn_row_makeIfNecessary(0, 0, true)
+            .expect("task cell");
+        let fields = cell.subviews().to_vec();
+        let checkbox = fields
+            .iter()
+            .find_map(|view| view.downcast_ref::<objc2_app_kit::NSButton>())
+            .expect("task checkbox");
+        assert_eq!(checkbox.state(), state);
+        let title = fields
+            .iter()
+            .filter_map(|v| v.downcast_ref::<NSTextField>())
+            .find(|field| field.stringValue().to_string() == "Review")
+            .expect("task title")
+            .attributedStringValue();
+        // SAFETY: The nonempty fixture title has a valid character at index zero.
+        let struck = unsafe {
+            title.attribute_atIndex_effectiveRange(
+                objc2_app_kit::NSStrikethroughStyleAttributeName,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(
+            struck.is_some(),
+            state == objc2_app_kit::NSControlStateValueOn,
+            "task title must reflect completion"
+        );
+        if toggle {
+            // SAFETY: The live row retains this native checkbox and its mounted table target.
+            unsafe { checkbox.performClick(None) };
+        }
+    };
+    task_check(objc2_app_kit::NSControlStateValueOff, true);
+    assert_eq!(task_totals(), "All tasks");
+    task_check(objc2_app_kit::NSControlStateValueOn, true);
+    task_check(objc2_app_kit::NSControlStateValueOff, false);
+    assert_eq!(task_totals(), "All tasks  1");
     press(&window, "task-mode-board");
     let todo = control(&window, "board-todo");
     assert!(
@@ -608,7 +696,16 @@ fn check() {
         "Focus: Write the brief"
     );
     println!("AppKit narrow Day agenda and wider time grid passed");
-    press(&window, "calendar-month");
+    let day = control(&window, "calendar-day");
+    assert!(window.makeFirstResponder(Some(&day)));
+    send_key(&window, "\u{f72b}", 119, Mod::Function);
+    let month = control(&window, "calendar-month");
+    assert!(radio(&month));
+    assert!(window.firstResponder().as_deref() == Some(&*month));
+    send_key(&window, "\u{f729}", 115, Mod::Function);
+    assert!(radio(&day));
+    send_key(&window, "\u{f702}", 123, Mod::Function);
+    assert!(radio(&month));
     let compact = find_control(&window, "calendar-planning").is_some();
     if compact {
         press(&window, "calendar-planning");
@@ -682,7 +779,11 @@ fn check() {
     }
     press(&window, "agenda-save");
     assert!(find_control(&window, "agenda-empty").is_none());
-    press(&window, "agenda-chat");
+    press(&window, "apps");
+    for _ in 0..3 {
+        send_key(&window, "\u{f700}", 126, Mod::Function);
+    }
+    enter(&window);
     assert_eq!(draft(&window), restored);
     assert_eq!(text.selectedRange(), selected, "return from meeting notes");
     press(&window, "usage");

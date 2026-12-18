@@ -55,7 +55,7 @@ fn paint(storage: &NSTextStorage, range: NSRange, style: TextStyle) {
 type Attributes = objc2_foundation::NSDictionary<NSString, objc2::runtime::AnyObject>;
 
 #[cfg(target_os = "macos")]
-fn attributes(style: TextStyle) -> objc2::rc::Retained<Attributes> {
+pub(super) fn attributes(style: TextStyle) -> objc2::rc::Retained<Attributes> {
     let face = font(style);
     let ink = style.foreground.map_or_else(default_color, color);
     let background = style.background.map(color);

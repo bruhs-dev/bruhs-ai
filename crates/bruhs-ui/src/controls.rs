@@ -1,0 +1,184 @@
+//! Shared Bruhs controls for Peel. The caller owns actions and selection.
+
+use crate::{text::Prose, tokens};
+use peel::{button, column, label, row, ControlStyle, Key, Rgb, TextStyle, View};
+
+#[derive(Clone, Copy)]
+pub struct Controls {
+    pub prose: Prose,
+    pub theme: peel::Theme,
+    pub small: TextStyle,
+}
+
+#[derive(Clone, Copy)]
+pub enum ButtonStyle {
+    Ghost,
+    Outline,
+    Soft,
+}
+
+impl Controls {
+    pub fn button<A>(
+        &self,
+        key: Key,
+        title: &str,
+        action: A,
+        variant: ButtonStyle,
+        surface: Rgb,
+    ) -> View<A> {
+        let p = self.prose.palette;
+        let ink = Rgb::from_hex(p.text[0]);
+        let (foreground, fill, border) = match variant {
+            ButtonStyle::Ghost => (ink, None, None),
+            ButtonStyle::Outline => (ink, None, Some(overlay(surface, ink, 15))),
+            ButtonStyle::Soft => {
+                let tint = overlay(
+                    surface,
+                    Rgb::from_hex(p.accent[4]),
+                    if self.theme.dark { 16 } else { 14 },
+                );
+                (
+                    Rgb::from_hex(p.accent[1]),
+                    Some(tint),
+                    Some(overlay(tint, Rgb::from_hex(p.accent[3]), 20)),
+                )
+            }
+        };
+        let control = button(key, title, action).control_style(ControlStyle {
+            text: TextStyle {
+                font: self.prose.strong,
+                foreground: Some(foreground),
+                ..self.prose.body
+            },
+            radius: 8,
+            border,
+            ..Default::default()
+        });
+        match fill {
+            Some(color) => control.background(color).corner_radius(8),
+            None => control,
+        }
+    }
+
+    /// A compact choice in a group which may wrap onto more than one row.
+    pub fn choice<A>(
+        &self,
+        (group, purpose): (Key, &str),
+        key: Key,
+        title: &str,
+        action: A,
+        selected: bool,
+    ) -> View<A> {
+        let choice = button(key, title, action)
+            .radio_group(group, selected)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: if selected {
+                        self.theme.heading.foreground
+                    } else {
+                        self.theme.body.foreground
+                    },
+                    ..self.small
+                },
+                accessibility_label: Some(if selected {
+                    format!("{purpose}, {title}, selected")
+                } else {
+                    format!("{purpose}, {title}")
+                }),
+                ..Default::default()
+            });
+        if selected {
+            choice.background(self.theme.selection).corner_radius(6)
+        } else {
+            choice
+        }
+    }
+
+    /// One persistent group key and one stable key per mutually exclusive choice.
+    pub fn segmented<A, const N: usize>(
+        &self,
+        group: Key,
+        surface: Rgb,
+        choices: [(Key, &str, A, bool); N],
+    ) -> View<A> {
+        let p = self.prose.palette;
+        let ink = Rgb::from_hex(p.text[0]);
+        let track = overlay(surface, ink, if self.theme.dark { 5 } else { 4 });
+        let items = choices.map(|(key, title, action, selected)| {
+            let choice = button(key, title, action)
+                .radio_group(group, selected)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        font: self.prose.strong,
+                        foreground: Some(if selected {
+                            ink
+                        } else {
+                            Rgb::from_hex(p.text[3])
+                        }),
+                        ..self.prose.body
+                    },
+                    ..Default::default()
+                })
+                .fill_height();
+            if selected {
+                choice
+                    .background(Rgb::from_hex(p.surface[3]))
+                    .corner_radius(tokens::TAB_RADIUS)
+            } else {
+                choice
+            }
+        });
+        column([row(items)
+            .padding(tokens::SEGMENT_INSET)
+            .gap(4)
+            .background(track)
+            .corner_radius(tokens::SEGMENT_RADIUS - 1)])
+        .height(tokens::CONTROL_HEIGHT)
+        .padding(1)
+        .background(overlay(track, ink, 10))
+        .corner_radius(tokens::SEGMENT_RADIUS)
+    }
+
+    /// A centered heading with optional supporting text and an action of its own width.
+    pub fn empty_state<A>(
+        &self,
+        heading: (Key, &str),
+        description: Option<(Key, &str)>,
+        action: Option<View<A>>,
+    ) -> View<A> {
+        let line = |(key, title): (Key, &str), primary| {
+            label(key, title).height(20).control_style(ControlStyle {
+                centered: true,
+                text: TextStyle {
+                    font: if primary {
+                        self.prose.strong
+                    } else {
+                        self.prose.code
+                    },
+                    foreground: Some(Rgb::from_hex(
+                        self.prose.palette.text[if primary { 0 } else { 3 }],
+                    )),
+                    ..self.prose.body
+                },
+                ..Default::default()
+            })
+        };
+        let title = line(heading, true);
+        let description = description
+            .filter(|(_, text)| !text.is_empty())
+            .map(|text| line(text, false));
+        column(std::iter::once(title).chain(description).chain(action))
+            .gap(tokens::EMPTY_STATE_GAP)
+            .center_items()
+    }
+}
+
+/// Composite a translucent theme color over an opaque native surface.
+pub fn overlay(Rgb(r, g, b): Rgb, Rgb(x, y, z): Rgb, percent: u8) -> Rgb {
+    let alpha = u16::from(percent.min(100));
+    let blend = |a, b| {
+        u8::try_from((u16::from(a) * (100 - alpha) + u16::from(b) * alpha + 50) / 100)
+            .expect("a weighted average of two channels fits u8")
+    };
+    Rgb(blend(r, x), blend(g, y), blend(b, z))
+}

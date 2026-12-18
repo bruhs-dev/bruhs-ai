@@ -159,3 +159,29 @@ fn canceled_task_link_opens_even_without_a_board_column() {
     assert_eq!(text(&ui, "task-body"), "Task two");
     assert_eq!(ui.model().0.dock.board.mode(), TaskViewMode::Board);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn task_list_retains_its_columns_when_empty_and_switches_to_board() {
+    let mut ui = visit(|app, cx| {
+        app.dock.board = Board::default();
+        app.dock.board.set_mode(TaskViewMode::List);
+        app.show_tasks(cx);
+    });
+    ui.resize(1280., 900.);
+    let title = ui
+        .node("task-column-title")
+        .expect("missing task list header");
+    assert_eq!(title.control.name(), "Title");
+    assert!(title.bounds.y > ui.node("tasks-heading").unwrap().bounds.y);
+    assert!(title.bounds.y < ui.node("task-empty").unwrap().bounds.y);
+    assert!(
+        ui.node("task-column-priority").unwrap().bounds.x
+            < ui.node("task-column-due").unwrap().bounds.x
+    );
+    assert!(ui.input("task-mode-board", Input::Activate));
+    assert!(ui.node("task-column-title").is_none());
+    assert!(ui.input("task-mode-list", Input::Activate));
+    assert!(ui.input("task-empty-new", Input::Activate));
+    assert!(ui.node("task-title").is_some());
+}

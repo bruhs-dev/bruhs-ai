@@ -15,7 +15,7 @@ use windows_sys::{
         Graphics::Gdi::InvalidateRect,
         System::{
             LibraryLoader::GetModuleHandleW,
-            SystemServices::{SS_CENTER, SS_NOPREFIX},
+            SystemServices::{SS_CENTER, SS_NOPREFIX, SS_RIGHT},
         },
         UI::{
             Controls::*,
@@ -594,7 +594,7 @@ unsafe extern "system" fn subclass(
 }
 
 pub(super) struct Mounted {
-    centered_label: bool,
+    label_alignment: u32,
     pub hit_area: bool,
     scrollbar: bool,
     presentation: Option<u64>,
@@ -635,6 +635,14 @@ fn source(value: &str) -> String {
     value.replace("\r\n", "\n")
 }
 
+fn label_alignment<A>(control: &Control<A>) -> u32 {
+    match control {
+        Control::Label { style: Some(s), .. } if s.centered => SS_CENTER,
+        Control::Label { style: Some(s), .. } if s.trailing => SS_RIGHT,
+        _ => 0,
+    }
+}
+
 impl Mounted {
     pub fn new<A>(parent: HWND, control: &Control<A>) -> io::Result<Self> {
         let layer = match control {
@@ -644,7 +652,7 @@ impl Mounted {
             } => Some(super::drawing::Layer::new(&layer.drawing)?),
             _ => None,
         };
-        let centered_label = matches!(control, Control::Label { style: Some(s), .. } if s.centered);
+        let label_alignment = label_alignment(control);
         let (class, bits, sub) = match control {
             Control::Divider { .. } => (w!("STATIC"), 0, DIVIDER),
             Control::Canvas {
@@ -652,7 +660,7 @@ impl Mounted {
             } => (w!("STATIC"), 0x100, DRAWING),
             Control::Canvas { .. } => (w!("STATIC"), 0, CANVAS),
             Control::Label { .. } => {
-                let style = SS_NOPREFIX | if centered_label { SS_CENTER } else { 0 };
+                let style = SS_NOPREFIX | label_alignment;
                 (w!("STATIC"), i32::try_from(style).expect("label style"), 0)
             }
             Control::Button { range, .. } => (
@@ -731,7 +739,7 @@ impl Mounted {
         }
         let mounted = Self {
             layer,
-            centered_label,
+            label_alignment,
             hit_area: control.hit_label().is_some(),
             scrollbar: control.is_scrollbar(),
             range: matches!(sub, RANGE | SCROLLBAR),
@@ -779,9 +787,7 @@ impl Mounted {
             && self.range == matches!(control, Control::Button { range: Some(_), .. })
             && match control {
                 Control::Canvas { drawing, .. } => self.layer.is_some() == drawing.is_some(),
-                Control::Label { style, .. } => {
-                    style.as_ref().is_some_and(|s| s.centered) == self.centered_label
-                }
+                Control::Label { .. } => label_alignment(control) == self.label_alignment,
                 Control::List {
                     check,
                     transfer,
@@ -847,6 +853,8 @@ impl Mounted {
         match (self.role, key) {
             (Role::Button | Role::Editor, VK_UP) if unmodified() => Some(Input::Up),
             (Role::Button | Role::Editor, VK_DOWN) if unmodified() => Some(Input::Down),
+            (Role::Button, VK_LEFT) if unmodified() => Some(Input::Left),
+            (Role::Button, VK_RIGHT) if unmodified() => Some(Input::Right),
             (Role::Button, VK_HOME) if unmodified() => Some(Input::Home),
             (Role::Button, VK_END) if unmodified() => Some(Input::End),
             (Role::List, VK_UP) if self.wrap && unmodified() => Some(Input::Up),
@@ -958,10 +966,25 @@ impl Mounted {
                 }
             }
             Control::Label { text, .. } => set(text),
-            Control::Button { title, enabled, .. } => {
+            Control::Button {
+                title,
+                enabled,
+                radio,
+                ..
+            } => {
                 set(node.control.hit_label().unwrap_or(title));
-                // SAFETY: Only the mounted button is enabled or disabled.
+                // SAFETY: This thread owns the mounted button. Only the tab stop bit changes.
                 unsafe {
+                    let flags = GetWindowLongW(hwnd, GWL_STYLE);
+                    let tab = WS_TABSTOP.cast_signed();
+                    let next = if matches!(radio, Some((_, false))) {
+                        flags & !tab
+                    } else {
+                        flags | tab
+                    };
+                    if flags != next {
+                        SetWindowLongW(hwnd, GWL_STYLE, next);
+                    }
                     EnableWindow(hwnd, (*enabled).into());
                     if self.hit_area {
                         InvalidateRect(hwnd, null(), 0);

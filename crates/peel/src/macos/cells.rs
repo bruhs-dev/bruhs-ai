@@ -21,8 +21,14 @@ pub(super) fn render(
     item: &crate::Item,
     theme: Theme,
     height: u16,
+    target: &Target,
+    palette: Option<crate::CheckStyle>,
 ) -> Option<Retained<NSView>> {
-    let key = objc2_foundation::ns_string!("PeelTemplateCell");
+    let key = match (item.checked, palette) {
+        (Some(_), Some(_)) => objc2_foundation::ns_string!("PeelStyledCheckTemplate"),
+        (Some(_), None) => objc2_foundation::ns_string!("PeelCheckTemplate"),
+        _ => objc2_foundation::ns_string!("PeelTemplateCell"),
+    };
     let mtm = table.mtm();
     let width = table.tableColumns().objectAtIndex(0).width();
     let height = f64::from(height);
@@ -34,20 +40,39 @@ pub(super) fn render(
         } else {
             let view: Retained<Cell> = msg_send![super(Cell::alloc(mtm).set_ivars(RefCell::default())),initWithFrame:frame];
             view.setIdentifier(Some(key));
-            view.setAccessibilityElement(true);
-            view.setAccessibilityRole(Some(NSAccessibilityStaticTextRole));
+            if item.checked.is_some() {
+                view.addSubview(&target.make_check(palette, false));
+            } else {
+                view.setAccessibilityElement(true);
+                view.setAccessibilityRole(Some(NSAccessibilityStaticTextRole));
+            }
             view
         }
     };
     cell.setFrameSize(frame.size);
     cell.setAccessibilityLabel(Some(&NSString::from_str(&item.display_text(", "))));
     let mut old = cell.subviews().to_vec().into_iter();
+    let inset = if let Some(value) = item.checked {
+        let check = old
+            .next()
+            .expect("checked cell")
+            .downcast::<NSButton>()
+            .expect("checkbox");
+        Target::sync_check(&check, cell.bounds(), item, value, palette);
+        if item.check_label.is_none() {
+            check.setAccessibilityLabel(cell.accessibilityLabel().as_deref());
+        }
+        super::rows::LEADING + super::rows::CHECK + f64::from(item.indent)
+    } else {
+        0.
+    };
     let mut fills = cell.ivars().borrow_mut();
     fills.clear();
     let mut supported = true;
     layout.place(
         crate::Rect {
-            width: (width - super::rows::SCROLLER_INSET).max(0.),
+            x: inset,
+            width: (width - super::rows::SCROLLER_INSET - inset).max(0.),
             height,
             ..Default::default()
         },
@@ -95,6 +120,8 @@ pub(super) fn render(
             label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
             label.setAlignment(if hints.as_ref().is_some_and(|s| s.centered) {
                 NSTextAlignment::Center
+            } else if hints.as_ref().is_some_and(|s| s.trailing) {
+                NSTextAlignment::Right
             } else {
                 NSTextAlignment::Natural
             });
@@ -105,7 +132,26 @@ pub(super) fn render(
                     .map(style::color)
                     .as_deref(),
             );
-            label.setStringValue(&NSString::from_str(&text));
+            let value = NSString::from_str(&text);
+            if font.strikethrough || font.underline || font.background.is_some() {
+                use objc2::AnyThread;
+                use objc2_foundation::NSAttributedString;
+                let attrs = apple_text::attributes(crate::TextStyle {
+                    foreground: font.foreground.or(theme.body.foreground),
+                    ..font
+                });
+                // SAFETY: The attributes use AppKit keys with their corresponding native objects.
+                let decorated = unsafe {
+                    NSAttributedString::initWithString_attributes(
+                        NSAttributedString::alloc(),
+                        &value,
+                        Some(&attrs),
+                    )
+                };
+                label.setAttributedStringValue(&decorated);
+            } else {
+                label.setStringValue(&value);
+            }
             label.setFrame(NSRect::new(
                 NSPoint::new(b.x, height - b.y - b.height),
                 NSSize::new(b.width, b.height),

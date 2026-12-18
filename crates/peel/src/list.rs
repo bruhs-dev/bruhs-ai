@@ -306,7 +306,7 @@ impl Rows {
 
     /// UIKit requests a passive layout of labels and images for visible rows.
     /// AppKit supports fixed-height label layouts with painted backgrounds.
-    /// Checked AppKit cells retain their native checkbox and text layout.
+    /// Checked AppKit rows reserve a leading native checkbox beside the template.
     /// The item remains the single accessibility and activation target and
     /// provides the text fallback on platforms without custom cells.
     pub fn with_cells(
@@ -379,6 +379,11 @@ impl Rows {
     /// Buttons configured for this snapshot, in leading to trailing order.
     pub fn buttons(&self) -> &[RowButton] {
         &self.data.buttons
+    }
+
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn has_check_template(&self) -> bool {
+        self.data.checkable && self.fixed_cell_height().is_some()
     }
 
     pub fn has_details(&self) -> bool {

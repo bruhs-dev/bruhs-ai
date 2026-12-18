@@ -39,12 +39,24 @@ fn centered(key: Key, text: impl Into<peel::Caption>) -> View<Action> {
 }
 
 fn tabs(meetings: bool) -> View<Action> {
-    row([
-        tab("agenda-calendar", "Calendar", Edit::Calendar, !meetings),
-        tab("agenda-meetings", "Meetings", Edit::Meetings, meetings),
-    ])
-    .gap(2)
-    .height(32)
+    appearance::controls().segmented(
+        "agenda-pages",
+        appearance::theme().surface,
+        [
+            (
+                "agenda-calendar",
+                "Calendar",
+                edit(Edit::Calendar),
+                !meetings,
+            ),
+            (
+                "agenda-meetings",
+                "Meetings",
+                edit(Edit::Meetings),
+                meetings,
+            ),
+        ],
+    )
 }
 
 fn tab(key: Key, title: &str, event: Edit, active: bool) -> View<Action> {
@@ -203,20 +215,47 @@ impl Agenda {
     }
     fn controls(&self) -> View<Action> {
         row([
-            button("calendar-prev", "‹", edit(Edit::Shift(-1))).width(30),
-            button("calendar-today", "Today", edit(Edit::Today)).width(64),
-            button("calendar-next", "›", edit(Edit::Shift(1))).width(30),
+            appearance::controls()
+                .button(
+                    "calendar-prev",
+                    "‹",
+                    edit(Edit::Shift(-1)),
+                    bruhs_ui::controls::ButtonStyle::Ghost,
+                    appearance::theme().window,
+                )
+                .width(30),
+            appearance::controls()
+                .button(
+                    "calendar-today",
+                    "Today",
+                    edit(Edit::Today),
+                    bruhs_ui::controls::ButtonStyle::Ghost,
+                    appearance::theme().window,
+                )
+                .width(64),
+            appearance::controls()
+                .button(
+                    "calendar-next",
+                    "›",
+                    edit(Edit::Shift(1)),
+                    bruhs_ui::controls::ButtonStyle::Ghost,
+                    appearance::theme().window,
+                )
+                .width(30),
         ])
         .gap(2)
     }
     fn modes(&self) -> View<Action> {
-        row([
-            ("calendar-day", Mode::Day),
-            ("calendar-week", Mode::Week),
-            ("calendar-month", Mode::Month),
-        ]
-        .map(|(key, mode)| tab(key, mode.label(), Edit::Mode(mode), mode == self.mode)))
-        .gap(2)
+        appearance::controls().segmented(
+            "calendar-modes",
+            appearance::theme().window,
+            [
+                ("calendar-day", Mode::Day),
+                ("calendar-week", Mode::Week),
+                ("calendar-month", Mode::Month),
+            ]
+            .map(|(key, mode)| (key, mode.label(), edit(Edit::Mode(mode)), mode == self.mode)),
+        )
     }
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         if self.drawer {
@@ -398,9 +437,25 @@ impl Sidebar {
             let shown = a.browsing.unwrap_or(a.anchor);
             body.push(
                 row([
-                    button("mini-prev", "‹", edit(Edit::Browse(-1))).width(26),
+                    appearance::controls()
+                        .button(
+                            "mini-prev",
+                            "‹",
+                            edit(Edit::Browse(-1)),
+                            bruhs_ui::controls::ButtonStyle::Ghost,
+                            appearance::theme().window,
+                        )
+                        .width(26),
                     centered("mini-month", shown.format("%B %Y").to_string()),
-                    button("mini-next", "›", edit(Edit::Browse(1))).width(26),
+                    appearance::controls()
+                        .button(
+                            "mini-next",
+                            "›",
+                            edit(Edit::Browse(1)),
+                            bruhs_ui::controls::ButtonStyle::Ghost,
+                            appearance::theme().window,
+                        )
+                        .width(26),
                 ])
                 .center_items()
                 .height(26),
@@ -465,7 +520,9 @@ impl Sidebar {
             }
         }
         body.push(spacer());
-        body.push(button("agenda-chat", "Chat", action(Event::Chat)).height(30));
+        if !cfg!(target_os = "macos") {
+            body.push(button("agenda-chat", "Chat", action(Event::Chat)).height(30));
+        }
         column(body).gap(6)
     }
     pub(crate) fn prepare_calendar(&mut self, bounds: Rect) {
@@ -520,7 +577,12 @@ impl Sidebar {
         };
         let mut header = vec![
             self.dock_back(compact),
-            label("agenda-heading-page", title).width(if wide { 194 } else { 142 }),
+            label("agenda-heading-page", title)
+                .control_style(ControlStyle {
+                    text: appearance::theme().body,
+                    ..Default::default()
+                })
+                .width(if wide { 144 } else { 142 }),
         ];
         if wide && !meetings {
             header.push(a.controls().width(128));
@@ -561,14 +623,16 @@ impl Sidebar {
             header.push(a.modes().width(204));
         }
         header.push(
-            button(
-                "agenda-new",
-                if meetings { "New note" } else { "+ New event" },
-                edit(Edit::New),
-            )
-            .width(119)
-            .background(appearance::theme().selection)
-            .corner_radius(7),
+            appearance::controls()
+                .button(
+                    "agenda-new",
+                    if meetings { "New note" } else { "+ New event" },
+                    edit(Edit::New),
+                    bruhs_ui::controls::ButtonStyle::Soft,
+                    appearance::theme().window,
+                )
+                .width(119)
+                .height(28),
         );
         let bar = row(header).gap(6).center_items();
         let mut body = vec![if wide {

@@ -553,13 +553,16 @@ impl<M: App> Host<M> {
                 if control.role != crate::Role::Button {
                     return None;
                 }
+                let revision = self.session.revision();
                 if !self.session.input(key, control.keystroke(u32::from(code))?) {
                     return None;
                 }
-                let target = self.controls.get(self.session.take_focus()?)?;
-                // SAFETY: The focus target is a mounted button belonging to this window.
-                unsafe { SetFocus(target.hwnd) };
-                return Some(0);
+                if revision == self.session.revision() {
+                    let target = self.controls.get(self.session.take_focus()?)?;
+                    // SAFETY: The focus target is a mounted button belonging to this window.
+                    unsafe { SetFocus(target.hwnd) };
+                    return Some(0);
+                }
             }
             Event::Command(hwnd, _) | Event::Key(hwnd, _) => {
                 let (&key, control) = self.controls.iter().find(|(_, c)| c.hwnd == hwnd)?;
@@ -945,7 +948,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
                             VK_ESCAPE if !controls::composing(msg.hwnd) => {
                                 send(Event::Key(msg.hwnd, u32::from(code))).is_some()
                             }
-                            VK_UP | VK_DOWN | VK_HOME | VK_END => {
+                            VK_UP | VK_DOWN | VK_HOME | VK_END | VK_LEFT | VK_RIGHT => {
                                 send(Event::Move(msg.hwnd, code)).is_some()
                             }
                             _ => false,

@@ -293,6 +293,7 @@ impl<M: App> Host<M> {
                 else {
                     return false;
                 };
+                let revision = self.session.revision();
                 let role = self.session.node(key).map(|n| n.control.role());
                 if !matches!(role, Some(crate::Role::Button | crate::Role::Editor))
                     || focused.composing()
@@ -300,7 +301,7 @@ impl<M: App> Host<M> {
                 {
                     return false;
                 }
-                if role == Some(crate::Role::Button) {
+                if role == Some(crate::Role::Button) && self.session.revision() == revision {
                     if let Some(target) =
                         self.session.take_focus().and_then(|k| self.mounted.get(k))
                     {
@@ -598,6 +599,8 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
             send(Event::Move(match event.keyval() {
                 constants::Up => Input::Up,
                 constants::Down => Input::Down,
+                constants::Left => Input::Left,
+                constants::Right => Input::Right,
                 constants::Home => Input::Home,
                 constants::End => Input::End,
                 _ => return false,

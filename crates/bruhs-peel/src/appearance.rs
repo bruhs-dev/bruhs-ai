@@ -172,14 +172,14 @@ pub fn icon(path: &str, alt: &'static str) -> peel::SvgIcon {
     }
 }
 
-/// Composite a translucent theme color over an opaque native surface.
-pub fn overlay(Rgb(r, g, b): Rgb, Rgb(x, y, z): Rgb, percent: u8) -> Rgb {
-    let alpha = u16::from(percent.min(100));
-    let blend = |a, b| {
-        u8::try_from((u16::from(a) * (100 - alpha) + u16::from(b) * alpha + 50) / 100)
-            .expect("a weighted average of two channels fits u8")
-    };
-    Rgb(blend(r, x), blend(g, y), blend(b, z))
+pub use bruhs_ui::controls::overlay;
+
+pub(crate) fn controls() -> bruhs_ui::controls::Controls {
+    bruhs_ui::controls::Controls {
+        prose: prose(),
+        theme: theme(),
+        small: small_action(),
+    }
 }
 
 pub(crate) fn destructive<A>(key: peel::Key, label: &str, action: A) -> peel::View<A> {

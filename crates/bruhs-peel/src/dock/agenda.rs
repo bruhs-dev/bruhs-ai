@@ -712,7 +712,14 @@ impl Sidebar {
                 return self.change_day_plan(command, cx);
             }
             Edit::Calendar | Edit::Meetings => {
-                return self.show_agenda(matches!(cmd, Edit::Meetings), false, cx)
+                let meetings = matches!(cmd, Edit::Meetings);
+                self.show_agenda(meetings, false, cx);
+                cx.focus(if meetings {
+                    "agenda-meetings"
+                } else {
+                    "agenda-calendar"
+                });
+                return;
             }
             Edit::New => {
                 let form = if meetings {

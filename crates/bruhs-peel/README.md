@@ -12,6 +12,14 @@ to pick up changes. The imported workspace reader keeps its own palette
 and defaults to dark Bruhs if the copy has no appearance. Use the GPUI
 fallback for custom palettes, contrast adjustments and live system changes.
 
+## Shared controls
+
+Tasks and Agenda use [Bruhs controls](../bruhs-ui/src/controls.rs) for view
+switches, buttons and empty states. Use `appearance::controls()` to pick up
+the current window’s colors and typography. The screen supplies stable keys,
+selection and actions. Peel handles keyboard navigation and native focus.
+The optional GPUI controls use the same sizing tokens.
+
 ## Run the trial
 
 On desktop, run `cargo run -p bruhs-peel`. Search for `101: café` and press Return.
@@ -45,7 +53,10 @@ title, description, priority, due date and status in place. Changes apply as
 you edit. Closing the details keeps your edits. The editor stays open if
 the new title stops matching a search. Use the checkbox in **List** to complete a task.
 Choose **Board** to group work by status or **List**
-to see every task, including canceled items. The board uses four columns
+to see every task, including canceled items. On desktop, use Left and Right
+to cycle through a focused view switch, or Home and End to select its first
+and last options. In the new task dialog, Tab moves between groups and
+the arrows change the value. The board uses four columns
 in a wide window and two rows of columns when space is tight. Change
 a card's status through its details or drag its title to a column, including
 an empty column's heading. Escape cancels a drag. Dropping on **Done** moves

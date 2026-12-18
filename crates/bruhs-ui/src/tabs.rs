@@ -19,10 +19,10 @@ use gpui::{
 };
 
 /// The segmented track's corners (`radius-grape`).
-const SEGMENTED_RADIUS_PX: f32 = 8.0;
+const SEGMENTED_RADIUS_PX: f32 = crate::tokens::SEGMENT_RADIUS as f32;
 /// A segmented item's and a text tab's corners (`radius-seed`): the focus
 /// ring follows them.
-const TRIGGER_RADIUS_PX: f32 = 4.0;
+const TRIGGER_RADIUS_PX: f32 = crate::tokens::TAB_RADIUS as f32;
 /// The web's 14px tab labels, one step down for desktop density.
 const TAB_TEXT_SIZE_PX: f32 = theme::APP_UI_TEXT_SIZE_PX;
 /// Space between text tabs (web `gap: --spacing(5)`).
@@ -33,7 +33,7 @@ const LINE_TAB_PADDING_X_PX: f32 = 2.0;
 const LINE_TAB_MARK_PX: f32 = 2.0;
 /// Inside the segmented track's 1px ring (`padding: --spacing(1)`): with
 /// 24px items the track is a whole 32px control.
-const SEGMENTED_INSET_PX: f32 = 3.0;
+const SEGMENTED_INSET_PX: f32 = crate::tokens::SEGMENT_INSET as f32;
 /// A segmented item's side padding. The theme's 12px is for 14px words on
 /// a 41px track; the desktop's 24px items take 10px.
 const SEGMENTED_ITEM_X_PX: f32 = 10.0;

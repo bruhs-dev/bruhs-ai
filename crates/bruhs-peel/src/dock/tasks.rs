@@ -368,7 +368,7 @@ impl Board {
         if count <= 3 {
             body.push(spacer());
         }
-        if self.projects.picker.is_none() {
+        if !cfg!(target_os = "macos") && self.projects.picker.is_none() {
             body.push(button("tasks-chat", "Chat", action(Event::Chat)).height(30));
         }
         column(body).gap(2)
@@ -418,9 +418,18 @@ impl Board {
                 if priority != Priority::None {
                     row = row.trailing(priority.label());
                 }
+                if cfg!(target_os = "macos") && groups.is_none() {
+                    row.check_label = Some(row.display_text(", ").as_ref().into());
+                    row.detail = task.due_date.as_deref().map(Into::into);
+                }
                 Some(row)
             });
-        self.rows = Rows::new(rows).expect("distinct task indices");
+        let rows = Rows::new(rows).expect("distinct task indices");
+        self.rows = if cfg!(target_os = "macos") && self.columns.is_none() {
+            rows.with_cells(36, cards::list_row)
+        } else {
+            rows
+        };
         self.counts = counts;
         self.columns = groups.map(|g| g.map(cards::column_rows));
         self.selected = self.selected.filter(|id| self.rows.position(*id).is_some());
@@ -679,28 +688,28 @@ impl Sidebar {
             };
             button(key, mode.label(), edit(Edit::Mode(mode))).width(64)
         } else {
-            row([
-                ("task-mode-list", TaskViewMode::List),
-                ("task-mode-board", TaskViewMode::Board),
-            ]
-            .map(|(key, mode)| {
-                let button =
-                    button(key, mode.label(), edit(Edit::Mode(mode))).control_style(ControlStyle {
-                        text: appearance::small_action(),
-                        ..Default::default()
-                    });
-                if board.mode() == mode {
-                    button
-                        .background(peel::Rgb::from_hex(appearance::prose().palette.surface[4]))
-                        .corner_radius(6)
-                } else {
-                    button
-                }
-            }))
-            .gap(2)
-            .width(120)
+            appearance::controls()
+                .segmented(
+                    "task-modes",
+                    appearance::theme().window,
+                    [
+                        ("task-mode-list", TaskViewMode::List),
+                        ("task-mode-board", TaskViewMode::Board),
+                    ]
+                    .map(|(key, mode)| {
+                        (
+                            key,
+                            mode.label(),
+                            edit(Edit::Mode(mode)),
+                            board.mode() == mode,
+                        )
+                    }),
+                )
+                .width(130)
         };
         let theme = appearance::theme();
+        let components = appearance::controls();
+        use bruhs_ui::controls::ButtonStyle;
         let create = |key: Key, title: &str, status: Status| {
             button(key, title, edit(Edit::New(status, key))).control_style(ControlStyle {
                 text: appearance::small_action(),
@@ -725,7 +734,13 @@ impl Sidebar {
         };
         let mut bar = vec![
             self.dock_back(compact),
-            heading("tasks-heading", board.title()),
+            heading("tasks-heading", board.title()).control_style(ControlStyle {
+                text: peel::TextStyle {
+                    font: components.prose.strong,
+                    ..theme.body
+                },
+                ..Default::default()
+            }),
         ];
         let mut controls = vec![modes, hide];
         if !self.visible || compact {
@@ -752,7 +767,7 @@ impl Sidebar {
             })
             .navigates(board.target())
         };
-        let inline_search = board.columns.is_some() && !narrow;
+        let inline_search = !narrow;
         if inline_search && !board.items.is_empty() {
             bar.push(search().width(148).height(28));
         }
@@ -760,10 +775,16 @@ impl Sidebar {
             bar.append(&mut controls);
         }
         bar.push(
-            create("task-new", "+ New task", Status::Backlog)
+            components
+                .button(
+                    "task-new",
+                    "+ New task",
+                    edit(Edit::New(Status::Backlog, "task-new")),
+                    ButtonStyle::Soft,
+                    theme.window,
+                )
                 .width(100)
-                .background(theme.selection)
-                .corner_radius(7),
+                .height(28),
         );
         body.push(row(bar).gap(4).height(32).center_items());
         if !controls.is_empty() {
@@ -772,13 +793,6 @@ impl Sidebar {
         if !board.items.is_empty() && !inline_search {
             body.push(search().height(34));
         }
-        let centered = |key, name: &str| {
-            label(key, name).height(26).control_style(ControlStyle {
-                text: theme.body,
-                centered: true,
-                ..Default::default()
-            })
-        };
         let list = |key, name: &str, rows: &Rows| {
             let list = list_box(key, name, rows.clone(), |key| edit(Edit::Select(key)));
             let list = if board.columns.is_some() {
@@ -811,8 +825,15 @@ impl Sidebar {
                         if !narrow {
                             card.push(spacer().height(15));
                         }
-                        card.push(centered(EMPTY_KEYS[i], "No tasks"));
-                        card.push(create(NEW_KEYS[i], "Create task", *status).height(30));
+                        card.push(
+                            components
+                                .empty_state(
+                                    (EMPTY_KEYS[i], "No tasks"),
+                                    None,
+                                    Some(create(NEW_KEYS[i], "Create task", *status).height(28)),
+                                )
+                                .height(56),
+                        );
                     }
                     card.push(list(COLUMN_KEYS[i], name, rows).on_row_drop(
                         "tasks",
@@ -850,25 +871,39 @@ impl Sidebar {
                     Filter::All => "No tasks yet",
                 }
             };
-            let mut empty = vec![spacer().height(44), centered("task-empty", message)];
-            if board.items.is_empty() && board.view == Filter::All {
-                empty.push(centered(
+            let invite = board.items.is_empty() && board.view == Filter::All;
+            let empty = components.empty_state(
+                ("task-empty", message),
+                invite.then_some((
                     "tasks-empty-description",
                     "Tasks you or your agents create show here.",
-                ));
-                empty.push(
-                    row([
-                        spacer(),
-                        create("task-empty-new", "Create task", Status::Backlog).width(116),
-                        spacer(),
-                    ])
-                    .height(32),
-                );
-            }
-            empty.push(spacer());
-            column(empty).gap(4)
+                )),
+                invite.then(|| {
+                    components
+                        .button(
+                            "task-empty-new",
+                            "Create task",
+                            edit(Edit::New(Status::Backlog, "task-empty-new")),
+                            ButtonStyle::Outline,
+                            theme.window,
+                        )
+                        .width(106)
+                        .height(28)
+                }),
+            );
+            column([
+                spacer().height(bruhs_ui::tokens::EMPTY_STATE_PADDING_Y),
+                empty.height(88),
+                spacer(),
+            ])
+            .gap(0)
         } else {
             list("task-list", board.title(), &board.rows)
+        };
+        let list = if cfg!(target_os = "macos") && board.columns.is_none() && !narrow {
+            column([cards::list_header(), list]).gap(4)
+        } else {
+            list
         };
         body.push(if let Some(key) = board.selected {
             if narrow {

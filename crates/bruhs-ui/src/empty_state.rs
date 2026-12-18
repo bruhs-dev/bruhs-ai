@@ -20,9 +20,9 @@ use crate::theme;
 use crate::zoom::px;
 
 /// Between the heading, the line and the actions (`--spacing(2)`).
-pub const EMPTY_STATE_GAP_PX: f32 = 8.0;
+pub const EMPTY_STATE_GAP_PX: f32 = crate::tokens::EMPTY_STATE_GAP as f32;
 /// Above and below (`--spacing(16)`).
-pub const EMPTY_STATE_Y_PX: f32 = 64.0;
+pub const EMPTY_STATE_Y_PX: f32 = crate::tokens::EMPTY_STATE_PADDING_Y as f32;
 /// At the sides (`--spacing(6)`).
 pub const EMPTY_STATE_X_PX: f32 = 24.0;
 /// The line's `max-width: 45ch`: Monaspace's 0.6em advance at 13px.

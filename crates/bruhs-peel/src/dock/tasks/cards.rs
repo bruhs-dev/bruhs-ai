@@ -6,12 +6,19 @@ pub(super) fn card(row: &Item, priority: Priority, due: Option<&str>) -> Item {
     if let Some(due) = due {
         card = card.detail(due);
     }
+    if let Some(symbol) = priority_symbol(priority) {
+        card = card.leading(symbol);
+    }
+    card
+}
+
+fn priority_symbol(priority: Priority) -> Option<&'static str> {
     match priority {
-        Priority::Urgent => card.leading("‼"),
-        Priority::High => card.leading("▲"),
-        Priority::Medium => card.leading("◆"),
-        Priority::Low => card.leading("▼"),
-        Priority::None => card,
+        Priority::Urgent => Some("‼"),
+        Priority::High => Some("▲"),
+        Priority::Medium => Some("◆"),
+        Priority::Low => Some("▼"),
+        Priority::None => None,
     }
 }
 
@@ -24,19 +31,21 @@ pub(super) fn column_rows(items: Vec<Item>) -> Rows {
         .with_cells(height, layout)
 }
 
-fn layout(item: &Item, theme: Theme) -> View<()> {
+fn priority_bars(
+    symbol: Option<&str>,
+    palette: &bruhs_ui::tokens::Palette,
+    surface: Rgb,
+) -> View<()> {
     use appearance::overlay;
     use bruhs_ui::tokens::DURIAN_400_DARK;
-    let palette = appearance::prose().palette;
-    let surface = overlay(theme.window, theme.surface, 72);
-    let (filled, ink) = match item.leading.as_deref() {
+    let (filled, ink) = match symbol {
         Some("‼") => (4, 0xf06b65),
         Some("▲") => (3, palette.accent[3]),
         Some("◆") => (2, DURIAN_400_DARK),
         Some("▼") => (1, 0x5b9adf),
         _ => (0, palette.text[5]),
     };
-    let bars = row((0..4).map(|i| {
+    row((0..4).map(|i| {
         let color = if i < filled {
             Rgb::from_hex(ink)
         } else {
@@ -54,7 +63,94 @@ fn layout(item: &Item, theme: Theme) -> View<()> {
     }))
     .gap(1)
     .width(11)
-    .height(13);
+    .height(13)
+}
+
+const DUE: u16 = 92;
+const PRIORITY: u16 = 48;
+
+pub(super) fn list_header() -> View<Action> {
+    let theme = appearance::theme();
+    let caption = |key, title: &str, centered, trailing| {
+        label(key, title).control_style(ControlStyle {
+            text: appearance::small_action(),
+            centered,
+            trailing,
+            ..Default::default()
+        })
+    };
+    let line = || {
+        spacer().height(1).background(appearance::overlay(
+            theme.window,
+            theme.body.foreground.unwrap_or(theme.surface),
+            10,
+        ))
+    };
+    column([
+        line(),
+        row([
+            spacer().width(33),
+            caption("task-column-title", "Title", false, false),
+            caption("task-column-priority", "Pri", true, false).width(PRIORITY),
+            caption("task-column-due", "Due", false, true).width(DUE),
+            spacer().width(14),
+        ])
+        .center_items()
+        .gap(0),
+        line(),
+    ])
+    .gap(0)
+    .height(32)
+}
+
+pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {
+    let symbol = item.trailing.as_deref().and_then(|name| {
+        [
+            Priority::Urgent,
+            Priority::High,
+            Priority::Medium,
+            Priority::Low,
+        ]
+        .into_iter()
+        .find(|p| p.label() == name)
+        .and_then(priority_symbol)
+    });
+    let priority = match symbol {
+        Some(_) => row([
+            spacer(),
+            priority_bars(symbol, appearance::prose().palette, theme.window),
+            spacer(),
+        ])
+        .center_items()
+        .gap(0),
+        None => spacer(),
+    };
+    row([
+        label("title", item.label.as_ref()).control_style(ControlStyle {
+            text: peel::TextStyle {
+                strikethrough: item.checked == Some(true),
+                ..theme.body
+            },
+            ..Default::default()
+        }),
+        priority.width(PRIORITY),
+        label("due", item.detail.as_deref().unwrap_or_default())
+            .control_style(ControlStyle {
+                text: theme.secondary,
+                trailing: true,
+                ..Default::default()
+            })
+            .width(DUE),
+    ])
+    .gap(0)
+    .center_items()
+}
+
+fn layout(item: &Item, theme: Theme) -> View<()> {
+    use appearance::overlay;
+    let palette = appearance::prose().palette;
+    let surface = overlay(theme.window, theme.surface, 72);
+    let bars = priority_bars(item.leading.as_deref(), palette, surface);
     let title = label("title", item.label.as_ref()).control_style(ControlStyle {
         text: peel::TextStyle {
             size: 12,
