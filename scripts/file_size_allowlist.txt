@@ -96,7 +96,6 @@
 1544 crates/bruhs-desktop/src/views/workspace/smoke.rs
 1757 crates/bruhs-desktop/src/views/workspace/task_forms_ui.rs
 1973 crates/bruhs-desktop/src/views/workspace/tasks_ui.rs
-5769 crates/bruhs-desktop/src/views/workspace/tests/settings_workflows.rs
 1749 crates/bruhs-desktop/src/views/workspace/thread_link_ui.rs
 1933 crates/bruhs-desktop/src/views/workspace/threads_ui.rs
 2768 crates/bruhs-desktop/src/views/workspace/updates_ui.rs
