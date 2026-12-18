@@ -2119,7 +2119,7 @@ mod mac {
 
     fn check_hint(editor: &NSTextView, hidden: bool) {
         let inset = editor.textContainerInset();
-        assert_eq!(inset.height + 1., 14., "composer top inset including ring");
+        assert_eq!(inset.height + 1., 16., "composer top inset including ring");
         let scroll = editor.enclosingScrollView().expect("composer scroll");
         // SAFETY: The visible editor and its parent are mounted on the main thread.
         let surface = unsafe { scroll.superview() }.expect("composer surface");

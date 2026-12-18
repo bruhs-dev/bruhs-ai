@@ -609,7 +609,7 @@ impl Sidebar {
             header,
             row([
                 search,
-                spacer().width(4),
+                spacer().width(if cfg!(target_os = "macos") { 12 } else { 4 }),
                 button(
                     "scope",
                     self.scope_label(),
@@ -1568,7 +1568,7 @@ impl App for Sidebar {
         }
         let header = row([
             spacer().width(if leading > 0 {
-                leading.saturating_sub(6)
+                leading.saturating_sub(if compact { 6 } else { 8 })
             } else if compact {
                 0
             } else {
@@ -1941,7 +1941,7 @@ mod tests {
         ui.resize_window(1280., 900., false);
         assert_eq!(ui.node("brand-mark").unwrap().bounds.x, 88.);
         assert!(ui.input("toggle", Input::Activate));
-        assert!(ui.node("toggle").unwrap().bounds.x >= 88.);
+        assert!(ui.node("toggle").unwrap().bounds.x >= 86.);
         assert!(ui.input("toggle", Input::Activate));
         ui.resize(340., 650.);
         assert_eq!(ui.node("brand-mark").unwrap().bounds.x, 88.);

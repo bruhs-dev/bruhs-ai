@@ -157,63 +157,145 @@ impl Form {
     fn view(&self) -> View<Action> {
         let palette = appearance::prose().palette;
         if let Some(calendar) = &self.calendar {
-            return calendar.view(&self.when);
+            return calendar.view(&self.when).padding(15);
         }
+        let controls = appearance::controls();
+        let surface = controls.modal_surface();
+        let field = appearance::field_style(false, Some(surface));
         let close = Action::Snooze(Event::Close);
-        let units = SnoozeUnit::ALL.map(|unit| {
+        let caption = |key, text| {
+            label(key, text)
+                .control_style(peel::ControlStyle {
+                    text: peel::TextStyle {
+                        font: appearance::prose().strong,
+                        foreground: Some(peel::Rgb::from_hex(palette.text[0])),
+                        ..appearance::prose().body
+                    },
+                    ..Default::default()
+                })
+                .height(16)
+        };
+        let when = column([row([
+            peel::spacer().width(3),
             button(
+                "snooze-calendar",
+                "Calendar",
+                Action::Snooze(Event::ToggleCalendar),
+            )
+            .height(30)
+            .icon(appearance::icon(bruhs_ui::icons::CALENDAR, "").bytes),
+            input("snooze-when", "YYYY-MM-DDTHH:MM", &self.when, |s| {
+                Action::Snooze(Event::Date(s))
+            })
+            .plain_field()
+            .height(16)
+            .on_cancel(close.clone()),
+        ])
+        .gap(0)
+        .center_items()
+        .background(field.fill.unwrap_or(surface))
+        .corner_radius(7)])
+        .padding(1)
+        .background(field.border.unwrap_or(surface))
+        .corner_radius(8);
+        let units = SnoozeUnit::ALL.map(|unit| {
+            (
                 unit.label(),
                 unit.label(),
                 Action::Snooze(Event::Unit(unit)),
+                self.unit == unit,
             )
-            .enabled(self.unit != unit)
         });
-        column([
-            label("snooze-when-label", "Date and time"),
-            row([
-                input("snooze-when", "YYYY-MM-DDTHH:MM", &self.when, |s| {
-                    Action::Snooze(Event::Date(s))
-                })
-                .on_cancel(close.clone()),
-                button(
-                    "snooze-calendar",
-                    "Calendar",
-                    Action::Snooze(Event::ToggleCalendar),
-                )
-                .width(96),
-            ])
-            .height(32),
-            label("snooze-duration", "Or a duration"),
-            row([
-                input("snooze-amount", "Snooze amount", &self.amount, |s| {
-                    Action::Snooze(Event::Amount(s))
-                })
-                .on_cancel(close)
-                .width(96),
-                row(units).gap(2),
-            ])
-            .height(32),
-            label(
-                "snooze-error",
-                if self.invalid {
-                    "Choose a future time or a positive duration."
-                } else {
-                    ""
-                },
-            ),
-            button("snooze-submit", "Snooze", Action::Snooze(Event::Submit))
-                .height(32)
-                .background(peel::Rgb::from_hex(palette.accent[4]))
-                .corner_radius(8)
-                .control_style(peel::ControlStyle {
-                    text: peel::TextStyle {
-                        foreground: Some(peel::Rgb::from_hex(palette.surface[0])),
-                        ..appearance::small_action()
-                    },
-                    ..Default::default()
-                }),
+        let duration = row([
+            input("snooze-amount", "Snooze amount", &self.amount, |s| {
+                Action::Snooze(Event::Amount(s))
+            })
+            .on_cancel(close)
+            .width(96),
+            controls.segmented("snooze-unit", surface, units),
         ])
+        .gap(8)
+        .height(32);
+        let mut body = vec![
+            peel::spacer().height(20),
+            caption("snooze-when-label", "Date and time"),
+            peel::spacer().height(9),
+            row([when]).padding_xy(2, 0).height(32),
+            peel::spacer().height(16),
+            caption("snooze-duration", "Or a duration"),
+            peel::spacer().height(8),
+            duration.padding_xy(2, 0),
+            peel::spacer().height(12),
+        ];
+        if self.invalid {
+            body.extend([
+                label(
+                    "snooze-error",
+                    "Choose a future time or a positive duration.",
+                )
+                .height(16),
+                peel::spacer().height(8),
+            ]);
+        }
+        body.push(
+            row([
+                button("snooze-submit", "Snooze", Action::Snooze(Event::Submit))
+                    .height(32)
+                    .background(peel::Rgb::from_hex(palette.accent[4]))
+                    .corner_radius(8)
+                    .control_style(peel::ControlStyle {
+                        text: peel::TextStyle {
+                            foreground: Some(peel::Rgb::from_hex(palette.surface[0])),
+                            ..appearance::small_action()
+                        },
+                        ..Default::default()
+                    }),
+            ])
+            .padding_xy(2, 0)
+            .height(32),
+        );
+        column(body).gap(0).padding_xy(14, 0)
     }
+
+    fn height(&self) -> f64 {
+        if self.calendar.is_some() {
+            399.
+        } else if self.invalid {
+            285.
+        } else {
+            261.
+        }
+    }
+}
+
+fn dialog_header(title: &str, close: Action) -> View<Action> {
+    let rule = appearance::pane_border(appearance::controls().modal_surface());
+    column([
+        row([
+            column([
+                peel::spacer().height(6),
+                label("snooze-title", title)
+                    .control_style(peel::ControlStyle {
+                        text: appearance::theme().heading,
+                        ..Default::default()
+                    })
+                    .height(24),
+            ])
+            .gap(0)
+            .height(30),
+            button("snooze-close", "Close", close)
+                .height(30)
+                .icon(appearance::icon(bruhs_ui::icons::CLOSE, "").bytes),
+            peel::spacer().width(2),
+        ])
+        .gap(0)
+        .center_items()
+        .padding_xy(14, 0)
+        .height(49),
+        peel::spacer().height(1).background(rule),
+    ])
+    .gap(0)
+    .height(50)
 }
 
 impl Sidebar {
@@ -378,12 +460,7 @@ impl Sidebar {
             Event::Close
         });
         let (title, body, width, height): (_, _, f64, f64) = if let Some(form) = &menu.custom {
-            (
-                SNOOZE_CUSTOM_TITLE,
-                form.view(),
-                448.,
-                if calendar { 380. } else { 262. },
-            )
+            (SNOOZE_CUSTOM_TITLE, form.view(), 448., form.height())
         } else {
             let anchored = menu.anchor.is_some();
             let rows = if anchored {
@@ -421,9 +498,16 @@ impl Sidebar {
             ((bounds.width - width) / 2., (bounds.height - height) / 2.)
         };
         let anchored = menu.anchor.is_some() && menu.custom.is_none();
-        let panel = if anchored {
+        let body = if anchored {
             menu_panel(body, close.clone())
+        } else if menu.custom.is_some() {
+            appearance::modal_panel(column([dialog_header(title, close.clone()), body]).gap(0))
         } else {
+            let (padding, surface) = if menu.anchor.is_some() {
+                (8, 3)
+            } else {
+                (12, 1)
+            };
             column([
                 row([
                     label("snooze-title", title),
@@ -433,23 +517,11 @@ impl Sidebar {
                 .height(32),
                 body,
             ])
-        };
-        let body = if anchored {
-            panel
-        } else if menu.custom.is_some() {
-            appearance::modal_panel(panel.padding(15))
-        } else {
-            let (padding, surface) = if menu.anchor.is_some() {
-                (8, 3)
-            } else {
-                (12, 1)
-            };
-            panel
-                .padding(padding)
-                .background(peel::Rgb::from_hex(
-                    appearance::prose().palette.surface[surface],
-                ))
-                .corner_radius(8)
+            .padding(padding)
+            .background(peel::Rgb::from_hex(
+                appearance::prose().palette.surface[surface],
+            ))
+            .corner_radius(8)
         };
         Some(Dialog {
             bounds: Rect {
