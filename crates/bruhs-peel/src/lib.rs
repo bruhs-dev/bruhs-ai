@@ -792,6 +792,72 @@ impl Sidebar {
     }
 }
 
+const NOTICE_HEIGHT: u16 = 66;
+const NOTICE_ICON: u16 = 28;
+
+fn notice_card(
+    icon: &'static str,
+    title: View<Action>,
+    detail: Option<&'static str>,
+) -> View<Action> {
+    let theme = appearance::theme();
+    let prose = appearance::prose();
+    let surface = appearance::overlay(theme.window, Rgb::from_hex(prose.palette.surface[2]), 75);
+    let muted = Rgb::from_hex(prose.palette.text[3]);
+    let mark = label("notice-icon", "")
+        .control_style(ControlStyle {
+            svg: Some(appearance::icon(icon, "").bytes),
+            svg_size: Some(16),
+            text: peel::TextStyle {
+                foreground: Some(muted),
+                ..theme.secondary
+            },
+            centered: true,
+            ..Default::default()
+        })
+        .width(NOTICE_ICON)
+        .height(NOTICE_ICON)
+        .background(appearance::overlay(surface, muted, 12))
+        .corner_radius(8);
+    let title = title.height(20);
+    let mut lines = vec![title];
+    if let Some(detail) = detail {
+        lines.push(
+            label("notice-detail", detail)
+                .height(18)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: Some(muted),
+                        ..theme.secondary
+                    },
+                    ..Default::default()
+                }),
+        );
+    }
+    let text_height = if detail.is_some() { 40 } else { 20 };
+    let inner = NOTICE_HEIGHT - 2;
+    let content = row([
+        column([spacer().height((inner - NOTICE_ICON) / 2), mark])
+            .gap(0)
+            .width(NOTICE_ICON),
+        column([
+            spacer().height((inner - text_height) / 2),
+            column(lines).gap(2),
+        ])
+        .gap(0),
+    ])
+    .gap(12)
+    .padding_xy(16, 0)
+    .background(surface)
+    .corner_radius(13);
+    column([content])
+        .gap(0)
+        .padding(1)
+        .height(NOTICE_HEIGHT)
+        .background(appearance::overlay(surface, Rgb(255, 255, 255), 10))
+        .corner_radius(14)
+}
+
 impl App for Sidebar {
     type Action = Action;
     fn title_bar(&self) -> Option<peel::TitleBar> {
@@ -1221,11 +1287,21 @@ impl App for Sidebar {
                     spacer(),
                     self.hero(current, content_width),
                     setup.unwrap_or_else(|| {
-                        notice
-                            .padding(10)
-                            .height(66)
-                            .background(Rgb::from_hex(appearance::prose().palette.surface[2]))
-                            .corner_radius(14)
+                        if self.live.is_none() && self.workspace_copy.is_none() {
+                            notice_card(
+                                icons::PLUG,
+                                label("notice", "Offline").control_style(ControlStyle {
+                                    text: peel::TextStyle {
+                                        font: appearance::prose().strong,
+                                        ..appearance::theme().body
+                                    },
+                                    ..Default::default()
+                                }),
+                                Some("Messages can’t be sent here. Drafts last until you quit."),
+                            )
+                        } else {
+                            notice_card(icons::INFO, notice, None)
+                        }
                     }),
                     draft,
                     spacer().flex_basis(menu_height),
