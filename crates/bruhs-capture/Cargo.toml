@@ -30,6 +30,7 @@ reqwest = { workspace = true, features = ["stream", "multipart"] }
 thiserror = { workspace = true }
 rusqlite = { workspace = true }
 sha2 = { workspace = true }
+bruhs-workspace-hack = { version = "0.1", path = "../bruhs-workspace-hack" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.12", default-features = false, features = ["metal"] }

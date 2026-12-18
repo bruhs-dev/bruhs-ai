@@ -5,7 +5,7 @@
 
 Each sample first builds the unchanged tree (untimed), then appends a new public
 function to the scenario's crate root, so rustc sees a real change, and times the
-command. The file is restored byte for byte, even when Cargo fails or is interrupted.
+scenario's commands in order. The file is restored byte for byte, even when Cargo fails or is interrupted.
 Run on a quiet machine: the one-minute load average is recorded with every sample.
 """
 
@@ -24,6 +24,10 @@ SCENARIOS = {
     "models-build": ("crates/bruhs-models/src/lib.rs", ["cargo", "build", "-p", "bruhs-desktop"]),
     "core-build": ("crates/bruhs-core/src/lib.rs", ["cargo", "build", "-p", "bruhs-desktop"]),
     "core-test-build": ("crates/bruhs-core/src/lib.rs", ["cargo", "test", "-p", "bruhs-core", "--no-run"]),
+    # An agent that tests the crate it edited and then builds the app: with
+    # unified features the second command reuses the first one's bruhs-core.
+    "core-test-then-build": ("crates/bruhs-core/src/lib.rs", ["cargo", "test", "-p", "bruhs-core", "--no-run"],
+                             ["cargo", "build", "-p", "bruhs-desktop"]),
 }
 
 
@@ -64,16 +68,17 @@ def summarize(samples):
 
 
 def measure(name, count, cwd):
-    relative, command = SCENARIOS[name]
+    relative, *commands = SCENARIOS[name]
     samples = []
     for index in range(count):
-        run(command, cwd)
+        for command in commands:
+            run(command, cwd)
         load = round(os.getloadavg()[0], 1)
         with probed(Path(cwd) / relative, f"{os.getpid()}_{index}"):
-            seconds = run(command, cwd)
+            seconds = sum(run(command, cwd) for command in commands)
         samples.append({"seconds": round(seconds, 2), "load": load})
         print(f"{name} {index + 1}/{count}: {seconds:.2f}s (load {load})", file=sys.stderr)
-    return {"command": " ".join(command), "edited": relative, "samples": samples, **summarize(samples)}
+    return {"commands": [" ".join(command) for command in commands], "edited": relative, "samples": samples, **summarize(samples)}
 
 
 def main(argv=None):

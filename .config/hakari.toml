@@ -1,0 +1,49 @@
+# This file contains settings for `cargo hakari`.
+# See https://docs.rs/cargo-hakari/latest/cargo_hakari/config for a full list of options.
+
+hakari-package = "bruhs-workspace-hack"
+
+# Format version for hakari's output. Version 4 requires cargo-hakari 0.9.22 or above.
+dep-format-version = "4"
+
+# Setting workspace.resolver = "2" or higher in the root Cargo.toml is HIGHLY recommended.
+# Hakari works much better with the v2 resolver. (The v2 and v3 resolvers are identical from
+# hakari's perspective, so you're welcome to set either.)
+#
+# For more about the new feature resolver, see:
+# https://blog.rust-lang.org/2021/03/25/Rust-1.51.0.html#cargos-new-feature-resolver
+resolver = "2"
+
+# Add triples corresponding to platforms commonly used by developers here.
+# https://doc.rust-lang.org/rustc/platform-support.html
+platforms = [
+    "aarch64-apple-darwin",
+]
+
+# Only the app-side crates depend on the workspace-hack, so every build that
+# includes bruhs-core (desktop, server, mcp and capture builds, bruhs-core's
+# own tests, the workspace tests) resolves its dependencies the same way.
+# The excluded crates also build for wasm32 (the shared types), iOS and
+# Android (the mobile client and the foundation and UI crates it uses), or
+# must stay independent of Bruhs (peel-ui, see scripts/architecture.py);
+# their dependencies still unify whenever a build includes an app-side crate.
+[final-excludes]
+workspace-members = [
+    "bruhs-backup", "bruhs-connect", "bruhs-device", "bruhs-mobile", "bruhs-mobile-client",
+    "bruhs-mock-http", "bruhs-models", "bruhs-os", "bruhs-peel", "bruhs-random", "bruhs-sherpa",
+    "bruhs-stream", "bruhs-sync", "bruhs-terminal", "bruhs-time", "bruhs-ui", "peel-ui",
+]
+
+# Write out exact versions rather than a semver range. (Defaults to false.)
+# exact-versions = true
+
+# The GPUI renderer is the fallback client (`--features gpui`): leave it and
+# what only it pulls in out of the default (Peel) builds.
+[traversal-excludes]
+third-party = [
+    { name = "gpui", git = "https://github.com/zed-industries/zed", rev = "d2a4fb6ded7c470be25d1541281da3882495b65b" },
+    { name = "gpui_platform", git = "https://github.com/zed-industries/zed", rev = "d2a4fb6ded7c470be25d1541281da3882495b65b" },
+    { name = "wry" },
+    { name = "gtk" },
+    { name = "gdkx11" },
+]

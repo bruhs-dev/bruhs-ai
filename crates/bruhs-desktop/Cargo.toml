@@ -88,6 +88,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 # Wipes backup passwords once their request is sent.
 zeroize = { workspace = true }
+bruhs-workspace-hack = { version = "0.1", path = "../bruhs-workspace-hack" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }

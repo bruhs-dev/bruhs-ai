@@ -16,7 +16,11 @@ test-support = []
 
 [dependencies]
 bruhs-sync.workspace = true
-bruhs-stream.workspace = true
+# The app, server and capture builds enable these features of the workspace's
+# own crates; enabling them here too keeps bruhs-core (and everything that
+# depends on it) one build however Cargo is invoked. Third-party features are
+# unified by bruhs-workspace-hack.
+bruhs-stream = { workspace = true, features = ["tokio-io"] }
 bruhs-connect.workspace = true
 bruhs-models = { workspace = true }
 bruhs-backup = { workspace = true }
@@ -30,7 +34,7 @@ futures-util = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "multipart"] }
 axum = { workspace = true }
 keyring = { workspace = true }
-bruhs-os = { workspace = true }
+bruhs-os = { workspace = true, features = ["state-file"] }
 percent-encoding = "2"
 zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"
@@ -41,7 +45,7 @@ hmac = "0.12"
 sha1 = "0.10"
 sha2 = { workspace = true }
 bruhs-random = { workspace = true }
-bruhs-time = { workspace = true }
+bruhs-time = { workspace = true, features = ["serde"] }
 url = "2"
 tracing = { workspace = true }
 thiserror = { workspace = true }
@@ -67,6 +71,7 @@ http-body-util = "0.1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
 notify = "8.2.0"
+bruhs-workspace-hack = { version = "0.1", path = "../bruhs-workspace-hack" }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 # sha2 0.10 otherwise uses its software ARM backend. Save/checksum measurements

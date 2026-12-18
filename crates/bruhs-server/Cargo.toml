@@ -30,6 +30,7 @@ reqwest = { workspace = true, features = ["stream"] }
 bruhs-time = { workspace = true }
 sha2 = { workspace = true }
 zeroize = { workspace = true }
+bruhs-workspace-hack = { version = "0.1", path = "../bruhs-workspace-hack" }
 
 [dev-dependencies]
 reqwest = { workspace = true, features = ["multipart"] }

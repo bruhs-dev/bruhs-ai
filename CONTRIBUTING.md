@@ -567,12 +567,13 @@ skips and noise under `optional_skips`. See the step logs for run paths.
 Run `scripts/gate.sh` before merging to `main`. Logs go to
 `target/gate/run.*/<step>.log`. Install the pinned Rust toolchain and its targets,
 Python 3.11+, Node 22.23.4+ and npm. Run `npm ci` in both `site` and
-`mobile-expo`. The full run also needs ShellCheck, actionlint and cargo-deny.
+`mobile-expo`. Both modes need cargo-hakari; the full run also needs ShellCheck,
+actionlint and cargo-deny.
 Missing required checks fail the gate.
 
 | Both modes | Coverage |
 |---|---|
-| `architecture`, `fmt`, `rust-comments`, `clippy`, `test` | Dependency boundaries, workspace formatting, new Rust comments, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
+| `architecture`, `hakari`, `fmt`, `rust-comments`, `clippy`, `test` | Dependency boundaries, the workspace-hack's feature list (`cargo hakari generate && cargo hakari manage-deps` after changing dependencies), workspace formatting, new Rust comments, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
 | `feature-tests` | Alternative Rust targets and portable UI tests, with each feature combination isolated |
 | `wasm-check` | Models and backup on wasm32-unknown-unknown |
 | `node-install`, `site-test`, `site-types`, `mobile` | Installed versions against both lockfiles, site build and tests, Expo reference tests, TypeScript checks for both |

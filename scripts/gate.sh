@@ -49,6 +49,8 @@ step() {
 }
 
 step architecture python3 scripts/architecture.py
+# bruhs-workspace-hack keeps one feature set for the app-side crates' dependencies.
+step hakari sh -c 'cargo hakari generate --diff && cargo hakari manage-deps --dry-run'
 step fmt cargo fmt --all --check
 step rust-comments "${comments[@]}"
 step clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
