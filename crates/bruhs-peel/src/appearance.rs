@@ -6,6 +6,8 @@ use peel::{Font, Rgb, TextStyle, Theme};
 use serde::Deserialize;
 use std::cell::Cell;
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod fixture;
 #[cfg(test)]
 mod tests;
 

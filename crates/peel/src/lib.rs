@@ -16,6 +16,7 @@
 //! assert_eq!(ui.model().0, 1);
 //! ```
 pub mod edit;
+pub mod reference;
 #[cfg(all(
     feature = "native",
     any(target_os = "macos", target_os = "linux", target_os = "windows")

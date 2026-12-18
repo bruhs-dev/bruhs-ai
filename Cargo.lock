@@ -6742,6 +6742,7 @@ dependencies = [
  "objc2-ui-kit",
  "objc2-web-kit",
  "read-fonts",
+ "skrifa",
  "windows-sys 0.61.2",
 ]
 

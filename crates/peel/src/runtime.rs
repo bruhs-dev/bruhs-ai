@@ -923,6 +923,11 @@ impl<M: App> Session<M> {
         }
     }
 
+    /// Current window content rectangle in logical points, including when a dialog is open.
+    pub fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
     pub fn dialog_bounds(&self) -> Option<Rect> {
         self.dialog.as_ref().map(|(bounds, _)| *bounds)
     }

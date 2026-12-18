@@ -12,6 +12,8 @@ pub use snapshot::open_snapshot;
 pub use workspace_copy::open_planning_fixture;
 pub use workspace_copy::open_workspace_copy;
 mod appearance;
+#[cfg(feature = "test-support")]
+pub use appearance::fixture::reference_controls;
 mod archive;
 pub mod companion;
 mod details;

@@ -37,6 +37,9 @@ mod reader;
 #[cfg(target_os = "macos")]
 #[path = "appkit/recovery.rs"]
 mod recovery;
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+#[path = "appkit/reference.rs"]
+mod reference;
 #[cfg(target_os = "macos")]
 #[path = "appkit/scrollbars.rs"]
 mod scrollbars;
@@ -59,6 +62,13 @@ fn main() -> std::io::Result<()> {
     if let Some(option) = args.next() {
         use reader::Scene;
         match option.to_str() {
+            #[cfg(feature = "test-support")]
+            Some("--reference-light" | "--reference-dark") => {
+                return reference::run(
+                    args.next().expect("capture directory").into(),
+                    option == "--reference-light",
+                );
+            }
             Some("--native-sidebar") => {
                 let input = std::path::PathBuf::from(args.next().expect("synthetic workspace"));
                 let mut count = || {

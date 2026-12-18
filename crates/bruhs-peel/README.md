@@ -1081,6 +1081,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --question-preview` | Opens the same project preview in both apps and returns to the form before answering |
 | `python3 scripts/peel_ios_pair.py --approval` | Checks review text and both buttons in each client, then denies the synthetic request in Peel |
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
+| `python3 scripts/peel_appkit.py --reference target/control-pairs` | Checks button names, roles, keyboard selection, focus, bounds and disabled state against AppKit. Saves six light and dark AppKit and CPU image pairs and perceptual results in `report.json`. Add `--require-match` to fail on visual differences beyond the calibrated limits. |
 | `python3 scripts/peel_ios_pair.py --tasks` | Checks owner and guest task access, interrupted delivery, fallback and upgrade using a local synthetic task host |
 | `python3 scripts/peel_ios_pair.py --links --review` | Tests plain and URL launches, pairing, fallback and upgrade, terminal viewing and a simulated pull request checkout |
 | `python3 scripts/peel_ios_pair.py --actions` | Compares thread views, then checks the default mobile actions, keyboard, draft recovery, streaming and new-thread errors against the synthetic host |
