@@ -289,13 +289,15 @@ pub fn run() -> Vec<Tally> {
         );
     }
 
-    eprintln!(
-        "golden: v5(credits NAMESPACE, \"identity:credit\") = {}",
-        Theirs::new_v5(
-            &Theirs::from_u128(0x6f1c2a9e_2d4b_4c1e_9a7f_3b8d5e0c1a42),
-            b"identity:credit"
-        )
+    let golden = Theirs::new_v5(
+        &Theirs::from_u128(0xf12fe085_f24b_487c_87da_df138fdb5279),
+        b"identity:credit",
     );
+    v5.check(
+        golden.to_string() == "fe31b417-b720-57a4-80b6-983719cdf855",
+        || format!("credits golden {golden}"),
+    );
+    eprintln!("golden: v5(credits NAMESPACE, \"identity:credit\") = {golden}");
     vec![parse, forms, json, binary, order, v4, v5]
 }
 

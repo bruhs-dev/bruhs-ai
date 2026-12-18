@@ -184,6 +184,25 @@ async fn a_retry_sends_the_same_request_id_and_warns_when_the_hub_keeps_its_cool
     assert_eq!(ids.len(), 2);
     assert_eq!(ids[0], ids[1]);
     assert!(ids[0].contains("\"credit_id\":\"c-near\""));
+    assert!(ids[0].contains(&format!(
+        "\"redeem_request_id\":\"{}\"",
+        redeem_request_id(&c)
+    )));
+}
+
+#[test]
+fn the_redeem_request_id_is_pinned_so_a_namespace_change_is_deliberate() {
+    let credit = ResetCredit {
+        expires_at: None,
+        id: "credit".into(),
+        account: "hub-slot".into(),
+        identity: "identity".into(),
+        endpoint: Url::parse("http://hub.test/v0/management/api-call").unwrap(),
+    };
+    assert_eq!(
+        redeem_request_id(&credit).to_string(),
+        "fe31b417-b720-57a4-80b6-983719cdf855"
+    );
 }
 
 #[tokio::test]

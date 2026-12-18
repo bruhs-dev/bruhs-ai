@@ -13,7 +13,7 @@ use url::Url;
 
 const CREDITS: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const CONSUME: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume";
-const REDEEM_REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0x6f1c2a9e_2d4b_4c1e_9a7f_3b8d5e0c1a42);
+const REDEEM_REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0xf12fe085_f24b_487c_87da_df138fdb5279);
 
 fn rfc9562_name_based_sha1_uuid(namespace: &Uuid, name: &[u8]) -> Uuid {
     use sha1::{Digest, Sha1};
@@ -136,6 +136,13 @@ pub(super) async fn available(
     Ok(ResetCredits { count, next })
 }
 
+fn redeem_request_id(credit: &ResetCredit) -> Uuid {
+    rfc9562_name_based_sha1_uuid(
+        &REDEEM_REQUEST_ID_NAMESPACE,
+        format!("{}:{}", credit.identity, credit.id).as_bytes(),
+    )
+}
+
 pub struct Redemption {
     pub message: &'static str,
     pub cooldown_warning: bool,
@@ -144,8 +151,11 @@ pub struct Redemption {
 ///
 /// The redeem request id is an RFC 9562 version 5 (name-based, SHA-1) UUID, computed as
 /// `uuid`'s `Uuid::new_v5` did, of the account and the credit under a fixed namespace. A
-/// retry after an unconfirmed result, from any Bruhs device, therefore asks about the same
-/// redemption instead of spending a second credit.
+/// retry after an unconfirmed result, from any Bruhs device on the same release line,
+/// therefore asks about the same redemption instead of spending a second credit. Releases
+/// from before the namespace changed (BNLE-123) send a different id for the same credit;
+/// the request still names that credit by `credit_id`, so a retry across the upgrade can
+/// only spend that credit or hear `already_redeemed`, never spend another one.
 ///
 /// Every answer but `no_credit` means ChatGPT reports the account's windows open now (just
 /// reset, reset by an earlier try, or never limited), so the hub's own cooldown for the
@@ -177,10 +187,7 @@ async fn redeem_at(
                 && identity(f) == Some(credit.identity.as_str())
         })
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, ACCOUNT_CHANGED))?;
-    let id = rfc9562_name_based_sha1_uuid(
-        &REDEEM_REQUEST_ID_NAMESPACE,
-        format!("{}:{}", credit.identity, credit.id).as_bytes(),
-    );
+    let id = redeem_request_id(credit);
     let result = account_call(
         client,
         &endpoint,

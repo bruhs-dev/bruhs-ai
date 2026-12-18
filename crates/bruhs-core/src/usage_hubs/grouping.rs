@@ -338,7 +338,7 @@ mod tests {
     fn an_older_environment_report_still_loads_and_stands_alone() {
         let shared_with_unkeyed_sha256_fingerprint: crate::usage_hubs::linked::SharedAccount = serde_json::from_value(serde_json::json!({
             "provider":"antigravity","label":"Antigravity","email":null,"workspace":null,
-            "fingerprint":"0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+            "fingerprint":"db4fd4424aaace8068f61bf6e1e46b9cb13b8937f016a881a058ea7260ab10ac",
             "plan":null,"checked_at":3,"zero_spend_cap":false,
             "windows":[{"window_id":"gemini-argon-legacy","name":"Old label","provider":"Antigravity",
                 "account":"Antigravity","used_percent":10.0,"duration_minutes":300,"resets_at":null,"observed_at":3}]
