@@ -117,6 +117,42 @@ fn theme_document_rejects_unknown_roles_formats_and_bad_colors() {
 }
 
 #[test]
+fn theme_document_keeps_the_earlier_formats_name_css_collection_and_id_rules() {
+    let read = |value: serde_json::Value| {
+        Theme::read_value(value, bruhs_family_ramps_as_bruhs_ui_defines_them).map(|l| l.theme)
+    };
+    let with = |key: &str, value: serde_json::Value| {
+        let mut theme =
+            json!({"bruhs-theme": 1, "name": "Sea", "modes": {"dark": {"canvas": "#000"}}});
+        theme[key] = value;
+        read(theme)
+    };
+    assert!(with("name", json!("n".repeat(document::MAX_NAME))).is_ok());
+    assert!(with("name", json!("n".repeat(document::MAX_NAME + 1))).is_err());
+    assert!(with("id", json!("i".repeat(document::MAX_NAME))).is_ok());
+    assert!(with("id", json!("i".repeat(document::MAX_NAME + 1))).is_err());
+    assert!(with("css", json!("a".repeat(document::MAX_CSS))).is_ok());
+    assert!(with("css", json!("a".repeat(document::MAX_CSS + 1))).is_err());
+    let open_vsx = format!("open-vsx:{}", "p".repeat(119));
+    assert!(with("collection", json!({"id": open_vsx, "label": "Pack"})).is_ok());
+    assert!(with(
+        "collection",
+        json!({"id": format!("{open_vsx}p"), "label": "Pack"})
+    )
+    .is_err());
+    assert!(with("collection", json!({"id": "-pack", "label": "Pack"})).is_err());
+    for id in [
+        "bruhs", "grove", "ocean", "ember", "iris", "system", "light", "dark",
+    ] {
+        assert!(reserved(id), "{id}");
+        assert!(with("id", json!(id)).is_err(), "{id}");
+    }
+    assert_eq!(identifier("  Harbor Night! "), "harbor-night");
+    assert_eq!(identifier("夜"), "theme-70lml7");
+    assert_eq!(identifier("Ночь"), "theme-1pgokcp");
+}
+
+#[test]
 fn theme_legacy_file_migrates_to_current_roles() {
     let earlier = json!({
         "version": 1, "id": "", "name": "Handmade", "appearance": "dark",

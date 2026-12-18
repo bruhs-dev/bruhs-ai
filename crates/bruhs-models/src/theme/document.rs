@@ -27,9 +27,19 @@ use std::collections::BTreeMap;
 pub const FORMAT_KEY: &str = "bruhs-theme";
 pub const FORMAT_VERSION: u8 = 1;
 
-/// Longest name, in UTF-16 units, as shown in the theme picker.
+/// Longest name and ID, in UTF-16 units.
+///
+/// A compatibility limit: the earlier format allowed exactly this, and a
+/// theme's ID is saved in the library's light and dark selections. A lower
+/// limit would reject themes saved by earlier versions and orphan their
+/// selections; a higher one would write files earlier versions reject. The
+/// picker truncates a long name, so the limit is not what keeps it short.
 pub const MAX_NAME: usize = 48;
 /// Longest stylesheet, in UTF-16 units.
+///
+/// A compatibility limit carried from the earlier format, so every saved
+/// stylesheet still loads. The desktop stops reading a stylesheet longer
+/// than this rather than parsing it on every theme change.
 pub const MAX_CSS: usize = 50_000;
 
 /// A mode's colors: CSS color literals by role.
@@ -38,7 +48,13 @@ pub type Tokens = BTreeMap<Role, String>;
 /// A group of themes installed together from one community package.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Collection {
+    /// Up to 128 bytes of ASCII letters, digits, `.`, `:` and `-`, starting
+    /// with a letter or digit: the package source and its ID, such as
+    /// `open-vsx:publisher.name`. The desktop hashes an ID that does not
+    /// fit. Unchanged from the earlier format, so installed collections
+    /// keep their IDs and can be updated or removed as one.
     pub id: String,
+    /// The package's name in the picker, 1 to [`MAX_NAME`] UTF-16 units.
     pub label: String,
 }
 
@@ -48,6 +64,12 @@ pub struct Theme {
     #[serde(rename = "bruhs-theme")]
     pub format: u8,
     pub name: String,
+    /// The theme's stable key: what the library's light and dark
+    /// selections save. Up to [`MAX_NAME`] lowercase ASCII letters, digits
+    /// and hyphens, starting with a letter or digit, so it reads the same
+    /// in a selection and as an exported file's name. When a file leaves it
+    /// out, it comes from the name ([`identifier`]). Not one of the
+    /// [`reserved`] IDs.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
     pub modes: BTreeMap<Mode, Tokens>,
@@ -226,6 +248,11 @@ pub fn resolve(roles: &BTreeMap<Role, [u8; 4]>, reference: &Ramps) -> Ramps {
 }
 
 /// Whether `id` names a built-in theme or appearance.
+///
+/// The built-in families' saved names (`bruhs`, `grove`, `ocean`, `ember`,
+/// `iris`) and the appearance choices (`system`, `light`, `dark`), so a
+/// custom theme's ID never reads as a built-in choice. The same set the
+/// earlier format refused, so no saved ID becomes invalid.
 #[must_use]
 pub fn reserved(id: &str) -> bool {
     matches!(
@@ -244,6 +271,11 @@ fn valid_id(id: &str) -> bool {
 
 /// A theme ID from its name: lowercase words joined by hyphens, or a short
 /// hash when the name has no ASCII letters or digits.
+///
+/// A file without an ID gets this one each time it loads, and selections
+/// save it, so the rule must not change: the slug and the hash (32-bit
+/// FNV-1a over the lowercased name's UTF-16 units, in base 36 after
+/// `theme-`) are the earlier format's, and the same name keeps the same ID.
 #[must_use]
 pub fn identifier(name: &str) -> String {
     let name = name.trim().to_lowercase();
