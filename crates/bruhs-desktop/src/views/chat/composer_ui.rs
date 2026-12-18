@@ -1169,7 +1169,7 @@ impl ChatView {
                         div()
                             .id("accept-prompt-suggestion")
                             .role(Role::Button)
-                            .aria_label("Accept suggested prompt")
+                            .aria_label("Tab to accept suggestion")
                             .tab_index(0)
                             .py_1()
                             .text_size(px(12.0))

@@ -241,7 +241,7 @@ impl Workspace {
                             WebButtonSize::Default,
                             ButtonState::disabled_if(editor.loading),
                         )
-                        .aria_label("Try loading export settings again")
+                        .aria_label("Retry loading export settings")
                         .child("Retry"),
                         cx,
                         |this, _, cx| this.read_export_settings(cx),

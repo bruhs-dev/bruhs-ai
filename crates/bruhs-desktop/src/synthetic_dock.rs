@@ -79,7 +79,7 @@ impl Render for Fixture {
             .child("The dock’s Stop control is intentionally disabled. Test Move, Open and close/restore only.")
             .child(if ended { "Synthetic meeting ended." } else { "Synthetic meeting active." })
             .child(web_button("fixture-open", WebButtonVariant::Outline, WebButtonSize::Default, ButtonState::disabled_if(ended))
-                .min_h(px(44.0)).aria_label("Open synthetic meeting dock")
+                .min_h(px(44.0)).aria_label("Open dock")
                 .map(|el| on_press_view(el, cx, |this, window, cx| this.open(window, cx)))
                 .child("Open dock"))
             .child(web_button("fixture-end", WebButtonVariant::Outline, WebButtonSize::Default, ButtonState::disabled_if(ended))

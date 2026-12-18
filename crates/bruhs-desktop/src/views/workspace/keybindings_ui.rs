@@ -948,7 +948,7 @@ impl Workspace {
         .track_focus(&self.keybinding_record_focus);
         let record = if self.keybinding_recording == Some(BindingEditor::Existing) {
             record
-                .aria_label("Record shortcut")
+                .aria_label("Press shortcut… Esc cancels")
                 .child("Press shortcut… Esc cancels")
         } else {
             shortcut_caps(
@@ -1223,7 +1223,7 @@ pub(super) fn shortcut_caps<E: StatefulInteractiveElement + ParentElement + Styl
     action: &str,
 ) -> E {
     if raw.is_empty() {
-        return button.aria_label(action.to_owned()).child("Set shortcut");
+        return button.aria_label("Set shortcut").child("Set shortcut");
     }
     let mac = cfg!(target_os = "macos");
     let Some(chord) = bruhs_models::logic::keybindings::parse_chord(raw, mac) else {

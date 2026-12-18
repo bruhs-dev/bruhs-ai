@@ -770,7 +770,7 @@ impl PreviewPanelView {
                     ButtonState::Enabled,
                 )
                 .debug_selector(|| "desktop-preview-go".to_string())
-                .aria_label("Open URL")
+                .aria_label("Go to URL")
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _ev, window, cx| {
                     cx.stop_propagation();

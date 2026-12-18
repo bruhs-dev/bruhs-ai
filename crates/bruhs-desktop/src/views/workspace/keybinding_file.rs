@@ -186,7 +186,7 @@ impl Workspace {
                 WebButtonSize::Small,
                 ButtonState::Enabled,
             )
-            .aria_label("Load keybindings from disk")
+            .aria_label("Load from disk")
             .child("Load from disk");
             controls = controls
                 .child("Keybindings changed on disk. Load the file to resolve the conflict.")

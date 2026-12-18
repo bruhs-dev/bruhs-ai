@@ -788,7 +788,7 @@ impl Workspace {
                                 ButtonState::Enabled,
                             )
                             .debug_selector(|| "desktop-record-delete-confirm".into())
-                            .aria_label("Confirm deletion")
+                            .aria_label(title)
                             .child("Delete")
                             .on_click(cx.listener(
                                 |this, _, window, cx| this.confirm_record_delete(window, cx),

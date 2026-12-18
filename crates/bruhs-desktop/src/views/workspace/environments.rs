@@ -396,7 +396,7 @@ impl Workspace {
                             ButtonState::disabled_if(state.saving),
                         )
                         .debug_selector(|| "environment-add".into())
-                        .aria_label("Add remote environment via SSH")
+                        .aria_label("Add SSH remote environment")
                         .gap_1p5()
                         .child(
                             svg()
@@ -404,7 +404,7 @@ impl Workspace {
                                 .size(px(14.))
                                 .text_color(theme::longan_950()),
                         )
-                        .child("Add via SSH"),
+                        .child("Add SSH remote"),
                         cx,
                         |this, w, cx| this.edit_environment(None, w, cx),
                     )

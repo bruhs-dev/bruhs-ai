@@ -8,6 +8,8 @@ pub mod crew_face;
 pub(crate) mod database_panel;
 pub mod diff_panel;
 pub mod dropdown;
+#[cfg(test)]
+mod label_in_name;
 pub(crate) mod language;
 pub mod meeting_dock;
 pub mod meetings_hub;

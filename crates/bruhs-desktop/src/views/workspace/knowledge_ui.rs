@@ -1477,7 +1477,7 @@ impl Workspace {
                                     )
                                     .child(
                                         Input::new(&self.knowledge_tags_input)
-                                            .aria_label("Document tags")
+                                            .aria_label("Tags, comma separated")
                                             .w_full(),
                                     )
                                     .child(
@@ -1750,7 +1750,7 @@ impl Workspace {
                                             )
                                             .child(
                                                 Input::new(&self.clip_source_name_input)
-                                                    .aria_label("Source name")
+                                                    .aria_label("Publication")
                                                     .w_full(),
                                             ),
                                     )
@@ -1787,7 +1787,7 @@ impl Workspace {
                                             )
                                             .child(
                                                 Input::new(&self.clip_published_input)
-                                                    .aria_label("Publication date")
+                                                    .aria_label("Published date")
                                                     .w_full(),
                                             ),
                                     )
@@ -1816,7 +1816,7 @@ impl Workspace {
                             )
                             .child(
                                 Textarea::new(&self.clip_excerpt_input)
-                                    .aria_label("Source excerpt")
+                                    .aria_label("Excerpt or note")
                                     .w_full()
                                     // Web's 12-row excerpt field.
                                     .h(px(SOURCE_EXCERPT_HEIGHT_PX)),

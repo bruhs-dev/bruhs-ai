@@ -2912,14 +2912,14 @@ impl Workspace {
                                     .border_color(gpui::transparent_black())
                                     .focus_visible(|el| el.border_color(theme::persimmon_400()))
                                     .role(Role::Button)
-                                    .aria_label("Record a 5 second sample")
+                                    .aria_label("Record 5 seconds of your voice")
                                     .cursor_pointer()
                                     .hover(|el| el.bg(theme::persimmon_500()))
                                     .on_click(cx.listener(|this, _ev, _window, cx| {
                                         this.meetings_hub
                                             .update(cx, |hub, cx| hub.start_enrollment(cx));
                                     }))
-                                    .child("Record (5s)"),
+                                    .child("Record 5 seconds"),
                             )
                         })
                         .when(is_error, |el| {

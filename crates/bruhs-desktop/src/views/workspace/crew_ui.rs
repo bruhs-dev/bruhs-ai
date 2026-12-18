@@ -604,7 +604,7 @@ impl Workspace {
                 div()
                     .id("desktop-crew-notice-toggle")
                     .role(Role::Button)
-                    .aria_label("Show service update steps")
+                    .aria_label("Fix: service update steps")
                     .aria_expanded(expanded)
                     .flex()
                     .items_center()

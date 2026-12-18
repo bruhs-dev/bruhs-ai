@@ -152,14 +152,14 @@ impl Workspace {
         .debug_selector(|| "keybinding-new-record".into());
         let record = if self.keybinding_recording == Some(BindingEditor::New) {
             record
-                .aria_label("Record new shortcut")
+                .aria_label("Press shortcut… Esc cancels")
                 .child("Press shortcut… Esc cancels")
         } else if key.is_empty() {
             record
-                .aria_label("Record new shortcut")
+                .aria_label("Record shortcut for new binding")
                 .child("Record shortcut")
         } else {
-            shortcut_caps(record, key, "Record new shortcut")
+            shortcut_caps(record, key, "Record shortcut for new binding")
         };
         let save = web_button(
             "keybinding-new-save",

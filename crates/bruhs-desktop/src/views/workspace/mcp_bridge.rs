@@ -403,7 +403,7 @@ impl Workspace {
                                 ButtonState::Enabled,
                             )
                             .debug_selector(|| "desktop-mcp-copy-config".into())
-                            .aria_label("Copy MCP client configuration")
+                            .aria_label("Copy MCP config for an MCP client")
                             .child("Copy MCP config")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let ConnectionState::Connected { session, .. } =

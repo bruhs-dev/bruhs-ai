@@ -950,7 +950,7 @@ impl Workspace {
             ButtonState::Enabled,
         )
         .debug_selector(|| "project-settings-back".into())
-        .aria_label("Back to project list")
+        .aria_label("Back to all projects")
         .child(
             svg()
                 .path(bruhs_ui::icons::CHEVRON_LEFT)

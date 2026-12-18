@@ -673,7 +673,7 @@ impl Workspace {
                     ButtonState::Enabled,
                 )
                 .debug_selector(|| "device-save-simlock".into())
-                .aria_label("Save Simlock host")
+                .aria_label("Save host for Simlock")
                 .child("Save host");
                 let form = div()
                     .flex()

@@ -1679,9 +1679,9 @@ impl ChatView {
                     ButtonState::Enabled,
                 )
                 .debug_selector(|| "open-fork-source".into())
-                .aria_label("Open the thread this one was forked from")
+                .aria_label("Open original thread")
                 .flex_shrink_0()
-                .child("Open original");
+                .child("Open original thread");
                 row.child(on_press_view(link, cx, |_, _, cx| {
                     cx.emit(ChatViewEvent::OpenForkSource)
                 }))
