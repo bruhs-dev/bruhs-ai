@@ -17,3 +17,5 @@ pub(super) fn from_workbench<'a>(
     vscode::from_workbench(name, kind, color, reference)
 }
 
+#[cfg(test)]
+mod tests;

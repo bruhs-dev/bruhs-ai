@@ -461,6 +461,42 @@ mod tests {
         }
     }
 
+    /// The theme's colors are `--bruhs-*` properties; the earlier names
+    /// still resolve, through the chain they had, to the same colors.
+    #[test]
+    fn bruhs_properties_lead_and_earlier_properties_alias_them() {
+        let css = r#"
+            :root {
+                --bruhs-text: #111111;
+                --bruhs-accent-fill: #222222 !important;
+                --sidebar: #333333;
+            }
+            [data-slot=sidebar] { color: var(--foreground); background: var(--app-theme-accent); }
+            [data-chat-header] { color: var(--bruhs-text-secondary, #444444); background: var(--bruhs-canvas); }
+            [data-user-message-bubble] { color: var(--app-theme-text-muted, #555555); }
+        "#;
+        let mut colors = BTreeMap::from([
+            ("canvas".into(), [5, 5, 5, 255]),
+            ("text".into(), [0, 0, 0, 255]),
+            ("accent-fill".into(), [1, 1, 1, 255]),
+        ]);
+        apply(css, ThemeMode::Dark, &mut colors);
+        // A theme's own color wins over a plain declaration of its property.
+        assert_eq!(colors["text"], [0, 0, 0, 255]);
+        assert_eq!(colors["accent-fill"], [0x22, 0x22, 0x22, 255]);
+        // An earlier short name still sets what it set.
+        assert_eq!(colors["sidebar"], [0x33, 0x33, 0x33, 255]);
+        assert_eq!(colors["surface"], [0x33, 0x33, 0x33, 255]);
+        // `--foreground` → `--app-theme-text` → `--bruhs-text`.
+        assert_eq!(colors["cssSidebarForeground"], [0, 0, 0, 255]);
+        assert_eq!(colors["cssSidebarBackground"], [0x22, 0x22, 0x22, 255]);
+        assert_eq!(colors["cssHeaderForeground"], [0x44, 0x44, 0x44, 255]);
+        assert_eq!(colors["cssHeaderBackground"], [5, 5, 5, 255]);
+        // An earlier property for a color the theme leaves out is undefined,
+        // as it was, so its fallback applies.
+        assert_eq!(colors["cssUserBubbleForeground"], [0x55, 0x55, 0x55, 255]);
+    }
+
     #[test]
     fn native_css_cascades_for_each_variant_and_surface() {
         let css = r#"
