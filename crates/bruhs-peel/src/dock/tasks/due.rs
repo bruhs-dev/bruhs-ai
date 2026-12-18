@@ -108,7 +108,7 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
         )
         .enabled((year, month) > (1, 1)),
         column([
-            spacer().height(5),
+            spacer().height(6),
             label("month", format!("{} {}", MONTHS[index], year)).control_style(ControlStyle {
                 centered: true,
                 text: medium(14, ink(0)),
@@ -186,7 +186,7 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
     let height = 2 + 2 * PADDING + CELL + 8 + 18 + 4 + weeks * (CELL + GRID_GAP) - GRID_GAP;
     let body = column([
         header,
-        spacer().height(9),
+        spacer().height(10),
         weekdays,
         spacer().height(2),
         column(grid).gap(GRID_GAP),

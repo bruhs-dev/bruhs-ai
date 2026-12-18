@@ -78,7 +78,11 @@ pub(super) fn list_header() -> View<Action> {
     let theme = appearance::theme();
     let caption = |key, title: &str, centered, trailing| {
         label(key, title).control_style(ControlStyle {
-            text: appearance::small_action(),
+            text: peel::TextStyle {
+                font: appearance::neon_medium(),
+                size: 12,
+                ..appearance::theme().secondary
+            },
             centered,
             trailing,
             ..Default::default()

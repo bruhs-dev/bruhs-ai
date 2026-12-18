@@ -177,6 +177,7 @@ pub(crate) struct Board {
 
 const SIDEBAR_ICON_GAP: u16 = 6;
 const HEADING_DROP: u16 = 9;
+const EMPTY_ACTION_GAP: u16 = 6;
 
 fn sidebar_item(
     key: Key,
@@ -953,25 +954,35 @@ impl Sidebar {
                     "tasks-empty-description",
                     "Tasks you or your agents create show here.",
                 )),
-                invite.then(|| {
-                    components
-                        .button(
-                            "task-empty-new",
-                            "Create task",
-                            edit(Edit::New(Status::Backlog, "task-empty-new")),
-                            ButtonStyle::Outline,
-                            theme.window,
-                        )
-                        .width(106)
-                        .height(28)
-                }),
+                None,
             );
-            column([
-                spacer().height(bruhs_ui::tokens::EMPTY_STATE_PADDING_Y + u16::from(!narrow) * 2),
-                empty.height(88),
-                spacer(),
-            ])
-            .gap(0)
+            let mut parts = vec![
+                spacer().height(bruhs_ui::tokens::EMPTY_STATE_PADDING_Y + u16::from(!narrow) * 3),
+                empty.height(if invite { 48 } else { 20 }),
+            ];
+            if invite {
+                parts.push(spacer().height(EMPTY_ACTION_GAP));
+                parts.push(
+                    row([
+                        spacer(),
+                        components
+                            .button(
+                                "task-empty-new",
+                                "Create task",
+                                edit(Edit::New(Status::Backlog, "task-empty-new")),
+                                ButtonStyle::Outline,
+                                theme.window,
+                            )
+                            .width(102)
+                            .height(28),
+                        spacer(),
+                    ])
+                    .gap(0)
+                    .height(28),
+                );
+            }
+            parts.push(spacer());
+            column(parts).gap(0)
         } else {
             list("task-list", board.title(), &board.rows).background(theme.window)
         };

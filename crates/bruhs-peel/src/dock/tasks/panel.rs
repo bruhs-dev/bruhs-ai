@@ -64,7 +64,7 @@ fn glyph_svg(status: Status, ink: Rgb) -> String {
         ),
         Status::Done => format!(r#"<circle cx="3.7" cy="6" r="2.65" fill="{color}"/>"#),
         Status::Canceled => format!(
-            r#"<circle cx="4.4" cy="7" r="3.1" fill="none" stroke="{color}" stroke-width="0.8"/><path d="M2.3 9.1L6.5 4.9" stroke="{color}" stroke-width="0.8"/>"#
+            r#"<circle cx="4.4" cy="6.5" r="3.1" fill="none" stroke="{color}" stroke-width="0.8"/><path d="M2.3 8.6L6.5 4.4" stroke="{color}" stroke-width="0.8"/>"#
         ),
     };
     let side = glyph_metrics(status).0;
@@ -129,7 +129,7 @@ fn glyph_metrics(status: Status) -> (u16, u16, f64) {
         Status::Todo => (16, 1, 19.3),
         Status::InProgress => (14, 2, 18.3),
         Status::Done => (12, 0, 14.3),
-        Status::Canceled => (14, 0, 15.5),
+        Status::Canceled => (13, 0, 15.5),
     }
 }
 
