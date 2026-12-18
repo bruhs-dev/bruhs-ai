@@ -58,6 +58,14 @@ pub fn system_dark() -> Option<bool> {
         .map(|name| &*name == dark)
 }
 
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+/// Draw Peel windows as key and main without activating the app, so a check
+/// can capture the active appearance while another app keeps focus. Call it
+/// before [`run`]; the window opens behind other apps.
+pub fn assume_key_window(on: bool) {
+    macos::ASSUME_KEY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 mod web;
 pub use web::{WebAppearance, WebOptions, WebSession};
 

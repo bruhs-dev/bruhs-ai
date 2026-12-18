@@ -360,10 +360,16 @@ mod mac {
 
         fn wait_for_key_window(deadline: Instant, run: impl FnOnce() + Send + 'static) {
             let mtm = MainThreadMarker::new().expect("AppKit main thread");
-            if NSApplication::sharedApplication(mtm)
-                .keyWindow()
-                .is_some_and(|w| w.title().to_string() == "Peel checks")
-            {
+            let app = NSApplication::sharedApplication(mtm);
+            let ready = if background() {
+                app.windows()
+                    .iter()
+                    .any(|w| w.title().to_string() == "Peel checks" && w.isKeyWindow())
+            } else {
+                app.keyWindow()
+                    .is_some_and(|w| w.title().to_string() == "Peel checks")
+            };
+            if ready {
                 run();
             } else if Instant::now() >= deadline {
                 eprintln!("Peel checks did not become the key window within five seconds");
@@ -376,6 +382,9 @@ mod mac {
             }
         }
 
+        if capture && background() {
+            peel::assume_key_window(true);
+        }
         DispatchQueue::main().exec_async(move || {
             if capture {
                 wait_for_key_window(Instant::now() + Duration::from_secs(5), run);
@@ -383,6 +392,10 @@ mod mac {
                 run();
             }
         });
+    }
+
+    pub(super) fn background() -> bool {
+        std::env::var_os("PEEL_CAPTURE_BACKGROUND").is_some_and(|v| v == "1")
     }
 
     pub(super) fn test_window() -> Retained<NSWindow> {

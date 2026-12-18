@@ -213,6 +213,20 @@ define_class!(
     struct PeelWindow;
 
     impl PeelWindow {
+        #[cfg(feature = "test-support")]
+        #[unsafe(method(isKeyWindow))]
+        fn is_key(&self) -> bool {
+            // SAFETY: NSWindow implements isKeyWindow with no arguments.
+            ASSUME_KEY.load(std::sync::atomic::Ordering::Relaxed) || unsafe { msg_send![super(self), isKeyWindow] }
+        }
+
+        #[cfg(feature = "test-support")]
+        #[unsafe(method(isMainWindow))]
+        fn is_main(&self) -> bool {
+            // SAFETY: NSWindow implements isMainWindow with no arguments.
+            ASSUME_KEY.load(std::sync::atomic::Ordering::Relaxed) || unsafe { msg_send![super(self), isMainWindow] }
+        }
+
         #[unsafe(method(sendEvent:))]
         fn deliver(&self, event:&NSEvent) {
             release(event);
@@ -246,6 +260,20 @@ define_class!(
         }
     }
 );
+
+#[cfg(feature = "test-support")]
+pub(crate) static ASSUME_KEY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "test-support")]
+fn assumed_key() -> bool {
+    ASSUME_KEY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(not(feature = "test-support"))]
+fn assumed_key() -> bool {
+    false
+}
 
 fn shifted(view: &NSView) -> bool {
     view.window()
@@ -2259,11 +2287,17 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         host.try_borrow_mut()
             .is_ok_and(|mut host| host.event(event))
     })));
-    window.makeKeyAndOrderFront(None);
+    if assumed_key() {
+        window.orderBack(None);
+    } else {
+        window.makeKeyAndOrderFront(None);
+    }
     if let Some(bar) = bar {
         chrome::layout(&window, bar);
     }
-    app.activate();
+    if !assumed_key() {
+        app.activate();
+    }
     let monitor = block2::RcBlock::new(|event: std::ptr::NonNull<NSEvent>| {
         // SAFETY: AppKit supplies a live event for the duration of this callback.
         release(unsafe { event.as_ref() });
