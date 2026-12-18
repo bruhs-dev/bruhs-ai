@@ -53,6 +53,8 @@ pub mod text;
 pub mod tools;
 pub mod transcript;
 pub mod usage_dashboard;
+pub mod usage_pools;
+pub mod usage_prices;
 pub mod user_question;
 pub mod wav;
 pub mod workbench_draft;
