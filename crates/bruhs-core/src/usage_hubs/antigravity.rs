@@ -1,9 +1,3 @@
-//! Usage limits and models for the Google sign-in `agy` keeps for its ACP server, from the
-//! OS keyring or `acp_token.json`.
-//!
-//! `agy` calls Google's Cloud Code service: personal (consumer) sign-ins use the daily host,
-//! business sign-ins the production host. Bruhs asks the same host first and the other one
-//! only when the first doesn't have the call (404).
 use super::{
     grouping::{account_digest, Identity},
     report::READER_TIMEOUT,
@@ -33,19 +27,14 @@ const KEYRING_TARGETS: [(&str, &str); 3] = [
     ("antigravity-acp", "acp_token"),
     ("antigravity-acp", "oauth"),
 ];
-/// A cached session is reused only while it has more than this left, so a request never
-/// starts with a token about to expire.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(300);
-/// Domain for the in-memory session cache key, versioned with its inputs.
-const SESSION_DOMAIN: &[u8] = b"bruhs.antigravity.session.v2";
+const SESSION_CACHE_KEY_DOMAIN: &[u8] = b"bruhs.antigravity.session.v2";
 
 const UNAVAILABLE: &str =
     "Antigravity usage limits are unavailable right now. Refresh to try again.";
-// One message for every failure: the details can carry account data.
-fn failed() -> io::Error {
+fn failure_without_account_details() -> io::Error {
     io::Error::other(UNAVAILABLE)
 }
-/// Bruhs names itself, its version and the platform; it doesn't pose as another client.
 pub(super) fn user_agent() -> String {
     format!(
         "bruhs/{} ({}; {})",
@@ -79,24 +68,25 @@ fn file(path: &Path) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
     let f = match File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(failed()),
+        Err(_) => return Err(failure_without_account_details()),
     };
     let mut data = Zeroizing::new(Vec::new());
     f.take(LIMIT as u64 + 1)
         .read_to_end(&mut data)
-        .map_err(|_| failed())?;
+        .map_err(|_| failure_without_account_details())?;
     if data.len() > LIMIT {
-        return Err(failed());
+        return Err(failure_without_account_details());
     }
     Ok(Some(data))
 }
 fn parse_credential(bytes: &[u8]) -> io::Result<Credential> {
-    let c: Credential = serde_json::from_slice(bytes).map_err(|_| failed())?;
+    let c: Credential =
+        serde_json::from_slice(bytes).map_err(|_| failure_without_account_details())?;
     if [&c.refresh_token, &c.client_id, &c.client_secret]
         .iter()
         .any(|s| s.trim().is_empty())
     {
-        return Err(failed());
+        return Err(failure_without_account_details());
     }
     Ok(c)
 }
@@ -115,7 +105,7 @@ fn open_profile_with_keyring(
 ) -> io::Result<Option<Profile>> {
     let dir = home.join("antigravity-acp");
     let settings: Value = match file(&dir.join("settings.json"))? {
-        Some(s) => serde_json::from_slice(&s).map_err(|_| failed())?,
+        Some(s) => serde_json::from_slice(&s).map_err(|_| failure_without_account_details())?,
         None => Value::Null,
     };
     let business = match settings.pointer("/auth/type") {
@@ -151,11 +141,11 @@ fn open_profile(home: &Path) -> io::Result<Option<Profile>> {
 async fn profile() -> io::Result<Option<Profile>> {
     let vars = tokio::task::spawn_blocking(crate::secret_sources::load)
         .await
-        .map_err(|_| failed())??;
+        .map_err(|_| failure_without_account_details())??;
     let setting = async |name: &str| {
         vars.provider_variable("antigravity", name)
             .await
-            .map_err(|_| failed())
+            .map_err(|_| failure_without_account_details())
     };
     if matches!(
         setting("AGY_ADC_AUTH").await?.as_deref(),
@@ -172,30 +162,35 @@ async fn profile() -> io::Result<Option<Profile>> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|p| p.join(".gemini")))
-        .ok_or_else(failed)?;
+        .ok_or_else(failure_without_account_details)?;
     if !home.is_absolute() {
-        return Err(failed());
+        return Err(failure_without_account_details());
     }
     tokio::task::spawn_blocking(move || {
         open_profile_with_keyring(&home, force_file_storage, read_os_keyring)
     })
     .await
-    .map_err(|_| failed())?
+    .map_err(|_| failure_without_account_details())?
 }
-/// The body of a successful answer. A 404 comes back as `NotFound`, so a caller can try the
-/// other host.
 async fn response(req: RequestBuilder) -> io::Result<Zeroizing<Vec<u8>>> {
-    let mut res = req.send().await.map_err(|_| failed())?;
+    let mut res = req
+        .send()
+        .await
+        .map_err(|_| failure_without_account_details())?;
     if res.status() == StatusCode::NOT_FOUND {
         return Err(io::Error::new(io::ErrorKind::NotFound, UNAVAILABLE));
     }
     if !res.status().is_success() {
-        return Err(failed());
+        return Err(failure_without_account_details());
     }
     let mut data = Zeroizing::new(Vec::new());
-    while let Some(chunk) = res.chunk().await.map_err(|_| failed())? {
+    while let Some(chunk) = res
+        .chunk()
+        .await
+        .map_err(|_| failure_without_account_details())?
+    {
         if data.len() + chunk.len() > LIMIT {
-            return Err(failed());
+            return Err(failure_without_account_details());
         }
         data.extend_from_slice(&chunk);
     }
@@ -233,11 +228,9 @@ const GOOGLE: Endpoints<'static> = Endpoints {
     prod: PROD,
 };
 
-/// Which sign-in a cached session belongs to: a domain-separated hash of the fields that
-/// make one, each length-prefixed so no two sign-ins can collide by shifting bytes.
 fn profile_key(c: &Credential) -> [u8; 32] {
     let mut hash = Sha256::new();
-    hash.update(SESSION_DOMAIN);
+    hash.update(SESSION_CACHE_KEY_DOMAIN);
     for part in [
         c.client_id.as_str(),
         c.refresh_token.as_str(),
@@ -249,7 +242,6 @@ fn profile_key(c: &Credential) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// An access token for the sign-in and the Google account it belongs to, if Google says.
 async fn session(
     client: &Client,
     c: &Credential,
@@ -272,17 +264,17 @@ async fn session(
         ("refresh_token", &c.refresh_token),
     ]))
     .await
-    .map_err(|_| failed())?;
-    let mut token: Token = serde_json::from_slice(&data).map_err(|_| failed())?;
+    .map_err(|_| failure_without_account_details())?;
+    let mut token: Token =
+        serde_json::from_slice(&data).map_err(|_| failure_without_account_details())?;
     if token.expires_in == 0 || token.access_token.is_empty() {
-        return Err(failed());
+        return Err(failure_without_account_details());
     }
     let access = Zeroizing::new(std::mem::take(&mut token.access_token));
     #[derive(Deserialize)]
     struct User {
         id: String,
     }
-    // Without the account id the reading stays unidentified rather than guessed.
     let account = response(client.get(endpoints.identity).bearer_auth(&*access))
         .await
         .ok()
@@ -302,8 +294,6 @@ async fn session(
     Ok((access, account))
 }
 
-/// One Cloud Code call: the sign-in's own host first, the other only on a 404. `None` when
-/// neither host has the call.
 async fn call(
     client: &Client,
     profile: &Profile,
@@ -332,31 +322,28 @@ async fn call(
             Ok(bytes) => {
                 return serde_json::from_slice(&bytes)
                     .map(Some)
-                    .map_err(|_| failed())
+                    .map_err(|_| failure_without_account_details())
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(failed()),
+            Err(_) => return Err(failure_without_account_details()),
         }
     }
     Ok(None)
 }
 
-/// Forget a session Google may have revoked early, so the next refresh signs in again.
-async fn forget(cache: &Cache, access: &Zeroizing<String>) {
+async fn forget_possibly_revoked_session(cache: &Cache, access: &Zeroizing<String>) {
     let mut slot = cache.lock().await;
     if slot.as_ref().is_some_and(|s| s.access == *access) {
         *slot = None;
     }
 }
 
-/// The usage summary `agy usage` shows, or the per-model limits when the summary isn't
-/// there or has no limits in it.
 async fn read_profile(
     profile: &Profile,
     endpoints: &Endpoints<'_>,
     cache: &Cache,
 ) -> io::Result<(Option<String>, Vec<QuotaWindow>)> {
-    let client = super::report::client().map_err(|_| failed())?;
+    let client = super::report::client().map_err(|_| failure_without_account_details())?;
     let (access, account) = session(&client, &profile.credential, endpoints, cache).await?;
     let read = async {
         for (operation, parse) in [
@@ -374,12 +361,12 @@ async fn read_profile(
                 }
             }
         }
-        Err(failed())
+        Err(failure_without_account_details())
     };
     match read.await {
         Ok(rows) => Ok((account, rows)),
         Err(e) => {
-            forget(cache, &access).await;
+            forget_possibly_revoked_session(cache, &access).await;
             Err(e)
         }
     }
@@ -397,11 +384,11 @@ pub(crate) async fn read() -> Option<AccountUsage> {
         read_profile(&p, &GOOGLE, &CACHE).await.map(Some)
     })
     .await
-    .unwrap_or_else(|_| Err(failed()));
+    .unwrap_or_else(|_| Err(failure_without_account_details()));
     let (fingerprint, windows) = match result {
         Ok(None) => return None,
         Ok(Some((id, rows))) => (id, Ok(rows)),
-        Err(_) => (None, Err(failed())),
+        Err(_) => (None, Err(failure_without_account_details())),
     };
     Some(AccountUsage {
         id: "antigravity".into(),
@@ -425,7 +412,7 @@ async fn read_models_profile(
     endpoints: &Endpoints<'_>,
     cache: &Cache,
 ) -> io::Result<Value> {
-    let client = super::report::client().map_err(|_| failed())?;
+    let client = super::report::client().map_err(|_| failure_without_account_details())?;
     let (access, _) = session(&client, &profile.credential, endpoints, cache).await?;
     let data = call(&client, profile, endpoints, &access, "fetchAvailableModels").await;
     match data {
@@ -433,8 +420,8 @@ async fn read_models_profile(
             Ok(json!({ "models": data["models"] }))
         }
         _ => {
-            forget(cache, &access).await;
-            Err(failed())
+            forget_possibly_revoked_session(cache, &access).await;
+            Err(failure_without_account_details())
         }
     }
 }

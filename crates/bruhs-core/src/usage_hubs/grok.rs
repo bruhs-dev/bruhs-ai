@@ -1,10 +1,3 @@
-//! Usage limits for the Grok CLI's own subscription sign-in.
-//!
-//! The Grok CLI signs in through xAI's OIDC service (`https://auth.x.ai`) and keeps the session
-//! in `$GROK_HOME/auth.json`. Its session service reports the subscription's usage limit at
-//! `/v1/billing`. Bruhs reads it only when the CLI uses xAI's sign-in and session service:
-//! settings can point either somewhere else, and then the stored session isn't an xAI
-//! subscription Bruhs can describe.
 use super::{grouping::Identity, report::READER_TIMEOUT, AccountUsage};
 use bruhs_models::{agent::AgentProvider, agent_extensions::QuotaWindow, toml};
 use bruhs_time::Timestamp;
@@ -19,19 +12,13 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 
 pub(super) const BILLING_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
-/// The Grok CLI's docs require this header, with this value, on session-service calls.
 pub(super) const TOKEN_HEADER: &str = "X-XAI-Token-Auth";
 pub(super) const TOKEN_KIND: &str = "xai-grok-cli";
 const XAI_ISSUER: &str = "https://auth.x.ai";
-/// xAI's marker in a billing refusal for an account without Privacy Mode.
-const PRIVACY_MARKER: &str = "WKE=privacy-mode:";
+const PRIVACY_MODE_REFUSAL_MARKER: &str = "WKE=privacy-mode:";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// Settings that move the CLI's sign-in or its session service (Grok CLI configuration
-/// reference). `XAI_API_KEY` isn't here: a stored session takes precedence over it. Nor are
-/// `GROK_CONFIG`/`GROK_CONFIG_PATH`, whose overlay can't change auth or network endpoints, or
-/// `GROK_MODELS_BASE_URL`, which only serves inference.
-const MOVES_SIGN_IN: &[&str] = &[
+const ENV_SETTINGS_THAT_MOVE_SIGN_IN: &[&str] = &[
     "GROK_AUTH_PROVIDER_COMMAND",
     "GROK_CLI_CHAT_PROXY_BASE_URL",
     "GROK_OAUTH2_CLIENT_ID",
@@ -41,8 +28,7 @@ const MOVES_SIGN_IN: &[&str] = &[
     "GROK_OIDC_CLIENT_ID",
     "GROK_OIDC_ISSUER",
 ];
-/// The same settings in config files, under `[auth]` or `[grok_com_config]`.
-const AUTH_KEYS: &[&[&str]] = &[
+const CONFIG_KEYS_THAT_MOVE_SIGN_IN: &[&[&str]] = &[
     &["auth_provider_command"],
     &["oidc", "issuer"],
     &["oidc", "client_id"],
@@ -55,8 +41,7 @@ const AUTH_KEYS: &[&[&str]] = &[
 const UNAVAILABLE: &str = "Grok usage limits are unavailable right now. Refresh to try again.";
 const PRIVACY_MODE: &str = "xAI reports Grok usage limits only for accounts with Privacy Mode on. Turn it on in your xAI account, then refresh.";
 
-// One message for every other failure: the details can carry account data.
-fn failed() -> io::Error {
+fn failure_without_account_details() -> io::Error {
     io::Error::other(UNAVAILABLE)
 }
 
@@ -78,14 +63,14 @@ fn read_file(path: &Path) -> io::Result<Option<Zeroizing<String>>> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(failed()),
+        Err(_) => return Err(failure_without_account_details()),
     };
     let mut content = Zeroizing::new(String::new());
     file.take(MAX_BYTES as u64 + 1)
         .read_to_string(&mut content)
-        .map_err(|_| failed())?;
+        .map_err(|_| failure_without_account_details())?;
     if content.len() > MAX_BYTES {
-        return Err(failed());
+        return Err(failure_without_account_details());
     }
     Ok(Some(content))
 }
@@ -110,10 +95,9 @@ fn set(value: Option<&toml::Value>) -> bool {
         Some(_) => true,
     }
 }
-/// Whether one config layer moves the sign-in or the session service.
 fn moves_sign_in(config: &toml::Table) -> bool {
     ["auth", "grok_com_config"].iter().any(|section| {
-        AUTH_KEYS
+        CONFIG_KEYS_THAT_MOVE_SIGN_IN
             .iter()
             .any(|key| set(lookup(config, &[&[*section][..], key].concat())))
             || matches!(
@@ -123,10 +107,7 @@ fn moves_sign_in(config: &toml::Table) -> bool {
     }) || set(lookup(config, &["endpoints", "cli_chat_proxy_base_url"]))
 }
 
-/// Whether the CLI's config layers, in the CLI's order (managed, user, requirements), leave
-/// it on xAI's sign-in and session service. A project's `.grok/config.toml` can't set auth or
-/// endpoints, so it isn't read.
-fn first_party(home: &Path, system: &Path) -> io::Result<bool> {
+fn config_layers_keep_xai_sign_in(home: &Path, system: &Path) -> io::Result<bool> {
     for path in [
         system.join("managed_config.toml"),
         home.join("managed_config.toml"),
@@ -135,7 +116,7 @@ fn first_party(home: &Path, system: &Path) -> io::Result<bool> {
         system.join("requirements.toml"),
     ] {
         if let Some(text) = read_file(&path)? {
-            if moves_sign_in(&toml::parse(&text).map_err(|_| failed())?) {
+            if moves_sign_in(&toml::parse(&text).map_err(|_| failure_without_account_details())?) {
                 return Ok(false);
             }
         }
@@ -143,11 +124,9 @@ fn first_party(home: &Path, system: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The newest xAI sign-in in an `auth.json`. Entries are keyed `{issuer}::{client_id}`; API
-/// keys and other issuers' sign-ins are skipped, and so is the retired web-login entry,
-/// which the current CLI no longer uses.
-fn subscription(text: &str) -> io::Result<Option<Credential>> {
-    let entries: HashMap<String, Credential> = serde_json::from_str(text).map_err(|_| failed())?;
+fn newest_xai_sign_in(text: &str) -> io::Result<Option<Credential>> {
+    let entries: HashMap<String, Credential> =
+        serde_json::from_str(text).map_err(|_| failure_without_account_details())?;
     Ok(entries
         .into_iter()
         .filter(|(name, c)| {
@@ -173,17 +152,17 @@ fn subscription(text: &str) -> io::Result<Option<Credential>> {
 async fn credential() -> io::Result<Option<Credential>> {
     let bindings = tokio::task::spawn_blocking(crate::secret_sources::load)
         .await
-        .map_err(|_| failed())?
-        .map_err(|_| failed())?;
+        .map_err(|_| failure_without_account_details())?
+        .map_err(|_| failure_without_account_details())?;
     let setting = async |name: &str| -> io::Result<Option<Zeroizing<String>>> {
         Ok(bindings
             .provider_variable("grok", name)
             .await
-            .map_err(|_| failed())?
+            .map_err(|_| failure_without_account_details())?
             .map(Zeroizing::new)
             .filter(|s| !s.trim().is_empty()))
     };
-    for name in MOVES_SIGN_IN {
+    for name in ENV_SETTINGS_THAT_MOVE_SIGN_IN {
         if setting(name).await?.is_some() {
             return Ok(None);
         }
@@ -192,24 +171,23 @@ async fn credential() -> io::Result<Option<Credential>> {
         .await?
         .map(|s| PathBuf::from(s.trim()))
         .or_else(|| std::env::home_dir().map(|p| p.join(".grok")))
-        .ok_or_else(failed)?;
-    // GROK_AUTH holds the auth file's content, GROK_AUTH_PATH names another file.
-    let inline = setting("GROK_AUTH").await?;
+        .ok_or_else(failure_without_account_details)?;
+    let auth_file_content = setting("GROK_AUTH").await?;
     let path = match setting("GROK_AUTH_PATH").await? {
         Some(path) => PathBuf::from(path.trim()),
         None => home.join("auth.json"),
     };
     tokio::task::spawn_blocking(move || {
-        if !first_party(&home, Path::new("/etc/grok"))? {
+        if !config_layers_keep_xai_sign_in(&home, Path::new("/etc/grok"))? {
             return Ok(None);
         }
-        match inline {
-            Some(text) => subscription(&text),
-            None => read_file(&path)?.map_or(Ok(None), |text| subscription(&text)),
+        match auth_file_content {
+            Some(text) => newest_xai_sign_in(&text),
+            None => read_file(&path)?.map_or(Ok(None), |text| newest_xai_sign_in(&text)),
         }
     })
     .await
-    .map_err(|_| failed())?
+    .map_err(|_| failure_without_account_details())?
 }
 
 pub(crate) async fn read() -> Option<AccountUsage> {
@@ -233,7 +211,7 @@ pub(crate) async fn read() -> Option<AccountUsage> {
     let (email, windows) = match reading {
         Ok(Ok(None)) => return None,
         Ok(Ok(Some(found))) => found,
-        Ok(Err(_)) | Err(_) => (None, Err(failed())),
+        Ok(Err(_)) | Err(_) => (None, Err(failure_without_account_details())),
     };
     Some(AccountUsage {
         id: "grok".into(),
@@ -254,56 +232,61 @@ pub(crate) async fn read() -> Option<AccountUsage> {
 
 async fn fetch(url: &str, token: &str, account: &str, now: i64) -> io::Result<Vec<QuotaWindow>> {
     let mut response = super::report::client()
-        .map_err(|_| failed())?
+        .map_err(|_| failure_without_account_details())?
         .get(url)
         .bearer_auth(token)
         .header(TOKEN_HEADER, TOKEN_KIND)
         .send()
         .await
-        .map_err(|_| failed())?;
+        .map_err(|_| failure_without_account_details())?;
     let status = response.status();
     if !status.is_success() && status != reqwest::StatusCode::FORBIDDEN {
-        return Err(failed());
+        return Err(failure_without_account_details());
     }
     let mut bytes = Zeroizing::new(Vec::new());
-    while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| failure_without_account_details())?
+    {
         if bytes.len() + chunk.len() > MAX_BYTES {
-            return Err(failed());
+            return Err(failure_without_account_details());
         }
         bytes.extend_from_slice(&chunk);
     }
     if !status.is_success() {
-        let privacy = String::from_utf8_lossy(&bytes).contains(PRIVACY_MARKER);
+        let privacy = String::from_utf8_lossy(&bytes).contains(PRIVACY_MODE_REFUSAL_MARKER);
         return Err(if privacy {
             io::Error::other(PRIVACY_MODE)
         } else {
-            failed()
+            failure_without_account_details()
         });
     }
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| failed())?;
+    let body: Value =
+        serde_json::from_slice(&bytes).map_err(|_| failure_without_account_details())?;
     windows(&body, account, now)
 }
 
-/// The subscription's one usage window. xAI sends the percentage used; without it there is
-/// no window, since a missing number says nothing about usage.
 pub(super) fn windows(body: &Value, account: &str, now: i64) -> io::Result<Vec<QuotaWindow>> {
     let config = match body.get("config") {
-        _ if !body.is_object() => return Err(failed()),
+        _ if !body.is_object() => return Err(failure_without_account_details()),
         None | Some(Value::Null) => return Ok(vec![]),
         Some(config) if config.is_object() => config,
-        Some(_) => return Err(failed()),
+        Some(_) => return Err(failure_without_account_details()),
     };
     let used = match config.get("creditUsagePercent") {
         None | Some(Value::Null) => return Ok(vec![]),
-        Some(n) => n.as_f64().filter(|n| n.is_finite()).ok_or_else(failed)?,
+        Some(n) => n
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .ok_or_else(failure_without_account_details)?,
     };
     let period = match config.get("currentPeriod") {
         None | Some(Value::Null) => &Value::Null,
         Some(period) if period.is_object() => period,
-        Some(_) => return Err(failed()),
+        Some(_) => return Err(failure_without_account_details()),
     };
     let kind = period["type"].as_str().unwrap_or_default();
-    // The CLI's own usage view names the period the same way.
     let (id, name) = match kind.strip_prefix("USAGE_PERIOD_TYPE_").unwrap_or(kind) {
         "WEEKLY" => ("weekly", "Weekly limit"),
         "MONTHLY" => ("monthly", "Monthly limit"),
@@ -351,7 +334,7 @@ mod tests {
             "https://auth.x.ai::cli-client": entry("https://auth.x.ai", "oidc", "latest", "2031-01-01T01:00:00Z"),
             "https://auth.x.ai::pasted": entry("https://auth.x.ai", "api_key", "pasted-key", "2032-01-01T00:00:00Z"),
         });
-        let login = subscription(&file.to_string()).unwrap().unwrap();
+        let login = newest_xai_sign_in(&file.to_string()).unwrap().unwrap();
         assert_eq!(login.key.as_deref(), Some("latest"));
         for rejected in [
             json!({"https://accounts.x.ai/sign-in": {"key":"web-login"}}),
@@ -360,11 +343,11 @@ mod tests {
             json!({"https://auth.x.ai::blank": entry("https://auth.x.ai", "oidc", "  ", "2031-05-01T00:00:00Z")}),
         ] {
             assert!(
-                subscription(&rejected.to_string()).unwrap().is_none(),
+                newest_xai_sign_in(&rejected.to_string()).unwrap().is_none(),
                 "{rejected}"
             );
         }
-        assert!(subscription("[]").is_err());
+        assert!(newest_xai_sign_in("[]").is_err());
     }
 
     #[test]
@@ -376,7 +359,7 @@ mod tests {
         std::fs::create_dir_all(&system).unwrap();
         let check = |file: &Path, text: &str| {
             std::fs::write(file, text).unwrap();
-            let result = first_party(&home, &system);
+            let result = config_layers_keep_xai_sign_in(&home, &system);
             std::fs::remove_file(file).unwrap();
             result
         };
@@ -404,7 +387,7 @@ mod tests {
         )
         .unwrap());
         assert!(check(&home.join("managed_config.toml"), "not = [valid").is_err());
-        assert!(first_party(&home, &system).unwrap());
+        assert!(config_layers_keep_xai_sign_in(&home, &system).unwrap());
     }
 
     #[test]

@@ -118,8 +118,14 @@ fn summary_labels_come_from_groups_and_windows() {
     );
     assert!((rows[0].used_percent - 36.).abs() < 1e-9);
     assert_eq!(rows[0].resets_at, Some(1_933_135_200));
-    // A full bucket has not started counting down, as `agy usage` shows it.
-    assert_eq!((rows[1].used_percent, rows[1].resets_at), (0., None));
+    let full_bucket_not_counting_down = &rows[1];
+    assert_eq!(
+        (
+            full_bucket_not_counting_down.used_percent,
+            full_bucket_not_counting_down.resets_at
+        ),
+        (0., None)
+    );
     assert_eq!(rows[2].used_percent, 100.);
     assert_eq!(rows[0].observed_at, at / 1000);
 }
@@ -253,12 +259,17 @@ async fn personal_accounts_use_the_daily_host_and_try_production_only_on_404() {
         Some("238a4c2374e3a5fa5f73846d149363283c059ae7bc8f71d61790e5bc7946600d")
     );
     assert_eq!(rows[0].window_id.as_deref(), Some("flash-week"));
-    // The cached session is reused while it has more than the margin left.
-    let business = Profile {
+    let business_reusing_the_cached_session = Profile {
         business: true,
         ..personal(Some("p-7"))
     };
-    read(&business, &google.endpoints(), &cache).await.unwrap();
+    read(
+        &business_reusing_the_cached_session,
+        &google.endpoints(),
+        &cache,
+    )
+    .await
+    .unwrap();
     let requests = google.server.received_requests().await.unwrap();
     let quota = requests
         .iter()
@@ -300,13 +311,14 @@ async fn server_errors_do_not_switch_hosts_and_an_empty_summary_falls_back_to_mo
     assert!(read(&personal(None), &google.endpoints(), &cache)
         .await
         .is_err());
-    // Checked here: a reset drops the mocks' own call counts unverified.
-    let requests = google.server.received_requests().await.unwrap();
-    assert!(!requests
+    let requests_before_a_reset_drops_call_counts =
+        google.server.received_requests().await.unwrap();
+    assert!(!requests_before_a_reset_drops_call_counts
         .iter()
         .any(|r| r.url.path().starts_with("/prod-host")));
     google.server.reset().await;
-    google.token(200, 1).await;
+    let lifetime_within_expiry_margin = 200;
+    google.token(lifetime_within_expiry_margin, 1).await;
     google
         .answer(
             "/daily-host/v1internal:retrieveUserQuotaSummary",
@@ -324,7 +336,6 @@ async fn server_errors_do_not_switch_hosts_and_an_empty_summary_falls_back_to_mo
         .expect(1)
         .mount(&google.server)
         .await;
-    // A session that expires within the margin is exchanged again.
     let (account, rows) = read(&personal(None), &google.endpoints(), &cache)
         .await
         .unwrap();

@@ -1,4 +1,73 @@
 //! CLIProxyAPI hubs configured on this computer. Each account reports its own quota.
+//!
+//! This module also reads the usage limits of providers signed in on this computer. A
+//! reader reports one generic message for every failure it doesn't name (Grok names a
+//! missing Privacy Mode), because the details can carry account data.
+//!
+//! # Cursor
+//!
+//! Usage limits for a Cursor plan, read from the dashboard service the Cursor CLI signs in
+//! to. Cursor's plans meter usage in pools: one for Cursor's own models (Auto and Composer),
+//! one for other providers' models billed at API rates, and the plan as a whole. The
+//! dashboard reports each pool as a percentage, so Bruhs shows those numbers as they are and
+//! draws a window only for a pool the dashboard reports. Each window is named as Cursor
+//! names the pool and keyed by the dashboard field it reads, which the pool views also use.
+//!
+//! The usage request is a Connect protocol unary call with a JSON body. A session token is
+//! used as is. An API key is exchanged for a session first, at the same endpoint the usage
+//! request goes to, as the Cursor CLI does with `--endpoint` or `CURSOR_API_ENDPOINT`; the
+//! CLI accepts an exchanged session only with both tokens.
+//!
+//! # Grok
+//!
+//! Usage limits for the Grok CLI's own subscription sign-in. The Grok CLI signs in through
+//! xAI's OIDC service (`https://auth.x.ai`) and keeps the session in `$GROK_HOME/auth.json`;
+//! `GROK_AUTH` holds the auth file's content instead, and `GROK_AUTH_PATH` names another
+//! file. Entries are keyed `{issuer}::{client_id}`. Bruhs reads the newest xAI sign-in; API
+//! keys and other issuers' sign-ins are skipped, and so is the retired web-login entry,
+//! which the current CLI no longer uses.
+//!
+//! Its session service reports the subscription's usage limit at `/v1/billing`; the Grok
+//! CLI's docs require the `X-XAI-Token-Auth` header, with the value `xai-grok-cli`, on
+//! session-service calls. Bruhs reads it only when the CLI uses xAI's sign-in and session
+//! service: settings can point either somewhere else, and then the stored session isn't an
+//! xAI subscription Bruhs can describe. Those settings come from the Grok CLI configuration
+//! reference, as environment variables or as config keys under `[auth]` or
+//! `[grok_com_config]`. `XAI_API_KEY` isn't one of them: a stored session takes precedence
+//! over it. Nor are `GROK_CONFIG`/`GROK_CONFIG_PATH`, whose overlay can't change auth or
+//! network endpoints, or `GROK_MODELS_BASE_URL`, which only serves inference. The config
+//! layers are read in the CLI's order (managed, user, requirements); a project's
+//! `.grok/config.toml` can't set auth or endpoints, so it isn't read.
+//!
+//! xAI marks a billing refusal for an account without Privacy Mode. The subscription has one
+//! usage window: xAI sends the percentage used, and without it there is no window, since a
+//! missing number says nothing about usage. The period is named the way the CLI's own usage
+//! view names it.
+//!
+//! # Antigravity
+//!
+//! Usage limits and models for the Google sign-in `agy` keeps for its ACP server, from the
+//! OS keyring or `acp_token.json`. `agy` calls Google's Cloud Code service: personal
+//! (consumer) sign-ins use the daily host, business sign-ins the production host. Bruhs asks
+//! the same host first and the other one only when the first doesn't have the call (404).
+//! Requests name Bruhs, its version and the platform; Bruhs doesn't pose as another client.
+//!
+//! A cached session is reused only while it has more than five minutes left, so a request
+//! never starts with a token about to expire, and a session Google may have revoked early is
+//! forgotten so the next refresh signs in again. The in-memory cache is keyed by a
+//! domain-separated hash of the fields that make a sign-in, versioned with its inputs and
+//! each length-prefixed so no two sign-ins can collide by shifting bytes. The Google account
+//! id names the account; without it the reading stays unidentified rather than guessed.
+//!
+//! Bruhs reads the usage summary `agy usage` shows (`retrieveUserQuotaSummary`): groups of
+//! models (Gemini models, partner models) that share a 5-hour and a weekly limit, each a
+//! bucket with the fraction left. It takes each group's buckets, then any bucket outside a
+//! group; a bucket id appears once and the first report of it wins. When the summary isn't
+//! there or has no limits in it, `fetchAvailableModels` reports the same limits per model.
+//! Models are grouped the way `agy usage` groups them, Gemini models and the partner models
+//! (Claude and GPT) that share one limit, so a family's window is its most-used model's. A
+//! quota without the fraction left gives no window, and a full limit hasn't started counting
+//! down, so, as in `agy usage`, it shows no reset.
 use crate::secret_sources::{self, SecretReference};
 use bruhs_models::Uuid;
 use serde::{Deserialize, Serialize};

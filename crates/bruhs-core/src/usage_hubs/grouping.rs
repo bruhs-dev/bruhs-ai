@@ -1,18 +1,9 @@
-//! Decide which quota readings describe the same subscription.
-//!
-//! A reading comes from this computer, a hub or another environment. Two readings are one
-//! account only when they name the same provider, the same account and the same workspace.
-//! The account is the vendor's own account id when a reader has one (it survives an email
-//! change), otherwise the sign-in email. Nothing is inferred: a reading that has no
-//! workspace stays apart from one that has, because an email can belong to several
-//! workspaces with separate limits.
 use super::{AccountUsage, Hub};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub(super) struct Identity {
     pub email: Option<String>,
-    /// The vendor's account id, or a digest of it from [`account_digest`].
     pub fingerprint: Option<String>,
     pub workspace: Option<String>,
 }
@@ -42,12 +33,8 @@ enum Account {
     Email(String),
 }
 
-/// Key for account digests. Changing it splits every stored account from new readings, so it
-/// carries a version.
 const DIGEST_KEY: &[u8] = b"bruhs usage account identity v2";
 
-/// A stable, non-reversible account id: HMAC-SHA256 over `kind`, a zero byte and `value`.
-/// `kind` keeps ids from different namespaces (a Google account, an API key) apart.
 pub(super) fn account_digest(kind: &str, value: &str) -> String {
     use hmac::{Hmac, Mac};
     let mut mac = <Hmac<sha2::Sha256> as hmac::digest::KeyInit>::new_from_slice(DIGEST_KEY)
@@ -104,8 +91,6 @@ impl AccountGroup<'_> {
             .map(|(_, plan)| plan)
     }
 }
-/// Which reading's windows to show: any windows beat an empty answer, which beats an
-/// error; then the newest.
 fn rank(a: &AccountUsage) -> (u8, i64) {
     let quality = match &a.windows {
         Ok(w) if !w.is_empty() => 2,
@@ -114,6 +99,24 @@ fn rank(a: &AccountUsage) -> (u8, i64) {
     };
     (quality, a.checked_at)
 }
+/// Decide which quota readings describe the same subscription.
+///
+/// A reading comes from this computer, a hub or another environment. Two readings are one
+/// account only when they name the same provider, the same account and the same workspace.
+/// The account is the vendor's own account id when a reader has one (it survives an email
+/// change), otherwise the sign-in email. Nothing is inferred: a reading that has no
+/// workspace stays apart from one that has, because an email can belong to several
+/// workspaces with separate limits.
+///
+/// A reader may digest the vendor's id into a stable, non-reversible account id:
+/// HMAC-SHA256 over a kind, a zero byte and the value, where the kind keeps ids from
+/// different namespaces (a Google account, an API key) apart. The key carries a version,
+/// because changing it splits every stored account from new readings.
+///
+/// A group shows the windows of its best reading: any windows beat an empty answer, which
+/// beats an error; then the newest wins. Earlier readings win ties, so the order sources
+/// were read in decides. A group names its workspace only when one account shows up with
+/// more than one workspace state (counting none), so the rows can be told apart.
 pub fn group_accounts(readings: Vec<Reading<'_>>) -> Vec<AccountGroup<'_>> {
     let key = |a: &AccountUsage| {
         a.identity.account().map(|account| {
@@ -124,8 +127,6 @@ pub fn group_accounts(readings: Vec<Reading<'_>>) -> Vec<AccountGroup<'_>> {
             )
         })
     };
-    // Name the workspace only when one account shows up with more than one workspace
-    // state (counting "none"), so the rows can be told apart.
     let mut states: BTreeMap<(&str, Account), BTreeSet<Option<String>>> = BTreeMap::new();
     for reading in &readings {
         if let Some((provider, account, workspace)) = key(reading.account) {
@@ -158,7 +159,6 @@ pub fn group_accounts(readings: Vec<Reading<'_>>) -> Vec<AccountGroup<'_>> {
                 show_workspace,
             });
         }
-        // Earlier readings win ties, so the order sources were read in decides.
         let group = &mut groups[index];
         if rank(a) > rank(group.quota.account) {
             group.quota = reading;
@@ -274,10 +274,9 @@ mod tests {
         assert_eq!(groups[0].workspace, Some("acct-31"));
         assert_eq!(groups[1].workspace, None);
         assert!(groups.iter().all(|g| g.show_workspace));
-        // One workspace state needs no hint.
-        let groups = group_accounts(device(&[&hub, &same]));
-        assert_eq!(groups.len(), 1);
-        assert!(!groups[0].show_workspace);
+        let one_workspace_state = group_accounts(device(&[&hub, &same]));
+        assert_eq!(one_workspace_state.len(), 1);
+        assert!(!one_workspace_state[0].show_workspace);
     }
 
     #[test]
@@ -337,8 +336,7 @@ mod tests {
 
     #[test]
     fn an_older_environment_report_still_loads_and_stands_alone() {
-        // Shape a Bruhs release before this change sent: an unkeyed SHA-256 fingerprint.
-        let shared: crate::usage_hubs::linked::SharedAccount = serde_json::from_value(serde_json::json!({
+        let shared_with_unkeyed_sha256_fingerprint: crate::usage_hubs::linked::SharedAccount = serde_json::from_value(serde_json::json!({
             "provider":"antigravity","label":"Antigravity","email":null,"workspace":null,
             "fingerprint":"0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
             "plan":null,"checked_at":3,"zero_spend_cap":false,
@@ -346,7 +344,7 @@ mod tests {
                 "account":"Antigravity","used_percent":10.0,"duration_minutes":300,"resets_at":null,"observed_at":3}]
         }))
         .unwrap();
-        let remote = shared.into_account();
+        let remote = shared_with_unkeyed_sha256_fingerprint.into_account();
         let local = with(reading("Antigravity", 4), None, None, Some("g-55"));
         let groups = group_accounts(vec![
             Reading {

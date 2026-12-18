@@ -1,9 +1,3 @@
-//! Usage limits for a Cursor plan, read from the dashboard service the Cursor CLI signs in to.
-//!
-//! Cursor's plans meter usage in pools: one for Cursor's own models (Auto and Composer), one
-//! for other providers' models billed at API rates, and the plan as a whole. The dashboard
-//! reports each pool as a percentage, so Bruhs shows those numbers as they are and draws a
-//! window only for a pool the dashboard reports.
 use super::{report::READER_TIMEOUT, AccountUsage};
 use bruhs_models::{agent::AgentProvider, agent_extensions::QuotaWindow};
 use reqwest::{Client, RequestBuilder};
@@ -18,8 +12,7 @@ const API_KEY: &str = "CURSOR_API_KEY";
 const ENDPOINT: &str = "CURSOR_API_ENDPOINT";
 
 const UNAVAILABLE: &str = "Cursor usage limits are unavailable right now. Refresh to try again.";
-// One message for every failure: the details can carry account data.
-fn failed() -> io::Error {
+fn failure_without_account_details() -> io::Error {
     io::Error::other(UNAVAILABLE)
 }
 
@@ -31,8 +24,8 @@ pub(crate) async fn read() -> Option<AccountUsage> {
     let result = tokio::time::timeout(READER_TIMEOUT, async {
         let bindings = tokio::task::spawn_blocking(crate::secret_sources::load)
             .await
-            .map_err(|_| failed())?
-            .map_err(|_| failed())?;
+            .map_err(|_| failure_without_account_details())?
+            .map_err(|_| failure_without_account_details())?;
         let setting = async |name: &str| -> io::Result<Option<Zeroizing<String>>> {
             Ok(bindings
                 .provider_variable("cursor", name)
@@ -57,7 +50,7 @@ pub(crate) async fn read() -> Option<AccountUsage> {
         Ok(Some(windows))
     })
     .await
-    .unwrap_or_else(|_| Err(failed()));
+    .unwrap_or_else(|_| Err(failure_without_account_details()));
     Some(AccountUsage {
         zero_spend_cap: false,
         label: "Cursor".into(),
@@ -98,7 +91,6 @@ fn endpoint(value: &str) -> io::Result<Url> {
     Ok(base)
 }
 
-/// A session from exchanging an API key. The CLI accepts one only with both tokens.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Exchange {
@@ -112,9 +104,6 @@ impl Drop for Exchange {
     }
 }
 
-/// A session token is used as is. An API key is exchanged for a session first, at the same
-/// endpoint the usage request goes to, as the Cursor CLI does with `--endpoint` or
-/// `CURSOR_API_ENDPOINT`.
 async fn fetch(
     client: &Client,
     endpoint: &Url,
@@ -125,28 +114,27 @@ async fn fetch(
     let token = match token {
         Some(token) => token,
         None => {
-            let key = api_key.ok_or_else(failed)?;
+            let key = api_key.ok_or_else(failure_without_account_details)?;
             let request = client
                 .post(
                     endpoint
                         .join("auth/exchange_user_api_key")
-                        .map_err(|_| failed())?,
+                        .map_err(|_| failure_without_account_details())?,
                 )
                 .bearer_auth(key.trim());
             let mut exchange: Exchange = post(request).await?;
             let filled = |s: &Option<String>| s.as_ref().is_some_and(|s| !s.trim().is_empty());
             if !filled(&exchange.access_token) || !filled(&exchange.refresh_token) {
-                return Err(failed());
+                return Err(failure_without_account_details());
             }
             Zeroizing::new(exchange.access_token.take().unwrap_or_default())
         }
     };
-    // Connect protocol unary call with a JSON body.
     let request = client
         .post(
             endpoint
                 .join("aiserver.v1.DashboardService/GetCurrentPeriodUsage")
-                .map_err(|_| failed())?,
+                .map_err(|_| failure_without_account_details())?,
         )
         .bearer_auth(token.trim())
         .header("connect-protocol-version", "1");
@@ -159,18 +147,22 @@ async fn post<T: DeserializeOwned>(request: RequestBuilder) -> io::Result<T> {
         .json(&serde_json::json!({}))
         .send()
         .await
-        .map_err(|_| failed())?;
+        .map_err(|_| failure_without_account_details())?;
     if !response.status().is_success() {
-        return Err(failed());
+        return Err(failure_without_account_details());
     }
     let mut bytes = Zeroizing::new(Vec::new());
-    while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| failure_without_account_details())?
+    {
         if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
-            return Err(failed());
+            return Err(failure_without_account_details());
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| failed())
+    serde_json::from_slice(&bytes).map_err(|_| failure_without_account_details())
 }
 
 #[derive(Deserialize)]
@@ -220,8 +212,6 @@ impl Dashboard {
                 }
             });
         let plan = self.plan_usage.unwrap_or_default();
-        // Each window is named as Cursor names the pool and keyed by the dashboard field it
-        // reads, which the pool views also use.
         [
             ("totalPercentUsed", "Total usage", plan.total_percent_used),
             ("autoPercentUsed", "Auto + Composer", plan.auto_percent_used),

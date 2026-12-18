@@ -214,7 +214,7 @@ fn uuid_v5_matches_rfc_9562() {
     // RFC 9562 Appendix A.4: v5 of "www.example.com" in the DNS namespace.
     let dns = Uuid::parse_str("6ba7b810-9dad-11d1-80b4-00c04fd430c8").unwrap();
     assert_eq!(
-        super::uuid_v5(&dns, b"www.example.com").to_string(),
+        super::rfc9562_name_based_sha1_uuid(&dns, b"www.example.com").to_string(),
         "2ed6657d-e927-568b-95e1-2665a8aea6a2"
     );
 }

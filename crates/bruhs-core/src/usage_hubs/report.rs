@@ -7,13 +7,8 @@ use serde_json::{json, Value};
 use std::{io, time::Duration};
 use url::Url;
 
-/// One limit per request for every usage reader and hub call, so a slow vendor reads the
-/// same everywhere.
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-/// One limit per reader, covering its local files, sign-in exchange and usage request.
 pub(super) const READER_TIMEOUT: Duration = Duration::from_secs(30);
-/// How many hub accounts are read at once. CLIProxyAPI forwards each call with that
-/// account's credential, so a few at a time keeps one hub from bursting a vendor.
 const HUB_CONCURRENCY: usize = 3;
 
 pub(super) const ACCOUNT_UNREADABLE: &str = "The hub couldn’t read usage for this account.";
@@ -47,6 +42,10 @@ pub struct AccountUsage {
 
 /// Read local provider limits, workspace usage pages and explicit provider errors.
 /// Journal observations stay local because they carry no account identity.
+///
+/// Every usage reader and hub call shares one 15 second limit per request, so a slow
+/// vendor reads the same everywhere, and each reader has one 30 second limit covering its
+/// local files, sign-in exchange and usage request.
 pub async fn device_accounts() -> Vec<AccountUsage> {
     use bruhs_models::agent::AgentProvider;
     let read = |provider: AgentProvider, label: &'static str| async move {
@@ -133,6 +132,21 @@ async fn response_json(request: RequestBuilder) -> io::Result<Value> {
     serde_json::from_slice(&bytes).map_err(|_| io::Error::other(NOT_JSON))
 }
 
+/// Read the usage of every account a CLIProxyAPI hub holds.
+///
+/// Bruhs reads usage only for the vendors it has a usage endpoint for, named by
+/// CLIProxyAPI's OAuth provider ids (management API v8); the rest are left out, not shown
+/// empty. CLIProxyAPI forwards each call with that account's credential, so at most three
+/// accounts are read at once to keep one hub from bursting a vendor. Requests share the
+/// per request limit described on [`device_accounts`].
+///
+/// - Codex: the account's token and, for a workspace sign-in, the ChatGPT account it acts
+///   in, as the Codex backend client sends them.
+/// - Claude: the OAuth beta flag the Claude CLI sends to the usage endpoint. Bruhs sends no
+///   client version it can't stand behind.
+/// - Grok: the token marker the Grok CLI's session-service docs require on every call.
+/// - Antigravity: the Google account id names the account; the email the hub lists may be
+///   stale, so it is left out.
 pub async fn report(hub: &Hub) -> io::Result<Vec<AccountUsage>> {
     let key = hub.checked_key().await?;
     fetch(normalize_url(&hub.url)?, &key).await
@@ -163,6 +177,16 @@ pub(super) async fn accounts(
         .map(|list| list.files)
         .map_err(|_| io::Error::other(NO_ACCOUNT_LIST))
 }
+fn usage_provider(cliproxy_oauth_provider_id: &str) -> Option<&'static str> {
+    match cliproxy_oauth_provider_id {
+        "antigravity" => Some("Antigravity"),
+        "claude" => Some("Claude"),
+        "codex" => Some("Codex"),
+        "xai" => Some("Grok"),
+        _ => None,
+    }
+}
+
 async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
     let client = client()?;
     let management = base.join("v0/management/").map_err(io::Error::other)?;
@@ -174,15 +198,7 @@ async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
             if file["disabled"] == true {
                 return None;
             }
-            // CLIProxyAPI's OAuth provider ids (management API v8). Bruhs reads usage only for
-            // the vendors it has a usage endpoint for; the rest are left out, not shown empty.
-            let provider = match file["provider"].as_str()? {
-                "antigravity" => "Antigravity",
-                "claude" => "Claude",
-                "codex" => "Codex",
-                "xai" => "Grok",
-                _ => return None,
-            };
+            let provider = usage_provider(file["provider"].as_str()?)?;
             let (client, endpoint) = (&client, &endpoint);
             Some(async move {
                 let checked_at = bruhs_time::Timestamp::now().as_millis();
@@ -208,8 +224,6 @@ async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
                     fingerprint: None,
                 };
                 if provider == "Antigravity" && windows.as_ref().is_ok_and(|w| !w.is_empty()) {
-                    // The Google account id names the account; the email the hub lists may
-                    // be stale, so it is left out.
                     if let Ok(info) = account_call(
                         client,
                         endpoint,
@@ -274,14 +288,11 @@ async fn probe(
             codex_headers(file),
             None,
         ),
-        // The OAuth beta flag is what the Claude CLI sends to the usage endpoint. Bruhs sends
-        // no client version it can't stand behind.
         "Claude" => (
             "https://api.anthropic.com/api/oauth/usage",
             json!({"Authorization":token, "anthropic-beta":"oauth-2025-04-20"}),
             None,
         ),
-        // The Grok CLI's session-service docs require this token marker on every call.
         "Grok" => (
             super::grok::BILLING_URL,
             json!({"Authorization":token, (super::grok::TOKEN_HEADER):super::grok::TOKEN_KIND}),
@@ -326,8 +337,6 @@ async fn probe(
     })
 }
 
-/// The headers the Codex backend client sends for an account: its token and, for a
-/// workspace sign-in, the ChatGPT account it acts in.
 pub(super) fn codex_headers(file: &Value) -> Value {
     let mut header = json!({"Authorization":"Bearer $TOKEN$"});
     if let Some(id) = text(&file["id_token"]["chatgpt_account_id"]) {

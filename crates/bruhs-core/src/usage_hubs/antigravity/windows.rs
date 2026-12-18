@@ -1,8 +1,3 @@
-//! Turn Antigravity's two quota answers into windows.
-//!
-//! `retrieveUserQuotaSummary` is what `agy usage` shows: groups of models (Gemini models,
-//! partner models) that share a 5-hour and a weekly limit, each a bucket with the fraction
-//! left. `fetchAvailableModels` reports the same limits per model and is the fallback.
 use bruhs_models::agent_extensions::QuotaWindow;
 use serde_json::Value;
 
@@ -10,7 +5,6 @@ fn text(v: &Value) -> Option<&str> {
     v.as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
-/// One window from a quota object, or none when it doesn't say how much is left.
 fn window(
     id: String,
     name: String,
@@ -20,7 +14,6 @@ fn window(
     at_ms: i64,
 ) -> Option<QuotaWindow> {
     let left = quota["remainingFraction"].as_f64()?.clamp(0., 1.);
-    // A full limit hasn't started counting down; `agy usage` shows no reset for it.
     let resets_at = (left < 1.)
         .then(|| text(&quota["resetTime"]))
         .flatten()
@@ -38,8 +31,6 @@ fn window(
     })
 }
 
-/// Windows from the quota summary: each group's buckets, then any bucket outside a group.
-/// A bucket id appears once; the first report of it wins.
 pub(in crate::usage_hubs) fn summary(data: &Value, account: &str, at_ms: i64) -> Vec<QuotaWindow> {
     let grouped = data["groups"]
         .as_array()
@@ -71,8 +62,6 @@ pub(in crate::usage_hubs) fn summary(data: &Value, account: &str, at_ms: i64) ->
     rows
 }
 
-/// Model families as `agy usage` groups them: Gemini models, and the partner models
-/// (Claude and GPT) that share one limit.
 fn family(provider: &str) -> Option<(&'static str, &'static str)> {
     match provider {
         "MODEL_PROVIDER_GOOGLE" => Some(("google", "Gemini Models")),
@@ -83,8 +72,6 @@ fn family(provider: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Windows from the per-model list. Models in a family share its limits, so the family's
-/// window is its most-used model's.
 pub(super) fn models(data: &Value, account: &str, at_ms: i64) -> Vec<QuotaWindow> {
     let mut rows: Vec<QuotaWindow> = Vec::new();
     for model in data["models"]
