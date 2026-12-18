@@ -359,6 +359,11 @@ pub struct CssAlias {
     pub internal: bool,
     /// The current roles a stylesheet sets by declaring it in `:root`, each
     /// with its rank: a lower rank wins over a higher one declared beside it.
+    /// Rank 0 is the property's own role. A higher rank was only a fallback,
+    /// so it sets a role the theme leaves out, or one the theme paints the
+    /// same color as the property's own role, as a migrated file records a
+    /// fallback; a color the theme gives the role apart from that wins, as
+    /// it did in the earlier format.
     pub sets: Vec<(Role, usize)>,
 }
 

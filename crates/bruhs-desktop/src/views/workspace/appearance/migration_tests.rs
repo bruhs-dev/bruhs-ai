@@ -109,6 +109,8 @@ const READ_DIRECTLY_BY_VIEWS_AS_EARLIER_NAME_ROLE_AND_FALLBACK: &[(
     ),
 ];
 
+const EARLIER_SAVED_THEMES: usize = 12;
+
 const ONE_DIFFERENCE_KEPT_ON_PURPOSE_IN_THE_HANDWRITTEN_FIXTURE: &[(&str, &str)] =
     &[("handmade", "mutedForeground")];
 
@@ -118,7 +120,11 @@ fn cases() -> Vec<(String, Value, Value)> {
     let rendered: Vec<Value> =
         serde_json::from_str(WHAT_THE_EARLIER_LOADER_RENDERED).expect("fixture rendering");
     assert_eq!(files.len(), rendered.len());
-    assert_eq!(files.len(), 11, "every fixture is checked");
+    assert_eq!(
+        files.len(),
+        EARLIER_SAVED_THEMES,
+        "every fixture is checked"
+    );
     files
         .into_iter()
         .zip(rendered)
@@ -256,7 +262,7 @@ fn a_saved_library_with_earlier_themes_asks_to_be_saved_once() {
     }))
     .expect("library");
     assert!(library.migrated());
-    assert_eq!(library.themes.len(), 11);
+    assert_eq!(library.themes.len(), EARLIER_SAVED_THEMES);
     assert_eq!(library.selection(ThemeMode::Light), Some("styled"));
     assert_eq!(library.selection(ThemeMode::Dark), Some("handmade"));
     let saved = serde_json::to_value(&library).expect("save");
@@ -300,7 +306,10 @@ async fn launch_rewrites_earlier_saved_themes_once_with_a_backup(cx: &mut gpui::
     saved(&workspace, cx).await;
     let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let library = &written["custom_themes"];
-    assert_eq!(library["themes"].as_array().map(Vec::len), Some(11));
+    assert_eq!(
+        library["themes"].as_array().map(Vec::len),
+        Some(EARLIER_SAVED_THEMES)
+    );
     for theme in library["themes"].as_array().unwrap() {
         assert_eq!(theme[FORMAT_KEY], 1, "{theme}");
         assert!(theme.get("colors").is_none() && theme.get("variants").is_none());
@@ -316,7 +325,7 @@ async fn launch_rewrites_earlier_saved_themes_once_with_a_backup(cx: &mut gpui::
     let (workspace, cx) = launch(&mut relaunch, &path);
     workspace.read_with(cx, |ws, _| {
         assert!(!ws.custom_themes.migrated());
-        assert_eq!(ws.custom_themes.themes.len(), 11);
+        assert_eq!(ws.custom_themes.themes.len(), EARLIER_SAVED_THEMES);
         assert_eq!(
             ws.persist_requests + 1,
             first,

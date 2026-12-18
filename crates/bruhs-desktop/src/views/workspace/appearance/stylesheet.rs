@@ -257,6 +257,13 @@ fn resolve(
     color
 }
 
+fn property_role(sets: &[(Role, usize)]) -> Option<Role> {
+    sets.iter()
+        .find(|(_, rank)| *rank == 0)
+        .or_else(|| sets.first())
+        .map(|(role, _)| *role)
+}
+
 pub(super) fn apply(
     css: &str,
     mode: ThemeMode,
@@ -327,13 +334,20 @@ pub(super) fn apply(
         .chain(design.iter().map(|(variable, sets)| (*variable, sets)))
         .filter(|(variable, _)| declared.contains(variable))
         .collect::<Vec<_>>();
+    let theme_colors_before_the_stylesheet = colors.clone();
+    let theme_tells_the_role_apart_from_the_property_role = |role: Role, sets: &[(Role, usize)]| {
+        let theme_color = |role: Role| theme_colors_before_the_stylesheet.get(role.id());
+        theme_color(role).is_some_and(|own| property_role(sets).and_then(theme_color) != Some(own))
+    };
     for role in Role::ALL {
         let own = role.css_variable();
         let mut setters_lowest_rank_first = declared_properties_with_the_roles_they_set
             .iter()
             .filter_map(|(variable, sets)| {
                 let (_, rank) = sets.iter().find(|(r, _)| *r == role)?;
-                Some((*rank, *variable))
+                let only_a_fallback_for_a_color_the_theme_sets_apart =
+                    *rank > 0 && theme_tells_the_role_apart_from_the_property_role(role, sets);
+                (!only_a_fallback_for_a_color_the_theme_sets_apart).then_some((*rank, *variable))
             })
             .collect::<Vec<_>>();
         setters_lowest_rank_first.sort_unstable();
@@ -503,6 +517,46 @@ mod tests {
             [0x55, 0x55, 0x55, 255],
             "an earlier property for a color the theme leaves out is undefined, as it was, so its fallback applies"
         );
+    }
+
+    #[test]
+    fn a_theme_color_of_its_own_outranks_a_property_that_only_feeds_its_role_as_a_fallback() {
+        let css = ":root { --app-theme-text: #111111 !important; }";
+        let mut colors = BTreeMap::from([
+            ("text".into(), [0x20, 0x20, 0x20, 255]),
+            ("text-body".into(), [0x30, 0x30, 0x30, 255]),
+            ("text-soft".into(), [0x40, 0x40, 0x40, 255]),
+        ]);
+        apply(css, ThemeMode::Light, &mut colors);
+        assert_eq!(colors["text"], [0x11, 0x11, 0x11, 255]);
+        assert_eq!(colors["text-body"], [0x30, 0x30, 0x30, 255]);
+        assert_eq!(colors["text-soft"], [0x40, 0x40, 0x40, 255]);
+    }
+
+    #[test]
+    fn a_role_the_theme_paints_like_the_property_or_leaves_out_follows_the_property() {
+        let css = ":root { --app-theme-text: #111111 !important; }";
+        let mut colors = BTreeMap::from([
+            ("text".into(), [0x20, 0x20, 0x20, 255]),
+            ("text-body".into(), [0x20, 0x20, 0x20, 255]),
+        ]);
+        apply(css, ThemeMode::Light, &mut colors);
+        assert_eq!(colors["text-body"], [0x11, 0x11, 0x11, 255]);
+        assert_eq!(colors["text-soft"], [0x11, 0x11, 0x11, 255]);
+    }
+
+    #[test]
+    fn design_roles_mode_keeps_the_theme_colors_a_design_property_only_feeds_as_a_fallback() {
+        let css = ":root { --bruhs-palette: roles; --role-text: #eeeeee; }";
+        let mut colors = BTreeMap::from([
+            ("text".into(), [0x20, 0x20, 0x20, 255]),
+            ("text-body".into(), [0x30, 0x30, 0x30, 255]),
+            ("text-soft".into(), [0x40, 0x40, 0x40, 255]),
+        ]);
+        apply(css, ThemeMode::Dark, &mut colors);
+        assert_eq!(colors["text"], [0xee, 0xee, 0xee, 255]);
+        assert_eq!(colors["text-body"], [0x30, 0x30, 0x30, 255]);
+        assert_eq!(colors["text-soft"], [0x40, 0x40, 0x40, 255]);
     }
 
     #[test]

@@ -569,5 +569,32 @@
       },
       "css": ":root { --bruhs-palette: roles; --role-canvas: #101010; --role-surface: #181818; --role-surface-card: #282828; --role-text: #ededed; --role-text-secondary: #cfcfcf; --role-text-tertiary: #ababab; --role-accent: #7cfacd; --role-accent-fill: #37c99b; --role-accent-soft-text: var(--role-text); }"
     }
+  },
+  {
+    "label": "stylesheet precedence",
+    "file": {
+      "version": 1,
+      "id": "stylesheet-precedence",
+      "name": "Stylesheet precedence",
+      "appearance": "light",
+      "colors": {
+        "canvas": "#fafafa",
+        "text": "#202020",
+        "secondaryForeground": "#303030",
+        "textMuted": "#5a5a5a",
+        "secondaryLabel": "#606060",
+        "accent": "#0055aa"
+      },
+      "variants": {
+        "dark": {
+          "canvas": "#121212",
+          "text": "#e0e0e0",
+          "secondaryForeground": "#d0d0d0",
+          "accent": "#37c99b",
+          "accentSurfaceForeground": "#b0ffe0"
+        }
+      },
+      "css": ":root:not(.dark) { --app-theme-text: #111111 !important; --text-muted: #444444; }\n:root.dark { --bruhs-palette: roles; --role-text: #f5f5f5; --role-accent-fill: #40d0a0; }"
+    }
   }
 ]
