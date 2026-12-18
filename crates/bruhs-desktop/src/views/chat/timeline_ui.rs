@@ -522,7 +522,6 @@ impl ChatView {
         self.user_text_button(
             SharedString::from(format!("desktop-edit-from-here-{index}")),
             "Rewind and edit",
-            "Rewind and edit",
             theme::rambutan_400(),
             cx.listener(move |this, _, _, cx| {
                 this.request_rewind_confirm(index, cx);
@@ -541,13 +540,17 @@ impl ChatView {
             .as_deref()
             .is_some_and(|path| !path.trim().is_empty());
         let copy = if in_worktree && has_checkpoint {
-            "Restoring files also rolls back edits you made yourself."
+            "Rewinding files also rolls back edits you made yourself."
         } else if in_worktree {
             "No checkpoint for this message."
         } else {
             "Your next message starts a fresh session. Bruhs leaves project files alone."
         };
-        let keep = if in_worktree { "Rewind only" } else { "Rewind" };
+        let keep = if in_worktree {
+            "Rewind conversation only"
+        } else {
+            "Rewind"
+        };
         div()
             .id(SharedString::from(format!("desktop-rewind-group-{index}")))
             .flex()
@@ -561,7 +564,6 @@ impl ChatView {
             .child(self.user_text_button(
                 SharedString::from(format!("desktop-rewind-confirm-{index}")),
                 keep,
-                keep,
                 theme::persimmon_400(),
                 cx.listener(move |this, _, _, cx| {
                     this.confirm_rewind(index, cx);
@@ -570,8 +572,7 @@ impl ChatView {
             .when(in_worktree && has_checkpoint, |row| {
                 row.child(self.user_text_button(
                     SharedString::from(format!("desktop-rewind-files-{index}")),
-                    "Rewind and restore files",
-                    "Rewind and restore files",
+                    "Rewind conversation and files",
                     theme::rambutan_400(),
                     cx.listener(move |this, _, _, cx| {
                         if this.is_streaming {
@@ -584,7 +585,6 @@ impl ChatView {
             .child(self.user_text_button(
                 SharedString::from(format!("desktop-rewind-cancel-{index}")),
                 "Cancel",
-                "Cancel",
                 theme::rambutan_400(),
                 cx.listener(move |this, _, _, cx| {
                     this.cancel_rewind_confirm(cx);
@@ -596,7 +596,6 @@ impl ChatView {
     fn user_text_button(
         &self,
         id: impl Into<ElementId>,
-        label: &'static str,
         text: &'static str,
         color: impl Into<Hsla>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -611,7 +610,7 @@ impl ChatView {
             .rounded(px(4.0))
             .text_color(color)
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(text)
             .tab_index(0)
             .cursor_pointer()
             .border_1()

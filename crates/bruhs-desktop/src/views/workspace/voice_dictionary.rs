@@ -26,7 +26,7 @@ impl DictionaryEditor {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             terms: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Enter words. Use commas between several.")
+                InputState::new(window, cx).placeholder("Names or terms, separated by commas")
             }),
             alias: cx.new(|cx| InputState::new(window, cx).placeholder("Misspelling")),
             scope: None,
@@ -245,7 +245,7 @@ impl Workspace {
                 (false, None) => (
                     "settings-voice-dictionary",
                     "Your dictionary",
-                    "Dictation writes these words your way. Kept on this computer only.".into(),
+                    "Names and terms dictation spells exactly as you enter them. Saved on this computer only.".into(),
                     Some(&self.dictation_prefs.dictionary),
                 ),
             };
