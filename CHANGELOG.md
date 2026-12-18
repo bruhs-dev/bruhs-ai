@@ -15,6 +15,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 - The version note on the Claude Code and Codex cards in Settings now names the first release that runs chats with every Bruhs setting, such as effort, compaction and read-only access: Claude Code 2.1.221 (2.1.248 for every Bruhs feature) and Codex 0.161.0.
 
+- Usage limits and reset credits from CLIProxyAPI hubs now go through its v8 management API, so they keep working after CLIProxyAPI retires its older routes on January 1, 2027. Hubs from before v8 still work.
+
 - Webhook tasks remember a run-once key for 16 days, long enough for a Stripe Dashboard resend (up to 15 days) plus a day in the relay mailbox. "Batch key" and "Batch wait" are now **Collapse key** and **Collapse wait**: only the newest request with a key runs, and delivery history says "Waiting for newer requests" or "Replaced the waiting request". Saved tasks keep working. Fields such as `input_tokens` are no longer hidden as credentials, and the task editor warns when a prompt placeholder selects a field Bruhs will mask. Inbox excerpts sent to an agent now say when text was cut and how much was left out. A collapse wait held by an earlier version now waits for your review instead of running its old prompt.
 
 - Subscription limits on the Usage page now say when a pool runs out at your current pace, or how much will be left at its next refill. Account emails stay hidden until you choose Show email. Model prices edit one model on every chosen environment at once, list each environment's value where they differ, and need all four rates for a new price; enter 0 for a charge the provider doesn't make.

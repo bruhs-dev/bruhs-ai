@@ -1,6 +1,6 @@
 use super::{
     normalize_url,
-    report::{account_call, accounts, client, codex_headers, management_response},
+    report::{account_call, accounts, client, codex_headers, management_response, Management},
     Hub,
 };
 use bruhs_models::Uuid;
@@ -162,22 +162,19 @@ pub struct Redemption {
 /// account is stale and is cleared. With no credit left the limit may still stand.
 pub async fn redeem(hub: &Hub, credit: &ResetCredit) -> io::Result<Redemption> {
     let key = hub.checked_key().await?;
-    let management = normalize_url(&hub.url)?
-        .join("v0/management/")
-        .map_err(io::Error::other)?;
-    redeem_at(&client()?, &management, &key, credit).await
+    redeem_at(&client()?, &normalize_url(&hub.url)?, &key, credit).await
 }
 async fn redeem_at(
     client: &Client,
-    management: &Url,
+    root: &Url,
     key: &str,
     credit: &ResetCredit,
 ) -> io::Result<Redemption> {
-    let endpoint = management.join("api-call").map_err(io::Error::other)?;
-    if endpoint != credit.endpoint {
+    if !Management::serves(root, &credit.endpoint) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, ANOTHER_HUB));
     }
-    let files = accounts(client, management, key).await?;
+    let (management, files) = accounts(client, root, key).await?;
+    let endpoint = management.api_call()?;
     let file = files
         .iter()
         .find(|f| {
@@ -207,7 +204,7 @@ async fn redeem_at(
         _ => return Err(io::Error::other(UNKNOWN_RESULT)),
     };
     let cooldown_warning = if clear {
-        let url = management.join("reset-quota").map_err(io::Error::other)?;
+        let url = management.cooldown_reset()?;
         management_response(
             client
                 .post(url)

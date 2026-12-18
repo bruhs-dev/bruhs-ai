@@ -2,7 +2,7 @@ use super::credits::ResetCredits;
 use super::{credits, normalize_url, Hub};
 use bruhs_models::agent_extensions::QuotaWindow;
 use futures_util::{stream, StreamExt};
-use reqwest::{Client, RequestBuilder};
+use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{json, Value};
 use std::{io, time::Duration};
 use url::Url;
@@ -99,14 +99,21 @@ pub(super) fn text(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(super) async fn management_response(request: RequestBuilder) -> io::Result<reqwest::Response> {
-    let response = request.send().await.map_err(|e| {
+async fn send(request: RequestBuilder) -> io::Result<reqwest::Response> {
+    request.send().await.map_err(|e| {
         io::Error::other(if e.is_timeout() {
             timed_out()
         } else {
             UNREACHABLE.to_owned()
         })
-    })?;
+    })
+}
+
+pub(super) async fn management_response(request: RequestBuilder) -> io::Result<reqwest::Response> {
+    checked(send(request).await?)
+}
+
+fn checked(response: reqwest::Response) -> io::Result<reqwest::Response> {
     if !response.status().is_success() {
         return Err(io::Error::other(format!(
             "The hub turned the request down (HTTP {}).",
@@ -117,7 +124,10 @@ pub(super) async fn management_response(request: RequestBuilder) -> io::Result<r
 }
 
 async fn response_json(request: RequestBuilder) -> io::Result<Value> {
-    let mut response = management_response(request).await?;
+    read_json(management_response(request).await?).await
+}
+
+async fn read_json(mut response: reqwest::Response) -> io::Result<Value> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -133,6 +143,10 @@ async fn response_json(request: RequestBuilder) -> io::Result<Value> {
 }
 
 /// Read the usage of every account a CLIProxyAPI hub holds.
+///
+/// Bruhs asks the hub's `/v8/management` API and uses `/v0/management` only when a hub
+/// from before CLIProxyAPI v8 answers 404; CLIProxyAPI retires its built-in v0 routes on
+/// 2027-01-01.
 ///
 /// Bruhs reads usage only for the vendors it has a usage endpoint for, named by
 /// CLIProxyAPI's OAuth provider ids (management API v8); the rest are left out, not shown
@@ -158,23 +172,71 @@ pub(super) fn client() -> io::Result<Client> {
         .build()
         .map_err(io::Error::other)
 }
+#[derive(Debug, Clone)]
+pub(super) struct Management {
+    root: Url,
+    v8: bool,
+}
+
+impl Management {
+    fn path(&self, v8: &str, v0: &str) -> io::Result<Url> {
+        let (version, name) = if self.v8 {
+            ("v8/management/", v8)
+        } else {
+            ("v0/management/", v0)
+        };
+        self.root
+            .join(version)
+            .and_then(|management| management.join(name))
+            .map_err(io::Error::other)
+    }
+
+    pub(super) fn api_call(&self) -> io::Result<Url> {
+        self.path("requests/api-call", "api-call")
+    }
+
+    pub(super) fn cooldown_reset(&self) -> io::Result<Url> {
+        self.path("routing/cooldown/reset", "reset-quota")
+    }
+
+    pub(super) fn serves(root: &Url, endpoint: &Url) -> bool {
+        [true, false].into_iter().any(|v8| {
+            Management {
+                root: root.clone(),
+                v8,
+            }
+            .api_call()
+            .is_ok_and(|url| url == *endpoint)
+        })
+    }
+}
+
 pub(super) async fn accounts(
     client: &Client,
-    management: &Url,
+    root: &Url,
     key: &str,
-) -> io::Result<Vec<Value>> {
-    let list = response_json(
-        client
-            .get(management.join("auth-files").map_err(io::Error::other)?)
-            .bearer_auth(key),
-    )
-    .await?;
+) -> io::Result<(Management, Vec<Value>)> {
+    let list = |management: &Management| -> io::Result<RequestBuilder> {
+        Ok(client
+            .get(management.path("credentials", "auth-files")?)
+            .bearer_auth(key))
+    };
+    let mut management = Management {
+        root: root.clone(),
+        v8: true,
+    };
+    let mut response = send(list(&management)?).await?;
+    if response.status() == StatusCode::NOT_FOUND {
+        management.v8 = false;
+        response = send(list(&management)?).await?;
+    }
+    let list = read_json(checked(response)?).await?;
     #[derive(serde::Deserialize)]
     struct AccountList {
         files: Vec<Value>,
     }
     serde_json::from_value::<AccountList>(list)
-        .map(|list| list.files)
+        .map(|list| (management, list.files))
         .map_err(|_| io::Error::other(NO_ACCOUNT_LIST))
 }
 fn usage_provider(cliproxy_oauth_provider_id: &str) -> Option<&'static str> {
@@ -189,9 +251,8 @@ fn usage_provider(cliproxy_oauth_provider_id: &str) -> Option<&'static str> {
 
 async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
     let client = client()?;
-    let management = base.join("v0/management/").map_err(io::Error::other)?;
-    let files = accounts(&client, &management, key).await?;
-    let endpoint = management.join("api-call").map_err(io::Error::other)?;
+    let (management, files) = accounts(&client, &base, key).await?;
+    let endpoint = management.api_call()?;
     let accounts = files
         .iter()
         .filter_map(|file| {
@@ -486,7 +547,7 @@ mod tests {
             {"provider":"codex","auth_index":"k7","id":"slot-g"}
         ]});
         Mock::given(method("GET"))
-            .and(path("/edge/v0/management/auth-files"))
+            .and(path("/edge/v8/management/credentials"))
             .and(header("authorization", "Bearer mgmt-fixture"))
             .respond_with(ResponseTemplate::new(200).set_body_json(files))
             .expect(1)
@@ -494,7 +555,7 @@ mod tests {
             .await;
         let answer = |index: &str, url: &str, status: u16, body: Value| {
             Mock::given(method("POST"))
-                .and(path("/edge/v0/management/api-call"))
+                .and(path("/edge/v8/management/requests/api-call"))
                 .and(body_partial_json(json!({"auth_index":index,"url":url})))
                 .respond_with(
                     ResponseTemplate::new(200)
