@@ -71,6 +71,7 @@ pub mod semver;
 pub mod syntax;
 pub mod telemetry;
 pub mod tex_math;
+pub mod theme;
 pub mod thread_link;
 pub mod time;
 pub mod toml;
