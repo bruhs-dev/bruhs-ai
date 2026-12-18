@@ -104,8 +104,25 @@ pub struct Dialog<A> {
     pub dismiss: A,
 }
 
+/// Draw the window content beneath the native macOS title bar.
+/// Other platforms keep their normal window decorations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TitleBar {
+    /// Top-left offset of the close button in logical points.
+    pub buttons: (u16, u16),
+    /// Width to reserve for the window controls in the top row.
+    pub leading: u16,
+}
+
 pub trait App: 'static {
     type Action: Clone + Send + 'static;
+    /// Opt into integrated window controls. Read once at window creation.
+    fn title_bar(&self) -> Option<TitleBar> {
+        None
+    }
+    /// Reserve this much space at the leading edge of the first row.
+    /// The host releases the space while the window is in full screen.
+    fn set_title_bar_inset(&mut self, _leading: u16) {}
     /// Keep one desktop editor alive while navigating to another page.
     /// Return its key and document ID only while absent. The editor retains
     /// selection and undo history, but receives no input on the other page.
@@ -607,6 +624,8 @@ impl<A> Context<A> {
 /// A window's model and retained interaction state. No timers or event loop
 /// are required for headless tests.
 pub struct Session<M: App> {
+    title_bar: Option<TitleBar>,
+    full_screen: bool,
     model: M,
     drag: Option<drag::Drag>,
     range: Option<range::Gesture>,
@@ -704,20 +723,36 @@ impl<M: App> Session<M> {
     }
 
     pub fn new(model: M, width: f64, height: f64) -> Self {
-        Self::create(model, width, height, None)
+        let title_bar = if cfg!(target_os = "macos") {
+            model.title_bar()
+        } else {
+            None
+        };
+        Self::create(model, width, height, None, title_bar)
     }
 
     /// Use the same scrollable layout as the UIKit host.
     pub fn with_scroll_areas(model: M, width: f64, height: f64) -> Self {
-        Self::create(model, width, height, Some(Vec::new()))
+        Self::create(model, width, height, Some(Vec::new()), None)
     }
 
     pub fn scroll_areas(&self) -> &[crate::ScrollArea] {
         self.scrolls.as_deref().unwrap_or_default()
     }
 
-    fn create(model: M, width: f64, height: f64, scrolls: Option<Vec<crate::ScrollArea>>) -> Self {
+    pub(crate) fn create(
+        mut model: M,
+        width: f64,
+        height: f64,
+        scrolls: Option<Vec<crate::ScrollArea>>,
+        title_bar: Option<TitleBar>,
+    ) -> Self {
+        if let Some(bar) = title_bar {
+            model.set_title_bar_inset(bar.leading);
+        }
         let mut ui = Self {
+            title_bar,
+            full_screen: false,
             model,
             pressed: None,
             drag: None,
@@ -834,12 +869,26 @@ impl<M: App> Session<M> {
     }
 
     pub fn resize(&mut self, width: f64, height: f64) {
+        self.resize_window(width, height, self.full_screen);
+    }
+
+    /// Apply size and presentation changes together, including transitions
+    /// between equal-sized windowed and full-screen content areas.
+    pub fn resize_window(&mut self, width: f64, height: f64, full_screen: bool) {
         let bounds = Rect {
             width: width.max(0.),
             height: height.max(0.),
             ..Rect::default()
         };
-        if bounds != self.bounds {
+        let transition = full_screen != self.full_screen;
+        self.full_screen = full_screen;
+        if transition {
+            if let Some(bar) = self.title_bar {
+                self.model
+                    .set_title_bar_inset(if full_screen { 0 } else { bar.leading });
+            }
+        }
+        if bounds != self.bounds || (transition && self.title_bar.is_some()) {
             self.bounds = bounds;
             self.commit();
         }

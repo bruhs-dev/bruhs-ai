@@ -5,6 +5,16 @@ uses only the standard library. The native feature adds AppKit on macOS, UIKit o
 iOS, GTK 3 on Linux and Win32 on Windows. The macOS canvas uses Metal.
 The [Bruhs trial](../bruhs-peel/README.md) includes native checks for each host.
 
+## Integrated macOS windows
+
+The standard title bar is the default. To use the top row for app controls,
+return `Some(TitleBar { buttons: (12, 15), leading: 88 })` from
+`App::title_bar`. Implement `App::set_title_bar_inset` and leave that many
+points clear at the start of the top row. AppKit keeps the native close,
+minimize and zoom buttons and the window title for accessibility. The inset
+drops to zero in full screen. Leave some background exposed for dragging.
+Other platforms use their system decorations.
+
 ## Try it
 
 From the workspace root on a desktop, run either example on the main thread.

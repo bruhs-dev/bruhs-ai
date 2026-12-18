@@ -1000,6 +1000,7 @@ Run these commands from the repository root.
 | `python3 scripts/architecture.py` | GPUI dependencies in the separately resolved production tree across Cargo targets |
 | `python3 scripts/peel_parity.py` | Runs the desktop native performance binary with isolated synthetic data, compares its projection to the saved reference, then replays the same actions in Peel |
 | `python3 scripts/peel_visual.py --require-match` | Exact native-scale macOS diagnostics. Requires Pillow. Use the perceptual check below for visual acceptance |
+| `cargo run -p bruhs-peel --example appkit -- --chrome target/peel-chrome --fullscreen` | Capture the synthetic window, resize it, toggle the sidebar and check native button positions through full screen and restore. Omit `--fullscreen` to stay windowed. |
 | `cargo run -p bruhs-peel --example appkit` | Opens the native trial on macOS and exercises shortcuts, composer geometry, embedded fonts, selection, composition, Markdown, undo and draft recovery |
 | `cargo run --locked --release -p bruhs-peel --example appkit -- --scroll` | Measures 256 native table steps after warmup and checks the Rust allocation count |
 | `scripts/check.sh -p bruhs-desktop --test sidebar_rename` | Compares saved inactive-thread titles after Escape, blank input, Return and focus loss using the shipping workspace loader |

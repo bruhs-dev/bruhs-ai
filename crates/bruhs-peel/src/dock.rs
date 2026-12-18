@@ -137,7 +137,15 @@ impl Sidebar {
             )
             .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
         };
-        back.width(if compact { 82 } else { 32 })
+        let width = if compact { 82 } else { 32 };
+        let back = back.width(width);
+        if self.title_inset > 0 && (compact || !self.visible) {
+            row([spacer().width(self.title_inset), back])
+                .gap(0)
+                .width(self.title_inset + width)
+        } else {
+            back
+        }
     }
     pub(super) fn dock(&self, compact: bool) -> View<Action> {
         let (caption, icon) = match self.dock.page {

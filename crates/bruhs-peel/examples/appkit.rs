@@ -8,6 +8,9 @@ mod boards;
 #[path = "support/chat.rs"]
 mod chat;
 #[cfg(target_os = "macos")]
+#[path = "appkit/chrome.rs"]
+mod chrome;
+#[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
@@ -60,6 +63,12 @@ fn main() -> std::io::Result<()> {
                         .expect("integer")
                 };
                 return native::run(&input, count(), count());
+            }
+            Some("--chrome") => {
+                return chrome::run(
+                    args.next().expect("capture directory").into(),
+                    args.next().is_some_and(|s| s == "--fullscreen"),
+                )
             }
             Some("--dock") => return dock::run(),
             Some("--boards") => return boards::run(),
@@ -1601,6 +1610,10 @@ mod mac {
             path.file_name()
         );
         let view = window.contentView().expect("window content");
+        save_view(&view, path);
+    }
+
+    pub(super) fn save_view(view: &NSView, path: &std::path::Path) {
         view.layoutSubtreeIfNeeded();
         view.displayIfNeeded();
         let bounds = view.bounds();

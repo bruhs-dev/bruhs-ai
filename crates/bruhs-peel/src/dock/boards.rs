@@ -79,6 +79,7 @@ fn edit(cmd: Command) -> Action {
 
 #[derive(Default)]
 pub(crate) struct Boards {
+    pub(crate) title_inset: u16,
     pub(crate) storage: Option<Arc<dyn BoardStorage>>,
     project: String,
     rows: Rows,

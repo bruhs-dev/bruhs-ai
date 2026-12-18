@@ -57,6 +57,7 @@ struct Thread {
 }
 
 struct Sidebar {
+    title_inset: u16,
     appearance: appearance::Desktop,
     dock: dock::Dock,
     terminal: terminal::Drawer,
@@ -289,6 +290,7 @@ impl Sidebar {
             now,
             folds,
             query: String::new(),
+            title_inset: 0,
             rows: Rows::default(),
             unfiltered: None,
             visible: true,
@@ -555,7 +557,10 @@ impl Sidebar {
                     });
             (
                 row([
-                    spacer().width(80),
+                    spacer().width(
+                        self.title_inset
+                            .saturating_sub(if compact { 12 } else { 8 }),
+                    ),
                     logo,
                     spacer().width(6),
                     brand,
@@ -777,6 +782,16 @@ impl Sidebar {
 
 impl App for Sidebar {
     type Action = Action;
+    fn title_bar(&self) -> Option<peel::TitleBar> {
+        Some(peel::TitleBar {
+            buttons: (12, 15),
+            leading: 88,
+        })
+    }
+
+    fn set_title_bar_inset(&mut self, leading: u16) {
+        self.title_inset = leading;
+    }
 
     fn suspended_editor(&self) -> Option<(Key, u64)> {
         self.dock
@@ -965,6 +980,7 @@ impl App for Sidebar {
     fn prepare_view(&mut self, bounds: Rect) {
         let _appearance = self.appearance.enter();
         if self.dock.page == dock::Page::Boards {
+            self.dock.boards.title_inset = self.title_inset;
             self.dock.boards.prepare(bounds);
             return;
         }
@@ -1226,6 +1242,12 @@ impl App for Sidebar {
                     body
                 }
             };
+        let leading = if self.visible && !compact {
+            0
+        } else {
+            self.title_inset
+        };
+        let pane_width = pane_width - f64::from(leading);
         let tight = cfg!(target_os = "macos") && pane_width < 360.;
         let mut controls = vec![if compact {
             let back = button("back", "Threads", Action::Back)
@@ -1262,7 +1284,11 @@ impl App for Sidebar {
             label("crumb-slash", "/").width(8).height(16),
             label("title", &current.title).height(15),
         ];
-        let stacked = !cfg!(target_os = "macos") && pane_width < 590.;
+        let stacked = if cfg!(target_os = "macos") {
+            leading > 0 && pane_width < 280.
+        } else {
+            pane_width < 590.
+        };
         let second_row = if stacked {
             controls.push(spacer());
             Some(row(crumbs).center_items().padding(6).height(44))
@@ -1394,7 +1420,13 @@ impl App for Sidebar {
             controls.extend(steps);
         }
         let header = row([
-            spacer().width(if compact { 0 } else { 4 }),
+            spacer().width(if leading > 0 {
+                leading.saturating_sub(6)
+            } else if compact {
+                0
+            } else {
+                4
+            }),
             row(controls).gap(if small { 3 } else { 8 }).center_items(),
         ])
         .gap(0)
@@ -1741,6 +1773,34 @@ mod tests {
             rows.items()[rows.position(key).unwrap()].label.as_ref(),
             "Renamed"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sidebar_window_controls_clear_the_top_row_across_layouts() {
+        let mut ui = Session::new(Sidebar::fixture(), 1280., 900.);
+        assert_eq!(ui.node("brand-mark").unwrap().bounds.x, 88.);
+        ui.resize_window(1280., 900., true);
+        assert_eq!(ui.node("brand-mark").unwrap().bounds.x, 8.);
+        ui.resize_window(1280., 900., false);
+        assert_eq!(ui.node("brand-mark").unwrap().bounds.x, 88.);
+        assert!(ui.input("toggle", Input::Activate));
+        assert!(ui.node("toggle").unwrap().bounds.x >= 88.);
+        assert!(ui.input("toggle", Input::Activate));
+        ui.resize(340., 650.);
+        assert_eq!(ui.node("brand-mark").unwrap().bounds.x, 88.);
+        assert!(ui.input("threads", Input::Open(101)));
+        assert!(ui.node("back").unwrap().bounds.x >= 88.);
+        for key in ["back", "title", "details-toggle", "previous", "next"] {
+            let node = ui.node(key).unwrap_or_else(|| panic!("missing {key}"));
+            assert!(
+                node.bounds.width >= 30. && node.bounds.x + node.bounds.width <= 340.,
+                "{key} {:?}",
+                node.bounds
+            );
+        }
+        ui.resize_window(340., 650., true);
+        assert!(ui.node("back").unwrap().bounds.x < 88.);
     }
 
     #[test]

@@ -15,8 +15,8 @@ fn run(action: BoardAction) -> Action {
     edit(Command::Run(BoardCommand::Action(action)))
 }
 
-fn chat() -> View<Action> {
-    button("board-chat", "Chat", action(Event::Chat))
+fn chat(boards: &Boards) -> View<Action> {
+    let back = button("board-chat", "Chat", action(Event::Chat))
         .control_style(ControlStyle {
             text: appearance::theme().body,
             svg: Some(appearance::icon(icons::ARROW_LEFT, "").bytes),
@@ -24,7 +24,14 @@ fn chat() -> View<Action> {
             svg_spacing: 6,
             ..Default::default()
         })
-        .width(72)
+        .width(72);
+    if boards.title_inset == 0 {
+        back
+    } else {
+        row([spacer().width(boards.title_inset), back])
+            .width(boards.title_inset + 72)
+            .gap(0)
+    }
 }
 
 fn caption(key: Key, text: &str) -> View<Action> {
@@ -37,7 +44,7 @@ fn caption(key: Key, text: &str) -> View<Action> {
 
 pub(super) fn view(boards: &Boards, bounds: Rect) -> View<Action> {
     if boards.blocked {
-        return column([chat(),caption("board-notice","Return to the previous project and finish saving the board before switching projects.")]).gap(10).padding(12);
+        return column([chat(boards),caption("board-notice","Return to the previous project and finish saving the board before switching projects.")]).gap(10).padding(12);
     }
     match &boards.seat {
         Some(seat) => canvas(boards, seat, bounds),
@@ -51,7 +58,7 @@ fn catalog(boards: &Boards, bounds: Rect) -> View<Action> {
     let ready = !boards.busy && project && boards.storage.is_some();
     let compact = bounds.width < 460.;
     let title = row([
-        chat(),
+        chat(boards),
         heading("board-title", "Whiteboards"),
         button("board-refresh", "Refresh", edit(Command::Refresh))
             .enabled(ready)
@@ -214,16 +221,22 @@ fn canvas(boards: &Boards, seat: &Seat, bounds: Rect) -> View<Action> {
     let state = caption("board-status", status).width(84);
     let header = if bounds.width < 540. {
         column([
-            row([chat(), back, tools]).gap(4).height(32),
+            row([chat(boards), back, tools]).gap(4).height(32),
             row([title, state]).center_items().gap(6).height(30),
         ])
         .gap(2)
         .padding_xy(8, 3)
     } else {
-        row([chat(), back.width(100), title, state, tools.width(106)])
-            .center_items()
-            .gap(10)
-            .padding_xy(12, 6)
+        row([
+            chat(boards),
+            back.width(100),
+            title,
+            state,
+            tools.width(106),
+        ])
+        .center_items()
+        .gap(10)
+        .padding_xy(12, 6)
     };
     let mut content = vec![header.height(layout.header).background(theme.surface)];
     if layout.toolbar > 0 {

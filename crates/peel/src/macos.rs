@@ -1,6 +1,7 @@
 #[path = "apple_text.rs"]
 mod apple_text;
 mod cells;
+mod chrome;
 mod divider;
 mod document;
 mod drawing;
@@ -189,6 +190,7 @@ fn release(event: &NSEvent) {
 
 #[derive(Default)]
 struct Surface {
+    bar: Option<crate::TitleBar>,
     fills: RefCell<Vec<crate::Background>>,
     dialog: std::cell::Cell<Option<crate::Rect>>,
     backdrop: std::cell::Cell<Option<(crate::Rgb, u8)>>,
@@ -269,6 +271,18 @@ define_class!(
                     send(Event::Dismiss);
                 }
                 return;
+            }
+            if let (Some(bar), Some(window)) = (self.ivars().bar, self.window()) {
+                let point = self.convertPoint_fromView(event.locationInWindow(),None);
+                let y = self.bounds().size.height - point.y;
+                let height = window.standardWindowButton(NSWindowButton::CloseButton)
+                    .map_or(0., |button| button.frame().size.height);
+                if (0.0..2. * f64::from(bar.buttons.1) + height).contains(&y)
+                    && !window.styleMask().contains(NSWindowStyleMask::FullScreen)
+                {
+                    window.performWindowDragWithEvent(event);
+                    return;
+                }
             }
             // SAFETY: The event was supplied to this view by AppKit.
             unsafe {let _: ()=msg_send![super(self),mouseDown:event];}
@@ -503,6 +517,12 @@ define_class!(
 
         #[unsafe(method(windowDidResize:))]
         fn resize(&self,_:&NSNotification) {send(Event::Resize);}
+
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn entered_full_screen(&self,_:&NSNotification) {send(Event::Resize);}
+
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn exited_full_screen(&self,_:&NSNotification) {send(Event::Resize);}
 
         #[unsafe(method(windowDidChangeBackingProperties:))]
         fn scale_changed(&self,_:&NSNotification) {send(Event::Resize);}
@@ -1604,7 +1624,16 @@ impl<M: App> Host<M> {
             }
             Event::Resize => {
                 let size = self.content.bounds().size;
-                self.ui.resize(size.width, size.height);
+                if let Some(bar) = self.content.ivars().bar {
+                    chrome::layout(&self.window, bar);
+                }
+                self.ui.resize_window(
+                    size.width,
+                    size.height,
+                    self.window
+                        .styleMask()
+                        .contains(NSWindowStyleMask::FullScreen),
+                );
                 true
             }
             Event::Local => true,
@@ -1924,16 +1953,20 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     menu(&app, mtm);
+    let bar = model.title_bar();
     let size = NSSize::new(width.into(), height.into());
     // SAFETY: Created on the main thread and retained by Host. Disable
     // AppKit's default self-release on close before displaying it.
     let window = unsafe {
         let window = PeelWindow::alloc(mtm).set_ivars(std::cell::Cell::new(false));
         let frame = NSRect::new(NSPoint::new(0., 0.), size);
-        let style = NSWindowStyleMask::Titled
+        let mut style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
             | NSWindowStyleMask::Resizable
             | NSWindowStyleMask::Miniaturizable;
+        if bar.is_some() {
+            style |= NSWindowStyleMask::FullSizeContentView;
+        }
         let window: Retained<PeelWindow> = msg_send![super(window),initWithContentRect:frame, styleMask:style, backing:NSBackingStoreType::Buffered, defer:false];
         let window = window.into_super();
         window.setReleasedWhenClosed(false);
@@ -1955,16 +1988,24 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         window.setBackgroundColor(Some(&style::color(theme.window)));
     }
     window.setTitle(&NSString::from_str(title));
+    if bar.is_some() {
+        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        window.setTitlebarAppearsTransparent(true);
+        window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+    }
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     window.center();
-    let content = Content::alloc(mtm).set_ivars(Surface::default());
+    let content = Content::alloc(mtm).set_ivars(Surface {
+        bar,
+        ..Default::default()
+    });
     // SAFETY: The initialized Rust ivars belong to this allocated NSView subclass.
     let content: Retained<Content> = unsafe {
         msg_send![super(content), initWithFrame: NSRect::new(NSPoint::new(0., 0.), size)]
     };
     window.setContentView(Some(&content));
     content.setWantsLayer(true);
-    let mut ui = Session::new(model, size.width, size.height);
+    let mut ui = Session::create(model, size.width, size.height, None, bar);
     ui.set_clipboard_reader(|| {
         // SAFETY: AppKit supplies this immutable pasteboard type constant.
         NSPasteboard::generalPasteboard()
@@ -1989,6 +2030,9 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
             .is_ok_and(|mut host| host.event(event))
     })));
     window.makeKeyAndOrderFront(None);
+    if let Some(bar) = bar {
+        chrome::layout(&window, bar);
+    }
     app.activate();
     let monitor = block2::RcBlock::new(|event: std::ptr::NonNull<NSEvent>| {
         // SAFETY: AppKit supplies a live event for the duration of this callback.
