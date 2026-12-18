@@ -35,10 +35,17 @@ const CONSOLE: &str = "OpenCode Console";
 const UNAVAILABLE: &str = "OpenCode usage limits are unavailable right now. Refresh to try again.";
 const NOT_STARTED: &str =
     "Bruhs couldn’t start OpenCode to read its usage limits. Check that OpenCode starts from a terminal.";
+const SIGNED_OUT: &str =
+    "OpenCode Console signed you out. To sign in again, run opencode auth login opencode in a terminal.";
 
 const LIMITS_ROUTE: &str = "/api/experimental/usage/limits";
 const LOCATION_QUERY: &str = "location[directory]";
 const SERVER_USER: &str = "opencode";
+const PASSWORD_VARIABLE: &str = "OPENCODE_PASSWORD";
+const OLDER_PASSWORD_VARIABLE: &str = "OPENCODE_SERVER_PASSWORD";
+const OLDER_USER_VARIABLE: &str = "OPENCODE_SERVER_USERNAME";
+const SERVICE: &str = "opencode";
+const SIGNED_OUT_REPLY: &str = "Reconnect OpenCode Console";
 const LOOPBACK: &str = "127.0.0.1";
 const LISTENING: &str = "server listening on ";
 const STARTUP_WAIT: Duration = Duration::from_secs(20);
@@ -61,6 +68,9 @@ fn error() -> io::Error {
 }
 fn not_started() -> io::Error {
     io::Error::other(NOT_STARTED)
+}
+fn signed_out() -> io::Error {
+    io::Error::other(SIGNED_OUT)
 }
 
 pub(crate) async fn read() -> Option<AccountUsage> {
@@ -152,8 +162,9 @@ impl Server {
             .arg("serve")
             .arg(format!("--hostname={LOOPBACK}"))
             .arg(format!("--port={port}"))
-            .env_remove("OPENCODE_SERVER_PASSWORD")
-            .env("OPENCODE_PASSWORD", password);
+            .env(PASSWORD_VARIABLE, password)
+            .env(OLDER_PASSWORD_VARIABLE, password)
+            .env(OLDER_USER_VARIABLE, SERVER_USER);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -207,6 +218,14 @@ async fn ask(client: &Client, base: &Url, password: &str, location: &Path) -> io
     if response.status() == StatusCode::NOT_FOUND || is_web_page(&response) {
         return Ok(Answer::NoRoute);
     }
+    if response.status() == StatusCode::SERVICE_UNAVAILABLE {
+        let refusal: Refusal = json(response).await?;
+        return Err(if refusal.signed_out() {
+            signed_out()
+        } else {
+            error()
+        });
+    }
     let envelope: Envelope = body(response).await?;
     let console: Option<Console> = serde_json::from_value(envelope.data).map_err(|_| error())?;
     Ok(console.map_or(Answer::SignedOut, |console| {
@@ -223,10 +242,14 @@ fn is_web_page(response: &reqwest::Response) -> bool {
         .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/html"))
 }
 
-async fn body<T: DeserializeOwned>(mut response: reqwest::Response) -> io::Result<T> {
+async fn body<T: DeserializeOwned>(response: reqwest::Response) -> io::Result<T> {
     if !response.status().is_success() {
         return Err(error());
     }
+    json(response).await
+}
+
+async fn json<T: DeserializeOwned>(mut response: reqwest::Response) -> io::Result<T> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| error())? {
         if bytes.len() + chunk.len() > MAX_REPLY_BYTES {
@@ -240,6 +263,21 @@ async fn body<T: DeserializeOwned>(mut response: reqwest::Response) -> io::Resul
 #[derive(Deserialize)]
 struct Envelope {
     data: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    service: Option<String>,
+}
+
+impl Refusal {
+    fn signed_out(&self) -> bool {
+        self.service.as_deref() == Some(SERVICE)
+            && self.message.trim_start().starts_with(SIGNED_OUT_REPLY)
+    }
 }
 
 #[derive(Deserialize)]
@@ -535,7 +573,7 @@ impl Budget {
     fn name(&self, limit: f64, subject: Option<String>) -> String {
         let kind = match (self.scope.as_str(), self.shared) {
             (COMBINED, true) => "workspace budget",
-            (COMBINED, false) => "shared budget",
+            (COMBINED, false) => "group budget",
             _ => "budget",
         };
         let name = format!("Monthly {} {kind}", dollars(limit));

@@ -108,7 +108,7 @@ fn pooled_budgets_say_whether_the_whole_workspace_or_a_group_shares_them() {
             row("budget:rule_everyone", "Monthly $400 workspace budget", 25.),
             row(
                 "budget:rule_some",
-                "Monthly $120.50 shared budget for Anthropic and OpenAI models",
+                "Monthly $120.50 group budget for Anthropic and OpenAI models",
                 25.
             ),
         ]
@@ -492,6 +492,37 @@ async fn unreadable_or_refused_replies_show_one_message_without_server_details()
     }
 }
 
+#[tokio::test]
+async fn an_expired_console_sign_in_says_how_to_sign_in_again() {
+    let server = MockServer::start().await;
+    let reply = |location: &str, body: Value| {
+        limits_request()
+            .and(query_param(LOCATION_QUERY, location))
+            .respond_with(ResponseTemplate::new(503).set_body_json(body))
+    };
+    reply(
+        "/signed-out",
+        json!({"message": "Reconnect OpenCode Console to continue.", "service": "opencode"}),
+    )
+    .mount(&server)
+    .await;
+    reply(
+        "/other-service",
+        json!({"message": "Reconnect OpenCode Console to continue.", "service": "wrk_acme"}),
+    )
+    .mount(&server)
+    .await;
+    let Err(failure) = answer(&server, "pw", "/signed-out").await else {
+        panic!("an expired sign-in should fail");
+    };
+    assert_eq!(failure.to_string(), SIGNED_OUT);
+    assert!(SIGNED_OUT.contains("opencode auth login opencode"));
+    let Err(failure) = answer(&server, "pw", "/other-service").await else {
+        panic!("another service's refusal should fail");
+    };
+    assert_eq!(failure.to_string(), UNAVAILABLE);
+}
+
 #[test]
 fn only_a_loopback_http_address_is_trusted_with_the_password() {
     assert!(loopback("http://127.0.0.1:4096").is_some());
@@ -536,6 +567,35 @@ async fn the_cli_serves_on_loopback_and_the_reader_asks_where_it_listens() {
     );
     let Answer::Limits(console) = served_limits(&program, location.path()).await.unwrap() else {
         panic!("expected the workspace limits");
+    };
+    assert_eq!(console.usage().label, "Acme");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_older_cli_that_reads_only_the_server_password_still_gets_it() {
+    let server = MockServer::start().await;
+    let home = bruhs_os::temp::tempdir().unwrap();
+    let location = bruhs_os::temp::tempdir().unwrap();
+    limits_request()
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "location": {}, "data": workspace(vec![budget("rule_mine", json!({}))])
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let program = fake_cli(
+        home.path(),
+        &format!(
+            "[ -n \"$OPENCODE_SERVER_PASSWORD\" ] || exit 3\n\
+             [ \"$OPENCODE_SERVER_PASSWORD\" = \"$OPENCODE_PASSWORD\" ] || exit 4\n\
+             [ \"$OPENCODE_SERVER_USERNAME\" = opencode ] || exit 5\n\
+             echo 'server listening on {}'\nexec sleep 30\n",
+            server.uri()
+        ),
+    );
+    let Answer::Limits(console) = served_limits(&program, location.path()).await.unwrap() else {
+        panic!("an older OpenCode should be served with the launch password");
     };
     assert_eq!(console.usage().label, "Acme");
 }

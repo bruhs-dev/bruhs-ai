@@ -81,8 +81,8 @@
 //!   (`packages/tui/src/component/usage.tsx`). A meter Go marks `limited` reads 100%.
 //! - One monthly window per Console budget, named by its limit and by who pools spend
 //!   against it: the member alone (`each`), everyone in the workspace (`combined` and
-//!   `shared`), or a group (`combined`). A budget on chosen models names them, by vendor, by
-//!   input price or by name.
+//!   `shared`, a "workspace budget"), or a group (`combined`, a "group budget"). A budget on
+//!   chosen models names them, by vendor, by input price or by name.
 //! - For a budget that limits each model separately (`per: model`), one window per listed
 //!   model, from that model's own spend.
 //! - Spend missing counts as $0, as OpenCode's `entry.spent ?? 0` does, and a $0 limit reads
@@ -116,8 +116,18 @@
 //!   the key was issued for, as the newer server names it. Without one, a keyed digest of the
 //!   key stands in.
 //!
-//! The OpenCode reader names one failure: OpenCode that can't start its server, when the
-//! older path finds no Go key either. Every other failure gets the generic message.
+//! The password goes in both of OpenCode's variables: `OPENCODE_PASSWORD`, which current
+//! releases read first (`packages/cli/src/env.ts`), and `OPENCODE_SERVER_PASSWORD`, the only
+//! one older releases read, with their username from `OPENCODE_SERVER_USERNAME`
+//! (`packages/opencode/src/flag/flag.ts` in v1.1.65). Bruhs sets that username to the
+//! `opencode` it sends, so a value in the person's environment can't lock it out.
+//!
+//! The OpenCode reader names two failures: OpenCode that can't start its server, when the
+//! older path finds no Go key either, and a Console sign-in OpenCode can no longer renew. The
+//! server reports that as a 503 for the `opencode` service whose message starts "Reconnect
+//! OpenCode Console" (`SignedOutError` in `packages/core/src/plugin/provider/opencode.ts`),
+//! and Bruhs tells the person to sign in again from a terminal. Every other failure gets the
+//! generic message, and no server text is shown.
 use crate::secret_sources::{self, SecretReference};
 use bruhs_models::Uuid;
 use serde::{Deserialize, Serialize};
