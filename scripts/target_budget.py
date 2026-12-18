@@ -244,6 +244,32 @@ def _coordinator_active_runs(target):
     return {entry.stem for entry in coord.glob("checks-*.json")}
 
 
+def prune_spare(target, *, max_bytes, dry_run=False):
+    """Remove the check coordinator's spare build cache when it is idle and over `max_bytes`.
+
+    The coordinator applies this cap when an isolated run ends, so a run that is
+    killed first leaves the cache unbounded until the next isolated run.
+    """
+    coord = Path(target) / "check-coordinator"
+    spare = coord / "build"
+    if not spare.is_dir() or spare.is_symlink() or not (coord / "isolated").is_file():
+        return {"removed": 0, "bytes_freed": 0}
+    size, _ = _tree_stats(spare)
+    if size <= max_bytes:
+        return {"removed": 0, "bytes_freed": 0}
+    if os.name == "nt":
+        return {"removed": 0, "bytes_freed": 0, "skipped": "unsupported"}
+    import fcntl
+    with (coord / "isolated").open("a+b") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):
+            return {"removed": 0, "bytes_freed": 0, "skipped": "in_use"}
+        if not dry_run:
+            _remove_path(spare)
+    return {"removed": 1, "bytes_freed": size}
+
+
 def sweep_target(
     target,
     *,
@@ -269,13 +295,15 @@ def sweep_target(
         return {"skipped": "cargo_busy", "runs": runs, "bytes_freed": runs["bytes_freed"], "removed": runs["removed"]}
     inc = prune_incremental(target, max_bytes=inc_gib * GIB, now=now, dry_run=dry_run)
     deps = prune_deps(target, max_bytes=deps_gib * GIB, now=now, dry_run=dry_run)
-    total_freed = runs["bytes_freed"] + inc["bytes_freed"] + deps["bytes_freed"]
-    total_removed = runs["removed"] + inc["removed"] + deps["removed"]
+    spare = prune_spare(target, max_bytes=_env_gib("BRUHS_CHECK_CACHE_GIB", 16) * GIB, dry_run=dry_run)
+    total_freed = runs["bytes_freed"] + inc["bytes_freed"] + deps["bytes_freed"] + spare["bytes_freed"]
+    total_removed = runs["removed"] + inc["removed"] + deps["removed"] + spare["removed"]
     return {
         "target": str(target),
         "runs": runs,
         "incremental": inc,
         "deps": deps,
+        "spare": spare,
         "removed": total_removed,
         "bytes_freed": total_freed,
     }

@@ -156,6 +156,32 @@ class TargetBudgetTests(unittest.TestCase):
             self.assertFalse(inc.exists())
             self.assertTrue(live.exists())
 
+    def test_prune_spare_removes_idle_oversized_cache_and_spares_locked_one(self):
+        import fcntl
+        coord = self.target / "check-coordinator"
+        coord.mkdir()
+        (coord / "isolated").touch()
+        spare = coord / "build"
+        _touch(spare / "debug" / "deps" / "libx.rlib", b"c" * 100, self.now)
+
+        small = budget.prune_spare(self.target, max_bytes=100)
+        self.assertEqual(small["removed"], 0)
+        self.assertTrue(spare.exists())
+
+        with (coord / "isolated").open("a+b") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            busy = budget.prune_spare(self.target, max_bytes=10)
+            self.assertEqual(busy["skipped"], "in_use")
+            self.assertTrue(spare.exists())
+
+        dry = budget.prune_spare(self.target, max_bytes=10, dry_run=True)
+        self.assertEqual(dry["bytes_freed"], 100)
+        self.assertTrue(spare.exists())
+
+        removed = budget.prune_spare(self.target, max_bytes=10)
+        self.assertEqual((removed["removed"], removed["bytes_freed"]), (1, 100))
+        self.assertFalse(spare.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

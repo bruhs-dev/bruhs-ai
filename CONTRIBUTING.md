@@ -132,8 +132,9 @@ normal one is busy, the extra one is free, at least 32 GiB is available and
 `CARGO_TARGET_DIR` is unset. Use `--isolated` to explicitly select the extra
 directory even when another process is running Cargo outside the coordinator.
 Other requests queue. The extra cache lives in `target/check-coordinator/build`.
-The runner removes it after a run if it exceeds `BRUHS_CHECK_CACHE_GIB`
-(default 16 GiB). Allow room for a larger peak during the build. Check runs also
+The runner removes it before and after a run if it exceeds `BRUHS_CHECK_CACHE_GIB`
+(default 16 GiB), and the target sweep removes it while it is idle, so a
+killed run cannot leave it unbounded. Allow room for a larger peak during the build. Check runs also
 sweep old `target/checks-*` and `target/coverage-*` folders and cap Cargo
 `incremental/` (`BRUHS_TARGET_INCREMENTAL_GIB`, default 8 GiB) and `deps/`
 (`BRUHS_TARGET_DEPS_GIB`, default 25 GiB) via `scripts/target_budget.py`
