@@ -357,9 +357,10 @@ pub enum InstallManager {
     /// which a `trustedDependencies` in the global `package.json` replaces
     /// (<https://bun.com/docs/pm/lifecycle>).
     Bun,
-    /// pnpm: global packages under `$PNPM_HOME/global`, bin scripts written
-    /// directly into `$PNPM_HOME`; `~/Library/pnpm` on macOS (seen on this
-    /// platform).
+    /// pnpm: global packages under `$PNPM_HOME/global`, bin scripts in
+    /// `$PNPM_HOME` (pnpm 10) or `$PNPM_HOME/bin` (pnpm 11, seen with
+    /// 11.29.1); `$PNPM_HOME` is `~/Library/pnpm` on macOS and
+    /// `~/.local/share/pnpm` on Linux.
     ///
     /// pnpm 10 stopped running dependencies' lifecycle scripts by default
     /// (<https://github.com/pnpm/pnpm/releases/tag/v10.0.0>);
@@ -635,8 +636,17 @@ fn layout_owner(
             return Some(install(InstallManager::Mise, mise_tool, None));
         }
     }
-    let parent = on_path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    if parent.to_lowercase().ends_with("/library/pnpm") {
+    let parent = on_path
+        .rsplit_once('/')
+        .map_or("", |(dir, _)| dir)
+        .to_lowercase();
+    let pnpm_bins = [
+        "/library/pnpm",
+        "/library/pnpm/bin",
+        "/.local/share/pnpm",
+        "/.local/share/pnpm/bin",
+    ];
+    if pnpm_bins.iter().any(|bins| parent.ends_with(bins)) {
         return Some(install(InstallManager::Pnpm, package, None));
     }
     let package_managers = [

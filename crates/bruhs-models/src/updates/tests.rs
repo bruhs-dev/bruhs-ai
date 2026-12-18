@@ -346,6 +346,22 @@ fn documented_layouts_decide_when_no_installer_answers() {
         ),
         (
             CODEX,
+            "/Users/ada/Library/pnpm/bin/codex",
+            "/Users/ada/Library/pnpm/bin/codex",
+            InstallManager::Pnpm,
+            "@openai/codex",
+            None,
+        ),
+        (
+            CLAUDE,
+            "/home/ada/.local/share/pnpm/bin/claude",
+            "/home/ada/.local/share/pnpm/bin/claude",
+            InstallManager::Pnpm,
+            "@anthropic-ai/claude-code",
+            None,
+        ),
+        (
+            CODEX,
             "/Users/ada/.bun/bin/codex",
             "/Users/ada/.bun/install/global/node_modules/@openai/codex/bin/codex.js",
             InstallManager::Bun,
