@@ -107,6 +107,35 @@ fn edit(change: Edit) -> Action {
     action(Event::Preferences(change))
 }
 
+#[derive(Clone, Copy)]
+struct Offered {
+    about: bool,
+    phone: bool,
+    voice: bool,
+    runtimes: bool,
+}
+
+impl Offered {
+    fn of(dock: &super::Dock) -> Self {
+        Self {
+            about: dock.about.is_some(),
+            phone: dock.phone.available,
+            voice: dock.voice.available(),
+            runtimes: dock.runtimes.available(),
+        }
+    }
+
+    fn has(self, id: u64) -> bool {
+        match id {
+            ABOUT | LICENSES => self.about,
+            SHARING => self.phone,
+            VOICE => self.voice,
+            PROVIDERS => self.runtimes,
+            _ => true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Settings {
     pub(super) expanded: bool,
@@ -171,10 +200,7 @@ impl Settings {
         &mut self,
         query: String,
         shortcuts: &keyboard::Shortcuts,
-        phone: bool,
-        about: bool,
-        voice: bool,
-        runtimes: bool,
+        offered: Offered,
         cx: &mut Context<Action>,
     ) {
         self.expanded = true;
@@ -246,10 +272,7 @@ impl Settings {
         ];
         let mut hits: Vec<_> = choices
             .into_iter()
-            .filter(|(id, ..)| *id != SHARING || phone)
-            .filter(|(id, ..)| !matches!(*id, ABOUT | LICENSES) || about)
-            .filter(|(id, ..)| *id != VOICE || voice)
-            .filter(|(id, ..)| *id != PROVIDERS || runtimes)
+            .filter(|(id, ..)| offered.has(*id))
             .filter_map(|(id, title, section, keywords)| {
                 let score = settings_search::rank(&query, title, None, [section; 2], keywords)?;
                 Some((score, id, title.to_owned()))
@@ -567,6 +590,7 @@ impl Sidebar {
         if let Edit::Notifications(event) = change {
             return self.notifications_edit(event, cx);
         }
+        let offered = Offered::of(&self.dock);
         let phone = &self.dock.phone;
         let settings = &mut self.dock.settings;
         if settings.restoring {
@@ -636,43 +660,19 @@ impl Sidebar {
                 cx.focus(SEARCH);
             }
             Edit::Clear => {
-                settings.search(
-                    String::new(),
-                    &self.keybindings,
-                    phone.available,
-                    self.dock.about.is_some(),
-                    self.dock.voice.available(),
-                    self.dock.runtimes.available(),
-                    cx,
-                );
+                settings.search(String::new(), &self.keybindings, offered, cx);
                 cx.focus(SEARCH);
             }
             Edit::Collapse => {
                 settings.expanded = false;
                 cx.focus(SHOW);
             }
-            Edit::Query(q) => settings.search(
-                q,
-                &self.keybindings,
-                phone.available,
-                self.dock.about.is_some(),
-                self.dock.voice.available(),
-                self.dock.runtimes.available(),
-                cx,
-            ),
+            Edit::Query(q) => settings.search(q, &self.keybindings, offered, cx),
             Edit::Section(id) => {
                 if !settings.query.trim().is_empty() && settings.results.position(id).is_none() {
                     return;
                 }
-                if matches!(id, ABOUT | LICENSES) && self.dock.about.is_none() {
-                    return;
-                }
-                if id == SHARING && !phone.available {
-                    return;
-                }
-                if (id == VOICE && !self.dock.voice.available())
-                    || (id == PROVIDERS && !self.dock.runtimes.available())
-                {
+                if !offered.has(id) {
                     return;
                 }
                 settings.leave_about(cx);

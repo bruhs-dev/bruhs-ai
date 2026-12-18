@@ -21,6 +21,7 @@ impl RuntimeHost for Fixture {
         } else {
             disabled.insert(provider);
         }
+        drop(disabled);
         Ok(())
     }
 

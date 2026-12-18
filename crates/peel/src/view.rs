@@ -1069,6 +1069,21 @@ impl<A> View<A> {
         self
     }
 
+    /// Name the control for assistive technology and keep the rest of its style.
+    pub fn accessibility(mut self, label: impl Into<String>) -> Self {
+        let label = Some(label.into());
+        match &mut self.kind {
+            Kind::Leaf(
+                _,
+                Control::Label { style, .. }
+                | Control::Button { style, .. }
+                | Control::Document { style, .. },
+            ) => style.get_or_insert_default().accessibility_label = label,
+            _ => panic!("accessibility requires a label, button or document"),
+        }
+        self
+    }
+
     pub fn padding(self, points: u16) -> Self {
         self.padding_xy(points, points)
     }

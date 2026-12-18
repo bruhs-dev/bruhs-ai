@@ -237,6 +237,9 @@ impl Sidebar {
                 Change::Confirm => {
                     page.restoring = false;
                     self.layout.width = ChatWidth::default();
+                    if let Some(copy) = &mut self.workspace_copy {
+                        copy.save_width(ChatWidth::default(), cx);
+                    }
                     self.change_alert_preferences(Preferences::default(), cx);
                     cx.focus(LINK);
                 }

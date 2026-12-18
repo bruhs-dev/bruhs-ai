@@ -135,7 +135,8 @@ pub(crate) struct Runtimes {
     checked: bool,
     checking: bool,
     saving: bool,
-    error: Option<String>,
+    read_error: Option<String>,
+    write_error: Option<String>,
     selected: AgentProvider,
     advanced: bool,
     draft: String,
@@ -151,7 +152,8 @@ impl Default for Runtimes {
             checked: false,
             checking: false,
             saving: false,
-            error: None,
+            read_error: None,
+            write_error: None,
             selected: AgentProvider::Claude,
             advanced: false,
             draft: DEFAULT_INTERVAL.to_string(),
@@ -500,7 +502,7 @@ impl Runtimes {
         .corner_radius(CARD_RADIUS)
         .height(height + 2);
         let mut page = vec![toolbar];
-        if let Some(error) = &self.error {
+        if let Some(error) = self.write_error.as_ref().or(self.read_error.as_ref()) {
             let dark = theme.dark;
             page.push(
                 label("provider-error", error.as_str())
@@ -628,13 +630,14 @@ impl Sidebar {
                             runtimes.disabled.contains(provider) != disabled.contains(provider)
                         });
                         runtimes.disabled.clone_from(disabled);
-                        runtimes.error = None;
+                        runtimes.read_error = None;
                         if let Some(provider) = changed {
                             self.recheck_account(provider, cx);
                         }
                     }
                     Err(error) => {
-                        runtimes.error = Some(format!("Could not read provider settings: {error}"));
+                        runtimes.read_error =
+                            Some(format!("Could not read provider settings: {error}"));
                     }
                 }
             }
@@ -672,9 +675,9 @@ impl Sidebar {
                         } else {
                             runtimes.disabled.insert(provider);
                         }
-                        runtimes.error = None;
+                        runtimes.write_error = None;
                     }
-                    Err(error) => runtimes.error = Some(error),
+                    Err(error) => runtimes.write_error = Some(error),
                 }
                 runtimes.check(cx);
                 self.recheck_account(provider, cx);

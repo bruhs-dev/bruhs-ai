@@ -8,6 +8,7 @@ pub(crate) struct Host {
     pub(crate) writes: Mutex<Vec<(AgentProvider, bool)>>,
     pub(crate) checks: Mutex<usize>,
     pub(crate) fail: bool,
+    pub(crate) read_only: bool,
 }
 
 impl RuntimeHost for Host {
@@ -19,7 +20,7 @@ impl RuntimeHost for Host {
     }
 
     fn set_enabled(&self, provider: AgentProvider, enabled: bool) -> std::io::Result<()> {
-        if self.fail {
+        if self.fail || self.read_only {
             return Err(std::io::Error::other("read-only"));
         }
         self.writes.lock().unwrap().push((provider, enabled));
@@ -224,6 +225,23 @@ fn providers_failed_writes_keep_the_switch_and_say_why() {
     run(&mut ui);
     assert!(switch(&ui));
     assert!(title(&ui, "provider-error").contains("Could not change provider settings"));
+}
+
+#[test]
+fn a_failed_write_still_shows_after_the_follow_up_check_reads_fine() {
+    let host = Arc::new(Host {
+        read_only: true,
+        ..Host::default()
+    });
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.node("provider-error").is_none());
+    assert!(ui.input(SWITCH, Input::Check(0, false)));
+    run(&mut ui);
+    run(&mut ui);
+    assert!(switch(&ui));
+    assert!(title(&ui, "provider-error").contains("Could not change provider settings"));
+    assert!(host.writes.lock().unwrap().is_empty());
 }
 
 #[test]

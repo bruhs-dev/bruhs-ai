@@ -135,6 +135,7 @@ struct Changes {
     scheduling: Option<Arc<bruhs_models::SchedulingPreferences>>,
     day_plan: Option<Option<Arc<super::dock::DayPlanReceipt>>>,
     width: Option<super::details::ChatWidth>,
+    alerts: Option<crate::alerts::Preferences>,
     shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
     removed_shortcuts: Vec<(u64, usize)>,
     agenda: HashMap<&'static str, Vec<RecordEdit>>,
@@ -461,6 +462,9 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
     }
     if let Some(width) = changes.width {
         add("chat_width", serde_json::to_vec(&width)?);
+    }
+    if let Some(prefs) = changes.alerts {
+        add("thread_notifications", serde_json::to_vec(&prefs)?);
     }
     if let Some(receipt) = &changes.day_plan {
         add("day_plan_undo", serde_json::to_vec(receipt)?);
@@ -1021,6 +1025,11 @@ impl CopyWriter {
 
     pub fn save_width(&mut self, width: super::details::ChatWidth, cx: &mut Context<Action>) {
         self.pending.get_or_insert_default().width = Some(width);
+        self.schedule(cx);
+    }
+
+    pub fn save_alerts(&mut self, prefs: crate::alerts::Preferences, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().alerts = Some(prefs);
         self.schedule(cx);
     }
 

@@ -189,7 +189,7 @@ impl Sidebar {
         };
         let state = &mut self.alerts;
         let prefs = state.prefs;
-        let reading = !self.dock.page.away() && self.current == id;
+        let reading = !self.dock.page.away() && !self.dock.open() && self.current == id;
         if state.active {
             if prefs.mode.sound() {
                 cx.post_alert(Alert {
@@ -245,6 +245,9 @@ impl Sidebar {
         cx: &mut Context<Action>,
     ) {
         self.set_alert_preferences(prefs);
+        if let Some(copy) = &mut self.workspace_copy {
+            copy.save_alerts(prefs, cx);
+        }
         self.schedule_checkpoint(cx, false);
     }
 }

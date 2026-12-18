@@ -1006,10 +1006,7 @@ impl Voice {
             s,
         )
         .enabled(!busy)
-        .control_style(ControlStyle {
-            accessibility_label: Some("Test transcription".into()),
-            ..Default::default()
-        });
+        .accessibility("Test transcription");
         let mut cards = Vec::new();
         if !items.is_empty() {
             cards.push(card(vec![self.switches(items, "Transcription options")], s));
@@ -1183,15 +1180,12 @@ impl Voice {
 
     fn cleanup_page(&self, s: &Style) -> Vec<(View<Action>, u16)> {
         let cleanup = &self.settings.cleanup;
-        let mut items = vec![
+        let items = vec![
             Item::new(FILLERS, "Remove filler words").switch(self.settings.remove_filler_words),
             Item::new(CLEANUP, "Clean up transcripts")
                 .detail("Use a model to edit text before inserting it.")
                 .switch(cleanup.enabled),
         ];
-        if !cleanup.enabled {
-            items.truncate(2);
-        }
         let mut cards = vec![card(vec![self.switches(items, "Transcript cleanup")], s)];
         if !cleanup.enabled {
             return cards;

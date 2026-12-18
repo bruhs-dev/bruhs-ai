@@ -396,3 +396,36 @@ fn dictation_cleanup_failure_preserves_the_raw_transcript_and_warns_before_dismi
     assert_eq!(draft(&ui), "Raw.");
     assert_eq!(ui.take_focus(), Some("draft"));
 }
+
+#[test]
+fn dictation_off_disables_the_composer_button_and_the_shortcut() {
+    let mut model = build(
+        "Example".into(),
+        None,
+        "codex/test".into(),
+        Box::new(|_| panic!("unexpected provider request")),
+    );
+    let (stopped, released) = install(&mut model, vec![Speech::Recording]);
+    use bruhs_models::logic::keybindings::{default_keybindings, Keybinding};
+    let mut bindings = default_keybindings();
+    bindings.push(Keybinding {
+        command: "voice.dictate".into(),
+        key: "mod+alt+v".into(),
+        when: Some("composerFocus".into()),
+    });
+    model.keybindings = crate::dock::keyboard::Shortcuts::new(bindings);
+    model.dock.voice.settings.destination = crate::chat::VoiceDestination::Off;
+    let mut ui = Session::new(model, 1280., 740.);
+    let Control::Button { title, enabled, .. } = &ui.node("dictate").unwrap().control else {
+        panic!("expected the dictation button")
+    };
+    assert_eq!(title, "Dictation off");
+    assert!(!enabled);
+    let chord = peel::Shortcut::character('v', false, true);
+    assert!(!ui.shortcut(chord, Some("draft")));
+    ui.poll_local(|| {});
+    assert!(ui.model().dictation().is_some_and(|d| !d.visible()));
+    assert!(!stopped.get());
+    assert_eq!(released.get(), 0);
+    assert_eq!(draft(&ui), "");
+}
