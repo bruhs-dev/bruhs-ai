@@ -632,15 +632,6 @@ pub struct QuotaWindow {
     pub observed_at: i64,
 }
 
-impl QuotaWindow {
-    /// The fraction an evenly paced account would have left at this point in the window.
-    pub fn even_pace_remaining(&self, now: i64) -> Option<f64> {
-        let minutes = self.duration_minutes.filter(|minutes| *minutes > 0)?;
-        let remaining = self.resets_at?.saturating_sub(now).to_f64_lossy();
-        Some((remaining / (f64::from(minutes) * 60.0)).clamp(0.0, 1.0))
-    }
-}
-
 /// Relative reset or credit expiry, with enough precision to compare nearby times.
 pub fn quota_countdown(at: i64, now: i64) -> String {
     let minutes = at.saturating_sub(now) / 60;
@@ -1088,26 +1079,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quota_reset_countdowns_and_pace_match_the_window() {
+    fn quota_reset_countdowns_match_the_window() {
         let now = 1_000;
         let reset = now + 3 * 3600 + 15 * 60;
-        let mut window = QuotaWindow {
-            window_id: None,
-            provider: "codex".into(),
-            account: "Fixture".into(),
-            name: "Session".into(),
-            used_percent: 25.,
-            duration_minutes: Some(300),
-            resets_at: Some(reset),
-            observed_at: now,
-        };
         assert_eq!(quota_countdown(now, now), "now");
         assert_eq!(quota_countdown(reset, now), "in 3h 15m");
         assert_eq!(quota_countdown(now + 2 * 86400 + 5 * 3600, now), "in 2d 5h");
-        assert_eq!(window.even_pace_remaining(now), Some(0.65));
-        assert_eq!(window.even_pace_remaining(reset + 60), Some(0.));
-        window.duration_minutes = None;
-        assert_eq!(window.even_pace_remaining(now), None);
     }
 
     #[test]

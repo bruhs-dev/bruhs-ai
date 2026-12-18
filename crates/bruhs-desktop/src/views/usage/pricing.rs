@@ -328,10 +328,7 @@ impl PriceForm {
             source: self.source,
             alias: text(&self.alias),
             drop_fast: self.drop_fast,
-            rates: self
-                .rates
-                .each_ref()
-                .map(|tier| tier.each_ref().map(|field| text(field))),
+            rates: self.rates.each_ref().map(|tier| tier.each_ref().map(&text)),
         }
     }
 }

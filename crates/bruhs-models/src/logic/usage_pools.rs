@@ -985,7 +985,8 @@ mod tests {
             outlook_text(&lasts, "the next refill", clock),
             "About 40% left at the next refill"
         );
-        assert_eq!(percent(0.299_999_999_999_999_99), 30);
+        // 0.29 × 100 is 28.999…: float noise doesn't cost a point.
+        assert_eq!(percent(0.29), 29);
         assert_eq!(percent(0.629), 62);
     }
 

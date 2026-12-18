@@ -575,7 +575,7 @@ mod tests {
         });
         let mut drop = typed(BLANK, BLANK);
         drop.drop_fast = true;
-        assert_eq!(edits(&[(HERE, &with_fast)], &drop), [Some(row.clone())]);
+        assert_eq!(edits(&[(HERE, &with_fast)], &drop), [Some(row)]);
         assert_eq!(
             edits(&[(HERE, &with_fast)], &typed(BLANK, ["7", "", "", ""])),
             [Some(priced(ModelPrice {
