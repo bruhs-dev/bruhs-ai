@@ -13,6 +13,17 @@ pub struct TextEdit {
 }
 
 impl TextEdit {
+    /// Check that applying this edit to the current text yields the committed
+    /// value and a valid selection. Avoid copying either full string.
+    pub fn transforms(&self, source: &str, next: &str) -> bool {
+        source.get(self.range.clone()).is_some()
+            && next.get(self.selection.clone()).is_some()
+            && next
+                .strip_prefix(&source[..self.range.start])
+                .and_then(|tail| tail.strip_prefix(&self.text))
+                == Some(&source[self.range.end..])
+    }
+
     pub fn insert(range: Range<usize>, text: String, caret: usize) -> Self {
         Self {
             range,

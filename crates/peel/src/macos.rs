@@ -1862,6 +1862,20 @@ impl<M: App> Host<M> {
             }
             keep
         });
+        if let Some((key, change)) = self.ui.pending_editor_edit() {
+            if let (
+                Some(Mounted {
+                    widget: Widget::Editor(editor),
+                    ..
+                }),
+                Some(Control::Editor { value, .. }),
+            ) = (
+                self.mounted.get(key),
+                self.ui.node(key).map(|node| &node.control),
+            ) {
+                editor.replace(change, value);
+            }
+        }
         for node in self.ui.nodes() {
             let row = match &node.control {
                 Control::Field {
@@ -1931,8 +1945,8 @@ impl<M: App> Host<M> {
                 }
             }
         }
-        let request = self.ui.take_editor_focus();
-        let focus = request.map(|(key, _)| key).or_else(|| {
+        let request = self.ui.take_editor_selection();
+        let focus = request.as_ref().map(|(key, _)| *key).or_else(|| {
             if !initial {
                 return None;
             }
@@ -1944,16 +1958,21 @@ impl<M: App> Host<M> {
         });
         if let Some(control) = focus.and_then(|k| self.mounted.get(k)) {
             self.window.makeFirstResponder(Some(control.responder()));
-            if let (Some((key, Some(byte))), Widget::Editor(editor)) = (request, &control.widget) {
+            if let (Some((key, Some(range))), Widget::Editor(editor)) = (request, &control.widget) {
                 if let Some(Control::Editor { value, .. }) =
                     self.ui.node(key).map(|node| &node.control)
                 {
                     let text: &NSText = &editor.view;
-                    text.setSelectedRange(objc2_foundation::NSRange::new(
-                        crate::edit::to_utf16(value, byte),
-                        0,
-                    ));
-                    text.scrollRangeToVisible(text.selectedRange());
+                    if !NSTextInputClient::hasMarkedText(&*editor.view)
+                        && text.string().to_string() == *value
+                    {
+                        let start = crate::edit::to_utf16(value, range.start);
+                        text.setSelectedRange(objc2_foundation::NSRange::new(
+                            start,
+                            crate::edit::to_utf16(value, range.end) - start,
+                        ));
+                        text.scrollRangeToVisible(text.selectedRange());
+                    }
                 }
             }
             if let Widget::Field(field, _) = &control.widget {

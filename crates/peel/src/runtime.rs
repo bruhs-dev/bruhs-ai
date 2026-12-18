@@ -441,8 +441,13 @@ pub struct Context<A> {
     local: HashMap<(Key, Option<u64>), local::Local<A>>,
     ready: Option<Arc<std::sync::Mutex<local::Ready>>>,
     focus: Option<Key>,
-    caret: Option<usize>,
+    placement: Option<Placement>,
     selections: HashMap<Key, (u64, bool)>,
+}
+
+enum Placement {
+    Select(std::ops::Range<usize>),
+    Edit(Box<crate::edit::TextEdit>),
 }
 
 impl<A> Context<A> {
@@ -508,14 +513,27 @@ impl<A> Context<A> {
 
     pub fn focus(&mut self, key: Key) {
         self.focus = Some(key);
-        self.caret = None;
+        self.placement = None;
     }
 
     /// Focus a desktop editor and place the caret at a UTF-8 byte boundary
     /// in the next committed value. Invalid offsets leave selection alone.
     pub fn focus_at(&mut self, key: Key, byte: usize) {
+        self.focus_selection(key, byte..byte);
+    }
+
+    /// Restore a UTF-8 range in the next committed editor value.
+    pub fn focus_selection(&mut self, key: Key, selection: std::ops::Range<usize>) {
         self.focus = Some(key);
-        self.caret = Some(byte);
+        self.placement = Some(Placement::Select(selection));
+    }
+
+    /// Restore selection after a user edit made outside the editor. Commit the
+    /// resulting text in the model too. A retained host can then apply just
+    /// the replacement through its native undo system.
+    pub fn focus_after_edit(&mut self, key: Key, edit: crate::edit::TextEdit) {
+        self.focus = Some(key);
+        self.placement = Some(Placement::Edit(Box::new(edit)));
     }
 
     /// Read plain text on explicit paste. Headless hosts provide no clipboard by default.
@@ -804,7 +822,7 @@ impl<M: App> Session<M> {
                 local: HashMap::new(),
                 ready: None,
                 focus: None,
-                caret: None,
+                placement: None,
                 selections: HashMap::new(),
             },
         };
@@ -860,14 +878,32 @@ impl<M: App> Session<M> {
 
     /// Consume a focus request and its optional validated editor caret.
     pub fn take_editor_focus(&mut self) -> Option<(Key, Option<usize>)> {
+        self.take_editor_selection()
+            .map(|(key, range)| (key, range.map(|r| r.end)))
+    }
+
+    /// Consume a focus request, validating both UTF-8 boundaries against the mounted editor.
+    pub fn take_editor_selection(&mut self) -> Option<(Key, Option<std::ops::Range<usize>>)> {
         let key = self.context.focus.take()?;
-        let byte = self.context.caret.take().filter(|byte| {
-            matches!(
-                self.node(key).map(|n| &n.control),
-                Some(Control::Editor { value, .. }) if value.is_char_boundary(*byte)
-            )
+        let range = self.context.placement.take().and_then(|placement| {
+            let range = match placement {
+                Placement::Select(range) => range,
+                Placement::Edit(change) => change.selection,
+            };
+            let Control::Editor { value, .. } = &self.node(key)?.control else {
+                return None;
+            };
+            value.get(range.clone()).map(|_| range)
         });
-        Some((key, byte))
+        Some((key, range))
+    }
+
+    #[cfg(all(target_os = "macos", feature = "native"))]
+    pub(crate) fn pending_editor_edit(&self) -> Option<(Key, &crate::edit::TextEdit)> {
+        let Placement::Edit(change) = self.context.placement.as_ref()? else {
+            return None;
+        };
+        Some((self.context.focus?, change))
     }
     /// Hosts and headless tests return the result with `Session::complete`.
     pub fn take_file_prompt(&mut self) -> Option<FilePrompt<M::Action>> {

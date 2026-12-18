@@ -299,6 +299,27 @@ impl Editor {
         }
     }
 
+    pub fn replace(&self, change: &edit::TextEdit, next: &str) {
+        if self.view.hasMarkedText() {
+            return;
+        }
+        let source = self.view.string().to_string();
+        if source == next || !change.transforms(&source, next) {
+            return;
+        }
+        let start = edit::to_utf16(&source, change.range.start);
+        let end = edit::to_utf16(&source, change.range.end);
+        self.view.breakUndoCoalescing();
+        // SAFETY: The retained plain-text editor still contains the validated source.
+        unsafe {
+            self.view.insertText_replacementRange(
+                &NSString::from_str(&change.text),
+                NSRange::new(start, end - start),
+            );
+        }
+        self.view.breakUndoCoalescing();
+    }
+
     pub fn sync(
         &self,
         name: &NSString,

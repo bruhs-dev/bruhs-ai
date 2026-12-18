@@ -654,22 +654,23 @@ impl<M: App> Host<M> {
             };
             control.sync(node, dpi, &mut self.style)?;
         }
-        let request = self.session.take_editor_focus();
-        let focus = request.map(|(key, _)| key);
+        let request = self.session.take_editor_selection();
+        let focus = request.as_ref().map(|(key, _)| *key);
         if let Some(control) = focus.and_then(|key| self.controls.get(key)) {
             // SAFETY: This is a freshly mounted child of the active window.
             unsafe {
                 SetFocus(control.hwnd);
-                if let Some((key, Some(byte))) = request {
+                if let Some((key, Some(range))) = request {
                     if let Some(crate::Control::Editor { value, .. }) =
                         self.session.node(key).map(|n| &n.control)
                     {
-                        let units = controls::native(&value[..byte]).encode_utf16().count();
+                        let units =
+                            |byte: usize| controls::native(&value[..byte]).encode_utf16().count();
                         SendMessageW(
                             control.hwnd,
                             windows_sys::Win32::UI::Controls::EM_SETSEL,
-                            units,
-                            isize::try_from(units).expect("native caret"),
+                            units(range.start),
+                            isize::try_from(units(range.end)).expect("native caret"),
                         );
                         SendMessageW(
                             control.hwnd,

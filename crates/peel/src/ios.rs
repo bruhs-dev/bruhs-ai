@@ -350,8 +350,22 @@ impl<M: App> Host<M> {
                 self.scrolls[key].scrollRectToVisible_animated(view.frame(), false);
             }
         }
-        if let Some(control) = self.ui.take_focus().and_then(|key| self.mounted.get(&key)) {
-            control.view().becomeFirstResponder();
+        if let Some((key, range)) = self.ui.take_editor_selection() {
+            if let Some(control) = self.mounted.get(key) {
+                let view = control.view();
+                view.becomeFirstResponder();
+                if let (Some(range), Some(editor), Some(crate::Control::Editor { value, .. })) = (
+                    range,
+                    view.downcast_ref::<UITextView>(),
+                    self.ui.node(key).map(|node| &node.control),
+                ) {
+                    if editor.markedTextRange().is_none() && editor.text().to_string() == *value {
+                        if let Some(selection) = editor::native_range(editor, value, range) {
+                            editor.setSelectedTextRange(Some(&selection));
+                        }
+                    }
+                }
+            }
         }
         for request in self.ui.take_requests() {
             request.dispatch_on_apple(|result| {

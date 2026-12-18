@@ -14,7 +14,7 @@ pub(super) struct Commands {
     replacing: Cell<bool>,
 }
 
-fn native_range(
+pub(super) fn native_range(
     view: &UITextView,
     source: &str,
     range: Range<usize>,

@@ -420,20 +420,23 @@ impl<M: App> Host<M> {
             });
             mount.sync(&self.layout, node);
         }
-        if let Some((key, caret)) = self.session.take_editor_focus() {
+        if let Some((key, selection)) = self.session.take_editor_selection() {
             if let Some(control) = self.mounted.get(key) {
                 let view = control.responder();
                 view.grab_focus();
-                if let (Some(byte), Some(editor), Some(crate::Control::Editor { value, .. })) = (
-                    caret,
+                if let (Some(range), Some(editor), Some(crate::Control::Editor { value, .. })) = (
+                    selection,
                     view.downcast_ref::<gtk::TextView>(),
                     self.session.node(key).map(|node| &node.control),
                 ) {
                     if let Some(buffer) = editor.buffer() {
-                        let offset =
-                            i32::try_from(value[..byte].chars().count()).unwrap_or(i32::MAX);
-                        let mut iter = buffer.iter_at_offset(offset);
-                        buffer.place_cursor(&iter);
+                        let position = |byte: usize| {
+                            buffer.iter_at_offset(
+                                i32::try_from(value[..byte].chars().count()).unwrap_or(i32::MAX),
+                            )
+                        };
+                        let mut iter = position(range.end);
+                        buffer.select_range(&iter, &position(range.start));
                         editor.scroll_to_iter(&mut iter, 0., false, 0., 0.);
                     }
                 }

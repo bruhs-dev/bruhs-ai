@@ -2310,3 +2310,44 @@ fn radio_group_arrows_select_and_wrap_without_visiting_disabled_or_hidden_button
     assert!(ui.input("list", Input::Home));
     assert_eq!(ui.model().1, 7);
 }
+
+#[test]
+fn editor_selection_validates_utf8_ranges_and_external_edits() {
+    struct Model;
+    impl App for Model {
+        type Action = std::ops::Range<usize>;
+        fn view(&self) -> View<Self::Action> {
+            editor("text", "Input", 1, "🍊 Rust", |_| 0..0)
+        }
+        fn update(&mut self, range: Self::Action, cx: &mut Context<Self::Action>) {
+            cx.focus_selection("text", range);
+        }
+    }
+    let mut ui = Session::new(Model, 200., 80.);
+    for range in [
+        0..4,
+        5..9,
+        9..9,
+        1..4,
+        0..3,
+        0..12,
+        std::ops::Range { start: 5, end: 4 },
+    ] {
+        ui.dispatch(range.clone());
+        let valid = "🍊 Rust".get(range.clone()).map(|_| range);
+        assert_eq!(ui.take_editor_selection(), Some(("text", valid)));
+        assert_eq!(ui.take_focus(), None);
+    }
+    let mut change = edit::TextEdit {
+        range: 5..7,
+        text: "Rust".into(),
+        selection: 5..9,
+    };
+    assert!(change.transforms("🍊 rs", "🍊 Rust"));
+    assert!(!change.transforms("🍊 rs!", "🍊 Rust"));
+    assert!(!change.transforms("🍋 rs", "🍊 Rust"));
+    assert!(!change.transforms("🍊 rs", "🍊 rust"));
+    assert!(!change.transforms("🍊", "🍊 Rust"));
+    change.selection = 1..3;
+    assert!(!change.transforms("🍊 rs", "🍊 Rust"));
+}
