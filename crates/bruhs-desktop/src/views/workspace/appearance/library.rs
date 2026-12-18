@@ -5,14 +5,11 @@ use serde_json::Value;
 
 pub(super) const MAX_THEME_BYTES: usize = 262_144;
 
-/// A theme file, in the Bruhs format (`bruhs_models::theme`).
 pub(super) type ThemeFile = theme::Theme;
-/// One mode's colors by role.
 pub(super) type Colors = theme::Tokens;
 
 pub(super) use theme::identifier;
 
-/// The Bruhs family's palette, which a theme's unset roles fall back to.
 pub(super) fn reference(mode: Mode) -> Ramps {
     (*ThemeFamily::Bruhs.palette(mode.into())).into()
 }
@@ -51,8 +48,6 @@ pub(in crate::views::workspace) struct ThemeLibrary {
     pub(super) themes: Vec<Arc<InstalledTheme>>,
     pub(super) light: Option<String>,
     pub(super) dark: Option<String>,
-    /// Some saved theme was in the earlier format: save the library again,
-    /// so the state file holds only the current one.
     #[serde(skip)]
     migrated: bool,
 }
@@ -196,8 +191,6 @@ impl ThemeLibrary {
 }
 
 impl ThemeLibrary {
-    /// Whether loading moved a saved theme from the earlier format, so the
-    /// library should be saved once in the current one.
     pub(in crate::views::workspace) fn migrated(&self) -> bool {
         self.migrated
     }
@@ -248,8 +241,6 @@ impl TryFrom<ThemeFile> for InstalledTheme {
 }
 
 impl InstalledTheme {
-    /// A saved or imported Bruhs theme in either format, and whether it was
-    /// in the earlier one.
     pub(super) fn load(value: Value) -> Result<(Self, bool), String> {
         let loaded = ThemeFile::read_value(value, reference)?;
         Ok((Self::try_from(loaded.theme)?, loaded.migrated))
@@ -279,24 +270,22 @@ impl InstalledTheme {
         if json.len() > MAX_THEME_BYTES {
             return Err("Theme files must be 256 KiB or smaller.".into());
         }
-        // Bruhs themes are strict JSON. VS Code themes may also have line
-        // comments, block comments and trailing commas.
-        let value: Value =
+        let vscode_json_with_comments_and_trailing_commas: Value =
             parse_jsonc(json).map_err(|e| format!("This theme’s JSON is invalid. {e}"))?;
-        if super::vscode::recognizes(&value) {
-            return Self::try_from(super::vscode::convert(&value)?);
+        if super::vscode::recognizes(&vscode_json_with_comments_and_trailing_commas) {
+            return Self::try_from(super::vscode::convert(
+                &vscode_json_with_comments_and_trailing_commas,
+            )?);
         }
-        let value: Value =
+        let strict_bruhs_json: Value =
             serde_json::from_str(json).map_err(|e| format!("This theme’s JSON is invalid. {e}"))?;
-        Self::load(value).map(|(theme, _)| theme)
+        Self::load(strict_bruhs_json).map(|(theme, _)| theme)
     }
-    /// The theme as a file in the current format.
     pub(super) fn json(&self) -> String {
         self.file.json()
     }
 }
 
-/// The desktop's helpers on a theme file.
 pub(super) trait FileExt {
     fn css(&self) -> &str;
     fn set_css(&mut self, css: &str);
@@ -309,7 +298,6 @@ pub(super) trait FileExt {
     fn copy_name(&self) -> String;
     fn colors_for(&self, mode: ThemeMode) -> Option<&Colors>;
     fn set_colors(&mut self, mode: ThemeMode, colors: Colors);
-    /// The modes the file has, light first.
     fn modes_present(&self) -> Vec<ThemeMode>;
     fn seed(name: &str, light: &Palette, dark: &Palette) -> Self;
 }
@@ -387,7 +375,6 @@ impl FileExt for ThemeFile {
         self.modes.keys().map(|&mode| mode.into()).collect()
     }
 
-    /// A theme that paints like `light` and `dark`: one role per palette step.
     fn seed(name: &str, light: &Palette, dark: &Palette) -> Self {
         let colors = |p: &Palette| {
             Role::ALL

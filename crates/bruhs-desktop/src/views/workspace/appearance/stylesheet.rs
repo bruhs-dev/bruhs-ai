@@ -271,9 +271,6 @@ pub(super) fn apply(
     let rules = StyleSheetParser::new(&mut parser, &mut Rules)
         .filter_map(Result::ok)
         .collect::<Vec<_>>();
-    // The app installs the theme's colors as `--bruhs-*` custom properties,
-    // as a browser page would inline them: a stylesheet overrides one only
-    // with `!important`.
     let mut variables = BTreeMap::new();
     for role in Role::ALL {
         if let Some([r, g, b, a]) = colors.get(role.id()) {
@@ -283,8 +280,6 @@ pub(super) fn apply(
             );
         }
     }
-    // Earlier custom properties keep working: each points at the current
-    // role's property, as `legacy::css_aliases` lays out.
     let aliases = legacy::css_aliases();
     for alias in &aliases {
         let Some(target) = &alias.points_to else {
@@ -299,12 +294,16 @@ pub(super) fn apply(
         }
         variables.insert(alias.variable.clone(), format!("var({target})"));
     }
-    let installed = |key: &str| {
+    let inlined_by_the_app_so_only_important_overrides = |key: &str| {
         key.starts_with(CSS_PREFIX) || aliases.iter().any(|a| a.internal && a.variable == key)
     };
     let mut declared = BTreeSet::new();
     for (key, ((important, _), value)) in properties(&rules, mode, Surface::Root) {
-        if key.starts_with("--") && (important || !installed(key) || !variables.contains_key(key)) {
+        if key.starts_with("--")
+            && (important
+                || !inlined_by_the_app_so_only_important_overrides(key)
+                || !variables.contains_key(key))
+        {
             variables.insert(key.into(), value.into());
             declared.insert(key);
         }
@@ -317,14 +316,12 @@ pub(super) fn apply(
             .get(name)
             .and_then(|v| resolve(v, &variables, &mut Vec::new()))
     };
-    // Each earlier property the stylesheet declared, and in the design
-    // roles mode each design property, with the roles it sets.
     let design = if use_roles {
         legacy::design_feeds()
     } else {
         Vec::new()
     };
-    let feeds = aliases
+    let declared_properties_with_the_roles_they_set = aliases
         .iter()
         .map(|a| (a.variable.as_str(), &a.sets))
         .chain(design.iter().map(|(variable, sets)| (*variable, sets)))
@@ -332,23 +329,25 @@ pub(super) fn apply(
         .collect::<Vec<_>>();
     for role in Role::ALL {
         let own = role.css_variable();
-        // Those that set this role, lowest rank first: the first that
-        // resolves to a color sets it.
-        let mut earlier = feeds
+        let mut setters_lowest_rank_first = declared_properties_with_the_roles_they_set
             .iter()
             .filter_map(|(variable, sets)| {
                 let (_, rank) = sets.iter().find(|(r, _)| *r == role)?;
                 Some((*rank, *variable))
             })
             .collect::<Vec<_>>();
-        earlier.sort_unstable();
+        setters_lowest_rank_first.sort_unstable();
         let color = [
             role.design_variable().filter(|_| use_roles),
             declared.contains(own.as_str()).then_some(own.as_str()),
         ]
         .into_iter()
         .flatten()
-        .chain(earlier.into_iter().map(|(_, variable)| variable))
+        .chain(
+            setters_lowest_rank_first
+                .into_iter()
+                .map(|(_, variable)| variable),
+        )
         .chain([own.as_str()])
         .find_map(read);
         if let Some(color) = color {
@@ -461,8 +460,6 @@ mod tests {
         }
     }
 
-    /// The theme's colors are `--bruhs-*` properties; the earlier names
-    /// still resolve, through the chain they had, to the same colors.
     #[test]
     fn bruhs_properties_lead_and_earlier_properties_alias_them() {
         let css = r#"
@@ -481,20 +478,31 @@ mod tests {
             ("accent-fill".into(), [1, 1, 1, 255]),
         ]);
         apply(css, ThemeMode::Dark, &mut colors);
-        // A theme's own color wins over a plain declaration of its property.
-        assert_eq!(colors["text"], [0, 0, 0, 255]);
+        assert_eq!(
+            colors["text"],
+            [0, 0, 0, 255],
+            "a theme's own color wins over a plain declaration of its property"
+        );
         assert_eq!(colors["accent-fill"], [0x22, 0x22, 0x22, 255]);
-        // An earlier short name still sets what it set.
-        assert_eq!(colors["sidebar"], [0x33, 0x33, 0x33, 255]);
+        assert_eq!(
+            colors["sidebar"],
+            [0x33, 0x33, 0x33, 255],
+            "an earlier short name still sets what it set"
+        );
         assert_eq!(colors["surface"], [0x33, 0x33, 0x33, 255]);
-        // `--foreground` → `--app-theme-text` → `--bruhs-text`.
-        assert_eq!(colors["cssSidebarForeground"], [0, 0, 0, 255]);
+        assert_eq!(
+            colors["cssSidebarForeground"],
+            [0, 0, 0, 255],
+            "`--foreground` → `--app-theme-text` → `--bruhs-text`"
+        );
         assert_eq!(colors["cssSidebarBackground"], [0x22, 0x22, 0x22, 255]);
         assert_eq!(colors["cssHeaderForeground"], [0x44, 0x44, 0x44, 255]);
         assert_eq!(colors["cssHeaderBackground"], [5, 5, 5, 255]);
-        // An earlier property for a color the theme leaves out is undefined,
-        // as it was, so its fallback applies.
-        assert_eq!(colors["cssUserBubbleForeground"], [0x55, 0x55, 0x55, 255]);
+        assert_eq!(
+            colors["cssUserBubbleForeground"],
+            [0x55, 0x55, 0x55, 255],
+            "an earlier property for a color the theme leaves out is undefined, as it was, so its fallback applies"
+        );
     }
 
     #[test]

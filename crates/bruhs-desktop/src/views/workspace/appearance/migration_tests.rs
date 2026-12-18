@@ -1,92 +1,122 @@
-//! Saved themes in the earlier format render exactly as they did.
-//!
-//! `legacy_files.json` holds themes the earlier editor wrote: every built-in
-//! family as a saved theme, three VS Code imports, a hand-written file that
-//! uses most of the earlier names and one that styles the app with earlier
-//! custom properties. `legacy_rendered.json` is what the earlier loader
-//! produced for each, captured before the schema changed: the three ramps
-//! and the colors views read directly.
 use super::library::{InstalledTheme, ThemeLibrary};
 use bruhs_models::theme::{Role, FORMAT_KEY};
 use bruhs_ui::theme::{Palette, ThemeMode};
 use serde_json::Value;
 
-const FILES: &str = include_str!(concat!(
+const FILES_THE_EARLIER_EDITOR_WROTE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/themes/legacy_files.json"
 ));
-const RENDERED: &str = include_str!(concat!(
+const WHAT_THE_EARLIER_LOADER_RENDERED: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/themes/legacy_rendered.json"
 ));
 
-/// A ramp slot: what a view paints when the theme leaves its color unset.
 #[derive(Clone, Copy)]
-enum Fallback {
+enum RampSlotPaintedWhenUnset {
     Surface(usize),
     Text(usize),
     Accent(usize),
-    /// A fallback that depends only on the ramps, such as the selection tint.
-    Ramps,
+    RampsOnlyLikeTheSelectionTint,
 }
 
-/// Every color a view reads directly by name, with the earlier name, the
-/// role that replaces it, and the ramp slot the view falls back to.
-const PAINTED: &[(&str, Role, Fallback)] = &[
-    ("canvas", Role::Canvas, Fallback::Surface(0)),
-    ("messageSurface", Role::ChatBubble, Fallback::Surface(2)),
-    ("sidebar", Role::Sidebar, Fallback::Surface(1)),
+const READ_DIRECTLY_BY_VIEWS_AS_EARLIER_NAME_ROLE_AND_FALLBACK: &[(
+    &str,
+    Role,
+    RampSlotPaintedWhenUnset,
+)] = &[
+    ("canvas", Role::Canvas, RampSlotPaintedWhenUnset::Surface(0)),
+    (
+        "messageSurface",
+        Role::ChatBubble,
+        RampSlotPaintedWhenUnset::Surface(2),
+    ),
+    (
+        "sidebar",
+        Role::Sidebar,
+        RampSlotPaintedWhenUnset::Surface(1),
+    ),
     (
         "sidebarMutedForeground",
         Role::SidebarLabel,
-        Fallback::Text(4),
+        RampSlotPaintedWhenUnset::Text(4),
     ),
     (
         "sidebarRowSelected",
         Role::SidebarSelection,
-        Fallback::Ramps,
+        RampSlotPaintedWhenUnset::RampsOnlyLikeTheSelectionTint,
     ),
-    ("mutedForeground", Role::TextSecondary, Fallback::Text(3)),
-    ("text", Role::Text, Fallback::Text(0)),
-    ("input", Role::Field, Fallback::Ramps),
-    ("placeholder", Role::FieldPlaceholder, Fallback::Ramps),
+    (
+        "mutedForeground",
+        Role::TextSecondary,
+        RampSlotPaintedWhenUnset::Text(3),
+    ),
+    ("text", Role::Text, RampSlotPaintedWhenUnset::Text(0)),
+    (
+        "input",
+        Role::Field,
+        RampSlotPaintedWhenUnset::RampsOnlyLikeTheSelectionTint,
+    ),
+    (
+        "placeholder",
+        Role::FieldPlaceholder,
+        RampSlotPaintedWhenUnset::RampsOnlyLikeTheSelectionTint,
+    ),
     (
         "surfaceOverlay",
         Role::SurfaceFloating,
-        Fallback::Surface(1),
+        RampSlotPaintedWhenUnset::Surface(1),
     ),
-    ("codeBackground", Role::Code, Fallback::Surface(0)),
-    ("codeForeground", Role::CodeText, Fallback::Ramps),
-    ("terminalBackground", Role::Terminal, Fallback::Surface(0)),
-    ("terminalForeground", Role::TerminalText, Fallback::Ramps),
-    ("terminalCursor", Role::TerminalCursor, Fallback::Accent(3)),
+    (
+        "codeBackground",
+        Role::Code,
+        RampSlotPaintedWhenUnset::Surface(0),
+    ),
+    (
+        "codeForeground",
+        Role::CodeText,
+        RampSlotPaintedWhenUnset::RampsOnlyLikeTheSelectionTint,
+    ),
+    (
+        "terminalBackground",
+        Role::Terminal,
+        RampSlotPaintedWhenUnset::Surface(0),
+    ),
+    (
+        "terminalForeground",
+        Role::TerminalText,
+        RampSlotPaintedWhenUnset::RampsOnlyLikeTheSelectionTint,
+    ),
+    (
+        "terminalCursor",
+        Role::TerminalCursor,
+        RampSlotPaintedWhenUnset::Accent(3),
+    ),
     (
         "terminalSelection",
         Role::TerminalSelection,
-        Fallback::Surface(3),
+        RampSlotPaintedWhenUnset::Surface(3),
     ),
     (
         "terminalScrollbar",
         Role::TerminalScrollbar,
-        Fallback::Text(4),
+        RampSlotPaintedWhenUnset::Text(4),
     ),
     (
         "terminalScrollbarHover",
         Role::TerminalScrollbarHover,
-        Fallback::Text(3),
+        RampSlotPaintedWhenUnset::Text(3),
     ),
 ];
 
-/// The one rendered difference, kept on purpose. The earlier settings page
-/// read `mutedForeground` for descriptions while the ramps read `textMuted`;
-/// Bruhs has one secondary text role, so a file that gave the two different
-/// values now shows the ramp's value in descriptions too. Imported themes
-/// always gave both the same value; only the hand-written fixture differs.
-const ACCEPTED: &[(&str, &str)] = &[("handmade", "mutedForeground")];
+const ONE_DIFFERENCE_KEPT_ON_PURPOSE_IN_THE_HANDWRITTEN_FIXTURE: &[(&str, &str)] =
+    &[("handmade", "mutedForeground")];
 
 fn cases() -> Vec<(String, Value, Value)> {
-    let files: Vec<Value> = serde_json::from_str(FILES).expect("fixture files");
-    let rendered: Vec<Value> = serde_json::from_str(RENDERED).expect("fixture rendering");
+    let files: Vec<Value> =
+        serde_json::from_str(FILES_THE_EARLIER_EDITOR_WROTE).expect("fixture files");
+    let rendered: Vec<Value> =
+        serde_json::from_str(WHAT_THE_EARLIER_LOADER_RENDERED).expect("fixture rendering");
     assert_eq!(files.len(), rendered.len());
     assert_eq!(files.len(), 11, "every fixture is checked");
     files
@@ -108,12 +138,12 @@ fn rgba(value: &Value) -> Option<[u8; 4]> {
     (!value.is_null()).then(|| serde_json::from_value(value.clone()).expect("color"))
 }
 
-fn slot(palette: &Palette, fallback: Fallback) -> Option<[u8; 4]> {
+fn slot(palette: &Palette, fallback: RampSlotPaintedWhenUnset) -> Option<[u8; 4]> {
     let hex = match fallback {
-        Fallback::Surface(i) => palette.surface[i],
-        Fallback::Text(i) => palette.text[i],
-        Fallback::Accent(i) => palette.accent[i],
-        Fallback::Ramps => return None,
+        RampSlotPaintedWhenUnset::Surface(i) => palette.surface[i],
+        RampSlotPaintedWhenUnset::Text(i) => palette.text[i],
+        RampSlotPaintedWhenUnset::Accent(i) => palette.accent[i],
+        RampSlotPaintedWhenUnset::RampsOnlyLikeTheSelectionTint => return None,
     };
     let [_, r, g, b] = hex.to_be_bytes();
     Some([r, g, b, 255])
@@ -154,17 +184,19 @@ fn earlier_saved_themes_render_the_same_colors() {
                 ramp(&old["accent"]),
                 "{label} {mode:?} accent"
             );
-            for &(name, role, fallback) in PAINTED {
+            for &(name, role, fallback) in READ_DIRECTLY_BY_VIEWS_AS_EARLIER_NAME_ROLE_AND_FALLBACK
+            {
                 let earlier = rgba(&old["roles"][name]);
                 let current = now.roles.get(role.id()).copied();
                 if earlier == current {
                     continue;
                 }
-                // A view paints the ramp slot when the color is unset, so an
-                // unset color and that slot's color render the same.
                 let earlier = earlier.or_else(|| slot(&palette, fallback));
                 let current = current.or_else(|| slot(&palette, fallback));
-                if earlier != current && ACCEPTED.contains(&(label.as_str(), name)) {
+                if earlier != current
+                    && ONE_DIFFERENCE_KEPT_ON_PURPOSE_IN_THE_HANDWRITTEN_FIXTURE
+                        .contains(&(label.as_str(), name))
+                {
                     continue;
                 }
                 assert_eq!(
@@ -174,7 +206,6 @@ fn earlier_saved_themes_render_the_same_colors() {
                     role.id()
                 );
             }
-            // Colors the stylesheet gives the app's regions keep their keys.
             let earlier: Vec<(String, [u8; 4])> = old["roles"]
                 .as_object()
                 .expect("roles")
@@ -188,9 +219,14 @@ fn earlier_saved_themes_render_the_same_colors() {
                 .filter(|(key, _)| key.starts_with("css"))
                 .map(|(key, value)| (key.clone(), *value))
                 .collect();
-            assert_eq!(current, earlier, "{label} {mode:?}: stylesheet regions");
-            // The ring was never themeable: it stays the design system's.
-            assert!(!now.roles.contains_key(Role::Ring.id()), "{label}: ring");
+            assert_eq!(
+                current, earlier,
+                "{label} {mode:?}: colors the stylesheet gives the app's regions keep their keys"
+            );
+            assert!(
+                !now.roles.contains_key(Role::Ring.id()),
+                "{label}: the ring was never themeable, so it stays the design system's"
+            );
         }
     }
 }
@@ -228,17 +264,16 @@ fn a_saved_library_with_earlier_themes_asks_to_be_saved_once() {
         assert_eq!(theme[FORMAT_KEY], 1);
         assert!(theme.get("colors").is_none());
     }
-    // The family choices Peel reads keep their keys.
-    assert_eq!(saved["light"], "styled");
+    assert_eq!(
+        saved["light"], "styled",
+        "the family choices Peel reads keep their keys"
+    );
     assert_eq!(saved["dark"], "handmade");
     let again: ThemeLibrary = serde_json::from_value(saved).expect("reload");
     assert!(!again.migrated(), "a current library is not saved again");
     assert_eq!(again.themes, library.themes);
 }
 
-/// A state file with earlier themes asks for one save at launch. The save
-/// leaves only the current format in the file and the file as it was in the
-/// backup, and a launch from the rewritten file asks for nothing more.
 #[gpui::test]
 async fn launch_rewrites_earlier_saved_themes_once_with_a_backup(cx: &mut gpui::TestAppContext) {
     use crate::views::workspace::persistence::desktop_state_backup_path;
@@ -258,9 +293,10 @@ async fn launch_rewrites_earlier_saved_themes_once_with_a_backup(cx: &mut gpui::
         assert!(ws.custom_themes.migrated());
         ws.persist_requests
     });
-    // Test workspaces get their state path after launch, so the launch's own
-    // request did not reach the disk: save as it would have.
-    workspace.update(cx, |ws, cx| ws.persist_view(cx));
+    workspace.update(
+        cx,
+        save_as_launch_would_have_since_test_workspaces_get_their_state_path_after_launch,
+    );
     saved(&workspace, cx).await;
     let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let library = &written["custom_themes"];
@@ -287,4 +323,11 @@ async fn launch_rewrites_earlier_saved_themes_once_with_a_backup(cx: &mut gpui::
             "only the earlier format asks for a save at launch"
         );
     });
+}
+
+fn save_as_launch_would_have_since_test_workspaces_get_their_state_path_after_launch(
+    workspace: &mut crate::views::workspace::Workspace,
+    cx: &mut gpui::Context<'_, crate::views::workspace::Workspace>,
+) {
+    workspace.persist_view(cx);
 }

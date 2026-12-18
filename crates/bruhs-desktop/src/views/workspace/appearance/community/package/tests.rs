@@ -33,7 +33,6 @@ fn package_files<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec
     package_with_themes(1, files)
 }
 
-/// A package whose manifest lists `count` themes, all reading `themes/ink.json`.
 fn package_with_themes<'a>(
     count: usize,
     files: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -213,10 +212,8 @@ fn vscode_theme_package_bounds_includes_even_when_layers_have_no_colors() {
     }
 }
 
-// The limits come from measuring the 200 most-downloaded Open VSX theme
-// packages (see `community::limits`); these cases pin the measured shapes.
 #[test]
-fn measured_theme_packages_fit_and_larger_ones_are_refused() {
+fn packages_shaped_like_the_measured_open_vsx_themes_fit_and_larger_ones_are_refused() {
     let selected = selection();
     let mut body = r##"{"colors":{"editor.background":"#111"}}"##.to_owned();
     body.extend(std::iter::repeat_n(' ', 300 * 1024 - body.len()));
@@ -232,8 +229,10 @@ fn measured_theme_packages_fit_and_larger_ones_are_refused() {
 
     assert!(!inflates_too_far(100 * 2000, 2000));
     assert!(inflates_too_far(100 * 2000 + 1, 2000));
-    // Small entries sit within the grace size whatever their ratio.
-    assert!(!inflates_too_far(50 * 1024, 10));
+    assert!(
+        !inflates_too_far(50 * 1024, 10),
+        "small entries sit within the grace size whatever their ratio"
+    );
 
     let directory = |entries: u16| {
         let mut bytes = vec![0u8; 64];

@@ -1,5 +1,3 @@
-//! VS Code themes as the desktop installs them. The pairing itself, one
-//! documented key per role, is covered in `bruhs_models::theme::vscode`.
 use super::super::library::{FileExt as _, InstalledTheme};
 use super::super::roles;
 use bruhs_models::theme::{vscode::PAIRINGS, Role};
@@ -50,8 +48,11 @@ fn vscode_theme_resolves_transparency_on_the_owning_surface() {
     }));
     let colors = theme.file.colors_for(ThemeMode::Dark).unwrap();
     assert_eq!(colors[&Role::Sidebar], "#555555");
-    // A selected row is drawn on the sidebar, not on the canvas.
-    assert_eq!(colors[&Role::SidebarSelection], "#bb2222");
+    assert_eq!(
+        colors[&Role::SidebarSelection],
+        "#bb2222",
+        "a selected row is drawn on the sidebar, not on the canvas"
+    );
     assert_eq!(colors[&Role::Terminal], "#003366");
     assert_eq!(colors[&Role::Code], "#123456");
     let palette = theme.palette(ThemeMode::Dark).unwrap();
@@ -184,9 +185,7 @@ fn vscode_field_fill_is_independent_of_buttons() {
 }
 
 #[test]
-fn vscode_imports_and_guided_themes_share_one_derivation() {
-    // A VS Code theme that names only the background and the button gets the
-    // same derived roles as a guided theme with the same two colors.
+fn a_vscode_theme_naming_only_background_and_button_derives_like_a_guided_theme_of_those_colors() {
     let theme = import(json!({"type": "dark", "colors": {
         "editor.background": "#14181c",
         "button.background": "#c04a1a"

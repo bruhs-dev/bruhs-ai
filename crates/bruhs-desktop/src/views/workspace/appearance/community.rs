@@ -16,39 +16,24 @@ use std::{
 
 use limits::{FILE_LIMIT, LICENSES, PACKAGE_LIMIT};
 
-/// Bounds for reading Open VSX and unpacking a color-theme package.
-///
-/// Measured on 2026-12-17 over the 200 most-downloaded extensions in Open
-/// VSX's Themes category. The 153 that contribute color themes set each
-/// maximum below, and every limit leaves headroom above it. One language
-/// extension that also ships a theme expanded to 315 MB; it is the one
-/// measured package left out on purpose.
 mod limits {
-    /// Registry JSON and each theme file. Largest theme file: 233,708 bytes.
+    use super::measured_2026_12_17_over_the_200_most_downloaded_open_vsx_themes as measured;
+
     pub(super) const FILE_LIMIT: usize = 512 * 1024;
-    /// Downloaded package. Largest: 27.6 MB.
     pub(super) const PACKAGE_LIMIT: usize = 64 * 1024 * 1024;
-    /// Files in the package. Most: 6,752.
     pub(super) const ENTRIES: usize = 16_384;
-    /// All files expanded. Largest: 34.0 MB.
     pub(super) const EXPANDED: u64 = 128 * 1024 * 1024;
-    /// Expanded size per compressed byte. Highest: 25. 100 is the default
-    /// floor of Apache POI's `ZipSecureFile` (minimum inflate ratio 0.01),
-    /// and like POI the check skips entries up to its 100 KB grace size,
-    /// which the total expanded limit already bounds.
-    pub(super) const RATIO: u64 = 100;
-    pub(super) const RATIO_GRACE: u64 = 100 * 1024;
-    /// Color themes in one package. Most: 652.
+    pub(super) const RATIO: u64 = APACHE_POI_ZIP_SECURE_FILE_DEFAULT_RATIO;
+    pub(super) const RATIO_GRACE: u64 =
+        APACHE_POI_ZIP_SECURE_FILE_GRACE_BYTES_WITHIN_EXPANDED_LIMIT;
     pub(super) const THEMES: usize = 1_024;
-    /// Theme files in one `include` chain. Longest: 4.
     pub(super) const INCLUDE_DEPTH: usize = 16;
-    /// An installed theme is a converted copy kept in the user's library, so
-    /// its license must allow copying, changing and passing on that copy
-    /// without copyleft terms on the converted file. These SPDX ids do; some
-    /// still ask that their notice travel with copies. File-level copyleft
-    /// (MPL-2.0) and the GPL family would govern the converted file, and a
-    /// package that only points at a license file cannot be checked.
-    pub(super) const LICENSES: &[&str] = &[
+    pub(super) const LICENSES: &[&str] = LICENSES_ALLOWING_A_CONVERTED_COPY_WITHOUT_COPYLEFT;
+
+    const APACHE_POI_ZIP_SECURE_FILE_DEFAULT_RATIO: u64 = 100;
+    const APACHE_POI_ZIP_SECURE_FILE_GRACE_BYTES_WITHIN_EXPANDED_LIMIT: u64 = 100 * 1024;
+
+    const LICENSES_ALLOWING_A_CONVERTED_COPY_WITHOUT_COPYLEFT: &[&str] = &[
         "0BSD",
         "Apache-2.0",
         "BSD-2-Clause",
@@ -61,7 +46,32 @@ mod limits {
         "Unlicense",
         "Zlib",
     ];
+
+    const _: () = assert!(FILE_LIMIT > measured::LARGEST_THEME_FILE_BYTES);
+    const _: () = assert!(PACKAGE_LIMIT > measured::LARGEST_PACKAGE_BYTES);
+    const _: () = assert!(ENTRIES > measured::MOST_FILES_IN_A_PACKAGE);
+    const _: () = assert!(EXPANDED > measured::LARGEST_EXPANDED_BYTES);
+    const _: () = assert!(
+        EXPANDED < measured::LANGUAGE_EXTENSION_WITH_A_THEME_LEFT_OUT_ON_PURPOSE_EXPANDED_BYTES
+    );
+    const _: () = assert!(RATIO > measured::HIGHEST_EXPANDED_BYTES_PER_COMPRESSED_BYTE);
+    const _: () = assert!(RATIO_GRACE < EXPANDED);
+    const _: () = assert!(THEMES > measured::MOST_COLOR_THEMES_IN_A_PACKAGE);
+    const _: () = assert!(INCLUDE_DEPTH > measured::LONGEST_INCLUDE_CHAIN);
 }
+
+mod measured_2026_12_17_over_the_200_most_downloaded_open_vsx_themes {
+    pub(super) const LARGEST_THEME_FILE_BYTES: usize = 233_708;
+    pub(super) const LARGEST_PACKAGE_BYTES: usize = 27_600_000;
+    pub(super) const MOST_FILES_IN_A_PACKAGE: usize = 6_752;
+    pub(super) const LARGEST_EXPANDED_BYTES: u64 = 34_000_000;
+    pub(super) const LANGUAGE_EXTENSION_WITH_A_THEME_LEFT_OUT_ON_PURPOSE_EXPANDED_BYTES: u64 =
+        315_000_000;
+    pub(super) const HIGHEST_EXPANDED_BYTES_PER_COMPRESSED_BYTE: u64 = 25;
+    pub(super) const MOST_COLOR_THEMES_IN_A_PACKAGE: usize = 652;
+    pub(super) const LONGEST_INCLUDE_CHAIN: usize = 4;
+}
+
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(10))

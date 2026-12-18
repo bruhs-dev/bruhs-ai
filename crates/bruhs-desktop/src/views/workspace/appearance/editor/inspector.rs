@@ -1,4 +1,3 @@
-//! Spotlight the uses of a selected theme role.
 use super::*;
 use crate::views::theme_regions;
 use gpui::{Bounds, Pixels};
@@ -90,9 +89,9 @@ pub(super) fn layer(d: &Draft, cx: &Context<'_, Workspace>) -> Option<AnyElement
     let inspector = &p.inspector;
     let role = inspector.selected?;
     let capture = p.capture.clone();
-    // In the guided view one color stands for every role that shares it.
     let mut shown = vec![role];
-    if !d.advanced {
+    let guided_view_shows_every_role_sharing_the_color = !d.advanced;
+    if guided_view_shows_every_role_sharing_the_color {
         if let Some(value) = d.file.colors_for(d.mode).and_then(|c| c.get(&role)) {
             shown.extend(
                 d.file

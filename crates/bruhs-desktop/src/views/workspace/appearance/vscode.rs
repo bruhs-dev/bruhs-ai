@@ -1,4 +1,3 @@
-//! VS Code color themes, read through `bruhs_models::theme::vscode`.
 use super::library::{reference, ThemeFile};
 use bruhs_models::theme::vscode;
 use serde_json::Value;
