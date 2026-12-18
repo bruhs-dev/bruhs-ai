@@ -213,22 +213,19 @@ impl Agenda {
     }
     pub(super) fn folder_section(&self, body: &mut Vec<View<Action>>, saved: bool) {
         let controls = appearance::controls();
-        if saved {
-            body.push(self.history.button(history::Section::All));
-        }
-        body.push(self.notes_button());
-        if saved {
-            body.push(self.history.button(history::Section::FollowUps));
-            body.push(self.history.button(history::Section::Decisions));
-        }
-        body.push(
-            label("meeting-folders-heading", "Folders")
-                .height(22)
-                .control_style(ControlStyle {
-                    text: appearance::small_action(),
-                    ..Default::default()
-                }),
-        );
+        let nav: Vec<_> = if saved {
+            vec![
+                self.history.button(history::Section::All),
+                self.notes_button(),
+                self.history.button(history::Section::FollowUps),
+                self.history.button(history::Section::Decisions),
+            ]
+        } else {
+            vec![self.notes_button()]
+        };
+        let rows = u16::try_from(nav.len()).expect("meeting views");
+        body.push(column(nav).gap(2).height(rows * 34 - 2));
+        body.push(style::section("meeting-folders-heading", "Folders", 15, 34));
         if self.folders.unavailable {
             body.push(
                 label(

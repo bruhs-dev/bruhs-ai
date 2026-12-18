@@ -97,25 +97,41 @@ impl Agenda {
             text: appearance::small_action(),
             ..Default::default()
         };
-        body.push(
-            label("meeting-upcoming", "Coming up")
-                .height(22)
-                .control_style(muted()),
-        );
+        let heading = style::section("meeting-upcoming", "Coming up", 11, 36);
         if upcoming.rows.is_empty() {
             body.push(
-                label(
-                    "meeting-upcoming-empty",
-                    "Nothing on the calendar through tomorrow.",
-                )
-                .height(40)
-                .control_style(ControlStyle {
-                    wrap_label: true,
-                    ..muted()
-                }),
+                column([
+                    heading,
+                    row([
+                        spacer().width(6),
+                        label(
+                            "meeting-upcoming-empty",
+                            "Nothing on the calendar through tomorrow.",
+                        )
+                        .control_style(ControlStyle {
+                            text: peel::TextStyle {
+                                size: 12,
+                                foreground: Some(peel::Rgb::from_hex(
+                                    appearance::prose().palette.text[4],
+                                )),
+                                ..appearance::prose().body
+                            },
+                            wrap_label: true,
+                            line_height: Some(18.),
+                            ..Default::default()
+                        })
+                        .height(36),
+                    ])
+                    .gap(0)
+                    .height(36),
+                    spacer().height(6),
+                ])
+                .gap(0)
+                .height(78),
             );
             return;
         }
+        body.push(heading);
         let controls = appearance::controls();
         for ((key, time_key), visit) in KEYS.into_iter().zip(&upcoming.rows) {
             let action = edit(Edit::Upcoming {

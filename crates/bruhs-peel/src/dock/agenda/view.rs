@@ -38,33 +38,23 @@ fn centered(key: Key, text: impl Into<peel::Caption>) -> View<Action> {
     })
 }
 
-fn section_heading(key: Key, title: &'static str) -> View<Action> {
-    let palette = appearance::prose().palette;
-    let width = u16::try_from(title.chars().count()).unwrap_or(u16::MAX / 8) * 15 / 2 + 2;
-    row([
-        column([
-            spacer().height(9),
-            label(key, title).control_style(ControlStyle {
-                text: appearance::small_label(),
-                ..Default::default()
-            }),
-        ])
-        .gap(0)
-        .width(width),
-        column([
-            spacer(),
-            spacer().height(1).background(appearance::overlay(
-                appearance::sidebar(),
-                peel::Rgb::from_hex(palette.surface[2]),
-                80,
-            )),
-            spacer(),
-        ])
-        .gap(0),
+fn page_title(key: Key, text: &str, color: u32, name: Option<String>) -> View<Action> {
+    let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX / 10);
+    column([
+        spacer().height(7),
+        label(key, text).control_style(ControlStyle {
+            text: peel::TextStyle {
+                font: appearance::prose().heading,
+                size: 15,
+                foreground: Some(peel::Rgb::from_hex(color)),
+                ..appearance::theme().body
+            },
+            accessibility_label: name,
+            ..Default::default()
+        }),
     ])
-    .gap(8)
-    .padding_xy(7, 0)
-    .height(32)
+    .gap(0)
+    .width((chars * 75).div_ceil(8))
 }
 
 fn tabs(meetings: bool) -> View<Action> {
@@ -332,7 +322,7 @@ impl Agenda {
             row([
                 step("mini-prev", "Previous month", icons::CHEVRON_LEFT, -1),
                 column([
-                    spacer().height(3),
+                    spacer().height(6),
                     label("mini-month", shown.format("%B %Y").to_string()).control_style(
                         ControlStyle {
                             text: peel::TextStyle {
@@ -434,22 +424,12 @@ impl Agenda {
             _ => (title.as_str(), None),
         };
         let heading = |key, text: &str, color: u32| {
-            let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX / 10);
-            column([
-                spacer().height(7),
-                label(key, text).control_style(ControlStyle {
-                    text: peel::TextStyle {
-                        font: appearance::prose().heading,
-                        size: 15,
-                        foreground: Some(peel::Rgb::from_hex(color)),
-                        ..theme.body
-                    },
-                    accessibility_label: (key == "agenda-heading-page").then(|| title.clone()),
-                    ..Default::default()
-                }),
-            ])
-            .gap(0)
-            .width((chars * 75).div_ceil(8))
+            page_title(
+                key,
+                text,
+                color,
+                (key == "agenda-heading-page").then(|| title.clone()),
+            )
         };
         let step = |key, glyph, name: &str, delta| {
             button(key, glyph, edit(Edit::Shift(delta)))
@@ -469,7 +449,7 @@ impl Agenda {
         };
         let mut bar = vec![
             toggle,
-            spacer().width(2),
+            spacer().width(4),
             heading("agenda-heading-page", head, palette.text[0]),
         ];
         if let Some(year) = year {
@@ -536,7 +516,7 @@ impl Agenda {
             },
             svg: Some(svg),
             svg_size: Some(16),
-            svg_spacing: 6,
+            svg_spacing: 0,
             text_padding: Some((13, 0)),
             radius: 8,
             ..Default::default()
@@ -546,12 +526,13 @@ impl Agenda {
             .control_style(action_style(palette.text[0], sun))
             .enabled(can_plan);
         bar.push(spacer().width(8));
-        bar.push(if width >= 980. || !cfg!(target_os = "macos") {
-            plan.width(137)
+        let full = width >= 980. || !cfg!(target_os = "macos");
+        bar.push(if full {
+            plan.width(131)
         } else {
             plan.icon(sun).width(34)
         });
-        bar.push(spacer().width(8));
+        bar.push(spacer().width(if full { 14 } else { 8 }));
         bar.push(self.modes());
         bar.push(spacer().width(8));
         let tint = appearance::overlay(
@@ -816,7 +797,7 @@ impl Sidebar {
             }
         } else {
             body.push(a.mini_month());
-            body.push(section_heading("calendar-sources", "Calendars"));
+            body.push(style::section("calendar-sources", "Calendars", 9, 32));
             let palette = appearance::prose().palette;
             body.push(
                 row([
@@ -944,7 +925,30 @@ impl Sidebar {
         } else {
             a.range_title()
         };
-        let bar = if wide && !meetings {
+        let bar = if wide && meetings {
+            let palette = appearance::prose().palette;
+            row([
+                self.dock_back(compact),
+                spacer().width(4),
+                page_title("agenda-heading-page", &title, palette.text[0], None),
+                spacer(),
+                column([
+                    spacer().height(2),
+                    style::small_button(
+                        "agenda-new",
+                        "New note",
+                        edit(Edit::New),
+                        style::Kind::Soft,
+                        true,
+                    )
+                    .height(28),
+                    spacer().height(2),
+                ])
+                .gap(0)
+                .width(style::small_width("New note")),
+            ])
+            .gap(0)
+        } else if wide {
             a.wide_header(
                 self.dock_back(compact),
                 docked,
@@ -1003,14 +1007,13 @@ impl Sidebar {
                 view.height(height)
             }
         };
-        let mut body = vec![edge(
-            if wide {
-                row([bar, spacer().width(6)]).gap(0)
-            } else {
-                bar
-            },
-            32,
-        )];
+        let mut body = vec![if wide {
+            row([spacer().width(10), bar, spacer().width(18)])
+                .gap(0)
+                .height(32)
+        } else {
+            bar.height(32)
+        }];
         if !sidebar {
             body.push(edge(
                 row([
@@ -1158,8 +1161,24 @@ impl Sidebar {
                 32,
             ));
         }
-        let page = if bleed {
-            column(body).gap(6).padding_xy(0, 6)
+        let page = if wide {
+            let mut views = body.into_iter();
+            let bar = views.next().expect("agenda bar");
+            let line = appearance::overlay(
+                appearance::theme().window,
+                peel::Rgb::from_hex(appearance::prose().palette.surface[2]),
+                50,
+            );
+            let rest = column(views).gap(6);
+            column([
+                spacer().height(6),
+                bar,
+                spacer().height(5),
+                spacer().height(1).background(line),
+                if bleed { rest } else { rest.padding_xy(12, 0) },
+                spacer().height(6),
+            ])
+            .gap(0)
         } else {
             column(body).gap(6).padding_xy(12, 6)
         };

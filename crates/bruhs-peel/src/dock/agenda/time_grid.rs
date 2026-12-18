@@ -251,7 +251,8 @@ impl Agenda {
         let days: Vec<_> = (0..count).map(|n| first + Span::days(n)).collect();
         let palette = appearance::prose().palette;
         let theme = appearance::theme();
-        let edge = appearance::overlay(theme.window, Rgb::from_hex(palette.surface[3]), 30);
+        let edge = appearance::overlay(theme.window, Rgb::from_hex(palette.surface[2]), 30);
+        let rule = appearance::overlay(theme.window, Rgb::from_hex(palette.surface[2]), 40);
         let week = column([label(
             "calendar-week-number",
             format!("W{}", cal::calendar_week_number(self.anchor)),
@@ -299,6 +300,7 @@ impl Agenda {
             blocks: self.blocks.clone(),
             binding: self.grid_binding.clone(),
             edge,
+            rule,
         };
         let mut viewport = vertical_viewport(
             24. * HOUR,
@@ -338,7 +340,7 @@ impl Agenda {
             viewport.background(theme.window),
         ])
         .gap(1)
-        .background(edge)
+        .background(rule)
     }
 }
 
@@ -440,6 +442,7 @@ struct Grid {
     blocks: Arc<Schedule>,
     binding: peel::ButtonBinding,
     edge: Rgb,
+    rule: Rgb,
 }
 
 type Contents = Vec<(Rect, View<Action>)>;
@@ -479,7 +482,11 @@ impl Grid {
                 continue;
             }
             items.push((
-                frame(0., y + HOUR - 1., visible.width, 1.),
+                frame(0., y + HOUR - 1., axis - 1., 1.),
+                spacer().background(self.rule),
+            ));
+            items.push((
+                frame(axis, y + HOUR - 2., visible.width - axis, 1.),
                 spacer().background(self.edge),
             ));
             let hour = u32::try_from(index).expect("hour");
@@ -522,6 +529,10 @@ impl Grid {
                 }
             }
         }
+        items.push((
+            frame(axis - 1., 0., 1., 24. * HOUR),
+            spacer().background(self.edge),
+        ));
         for day in 0..self.days.len() {
             items.push((
                 frame(axis + count(day) * width, 0., 1., 24. * HOUR),

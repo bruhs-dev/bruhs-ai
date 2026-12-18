@@ -424,7 +424,7 @@ impl Sidebar {
                 neon(13, palette.text[0], true),
                 20,
             ),
-            spacer().height(8),
+            spacer().height(7),
             text(
                 "day-plan-info",
                 info.into(),
@@ -511,10 +511,10 @@ impl Sidebar {
             ])
             .gap(0)
             .height(28),
-            spacer().height(16),
+            spacer().height(17),
         ]);
         let blocks = u16::try_from(proposal.blocks.len()).expect("six focus blocks");
-        let inner = 16 + 20 + 8 + info_height + blocks * (8 + row_height) + 8 + 28 + 16;
+        let inner = 16 + 20 + 7 + info_height + blocks * (8 + row_height) + 8 + 28 + 17;
         let fill = appearance::overlay(theme.window, accent, 8);
         let border = appearance::overlay(fill, peel::Rgb::from_hex(palette.accent[3]), 25);
         let card = column([column(card)

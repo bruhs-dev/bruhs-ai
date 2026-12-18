@@ -25,6 +25,36 @@ pub(super) fn neon(size: u16, color: u32) -> TextStyle {
     }
 }
 
+pub(super) fn section(key: Key, title: &str, top: u16, height: u16) -> View<Action> {
+    let palette = appearance::prose().palette;
+    let width = u16::try_from(title.chars().count()).unwrap_or(u16::MAX / 8) * 31 / 4 + 3;
+    let line = appearance::overlay(appearance::sidebar(), hex(palette.surface[2]), 80);
+    row([
+        spacer().width(5),
+        column([
+            spacer().height(top),
+            label(key, title).control_style(ControlStyle {
+                text: appearance::small_label(),
+                ..Default::default()
+            }),
+        ])
+        .gap(0)
+        .width(width),
+        spacer().width(8),
+        column([
+            spacer().height(top + 6),
+            column([spacer(), spacer().height(1).background(line), spacer()])
+                .gap(0)
+                .height(2),
+            spacer(),
+        ])
+        .gap(0),
+        spacer().width(1),
+    ])
+    .gap(0)
+    .height(height)
+}
+
 pub(super) fn heading(key: Key, title: &str) -> View<Action> {
     let palette = appearance::prose().palette;
     label(key, title)

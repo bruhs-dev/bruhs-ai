@@ -132,7 +132,13 @@ impl Links {
     }
     pub(super) fn rail_section(&self, prefs: &SchedulingPreferences, body: &mut Vec<View<Action>>) {
         use super::style::{heading, inset, note, small_button, Kind, RAIL_CONTENT};
-        let field = |view: View<Action>| view.height(32);
+        let field = |view: View<Action>| {
+            view.control_style(ControlStyle {
+                text_padding: Some((10, 16)),
+                ..appearance::field_style(false, None)
+            })
+            .height(32)
+        };
         body.extend([
             heading("booking-heading", "Scheduling links"),
             spacer().height(6),
