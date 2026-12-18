@@ -39,9 +39,29 @@ impl NativeAction {
     }
 }
 
+pub(crate) fn conversation_messages() -> Value {
+    let done = 4_102_444_800_000_i64;
+    json!([
+        {"role":"user","content":"Make the settings search match the desktop field, then run the Peel tests."},
+        {"role":"assistant","model":DEFAULT_AGENT_MODEL,
+         "thinking":"Compare the field layers first, then the hint and the icon.",
+         "content":"I compared both search fields layer by layer.\n\nThe field needs three changes:\n\n1. A **14 pt** magnifier before the text.\n2. A `/` hint while the query is empty.\n3. Fill and border blended from the sidebar tone.\n\n```rust\nlet (style, border) = appearance::sidebar_search();\nlet fill = style.fill.unwrap_or(border);\nsearch_box(field, query.is_empty())\n```\n\nAll 600 Peel tests pass, and the custom theme keeps its field color.",
+         "tool_calls":[
+            {"text_offset":45,"id":"visual-read","tool":"Read","input":{"file_path":"crates/bruhs-peel/src/dock/settings.rs"},"output":"pub(crate) fn navigation(&self) -> View<Action> {"},
+            {"text_offset":352,"id":"visual-test","tool":"Bash","input":{"command":"cargo test -p bruhs-peel","description":"Run the Peel tests"},"output":"test result: ok. 600 passed; 0 failed"}
+         ],
+         "duration_ms":42_000,"started_at_ms":done-42_000,"completed_at_ms":done},
+        {"role":"user","content":"Looks right. Commit it."},
+        {"role":"assistant","model":DEFAULT_AGENT_MODEL,
+         "content":"Committed as `4240f6bbf` on main.",
+         "duration_ms":3_000,"started_at_ms":done-3_000,"completed_at_ms":done}
+    ])
+}
+
 pub(crate) fn saved_bytes(
     threads: usize,
     project_path: &str,
+    conversation: bool,
 ) -> Result<Vec<u8>, serde_json::Error> {
     let mut state = PersistedWorkspaceState {
         current_model: Some(DEFAULT_AGENT_MODEL.into()),
@@ -64,13 +84,19 @@ pub(crate) fn saved_bytes(
             "project_name":"","project_path":project_path,
             "model_id":DEFAULT_AGENT_MODEL,"permission_mode":"default",
             "updated_at_ms":4_102_444_800_000_i64,"pinned":true,"pin_rank":index,
-            "messages":[],
+            "messages":if conversation && index == 0 { conversation_messages() } else { json!([]) },
         }))?);
     }
     serde_json::to_vec(&state)
 }
 
 impl Workspace {
+    #[cfg(feature = "visual-reference")]
+    pub(crate) fn native_message_count(&self, cx: &App) -> usize {
+        self.active_thread()
+            .map_or(0, |thread| thread.chat.read(cx).messages.len())
+    }
+
     #[cfg(feature = "visual-reference")]
     pub(crate) fn native_toggle_panel(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let was_open = self.right_panel_open();

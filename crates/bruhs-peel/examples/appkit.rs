@@ -158,6 +158,17 @@ fn main() -> std::io::Result<()> {
                 args.next().map(Into::into),
             );
         }
+        if option == "--capture-conversation" {
+            let directory = std::path::PathBuf::from(args.next().expect("capture directory"));
+            let snapshot = std::path::PathBuf::from(args.next().expect("conversation workspace"));
+            mac::schedule_driver(true, move || mac::conversation(directory, 0));
+            return peel::run(
+                "Peel checks",
+                1280,
+                900,
+                bruhs_peel::open_snapshot(&snapshot)?,
+            );
+        }
         if option == "--turn-diff" || option == "--capture-review" {
             return turn_diff::run(option == "--capture-review");
         }
@@ -1779,6 +1790,23 @@ mod mac {
                 .is_none_or(|view| view.downcast::<NSTextView>().is_err()),
             "Redraw requires workspace focus"
         );
+    }
+
+    pub(super) fn conversation(directory: std::path::PathBuf, step: usize) {
+        use dispatch2::{DispatchQueue, DispatchTime};
+        if step < 30 {
+            let next =
+                DispatchTime::try_from(std::time::Duration::from_millis(16)).expect("frame time");
+            DispatchQueue::main()
+                .after(next, move || conversation(directory, step + 1))
+                .expect("schedule conversation capture");
+            return;
+        }
+        let window = test_window();
+        focus_workspace(&window);
+        save_window(&window, &directory.join("conversation.png"));
+        println!("AppKit conversation captured");
+        std::process::exit(0);
     }
 
     pub fn capture(directory: &std::path::Path) {

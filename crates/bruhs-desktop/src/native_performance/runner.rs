@@ -27,6 +27,7 @@ pub(super) struct Config {
     pub(super) cpu: bool,
     visual: bool,
     inline: bool,
+    conversation: bool,
     keep_input: bool,
 }
 
@@ -39,6 +40,7 @@ impl Config {
         let mut cpu = false;
         let mut visual = false;
         let mut inline = false;
+        let mut conversation = false;
         let mut keep_input = false;
         let mut iter = args.iter();
         while let Some(flag) = iter.next() {
@@ -49,6 +51,10 @@ impl Config {
                 "--visual-inline" if cfg!(feature = "visual-reference") => {
                     visual = true;
                     inline = true;
+                }
+                "--visual-conversation" if cfg!(feature = "visual-reference") => {
+                    visual = true;
+                    conversation = true;
                 }
                 "--fixture-dir" => {
                     directory = Some(PathBuf::from(
@@ -106,6 +112,7 @@ impl Config {
             cpu,
             visual,
             inline,
+            conversation,
             keep_input,
         })
     }
@@ -239,6 +246,50 @@ fn drag_reference_panel(run: SharedRun, window: &mut Window, cx: &mut App) {
         });
     }
     step(run, events.into_iter(), window, cx);
+}
+
+#[cfg(feature = "visual-reference")]
+fn conversation(run: SharedRun, window: &mut Window, cx: &mut App, frames: usize) {
+    if frames < 30 {
+        return after_two_frames(window, move |window, cx| {
+            window.refresh();
+            conversation(run, window, cx, frames + 1)
+        });
+    }
+    let outside = point(px(-1.), px(-1.));
+    window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: outside,
+            modifiers: Modifiers::default(),
+            pressed_button: None,
+        }),
+        cx,
+    );
+    window.blur(cx);
+    window.draw(cx).clear(cx);
+    let (workspace, directory, threads) = {
+        let state = run.borrow();
+        (
+            state.workspace.clone(),
+            state.config.directory.clone(),
+            state.config.threads,
+        )
+    };
+    let messages = workspace.read(cx).native_message_count(cx);
+    assert_eq!(messages, 4, "the conversation fixture did not load");
+    window
+        .render_to_image()
+        .expect("render conversation")
+        .save(directory.join("conversation.png"))
+        .expect("save conversation");
+    let result = json!({"threads":threads,"scene":"conversation","messages":messages,
+        "viewport_width":f32::from(window.viewport_size().width),
+        "viewport_height":f32::from(window.viewport_size().height),
+        "scale_factor":window.scale_factor()});
+    println!("NATIVE_VISUAL_RESULT {result}");
+    *run.borrow().completion.borrow_mut() = Some(Ok(result));
+    window.remove_window();
+    cx.quit();
 }
 
 #[cfg(feature = "visual-reference")]
@@ -591,8 +642,12 @@ fn finish(run: SharedRun, window: &mut Window, cx: &mut App) {
 
 pub(super) fn prepare_input(config: &Config) -> Result<(), String> {
     let path = config.directory.join("desktop-state.json");
-    let bytes = native_fixture::saved_bytes(config.threads, "/synthetic/native-performance")
-        .map_err(|e| e.to_string())?;
+    let bytes = native_fixture::saved_bytes(
+        config.threads,
+        "/synthetic/native-performance",
+        config.conversation,
+    )
+    .map_err(|e| e.to_string())?;
     use std::io::Write as _;
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -746,6 +801,10 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             }));
             AnyWindowHandle::from(handle)
                 .update(cx, |_, window, cx| {
+                    #[cfg(feature = "visual-reference")]
+                    if state.borrow().config.conversation {
+                        return conversation(state, window, cx, 0);
+                    }
                     #[cfg(feature = "visual-reference")]
                     if state.borrow().config.visual {
                         return reference(state, window, cx);

@@ -4,6 +4,7 @@
 import argparse
 from datetime import datetime
 import os
+import shutil
 import io
 import json
 from pathlib import Path
@@ -388,6 +389,33 @@ def inline_capture(run):
                                       check_profiles=True) for name in sorted(INLINE_SCENES)}
 
 
+def conversation_capture(run):
+    """Render one fixed transcript in both clients and compare the windows."""
+    desktop, peel = run / "conversation-desktop", run / "conversation-peel"
+    desktop.mkdir()
+    peel.mkdir()
+    with tempfile.TemporaryDirectory(prefix="bruhs-native-perf-") as directory:
+        result = subprocess.run(
+            ["cargo", "run", "--locked", "-p", "bruhs-desktop", "--bin", "bruhs-native-performance",
+             "--features", "visual-reference", "--", "--native-performance", "--threads", "512",
+             "--warmups", "0", "--samples", "1", "--fixture-dir", directory, "--keep-input",
+             "--visual-conversation"],
+            cwd=ROOT, text=True, stdout=subprocess.PIPE, check=True, timeout=600)
+        records = dict(line.partition(" ")[::2] for line in result.stdout.splitlines()
+                       if line.startswith("NATIVE_VISUAL_RESULT "))
+        scene = json.loads(records["NATIVE_VISUAL_RESULT"])
+        if scene.get("scene") != "conversation" or scene.get("messages") != 4:
+            raise ValueError(f"Unexpected conversation reference {scene}")
+        shutil.copyfile(Path(directory) / "conversation.png", desktop / "conversation.png")
+        shutil.copyfile(Path(directory) / "input.json", run / "conversation-input.json")
+    subprocess.run(["cargo", "run", "--locked", "-p", "bruhs-peel", "--example", "appkit",
+                    "--features", "test-support", "--", "--capture-conversation", peel,
+                    run / "conversation-input.json", "-AppleShowScrollBars", "WhenScrolling"],
+                   cwd=ROOT, check=True, timeout=600)
+    return {"conversation": compare(desktop / "conversation.png", peel / "conversation.png",
+                                    check_profiles=True)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-match", action="store_true",
@@ -398,6 +426,8 @@ def main():
                         help="also compare shown and hidden inline details with a 1720-point window")
     parser.add_argument("--review", action="store_true",
                         help="compare the recorded patch panel while open, searching and viewed")
+    parser.add_argument("--conversation", action="store_true",
+                        help="also compare one fixed transcript with prose, lists, code and tool activity")
     parser.add_argument("--general", action="store_true",
                         help="repeat all scenes with live general chat and both macOS scrollbar styles")
     args = parser.parse_args()
@@ -480,6 +510,8 @@ def main():
                                       check_profiles=True, composer=True)
     if args.inline:
         results.update(inline_capture(run))
+    if args.conversation:
+        results.update(conversation_capture(run))
     for name, result in results.items():
         print(f"{name:<22} {result['over_8'] / result['pixels']:.2%} of pixels differ by >8"
               f" ({result['srgb_over_8'] / result['pixels']:.2%} in sRGB)")
