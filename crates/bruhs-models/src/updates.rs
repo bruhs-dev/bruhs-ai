@@ -20,21 +20,22 @@ pub const FAILED_CHECK_TTL_MS: i64 = 60 * 1000;
 pub const POLL_INTERVAL_MS: u32 = 5 * 60 * 1000;
 /// How often a client asks while an update runs.
 pub const RUN_POLL_INTERVAL_MS: u32 = 1000;
-/// The largest download an update makes, rounded up: Claude Code's native
-/// binary for macOS arm64 was 332,306,800 bytes and its npm platform
-/// package 157,098,622 bytes; the Codex cask archive was 170,613,867 bytes
-/// (all read 2026-12-17).
 const LARGEST_INSTALLER_DOWNLOAD_BYTES: u64 = 340_000_000;
-/// The slowest connection Bruhs plans an update for: 2.5 Mbit/s.
 const SLOWEST_PLANNED_BYTES_PER_SEC: u64 = 312_500;
-/// Work besides the download: Homebrew's own `brew update` before an
-/// upgrade, npm or pnpm resolving and linking, a native installer swapping
-/// its launcher.
 const INSTALLER_SETUP_SECS: u64 = 120;
 /// How long an installer may run before Bruhs stops it: the largest
 /// download at the slowest planned speed, plus setup (20 minutes 8 seconds).
 /// Long enough not to cut a slow but working download, short enough that a
 /// hung installer does not hold the installer queue for the rest of the day.
+///
+/// - Largest download, 340,000,000 bytes rounded up: Claude Code's native
+///   binary for macOS arm64 was 332,306,800 bytes and its npm platform
+///   package 157,098,622 bytes; the Codex cask archive was 170,613,867
+///   bytes (all read 2026-12-17).
+/// - Slowest planned connection: 2.5 Mbit/s (312,500 bytes a second).
+/// - Setup, 120 seconds: the work besides the download, such as Homebrew's
+///   own `brew update` before an upgrade, npm or pnpm resolving and
+///   linking, or a native installer swapping its launcher.
 pub const UPDATE_TIMEOUT_MS: u64 =
     (LARGEST_INSTALLER_DOWNLOAD_BYTES / SLOWEST_PLANNED_BYTES_PER_SEC + INSTALLER_SETUP_SECS)
         * 1000;
@@ -193,8 +194,8 @@ pub fn is_newer(latest: &str, installed: &str) -> bool {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Compat {
-    /// Bruhs can't start chats with it.
-    // Earlier builds split this into two names.
+    /// Bruhs can't start chats with it. Earlier builds split this into two
+    /// names, `unsupported` and `broken`, which still parse as this one.
     #[serde(alias = "unsupported", alias = "broken")]
     Blocked,
     /// Chats run; some Bruhs features are off.
@@ -221,10 +222,6 @@ impl Compat {
     }
 }
 
-/// The versions Bruhs needs from a CLI it drives (stream-json Claude Code,
-/// `codex exec --json`). A version at or above `ready` gets every feature;
-/// from `chats` up to `ready` chats run with gaps; below `chats` they do not
-/// start.
 struct Needs {
     ready: &'static str,
     chats: &'static str,
@@ -250,6 +247,11 @@ fn needs(provider: AgentProvider) -> Option<Needs> {
 
 /// How Bruhs fares with `version` of `provider`'s CLI; `None` for a CLI
 /// Bruhs does not check or text with no version in it.
+///
+/// Each checked CLI (stream-json Claude Code, `codex exec --json`) has two
+/// floors: at or above the `ready` version every feature works; from the
+/// `chats` version up to `ready` chats run with gaps; below `chats` they do
+/// not start.
 pub fn compat(provider: AgentProvider, version: &str) -> Option<Compat> {
     let needs = needs(provider)?;
     let version = Version::find(version)?;
@@ -310,18 +312,79 @@ pub fn held_hint(provider: AgentProvider, latest: &str) -> String {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallManager {
+    /// mise: shims in `<data>/shims`, tools in
+    /// `<data>/installs/<tool>/<version>`
+    /// (<https://mise.jdx.dev/directories.html>). `installs/node/...` is a
+    /// Node that npm installs global packages into, so it is left to npm.
+    ///
+    /// `mise upgrade <tool>` installs the newest version inside the range
+    /// the config asks for; moving past it is `--bump`, which edits the
+    /// config, so Bruhs leaves that to the person
+    /// (<https://mise.jdx.dev/cli/upgrade.html>).
     Mise,
     /// The CLI vendor's own installer: Claude Code's install script, which
     /// keeps versions in `~/.local/share/claude/versions`, or Codex's,
     /// which keeps them in `$CODEX_HOME/packages/standalone`.
+    ///
+    /// - Claude Code: launcher `~/.local/bin/claude` linked into
+    ///   `~/.local/share/claude/versions/`
+    ///   (<https://code.claude.com/docs/en/setup>); updated with
+    ///   `claude update`.
+    /// - Codex: `$CODEX_HOME/packages/standalone/` (`~/.codex` by default),
+    ///   from the installer at <https://chatgpt.com/codex/install.sh>;
+    ///   updated with `codex update` ("Update Codex to the latest version",
+    ///   `codex --help`).
+    ///
+    /// Both updates run through the launcher on `PATH`.
     Native,
+    /// Vite+: global packages in `<data>/packages`, bins in `<data>/bin`,
+    /// data in `~/.local/share/vite-plus` or an older `~/.vite-plus`
+    /// (<https://viteplus.dev/guide/global-cli>). Its "updates preserve the
+    /// version specification recorded at installation"
+    /// (<https://viteplus.dev/guide/package-management/global-packages>).
     VitePlus,
+    /// Bun: `globalDir` `~/.bun/install/global`, bins `~/.bun/bin`
+    /// (<https://bun.sh/docs/cli/add>). Bun holds back lifecycle scripts of
+    /// packages outside its trusted list and documents no way to trust one
+    /// for a global install.
     Bun,
+    /// pnpm: global packages under `$PNPM_HOME/global`, bin scripts written
+    /// directly into `$PNPM_HOME`; `~/Library/pnpm` on macOS (seen on this
+    /// platform).
+    ///
+    /// pnpm 10 stopped running dependencies' lifecycle scripts by default
+    /// (<https://github.com/pnpm/pnpm/releases/tag/v10.0.0>);
+    /// `--allow-build` names a package that may run them
+    /// (<https://pnpm.io/cli/add>). pnpm before 10 runs them anyway, and one
+    /// without the option rejects it, so Bruhs passes it only when
+    /// `pnpm add --help` lists it. pnpm 11 also waits a day before
+    /// installing a new release by default (`minimumReleaseAge` 1440,
+    /// <https://pnpm.io/blog/releases/11.0>); the exact version makes pnpm
+    /// say so rather than pick an older one.
     Pnpm,
+    /// Yarn 1: `~/.config/yarn/global`, bins `~/.yarn/bin`
+    /// (<https://classic.yarnpkg.com/en/docs/cli/global>). Yarn 1 only:
+    /// Yarn 2 removed `yarn global` (<https://yarnpkg.com/migration/guide>).
     Yarn,
+    /// Volta: shims in `$VOLTA_HOME/bin`, `~/.volta` by default
+    /// (<https://docs.volta.sh/advanced/installers>); updated with
+    /// `volta install your-package@^14.4.3`
+    /// (<https://docs.volta.sh/reference/install>).
     Volta,
+    /// npm: `{prefix}/lib/node_modules/<package>`
+    /// (<https://docs.npmjs.com/cli/v11/configuring-npm/folders>).
+    ///
+    /// `--prefix` keeps the update in the Node that holds this copy even
+    /// when another Node is first on `PATH`. npm 11 runs install scripts but
+    /// warns about unreviewed ones and plans to block them; for
+    /// `npm install -g` it documents `--allow-scripts`
+    /// (<https://docs.npmjs.com/cli/v11/commands/npm-approve-scripts>).
     Npm,
+    /// Homebrew formula: `<prefix>/Cellar/<formula>`
+    /// (<https://docs.brew.sh/Manpage>).
     Homebrew,
+    /// Homebrew cask: `<prefix>/Caskroom/<cask>`
+    /// (<https://docs.brew.sh/Manpage>).
     HomebrewCask,
     /// Not recognized.
     Unknown,
@@ -416,7 +479,6 @@ pub struct InstallProbe<'a> {
     pub owned: &'a [OwnedDir],
 }
 
-/// Normalize a path for comparison: forward slashes, no trailing slash.
 fn slashed(path: &str) -> String {
     let path = path.replace('\\', "/");
     match path.trim_end_matches('/') {
@@ -425,13 +487,11 @@ fn slashed(path: &str) -> String {
     }
 }
 
-/// `path` lies inside `dir` (whole components only).
 fn inside(path: &str, dir: &str) -> bool {
     path.strip_prefix(dir)
         .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
 }
 
-/// `path` sits directly in `dir`.
 fn directly_in(path: &str, dir: &str) -> bool {
     path.strip_prefix(dir)
         .and_then(|rest| rest.strip_prefix('/'))
@@ -461,14 +521,28 @@ pub fn detect_install(provider: AgentProvider, on_path: &str, resolved: &str) ->
 ///    those files.
 /// 3. Documented layouts, for installers Bruhs could not ask.
 /// 4. Unknown: Bruhs shows how to update by hand.
+///
+/// Paths compare with forward slashes and no trailing slash, by whole
+/// components. Once mise has named the tool behind a shim, the shim says
+/// nothing more: the file it runs decides. A claim on a tree covers any
+/// path inside it; a claim on a bin directory covers files directly in it.
+/// A Homebrew claim (`brew --prefix` + `/Cellar` or `/Caskroom`) names the
+/// formula or cask in the next component and the prefix in its parent. An
+/// npm claim is `{prefix}/lib/node_modules` (Unix) or
+/// `{prefix}/node_modules` (Windows), or the prefix itself for a Windows
+/// bin.
+///
+/// The documented layouts (each [`InstallManager`] variant names its own)
+/// are read for installers that were not on `PATH` or did not answer.
+/// Shims come first, because a shim resolves to the shim tool rather than
+/// the CLI; then the vendors' own installers; then package managers'
+/// global directories.
 pub fn classify_install(provider: AgentProvider, probe: &InstallProbe<'_>) -> Install {
     let tool = binary_name(provider);
     let Some(package) = npm_package(provider) else {
         return install(InstallManager::Unknown, tool, None);
     };
     let resolved = slashed(probe.resolved);
-    // Once mise has named the tool behind a shim, the shim says nothing
-    // more: the file it runs decides.
     let on_path = match probe.mise_tool {
         Some(_) => resolved.clone(),
         None => slashed(probe.on_path),
@@ -501,11 +575,8 @@ fn install(manager: InstallManager, package: &str, prefix: Option<String>) -> In
     }
 }
 
-/// The install an installer's claim describes.
 fn claimed_install(manager: InstallManager, dir: &str, resolved: &str, package: &str) -> Install {
     match manager {
-        // `brew --prefix` + `/Cellar` or `/Caskroom`: the next component is
-        // the formula or cask, the parent the prefix.
         InstallManager::Homebrew | InstallManager::HomebrewCask => {
             let name = resolved
                 .strip_prefix(dir)
@@ -514,8 +585,6 @@ fn claimed_install(manager: InstallManager, dir: &str, resolved: &str, package: 
             let prefix = dir.rsplit_once('/').map(|(prefix, _)| prefix.to_string());
             install(manager, name, prefix)
         }
-        // `{prefix}/lib/node_modules` (Unix) or `{prefix}/node_modules`
-        // (Windows), or the prefix itself for a Windows bin.
         InstallManager::Npm => {
             let prefix = dir
                 .strip_suffix("/lib/node_modules")
@@ -527,33 +596,6 @@ fn claimed_install(manager: InstallManager, dir: &str, resolved: &str, package: 
     }
 }
 
-/// Owners read from documented install layouts, for installers that were
-/// not on `PATH` or did not answer. Shims come first, because a shim
-/// resolves to the shim tool rather than the CLI; then the vendors' own
-/// installers; then package managers' global directories.
-///
-/// - mise: shims in `<data>/shims`, tools in `<data>/installs/<tool>/<version>`
-///   (<https://mise.jdx.dev/directories.html>). `installs/node/...` is a
-///   Node that npm installs global packages into, so it is left to npm.
-/// - Volta: shims in `$VOLTA_HOME/bin`, `~/.volta` by default
-///   (<https://docs.volta.sh/advanced/installers>).
-/// - Claude Code: launcher `~/.local/bin/claude` linked into
-///   `~/.local/share/claude/versions/` (<https://code.claude.com/docs/en/setup>).
-/// - Codex: `$CODEX_HOME/packages/standalone/` (`~/.codex` by default),
-///   from the installer at <https://chatgpt.com/codex/install.sh>.
-/// - Vite+: global packages in `<data>/packages`, bins in `<data>/bin`, data
-///   in `~/.local/share/vite-plus` or an older `~/.vite-plus`
-///   (<https://viteplus.dev/guide/global-cli>).
-/// - Bun: `globalDir` `~/.bun/install/global`, bins `~/.bun/bin`
-///   (<https://bun.sh/docs/cli/add>).
-/// - pnpm: global packages under `$PNPM_HOME/global`, bin scripts directly
-///   in `$PNPM_HOME`; `~/Library/pnpm` on macOS (seen on this platform).
-/// - Yarn 1: `~/.config/yarn/global`, bins `~/.yarn/bin`
-///   (<https://classic.yarnpkg.com/en/docs/cli/global>).
-/// - npm: `{prefix}/lib/node_modules/<package>`
-///   (<https://docs.npmjs.com/cli/v11/configuring-npm/folders>).
-/// - Homebrew: `<prefix>/Caskroom/<cask>` and `<prefix>/Cellar/<formula>`
-///   (<https://docs.brew.sh/Manpage>).
 fn layout_owner(
     provider: AgentProvider,
     on_path: &str,
@@ -584,7 +626,6 @@ fn layout_owner(
             return Some(install(InstallManager::Mise, mise_tool, None));
         }
     }
-    // pnpm writes global bins as scripts straight into its home.
     let parent = on_path.rsplit_once('/').map_or("", |(dir, _)| dir);
     if parent.to_lowercase().ends_with("/library/pnpm") {
         return Some(install(InstallManager::Pnpm, package, None));
@@ -616,10 +657,6 @@ fn layout_owner(
     })
 }
 
-/// Whether the npm package runs an install script. Claude Code's runs
-/// `node install.cjs` on `postinstall`; Codex's has none (`npm view <pkg>
-/// scripts`, 2026-12-17). Package managers that hold back dependency
-/// scripts must be told to run it.
 fn has_install_script(package: &str) -> bool {
     package == "@anthropic-ai/claude-code"
 }
@@ -642,7 +679,13 @@ pub struct CommandContext<'a> {
 /// installer either installs that version or says why it won't (a pnpm
 /// `minimumReleaseAge`, an npm `min-release-age`), instead of quietly
 /// settling on an older one. Installers that keep a version range of their
-/// own (mise, Vite+) are asked to move within it.
+/// own (mise, Vite+) are asked to move within it. Each [`InstallManager`]
+/// variant cites the command it gets.
+///
+/// Claude Code's npm package runs `node install.cjs` on `postinstall`;
+/// Codex's has none (`npm view <pkg> scripts`, 2026-12-17). Package
+/// managers that hold back dependency scripts are told to run Claude
+/// Code's.
 pub fn update_command(install: &Install, context: &CommandContext<'_>) -> Option<Vec<String>> {
     let pkg = install.package.as_str();
     let version = context
@@ -657,10 +700,6 @@ pub fn update_command(install: &Install, context: &CommandContext<'_>) -> Option
     };
     Some(match install.manager {
         InstallManager::Unknown => return None,
-        // `mise upgrade <tool>` installs the newest version inside the
-        // range the config asks for; moving past it is `--bump`, which
-        // edits the config, so Bruhs leaves that to the person
-        // (https://mise.jdx.dev/cli/upgrade.html).
         InstallManager::Mise => {
             let request = install.mise_request.as_deref()?;
             let latest = version.as_deref()?;
@@ -672,26 +711,9 @@ pub fn update_command(install: &Install, context: &CommandContext<'_>) -> Option
             }
             argv(&["mise", "upgrade", pkg])
         }
-        // `claude update` (https://code.claude.com/docs/en/setup) and
-        // `codex update` ("Update Codex to the latest version", `codex
-        // --help`), through the launcher on PATH.
         InstallManager::Native => argv(&[context.on_path, "update"]),
-        // Vite+ "updates preserve the version specification recorded at
-        // installation" (https://viteplus.dev/guide/package-management/global-packages).
         InstallManager::VitePlus => argv(&["vp", "update", "-g", pkg]),
-        // https://bun.sh/docs/cli/add. Bun holds back lifecycle scripts of
-        // packages outside its trusted list and documents no way to trust
-        // one for a global install.
         InstallManager::Bun => argv(&["bun", "add", "-g", &target]),
-        // pnpm 10 stopped running dependencies' lifecycle scripts by
-        // default (https://github.com/pnpm/pnpm/releases/tag/v10.0.0);
-        // `--allow-build` names a package that may run them
-        // (https://pnpm.io/cli/add). pnpm before 10 runs them anyway, and
-        // one without the option rejects it, so Bruhs passes it only when
-        // `pnpm add --help` lists it. pnpm 11 also waits a day before
-        // installing a new release by default (`minimumReleaseAge` 1440,
-        // https://pnpm.io/blog/releases/11.0); the exact version makes pnpm
-        // say so rather than pick an older one.
         InstallManager::Pnpm => {
             let mut args = argv(&["pnpm", "add", "-g"]);
             if context.pnpm_allow_build && has_install_script(pkg) {
@@ -700,17 +722,8 @@ pub fn update_command(install: &Install, context: &CommandContext<'_>) -> Option
             args.push(target);
             args
         }
-        // Yarn 1 only: Yarn 2 removed `yarn global`
-        // (https://classic.yarnpkg.com/en/docs/cli/global,
-        // https://yarnpkg.com/migration/guide).
         InstallManager::Yarn => argv(&["yarn", "global", "add", &target]),
-        // `volta install your-package@^14.4.3` (https://docs.volta.sh/reference/install).
         InstallManager::Volta => argv(&["volta", "install", &target]),
-        // `--prefix` keeps the update in the Node that holds this copy even
-        // when another Node is first on PATH. npm 11 runs install scripts
-        // but warns about unreviewed ones and plans to block them; for
-        // `npm install -g` it documents `--allow-scripts`
-        // (https://docs.npmjs.com/cli/v11/commands/npm-approve-scripts).
         InstallManager::Npm => {
             let mut args = argv(&["npm", "install", "-g"]);
             if let Some(prefix) = &install.prefix {
@@ -1564,14 +1577,15 @@ pub struct LinkedProviderUpdate {
 pub struct LinkedProviderRun {
     pub id: u64,
     pub provider: AgentProvider,
+    /// The run phase on the paired-desktop API. A desktop on an earlier
+    /// build parses only the values that build wrote (`checking`, `queued`,
+    /// `running`, `verifying`, `done`), so the host keeps writing those;
+    /// reading accepts both those and the current names.
     #[serde(with = "linked_phase")]
     pub phase: RunPhase,
     pub outcome: Option<RunOutcome>,
 }
 
-/// The run phase on the paired-desktop API. A desktop on an earlier build
-/// parses only the values that build wrote, so the host keeps writing
-/// those; reading accepts both those and the current names.
 mod linked_phase {
     use super::RunPhase;
     use serde::{Deserialize, Deserializer, Serializer};

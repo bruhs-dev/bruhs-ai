@@ -3,17 +3,19 @@ use super::*;
 const CODEX: AgentProvider = AgentProvider::Codex;
 const CLAUDE: AgentProvider = AgentProvider::Claude;
 
-// Real install paths seen on a Mac on 2026-12-17, with the home directory
-// renamed. `on PATH` is what `which -a` printed; `resolved` follows links.
-const CLAUDE_LAUNCHER: &str = "/Users/ada/.local/bin/claude";
-const CLAUDE_NATIVE: &str = "/Users/ada/.local/share/claude/versions/bundles/2.1.352@ab4ef419b2ae.6a33f865/claude.app/Contents/MacOS/claude";
-const CODEX_CASK_LINK: &str = "/opt/homebrew/bin/codex";
-const CODEX_CASK: &str = "/opt/homebrew/Caskroom/codex/0.177.1/bin/codex";
-const NVM_PREFIX: &str = "/Users/ada/.nvm/versions/node/v26.13.0";
-const NVM_CLAUDE_LINK: &str = "/Users/ada/.nvm/versions/node/v26.13.0/bin/claude";
-const NVM_CLAUDE: &str = "/Users/ada/.nvm/versions/node/v26.13.0/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
-const PNPM_HOME: &str = "/Users/ada/Library/pnpm";
-const PNPM_ROOT: &str = "/Users/ada/Library/pnpm/global/5/node_modules";
+use mac_paths_seen_2026_12_17_with_home_renamed::*;
+
+mod mac_paths_seen_2026_12_17_with_home_renamed {
+    pub(super) const CLAUDE_LAUNCHER: &str = "/Users/ada/.local/bin/claude";
+    pub(super) const CLAUDE_NATIVE: &str = "/Users/ada/.local/share/claude/versions/bundles/2.1.352@ab4ef419b2ae.6a33f865/claude.app/Contents/MacOS/claude";
+    pub(super) const CODEX_CASK_LINK: &str = "/opt/homebrew/bin/codex";
+    pub(super) const CODEX_CASK: &str = "/opt/homebrew/Caskroom/codex/0.177.1/bin/codex";
+    pub(super) const NVM_PREFIX: &str = "/Users/ada/.nvm/versions/node/v26.13.0";
+    pub(super) const NVM_CLAUDE_LINK: &str = "/Users/ada/.nvm/versions/node/v26.13.0/bin/claude";
+    pub(super) const NVM_CLAUDE: &str = "/Users/ada/.nvm/versions/node/v26.13.0/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+    pub(super) const PNPM_HOME: &str = "/Users/ada/Library/pnpm";
+    pub(super) const PNPM_ROOT: &str = "/Users/ada/Library/pnpm/global/5/node_modules";
+}
 
 #[test]
 fn versions_are_found_in_cli_output() {
@@ -42,9 +44,10 @@ fn versions_order_numerically_with_prereleases_first() {
 
 #[test]
 fn tiers_follow_how_bruhs_fails() {
-    // Ready, then chats with gaps, then no chats: the order an update
-    // must never go down.
-    assert!(Compat::Blocked < Compat::Partial && Compat::Partial < Compat::Ready);
+    assert!(
+        Compat::Blocked < Compat::Partial && Compat::Partial < Compat::Ready,
+        "ready, then chats with gaps, then no chats: the order an update must never go down"
+    );
     assert_eq!(compat(CLAUDE, "2.1.352 (Claude Code)"), Some(Compat::Ready));
     assert_eq!(compat(CLAUDE, "2.1.280"), Some(Compat::Ready));
     assert_eq!(compat(CLAUDE, "2.1.279"), Some(Compat::Partial));
@@ -76,7 +79,6 @@ fn compat_copy_says_what_breaks_and_what_fixes_it() {
     );
 }
 
-/// Earlier builds wrote four tier names; they still read.
 #[test]
 fn earlier_tier_names_still_load() {
     let read = |name: &str| serde_json::from_str::<Compat>(&format!("\"{name}\"")).unwrap();
@@ -100,8 +102,6 @@ fn earlier_tier_names_still_load() {
     }
 }
 
-/// A paired desktop on an earlier build parses the run phases it knew, so
-/// the host keeps sending those on the linked API.
 #[test]
 fn linked_runs_keep_the_phase_values_paired_builds_parse() {
     let run = LinkedProviderRun {
@@ -153,9 +153,10 @@ fn an_installer_that_claims_the_path_owns_it() {
     assert_eq!(install.manager, InstallManager::Npm);
     assert_eq!(install.package, "@anthropic-ai/claude-code");
     assert_eq!(install.prefix.as_deref(), Some(NVM_PREFIX));
+}
 
-    // pnpm links global bins as small scripts in its home, so the PATH
-    // entry, not the resolved file, is what pnpm claims.
+#[test]
+fn pnpm_claims_its_home_bin_scripts_by_the_path_entry() {
     let pnpm = [
         owned(InstallManager::Pnpm, PNPM_HOME, Reach::Bin),
         owned(InstallManager::Pnpm, PNPM_ROOT, Reach::Tree),
@@ -164,14 +165,10 @@ fn an_installer_that_claims_the_path_owns_it() {
     let install = classify_install(CODEX, &probe(&shim, &shim, &pnpm));
     assert_eq!(install.manager, InstallManager::Pnpm);
     assert_eq!(install.package, "@openai/codex");
+}
 
-    // Claims can nest: an npm whose prefix is a Node keg keeps its global
-    // packages inside Homebrew's Cellar. The deeper claim wrote the files,
-    // so npm owns them, in whichever order the claims arrive.
-    let keg = "/opt/homebrew/Cellar/node/26.1";
-    let keg_root = format!("{keg}/lib/node_modules");
-    let in_keg = format!("{keg_root}/@openai/codex/bin/codex.js");
-    let mut both = vec![
+fn homebrew_and_keg_npm_claims(keg_root: &str) -> Vec<OwnedDir> {
+    vec![
         owned(
             InstallManager::Homebrew,
             "/opt/homebrew/Cellar",
@@ -182,15 +179,30 @@ fn an_installer_that_claims_the_path_owns_it() {
             "/opt/homebrew/Caskroom",
             Reach::Tree,
         ),
-        owned(InstallManager::Npm, &keg_root, Reach::Tree),
-    ];
+        owned(InstallManager::Npm, keg_root, Reach::Tree),
+    ]
+}
+
+#[test]
+fn the_deeper_nested_claim_owns_an_npm_keg_inside_the_cellar_in_either_order() {
+    let keg = "/opt/homebrew/Cellar/node/26.1";
+    let keg_root = format!("{keg}/lib/node_modules");
+    let in_keg = format!("{keg_root}/@openai/codex/bin/codex.js");
+    let mut both = homebrew_and_keg_npm_claims(&keg_root);
     for _ in 0..2 {
         let install = classify_install(CODEX, &probe(CODEX_CASK_LINK, &in_keg, &both));
         assert_eq!(install.manager, InstallManager::Npm);
         assert_eq!(install.prefix.as_deref(), Some(keg));
         both.reverse();
     }
-    // A Homebrew Node's usual global directory sits beside the Cellar.
+    let install = classify_install(CODEX, &probe(CODEX_CASK_LINK, CODEX_CASK, &both));
+    assert_eq!(install.manager, InstallManager::HomebrewCask);
+    assert_eq!(install.package, "codex");
+    assert_eq!(install.prefix.as_deref(), Some("/opt/homebrew"));
+}
+
+#[test]
+fn a_homebrew_node_global_directory_beside_the_cellar_is_npms() {
     let beside = [owned(
         InstallManager::Npm,
         "/opt/homebrew/lib/node_modules",
@@ -199,12 +211,10 @@ fn an_installer_that_claims_the_path_owns_it() {
     let brew_node = "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js";
     let install = classify_install(CODEX, &probe(CODEX_CASK_LINK, brew_node, &beside));
     assert_eq!(install.prefix.as_deref(), Some("/opt/homebrew"));
-    let install = classify_install(CODEX, &probe(CODEX_CASK_LINK, CODEX_CASK, &both));
-    assert_eq!(install.manager, InstallManager::HomebrewCask);
-    assert_eq!(install.package, "codex");
-    assert_eq!(install.prefix.as_deref(), Some("/opt/homebrew"));
+}
 
-    // A bin directory claims only the files directly in it.
+#[test]
+fn a_bin_directory_claims_only_the_files_directly_in_it() {
     let home = [owned(InstallManager::Pnpm, "/opt/tools", Reach::Bin)];
     let direct = classify_install(CODEX, &probe("/opt/tools/codex", "/opt/tools/codex", &home));
     assert_eq!(direct.manager, InstallManager::Pnpm);
@@ -218,7 +228,6 @@ fn an_installer_that_claims_the_path_owns_it() {
 #[test]
 fn mise_says_which_tool_a_shim_runs() {
     let shim = "/Users/ada/.local/share/mise/shims/codex";
-    // A tool of its own: mise owns it, under the tool name mise uses.
     let own = InstallProbe {
         mise_tool: Some("npm:@openai/codex"),
         ..probe(
@@ -229,8 +238,10 @@ fn mise_says_which_tool_a_shim_runs() {
     };
     let install = classify_install(CODEX, &own);
     assert_eq!(install.manager, InstallManager::Mise);
-    assert_eq!(install.package, "npm:@openai/codex");
-    // A package npm put into mise's node: npm owns it.
+    assert_eq!(
+        install.package, "npm:@openai/codex",
+        "a tool of its own is mise's, under the tool name mise uses"
+    );
     let mise_node = "/Users/ada/.local/share/mise/installs/node/26.13.0";
     let in_node = InstallProbe {
         mise_tool: Some("node"),
@@ -241,11 +252,18 @@ fn mise_says_which_tool_a_shim_runs() {
         )
     };
     let install = classify_install(CODEX, &in_node);
-    assert_eq!(install.manager, InstallManager::Npm);
+    assert_eq!(
+        install.manager,
+        InstallManager::Npm,
+        "a package npm put into mise's node is npm's"
+    );
     assert_eq!(install.prefix.as_deref(), Some(mise_node));
-    // mise did not answer: the shim still points at mise.
     let install = classify_install(CODEX, &probe(shim, "/opt/homebrew/bin/mise", &[]));
-    assert_eq!(install.manager, InstallManager::Mise);
+    assert_eq!(
+        install.manager,
+        InstallManager::Mise,
+        "when mise does not answer, the shim still points at mise"
+    );
     assert_eq!(install.package, "codex");
 }
 
@@ -259,9 +277,8 @@ type Layout = (
     Option<&'static str>,
 );
 
-/// When no installer answers, documented layouts decide.
 #[test]
-fn documented_layouts_are_the_fallback() {
+fn documented_layouts_decide_when_no_installer_answers() {
     let cases: &[Layout] = &[
         (
             CLAUDE,
@@ -367,7 +384,6 @@ fn documented_layouts_are_the_fallback() {
             "codex",
             None,
         ),
-        // npm inside mise's node is npm's.
         (
             CODEX,
             "/home/ada/.local/share/mise/installs/node/26.13.0/bin/codex",
@@ -376,7 +392,6 @@ fn documented_layouts_are_the_fallback() {
             "@openai/codex",
             Some("/home/ada/.local/share/mise/installs/node/26.13.0"),
         ),
-        // A system package (apt) or a copied binary: nothing Bruhs can run.
         (
             CLAUDE,
             "/usr/bin/claude",
@@ -418,7 +433,6 @@ fn registry_installs_name_the_version_the_card_showed() {
         command(&npm_claude, Some("2.1.353"), false).as_deref(),
         Some("npm install -g --prefix /Users/ada/.nvm/versions/node/v26.13.0 --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.353")
     );
-    // Codex ships no install script, so npm needs no permission.
     let npm_codex = detect_install(
         CODEX,
         "/u/bin/codex",
@@ -426,12 +440,13 @@ fn registry_installs_name_the_version_the_card_showed() {
     );
     assert_eq!(
         command(&npm_codex, Some("0.179.0"), false).as_deref(),
-        Some("npm install -g --prefix /u @openai/codex@0.179.0")
+        Some("npm install -g --prefix /u @openai/codex@0.179.0"),
+        "Codex ships no install script, so npm needs no permission"
     );
-    // Without a known version (the lookup failed) the dist-tag stands in.
     assert_eq!(
         command(&npm_codex, None, false).as_deref(),
-        Some("npm install -g --prefix /u @openai/codex@latest")
+        Some("npm install -g --prefix /u @openai/codex@latest"),
+        "without a known version (the lookup failed) the dist-tag stands in"
     );
 
     let pnpm = |provider| {
@@ -447,10 +462,10 @@ fn registry_installs_name_the_version_the_card_showed() {
             "pnpm add -g --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.353"
         )
     );
-    // A pnpm whose `add` lacks the option gets none.
     assert_eq!(
         command(&pnpm(CLAUDE), Some("2.1.353"), false).as_deref(),
-        Some("pnpm add -g @anthropic-ai/claude-code@2.1.353")
+        Some("pnpm add -g @anthropic-ai/claude-code@2.1.353"),
+        "a pnpm whose `add` lacks the option gets none"
     );
     assert_eq!(
         command(&pnpm(CODEX), Some("0.179.0"), true).as_deref(),
@@ -491,7 +506,6 @@ fn registry_installs_name_the_version_the_card_showed() {
         .as_deref(),
         Some("volta install @openai/codex@0.179.0")
     );
-    // Vite+ keeps the version range it recorded at install time.
     assert_eq!(
         command(
             &at(
@@ -502,17 +516,18 @@ fn registry_installs_name_the_version_the_card_showed() {
             false
         )
         .as_deref(),
-        Some("vp update -g @openai/codex")
+        Some("vp update -g @openai/codex"),
+        "Vite+ keeps the version range it recorded at install time"
     );
 }
 
 #[test]
 fn vendor_and_homebrew_installs_use_their_own_upgrade() {
     let native = detect_install(CLAUDE, CLAUDE_LAUNCHER, CLAUDE_NATIVE);
-    // The launcher on PATH, as `claude update` would run.
     assert_eq!(
         command(&native, Some("2.1.353"), false).as_deref(),
-        Some("/Users/ada/.local/bin/claude update")
+        Some("/Users/ada/.local/bin/claude update"),
+        "the launcher on PATH, as `claude update` would run"
     );
     let cask = detect_install(CODEX, CODEX_CASK_LINK, CODEX_CASK);
     assert_eq!(
@@ -535,8 +550,11 @@ fn vendor_and_homebrew_installs_use_their_own_upgrade() {
 #[test]
 fn mise_upgrades_only_inside_the_requested_versions() {
     let mut mise = detect_install(CODEX, "/u/.local/share/mise/shims/codex", "/u/mise");
-    // Unknown request: Bruhs cannot tell what `mise upgrade` would do.
-    assert_eq!(command(&mise, Some("0.179.0"), false), None);
+    assert_eq!(
+        command(&mise, Some("0.179.0"), false),
+        None,
+        "with an unknown request Bruhs cannot tell what `mise upgrade` would do"
+    );
     mise.mise_request = Some("latest".into());
     assert_eq!(
         command(&mise, Some("0.179.0"), false).as_deref(),
@@ -586,18 +604,18 @@ fn installer_output_is_cut_for_the_settings_card() {
     let tail = output_tail(&lines);
     assert_eq!(tail.lines().count(), RUN_OUTPUT_LINES);
     assert!(tail.ends_with("line 200"), "{tail}");
-    // A single endless line is cut on a character boundary.
     let wide = "é".repeat(RUN_OUTPUT_BYTES);
     let tail = output_tail(&wide);
     assert!(tail.len() <= RUN_OUTPUT_BYTES, "{}", tail.len());
-    assert!(tail.starts_with('é'));
+    assert!(
+        tail.starts_with('é'),
+        "a single endless line is cut on a character boundary"
+    );
     assert_eq!(output_tail("  ok \n"), "ok");
 }
 
-/// The timeout covers the largest download seen at the slowest connection
-/// Bruhs plans for.
 #[test]
-fn the_installer_timeout_comes_from_download_sizes() {
+fn the_installer_timeout_covers_the_largest_download_at_the_slowest_planned_connection() {
     assert_eq!(UPDATE_TIMEOUT_MS, 1_208_000);
     assert_eq!(installer_timed_out_message(), "Bruhs stopped the installer after 20 minutes without an answer. Check your connection, then update again.");
 }
@@ -641,10 +659,10 @@ fn provider_state_follows_the_versions() {
         provider(CODEX, Some("0.179.0"), Some("0.179.0")).state,
         ProviderUpdateState::UpToDate
     );
-    // Installed newer than the source (a pre-release build) is current.
     assert_eq!(
         provider(CODEX, Some("0.180.0"), Some("0.179.0")).state,
-        ProviderUpdateState::UpToDate
+        ProviderUpdateState::UpToDate,
+        "installed newer than the source (a pre-release build) is current"
     );
     assert_eq!(
         provider(CODEX, Some("0.177.1"), None).state,
@@ -667,12 +685,13 @@ fn provider_state_follows_the_versions() {
     );
 }
 
-/// An update Bruhs runs never leaves Bruhs less able to drive the CLI.
-/// A newer version that is still not ready, but no worse, is offered.
 #[test]
 fn updates_that_would_make_bruhs_worse_are_held_back() {
     let still_blocked = provider(CODEX, Some("0.140.0"), Some("0.150.0"));
-    assert!(still_blocked.can_update_here());
+    assert!(
+        still_blocked.can_update_here(),
+        "a newer version that is still not ready, but no worse, is offered"
+    );
     assert!(!still_blocked.held_back());
 
     assert!(holds_back(Some(Compat::Ready), Some(Compat::Blocked)));
@@ -854,7 +873,6 @@ fn run_results_say_what_happened() {
         ),
         "The installer finished, but Codex is still 0.177.1."
     );
-    // Only Homebrew works from a package list that can be a day old.
     assert_eq!(
         unchanged_message(CODEX, InstallManager::HomebrewCask, Some("0.177.1"), Some("0.177.1"), Some("0.179.0")),
         "The installer finished, but Codex is still 0.177.1. Homebrew may be using a package list from up to a day ago: run `brew update`, then update again."
