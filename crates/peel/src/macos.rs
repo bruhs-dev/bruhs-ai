@@ -587,10 +587,22 @@ define_class!(
     // SAFETY: The sender is checked before accessing table state.
     unsafe impl NSTableViewDelegate for Target {
         #[unsafe(method_id(tableView:rowViewForRow:))]
-        fn row_view(&self, table:&NSTableView, _:isize)->Option<Retained<NSTableRowView>> {
+        fn row_view(&self, table:&NSTableView, index:isize)->Option<Retained<NSTableRowView>> {
             let rows = self.ivars().rows.borrow();
             let outlined = rows.check_style.is_some() && !rows.has_check_template();
-            self.ivars().theme.map(|theme| rows::row(table, theme.selection, outlined))
+            let header = usize::try_from(index).map_or(0, |i| rows.header_height_at(i));
+            self.ivars().theme.map(|theme| rows::row(table, theme.selection, outlined, header))
+        }
+
+        #[unsafe(method(tableView:heightOfRow:))]
+        fn row_height(&self, table:&NSTableView, index:isize)->f64 {
+            let rows = self.ivars().rows.borrow();
+            if self.ivars().theme.is_some() && rows.has_variable_cells() {
+                if let Some(height) = usize::try_from(index).ok().and_then(|i| rows.cell_height_at(i)) {
+                    return f64::from(height);
+                }
+            }
+            table.rowHeight()
         }
 
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
@@ -1460,7 +1472,7 @@ impl Mounted {
                     table.sizeLastColumnToFit();
                 }
                 let changed = !self.target.ivars().rows.borrow().same_snapshot(rows);
-                let template = rows.fixed_cell_height().filter(|_| theme.is_some());
+                let template = rows.cell_height().filter(|_| theme.is_some());
                 if changed {
                     let height = if let Some(height) = template {
                         f64::from(height)

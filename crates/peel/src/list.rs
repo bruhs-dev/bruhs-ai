@@ -233,6 +233,7 @@ struct Cells {
     height: u16,
     measure: Option<Measurements>,
     layout: Arc<Layout>,
+    header: Option<fn(&Item) -> u16>,
 }
 
 struct Measurements {
@@ -318,6 +319,7 @@ impl Rows {
             height: height.max(1),
             measure: None,
             layout: Arc::new(layout),
+            header: None,
         }));
         self
     }
@@ -334,6 +336,7 @@ impl Rows {
     ) -> Self {
         self.cells = Some(Arc::new(Cells {
             height: estimate.max(1),
+            header: None,
             measure: Some(Measurements {
                 measure,
                 values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
@@ -341,6 +344,40 @@ impl Rows {
             layout: Arc::new(layout),
         }));
         self
+    }
+
+    /// Reserve the top of a cell for a section title drawn by its layout.
+    /// Selection starts below it on AppKit. Requires a cell template set
+    /// earlier; the band must be shorter than the row.
+    ///
+    /// # Panics
+    /// Without a cell template.
+    pub fn with_headers(mut self, header: fn(&Item) -> u16) -> Self {
+        let cells = self
+            .cells
+            .take()
+            .expect("with_headers needs a cell template");
+        self.cells = Some(Arc::new(Cells {
+            height: cells.height,
+            layout: cells.layout.clone(),
+            header: Some(header),
+            measure: cells.measure.as_ref().map(|m| Measurements {
+                measure: m.measure,
+                values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
+            }),
+        }));
+        self
+    }
+
+    /// Height of the section band at the top of a row; zero without one.
+    pub fn header_height_at(&self, index: usize) -> u16 {
+        let Some(header) = self.cells.as_ref().and_then(|c| c.header) else {
+            return 0;
+        };
+        let Some(item) = self.items().get(index) else {
+            return 0;
+        };
+        header(item).min(self.cell_height_at(index).unwrap_or(0).saturating_sub(1))
     }
 
     pub fn cell_height_at(&self, index: usize) -> Option<u16> {
@@ -359,14 +396,6 @@ impl Rows {
         Some(height)
     }
 
-    #[cfg(all(feature = "native", target_os = "macos"))]
-    pub(crate) fn fixed_cell_height(&self) -> Option<u16> {
-        self.cells
-            .as_ref()
-            .filter(|c| c.measure.is_none())
-            .map(|c| c.height)
-    }
-
     pub fn cell_height(&self) -> Option<u16> {
         self.cells.as_ref().map(|cells| cells.height)
     }
@@ -383,7 +412,12 @@ impl Rows {
 
     #[cfg(all(feature = "native", target_os = "macos"))]
     pub(crate) fn has_check_template(&self) -> bool {
-        self.data.checkable && self.fixed_cell_height().is_some()
+        self.data.checkable && self.cells.is_some()
+    }
+
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn has_variable_cells(&self) -> bool {
+        self.cells.as_ref().is_some_and(|c| c.measure.is_some())
     }
 
     pub fn has_details(&self) -> bool {
@@ -438,6 +472,36 @@ impl Rows {
         }
     }
 
+    /// Rebuild display fields, such as a section title in `leading`, after
+    /// filtering. Keys, order, buttons, check style and the cell template
+    /// carry over; measured heights are taken again.
+    ///
+    /// # Panics
+    /// If `f` changes an item's id.
+    pub fn map_items(&self, mut f: impl FnMut(&Item) -> Item) -> Self {
+        let items = self.items().iter().map(|item| {
+            let next = f(item);
+            assert_eq!(next.id, item.id, "map_items must keep row ids");
+            next
+        });
+        let mut rows =
+            Self::with_buttons(items, self.data.buttons.clone()).expect("ids are unchanged");
+        rows.check_style = self.check_style;
+        rows.cells = self.cells.as_ref().map(|cells| match &cells.measure {
+            Some(heights) => Arc::new(Cells {
+                height: cells.height,
+                layout: cells.layout.clone(),
+                header: cells.header,
+                measure: Some(Measurements {
+                    measure: heights.measure,
+                    values: (0..rows.items().len()).map(|_| AtomicU16::new(0)).collect(),
+                }),
+            }),
+            None => cells.clone(),
+        });
+        rows
+    }
+
     fn excluding(&self, position: usize) -> Self {
         let mut keep = Vec::with_capacity(self.items().len() - 1);
         keep.extend(0..position);
@@ -457,6 +521,7 @@ impl Rows {
                 Arc::new(Cells {
                     height: cells.height,
                     layout: cells.layout.clone(),
+                    header: cells.header,
                     measure: Some(Measurements {
                         measure: heights.measure,
                         values: indices

@@ -958,6 +958,59 @@ fn list_cell_measurement_is_lazy_shared_and_bound_to_the_template() {
 }
 
 #[test]
+fn mapped_rows_keep_identity_and_template_and_measure_again() {
+    let rows = Rows::new((0..4).map(|id| Item::new(id, format!("Row {id}"))))
+        .unwrap()
+        .with_variable_cells(
+            30,
+            |item| if item.leading.is_some() { 50 } else { 30 },
+            |item, _| label("title", item.label.as_ref()),
+        );
+    assert_eq!(rows.cell_height_at(2), Some(30));
+    let mapped = rows.map_items(|item| match item.id {
+        2 => item.clone().leading("Section"),
+        _ => item.clone(),
+    });
+    assert_eq!(
+        mapped.items().iter().map(|i| i.id).collect::<Vec<_>>(),
+        [0, 1, 2, 3]
+    );
+    assert_eq!(mapped.position(2), Some(2));
+    assert_eq!(mapped.cell_height_at(2), Some(50));
+    assert_eq!(mapped.cell_height_at(1), Some(30));
+    assert_eq!(
+        rows.cell_height_at(2),
+        Some(30),
+        "the source keeps its heights"
+    );
+    let theme = Theme {
+        dark: false,
+        window: Rgb(250, 250, 250),
+        surface: Rgb(255, 255, 255),
+        selection: Rgb(230, 230, 230),
+        checks: None,
+        body: TextStyle::default(),
+        heading: TextStyle::default(),
+        secondary: TextStyle::default(),
+    };
+    assert!(mapped.cell(2, theme).is_some());
+    let banded = mapped
+        .clone()
+        .with_headers(|item| if item.leading.is_some() { 20 } else { 0 });
+    assert_eq!(banded.header_height_at(2), 20);
+    assert_eq!(banded.header_height_at(1), 0);
+    assert_eq!(rows.header_height_at(2), 0, "headers need with_headers");
+    let filtered = banded.map_items(|item| Item::new(item.id, item.label.clone()).leading("Moved"));
+    assert_eq!(filtered.header_height_at(0), 20, "map_items keeps the band");
+    assert_eq!(filtered.cell_height_at(0), Some(50));
+    assert!(!mapped.same_snapshot(&rows));
+    let moved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        rows.map_items(|item| Item::new(item.id + 1, "x"))
+    }));
+    assert!(moved.is_err(), "changing an id must be rejected");
+}
+
+#[test]
 fn checkable_lists_inherit_once_per_commit_and_keep_explicit_overrides() {
     use std::cell::Cell;
     const CHECKS: CheckStyle = CheckStyle {

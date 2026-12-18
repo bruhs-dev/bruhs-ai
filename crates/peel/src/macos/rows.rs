@@ -198,9 +198,13 @@ impl Target {
         let previous = self.ivars().rows.replace(next.clone());
         let count = next.items().len();
         let common = prior.min(count);
+        let heights_moved = (previous.has_variable_cells() || next.has_variable_cells())
+            && (0..common).any(|i| previous.cell_height_at(i) != next.cell_height_at(i));
         if prior != previous.items().len()
             || (common > 0
-                && (height_changed || previous.check_style.is_some() != next.check_style.is_some()))
+                && (height_changed
+                    || heights_moved
+                    || previous.check_style.is_some() != next.check_style.is_some()))
         {
             table.reloadData();
             return;
@@ -301,7 +305,8 @@ impl Target {
     pub(super) fn cell(&self, table: &NSTableView, index: isize) -> Option<Retained<NSView>> {
         let state = self.ivars();
         let rows = state.rows.borrow();
-        let item = rows.items().get(usize::try_from(index).ok()?)?;
+        let position = usize::try_from(index).ok()?;
+        let item = rows.items().get(position)?;
         let palette = rows
             .check_style
             .filter(|_| item.checked.is_some())
@@ -313,9 +318,9 @@ impl Target {
             });
         let reserved = button_width(&rows, item);
         if let (Some(theme), Some(height), false) =
-            (state.theme, rows.fixed_cell_height(), item.switch)
+            (state.theme, rows.cell_height_at(position), item.switch)
         {
-            if let Some(layout) = rows.cell(usize::try_from(index).ok()?, theme) {
+            if let Some(layout) = rows.cell(position, theme) {
                 if let Some(view) =
                     super::cells::render(table, layout, item, theme, height, self, palette)
                 {
@@ -525,15 +530,16 @@ objc2::define_class!(
     #[unsafe(super=NSTableRowView)]
     #[thread_kind=MainThreadOnly]
     #[name="PeelTableRow"]
-    #[ivars=(crate::Rgb, bool)]
+    #[ivars=(crate::Rgb, bool, std::cell::Cell<f64>)]
     struct TableRow;
     impl TableRow {
         #[unsafe(method(drawSelectionInRect:))]
         fn selection(&self, _dirty:NSRect) {
             let size = self.bounds().size;
             let bottom = if self.ivars().1 { 1. } else { 5. };
-            let rect = NSRect::new(NSPoint::new(0.5, 0.5), NSSize::new(
-                (size.width - SCROLLER_INSET - 1.).max(0.), (size.height - bottom).max(0.)
+            let flipped_section_band = self.ivars().2.get();
+            let rect = NSRect::new(NSPoint::new(0.5, 0.5 + flipped_section_band), NSSize::new(
+                (size.width - SCROLLER_INSET - 1.).max(0.), (size.height - bottom - flipped_section_band).max(0.)
             ));
             if self.ivars().1 {
                 style::color(self.ivars().0).setStroke();
@@ -555,6 +561,7 @@ pub(super) fn row(
     table: &NSTableView,
     selection: crate::Rgb,
     outlined: bool,
+    header: u16,
 ) -> Retained<NSTableRowView> {
     let id = if outlined {
         ns_string!("PeelOutlinedRow")
@@ -563,9 +570,16 @@ pub(super) fn row(
     };
     // SAFETY: The identifier is used exclusively by these programmatic rows.
     if let Some(reused) = unsafe { table.makeViewWithIdentifier_owner(id, None) } {
-        return reused.downcast().expect("Peel table row");
+        let row: Retained<TableRow> = reused.downcast().expect("Peel table row");
+        row.ivars().2.set(f64::from(header));
+        row.setNeedsDisplay(true);
+        return row.into_super();
     }
-    let view = TableRow::alloc(table.mtm()).set_ivars((selection, outlined));
+    let view = TableRow::alloc(table.mtm()).set_ivars((
+        selection,
+        outlined,
+        std::cell::Cell::new(f64::from(header)),
+    ));
     // SAFETY: TableRow inherits NSTableRowView's designated initializer.
     let view: Retained<TableRow> =
         unsafe { objc2::msg_send![super(view), initWithFrame: NSRect::default()] };
