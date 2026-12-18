@@ -335,11 +335,11 @@ fn sidebar_missing_folder_notice_names_what_blocks_a_folder_change() {
     };
     let idle = missing_folder_notice(root(), |_, _| {});
     assert!(
-        idle.ends_with("Choose a project folder to continue"),
+        idle.ends_with("Choose a project folder to continue."),
         "{idle}"
     );
     let fixed = missing_folder_notice(None, |_, _| {});
-    assert!(fixed.ends_with("Restore the folder to continue"), "{fixed}");
+    assert!(fixed.ends_with("Restore the folder to continue."), "{fixed}");
     let running = missing_folder_notice(root(), |c, _| {
         let turn: Box<dyn Turn> = Box::new(Stream(Rc::new(RefCell::new(Producer {
             request: Request {
@@ -360,14 +360,14 @@ fn sidebar_missing_folder_notice_names_what_blocks_a_folder_change() {
         c.running = Some(Rc::new(RefCell::new(turn)));
     });
     assert!(
-        running.ends_with("Interrupt the reply to change folders"),
+        running.ends_with("Interrupt the reply to change folders."),
         "{running}"
     );
     let queued = missing_folder_notice(root(), |c, id| {
         c.queue.push(id, "later", 0.);
     });
     assert!(
-        queued.ends_with("Remove queued messages to change folders"),
+        queued.ends_with("Remove queued messages to change folders."),
         "{queued}"
     );
 }

@@ -507,13 +507,13 @@ impl Live {
             return label(
                 "notice",
                 if self.can_change_project(thread.key) {
-                    "Folder unavailable · Choose a project folder to continue"
+                    "Folder unavailable. Choose a project folder to continue."
                 } else if !self.switchable {
-                    "Folder unavailable · Restore the folder to continue"
+                    "Folder unavailable. Restore the folder to continue."
                 } else if running {
-                    "Folder unavailable · Interrupt the reply to change folders"
+                    "Folder unavailable. Interrupt the reply to change folders."
                 } else {
-                    "Folder unavailable · Remove queued messages to change folders"
+                    "Folder unavailable. Remove queued messages to change folders."
                 },
             );
         }
