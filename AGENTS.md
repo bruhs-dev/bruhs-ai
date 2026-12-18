@@ -16,6 +16,10 @@ Keep machine-specific settings, credentials and private project notes out of Git
   `mod tests { … }` block: editing them then rebuilds only the test binary, not the
   crate and everything that depends on it. For compile feedback alone,
   `cargo check -p <crate>` takes about half as long as a build.
+- New Rust files stay under 1,000 lines (1,500 for tests). Files already over
+  that are listed in `scripts/file_size_allowlist.txt` and may shrink but not
+  grow: put new code in a child module. After a split, run
+  `python3 scripts/architecture.py --tighten`.
 - Use [Rust regression checks](CONTRIBUTING.md#rust-regression-checks) to
   inspect missed changed lines or prove a test catches a seeded bug.
 - Use [local engineering history](CONTRIBUTING.md#local-engineering-history)

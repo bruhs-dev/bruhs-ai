@@ -148,6 +148,63 @@ def doctest_violations(metadata):
                        "mark the example `text` or `ignore`, or turn doctests back on")
 
 
+SIZE_LIMITS = {"production": 1000, "test": 1500}
+SIZE_ALLOWLIST = Path(__file__).with_name("file_size_allowlist.txt")
+
+
+def size_kind(path):
+    parts = Path(path).parts
+    stem = Path(path).stem
+    return "test" if "tests" in parts or stem == "tests" or stem.endswith(("_tests", "_test")) else "production"
+
+
+def line_counts(root="."):
+    names = subprocess.check_output(["git", "ls-files", "-co", "--exclude-standard", "-z", "--", "crates/*.rs"],
+                                    cwd=root).split(b"\0")
+    counts = {}
+    for name in filter(None, names):
+        path = Path(root) / name.decode()
+        if path.is_file() and not path.is_symlink():
+            counts[name.decode()] = path.read_bytes().count(b"\n")
+    return counts
+
+
+def read_allowlist(path=SIZE_ALLOWLIST):
+    entries = {}
+    for line in path.read_text().splitlines() if path.exists() else []:
+        if line.strip() and not line.startswith("#"):
+            ceiling, name = line.split(maxsplit=1)
+            entries[name] = int(ceiling)
+    return entries
+
+
+def size_violations(counts, allowlist):
+    for name, ceiling in sorted(allowlist.items()):
+        if name not in counts:
+            yield f"{SIZE_ALLOWLIST.name}: {name} no longer exists; remove its line"
+    for name, lines in sorted(counts.items()):
+        limit = SIZE_LIMITS[size_kind(name)]
+        ceiling = allowlist.get(name)
+        if ceiling is None and lines > limit:
+            yield (f"{name}: {lines} lines, over the {limit}-line limit for new {size_kind(name)} files; "
+                   "split it into child modules")
+        elif ceiling is not None and lines > ceiling:
+            yield (f"{name}: grew to {lines} lines, past its recorded {ceiling}; move code into a child "
+                   "module instead of growing it")
+        elif ceiling is not None and lines <= limit:
+            yield f"{name}: now {lines} lines, within the limit; remove it from {SIZE_ALLOWLIST.name}"
+
+
+def tighten(counts, allowlist, path=SIZE_ALLOWLIST):
+    """Lower each ceiling to the file's current size and drop files that are now within the limit."""
+    kept = {name: min(ceiling, counts[name]) for name, ceiling in allowlist.items()
+            if name in counts and counts[name] > SIZE_LIMITS[size_kind(name)]}
+    header = [line for line in path.read_text().splitlines() if line.startswith("#")] if path.exists() else []
+    body = [f"{ceiling} {name}" for name, ceiling in sorted(kept.items())]
+    path.write_text("\n".join(header + body) + "\n")
+    return len(allowlist) - len(kept)
+
+
 def renderer_dependencies(tree):
     # Cargo resolves optional and transitive edges for each package separately
     # from the other clients. A combined workspace build unifies features.
@@ -166,11 +223,16 @@ def renderer_violations(label, selection):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--tighten"]:
+        dropped = tighten(line_counts(), read_allowlist())
+        print(f"Tightened {SIZE_ALLOWLIST.name}; {dropped} files left it")
+        sys.exit(0)
     data = json.loads(subprocess.check_output([
         "cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"]))
     errors = list(violations(data))
     errors.extend(resolved_violations(data))
     errors.extend(doctest_violations(data))
+    errors.extend(size_violations(line_counts(), read_allowlist()))
     members = {p["name"] for p in data["packages"] if p["id"] in data["workspace_members"]}
     for package, features in [
         ("bruhs-ui", ["--no-default-features"]),

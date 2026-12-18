@@ -59,6 +59,33 @@ class DependencyBoundaries(unittest.TestCase):
                                                                 tree.replace(forbidden, "serde"))))
 
 
+class FileSize(unittest.TestCase):
+    def test_new_files_have_a_limit_and_listed_files_only_shrink(self):
+        prod, test = "crates/a/src/lib.rs", "crates/a/src/view/tests.rs"
+        self.assertEqual(architecture.size_kind(prod), "production")
+        self.assertEqual(architecture.size_kind(test), "test")
+        self.assertEqual(architecture.size_kind("crates/a/tests/it/main.rs"), "test")
+        self.assertEqual(list(architecture.size_violations({prod: 1000, test: 1500}, {})), [])
+        [error] = architecture.size_violations({prod: 1001, test: 1500}, {})
+        self.assertIn("lib.rs: 1001 lines, over the 1000-line limit", error)
+        self.assertEqual(list(architecture.size_violations({prod: 1200}, {prod: 1200})), [])
+        [grew] = architecture.size_violations({prod: 1201}, {prod: 1200})
+        self.assertIn("grew to 1201 lines, past its recorded 1200", grew)
+        [within] = architecture.size_violations({prod: 999}, {prod: 1200})
+        self.assertIn("remove it from", within)
+        [gone] = architecture.size_violations({}, {prod: 1200})
+        self.assertIn("no longer exists", gone)
+
+    def test_tighten_lowers_ceilings_and_never_raises_them(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "allow.txt"
+            path.write_text("# header\n1500 crates/a.rs\n1200 crates/b.rs\n1100 crates/c.rs\n")
+            dropped = architecture.tighten({"crates/a.rs": 1400, "crates/b.rs": 1300, "crates/c.rs": 900},
+                                           architecture.read_allowlist(path), path)
+            self.assertEqual(dropped, 1)
+            self.assertEqual(path.read_text(), "# header\n1400 crates/a.rs\n1200 crates/b.rs\n")
+
+
 class PortableIo(unittest.TestCase):
     def test_models_lint_accepts_streams_and_rejects_aliased_native_io(self):
         with tempfile.TemporaryDirectory() as tmp:
