@@ -830,8 +830,7 @@ impl Sidebar {
             ])
             .center_items()
             .gap(0)
-            .height(HEADER_HEIGHT)
-            .padding_xy(0, 0);
+            .height(HEADER_HEIGHT);
             let rule = spacer()
                 .height(1)
                 .background(appearance::pane_border(theme.window));

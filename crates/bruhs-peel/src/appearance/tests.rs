@@ -438,3 +438,25 @@ fn modal_backdrops_use_the_window_theme_without_dimming_menus() {
         );
     }
 }
+
+#[test]
+fn copied_list_items_start_with_their_marker() {
+    let mut buffer = peel::TextBuffer::default();
+    super::transcript().append(
+        &mut buffer,
+        &bruhs_ui::text::document::parse_markdown("1. First\n2. Second\n\n- Loose"),
+    );
+    let text = buffer.snapshot().text();
+    let gap = if cfg!(any(target_os = "macos", target_os = "ios")) {
+        "\t"
+    } else {
+        " "
+    };
+    for item in ["1.", "2.", "•"] {
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with(&format!("{item}{gap}"))),
+            "{item} in {text:?}"
+        );
+    }
+}

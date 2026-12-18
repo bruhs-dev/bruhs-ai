@@ -184,11 +184,29 @@ pub(super) fn replace(
     storage.endEditing();
 }
 
-fn right_marker_and_left_text_stops(layout: crate::Paragraph) -> Option<[(bool, f64); 2]> {
-    let gap = layout.marker_gap?;
+fn hanging_marker(
+    storage: &NSTextStorage,
+    range: NSRange,
+    layout: crate::Paragraph,
+) -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    use objc2_app_kit::NSAttributedStringNSStringDrawing;
+    #[cfg(target_os = "ios")]
+    use objc2_ui_kit::NSAttributedStringNSStringDrawing;
+    let gap = f64::from(layout.marker_gap?);
     let inset = f64::from(layout.inset);
     let first = f64::from(layout.first_line_inset?);
-    (first < inset).then(|| [(true, (inset - f64::from(gap)).max(first)), (false, inset)])
+    if first >= inset {
+        return None;
+    }
+    let text = storage.string();
+    let end = range.location + range.length;
+    let tab = (range.location..end).find(|&at| text.characterAtIndex(at) == u16::from(b'\t'))?;
+    let marker = storage
+        .attributedSubstringFromRange(NSRange::new(range.location, tab - range.location))
+        .size()
+        .width;
+    Some(((inset - gap - marker).max(first), inset))
 }
 
 #[cfg(target_os = "macos")]
@@ -211,25 +229,21 @@ fn apply_paragraph(
     paragraph.setTailIndent(-f64::from(layout.end_inset));
     paragraph.setParagraphSpacingBefore(layout.before.into());
     paragraph.setParagraphSpacing(layout.after.into());
-    if let Some(stops) = right_marker_and_left_text_stops(layout) {
+    if let Some((first, text)) = hanging_marker(storage, range, layout) {
         use objc2_app_kit::NSTextTab;
-        let tabs = stops.map(|(right, at)| {
-            let alignment = if right {
-                NSTextAlignment::Right
-            } else {
-                NSTextAlignment::Left
-            };
-            // SAFETY: A fresh tab stop with no options, made on this thread.
-            unsafe {
-                NSTextTab::initWithTextAlignment_location_options(
-                    objc2::AllocAnyThread::alloc(),
-                    alignment,
-                    at,
-                    &objc2_foundation::NSDictionary::new(),
-                )
-            }
-        });
-        paragraph.setTabStops(Some(&objc2_foundation::NSArray::from_retained_slice(&tabs)));
+        paragraph.setFirstLineHeadIndent(first);
+        // SAFETY: A fresh tab stop with no options, made on this thread.
+        let tab = unsafe {
+            NSTextTab::initWithTextAlignment_location_options(
+                objc2::AllocAnyThread::alloc(),
+                NSTextAlignment::Left,
+                text,
+                &objc2_foundation::NSDictionary::new(),
+            )
+        };
+        paragraph.setTabStops(Some(&objc2_foundation::NSArray::from_retained_slice(&[
+            tab,
+        ])));
     }
     if layout.line_height > 0 {
         let height = (f64::from(layout.line_height) - font(style).leading()).max(1.);
@@ -265,25 +279,21 @@ pub(super) fn apply_paragraph(
     paragraph.setTailIndent(-f64::from(layout.end_inset));
     paragraph.setParagraphSpacingBefore(layout.before.into());
     paragraph.setParagraphSpacing(layout.after.into());
-    if let Some(stops) = right_marker_and_left_text_stops(layout) {
+    if let Some((first, text)) = hanging_marker(storage, range, layout) {
         use objc2_ui_kit::NSTextTab;
-        let tabs = stops.map(|(right, at)| {
-            let alignment = if right {
-                NSTextAlignment::Right
-            } else {
-                NSTextAlignment::Left
-            };
-            // SAFETY: A fresh tab stop with no options, made on this thread.
-            unsafe {
-                NSTextTab::initWithTextAlignment_location_options(
-                    objc2::AllocAnyThread::alloc(),
-                    alignment,
-                    at,
-                    &objc2_foundation::NSDictionary::new(),
-                )
-            }
-        });
-        paragraph.setTabStops(Some(&objc2_foundation::NSArray::from_retained_slice(&tabs)));
+        paragraph.setFirstLineHeadIndent(first);
+        // SAFETY: A fresh tab stop with no options, made on this thread.
+        let tab = unsafe {
+            NSTextTab::initWithTextAlignment_location_options(
+                objc2::AllocAnyThread::alloc(),
+                NSTextAlignment::Left,
+                text,
+                &objc2_foundation::NSDictionary::new(),
+            )
+        };
+        paragraph.setTabStops(Some(&objc2_foundation::NSArray::from_retained_slice(&[
+            tab,
+        ])));
     }
     if layout.line_height > 0 {
         // SAFETY: Read the font metric from a live UIFont on the main thread.

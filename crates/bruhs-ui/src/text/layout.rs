@@ -206,7 +206,7 @@ impl Prose {
                         (None, None) => "•".to_owned(),
                     };
                     let label = if tabbed {
-                        format!("\t{label}\t")
+                        format!("{label}\t")
                     } else {
                         format!("{label} ")
                     };

@@ -40,7 +40,16 @@ const CHANGED: &str = "Keybindings changed on disk. Open the file to load it.";
 impl chat::KeymapFile for File {
     fn open(&self, rules: &[Keybinding]) -> Result<Option<Vec<Keybinding>>, String> {
         let mut known = self.known()?;
-        let disk = sync(&self.path, None, None, false).map_err(|e| e.to_string())?;
+        let disk = match sync(&self.path, None, None, false) {
+            Ok(disk) => disk,
+            Err(error) => {
+                drop(known);
+                if self.path.is_file() {
+                    (self.open)(&self.path);
+                }
+                return Err(error.to_string());
+            }
+        };
         let adopted = match disk {
             ResultState::Data(file) if Some(file.revision) != *known => {
                 *known = Some(file.revision);
@@ -162,5 +171,15 @@ mod tests {
         assert_eq!(keymap.open(&pinned("mod+y")).unwrap(), None);
         let (_, reloaded, _) = file(path);
         assert_eq!(reloaded, Some(pinned("mod+y")));
+    }
+
+    #[test]
+    fn a_malformed_file_still_opens_and_reports_where_it_broke() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = dir.path().join("keybindings.json");
+        std::fs::write(&path, b"[{").unwrap();
+        let (keymap, _, opened) = file(path);
+        assert!(keymap.open(&pinned("mod+r")).is_err());
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
     }
 }

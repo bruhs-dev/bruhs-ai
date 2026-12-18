@@ -302,7 +302,7 @@ impl CardStyle {
         } else {
             room.min(f64::from(self.max_width))
         };
-        ((width - card) / 2., card)
+        (((width - card) / 2.).floor(), card.floor())
     }
 }
 
@@ -833,6 +833,27 @@ impl RowSearch {
 #[cfg(test)]
 mod search_tests {
     use super::*;
+
+    #[test]
+    fn a_flat_selection_survives_mapping_and_search() {
+        let style = SelectionStyle {
+            fill: crate::Rgb(1, 2, 3),
+            radius: 6,
+        };
+        let plain = Rows::new([Item::new(1, "Alpha"), Item::new(2, "Beta")])
+            .unwrap()
+            .with_cells(32, |item, _| crate::label("title", item.label.to_string()));
+        assert_eq!(plain.selection_style(), None);
+        let rows = plain.with_selection(style);
+        assert_eq!(rows.selection_style(), Some(style));
+        let mapped = rows.map_items(|item| Item::new(item.id, format!("{} again", item.label)));
+        assert_eq!(mapped.selection_style(), Some(style));
+        let mut search =
+            mapped.searchable(|text| text.to_lowercase(), |item| item.label.to_string());
+        assert!(search.set_query("beta"));
+        assert_eq!(search.rows().items().len(), 1);
+        assert_eq!(search.rows().selection_style(), Some(style));
+    }
 
     #[test]
     fn archive_style_search_preserves_cells_and_commands() {

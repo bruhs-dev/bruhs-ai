@@ -427,15 +427,21 @@ impl History {
                 Rgb::from_hex(prose.palette.text[4]),
                 70,
             );
+            let drawn = cfg!(any(target_os = "macos", target_os = "ios"));
+            let shown = if drawn {
+                label.clone()
+            } else {
+                format!("{label} {}", if expanded { "⌄" } else { "›" })
+            };
             line(
                 buffer,
-                &label,
+                &shown,
                 row,
                 Paragraph {
                     inset: ACTIVITY_INSET,
                     line_height: ROW_HEIGHT,
                     after: FOLD_AFTER,
-                    decoration: Some(TextDecoration::Disclosure {
+                    decoration: drawn.then_some(TextDecoration::Disclosure {
                         color: chevron,
                         gap: 4,
                         size: 12,

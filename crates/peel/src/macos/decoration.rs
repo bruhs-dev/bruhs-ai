@@ -2,9 +2,10 @@ use super::style::color;
 use crate::{Paragraph, Rgb, TextDecoration};
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSAttributedStringNSStringDrawing, NSBackgroundColorAttributeName, NSBezierPath,
-    NSKernAttributeName, NSLayoutManager, NSMutableParagraphStyle, NSParagraphStyle,
-    NSParagraphStyleAttributeName, NSTextAlignment, NSTextContainer, NSTextStorage, NSTextView,
+    NSAttributedStringNSStringDrawing, NSBackgroundColorAttributeName, NSBezierPath, NSFont,
+    NSFontAttributeName, NSKernAttributeName, NSLayoutManager, NSMutableParagraphStyle,
+    NSParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment, NSTextContainer,
+    NSTextStorage, NSTextView,
 };
 use objc2_foundation::{
     NSMutableAttributedString, NSMutableCopying, NSNumber, NSPoint, NSRange, NSRect, NSSize,
@@ -286,7 +287,11 @@ impl Geometry<'_> {
             if stop <= at {
                 break;
             }
-            let lead = if at == glyphs.location { padding } else { 0. };
+            let lead = if at == glyphs.location && at != line.location {
+                padding
+            } else {
+                0.
+            };
             let left = self.layout.locationForGlyphAtIndex(at).x - lead;
             let right = if stop < line_end {
                 self.layout.locationForGlyphAtIndex(stop).x
@@ -308,6 +313,23 @@ impl Geometry<'_> {
             at = stop;
         }
         found
+    }
+
+    fn cap_middle(&self, chars: NSRange, line: NSRect) -> Option<f64> {
+        let at = chars.location + chars.length.checked_sub(1)?;
+        // SAFETY: Read the font attribute at an index inside the storage.
+        let font = unsafe {
+            self.storage.attribute_atIndex_effectiveRange(
+                NSFontAttributeName,
+                at,
+                std::ptr::null_mut(),
+            )
+        }?
+        .downcast::<NSFont>()
+        .ok()?;
+        let glyph = self.layout.glyphIndexForCharacterAtIndex(at);
+        let baseline = line.origin.y + self.layout.locationForGlyphAtIndex(glyph).y;
+        Some(baseline - font.capHeight() * 0.5)
     }
 
     fn rect(&self, shape: Shape, chars: NSRange) -> Option<(NSRect, f64)> {
@@ -342,8 +364,10 @@ impl Geometry<'_> {
             }
             Shape::Disclosure { gap, size, .. } => {
                 let left = bounds.origin.x + bounds.size.width + gap;
-                let y = used.origin.y + (used.size.height - size) * 0.5;
-                (left, y, size, size, 0.)
+                let middle = self
+                    .cap_middle(chars, last)
+                    .unwrap_or(used.origin.y + used.size.height * 0.5);
+                (left, middle - size * 0.5, size, size, 0.)
             }
         };
         (w > 0. && h > 0.).then(|| {

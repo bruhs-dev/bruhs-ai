@@ -906,6 +906,39 @@ fn selection_in_place_requires_the_same_list_and_does_not_override_keyboard() {
 }
 
 #[test]
+fn selection_in_place_keeps_scroll_when_rebuilt_rows_keep_the_row_in_place() {
+    struct Picker(Rows);
+    impl App for Picker {
+        type Action = u64;
+        fn view(&self) -> View<u64> {
+            list_box("rows", "Pick", self.0.clone(), |id| id)
+        }
+        fn update(&mut self, order: u64, cx: &mut Context<u64>) {
+            let items = if order == 0 {
+                [
+                    Item::new(1, "First, renamed"),
+                    Item::new(2, "Second, renamed"),
+                ]
+            } else {
+                [Item::new(2, "Second"), Item::new(1, "First")]
+            };
+            self.0 = Rows::new(items).unwrap();
+            cx.select_in_place("rows", 2);
+        }
+    }
+    let rows = Rows::new([Item::new(1, "First"), Item::new(2, "Second")]).unwrap();
+    let mut ui = Session::new(Picker(rows), 320., 80.);
+    let state = |ui: &Session<Picker>| {
+        let list = ui.node("rows").unwrap();
+        (list.selected, list.preserve_scroll)
+    };
+    ui.dispatch(0);
+    assert_eq!(state(&ui), (Some(2), true));
+    ui.dispatch(1);
+    assert_eq!(state(&ui), (Some(2), false));
+}
+
+#[test]
 fn initial_selection_survives_remount_but_never_overrides_keyboard_or_context() {
     struct Picker;
     impl App for Picker {

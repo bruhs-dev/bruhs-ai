@@ -232,7 +232,8 @@ impl Target {
             && (0..common).any(|i| previous.cell_height_at(i) != next.cell_height_at(i));
         let cards_moved = (0..common).any(|i| {
             previous.card_at(i) != next.card_at(i)
-                || previous.items()[i].footer.is_some() != next.items()[i].footer.is_some()
+                || previous.items().get(i).map(|item| item.footer.is_some())
+                    != next.items().get(i).map(|item| item.footer.is_some())
         });
         if prior != previous.items().len()
             || (common > 0

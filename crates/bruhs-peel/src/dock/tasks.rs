@@ -178,6 +178,8 @@ pub(crate) struct Board {
 const SIDEBAR_ICON_GAP: u16 = 6;
 const HEADING_DROP: u16 = 9;
 const EMPTY_ACTION_GAP: u16 = 6;
+const MODES_WIDTH: u16 = 130;
+const HIDE_WIDTH: u16 = 96;
 
 fn sidebar_item(
     key: Key,
@@ -748,7 +750,7 @@ impl Sidebar {
                         )
                     }),
                 )
-                .width(130)
+                .width(MODES_WIDTH)
         };
         let theme = appearance::theme();
         let components = appearance::controls();
@@ -797,7 +799,9 @@ impl Sidebar {
         ];
         let wide_controls = width >= 700.;
         let mut controls = if wide_controls {
-            vec![row([modes, hide.width(96)]).gap(0).width(130 + 96)]
+            vec![row([modes, hide.width(HIDE_WIDTH)])
+                .gap(0)
+                .width(MODES_WIDTH + HIDE_WIDTH)]
         } else {
             vec![modes, hide]
         };
