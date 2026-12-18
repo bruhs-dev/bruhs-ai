@@ -182,6 +182,7 @@ impl Form {
                 "Calendar",
                 Action::Snooze(Event::ToggleCalendar),
             )
+            .width(if cfg!(target_os = "macos") { 30 } else { 96 })
             .height(30)
             .icon(appearance::icon(bruhs_ui::icons::CALENDAR, "").bytes),
             input("snooze-when", "YYYY-MM-DDTHH:MM", &self.when, |s| {
@@ -503,11 +504,7 @@ impl Sidebar {
         } else if menu.custom.is_some() {
             appearance::modal_panel(column([dialog_header(title, close.clone()), body]).gap(0))
         } else {
-            let (padding, surface) = if menu.anchor.is_some() {
-                (8, 3)
-            } else {
-                (12, 1)
-            };
+            let (padding, surface) = (12, 1);
             column([
                 row([
                     label("snooze-title", title),

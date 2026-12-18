@@ -81,7 +81,7 @@ impl Board {
 
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         if let Some(picker) = &self.date {
-            return Some(picker.dialog(bounds));
+            return Some(picker.dialog(bounds, self.docked));
         }
         if let Some(c) = &self.confirmation {
             return Some(c.dialog(bounds));
@@ -89,8 +89,12 @@ impl Board {
         if let Some(picker) = self.projects.picker {
             return Some(self.picker_dialog(picker, bounds));
         }
-        if let Some(open) = &self.menu {
-            return self.menu_dialog(open, bounds);
+        if let Some(dialog) = self
+            .menu
+            .as_ref()
+            .and_then(|open| self.menu_dialog(open, bounds))
+        {
+            return Some(dialog);
         }
         if self.planning.is_some() {
             return self.planning_dialog(bounds);

@@ -55,7 +55,11 @@ const DAY_KEYS: [&str; 31] = [
 const CELL: u16 = 28;
 const GRID_GAP: u16 = 2;
 const PADDING: u16 = 12;
-const WIDTH: f64 = 256.;
+const WIDTH: f64 = if cfg!(target_os = "macos") {
+    256.
+} else {
+    352.
+};
 
 fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (View<Action>, u16) {
     use bruhs_models::calendar::picker::{month_grid, MONTHS, WEEKDAYS};
@@ -69,7 +73,16 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
         ..prose.body
     };
     let index = usize::try_from(month.clamp(1, 12) - 1).expect("month index");
-    let navigation = |key, name: &str, icon, delta: i32| {
+    let navigation = |key, name: &str, short: &str, icon, delta: i32, fallback: u16| {
+        if !cfg!(target_os = "macos") {
+            return button(key, short, command(Command::Step(delta)))
+                .control_style(ControlStyle {
+                    accessibility_label: Some(name.into()),
+                    ..Default::default()
+                })
+                .width(fallback)
+                .height(CELL);
+        }
         button(key, name, command(Command::Step(delta)))
             .width(CELL)
             .height(CELL)
@@ -85,8 +98,15 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
             })
     };
     let header = row([
-        navigation("previous-month", "Previous month", icons::CHEVRON_LEFT, -1)
-            .enabled((year, month) > (1, 1)),
+        navigation(
+            "previous-month",
+            "Previous month",
+            "Previous",
+            icons::CHEVRON_LEFT,
+            -1,
+            92,
+        )
+        .enabled((year, month) > (1, 1)),
         column([
             spacer().height(2),
             label("month", format!("{} {}", MONTHS[index], year)).control_style(ControlStyle {
@@ -96,8 +116,15 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
             }),
         ])
         .gap(0),
-        navigation("next-month", "Next month", icons::CHEVRON_RIGHT, 1)
-            .enabled((year, month) < (9999, 12)),
+        navigation(
+            "next-month",
+            "Next month",
+            "Next",
+            icons::CHEVRON_RIGHT,
+            1,
+            72,
+        )
+        .enabled((year, month) < (9999, 12)),
     ])
     .center_items()
     .height(CELL);
@@ -170,12 +197,12 @@ fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (
 }
 
 impl Picker {
-    pub(super) fn dialog(&self, bounds: Rect) -> Dialog<Action> {
+    pub(super) fn dialog(&self, bounds: Rect, docked: bool) -> Dialog<Action> {
         let dismiss = command(Command::Close);
         let (grid, height) = month_grid(self.month, self.selected);
         let height = f64::from(height);
         let anchor = match (self.target, self.anchor) {
-            (Target::Detail(_), Some(trigger)) => {
+            (Target::Detail(_), Some(trigger)) if docked => {
                 let field = panel::due_field(trigger);
                 Rect {
                     x: field.x + field.width - WIDTH,

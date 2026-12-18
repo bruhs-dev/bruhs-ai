@@ -61,7 +61,11 @@ impl Rail {
         let mut body = Vec::new();
         let rows = u16::try_from(self.rows.len()).unwrap_or(8).max(1);
         let base = 354. + 32. * f64::from(rows) + if self.error.is_some() { 48. } else { 0. };
-        let compact = height < base + 36.;
+        let full_height = 481.
+            + 30. * f64::from(rows)
+            + booking::Links::SAVED_HEIGHT
+            + if self.error.is_some() { 51. } else { 0. };
+        let compact = height < full_height.max(base + 36.);
         let tight = height < base + booking::Links::HEIGHT;
         if tight && agenda.links.expanded {
             return agenda.links.panel(&agenda.preferences);

@@ -1460,7 +1460,7 @@ impl App for Sidebar {
         .width(if narrow { 76 } else { 144 })
         .height(if tight { 32 } else { height })
         .icon(appearance::icon(icons::SQUARE_MENU, "").bytes);
-        if icon_group && self.details.is_some() {
+        if icon_group && self.layout.inline && self.details.is_some() {
             let theme = appearance::theme();
             let accent = Rgb::from_hex(appearance::prose().palette.accent[4]);
             details = details

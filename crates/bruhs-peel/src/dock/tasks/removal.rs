@@ -46,7 +46,7 @@ impl Confirmation {
             ])
             .gap(0),
             button("remove-close", "Close", dismiss.clone())
-                .width(28)
+                .width(if cfg!(target_os = "macos") { 28 } else { 54 })
                 .height(28)
                 .control_style(ControlStyle {
                     svg: Some(appearance::icon(icons::CLOSE, "").bytes),

@@ -64,6 +64,7 @@ impl Links {
         self.expanded = false;
     }
     pub(super) const HEIGHT: f64 = 108. + 76. + 48.;
+    pub(super) const SAVED_HEIGHT: f64 = 78.;
     pub(super) fn toggle(&self, open: bool) -> View<Action> {
         button(
             "booking-toggle",

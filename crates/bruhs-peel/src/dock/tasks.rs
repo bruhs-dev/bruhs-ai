@@ -211,7 +211,12 @@ impl Board {
             || self.form.is_some()
             || self.projects.picker.is_some()
             || self.confirmation.is_some()
-            || self.menu.is_some()
+            || (self.menu.is_some()
+                && self
+                    .selected
+                    .and_then(|key| self.keys.index(key))
+                    .and_then(|index| self.items.get(index))
+                    .is_some())
     }
     pub fn saved_projects(&self) -> Arc<Vec<Project>> {
         self.projects.records.clone()
@@ -676,7 +681,7 @@ impl Sidebar {
     pub(crate) fn prepare_tasks(&mut self, bounds: Rect) {
         let wide = self.task_pane_width(bounds) >= 820.;
         let board = &mut self.dock.board;
-        board.docked = wide && bounds.height >= 660.;
+        board.docked = wide && bounds.height >= panel::DOCKED_HEIGHT;
         board.inline_planning = board.docked && bounds.height >= panel::INLINE_PLANNING_HEIGHT;
     }
 

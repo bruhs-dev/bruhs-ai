@@ -6,7 +6,8 @@ use peel::{Rgb, TextStyle};
 use std::cell::RefCell;
 
 pub(super) const WIDTH: u16 = 384;
-pub(super) const INLINE_PLANNING_HEIGHT: f64 = 870.;
+pub(super) const DOCKED_HEIGHT: f64 = 710.;
+pub(super) const INLINE_PLANNING_HEIGHT: f64 = 896.;
 
 const PAD: u16 = 16;
 const SECTION_GAP: u16 = 16;
@@ -213,7 +214,10 @@ fn select(key: Key, value: String, name: &str, action: Action, tones: &Tones) ->
         leading: true,
         text_padding: Some((SELECT_INSET, 0)),
         accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
-        accessibility_label: Some(format!("{name}, {value}")),
+        accessibility_label: Some(format!(
+            "{name}, {}",
+            value.trim_start_matches(|c: char| !c.is_alphanumeric())
+        )),
         ..Default::default()
     });
     framed(row([spacer().width(SELECT_INSET), control]).gap(0), tones)
@@ -347,7 +351,7 @@ impl Board {
                 "Close",
                 edit_detail(details::Change::Close),
             )
-            .width(28)
+            .width(if cfg!(target_os = "macos") { 28 } else { 60 })
             .height(28)
             .control_style(ControlStyle {
                 text: TextStyle {
@@ -492,7 +496,7 @@ impl Board {
             "Task due date",
             edit(Edit::Date(due::Command::Open(due::Target::Detail(key)))),
         )
-        .width(16)
+        .width(if cfg!(target_os = "macos") { 16 } else { 112 })
         .control_style(ControlStyle {
             text: TextStyle {
                 foreground: Some(ink),

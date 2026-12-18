@@ -304,18 +304,28 @@ impl Agenda {
         let shown = self.browsing.unwrap_or(self.anchor);
         let palette = appearance::prose().palette;
         let step = |key, name: &str, icon, delta| {
-            button(key, name, edit(Edit::Browse(delta)))
-                .icon(appearance::icon(icon, "").bytes)
-                .control_style(ControlStyle {
-                    text: peel::TextStyle {
-                        foreground: Some(peel::Rgb::from_hex(palette.text[2])),
-                        ..appearance::small_action()
-                    },
-                    svg_size: Some(14),
-                    ..Default::default()
-                })
-                .width(28)
-                .height(28)
+            let glyph = if delta < 0 { "‹" } else { "›" };
+            button(
+                key,
+                if cfg!(target_os = "macos") {
+                    name
+                } else {
+                    glyph
+                },
+                edit(Edit::Browse(delta)),
+            )
+            .icon(appearance::icon(icon, "").bytes)
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(peel::Rgb::from_hex(palette.text[2])),
+                    ..appearance::small_action()
+                },
+                svg_size: Some(14),
+                accessibility_label: Some(name.into()),
+                ..Default::default()
+            })
+            .width(28)
+            .height(28)
         };
         let mut body = vec![
             spacer().height(2),
@@ -428,7 +438,7 @@ impl Agenda {
                 key,
                 text,
                 color,
-                (key == "agenda-heading-page").then(|| title.clone()),
+                (key == "agenda-heading-page" && year.is_none()).then(|| title.clone()),
             )
         };
         let step = |key, glyph, name: &str, delta| {
@@ -500,7 +510,7 @@ impl Agenda {
             radius: 8,
             ..Default::default()
         })
-        .width(34)
+        .width(if cfg!(target_os = "macos") { 34 } else { 146 })
         .height(34);
         bar.push(if docked && !self.rail_hidden {
             rail.background(theme.selection).corner_radius(8)
