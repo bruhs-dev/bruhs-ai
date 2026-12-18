@@ -63,6 +63,7 @@ step wasm-check cargo check -p bruhs-models -p bruhs-backup --target wasm32-unkn
 step node-install python3 scripts/check_node_install.py
 step site-test sh -c 'cd site && npm test'
 step site-types sh -c 'cd site && npm run typecheck'
+step crate-node-tests sh -c 'node --test crates/*/tests/*.test.mjs'
 
 mobile_checks() {
   if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then

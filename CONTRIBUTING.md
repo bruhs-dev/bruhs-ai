@@ -575,6 +575,7 @@ Missing required checks fail the gate.
 | `feature-tests` | Alternative Rust targets and portable UI tests, with each feature combination isolated |
 | `wasm-check` | Models and backup on wasm32-unknown-unknown |
 | `node-install`, `site-test`, `site-types`, `mobile` | Installed versions against both lockfiles, site build and tests, Expo reference tests, TypeScript checks for both |
+| `crate-node-tests` | Node tests beside the crates (`crates/*/tests/*.test.mjs`) for the scripts the server and desktop serve |
 | `mobile-targets` | iOS simulator lint including available Peel reader variants, and Android checks when the corresponding Rust targets are installed. Check this log for skips. Android requires the NDK. |
 | `bench-check`, `bench-integrity`, `bench-extra`, `script-tests` | Task fixture self-checks, Python benchmark and tooling suites, embedded notice versions |
 
