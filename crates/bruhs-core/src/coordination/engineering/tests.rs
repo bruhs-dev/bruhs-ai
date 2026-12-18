@@ -1,0 +1,20 @@
+use super::*;
+
+#[test]
+fn recent_runs_are_bounded_and_missing_history_is_not_created() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("test.sqlite3");
+    assert!(engineering_runs(&path).unwrap().is_empty());
+    assert!(!path.exists());
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE runs(id, kind, finished, revision, pending, status, summary);
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<35)
+            INSERT INTO runs SELECT 'test-'||i,'check',i,'rev','hash','passed','ok' FROM n;",
+    )
+    .unwrap();
+    let runs = engineering_runs(&path).unwrap();
+    assert_eq!(runs.len(), 30);
+    assert_eq!(runs[0].id, "test-35");
+    assert_eq!(runs[29].finished, 6);
+}

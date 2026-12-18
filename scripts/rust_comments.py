@@ -86,7 +86,12 @@ def suggestion(path, text):
 
 
 def violations(revision, files):
-    for path, old, new in parse(files):
+    parsed = list(parse(files))
+    # A comment removed from one changed file and added to another moved with its code.
+    moved = Counter()
+    for _, old, new in parsed:
+        moved += Counter(text for _, _, text in old) - Counter(text for _, _, text in new)
+    for path, old, new in parsed:
         if not new:
             continue
         existing = Counter(text for _, _, text in old)
@@ -106,6 +111,8 @@ def violations(revision, files):
         for line, text in changed:
             if existing[text] > 0:
                 existing[text] -= 1
+            elif moved[text] > 0:
+                moved[text] -= 1
             else:
                 yield f"{path}:{line}: new Rust implementation comment. {suggestion(path, text)}"
 

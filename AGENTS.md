@@ -12,6 +12,10 @@ Keep machine-specific settings, credentials and private project notes out of Git
   Check the number of tests that actually ran. For shared changes, inspect
   `scripts/check.sh --affected --plan` and run the affected checks.
   Use `--base <revision>` to include committed changes.
+- Keep unit tests in a sibling file (`#[cfg(test)] mod tests;`), not an inline
+  `mod tests { … }` block: editing them then rebuilds only the test binary, not the
+  crate and everything that depends on it. For compile feedback alone,
+  `cargo check -p <crate>` takes about half as long as a build.
 - Use [Rust regression checks](CONTRIBUTING.md#rust-regression-checks) to
   inspect missed changed lines or prove a test catches a seeded bug.
 - Use [local engineering history](CONTRIBUTING.md#local-engineering-history)
