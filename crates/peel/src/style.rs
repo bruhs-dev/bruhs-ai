@@ -120,7 +120,8 @@ pub struct ControlStyle {
     /// Without one the original colors are retained. Untinted button
     /// artwork scales to the title's point size.
     pub svg: Option<&'static [u8]>,
-    /// Keep a button image's original colors even when its caption is tinted.
+    /// Keep a button image's and accessory's original colors even when its
+    /// caption is tinted.
     pub preserve_svg_color: bool,
     /// Point size of a leading or standalone button image on AppKit.
     pub svg_size: Option<u16>,

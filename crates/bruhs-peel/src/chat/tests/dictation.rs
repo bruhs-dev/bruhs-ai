@@ -77,10 +77,11 @@ fn shortcut_fixture(hold: bool) -> (Session<Sidebar>, Rc<Cell<bool>>, Rc<Cell<us
         when: Some("composerFocus && composerDraft".into()),
     });
     model.keybindings = crate::dock::keyboard::Shortcuts::new(bindings);
-    let service = &mut model.live.as_mut().unwrap().dictation;
-    *service = service
-        .take()
-        .map(|d| d.with_stop_on_release(move |_| hold));
+    model.dock.voice.settings.shortcut_mode = if hold {
+        crate::chat::ShortcutMode::Hold
+    } else {
+        crate::chat::ShortcutMode::Toggle
+    };
     (Session::new(model, 1280., 740.), stopped, released)
 }
 

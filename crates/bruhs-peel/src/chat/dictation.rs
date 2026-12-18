@@ -1,9 +1,10 @@
+use super::voice::{Destination, VoiceDevices, VoiceSettings};
 use super::{Action, FileStore, Sidebar};
 use peel::{
     button, column, document, label, row, ButtonBinding, Context, Dialog, Rect, Shortcut,
     ShortcutPress, TextBuffer,
 };
-use std::{cell::RefCell, future::poll_fn, ops::Range, rc::Rc, task, time::Duration};
+use std::{cell::RefCell, future::poll_fn, ops::Range, rc::Rc, sync::Arc, task};
 
 #[derive(Clone)]
 pub enum Speech {
@@ -30,48 +31,30 @@ pub struct DictationInput<'a> {
     pub model: &'a str,
     pub draft: &'a str,
     pub selection: Range<usize>,
+    pub voice: &'a VoiceSettings,
 }
 
 type Start = dyn Fn(DictationInput<'_>) -> Box<dyn Recording>;
 
 pub struct Dictation {
-    pub(crate) label: &'static str,
-    pub(crate) compact_label: &'static str,
-    pub(crate) enabled: bool,
     start: Box<Start>,
-    stop_on_release: Rc<dyn Fn(Duration) -> bool>,
     settings: Option<Box<dyn Fn()>>,
     dialog: Option<Prompt>,
 }
 
 impl Dictation {
     pub fn local(start: impl Fn(Option<String>) -> Box<dyn Recording> + 'static) -> Self {
-        Self::new("Dictate locally", "Mic", true, move |input| {
-            start(input.project.map(str::to_owned))
-        })
+        Self::new(move |input| start(input.project.map(str::to_owned)))
     }
 
-    pub fn new(
-        label: &'static str,
-        compact_label: &'static str,
-        enabled: bool,
-        start: impl Fn(DictationInput<'_>) -> Box<dyn Recording> + 'static,
-    ) -> Self {
+    /// Settings → Voice chooses the destination, the shortcut behavior and
+    /// everything the recording reads from [`DictationInput::voice`].
+    pub fn new(start: impl Fn(DictationInput<'_>) -> Box<dyn Recording> + 'static) -> Self {
         Self {
-            label,
-            compact_label,
-            enabled,
             start: Box::new(start),
-            stop_on_release: Rc::new(|_| false),
             settings: None,
             dialog: None,
         }
-    }
-
-    #[must_use]
-    pub fn with_stop_on_release(mut self, rule: impl Fn(Duration) -> bool + 'static) -> Self {
-        self.stop_on_release = Rc::new(rule);
-        self
     }
 
     #[must_use]
@@ -88,8 +71,9 @@ impl Dictation {
         &self,
         chord: Shortcut,
         read: &dyn Fn(peel::Key) -> Option<Range<usize>>,
+        voice: &VoiceSettings,
     ) -> Option<ShortcutPress<Action>> {
-        if !self.enabled {
+        if voice.destination == Destination::Off {
             return None;
         }
         if let Some(prompt) = &self.dialog {
@@ -103,11 +87,12 @@ impl Dictation {
         }
         let range = read("draft")?;
         let binding = ButtonBinding::default();
-        let stop = self.stop_on_release.clone();
+        let mode = voice.shortcut_mode;
         Some(ShortcutPress::Hold {
             action: Action::Dictate(Command::Start(Some(range), Some((chord, binding.clone())))),
             release: Box::new(move |duration| {
-                stop(duration).then_some(Action::Dictate(Command::Finish(binding)))
+                mode.stops_on_release(duration)
+                    .then_some(Action::Dictate(Command::Finish(binding)))
             }),
         })
     }
@@ -132,6 +117,8 @@ pub struct DesktopServices {
     pub(super) shortcuts: Option<Vec<bruhs_models::logic::keybindings::Keybinding>>,
     pub(super) keymap: Option<std::sync::Arc<dyn super::KeymapFile>>,
     pub(super) thread_notifications: Option<crate::alerts::Preferences>,
+    pub(super) voice: Option<VoiceSettings>,
+    pub(super) voice_devices: Option<Arc<dyn VoiceDevices>>,
 }
 
 impl DesktopServices {
@@ -192,6 +179,8 @@ impl DesktopServices {
             sampler: None,
             terminal: None,
             panel: None,
+            voice: None,
+            voice_devices: None,
         }
     }
 
@@ -284,6 +273,21 @@ impl DesktopServices {
         self
     }
 
+    /// Voice settings to use until the user changes one in Peel, such as the
+    /// desktop profile's `dictation_prefs`.
+    #[must_use]
+    pub fn with_voice(mut self, settings: VoiceSettings) -> Self {
+        self.voice = Some(settings);
+        self
+    }
+
+    /// Back Settings → Voice with the desktop's microphones and transcription.
+    #[must_use]
+    pub fn with_voice_devices(mut self, devices: impl VoiceDevices + 'static) -> Self {
+        self.voice_devices = Some(Arc::new(devices));
+        self
+    }
+
     #[must_use]
     pub fn with_shortcuts(
         mut self,
@@ -315,6 +319,8 @@ impl From<FileStore> for DesktopServices {
             sampler: None,
             terminal: None,
             panel: None,
+            voice: None,
+            voice_devices: None,
         }
     }
 }
@@ -391,13 +397,32 @@ impl Sidebar {
         self.live.as_ref()?.dictation.as_ref()
     }
 
+    pub(crate) fn dictation_button(&self) -> Option<(&'static str, &'static str, bool)> {
+        self.dictation()?;
+        let destination = self.dock.voice.settings.destination;
+        Some((
+            destination.action(),
+            destination.compact(),
+            destination != Destination::Off,
+        ))
+    }
+
+    pub(crate) fn press_dictation(
+        &self,
+        chord: Shortcut,
+        read: &dyn Fn(peel::Key) -> Option<Range<usize>>,
+    ) -> Option<ShortcutPress<Action>> {
+        self.dictation()?
+            .press(chord, read, &self.dock.voice.settings)
+    }
+
     pub(crate) fn dictate(&mut self, command: Command, cx: &mut Context<Action>) {
         let Some(service) = self.live.as_mut().and_then(|l| l.dictation.as_mut()) else {
             return;
         };
         let current = &self.threads[&self.current];
         if let Command::Start(range, press) = command {
-            if !service.enabled || service.visible() {
+            if self.dock.voice.settings.destination == Destination::Off || service.visible() {
                 return;
             }
             let original = current.draft.clone();
@@ -413,6 +438,7 @@ impl Sidebar {
                 model: &current.model.id,
                 draft: &original,
                 selection: selection.clone(),
+                voice: &self.dock.voice.settings,
             });
             let handle = Rc::new(RefCell::new(recording));
             listen(handle.clone(), cx);

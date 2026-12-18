@@ -30,6 +30,7 @@ pub(super) enum Event {
     Boards(boards::Edit),
     Settings(Key),
     Preferences(settings::Edit),
+    Voice(settings::voice::Edit),
     Keyboard(keyboard::Edit),
     Width(ChatWidth),
     Usage(Key),
@@ -71,6 +72,7 @@ pub(super) struct Dock {
     pub(crate) keymap: Option<std::sync::Arc<dyn keyboard::KeymapFile>>,
     settings: settings::Settings,
     keyboard: Option<keyboard::Keyboard>,
+    pub(crate) voice: settings::voice::Voice,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +282,7 @@ impl Sidebar {
             Event::Boards(edit) => self.board_event(edit, cx),
             Event::Settings(key) => self.show_appearance(key, cx),
             Event::Preferences(edit) => self.edit_settings(edit, cx),
+            Event::Voice(edit) => self.voice_event(edit, cx),
             Event::Keyboard(edit) => self.keyboard_event(edit, cx),
             Event::Width(width) => {
                 self.layout.width = width;
@@ -339,6 +342,9 @@ impl Sidebar {
             self.dock.keyboard = None;
         }
         self.dock.stop_diagnostics_if_hidden(cx);
+        if !matches!(self.dock.overlay, Overlay::Settings(_)) || !self.dock.settings.voice {
+            self.dock.voice.leave(cx);
+        }
         if archived && !self.dock.archived() {
             self.archive.close();
         }

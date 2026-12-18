@@ -50,6 +50,7 @@ struct Workspace {
     chat_width: Option<super::details::ChatWidth>,
     #[serde(default)]
     thread_notifications: Option<serde_json::Value>,
+    dictation_prefs: Option<serde_json::Value>,
     #[serde(default)]
     hidden_inline_thread_details: std::collections::BTreeSet<String>,
     current_model: Option<String>,
@@ -744,6 +745,20 @@ mod live;
 
 /// Open only the specified copy. Local edits and new threads live in memory.
 pub fn open_snapshot(path: &Path) -> io::Result<impl App> {
+    open_snapshot_model(path)
+}
+
+/// Open a saved workspace with Settings → Voice backed by `devices`.
+pub fn open_snapshot_with_voice(
+    path: &Path,
+    devices: impl crate::chat::VoiceDevices + 'static,
+) -> io::Result<impl App> {
+    let mut model = open_snapshot_model(path)?;
+    model.dock.voice.attach(None, Some(Arc::new(devices)));
+    Ok(model)
+}
+
+fn open_snapshot_model(path: &Path) -> io::Result<Sidebar> {
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
@@ -785,6 +800,7 @@ pub(super) fn decode_with_metadata(
         google_events,
         chat_width,
         thread_notifications,
+        dictation_prefs,
         hidden_inline_thread_details,
         current_model,
         active_thread_id,
@@ -949,6 +965,10 @@ pub(super) fn decode_with_metadata(
     if let Some(saved) = &thread_notifications {
         sidebar.alerts.prefs = crate::alerts::Preferences::from_saved(saved);
     }
+    sidebar.dock.voice.attach(
+        dictation_prefs.and_then(|value| serde_json::from_value(value).ok()),
+        None,
+    );
     sidebar.layout.hidden = hidden_inline_thread_details
         .into_iter()
         .filter(|id| sidebar.threads.contains_key(id))

@@ -413,12 +413,23 @@ fn desktop_with_preferences(
         .appearance
         .take()
         .unwrap_or_else(|| serde_json::json!({}));
-    let mut services =
-        chat::DesktopServices::new(store, dictation::service(runtime.clone(), preferences))
-            .with_appearance(&appearance)
-            .with_custom_themes(custom_themes)
-            .with_thread_notifications(thread_notifications.as_ref())
-            .with_about(about::service(runtime.clone()));
+    let voice = dictation::import(&preferences);
+    let preferences = std::sync::Arc::new(preferences);
+    let mut services = chat::DesktopServices::new(
+        store,
+        dictation::service(runtime.clone(), preferences.clone()),
+    )
+    .with_voice_devices(dictation::Devices {
+        runtime: runtime.clone(),
+        preferences,
+    })
+    .with_appearance(&appearance)
+    .with_custom_themes(custom_themes)
+    .with_thread_notifications(thread_notifications.as_ref())
+    .with_about(about::service(runtime.clone()));
+    if let Some(voice) = voice {
+        services = services.with_voice(voice);
+    }
     if let Some(profile) =
         paths::desktop_state_file().and_then(|path| path.parent().map(Path::to_path_buf))
     {

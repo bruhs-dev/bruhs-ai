@@ -31,7 +31,8 @@ pub fn incomplete_login(root: &std::path::Path) -> std::io::Result<impl peel::Ap
             ),
             dictation(),
         )
-        .with_shortcuts(voice_shortcuts()),
+        .with_shortcuts(voice_shortcuts())
+        .with_voice(hold_to_talk()),
         |_| panic!("unexpected submission"),
     )
 }
@@ -207,7 +208,15 @@ pub fn dictation() -> bruhs_peel::chat::Dictation {
             Poll::Pending
         }
     }
-    Dictation::local(|_| Box::<Mic>::default()).with_stop_on_release(|_| true)
+    Dictation::local(|_| Box::<Mic>::default())
+}
+
+/// The dictation checks release the shortcut to stop, however briefly it was held.
+pub fn hold_to_talk() -> bruhs_peel::chat::VoiceSettings {
+    bruhs_peel::chat::VoiceSettings {
+        shortcut_mode: bruhs_peel::chat::ShortcutMode::Hold,
+        ..Default::default()
+    }
 }
 
 /// Echo decoded events without launching the user's shell or touching the clipboard.

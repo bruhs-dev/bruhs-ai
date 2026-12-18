@@ -164,7 +164,7 @@ fn dictation_loopback_cancel_insert_and_reopen() {
     let open = || {
         let handle = runtime.handle().clone();
         let sent = notify.clone();
-        let voice = chat::Dictation::new("Dictate locally", "Mic", true, move |input| {
+        let voice = chat::Dictation::new(move |input| {
             let sender = sent.clone();
             Box::new(Session::start(
                 handle.clone(),
@@ -265,11 +265,13 @@ async fn configured_routes(root: &std::path::Path) {
         voice["cleanup"] = json!({"enabled":local});
         fs::write(&profile, prefs.to_string()).unwrap();
         let settings = Preferences::load();
+        let voice = super::import(&settings).unwrap();
         let input = chat::DictationInput {
             model: "codex/fixture",
             project: Some(project),
             draft: "a 🍊 z",
             selection: 2..6,
+            voice: &voice,
         };
         assert_eq!(settings.text_model(input.project, input.model), "local");
         let (go, wait) = mpsc::channel();
@@ -325,6 +327,7 @@ fn dictation_invalid_destination_fails_before_permission_or_recording() {
                 serde_json::json!({"dictation_prefs":{"destination":value}}),
             )
             .unwrap();
+            let voice = super::import(&prefs).unwrap();
             let mut session = Session::start(
                 Handle::current(),
                 &prefs,
@@ -333,6 +336,7 @@ fn dictation_invalid_destination_fails_before_permission_or_recording() {
                     model: "codex/fixture",
                     draft: "",
                     selection: 0..0,
+                    voice: &voice,
                 },
                 async { panic!("permission requested") },
                 |_| panic!("unexpected recording"),
@@ -365,6 +369,7 @@ exec /bin/sleep 20
         "text_generation_model":"claude-sonnet-4-6"
     }))
     .unwrap();
+    let voice = super::import(&settings).unwrap();
     let mut session = Session::start(
         Handle::current(),
         &settings,
@@ -373,6 +378,7 @@ exec /bin/sleep 20
             project: None,
             draft: "before 🍊 after",
             selection: 7..11,
+            voice: &voice,
         },
         std::future::ready(Ok(())),
         |mic| {
@@ -399,4 +405,32 @@ exec /bin/sleep 20
     assert_eq!(prompt["transcript"], "green pear");
     session.skip_cleanup();
     assert!(matches!(next(&mut session).await, Speech::Text(text) if text=="green pear"));
+}
+
+#[test]
+fn voice_settings_import_the_profile_and_override_only_their_own_fields() {
+    let settings: Preferences = serde_json::from_value(serde_json::json!({
+        "dictation_prefs":{
+            "destination":{"cloud":"openrouter"}, "openrouter_model":"cohere/transcribe-2",
+            "language":"ja", "shortcut_mode":"toggle", "transcription_environment":"remote",
+            "microphone_order":["Studio",null], "cleanup":{"enabled":true,"model":"local"},
+            "dictionary":{"Global":["pear"]},
+            "project_dictionaries":{"/tmp/project":{"Project":["pear"]}}
+        }
+    }))
+    .unwrap();
+    let profile = settings.dictation_prefs.as_ref().unwrap();
+    let mut voice = super::import(&settings).unwrap();
+    assert_eq!(voice.shortcut_mode, chat::ShortcutMode::Toggle);
+    assert_eq!(super::merged(Some(profile), &voice), *profile);
+    voice.language = Some("fr".into());
+    voice.destination = chat::VoiceDestination::Local;
+    voice.shortcut_mode = chat::ShortcutMode::Hold;
+    let merged = super::merged(Some(profile), &voice);
+    assert_eq!(merged.language.as_deref(), Some("fr"));
+    assert_eq!(merged.destination, Destination::Local);
+    assert_eq!(merged.shortcut_mode, ShortcutMode::Hold);
+    assert_eq!(merged.transcription_environment.as_deref(), Some("remote"));
+    assert_eq!(merged.project_dictionaries, profile.project_dictionaries);
+    assert!(super::import(&Preferences::default()).is_none());
 }

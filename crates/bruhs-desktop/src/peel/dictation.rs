@@ -1,57 +1,39 @@
 use super::{chat, Cancel, Handle};
 use bruhs_desktop::capture_preferences::Preferences;
-use bruhs_desktop::voice_capture::{self, Destination, SkipCleanup, Transcription};
+use bruhs_desktop::voice_capture::{
+    self, sample, Cleanup, Destination, DictationPreferences, ShortcutMode, SkipCleanup,
+    Transcription,
+};
 use chat::Speech;
 use std::{
     future::Future,
     pin::Pin,
-    sync::mpsc,
+    sync::{mpsc, Arc},
     task::{Context, Poll},
     time::Duration,
 };
 use tokio::sync::{mpsc as events, oneshot, watch};
 
-pub(super) fn service(runtime: Handle, preferences: Preferences) -> chat::Dictation {
+pub(super) fn service(runtime: Handle, preferences: Arc<Preferences>) -> chat::Dictation {
     #[cfg(target_os = "macos")]
     let settings = runtime.clone();
-    let mode = preferences
-        .dictation_prefs
-        .as_ref()
-        .map(|p| p.shortcut_mode)
-        .unwrap_or_default();
-    let destination = preferences
-        .dictation_prefs
-        .as_ref()
-        .map(|p| p.destination)
-        .unwrap_or_default();
-    let service = chat::Dictation::new(
-        destination.action(),
-        match destination {
-            Destination::Local => "Mic",
-            Destination::Off => "Off",
-            Destination::Cloud(_) => "Cloud",
-            Destination::Compatible => "Server",
-        },
-        destination != Destination::Off,
-        move |input| {
-            Box::new(Session::start(
-                runtime.clone(),
-                &preferences,
-                input,
-                permission(),
-                |mic| {
-                    voice_capture::capture_voice_until_stop(
-                        mic.stop,
-                        mic.started,
-                        Duration::from_secs(300),
-                        &mic.order,
-                        mic.chunks,
-                    )
-                },
-            ))
-        },
-    )
-    .with_stop_on_release(move |elapsed| mode.stops_on_release(elapsed));
+    let service = chat::Dictation::new(move |input| {
+        Box::new(Session::start(
+            runtime.clone(),
+            &preferences,
+            input,
+            permission(),
+            |mic| {
+                voice_capture::capture_voice_until_stop(
+                    mic.stop,
+                    mic.started,
+                    Duration::from_secs(300),
+                    &mic.order,
+                    mic.chunks,
+                )
+            },
+        ))
+    });
     #[cfg(target_os = "macos")]
     let service = service.with_settings(move || {
         settings.spawn(async {
@@ -62,6 +44,170 @@ pub(super) fn service(runtime: Handle, preferences: Preferences) -> chat::Dictat
         });
     });
     service
+}
+
+pub(super) fn import(preferences: &Preferences) -> Option<chat::VoiceSettings> {
+    let p = preferences.dictation_prefs.as_ref()?;
+    Some(chat::VoiceSettings {
+        model: p.model,
+        language: p.language.clone(),
+        microphone: p.microphone.clone(),
+        microphone_order: p.microphone_order.clone(),
+        shortcut_mode: match p.shortcut_mode {
+            ShortcutMode::Auto => chat::ShortcutMode::Auto,
+            ShortcutMode::Hold => chat::ShortcutMode::Hold,
+            ShortcutMode::Toggle => chat::ShortcutMode::Toggle,
+        },
+        destination: match p.destination {
+            Destination::Off => chat::VoiceDestination::Off,
+            Destination::Local => chat::VoiceDestination::Local,
+            Destination::Compatible => chat::VoiceDestination::Compatible,
+            Destination::Cloud(provider) => chat::VoiceDestination::Cloud(provider),
+        },
+        cleanup: chat::VoiceCleanup {
+            enabled: p.cleanup.enabled,
+            custom: p.cleanup.custom,
+            instructions: p.cleanup.instructions.clone(),
+            correction_cue: p.cleanup.correction_cue.clone(),
+            model: p.cleanup.model.clone(),
+        },
+        remote_model: p.remote_model.clone(),
+        openrouter_model: p.openrouter_model.clone(),
+        silence_filtering: p.silence_filtering,
+        streaming: p.streaming,
+        remove_filler_words: p.remove_filler_words,
+        dictionary: p.dictionary.clone(),
+    })
+}
+
+fn merged(
+    base: Option<&DictationPreferences>,
+    voice: &chat::VoiceSettings,
+) -> DictationPreferences {
+    let mut p = base.cloned().unwrap_or_default();
+    p.model = voice.model;
+    p.language.clone_from(&voice.language);
+    p.microphone.clone_from(&voice.microphone);
+    p.microphone_order.clone_from(&voice.microphone_order);
+    p.shortcut_mode = match voice.shortcut_mode {
+        chat::ShortcutMode::Auto => ShortcutMode::Auto,
+        chat::ShortcutMode::Hold => ShortcutMode::Hold,
+        chat::ShortcutMode::Toggle => ShortcutMode::Toggle,
+    };
+    p.destination = match voice.destination {
+        chat::VoiceDestination::Off => Destination::Off,
+        chat::VoiceDestination::Local => Destination::Local,
+        chat::VoiceDestination::Compatible => Destination::Compatible,
+        chat::VoiceDestination::Cloud(provider) => Destination::Cloud(provider),
+    };
+    p.cleanup = Cleanup {
+        enabled: voice.cleanup.enabled,
+        custom: voice.cleanup.custom,
+        instructions: voice.cleanup.instructions.clone(),
+        correction_cue: voice.cleanup.correction_cue.clone(),
+        model: voice.cleanup.model.clone(),
+    };
+    p.remote_model.clone_from(&voice.remote_model);
+    p.openrouter_model.clone_from(&voice.openrouter_model);
+    p.silence_filtering = voice.silence_filtering;
+    p.streaming = voice.streaming;
+    p.remove_filler_words = voice.remove_filler_words;
+    p.dictionary.clone_from(&voice.dictionary);
+    p
+}
+
+pub(super) struct Devices {
+    pub(super) runtime: Handle,
+    pub(super) preferences: Arc<Preferences>,
+}
+
+fn message(event: Speech) -> String {
+    match event {
+        Speech::Denied(message) | Speech::Failed(message) => message,
+        _ => "Microphone access is unavailable.".into(),
+    }
+}
+
+impl chat::VoiceDevices for Devices {
+    fn microphones(&self) -> Result<Vec<String>, String> {
+        voice_capture::microphone_names()
+    }
+
+    fn record(
+        &self,
+        order: &[Option<String>],
+        level: &chat::MicrophoneLevel,
+        stop: mpsc::Receiver<bool>,
+    ) -> Result<chat::TestRecording, String> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.runtime.block_on(permission()).map_err(message)?;
+        let meter = sample::Meter::default();
+        let clip = std::thread::scope(|scope| {
+            let job = scope.spawn(|| sample::record(order, stop, &meter));
+            while !job.is_finished() {
+                level
+                    .elapsed_ms
+                    .store(meter.elapsed_ms.load(Relaxed), Relaxed);
+                level
+                    .peak_percent
+                    .store(meter.peak_percent.load(Relaxed), Relaxed);
+                std::thread::sleep(Duration::from_millis(45));
+            }
+            job.join()
+                .map_err(|_| "The microphone test stopped unexpectedly.".to_owned())
+        })??;
+        Ok(chat::TestRecording {
+            duration_ms: clip.duration_ms(),
+            audio: Arc::new(clip),
+        })
+    }
+
+    fn play(
+        &self,
+        recording: &chat::TestRecording,
+        stop: mpsc::Receiver<()>,
+    ) -> Result<(), String> {
+        let clip = recording
+            .audio
+            .downcast_ref::<sample::Clip>()
+            .cloned()
+            .ok_or("This recording can no longer be played.")?;
+        sample::play(clip, Arc::new(sample::Cursor::default()), stop)
+    }
+
+    fn transcribe_sample(
+        &self,
+        voice: &chat::VoiceSettings,
+        model: &str,
+    ) -> Result<String, String> {
+        let prefs = merged(self.preferences.dictation_prefs.as_ref(), voice);
+        prefs.selected_service()?;
+        self.runtime.block_on(permission()).map_err(message)?;
+        let wav = voice_capture::record_microphone_sample(
+            &prefs.ordered_microphones(),
+            Duration::from_secs(2),
+        )?;
+        let text_model = self.preferences.text_model(None, model);
+        let reply = self.runtime.block_on(prefs.transcribe(
+            wav,
+            Transcription {
+                project: None,
+                project_name: None,
+                text_model: &text_model,
+                draft: Default::default(),
+                cleanup_started: None,
+            },
+            |req| async move {
+                bruhs_core::voice_dictionary::execute(req)
+                    .await
+                    .unwrap_or_default()
+            },
+        ))?;
+        Ok(match reply.warning {
+            Some(warning) if !reply.text.trim().is_empty() => format!("{} ({warning})", reply.text),
+            _ => reply.text,
+        })
+    }
 }
 
 async fn permission() -> Result<(), Speech> {
@@ -103,7 +249,7 @@ impl Session {
         access: impl Future<Output = Result<(), Speech>> + 'static,
         capture: impl FnOnce(Microphone) -> Result<Vec<u8>, String> + Send + 'static,
     ) -> Self {
-        let preferences = settings.dictation_prefs.clone().unwrap_or_default();
+        let preferences = merged(settings.dictation_prefs.as_ref(), input.voice);
         let project = input.project.map(str::to_owned);
         let text_model = settings.text_model(input.project, input.model);
         let draft = if preferences.cleanup.enabled {

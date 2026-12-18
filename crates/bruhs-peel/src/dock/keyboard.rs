@@ -140,7 +140,7 @@ impl Shortcuts {
     }
 }
 
-fn display(raw: &str) -> String {
+pub(super) fn display(raw: &str) -> String {
     if raw.is_empty() {
         return "Unassigned".into();
     }
@@ -244,7 +244,7 @@ fn options_dots(color: Rgb) -> View<()> {
     .height(24)
 }
 
-fn section_cards() -> CardStyle {
+pub(super) fn section_cards() -> CardStyle {
     let palette = appearance::prose().palette;
     let fill = Rgb::from_hex(palette.surface[1]);
     let ink = if appearance::theme().dark {

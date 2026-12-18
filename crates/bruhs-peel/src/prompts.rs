@@ -294,20 +294,19 @@ impl Sidebar {
         self.model_controls(&mut controls, height, pane_width, reserved);
         if let Some((button, _)) = submit {
             controls.push(spacer().width(lead));
-            if let Some(voice) = self.dictation() {
+            if let Some((title, compact_title, enabled)) = self.dictation_button() {
                 use crate::chat::DictationCommand::Start;
-                let title = voice.label;
                 controls.push(
                     peel::button(
                         "dictate",
                         if native_files || pane_width >= 600. {
                             title
                         } else {
-                            voice.compact_label
+                            compact_title
                         },
                         Action::Dictate(Start(None, None)),
                     )
-                    .enabled(voice.enabled)
+                    .enabled(enabled)
                     .on_editor_selection("draft", |range| Action::Dictate(Start(Some(range), None)))
                     .control_style(peel::ControlStyle {
                         text: footer_text(),

@@ -2,6 +2,7 @@
 //! never supply an executable path, project directory or session to a turn.
 use super::{Action, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, Thread};
 mod dictation;
+mod voice;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
 pub use crate::dock::inbox::{CalendarUpdates, InboxData, InboxRequest, InboxService};
 pub use crate::dock::keyboard::KeymapFile;
@@ -9,6 +10,10 @@ pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::{About, Component};
 pub(crate) use dictation::Command as DictationCommand;
 pub use dictation::{DesktopServices, Dictation, DictationInput, Recording, Speech};
+pub use voice::{
+    Cleanup as VoiceCleanup, Destination as VoiceDestination, MicrophoneLevel, ShortcutMode,
+    TestRecording, VoiceDevices, VoiceSettings,
+};
 mod files;
 pub(crate) use files::{Attachments, FileEvent};
 pub use files::{FileStore, WindowCapture};
@@ -296,6 +301,10 @@ pub fn desktop_with_files(
     {
         sidebar.alerts.prefs = prefs;
     }
+    sidebar
+        .dock
+        .voice
+        .attach(services.voice, services.voice_devices);
     if let Some(rules) = services
         .shortcuts
         .filter(|_| sidebar.keybindings.saved().is_none())

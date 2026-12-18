@@ -61,6 +61,8 @@ struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peel_shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    peel_voice: Option<super::VoiceSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     task_view_mode: Option<bruhs_models::TaskViewMode>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     calendar_rail_hidden: bool,
@@ -206,6 +208,7 @@ impl Workspace {
             diff_collapsed: sidebar.panel.collapsed,
             editor_id: sidebar.panel.editor_id.clone(),
             peel_shortcuts: sidebar.keybindings.saved(),
+            peel_voice: sidebar.dock.voice.saved(),
             chat_width: (sidebar.layout.width != crate::details::ChatWidth::default())
                 .then_some(sidebar.layout.width),
             thread_notifications: sidebar.alerts.saved.then_some(sidebar.alerts.prefs),
@@ -372,6 +375,7 @@ impl Workspace {
                 bruhs_models::logic::keybindings::rules_from_saved(Arc::unwrap_or_clone(saved), 1);
             sidebar.keybindings = crate::dock::keyboard::Shortcuts::custom(rules);
         }
+        sidebar.dock.voice.restore(self.peel_voice);
         sidebar.dock.board.load(
             self.project_list,
             self.projects,
@@ -1164,6 +1168,46 @@ mod tests {
         assert!(
             matches!(&restored.node("task-detail-due").unwrap().control, Control::Field{value,..} if value=="2028-02-29")
         );
+    }
+
+    fn with_voice(root: &Path, imported: super::super::VoiceSettings) -> Session<Sidebar> {
+        let initial = super::super::with_setup(
+            Some(root),
+            "codex/fixture".into(),
+            |_| unreachable!(),
+            None,
+            |_| panic!("no submission expected"),
+        )
+        .unwrap();
+        let mut sidebar = open(initial, root).unwrap();
+        let devices = Arc::new(crate::dock::settings::voice::tests::Fake::default());
+        sidebar.dock.voice.attach(Some(imported), Some(devices));
+        Session::new(sidebar, 1280., 900.)
+    }
+
+    #[test]
+    fn voice_settings_reopen_and_outrank_the_desktop_profile() {
+        use super::super::{ShortcutMode, VoiceSettings};
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let desktop = VoiceSettings {
+            shortcut_mode: ShortcutMode::Toggle,
+            language: Some("de".into()),
+            ..Default::default()
+        };
+        let mut ui = with_voice(dir.path(), desktop.clone());
+        assert_eq!(ui.model().dock.voice.settings, desktop);
+        assert!(ui.input("settings", Input::Activate));
+        assert!(ui.input("settings-voice", Input::Activate));
+        assert!(ui.input("settings-voice-shortcut-mode", Input::Activate));
+        assert!(ui.input("voice-choices", Input::Open(1)));
+        drop(ui);
+        let bytes = fs::read(saved_file(dir.path())).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(saved["peel_voice"]["shortcut_mode"], "hold");
+        let ui = with_voice(dir.path(), desktop);
+        let voice = &ui.model().dock.voice.settings;
+        assert_eq!(voice.shortcut_mode, ShortcutMode::Hold);
+        assert_eq!(voice.language.as_deref(), Some("de"));
     }
 
     #[test]

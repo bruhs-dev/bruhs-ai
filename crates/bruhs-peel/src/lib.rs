@@ -7,7 +7,7 @@ mod snapshot;
 pub mod terminal;
 mod workspace_copy;
 pub use dock::library::KnowledgeStorage;
-pub use snapshot::open_snapshot;
+pub use snapshot::{open_snapshot, open_snapshot_with_voice};
 #[cfg(feature = "test-support")]
 pub use workspace_copy::open_planning_fixture;
 pub use workspace_copy::open_workspace_copy;
@@ -997,8 +997,8 @@ impl App for Sidebar {
         if self.snooze.open() || self.details_modal() || self.panel.choosing_editor() {
             return None;
         }
-        if let Some(voice) = self.dictation().filter(|voice| voice.visible()) {
-            return voice.press(shortcut, selection);
+        if self.dictation().is_some_and(chat::Dictation::visible) {
+            return self.press_dictation(shortcut, selection);
         }
         let editable = focus.is_some_and(|f| f.accepts_text);
         let focus = focus.map(|f| f.key);
@@ -1057,7 +1057,7 @@ impl App for Sidebar {
                 focus.unwrap_or(self.dock.page.focus()),
             ))),
             "voice.dictate" if matches!(focus, Some("draft" | "reply" | "dictate")) => {
-                return self.dictation()?.press(shortcut, selection);
+                return self.press_dictation(shortcut, selection);
             }
             "command.palette" => Some(Action::Navigate(navigation::Event::Open(
                 navigation::Page::Commands,

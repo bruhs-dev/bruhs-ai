@@ -1373,8 +1373,9 @@ impl Mounted {
                         NSPoint::new(x, (frame.size.height - side) * 0.5),
                         NSSize::new(side, side),
                     ));
-                    accessory.setImage(style::svg(bytes, true, size, 0, 0).as_deref());
-                    accessory.setContentTintColor(tint.as_deref());
+                    let template = !hints.as_ref().is_some_and(|s| s.preserve_svg_color);
+                    accessory.setImage(style::svg(bytes, template, size, 0, 0).as_deref());
+                    accessory.setContentTintColor(tint.as_deref().filter(|_| template));
                 } else if let Some(icon) = self.accessory.take() {
                     icon.removeFromSuperview();
                 }

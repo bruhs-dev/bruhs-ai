@@ -5,6 +5,7 @@ mod notifications;
 mod restore;
 pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
+pub(crate) mod voice;
 use super::*;
 use bruhs_models::logic::settings_search;
 use peel::{input, Rgb, TextStyle};
@@ -44,6 +45,7 @@ const KBD: u16 = 18;
 const ABOUT: u64 = 8;
 const LICENSES: u64 = 9;
 const NOTIFICATIONS: u64 = 10;
+const VOICE: u64 = 11;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -113,6 +115,7 @@ pub(super) struct Settings {
     sharing: Option<sharing::Page>,
     restoring: bool,
     notifications: Option<notifications::Page>,
+    pub(super) voice: bool,
 }
 
 impl AboutPage {
@@ -167,6 +170,7 @@ impl Settings {
         shortcuts: &keyboard::Shortcuts,
         phone: bool,
         about: bool,
+        voice: bool,
         cx: &mut Context<Action>,
     ) {
         self.expanded = true;
@@ -218,6 +222,12 @@ impl Settings {
             ),
             (INBOX, "Inbox", "Inbox", inbox.as_str()),
             (
+                VOICE,
+                voice::TITLE,
+                voice::TITLE,
+                "microphone dictation transcription whisper language dictionary cleanup filler words",
+            ),
+            (
                 SHARING,
                 sharing::TITLE,
                 sharing::TITLE,
@@ -228,6 +238,7 @@ impl Settings {
             .into_iter()
             .filter(|(id, ..)| *id != SHARING || phone)
             .filter(|(id, ..)| !matches!(*id, ABOUT | LICENSES) || about)
+            .filter(|(id, ..)| *id != VOICE || voice)
             .filter_map(|(id, title, section, keywords)| {
                 let score = settings_search::rank(&query, title, None, [section; 2], keywords)?;
                 Some((score, id, title.to_owned()))
@@ -347,6 +358,7 @@ impl Settings {
                 !inbox
                     && !archived
                     && !keyboard
+                    && !self.voice
                     && !self.diagnostics
                     && self.sharing.is_none()
                     && self.about.is_none()
@@ -359,6 +371,15 @@ impl Settings {
                 KEYBOARD,
                 keyboard,
             ));
+            if dock.voice.available() {
+                content.push(link(
+                    voice::LINK,
+                    voice::TITLE,
+                    icons::MIC,
+                    VOICE,
+                    self.voice,
+                ));
+            }
             let group = |key, title: &'static str| {
                 column([
                     spacer().height(GROUP_LABEL_TOP),
@@ -596,6 +617,7 @@ impl Sidebar {
                     &self.keybindings,
                     phone.available,
                     self.dock.about.is_some(),
+                    self.dock.voice.available(),
                     cx,
                 );
                 cx.focus(SEARCH);
@@ -609,6 +631,7 @@ impl Sidebar {
                 &self.keybindings,
                 phone.available,
                 self.dock.about.is_some(),
+                self.dock.voice.available(),
                 cx,
             ),
             Edit::Section(id) => {
@@ -619,6 +642,9 @@ impl Sidebar {
                     return;
                 }
                 if id == SHARING && !phone.available {
+                    return;
+                }
+                if id == VOICE && !self.dock.voice.available() {
                     return;
                 }
                 settings.leave_about(cx);
@@ -662,6 +688,18 @@ impl Sidebar {
                         };
                         self.dock.overlay = Overlay::Settings(origin);
                         cx.focus(notifications::LINK);
+                    }
+                    VOICE => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        *settings = Settings {
+                            voice: true,
+                            ..Default::default()
+                        };
+                        self.dock.overlay = Overlay::Settings(origin);
+                        self.dock.voice.open(cx);
+                        cx.focus(voice::LINK);
                     }
                     DIAGNOSTICS => {
                         if inbox {
@@ -785,10 +823,13 @@ impl Sidebar {
         let nav = settings.navigation(compact, &self.dock, height);
         let about = settings.about.as_ref().zip(self.dock.about.as_ref());
         let browsing = about.is_some_and(|(page, _)| page.browser.is_some());
+        let voice_page = settings.voice && self.dock.voice.available();
         let close = if let Some(back) = keyboard.and_then(keyboard::Keyboard::cancel) {
             back
         } else if alerts.is_some_and(|page| page.choosing) {
             edit(Edit::Notifications(notifications::Change::Close))
+        } else if let Some(back) = self.dock.voice.back().filter(|_| voice_page) {
+            back
         } else if sharing.is_some_and(|page| page.confirming(phone)) {
             edit(Edit::Sharing(sharing::Change::Keep))
         } else if archived && self.archive_prompt() {
@@ -817,6 +858,8 @@ impl Sidebar {
                 "Diagnostics"
             } else if alerts.is_some() {
                 notifications::TITLE
+            } else if voice_page {
+                voice::TITLE
             } else {
                 "Appearance"
             };
@@ -913,6 +956,8 @@ impl Sidebar {
                 self.dock.diagnostics.view()
             } else if let Some(page) = alerts {
                 self.notifications_page(page)
+            } else if voice_page {
+                self.voice_page()
             } else {
                 self.appearance_settings()
             };

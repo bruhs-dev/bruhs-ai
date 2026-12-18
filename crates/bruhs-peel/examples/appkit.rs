@@ -52,6 +52,9 @@ mod sharing;
 #[cfg(target_os = "macos")]
 #[path = "appkit/turn_diff.rs"]
 mod turn_diff;
+#[cfg(target_os = "macos")]
+#[path = "appkit/voice.rs"]
+mod voice;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -261,7 +264,7 @@ fn main() -> std::io::Result<()> {
             "Peel checks",
             1280,
             height,
-            bruhs_peel::open_snapshot(&snapshot)?,
+            bruhs_peel::open_snapshot_with_voice(&snapshot, voice::Microphones)?,
         );
     }
     dispatch2::DispatchQueue::main().exec_async(|| {
@@ -1386,6 +1389,7 @@ mod mac {
                     crate::chat::dictation(),
                 ))
                 .with_shortcuts(crate::chat::voice_shortcuts())
+                .with_voice(crate::chat::hold_to_talk())
                 .with_resource_sampler(|_, _| panic!("measurement without user input")),
                 |_| panic!("unexpected submission"),
             )
@@ -1910,6 +1914,9 @@ mod mac {
             if find_control(&window, &key).is_some() {
                 press(&window, &key);
                 save(&key);
+                if page == "voice" {
+                    super::voice::check(&window);
+                }
             }
         }
         press(&window, "settings-close");
