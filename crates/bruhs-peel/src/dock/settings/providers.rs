@@ -1,0 +1,703 @@
+use super::*;
+use crate::model_picker::provider_mark;
+use bruhs_models::agent::AgentProvider;
+use std::{collections::HashSet, time::Duration};
+
+pub(super) const LINK: Key = "settings-providers";
+pub(super) const TITLE: &str = "Providers";
+const CHECK: Key = "providers-check";
+const TIMER: Key = "providers-timer";
+const SAVE: Key = "providers-save";
+const REFRESH: Key = "provider-health-check";
+const ADVANCED: Key = "provider-health-advanced";
+const INTERVAL: Key = "provider-health-interval";
+const SWITCH: Key = "provider-enabled";
+const GROUP: Key = "provider-runtimes";
+const INTERVAL_LABEL: &str = "Provider health check interval (seconds)";
+const CARD_RADIUS: u16 = 14;
+const LIST_WIDTH: u16 = 220;
+const LIST_HEIGHT: u16 = 270;
+const ITEM_HEIGHT: u16 = 38;
+const ITEM_GAP: u16 = 5;
+const INSET: u16 = 8;
+const DETAIL_INSET: u16 = 16;
+const HEADING_LINE: u16 = 28;
+const FACTS_LINE: u16 = 20;
+const SWITCH_ROW: u16 = 42;
+const ADVANCED_ROW: u16 = 39;
+const INTERVAL_ROW: u16 = 72;
+const TOOLBAR: u16 = 32;
+const ICON: u16 = 12;
+const MARK_OPACITY: &str = "0.6";
+pub(crate) const DEFAULT_INTERVAL: u32 = 300;
+const LAUNCH_DELAY: Duration = Duration::from_secs(3);
+const RUNTIMES: [AgentProvider; 6] = [
+    AgentProvider::Claude,
+    AgentProvider::Codex,
+    AgentProvider::Cursor,
+    AgentProvider::Antigravity,
+    AgentProvider::Grok,
+    AgentProvider::OpenCode,
+];
+
+/// What a local check found for one built-in runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeState {
+    Ready,
+    NeedsSetup,
+    SignedOut,
+    Installed,
+    NotInstalled,
+    Disabled,
+    TimedOut,
+    Failed,
+}
+
+impl RuntimeState {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::NeedsSetup => "Needs setup",
+            Self::SignedOut => "Signed out",
+            Self::Installed => "Installed",
+            Self::NotInstalled => "Not installed",
+            Self::Disabled => "Disabled",
+            Self::TimedOut => "Check timed out",
+            Self::Failed => "Check failed",
+        }
+    }
+}
+
+/// One runtime's result from the desktop's local checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeCheck {
+    pub provider: AgentProvider,
+    pub state: RuntimeState,
+    pub version: Option<String>,
+    pub models: Option<usize>,
+}
+
+/// Desktop access to the runtime switches that new turns, model lists and
+/// sign-in checks obey, and to the same local checks as the desktop.
+pub trait RuntimeHost: Send + Sync {
+    /// Built-in runtimes switched off for this environment.
+    fn disabled(&self) -> std::io::Result<HashSet<AgentProvider>>;
+    /// Switch a built-in runtime on or off for this environment.
+    fn set_enabled(&self, provider: AgentProvider, enabled: bool) -> std::io::Result<()>;
+    /// Probe every built-in runtime. Runs on a worker and may block.
+    fn check(&self) -> Vec<RuntimeCheck>;
+}
+
+impl crate::chat::DesktopServices {
+    /// Show Providers in Settings and keep runtime checks on a schedule.
+    #[must_use]
+    pub fn with_runtimes(mut self, host: impl RuntimeHost + 'static) -> Self {
+        self.runtimes = Some(Arc::new(host));
+        self
+    }
+}
+
+pub(crate) fn normalize(seconds: u32) -> u32 {
+    if seconds == 0 {
+        0
+    } else {
+        seconds.clamp(30, 86_400)
+    }
+}
+
+pub(crate) struct Checked {
+    disabled: Result<HashSet<AgentProvider>, String>,
+    rows: Vec<RuntimeCheck>,
+}
+
+#[derive(Clone)]
+pub(crate) enum Change {
+    Check,
+    Tick,
+    Checked(Arc<Checked>),
+    Select(AgentProvider),
+    Toggle(Option<bool>),
+    Saved(AgentProvider, bool, Result<(), String>),
+    Advanced,
+    Draft(String),
+    Commit,
+}
+
+fn change(event: Change) -> Action {
+    action(Event::Runtimes(event))
+}
+
+pub(crate) struct Runtimes {
+    pub(crate) host: Option<Arc<dyn RuntimeHost>>,
+    pub(crate) disabled: HashSet<AgentProvider>,
+    pub(crate) interval: u32,
+    checks: Vec<RuntimeCheck>,
+    checked: bool,
+    checking: bool,
+    saving: bool,
+    error: Option<String>,
+    selected: AgentProvider,
+    advanced: bool,
+    draft: String,
+}
+
+impl Default for Runtimes {
+    fn default() -> Self {
+        Self {
+            host: None,
+            disabled: HashSet::new(),
+            interval: DEFAULT_INTERVAL,
+            checks: Vec::new(),
+            checked: false,
+            checking: false,
+            saving: false,
+            error: None,
+            selected: AgentProvider::Claude,
+            advanced: false,
+            draft: DEFAULT_INTERVAL.to_string(),
+        }
+    }
+}
+
+fn select_key(provider: AgentProvider) -> Key {
+    match provider {
+        AgentProvider::Claude => "provider-select-claude",
+        AgentProvider::Codex => "provider-select-codex",
+        AgentProvider::Cursor => "provider-select-cursor",
+        AgentProvider::Antigravity => "provider-select-antigravity",
+        AgentProvider::Grok => "provider-select-grok",
+        AgentProvider::OpenCode => "provider-select-opencode",
+        AgentProvider::Acp => "provider-select-acp",
+    }
+}
+
+impl Runtimes {
+    pub(crate) fn available(&self) -> bool {
+        self.host.is_some()
+    }
+
+    pub(crate) fn set_interval(&mut self, seconds: u32) {
+        self.interval = normalize(seconds);
+        self.draft = self.interval.to_string();
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn seed(&mut self, host: Arc<dyn RuntimeHost>) {
+        self.disabled = host.disabled().unwrap_or_default();
+        self.checks = host.check();
+        self.checked = true;
+        self.host = Some(host);
+    }
+
+    pub(crate) fn enabled(&self, provider: AgentProvider) -> bool {
+        !self.disabled.contains(&provider)
+    }
+
+    fn state(&self, provider: AgentProvider) -> Option<RuntimeState> {
+        if !self.enabled(provider) {
+            return Some(RuntimeState::Disabled);
+        }
+        self.checks
+            .iter()
+            .find(|row| row.provider == provider && row.state != RuntimeState::Disabled)
+            .map(|row| row.state)
+    }
+
+    pub(super) fn check(&mut self, cx: &mut Context<Action>) {
+        let Some(host) = self.host.clone() else {
+            return;
+        };
+        if self.checking || self.saving {
+            return;
+        }
+        self.checking = true;
+        cx.latest(CHECK, move || {
+            let disabled = host.disabled().map_err(|error| error.to_string());
+            change(Change::Checked(Arc::new(Checked {
+                disabled,
+                rows: host.check(),
+            })))
+        });
+    }
+
+    pub(crate) fn arm(&self, cx: &mut Context<Action>) {
+        cx.cancel(TIMER);
+        if self.host.is_some() && self.interval > 0 {
+            cx.after(
+                TIMER,
+                Duration::from_secs(u64::from(self.interval)),
+                change(Change::Tick),
+            );
+        }
+    }
+
+    fn facts(&self, provider: AgentProvider) -> Vec<(String, Option<Rgb>)> {
+        let dark = appearance::theme().dark;
+        let mut facts = Vec::new();
+        let state = self
+            .state(provider)
+            .or_else(|| (!self.checking && self.checked).then_some(RuntimeState::Failed));
+        if let Some(state) = state {
+            let tone = match state {
+                RuntimeState::Failed => Some(if dark {
+                    bruhs_ui::tokens::LYCHEE_300_DARK
+                } else {
+                    0xa3261f
+                }),
+                RuntimeState::TimedOut | RuntimeState::SignedOut => Some(if dark {
+                    bruhs_ui::tokens::DURIAN_300_DARK
+                } else {
+                    0x7f5707
+                }),
+                _ => None,
+            };
+            facts.push((state.label().to_owned(), tone.map(Rgb::from_hex)));
+        } else if !self.checked {
+            facts.push(("Not checked".to_owned(), None));
+        }
+        let row = self.checks.iter().find(|row| row.provider == provider);
+        if let Some(version) = row.and_then(|row| row.version.as_deref()) {
+            facts.push((format!("Version {version}"), None));
+        }
+        if let Some(count) = row
+            .filter(|_| self.enabled(provider))
+            .and_then(|row| row.models)
+        {
+            let noun = if count == 1 { "model" } else { "models" };
+            facts.push((format!("{count} {noun}"), None));
+        }
+        facts
+    }
+
+    pub(super) fn view(&self, width: f64) -> View<Action> {
+        let theme = appearance::theme();
+        let palette = appearance::prose().palette;
+        let controls = appearance::controls();
+        let surface = theme.window;
+        let ink = |step: usize| Rgb::from_hex(palette.text[step]);
+        let title = if self.checking {
+            "Checking…"
+        } else {
+            "Refresh"
+        };
+        let refresh = controls
+            .small_button(
+                REFRESH,
+                title,
+                Some(appearance::icon(icons::REFRESH, "").bytes),
+                change(Change::Check),
+                bruhs_ui::controls::ButtonStyle::Outline,
+                surface,
+            )
+            .enabled(!self.checking && !self.saving);
+        let scope = label("providers-scope", "This environment").control_style(ControlStyle {
+            text: TextStyle {
+                size: 14,
+                foreground: Some(ink(0)),
+                ..theme.body
+            },
+            ..Default::default()
+        });
+        let toolbar = row([
+            column([spacer().height(8), scope]).gap(0).padding_xy(9, 0),
+            refresh,
+        ])
+        .center_items()
+        .gap(8)
+        .height(TOOLBAR);
+        let fill = Rgb::from_hex(palette.surface[1]);
+        let white = if theme.dark {
+            Rgb(255, 255, 255)
+        } else {
+            Rgb(0, 0, 0)
+        };
+        let ring = bruhs_ui::controls::overlay(fill, white, 5);
+        let rule = bruhs_ui::controls::overlay(fill, Rgb::from_hex(palette.surface[2]), 70);
+        let items = RUNTIMES.map(|provider| {
+            let name = provider.label();
+            let selected = provider == self.selected;
+            let spoken = match self.state(provider) {
+                Some(state) => format!("{name}, {}", state.label()),
+                None => name.to_owned(),
+            };
+            let item = button(select_key(provider), name, change(Change::Select(provider)))
+                .height(ITEM_HEIGHT)
+                .focus_group(GROUP)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        font: appearance::medium(),
+                        size: 14,
+                        foreground: Some(ink(0)),
+                        ..theme.body
+                    },
+                    leading: true,
+                    svg: Some(muted_mark(provider, ink(0))),
+                    preserve_svg_color: true,
+                    svg_size: Some(ICON),
+                    svg_spacing: 10,
+                    text_padding: Some((10, 0)),
+                    accessibility_label: Some(spoken),
+                    ..Default::default()
+                });
+            if selected {
+                item.background(theme.selection).corner_radius(8)
+            } else {
+                item
+            }
+        });
+        let list = column(items)
+            .gap(ITEM_GAP)
+            .padding(INSET)
+            .width(LIST_WIDTH - 1);
+        let provider = self.selected;
+        let enabled = self.enabled(provider);
+        let heading = label("provider-title", provider.label())
+            .height(HEADING_LINE)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    font: appearance::medium(),
+                    size: 18,
+                    foreground: Some(ink(0)),
+                    ..theme.body
+                },
+                ..Default::default()
+            });
+        let facts = self.facts(provider);
+        let mut detail = vec![spacer().height(DETAIL_INSET + 3), heading];
+        if !facts.is_empty() {
+            let small = TextStyle {
+                size: 14,
+                foreground: Some(ink(3)),
+                ..theme.body
+            };
+            detail.push(spacer().height(4));
+            detail.push(
+                row(facts.into_iter().zip(FACT_KEYS).map(|((text, tone), key)| {
+                    let width = u16::try_from(text.chars().count())
+                        .unwrap_or(u16::MAX / 9)
+                        .saturating_mul(9)
+                        .saturating_add(8);
+                    label(key, text)
+                        .control_style(ControlStyle {
+                            text: TextStyle {
+                                foreground: tone.or(small.foreground),
+                                ..small
+                            },
+                            ..Default::default()
+                        })
+                        .width(width)
+                }))
+                .gap(12)
+                .height(FACTS_LINE),
+            );
+        }
+        let switch = Rows::new([Item::new(0, "Enabled")
+            .switch(enabled)
+            .check_label(format!("Enable {}", provider.label()))
+            .indent(6)])
+        .expect("one switch row");
+        detail.push(spacer().height(12));
+        detail.push(
+            list_box(SWITCH, "Enabled", switch, |_| change(Change::Toggle(None)))
+                .on_check(|_, on| change(Change::Toggle(Some(on))))
+                .without_default_selection()
+                .background(fill)
+                .height(SWITCH_ROW),
+        );
+        detail.push(spacer());
+        let detail = column(detail).gap(0).padding_xy(DETAIL_INSET - 2, 0);
+        let divider = spacer().width(1).background(rule);
+        let chevron = if self.advanced {
+            icons::CHEVRON_DOWN
+        } else {
+            icons::CHEVRON_RIGHT
+        };
+        let advanced = button(ADVANCED, "Advanced", change(Change::Advanced))
+            .height(ADVANCED_ROW)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    font: appearance::medium(),
+                    foreground: Some(ink(0)),
+                    ..theme.body
+                },
+                leading: true,
+                svg: Some(appearance::icon(chevron, "").bytes),
+                svg_size: Some(ICON),
+                svg_spacing: 10,
+                text_padding: Some((15, 0)),
+                accessibility_label: Some(
+                    if self.advanced {
+                        "Hide advanced provider settings"
+                    } else {
+                        "Show advanced provider settings"
+                    }
+                    .to_owned(),
+                ),
+                ..Default::default()
+            });
+        let mut card = vec![
+            row([list, divider, detail]).gap(0).height(LIST_HEIGHT),
+            spacer().height(1).background(rule),
+            advanced,
+        ];
+        let mut height = LIST_HEIGHT + 1 + ADVANCED_ROW;
+        if self.advanced {
+            let field = input(INTERVAL, INTERVAL_LABEL, &self.draft, |text| {
+                change(Change::Draft(text))
+            })
+            .on_submit(change(Change::Commit))
+            .on_blur(change(Change::Commit))
+            .height(32)
+            .width(96)
+            .control_style(ControlStyle {
+                text_padding: Some((10, 8)),
+                ..appearance::field_style(false, Some(fill))
+            });
+            let narrow = width < 520.;
+            let hint = label(
+                "provider-health-interval-hint",
+                "Enter 30 to 86400 seconds between checks. Set 0 to turn off scheduled checks.",
+            )
+            .control_style(ControlStyle {
+                wrap_label: true,
+                text: TextStyle {
+                    size: 12,
+                    foreground: Some(ink(3)),
+                    ..theme.body
+                },
+                ..Default::default()
+            })
+            .height(if narrow { 48 } else { 32 });
+            let text = column([
+                label("provider-health-interval-label", INTERVAL_LABEL)
+                    .height(20)
+                    .control_style(ControlStyle {
+                        text: TextStyle {
+                            foreground: Some(ink(0)),
+                            ..theme.body
+                        },
+                        ..Default::default()
+                    }),
+                hint,
+            ])
+            .gap(2);
+            card.push(spacer().height(1).background(rule));
+            card.push(
+                row([text, column([spacer().height(4), field]).gap(0).width(96)])
+                    .gap(12)
+                    .padding_xy(16, 8)
+                    .height(INTERVAL_ROW + if narrow { 16 } else { 0 }),
+            );
+            height += 1 + INTERVAL_ROW + if narrow { 16 } else { 0 };
+        }
+        let card = column([column(card)
+            .gap(0)
+            .background(fill)
+            .corner_radius(CARD_RADIUS - 1)])
+        .gap(0)
+        .padding(1)
+        .background(ring)
+        .corner_radius(CARD_RADIUS)
+        .height(height + 2);
+        let mut page = vec![toolbar];
+        if let Some(error) = &self.error {
+            let dark = theme.dark;
+            page.push(
+                label("provider-error", error.as_str())
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        text: TextStyle {
+                            size: 13,
+                            foreground: Some(Rgb::from_hex(if dark {
+                                bruhs_ui::tokens::LYCHEE_300_DARK
+                            } else {
+                                0xa3261f
+                            })),
+                            ..theme.body
+                        },
+                        ..Default::default()
+                    })
+                    .height(36),
+            );
+        }
+        page.push(card);
+        page.push(spacer());
+        column(page).gap(8)
+    }
+}
+
+const FACT_KEYS: [Key; 3] = ["provider-state", "provider-version", "provider-models"];
+
+fn muted_mark(provider: AgentProvider, ink: Rgb) -> &'static [u8] {
+    use std::cell::RefCell;
+    thread_local! {
+        static MARKS: RefCell<Vec<(AgentProvider, Rgb, &'static [u8])>> = const { RefCell::new(Vec::new()) };
+    }
+    MARKS.with_borrow_mut(|cache| {
+        if let Some(&(_, _, bytes)) = cache
+            .iter()
+            .find(|(mark, color, _)| *mark == provider && *color == ink)
+        {
+            return bytes;
+        }
+        let bytes: &'static [u8] = Box::leak(
+            tint(provider_mark(provider).bytes, ink)
+                .into_bytes()
+                .into_boxed_slice(),
+        );
+        cache.push((provider, ink, bytes));
+        bytes
+    })
+}
+
+fn tint(svg: &[u8], ink: Rgb) -> String {
+    let Rgb(r, g, b) = ink;
+    let hex = format!("#{r:02X}{g:02X}{b:02X}");
+    let source = String::from_utf8_lossy(svg);
+    let mut out = String::with_capacity(source.len() + 32);
+    let mut rest = source.as_ref();
+    while let Some(at) = rest.find("fill=\"") {
+        let (head, tail) = rest.split_at(at + 6);
+        out.push_str(head);
+        let end = tail.find('"').unwrap_or(tail.len());
+        let value = &tail[..end];
+        out.push_str(if value == "none" { value } else { &hex });
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out.replacen("<g ", &format!("<g opacity=\"{MARK_OPACITY}\" "), 1)
+}
+
+impl Sidebar {
+    pub(super) fn open_providers(&mut self, origin: Key, cx: &mut Context<Action>) {
+        self.dock.settings = Settings {
+            providers: true,
+            ..Default::default()
+        };
+        self.dock.overlay = Overlay::Settings(origin);
+        self.dock.runtimes.check(cx);
+        cx.focus(LINK);
+    }
+
+    pub(crate) fn start_runtime_checks(&mut self, cx: &mut Context<Action>) {
+        if self.dock.runtimes.host.is_some() && self.dock.runtimes.interval > 0 {
+            cx.after(TIMER, LAUNCH_DELAY, change(Change::Tick));
+        }
+    }
+
+    fn live_provider(&self) -> Option<AgentProvider> {
+        self.live
+            .as_ref()
+            .map(|_| AgentProvider::for_model(&self.models.initial.id))
+    }
+
+    fn recheck_account(&mut self, provider: AgentProvider, cx: &mut Context<Action>) {
+        if self.live_provider() == Some(provider) {
+            self.setup_event(
+                crate::chat::SetupEvent::Start(crate::chat::AccountOperation::Recheck),
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn runtime_event(&mut self, event: Change, cx: &mut Context<Action>) {
+        let runtimes = &mut self.dock.runtimes;
+        let Some(host) = runtimes.host.clone() else {
+            return;
+        };
+        match event {
+            Change::Check => runtimes.check(cx),
+            Change::Tick => {
+                runtimes.check(cx);
+                runtimes.arm(cx);
+            }
+            Change::Checked(result) => {
+                if !runtimes.checking {
+                    return;
+                }
+                runtimes.checking = false;
+                runtimes.checked = true;
+                runtimes.checks.clone_from(&result.rows);
+                match &result.disabled {
+                    Ok(disabled) => {
+                        let live = self
+                            .live
+                            .as_ref()
+                            .map(|_| AgentProvider::for_model(&self.models.initial.id));
+                        let changed = live.filter(|provider| {
+                            runtimes.disabled.contains(provider) != disabled.contains(provider)
+                        });
+                        runtimes.disabled.clone_from(disabled);
+                        runtimes.error = None;
+                        if let Some(provider) = changed {
+                            self.recheck_account(provider, cx);
+                        }
+                    }
+                    Err(error) => {
+                        runtimes.error = Some(format!("Could not read provider settings: {error}"));
+                    }
+                }
+            }
+            Change::Select(provider) => {
+                if RUNTIMES.contains(&provider) {
+                    runtimes.selected = provider;
+                }
+            }
+            Change::Toggle(desired) => {
+                let provider = runtimes.selected;
+                let enabled = runtimes.enabled(provider);
+                let next = desired.unwrap_or(!enabled);
+                if runtimes.saving || next == enabled {
+                    return;
+                }
+                runtimes.saving = true;
+                runtimes.checking = false;
+                cx.cancel(CHECK);
+                cx.latest(SAVE, move || {
+                    let result = host
+                        .set_enabled(provider, next)
+                        .map_err(|error| format!("Could not change provider settings: {error}"));
+                    change(Change::Saved(provider, next, result))
+                });
+            }
+            Change::Saved(provider, enabled, result) => {
+                if !runtimes.saving {
+                    return;
+                }
+                runtimes.saving = false;
+                match result {
+                    Ok(()) => {
+                        if enabled {
+                            runtimes.disabled.remove(&provider);
+                        } else {
+                            runtimes.disabled.insert(provider);
+                        }
+                        runtimes.error = None;
+                    }
+                    Err(error) => runtimes.error = Some(error),
+                }
+                runtimes.check(cx);
+                self.recheck_account(provider, cx);
+            }
+            Change::Advanced => runtimes.advanced = !runtimes.advanced,
+            Change::Draft(text) => runtimes.draft = text,
+            Change::Commit => {
+                let next = runtimes
+                    .draft
+                    .trim()
+                    .parse::<u32>()
+                    .map_or(runtimes.interval, normalize);
+                runtimes.draft = next.to_string();
+                if next != runtimes.interval {
+                    runtimes.interval = next;
+                    runtimes.arm(cx);
+                    self.schedule_checkpoint(cx, false);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "providers_tests.rs"]
+mod tests;

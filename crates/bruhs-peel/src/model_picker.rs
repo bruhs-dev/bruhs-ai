@@ -175,6 +175,7 @@ impl Picker {
         selection: &Selection,
         favorites: &BTreeSet<String>,
         provider: Option<AgentProvider>,
+        hidden: &std::collections::HashSet<AgentProvider>,
         cx: &mut Context<Action>,
     ) {
         let Some(catalog) = &self.catalog else { return };
@@ -189,6 +190,7 @@ impl Picker {
             .iter()
             .filter(|m| {
                 provider.is_none_or(|p| m.provider == p && AgentProvider::for_model(&m.id) == p)
+                    && !hidden.contains(&m.provider)
             })
             .map(|m| ModelChoice {
                 id: m.id.clone(),
@@ -197,7 +199,8 @@ impl Picker {
             })
             .collect();
         let custom = custom_model_match(&self.query, current, &models)
-            .filter(|id| provider.is_none_or(|p| AgentProvider::for_model(id) == p));
+            .filter(|id| provider.is_none_or(|p| AgentProvider::for_model(id) == p))
+            .filter(|id| !hidden.contains(&AgentProvider::for_model(id)));
         let mut disclosure = false;
         if self.query.trim().is_empty() {
             let legacy: std::collections::HashSet<_> = catalog
@@ -423,7 +426,12 @@ impl Sidebar {
             .live
             .as_ref()
             .map(|_| AgentProvider::for_model(&models.initial.id));
-        picker.refresh(selection, &models.favorites, provider, cx);
+        let hidden = if models.load.is_some() {
+            &std::collections::HashSet::new()
+        } else {
+            &self.dock.runtimes.disabled
+        };
+        picker.refresh(selection, &models.favorites, provider, hidden, cx);
         if let Some(i) = chosen {
             cx.select("model-options", picker.options.items()[i].id);
         }

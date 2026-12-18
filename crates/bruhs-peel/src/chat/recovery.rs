@@ -64,6 +64,8 @@ struct Workspace {
     peel_voice: Option<super::VoiceSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task_view_mode: Option<bruhs_models::TaskViewMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    health_interval: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     calendar_rail_hidden: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -215,6 +217,9 @@ impl Workspace {
             task_view_mode: (sidebar.dock.board.mode() == bruhs_models::TaskViewMode::Board)
                 .then_some(bruhs_models::TaskViewMode::Board),
             calendar_rail_hidden: sidebar.dock.agenda.rail_hidden,
+            health_interval: (sidebar.dock.runtimes.interval
+                != crate::dock::settings::providers::DEFAULT_INTERVAL)
+                .then_some(sidebar.dock.runtimes.interval),
             projects: sidebar.dock.board.saved_projects(),
             project_list: sidebar.dock.board.checkouts(),
             work_items: sidebar.dock.board.items.clone(),
@@ -384,6 +389,9 @@ impl Workspace {
                 .unwrap_or(bruhs_models::TaskViewMode::List),
         )?;
         sidebar.dock.agenda.rail_hidden = self.calendar_rail_hidden;
+        if let Some(seconds) = self.health_interval {
+            sidebar.dock.runtimes.set_interval(seconds);
+        }
         sidebar.dock.agenda.events = self.calendar_events;
         sidebar.dock.agenda.google_events = self.google_events;
         sidebar
@@ -1766,5 +1774,51 @@ mod tests {
         }
         fs::write(&file, bytes).unwrap();
         assert!(window(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn provider_health_interval_survives_restart_and_old_checkpoints_load() {
+        use crate::chat::{RuntimeCheck, RuntimeHost};
+        use crate::dock::settings::providers::{Change, DEFAULT_INTERVAL};
+        struct Host;
+        impl RuntimeHost for Host {
+            fn disabled(&self) -> io::Result<std::collections::HashSet<AgentProvider>> {
+                Ok(Default::default())
+            }
+            fn set_enabled(&self, _: AgentProvider, _: bool) -> io::Result<()> {
+                Ok(())
+            }
+            fn check(&self) -> Vec<RuntimeCheck> {
+                Vec::new()
+            }
+        }
+        let interval = |ui: &Session<Sidebar>| ui.model().dock.runtimes.interval;
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let initial = super::super::with_setup(
+            Some(dir.path()),
+            "codex/fixture".into(),
+            |_| unreachable!(),
+            None,
+            |_| panic!("no submission expected"),
+        )
+        .unwrap();
+        let mut sidebar = open(initial, dir.path()).unwrap();
+        sidebar.dock.runtimes.host = Some(Arc::new(Host));
+        let mut ui = Session::new(sidebar, 1280., 740.);
+        assert_eq!(interval(&ui), DEFAULT_INTERVAL);
+        let runtimes = |change| Action::Dock(crate::dock::Event::Runtimes(change));
+        ui.dispatch(runtimes(Change::Draft("600".into())));
+        ui.dispatch(runtimes(Change::Commit));
+        drop(ui);
+        let ui = window(dir.path()).unwrap();
+        assert_eq!(interval(&ui), 600);
+        drop(ui);
+        let file = saved_file(dir.path());
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved["health_interval"], 600);
+        saved.as_object_mut().unwrap().remove("health_interval");
+        fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(interval(&window(dir.path()).unwrap()), DEFAULT_INTERVAL);
     }
 }

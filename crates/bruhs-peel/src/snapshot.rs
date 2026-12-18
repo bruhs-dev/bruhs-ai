@@ -48,6 +48,7 @@ struct Workspace {
     #[serde(default)]
     google_events: Vec<bruhs_models::CalendarEvent>,
     chat_width: Option<super::details::ChatWidth>,
+    health_interval: Option<u32>,
     #[serde(default)]
     thread_notifications: Option<serde_json::Value>,
     dictation_prefs: Option<serde_json::Value>,
@@ -768,6 +769,19 @@ fn open_snapshot_model(path: &Path) -> io::Result<Sidebar> {
     decode(&fs::read(path)?, EpochMs::now())
 }
 
+/// [`open_snapshot_with_voice`] with a runtime host whose first check has finished.
+#[cfg(feature = "test-support")]
+pub fn open_snapshot_with_runtimes(
+    path: &Path,
+    devices: impl crate::chat::VoiceDevices + 'static,
+    host: impl crate::chat::RuntimeHost + 'static,
+) -> io::Result<impl App> {
+    let mut model = open_snapshot_model(path)?;
+    model.dock.voice.attach(None, Some(Arc::new(devices)));
+    model.dock.runtimes.seed(Arc::new(host));
+    Ok(model)
+}
+
 pub(super) fn decode(bytes: &[u8], now: EpochMs) -> io::Result<Sidebar> {
     decode_with_metadata(bytes, now).map(|(model, _)| model)
 }
@@ -801,6 +815,7 @@ pub(super) fn decode_with_metadata(
         chat_width,
         thread_notifications,
         dictation_prefs,
+        health_interval,
         hidden_inline_thread_details,
         current_model,
         active_thread_id,
@@ -969,6 +984,9 @@ pub(super) fn decode_with_metadata(
         dictation_prefs.and_then(|value| serde_json::from_value(value).ok()),
         None,
     );
+    if let Some(seconds) = health_interval {
+        sidebar.dock.runtimes.set_interval(seconds);
+    }
     sidebar.layout.hidden = hidden_inline_thread_details
         .into_iter()
         .filter(|id| sidebar.threads.contains_key(id))

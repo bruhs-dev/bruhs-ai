@@ -1,0 +1,367 @@
+use super::*;
+use peel::{Control, Input, Session, Shortcut};
+use std::sync::Mutex;
+
+#[derive(Default)]
+pub(crate) struct Host {
+    pub(crate) disabled: Mutex<HashSet<AgentProvider>>,
+    pub(crate) writes: Mutex<Vec<(AgentProvider, bool)>>,
+    pub(crate) checks: Mutex<usize>,
+    pub(crate) fail: bool,
+}
+
+impl RuntimeHost for Host {
+    fn disabled(&self) -> std::io::Result<HashSet<AgentProvider>> {
+        if self.fail {
+            return Err(std::io::Error::other("denied"));
+        }
+        Ok(self.disabled.lock().unwrap().clone())
+    }
+
+    fn set_enabled(&self, provider: AgentProvider, enabled: bool) -> std::io::Result<()> {
+        if self.fail {
+            return Err(std::io::Error::other("read-only"));
+        }
+        self.writes.lock().unwrap().push((provider, enabled));
+        if enabled {
+            self.disabled.lock().unwrap().remove(&provider);
+        } else {
+            self.disabled.lock().unwrap().insert(provider);
+        }
+        Ok(())
+    }
+
+    fn check(&self) -> Vec<RuntimeCheck> {
+        *self.checks.lock().unwrap() += 1;
+        let disabled = self.disabled.lock().unwrap();
+        RUNTIMES
+            .into_iter()
+            .map(|provider| RuntimeCheck {
+                provider,
+                state: if disabled.contains(&provider) {
+                    RuntimeState::Disabled
+                } else if provider == AgentProvider::Codex {
+                    RuntimeState::SignedOut
+                } else {
+                    RuntimeState::Ready
+                },
+                version: (provider == AgentProvider::Claude).then(|| "2.1.0".to_owned()),
+                models: (provider == AgentProvider::Claude).then_some(3),
+            })
+            .collect()
+    }
+}
+
+fn window(host: &Arc<Host>) -> Session<Sidebar> {
+    let mut model = Sidebar::fixture();
+    model.dock.runtimes.host = Some(host.clone());
+    Session::new(model, 1100., 820.)
+}
+
+fn run(ui: &mut Session<Sidebar>) {
+    for request in ui.take_requests() {
+        if request.delay().is_none() {
+            if let Some(done) = request.run() {
+                assert!(ui.complete(done));
+            }
+        }
+    }
+}
+
+fn open(host: &Arc<Host>) -> Session<Sidebar> {
+    let mut ui = window(host);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    assert_eq!(ui.node("dock-title").unwrap().control.name(), TITLE);
+    ui
+}
+
+fn title(ui: &Session<Sidebar>, key: &str) -> String {
+    ui.node(key).unwrap().control.name().to_string()
+}
+
+fn switch(ui: &Session<Sidebar>) -> bool {
+    let Control::List { rows, .. } = &ui.node(SWITCH).unwrap().control else {
+        panic!("expected the Enabled switch")
+    };
+    rows.items()[0].checked.expect("switch state")
+}
+
+#[test]
+fn providers_page_needs_a_desktop_host_and_sits_first_under_agents() {
+    let mut plain = Session::new(Sidebar::fixture(), 1100., 820.);
+    assert!(plain.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(plain.node(LINK).is_none() && plain.node("settings-agents").is_none());
+    let host = Arc::new(Host::default());
+    let ui = window(&host);
+    let mut ui = ui;
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    let y = |key| ui.node(key).unwrap().bounds.y;
+    assert!(y(keyboard::LINK) < y("settings-agents"));
+    assert!(y("settings-agents") < y(LINK));
+    assert!(y(LINK) < y("settings-connections"));
+    assert_eq!(*host.checks.lock().unwrap(), 0);
+    let tick = ui
+        .take_requests()
+        .into_iter()
+        .find(|request| request.delay() == Some(LAUNCH_DELAY))
+        .expect("a check scheduled after launch");
+    assert!(ui.complete(tick.run().unwrap()));
+    let requests = ui.take_requests();
+    assert!(requests
+        .iter()
+        .any(|request| request.delay() == Some(Duration::from_secs(300))));
+    for request in requests {
+        if request.delay().is_none() {
+            assert!(ui.complete(request.run().unwrap()));
+        }
+    }
+    assert_eq!(*host.checks.lock().unwrap(), 1, "a check runs after launch");
+}
+
+#[test]
+fn providers_page_shows_the_real_check_state_and_refreshes_on_request() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    assert_eq!(ui.take_focus(), Some(LINK));
+    assert_eq!(title(&ui, REFRESH), "Checking…");
+    assert!(matches!(
+        ui.node(REFRESH).unwrap().control,
+        Control::Button { enabled: false, .. }
+    ));
+    run(&mut ui);
+    assert_eq!(*host.checks.lock().unwrap(), 1);
+    assert_eq!(title(&ui, REFRESH), "Refresh");
+    assert_eq!(title(&ui, "provider-title"), "Claude Code");
+    assert_eq!(title(&ui, "provider-state"), "Ready");
+    assert_eq!(title(&ui, "provider-version"), "Version 2.1.0");
+    assert_eq!(title(&ui, "provider-models"), "3 models");
+    assert!(switch(&ui));
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert_eq!(title(&ui, "provider-title"), "Codex");
+    assert_eq!(title(&ui, "provider-state"), "Signed out");
+    assert!(ui.node("provider-version").is_none());
+    assert!(ui.input(REFRESH, Input::Activate));
+    assert_eq!(title(&ui, REFRESH), "Checking…");
+    run(&mut ui);
+    assert_eq!(*host.checks.lock().unwrap(), 2);
+    for key in [
+        "provider-select-claude",
+        "provider-select-codex",
+        "provider-select-cursor",
+        "provider-select-antigravity",
+        "provider-select-grok",
+        "provider-select-opencode",
+    ] {
+        assert!(ui.node(key).is_some(), "missing {key}");
+    }
+    assert!(ui.input("provider-select-codex", Input::Down));
+    assert_eq!(ui.take_focus(), Some("provider-select-cursor"));
+}
+
+#[test]
+fn providers_switch_writes_the_host_and_hides_the_runtime_from_the_model_picker() {
+    let host = Arc::new(Host::default());
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert!(ui.input(SWITCH, Input::Check(0, false)));
+    run(&mut ui);
+    assert_eq!(
+        *host.writes.lock().unwrap(),
+        [(AgentProvider::Codex, false)]
+    );
+    assert!(!switch(&ui));
+    run(&mut ui);
+    assert_eq!(title(&ui, "provider-state"), "Disabled");
+    assert!(ui
+        .model()
+        .dock
+        .runtimes
+        .disabled
+        .contains(&AgentProvider::Codex));
+    assert!(ui.input("settings-close", Input::Activate));
+    ui.dispatch(crate::model_picker::open(false));
+    let offered = |ui: &Session<Sidebar>| {
+        let Control::List { rows, .. } = &ui.node("models").unwrap().control else {
+            panic!("expected the model list")
+        };
+        rows.items()
+            .iter()
+            .filter_map(|item| item.detail.as_deref().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let listed = offered(&ui);
+    assert!(listed.iter().any(|runtime| runtime == "Anthropic"));
+    assert!(
+        listed.iter().all(|runtime| runtime != "OpenAI Codex"),
+        "{listed:?}"
+    );
+    assert!(ui.dismiss_dialog());
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    run(&mut ui);
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert!(ui.input(SWITCH, Input::Open(0)));
+    run(&mut ui);
+    run(&mut ui);
+    assert!(switch(&ui));
+    assert!(ui.input("settings-close", Input::Activate));
+    ui.dispatch(crate::model_picker::open(false));
+    assert!(offered(&ui).iter().any(|runtime| runtime == "OpenAI Codex"));
+}
+
+#[test]
+fn providers_failed_writes_keep_the_switch_and_say_why() {
+    let host = Arc::new(Host {
+        fail: true,
+        ..Host::default()
+    });
+    let mut ui = open(&host);
+    run(&mut ui);
+    assert!(title(&ui, "provider-error").contains("Could not read provider settings"));
+    assert!(ui.input(SWITCH, Input::Check(0, false)));
+    run(&mut ui);
+    assert!(switch(&ui));
+    assert!(title(&ui, "provider-error").contains("Could not change provider settings"));
+}
+
+#[test]
+fn providers_interval_clamps_reschedules_and_turns_off() {
+    let host = Arc::new(Host::default());
+    let mut ui = window(&host);
+    let delays = |ui: &mut Session<Sidebar>| {
+        let mut delays = Vec::new();
+        for request in ui.take_requests() {
+            match request.delay() {
+                Some(delay) => delays.push(delay),
+                None => {
+                    if let Some(done) = request.run() {
+                        assert!(ui.complete(done));
+                    }
+                }
+            }
+        }
+        delays
+    };
+    assert!(delays(&mut ui).contains(&LAUNCH_DELAY));
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    run(&mut ui);
+    assert!(ui.node(INTERVAL).is_none());
+    assert!(ui.input(ADVANCED, Input::Activate));
+    for (typed, saved) in [("5", 30), ("90000", 86_400), ("soon", 86_400), ("0", 0)] {
+        assert!(ui.input(INTERVAL, Input::Edit(typed.into())));
+        assert!(ui.input(INTERVAL, Input::Activate));
+        assert_eq!(ui.model().dock.runtimes.interval, saved);
+        let Control::Field { value, .. } = &ui.node(INTERVAL).unwrap().control else {
+            panic!("expected the interval field")
+        };
+        assert_eq!(value, &saved.to_string());
+    }
+    assert!(ui.input(INTERVAL, Input::Edit("45".into())));
+    assert!(ui.input(INTERVAL, Input::Activate));
+    assert!(delays(&mut ui).contains(&Duration::from_secs(45)));
+    ui.dispatch(change(Change::Tick));
+    let requests = ui.take_requests();
+    assert!(requests
+        .iter()
+        .any(|r| r.delay() == Some(Duration::from_secs(45))));
+    assert!(requests.iter().any(|r| r.delay().is_none()));
+}
+
+#[test]
+fn providers_interval_imports_with_the_desktop_meaning() {
+    for (saved, expected) in [(0, 0), (10, 30), (600, 600), (999_999, 86_400)] {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "threads":[{"id":"a","title":"One","project_name":"","messages":[]}],
+            "health_interval": saved
+        }))
+        .unwrap();
+        let model = crate::snapshot::decode(&bytes, bruhs_models::EpochMs::now()).unwrap();
+        assert_eq!(model.dock.runtimes.interval, expected);
+    }
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "threads":[{"id":"a","title":"One","project_name":"","messages":[]}]
+    }))
+    .unwrap();
+    let model = crate::snapshot::decode(&bytes, bruhs_models::EpochMs::now()).unwrap();
+    assert_eq!(model.dock.runtimes.interval, DEFAULT_INTERVAL);
+}
+
+#[test]
+fn providers_switching_off_the_live_runtime_blocks_sending_until_it_is_back() {
+    use crate::chat::{Account, AccountOperation, AccountStatus};
+    let host = Arc::new(Host::default());
+    let mut sidebar = crate::chat::build(
+        "Example".into(),
+        None,
+        "codex/test".into(),
+        Box::new(|_| panic!("a disabled runtime must not start a turn")),
+    );
+    let probe = host.clone();
+    let operations = Arc::new(Mutex::new(Vec::new()));
+    let seen = operations.clone();
+    sidebar.live.as_mut().unwrap().account = Some(Account::new(move |_, operation| {
+        seen.lock().unwrap().push(operation);
+        let off = probe
+            .disabled
+            .lock()
+            .unwrap()
+            .contains(&AgentProvider::Codex);
+        std::future::ready(if off {
+            AccountStatus::Disabled
+        } else {
+            AccountStatus::Ready
+        })
+    }));
+    sidebar.dock.runtimes.host = Some(host);
+    let mut ui = Session::new(sidebar, 1280., 820.);
+    ui.poll_local(|| {});
+    assert!(ui.node("setup-title").is_none());
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    run(&mut ui);
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert!(ui.input(SWITCH, Input::Check(0, false)));
+    run(&mut ui);
+    ui.poll_local(|| {});
+    assert_eq!(
+        operations.lock().unwrap().last(),
+        Some(&AccountOperation::Recheck)
+    );
+    assert!(ui.input("settings-close", Input::Activate));
+    assert_eq!(title(&ui, "setup-title"), "Codex is disabled");
+    assert!(ui.input("draft", Input::Edit("blocked".into())));
+    assert!(!ui.input("send", Input::Activate));
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    run(&mut ui);
+    assert!(ui.input("provider-select-codex", Input::Activate));
+    assert!(ui.input(SWITCH, Input::Check(0, true)));
+    run(&mut ui);
+    ui.poll_local(|| {});
+    assert!(ui.input("settings-close", Input::Activate));
+    assert!(ui.node("setup-title").is_none());
+}
+
+#[test]
+fn provider_marks_take_one_muted_ink_and_keep_unfilled_shapes() {
+    for provider in RUNTIMES {
+        let svg = tint(provider_mark(provider).bytes, Rgb(0xf5, 0xed, 0xe7));
+        assert!(svg.contains("<g opacity=\"0.6\" "), "{provider:?}");
+        let mut rest = svg.as_str();
+        while let Some(at) = rest.find("fill=\"") {
+            rest = &rest[at + 6..];
+            let value = &rest[..rest.find('"').unwrap()];
+            assert!(
+                value == "none" || value == "#F5EDE7",
+                "{provider:?} {value}"
+            );
+        }
+    }
+    assert!(std::ptr::eq(
+        muted_mark(AgentProvider::Grok, Rgb(1, 2, 3)),
+        muted_mark(AgentProvider::Grok, Rgb(1, 2, 3))
+    ));
+}

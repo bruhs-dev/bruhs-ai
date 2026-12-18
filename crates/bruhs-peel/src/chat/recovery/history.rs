@@ -6,6 +6,7 @@ struct Desktop {
     threads: Vec<Transcript>,
     #[serde(default)]
     archived_threads: Vec<Archived>,
+    health_interval: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +53,9 @@ pub(super) fn read(
     let live = initial.live.as_ref().expect("live");
     let home = live.general_home.as_ref().ok_or_else(invalid_source)?;
     let mut workspace = Workspace::capture(initial, live, recovery);
+    workspace.health_interval = desktop
+        .health_interval
+        .map(crate::dock::settings::providers::normalize);
     if !desktop.threads.is_empty() {
         workspace.threads.clear();
     }
@@ -290,5 +294,23 @@ mod tests {
                 && !retry.contains("Private text")
                 && !retry.contains("Example")
         );
+    }
+
+    #[test]
+    fn desktop_history_imports_the_provider_health_interval() {
+        let data = bruhs_os::temp::tempdir().unwrap();
+        let path = data.path().join("workspace.json");
+        let bytes = serde_json::to_vec(&json!({
+            "threads":[{"id":"a","title":"One","messages":[]}],
+            "health_interval": 12
+        }))
+        .unwrap();
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            window(data.path(), &path).unwrap().dock.runtimes.interval,
+            30
+        );
+        let saved = fs::read_to_string(super::super::tests::saved_file(data.path())).unwrap();
+        assert!(saved.contains("\"health_interval\":30"));
     }
 }

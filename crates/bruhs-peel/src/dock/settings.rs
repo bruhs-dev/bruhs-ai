@@ -2,6 +2,7 @@ mod about;
 pub(crate) mod diagnostics;
 mod licenses;
 mod notifications;
+pub(crate) mod providers;
 mod restore;
 pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
@@ -46,6 +47,7 @@ const ABOUT: u64 = 8;
 const LICENSES: u64 = 9;
 const NOTIFICATIONS: u64 = 10;
 const VOICE: u64 = 11;
+const PROVIDERS: u64 = 12;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -113,6 +115,7 @@ pub(super) struct Settings {
     about: Option<AboutPage>,
     diagnostics: bool,
     sharing: Option<sharing::Page>,
+    providers: bool,
     restoring: bool,
     notifications: Option<notifications::Page>,
     pub(super) voice: bool,
@@ -171,6 +174,7 @@ impl Settings {
         phone: bool,
         about: bool,
         voice: bool,
+        runtimes: bool,
         cx: &mut Context<Action>,
     ) {
         self.expanded = true;
@@ -209,6 +213,12 @@ impl Settings {
             ),
             (APPEARANCE, "Appearance", "Appearance", "display"),
             (
+                PROVIDERS,
+                providers::TITLE,
+                providers::TITLE,
+                "agents runtimes claude code codex cursor antigravity grok opencode enable disable health check refresh interval",
+            ),
+            (
                 ARCHIVED,
                 "Archive",
                 ARCHIVED_THREADS_TITLE,
@@ -239,6 +249,7 @@ impl Settings {
             .filter(|(id, ..)| *id != SHARING || phone)
             .filter(|(id, ..)| !matches!(*id, ABOUT | LICENSES) || about)
             .filter(|(id, ..)| *id != VOICE || voice)
+            .filter(|(id, ..)| *id != PROVIDERS || runtimes)
             .filter_map(|(id, title, section, keywords)| {
                 let score = settings_search::rank(&query, title, None, [section; 2], keywords)?;
                 Some((score, id, title.to_owned()))
@@ -362,7 +373,8 @@ impl Settings {
                     && !self.diagnostics
                     && self.sharing.is_none()
                     && self.about.is_none()
-                    && self.notifications.is_none(),
+                    && self.notifications.is_none()
+                    && !self.providers,
             ));
             content.push(link(
                 keyboard::LINK,
@@ -394,6 +406,18 @@ impl Settings {
                 .padding_xy(GROUP_LABEL_INSET, 0)
                 .height(GROUP_LABEL_TOP + GROUP_LABEL_LINE)
             };
+            if dock.runtimes.available() {
+                if !rail && height >= 410. {
+                    content.push(group("settings-agents", "Agents"));
+                }
+                content.push(link(
+                    providers::LINK,
+                    providers::TITLE,
+                    icons::BOT,
+                    PROVIDERS,
+                    self.providers,
+                ));
+            }
             if !rail && height >= 410. {
                 content.push(group("settings-connections", "Connections"));
             }
@@ -618,6 +642,7 @@ impl Sidebar {
                     phone.available,
                     self.dock.about.is_some(),
                     self.dock.voice.available(),
+                    self.dock.runtimes.available(),
                     cx,
                 );
                 cx.focus(SEARCH);
@@ -632,6 +657,7 @@ impl Sidebar {
                 phone.available,
                 self.dock.about.is_some(),
                 self.dock.voice.available(),
+                self.dock.runtimes.available(),
                 cx,
             ),
             Edit::Section(id) => {
@@ -644,7 +670,9 @@ impl Sidebar {
                 if id == SHARING && !phone.available {
                     return;
                 }
-                if id == VOICE && !self.dock.voice.available() {
+                if (id == VOICE && !self.dock.voice.available())
+                    || (id == PROVIDERS && !self.dock.runtimes.available())
+                {
                     return;
                 }
                 settings.leave_about(cx);
@@ -700,6 +728,12 @@ impl Sidebar {
                         self.dock.overlay = Overlay::Settings(origin);
                         self.dock.voice.open(cx);
                         cx.focus(voice::LINK);
+                    }
+                    PROVIDERS => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_providers(origin, cx);
                     }
                     DIAGNOSTICS => {
                         if inbox {
@@ -860,6 +894,8 @@ impl Sidebar {
                 notifications::TITLE
             } else if voice_page {
                 voice::TITLE
+            } else if settings.providers {
+                providers::TITLE
             } else {
                 "Appearance"
             };
@@ -958,6 +994,8 @@ impl Sidebar {
                 self.notifications_page(page)
             } else if voice_page {
                 self.voice_page()
+            } else if settings.providers {
+                self.dock.runtimes.view(page_width)
             } else {
                 self.appearance_settings()
             };

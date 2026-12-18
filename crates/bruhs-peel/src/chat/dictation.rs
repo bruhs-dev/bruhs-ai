@@ -119,6 +119,7 @@ pub struct DesktopServices {
     pub(super) thread_notifications: Option<crate::alerts::Preferences>,
     pub(super) voice: Option<VoiceSettings>,
     pub(super) voice_devices: Option<Arc<dyn VoiceDevices>>,
+    pub(crate) runtimes: Option<std::sync::Arc<dyn super::RuntimeHost>>,
 }
 
 impl DesktopServices {
@@ -181,6 +182,7 @@ impl DesktopServices {
             panel: None,
             voice: None,
             voice_devices: None,
+            runtimes: None,
         }
     }
 
@@ -321,6 +323,7 @@ impl From<FileStore> for DesktopServices {
             panel: None,
             voice: None,
             voice_devices: None,
+            runtimes: None,
         }
     }
 }

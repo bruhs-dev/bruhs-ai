@@ -9,6 +9,8 @@ mod workspace_copy;
 pub use dock::library::KnowledgeStorage;
 pub use snapshot::{open_snapshot, open_snapshot_with_voice};
 #[cfg(feature = "test-support")]
+pub use snapshot::open_snapshot_with_runtimes;
+#[cfg(feature = "test-support")]
 pub use workspace_copy::open_planning_fixture;
 pub use workspace_copy::open_workspace_copy;
 mod alerts;
@@ -934,6 +936,7 @@ impl App for Sidebar {
         self.arm_snooze(cx);
         self.panel_project_changed(cx);
         self.check_account(cx);
+        self.start_runtime_checks(cx);
         if self.live.is_some() {
             cx.focus("draft");
         }

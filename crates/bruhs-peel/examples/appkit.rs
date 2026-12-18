@@ -43,6 +43,9 @@ mod recovery;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
 #[path = "appkit/reference.rs"]
 mod reference;
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+#[path = "appkit/runtimes.rs"]
+mod runtimes;
 #[cfg(target_os = "macos")]
 #[path = "appkit/scrollbars.rs"]
 mod scrollbars;
@@ -260,12 +263,15 @@ fn main() -> std::io::Result<()> {
             std::process::exit(i32::from(result.is_err()));
         });
         let snapshot = std::path::PathBuf::from(args.next().expect("desktop workspace"));
-        return peel::run(
-            "Peel checks",
-            1280,
-            height,
-            bruhs_peel::open_snapshot_with_voice(&snapshot, voice::Microphones)?,
-        );
+        #[cfg(feature = "test-support")]
+        let model = bruhs_peel::open_snapshot_with_runtimes(
+            &snapshot,
+            voice::Microphones,
+            runtimes::Fixture::default(),
+        )?;
+        #[cfg(not(feature = "test-support"))]
+        let model = bruhs_peel::open_snapshot_with_voice(&snapshot, voice::Microphones)?;
+        return peel::run("Peel checks", 1280, height, model);
     }
     dispatch2::DispatchQueue::main().exec_async(|| {
         if std::panic::catch_unwind(mac::check).is_err() {

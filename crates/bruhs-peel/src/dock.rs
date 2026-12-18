@@ -31,6 +31,7 @@ pub(super) enum Event {
     Settings(Key),
     Preferences(settings::Edit),
     Voice(settings::voice::Edit),
+    Runtimes(settings::providers::Change),
     Keyboard(keyboard::Edit),
     Width(ChatWidth),
     Usage(Key),
@@ -68,6 +69,7 @@ pub(super) struct Dock {
     pub usage: usage::Usage,
     pub inbox: inbox::Inbox,
     pub(crate) diagnostics: settings::diagnostics::Monitor,
+    pub(crate) runtimes: settings::providers::Runtimes,
     pub(crate) about: Option<settings::About>,
     pub(crate) keymap: Option<std::sync::Arc<dyn keyboard::KeymapFile>>,
     settings: settings::Settings,
@@ -283,6 +285,7 @@ impl Sidebar {
             Event::Settings(key) => self.show_appearance(key, cx),
             Event::Preferences(edit) => self.edit_settings(edit, cx),
             Event::Voice(edit) => self.voice_event(edit, cx),
+            Event::Runtimes(change) => self.runtime_event(change, cx),
             Event::Keyboard(edit) => self.keyboard_event(edit, cx),
             Event::Width(width) => {
                 self.layout.width = width;

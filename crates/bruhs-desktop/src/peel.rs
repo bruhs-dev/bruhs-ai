@@ -43,6 +43,8 @@ mod panel;
 pub mod paths;
 #[path = "peel/phone.rs"]
 mod phone;
+#[path = "peel/providers.rs"]
+mod providers;
 #[expect(
     dead_code,
     reason = "Only the Calendar transport is used in the Peel binary"
@@ -488,6 +490,7 @@ fn desktop_with_preferences(
                 app.secrets().connections().clone(),
             ))
             .with_terminal(shells)
+            .with_runtimes(providers::Host(runtime.clone()))
             .with_panel(panel::Tools(runtime.clone(), app.clone()))
             .with_usage_history(move |request| {
                 usage.block_on(bruhs_core::agent_extensions::dashboard::local(&request))
