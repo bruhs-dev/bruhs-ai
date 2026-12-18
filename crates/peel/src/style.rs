@@ -44,6 +44,12 @@ impl Default for TextStyle {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ScrollbarStyle {
+    pub thumb: Rgb,
+    pub active: Rgb,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub dark: bool,
     pub window: Rgb,

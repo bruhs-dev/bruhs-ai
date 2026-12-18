@@ -81,7 +81,7 @@ fn check() {
         if mode == NSScrollerStyle::Overlay {
             overlay = Some(width);
         } else {
-            assert!(width < overlay.expect("overlay width"));
+            assert_eq!(width, overlay.expect("overlay width"));
         }
         assert_eq!(
             width - trailing.origin.x - trailing.size.width,

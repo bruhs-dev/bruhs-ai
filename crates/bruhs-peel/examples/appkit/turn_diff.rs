@@ -200,6 +200,9 @@ fn check(step: usize, attempts: usize) {
                 let wrap = control(&window, "panel-wrap")
                     .downcast::<NSButton>()
                     .expect("wrap");
+                let scroll = doc.enclosingScrollView().expect("diff scroll");
+                let horizontal = super::scrollbars::track(&scroll, "peel-scroll-x");
+                assert!(horizontal.isHidden(), "wrapped diff has a horizontal bar");
                 assert!(wrap.image().is_some());
                 assert_eq!(
                     wrap.toolTip().expect("wrap action").to_string(),
@@ -260,6 +263,19 @@ fn check(step: usize, attempts: usize) {
                 );
                 check_gap();
                 assert!(pos(last).x > doc.visibleRect().size.width);
+                assert!(!horizontal.isHidden(), "long line lost its horizontal bar");
+                assert!(!scroll.hasHorizontalScroller());
+                let before = doc.visibleRect().origin;
+                let moved = if before.x > 0. {
+                    horizontal.accessibilityPerformDecrement()
+                } else {
+                    horizontal.accessibilityPerformIncrement()
+                };
+                assert!(moved);
+                assert_ne!(doc.visibleRect().origin.x, before.x);
+                assert_eq!(doc.visibleRect().origin.y, before.y);
+                assert_eq!(NSTextInputClient::selectedRange(&*doc), range);
+                doc.scrollPoint(before);
                 let divider = control(&window, "panel-resize").frame().origin.x + 5.;
                 let width = doc.visibleRect().size.width;
                 super::mac::drag_panel(&window, divider, divider + 80.);
@@ -282,6 +298,7 @@ fn check(step: usize, attempts: usize) {
                 assert_eq!(NSTextInputClient::selectedRange(&*doc), range);
                 assert!(pos(last).y > pos(first).y);
                 assert_eq!(doc.visibleRect().origin.x, 0.);
+                assert!(horizontal.isHidden(), "wrapping left a horizontal bar");
                 assert_eq!(doc.string().to_string(), patch);
                 press(&window, "panel-wrap");
                 doc.setSelectedRange(NSRange::new(0, 0));

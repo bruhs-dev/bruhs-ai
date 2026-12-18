@@ -72,6 +72,7 @@ pub(super) fn key_input(event: &objc2_app_kit::NSEvent) -> Option<crate::Documen
 
 pub(super) struct Document {
     pub scroll: Retained<NSScrollView>,
+    overlay: bool,
     pub view: Retained<NSTextView>,
     links: RefCell<Vec<(u64, std::ops::Range<usize>)>>,
     shown: RefCell<Option<TextSnapshot>>,
@@ -83,7 +84,7 @@ pub(super) struct Document {
 }
 
 impl Document {
-    pub fn new(_mtm: MainThreadMarker) -> Self {
+    pub fn new(_mtm: MainThreadMarker, overlay: bool) -> Self {
         // SAFETY: Use AppKit's text view factory on the subclass, on the main thread.
         let scroll: Retained<NSScrollView> =
             unsafe { msg_send![DocumentView::class(), scrollableTextView] };
@@ -105,6 +106,7 @@ impl Document {
 
         view.setTextContainerInset(NSSize::new(12., 10.));
         Self {
+            overlay,
             scroll,
             view,
             links: RefCell::default(),
@@ -220,7 +222,8 @@ impl Document {
             self.scroll.setFrame(frame);
         }
         if wrap_changed {
-            self.scroll.setHasHorizontalScroller(horizontal);
+            self.scroll
+                .setHasHorizontalScroller(horizontal && !self.overlay);
             text.setHorizontallyResizable(horizontal);
             // SAFETY: The attached view owns this container on the main thread.
             if let Some(container) = unsafe { self.view.textContainer() } {

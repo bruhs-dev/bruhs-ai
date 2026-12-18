@@ -468,6 +468,7 @@ pub struct View<A> {
     height: Option<f64>,
     flex_basis: u16,
     center_items: bool,
+    flush_right: bool,
     gap: f64,
     padding: (f64, f64),
     background: Option<crate::Rgb>,
@@ -546,6 +547,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         height: None,
         flex_basis: 0,
         center_items: false,
+        flush_right: false,
         gap: 8.,
         padding: (0., 0.),
         background: None,
@@ -994,6 +996,13 @@ impl<A> View<A> {
         self.padding = (horizontal.into(), vertical.into());
         self
     }
+    /// Extend a flexible-width child to its parent column's right edge,
+    /// using the column's right padding for controls such as scrollbars.
+    pub fn flush_right(mut self) -> Self {
+        self.flush_right = true;
+        self
+    }
+
     /// Center children on the cross axis after fitting them inside the padding.
     pub fn center_items(mut self) -> Self {
         self.center_items = true;
@@ -1521,7 +1530,9 @@ impl<A> View<A> {
                     ..area
                 }
             };
-            if self.center_items {
+            if !horizontal && child.flush_right && child.width.is_none() {
+                frame.width = (bounds.x + bounds.width - frame.x).max(0.);
+            } else if self.center_items {
                 if horizontal {
                     frame.y += (area.height - frame.height) * 0.5;
                 } else {

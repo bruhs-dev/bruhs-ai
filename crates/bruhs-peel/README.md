@@ -1033,6 +1033,7 @@ Run these commands from the repository root.
 | `cargo run -p bruhs-peel --example appkit -- --commands target/peel-commands` | Exercises local commands, native keyboard selection and focus restoration with a synthetic chat and captures the picker, help and confirmation |
 | `cargo run -p bruhs-peel --example appkit -- --save-on-quit` | Quits an isolated AppKit child after stashing two prompts and starting a chat and side chat and checks the copy after process exit |
 | `cargo run -p bruhs-peel --example appkit -- --inbox` | Selects a synthetic account by keyboard, grants mailbox access, checks focus after reordering, pauses Calendar and cancels disconnection |
+| `cargo run -p bruhs-peel --example appkit -- --scrollbars target/scrollbars` | Captures the sidebar thumb at rest, on hover and during drag. Checks native wheel input, filtering, selection and composer focus |
 | `cargo run -p bruhs-peel --example appkit -- --stream` | Checks UTF-16 selection, scroll anchoring and following the tail while appending styled text to 10,000 paragraphs |
 | `scripts/peel_linux.sh` | Checks search, folds, activation, drafts, mailbox access, permissions and questions through Xvfb and nested Weston. Requires GTK 3 development files, fontconfig, pkg-config, Xvfb, xauth, Python and Weston |
 | `cargo run -p bruhs-peel --example windows` | Drives Win32 controls and checks Unicode drafts, Markdown, navigation, mailbox access, permissions, questions and window teardown |
@@ -1171,10 +1172,9 @@ registry and a shell that echoes keys without starting a process. The AppKit exa
 checkpoint with the same 512 titles and ordering, then opens and cancels
 the project picker before the first capture. It uses no provider executable.
 The two passes exercise overlay and permanent scrollbars via process-local
-AppKit preferences. They check the actual scrollbar gutter and the Snooze
-menu position. The offline run pins overlay scrollbars for this process so
-switching input devices cannot change the gutter between captures. Review
-both sets of images alongside the report before deciding on a switch.
+AppKit preferences. The Bruhs overlay should leave the sidebar gutter at
+zero under both preferences. The checks also cover the Snooze menu position.
+Review both sets of images alongside the report before deciding on a switch.
 
 Add `--inline` to capture two more full windows at 1,720 × 900 points.
 The check compares the start of each title to GPUI within one point and

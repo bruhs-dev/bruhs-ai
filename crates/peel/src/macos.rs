@@ -9,6 +9,7 @@ mod editor;
 mod gutter;
 mod metal;
 mod rows;
+mod scrollbar;
 mod style;
 #[cfg(feature = "webview")]
 pub(super) mod web;
@@ -742,6 +743,7 @@ impl Mounted {
         key: Key,
         control: &Control<A>,
         theme: Option<Theme>,
+        scrollbars: Option<crate::ScrollbarStyle>,
     ) -> Self {
         let role = control.role();
         let target = Target::make(mtm, key, theme);
@@ -758,7 +760,7 @@ impl Mounted {
             Role::Divider => Widget::Divider(divider::Divider::make(mtm, key)),
             Role::Editor => Widget::Editor(editor::Editor::new(mtm, key, theme)),
             Role::Document => {
-                let doc = document::Document::new(mtm);
+                let doc = document::Document::new(mtm, scrollbars.is_some());
                 doc.view
                     .setDelegate(Some(ProtocolObject::from_ref(&*target)));
                 Widget::Document(doc)
@@ -841,7 +843,7 @@ impl Mounted {
                     table.setTarget(Some(&target));
                     table.setAction(Some(sel!(peelOpen:)));
                 }
-                scroll.setHasVerticalScroller(true);
+                scroll.setHasVerticalScroller(scrollbars.is_none());
                 scroll.setDocumentView(Some(&table));
                 Widget::List(scroll, table)
             }
@@ -863,6 +865,18 @@ impl Mounted {
                     table.setUsesAlternatingRowBackgroundColors(false);
                     table.setBackgroundColor(&surface);
                     table.setStyle(NSTableViewStyle::Plain);
+                }
+                _ => {}
+            }
+        }
+        if let Some(style) = scrollbars {
+            match &widget {
+                Widget::List(scroll, _) => scrollbar::install(scroll, style, false),
+                Widget::Document(doc) => scrollbar::install(&doc.scroll, style, true),
+                Widget::Editor(editor) => {
+                    if let Some(scroll) = editor.view.enclosingScrollView() {
+                        scrollbar::install(&scroll, style, false);
+                    }
                 }
                 _ => {}
             }
@@ -1386,6 +1400,7 @@ struct Host<M: App> {
     suspended: crate::runtime::SuspendedEditors<Mounted>,
     covered: Option<Covered>,
     theme: Option<Theme>,
+    scrollbars: Option<crate::ScrollbarStyle>,
     window: Retained<NSWindow>,
     content: Retained<Content>,
     mounted: HashMap<Key, Mounted>,
@@ -1800,7 +1815,8 @@ impl<M: App> Host<M> {
                 )
             };
             let control = self.mounted.entry(node.key).or_insert_with(|| {
-                let mounted = Mounted::make(mtm, node.key, &node.control, self.theme);
+                let mounted =
+                    Mounted::make(mtm, node.key, &node.control, self.theme, self.scrollbars);
                 parent.addSubview(mounted.view());
                 mounted
             });
@@ -1998,6 +2014,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     };
     window.setContentMinSize(NSSize::new(size.width.min(340.), size.height.min(250.)));
     let theme = model.theme();
+    let scrollbars = model.scrollbar_style();
     if let Some(theme) = theme {
         // SAFETY: Both immutable AppKit appearance names exist on supported macOS releases.
         let appearance = unsafe {
@@ -2038,6 +2055,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     });
     ui.set_clipboard_writer(|value| copy_text(&NSPasteboard::generalPasteboard(), value));
     let mut host = Host {
+        scrollbars,
         preview: None,
         suspended: Default::default(),
         covered: None,

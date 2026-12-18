@@ -101,6 +101,11 @@ fn viewport_scrollbar_reaches_the_last_row_and_cancels_a_stale_grab() {
     assert_eq!(ui.model().offset, 200.);
     ui.resize(160., 400.);
     assert_eq!(ui.backgrounds()[0].bounds.height, 196.);
+    ui.resize(160., 799.75);
+    assert!(
+        ui.node("bar").is_none(),
+        "subpixel overflow showed a scrollbar"
+    );
     for h in [50., 800., 920.] {
         ui.resize(160., h);
         assert!(ui.node("bar").is_none());

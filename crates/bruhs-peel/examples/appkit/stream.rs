@@ -29,6 +29,9 @@ impl Transcript {
 
 impl App for Transcript {
     type Action = Action;
+    fn scrollbar_style(&self) -> Option<peel::ScrollbarStyle> {
+        bruhs_peel::sidebar().scrollbar_style()
+    }
     fn view(&self) -> View<Action> {
         column([
             document(
@@ -86,6 +89,8 @@ fn check() {
         assert!((view.visibleRect().origin.y - start).abs() < 1.);
     }
     let scroll = view.enclosingScrollView().expect("document scroll");
+    let bar = super::scrollbars::track(&scroll, "peel-scroll-y");
+    assert!(!bar.isHidden());
     let size = scroll.frame().size;
     let widths = [size.width - 15., size.width];
     let resize = |width| {

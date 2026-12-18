@@ -177,6 +177,11 @@ pub trait App: 'static {
     fn theme(&self) -> Option<crate::Theme> {
         None
     }
+    /// Opt into persistent themed overlays for overflowing AppKit lists,
+    /// text editors and documents. By default the host uses system scrollbars.
+    fn scrollbar_style(&self) -> Option<crate::ScrollbarStyle> {
+        None
+    }
     /// UIKit reports the scene's preferred appearance at layout and on a change.
     /// A fixed-theme application can ignore it.
     fn system_appearance_changed(&mut self, _dark: bool) {}

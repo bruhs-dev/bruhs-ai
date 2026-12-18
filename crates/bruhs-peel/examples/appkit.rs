@@ -38,6 +38,9 @@ mod reader;
 #[path = "appkit/recovery.rs"]
 mod recovery;
 #[cfg(target_os = "macos")]
+#[path = "appkit/scrollbars.rs"]
+mod scrollbars;
+#[cfg(target_os = "macos")]
 #[path = "appkit/sharing.rs"]
 mod sharing;
 #[cfg(target_os = "macos")]
@@ -68,6 +71,9 @@ fn main() -> std::io::Result<()> {
                 return native::run(&input, count(), count());
             }
             Some("--mentions") => return mentions::run(args.next().map(Into::into)),
+            Some("--scrollbars") => {
+                return scrollbars::run(args.next().expect("capture directory").into())
+            }
             Some("--commands") => {
                 return mac::commands(args.next().expect("capture directory").into())
             }
@@ -1745,11 +1751,7 @@ mod mac {
                 .size
                 .width
                 - table.visibleRect().size.width;
-            assert_eq!(
-                gutter > 0.,
-                style == "Always",
-                "{style:?} scrollbar gutter {gutter}"
-            );
+            assert_eq!(gutter, 0., "{style:?} scrollbar gutter {gutter}");
             println!("AppKit {style:?} scrollbar gutter {gutter} pt");
         }
         let search = |query: &str, rows| {

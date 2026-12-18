@@ -646,58 +646,59 @@ impl Sidebar {
             .on_context_menu(shelf::command)
             .edit_command("rename")
             .active_row(self.threads[&self.current].key);
-        if !self.query.trim().is_empty() && self.rows.items().is_empty() {
-            contents.push(
-                column([
-                    spacer().height(24),
-                    row([label("no-matches", "No threads match.")
-                        .height(if cfg!(target_os = "macos") { 14 } else { 18 })
-                        .control_style(ControlStyle {
-                            text: appearance::small_label(),
-                            centered: true,
-                            ..Default::default()
-                        })])
-                    .height(18)
-                    .center_items(),
-                    list,
-                ])
-                .gap(0),
-            );
-        } else {
-            let list = if let Some((key, value)) = &self.rename {
-                let colors = appearance::prose().palette;
-                let edit = input("rename", "Thread title", value, Action::EditTitle)
-                    .row_title("threads", *key)
-                    .on_cancel(Action::CancelRename)
-                    .on_submit(Action::CommitTitle {
-                        restore_focus: true,
-                    })
-                    .on_blur(Action::CommitTitle {
-                        restore_focus: false,
-                    })
+        let empty = !self.query.trim().is_empty() && self.rows.items().is_empty();
+        let list = if empty {
+            column([
+                spacer().height(24),
+                row([label("no-matches", "No threads match.")
+                    .height(if cfg!(target_os = "macos") { 14 } else { 18 })
                     .control_style(ControlStyle {
-                        fill: Some(Rgb::from_hex(colors.surface[2])),
-                        border: Some(Rgb::from_hex(colors.accent[4])),
-                        radius: 8,
-                        text_padding: Some((10, 2)),
+                        text: appearance::small_label(),
+                        centered: true,
                         ..Default::default()
-                    })
-                    .height(if cfg!(target_os = "macos") { 0 } else { 32 });
-                column([list, edit]).gap(0)
-            } else {
-                list
-            };
-            contents.push(list);
-            if !self.query.trim().is_empty() {
-                contents.push(label(
-                    "count",
-                    match self.rows.items().len() {
-                        0 => "No visible threads".to_owned(),
-                        1 => "1 visible thread".to_owned(),
-                        n => format!("{n} visible threads"),
-                    },
-                ));
-            }
+                    })])
+                .height(18)
+                .center_items(),
+                list,
+            ])
+            .gap(0)
+        } else if let Some((key, value)) = &self.rename {
+            let colors = appearance::prose().palette;
+            let edit = input("rename", "Thread title", value, Action::EditTitle)
+                .row_title("threads", *key)
+                .on_cancel(Action::CancelRename)
+                .on_submit(Action::CommitTitle {
+                    restore_focus: true,
+                })
+                .on_blur(Action::CommitTitle {
+                    restore_focus: false,
+                })
+                .control_style(ControlStyle {
+                    fill: Some(Rgb::from_hex(colors.surface[2])),
+                    border: Some(Rgb::from_hex(colors.accent[4])),
+                    radius: 8,
+                    text_padding: Some((10, 2)),
+                    ..Default::default()
+                })
+                .height(if cfg!(target_os = "macos") { 0 } else { 32 });
+            column([list, edit]).gap(0)
+        } else {
+            list
+        };
+        contents.push(if cfg!(target_os = "macos") && !compact {
+            list.flush_right()
+        } else {
+            list
+        });
+        if !empty && !self.query.trim().is_empty() {
+            contents.push(label(
+                "count",
+                match self.rows.items().len() {
+                    0 => "No visible threads".to_owned(),
+                    1 => "1 visible thread".to_owned(),
+                    n => format!("{n} visible threads"),
+                },
+            ));
         }
         if !self.groups.snoozed.is_empty() {
             contents.push(
@@ -1043,6 +1044,15 @@ impl App for Sidebar {
         self.snooze.open().then(|| {
             let alpha = if self.snooze.custom() { 179 } else { 0 };
             (appearance::theme().window, alpha)
+        })
+    }
+
+    fn scrollbar_style(&self) -> Option<peel::ScrollbarStyle> {
+        let _appearance = self.appearance.enter();
+        let palette = appearance::prose().palette;
+        Some(peel::ScrollbarStyle {
+            thumb: peel::Rgb::from_hex(palette.text[4]),
+            active: peel::Rgb::from_hex(palette.text[3]),
         })
     }
 
@@ -1920,7 +1930,15 @@ mod tests {
                     assert!(ui.node("no-matches").is_none());
                     assert_eq!(list.bounds.y, 84.);
                 }
-                assert_eq!(list.bounds.width, 232.);
+                if cfg!(target_os = "macos") {
+                    assert_eq!(
+                        list.bounds.x + list.bounds.width,
+                        sidebar.bounds.width,
+                        "scrollbar is inset from the sidebar edge"
+                    );
+                } else {
+                    assert_eq!(list.bounds.width, 232.);
+                }
                 assert!(list.bounds.height > 0.);
                 let Control::List { rows, .. } = &list.control else {
                     panic!("missing list")

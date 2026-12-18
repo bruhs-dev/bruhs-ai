@@ -3,15 +3,20 @@ use objc2::{rc::Retained, DefinedClass, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
 
-pub(super) const SCROLLER_INSET: f64 = 7.;
+pub(super) const SCROLLER_INSET: f64 = crate::view::scrollbar::TRACK - 2.;
 const LEADING: f64 = 9.;
 const CHECK: f64 = 24.;
 
 const SWITCH: f64 = 36.;
+const SWITCH_INSET: f64 = crate::view::scrollbar::TRACK;
 
 pub(super) fn check_rect(frame: NSRect, item: &crate::Item, styled: bool) -> NSRect {
     let (x, width, height) = if item.switch && styled {
-        ((frame.size.width - TRAILING - SWITCH).max(0.), SWITCH, 20.)
+        (
+            (frame.size.width - SWITCH_INSET - SWITCH).max(0.),
+            SWITCH,
+            20.,
+        )
     } else {
         (5. + f64::from(item.indent), CHECK, CHECK)
     };
@@ -30,12 +35,11 @@ fn leading(item: &crate::Item, styled: bool) -> f64 {
 }
 
 fn trailing(item: &crate::Item, styled: bool) -> f64 {
-    TRAILING
-        + if item.switch && styled {
-            SWITCH + 6.
-        } else {
-            SCROLLER_INSET
-        }
+    if item.switch && styled {
+        SWITCH_INSET + SWITCH + 6.
+    } else {
+        SCROLLER_INSET + TRAILING
+    }
 }
 const TRAILING: f64 = 10.;
 

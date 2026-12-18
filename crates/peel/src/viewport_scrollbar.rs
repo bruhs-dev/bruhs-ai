@@ -4,9 +4,45 @@ use super::{
 };
 use crate::{Control, Rgb};
 
-const TRACK: f64 = 16.;
-const INSET: f64 = 4.;
+pub(crate) const TRACK: f64 = 16.;
+pub(crate) const INSET: f64 = 4.;
 const MIN_THUMB: f64 = 48.;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Thumb {
+    pub start: f64,
+    pub size: f64,
+    travel: f64,
+}
+
+impl Thumb {
+    pub(crate) fn layout(track: f64, visible: f64, limit: f64, offset: f64) -> Option<Self> {
+        let run = track - INSET * 2.;
+        if limit <= 0.5 || visible <= 0. || run <= 0. {
+            return None;
+        }
+        let size = (run * visible / (visible + limit)).max(MIN_THUMB).min(run);
+        let travel = run - size;
+        let start = INSET + travel * (offset / limit).clamp(0., 1.);
+        Some(Self {
+            start,
+            size,
+            travel,
+        })
+    }
+
+    pub(crate) fn width(active: bool) -> f64 {
+        if active {
+            8.
+        } else {
+            6.
+        }
+    }
+
+    pub(crate) fn fraction(self, position: f64, grab: f64) -> Option<f64> {
+        (self.travel > 0.).then(|| ((position - INSET - grab) / self.travel).clamp(0., 1.))
+    }
+}
 
 pub(super) struct Scrollbar {
     key: Key,
@@ -45,9 +81,7 @@ impl<A> View<A> {
 pub(crate) struct Bar {
     style: Scrollbar,
     track: Rect,
-    thumb_y: f64,
-    height: f64,
-    travel: f64,
+    thumb: Thumb,
     fill: usize,
 }
 
@@ -67,24 +101,19 @@ impl Bar {
         emit: &mut impl FnMut(Key, Control<A>, Rect, Option<Key>),
     ) -> Option<Self> {
         let area = target.bounds;
-        let length = area.height - 2. * INSET;
-        if target.limit <= 0. || length <= MIN_THUMB || area.width <= TRACK {
+        let thumb = Thumb::layout(area.height, area.height, target.limit, target.offset)?;
+        if thumb.travel <= 0. || area.width <= TRACK {
             return None;
         }
-        let height = (length * area.height / (area.height + target.limit)).max(MIN_THUMB);
-        let travel = length - height;
         let track = Rect {
             x: area.x + area.width - TRACK,
             width: TRACK,
             ..area
         };
-        let thumb_y = area.y + INSET + travel * (target.offset / target.limit);
         let bar = Self {
             style,
             track,
-            thumb_y,
-            height,
-            travel,
+            thumb,
             fill: fills.len(),
         };
         fills.push(bar.paint(false));
@@ -118,13 +147,13 @@ impl Bar {
     }
 
     fn paint(&self, active: bool) -> Background {
-        let width = if active { 8. } else { 6. };
+        let width = Thumb::width(active);
         Background {
             bounds: Rect {
                 x: self.track.x + TRACK - INSET - width,
-                y: self.thumb_y,
+                y: self.track.y + self.thumb.start,
                 width,
-                height: self.height,
+                height: self.thumb.size,
             },
             color: if active {
                 self.style.active
@@ -147,9 +176,9 @@ impl Bar {
             return None;
         }
         let grab = if self.paint(true).bounds.contains(x, y) {
-            y - self.thumb_y
+            y - self.track.y - self.thumb.start
         } else {
-            self.height / 2.
+            self.thumb.size / 2.
         };
         Some(Drag {
             key: self.style.key,
@@ -172,6 +201,9 @@ impl Drag {
     }
 
     pub(crate) fn offset(&self, bar: &Bar, y: f64) -> f64 {
-        ((y - self.track.y - INSET - self.grab) / bar.travel).clamp(0., 1.) * self.limit
+        bar.thumb
+            .fraction(y - self.track.y, self.grab)
+            .expect("draggable thumb")
+            * self.limit
     }
 }
