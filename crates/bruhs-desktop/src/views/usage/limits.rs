@@ -693,24 +693,18 @@ impl UsageWindow {
         if self.credit.pending || self.limits.loading || !self.credit.confirming {
             return;
         }
-        let Some(runtime) = cx
-            .try_global::<DesktopState>()
-            .map(|state| state.runtime.clone())
-        else {
+        if !cx.has_global::<DesktopState>() {
             return;
-        };
+        }
         self.credit.pending = true;
         self.credit.message = None;
-        let request = runtime.spawn(async move {
+        let request = spawn_tokio(cx, async move {
             ServerClient::workbench_client()
                 .redeem_usage_credit(handle)
                 .await
         });
         cx.spawn(async move |this, cx| {
-            let result = match request.await {
-                Ok(result) => result.map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
+            let result = request.await.map_err(|error| error.to_string());
             let _ = this.update(cx, |this, cx| {
                 this.credit.pending = false;
                 match result {

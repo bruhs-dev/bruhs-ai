@@ -1,6 +1,10 @@
 //! The native Usage window, shared by the desktop entry points.
 use super::web_button::{web_button, ButtonState, WebButtonSize, WebButtonVariant};
-use crate::{app_state::DesktopState, server_client::ServerClient, theme};
+use crate::{
+    app_state::{spawn_tokio, DesktopState},
+    server_client::ServerClient,
+    theme,
+};
 use bruhs_core::agent_extensions::dashboard;
 use bruhs_models::{
     agent::AgentProvider,
@@ -256,10 +260,7 @@ impl UsageWindow {
         if self.limits.loading || self.credit.pending {
             return;
         }
-        let Some(runtime) = cx
-            .try_global::<DesktopState>()
-            .map(|state| state.runtime.clone())
-        else {
+        if !cx.has_global::<DesktopState>() {
             self.limits.error = Some("The desktop usage service is unavailable.".into());
             cx.notify();
             return;
@@ -268,16 +269,13 @@ impl UsageWindow {
         let revision = self.limit_revision;
         let environment = self.environment.clone();
         let provider = self.provider.clone();
-        let request = runtime.spawn(async move {
+        let request = spawn_tokio(cx, async move {
             ServerClient::workbench_client()
                 .usage_limits(environment.as_deref(), provider.as_deref())
                 .await
         });
         cx.spawn(async move |this, cx| {
-            let result = match request.await {
-                Ok(result) => result.map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
+            let result = request.await.map_err(|error| error.to_string());
             let _ = this.update(cx, |this, cx| {
                 if this.limit_revision != revision {
                     return;
@@ -335,10 +333,7 @@ impl UsageWindow {
     }
 
     fn load_history(&mut self, show_progress: bool, reconcile: bool, cx: &mut Context<'_, Self>) {
-        let Some(runtime) = cx
-            .try_global::<DesktopState>()
-            .map(|state| state.runtime.clone())
-        else {
+        if !cx.has_global::<DesktopState>() {
             if show_progress {
                 self.history.error = Some("The desktop usage service is unavailable.".into());
                 cx.notify();
@@ -357,12 +352,9 @@ impl UsageWindow {
             self.local_history_pending = true;
             self.local_history_dirty = false;
             let local = selection.clone();
-            let request = runtime.spawn(async move { dashboard::local(&local).await });
+            let request = spawn_tokio(cx, async move { dashboard::local(&local).await });
             cx.spawn(async move |this, cx| {
-                let result = request
-                    .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|result| result);
+                let result = request.await;
                 let _ = this.update(cx, |this, cx| {
                     if this.history_revision == revision {
                         this.local_history_pending = false;
@@ -396,7 +388,7 @@ impl UsageWindow {
         }
         if reconcile && !self.linked_history_pending {
             self.linked_history_pending = true;
-            let request = runtime.spawn(async move {
+            let request = spawn_tokio(cx, async move {
                 dashboard::linked(&selection, async {
                     ServerClient::workbench_client()
                         .remote_hosts(None)
@@ -406,18 +398,14 @@ impl UsageWindow {
                 .await
             });
             cx.spawn(async move |this, cx| {
-                let result = request.await;
+                let data = request.await;
                 let _ = this.update(cx, |this, cx| {
                     if this.history_revision == revision {
                         this.linked_history_pending = false;
-                        if result.as_ref().is_ok_and(|data| data.has_source) {
+                        if data.has_source {
                             this.history.loaded_at = Some(bruhs_time::Timestamp::now().as_secs());
                         }
-                        this.linked_history = Some(result.unwrap_or_else(|error| HistoryData {
-                            last_24h_ending_at: period.last_24h_ending_at,
-                            notices: vec![error.to_string()],
-                            ..HistoryData::default()
-                        }));
+                        this.linked_history = Some(data);
                         this.publish_history(cx);
                     }
                 });
