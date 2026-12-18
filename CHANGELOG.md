@@ -11,6 +11,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
+- Pull request review guides now walk through the change in sections, one per intent, list the files each section covers and flag calls that are yours to make on security, privacy, compatibility, behavior, accessibility, performance, the approach, or what to check before merging. Guides you already wrote still open.
+
 - Webhook tasks remember a run-once key for 16 days, long enough for a Stripe Dashboard resend (up to 15 days) plus a day in the relay mailbox. "Batch key" and "Batch wait" are now **Collapse key** and **Collapse wait**: only the newest request with a key runs, and delivery history says "Waiting for newer requests" or "Replaced the waiting request". Saved tasks keep working. Fields such as `input_tokens` are no longer hidden as credentials, and the task editor warns when a prompt placeholder selects a field Bruhs will mask. Inbox excerpts sent to an agent now say when text was cut and how much was left out. A collapse wait held by an earlier version now waits for your review instead of running its old prompt.
 
 - Subscription limits on the Usage page now say when a pool runs out at your current pace, or how much will be left at its next refill. Account emails stay hidden until you choose Show email. Model prices edit one model on every chosen environment at once, list each environment's value where they differ, and need all four rates for a new price; enter 0 for a charge the provider doesn't make.

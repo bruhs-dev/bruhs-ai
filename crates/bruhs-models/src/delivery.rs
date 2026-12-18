@@ -705,6 +705,75 @@ mod tests {
         assert!(!is_repository_relative("a\\..\\b"));
         assert!(!is_repository_relative(".GIT"));
     }
+
+    #[test]
+    fn review_guides_saved_with_stops_load_as_sections() {
+        let saved = serde_json::json!({
+            "diff_base_oid": "c".repeat(40), "model": "claude/sonnet",
+            "head_oid": "a".repeat(40), "base_oid": "b".repeat(40),
+            "stops": [{
+                "title": "Store tokens per account", "summary": "Moves tokens into the keychain.",
+                "attention": {"kind": "contract", "note": "Old token files are deleted."},
+                "excerpts": [{"path": "auth.rs", "side": "old", "start": 3, "end": 4,
+                    "caption": "The file store", "code": "fn save()", "source_path": "old/auth.rs"}],
+                "files": [{"source_side": "old", "path": "tokens.json", "note": "Removed."}],
+                "questions": ["What happens offline?"],
+                "notes": [{"path": "auth.rs", "line": 9, "title": "Retry", "body": "Runs once."}]
+            }, {"title": "Docs", "summary": "Explains the move.", "attention": null}]
+        });
+        let guide: ReviewGuide = serde_json::from_value(saved).unwrap();
+        let [first, second] = &guide.sections[..] else {
+            panic!("expected two sections");
+        };
+        assert_eq!(first.intent, "Store tokens per account");
+        assert_eq!(first.explanation, "Moves tokens into the keychain.");
+        let decision = first.decision.as_ref().unwrap();
+        assert_eq!(decision.kind, DecisionKind::Compatibility);
+        assert_eq!(decision.question, "Old token files are deleted.");
+        let snippet = &first.snippets[0];
+        assert_eq!(
+            (snippet.side, snippet.start, snippet.end),
+            (GuideSide::Old, 3, 4)
+        );
+        assert_eq!(snippet.why, "The file store");
+        assert_eq!(snippet.code, "fn save()");
+        assert_eq!(snippet.source_path.as_deref(), Some("old/auth.rs"));
+        assert_eq!(first.files[0].source_side, GuideSide::Old);
+        assert_eq!(first.files[0].change, "Removed.");
+        assert_eq!(first.suggested_questions, ["What happens offline?"]);
+        assert_eq!(first.line_comments[0].line, 9);
+        assert_eq!(first.line_comments[0].headline, "Retry");
+        assert_eq!(first.line_comments[0].detail, "Runs once.");
+        assert!(second.decision.is_none() && second.snippets.is_empty());
+
+        let written = serde_json::to_value(&guide).unwrap();
+        assert!(written.get("stops").is_none());
+        assert_eq!(written["sections"][0]["decision"]["kind"], "compatibility");
+        assert_eq!(
+            written["sections"][0]["snippets"][0]["why"],
+            "The file store"
+        );
+        let reread: ReviewGuide = serde_json::from_value(written).unwrap();
+        assert_eq!(reread.sections[0].intent, first.intent);
+    }
+
+    #[test]
+    fn earlier_decision_kinds_map_onto_bruhs_review_concerns() {
+        for (saved, kind) in [
+            ("tradeoff", DecisionKind::Approach),
+            ("contract", DecisionKind::Compatibility),
+            ("product", DecisionKind::Behavior),
+            ("risk", DecisionKind::Verification),
+            ("accessibility", DecisionKind::Accessibility),
+            ("security", DecisionKind::Security),
+            ("privacy", DecisionKind::Privacy),
+            ("performance", DecisionKind::Performance),
+        ] {
+            let parsed: DecisionKind = serde_json::from_value(serde_json::json!(saved)).unwrap();
+            assert_eq!(parsed, kind, "{saved}");
+        }
+        assert!(serde_json::from_value::<DecisionKind>(serde_json::json!("vibes")).is_err());
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -874,6 +943,8 @@ pub struct ReviewGuideRequest {
     pub refresh: bool,
 }
 
+/// A walkthrough of one pull request revision. Guides saved before sections
+/// replaced stops still load through the serde aliases below.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ReviewGuide {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -881,49 +952,82 @@ pub struct ReviewGuide {
     pub model: String,
     pub head_oid: String,
     pub base_oid: String,
-    pub stops: Vec<GuideStop>,
+    /// In reading order: each section builds on the ones before it.
+    #[serde(alias = "stops")]
+    pub sections: Vec<GuideSection>,
 }
+/// One intent of the change, with every file it covers.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct GuideStop {
-    pub title: String,
-    pub summary: String,
-    pub attention: Option<GuideAttention>,
+pub struct GuideSection {
+    /// What this part of the change sets out to do, written as a heading.
+    #[serde(alias = "title")]
+    pub intent: String,
+    /// How the change achieves the intent and why it was done this way.
+    #[serde(alias = "summary")]
+    pub explanation: String,
+    #[serde(default, alias = "attention")]
+    pub decision: Option<ReviewDecision>,
+    #[serde(default, alias = "excerpts")]
+    pub snippets: Vec<CodeSnippet>,
+    /// Files this section covers without quoting them.
     #[serde(default)]
-    pub files: Vec<GuideFile>,
-    #[serde(default)]
-    pub excerpts: Vec<GuideExcerpt>,
-    #[serde(default)]
-    pub questions: Vec<String>,
-    #[serde(default)]
-    pub notes: Vec<GuideNote>,
+    pub files: Vec<CoveredFile>,
+    #[serde(default, alias = "notes")]
+    pub line_comments: Vec<GuideComment>,
+    /// Follow-ups the reviewer can send to an agent.
+    #[serde(default, alias = "questions")]
+    pub suggested_questions: Vec<String>,
 }
+/// A call the reviewer has to make that the code itself cannot settle.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct GuideAttention {
-    pub kind: AttentionKind,
-    pub note: String,
+pub struct ReviewDecision {
+    pub kind: DecisionKind,
+    /// The question the reviewer must answer before merging.
+    #[serde(alias = "note")]
+    pub question: String,
 }
-#[derive(Debug, Serialize, Deserialize)]
+/// The review concerns Bruhs asks a guide to flag, most severe first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AttentionKind {
-    Tradeoff,
-    Contract,
-    Product,
-    Risk,
+pub enum DecisionKind {
+    /// Permissions, credentials, untrusted input.
+    Security,
+    /// What is stored, logged or leaves the device.
+    Privacy,
+    /// Saved data, wire formats, settings and callers that must keep working.
+    #[serde(alias = "contract")]
+    Compatibility,
+    /// What users see or can do.
+    #[serde(alias = "product")]
+    Behavior,
     Accessibility,
+    /// Latency, memory, disk or token cost.
+    Performance,
+    /// A design choice with a credible alternative.
+    #[serde(alias = "tradeoff")]
+    Approach,
+    /// Something tests do not show and someone has to check.
+    #[serde(alias = "risk")]
+    Verification,
 }
 #[derive(Debug, Serialize, Deserialize)]
-pub struct GuideFile {
+pub struct CoveredFile {
     #[serde(default)]
     pub source_side: GuideSide,
     pub path: String,
-    pub note: String,
+    /// What changed in the file.
+    #[serde(alias = "note")]
+    pub change: String,
 }
+/// A remark anchored on a new-side line of the diff.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct GuideNote {
+pub struct GuideComment {
     pub path: String,
     pub line: usize,
-    pub title: String,
-    pub body: String,
+    #[serde(alias = "title")]
+    pub headline: String,
+    #[serde(alias = "body")]
+    pub detail: String,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -932,15 +1036,19 @@ pub enum GuideSide {
     #[default]
     New,
 }
+/// Quoted lines from one changed hunk. Bruhs fills `code` from the diff,
+/// never from the agent.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct GuideExcerpt {
+pub struct CodeSnippet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
     pub path: String,
     pub side: GuideSide,
     pub start: usize,
     pub end: usize,
-    pub caption: String,
+    /// What the reader should notice in these lines.
+    #[serde(alias = "caption")]
+    pub why: String,
     #[serde(default)]
     pub code: String,
 }

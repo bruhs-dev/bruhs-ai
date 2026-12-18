@@ -8,25 +8,25 @@
 :root{color-scheme:dark;--longan-950:oklch(18% .01 65);--longan-900:oklch(22% .011 65);--longan-800:oklch(26.5% .012 65);--longan-700:oklch(47.7% .017 59.76);--rambutan-100:oklch(95.1% .012 65.23);--rambutan-400:oklch(76.7% .031 55.87);--persimmon-400:oklch(74.1% .13 61.34);--blueberry-300:oklch(83.6% .098 257.89);--lychee-300:oklch(78.6% .094 25.3)}
 *{box-sizing:border-box}body{margin:0;padding:16px;background:var(--longan-950);color:var(--rambutan-100);font:14px/1.5 Monaspace,'Monaspace Neon',monospace}main{max-width:1080px;margin:auto}h1{font-size:16px;margin:0 0 6px;font-weight:500}h2{font-size:14px;font-weight:500;margin:0 0 10px}p{margin:6px 0}label{display:grid;gap:5px;min-width:0;color:var(--rambutan-400);font-size:12px}input,textarea,select,button{font:inherit;color:var(--rambutan-100);background:var(--longan-900);border:1px solid var(--longan-700);border-radius:6px;min-width:0}input,select{width:100%;padding:6px 8px;min-height:32px}textarea{width:100%;padding:8px;resize:vertical;min-height:96px}button{padding:5px 9px;min-height:32px;cursor:pointer}button:hover{background:var(--longan-800)}button:disabled{opacity:.55;cursor:wait}.primary{background:var(--persimmon-400);color:var(--longan-950);border-color:var(--persimmon-400)}:focus-visible{outline:2px solid var(--persimmon-400);outline-offset:3px}.row{display:flex;align-items:end;flex-wrap:wrap;gap:8px}.row>label{flex:1 1 160px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.section{border-top:1px solid var(--longan-800);padding-top:16px;margin-top:16px}.fields{display:grid;gap:12px;margin:12px 0}.muted{color:var(--rambutan-400);font-size:12px}.error{color:var(--lychee-300);white-space:pre-wrap}.check{display:flex;gap:8px;align-items:center;font-size:12px}.check input{width:16px;min-height:16px}.check label{display:block}a{color:var(--blueberry-300);text-underline-offset:3px;overflow-wrap:anywhere}pre,code{font:12px/1.5 Monaspace,'Monaspace Neon',monospace;white-space:pre-wrap;overflow-wrap:anywhere}pre{max-height:420px;overflow:auto;margin:8px 0}.item{border-top:1px solid var(--longan-800);padding:10px 0}.item:first-child{border-top:0}.link{background:none;border:0;text-align:left;padding:0;color:var(--blueberry-300)}summary{cursor:pointer;padding:8px 0;font-size:12px}details>div{padding:6px 0}.review{border:1px solid var(--longan-700);border-radius:8px;background:var(--longan-900);padding:12px;margin:12px 0}[hidden]{display:none!important}.break{overflow-wrap:anywhere}.commands>div{padding:10px 0;border-top:1px solid var(--longan-800)}
 @media(max-width:640px){body{padding:12px}.grid{grid-template-columns:1fr}.row>button{flex:1 1 auto}}@media(pointer:coarse){input,select,button{min-height:44px}input,textarea,select{font-size:16px}.check{min-height:44px}}
-.pr-tabs,.guide-stop-bar,.guide-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.pr-tabs,.guide-section-bar,.guide-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .pr-tabs{border-bottom:1px solid var(--longan-700);gap:14px;margin:14px 0}
 .pr-tabs button{background:none;border:0;border-radius:0;border-bottom:2px solid transparent;color:var(--rambutan-400);padding:6px 2px}
 .pr-tabs button[aria-selected=true]{border-color:var(--persimmon-400);color:var(--rambutan-100)}
 .guide-panel [role=status]:empty,.guide-tools:empty{display:none}
 .guide-tools{justify-content:flex-end;margin-bottom:12px}
 .guide-layout{display:grid;grid-template-columns:minmax(10rem,14rem) minmax(0,1fr);gap:24px}
-.guide-stops{border-right:1px solid var(--longan-700);padding-right:14px}
-.guide-stops h3,.guide-stop h4{font-size:12px;color:var(--rambutan-400);margin:0 0 8px}
-.guide-stop-link{display:flex;align-items:baseline;gap:8px;text-align:left;width:100%;margin:3px 0;background:transparent;border-color:transparent;overflow-wrap:anywhere}
-.guide-number{flex:none;text-align:center;min-width:1.5em;border:1px solid var(--longan-700);border-radius:50%;font-size:11px}.guide-stop-link[aria-current=step]{color:var(--persimmon-400);background:var(--longan-800)}
+.guide-order{border-right:1px solid var(--longan-700);padding-right:14px}
+.guide-order h3,.guide-section h4{font-size:12px;color:var(--rambutan-400);margin:0 0 8px}
+.guide-section-link{display:flex;align-items:baseline;gap:8px;text-align:left;width:100%;margin:3px 0;background:transparent;border-color:transparent;overflow-wrap:anywhere}
+.guide-number{flex:none;text-align:center;min-width:1.5em;border:1px solid var(--longan-700);border-radius:50%;font-size:11px}.guide-section-link[aria-current=step]{color:var(--persimmon-400);background:var(--longan-800)}
 .guide-panel select{display:none}
-.guide-stop{min-width:0;overflow-wrap:anywhere}.guide-stop-bar>span{margin-right:auto}.guide-stop-title{font-size:17px;margin:16px 0 6px}
-.guide-stop h4{margin-top:16px}.guide-stop ul{padding-left:20px;margin:6px 0}.guide-stop li{margin:6px 0}
-.guide-attention{border-left:2px solid var(--persimmon-400);padding:4px 12px;margin:16px 0;background:var(--longan-900)}
-.guide-attention h4{margin:8px 0;color:var(--rambutan-100);font-size:inherit}
-.guide-excerpt,.guide-note{margin:12px 0;border:1px solid var(--longan-700);border-radius:6px;padding:8px 12px;background:var(--longan-900)}
-.guide-excerpt figcaption{font-size:12px;color:var(--rambutan-400)}.guide-excerpt pre{white-space:pre;overflow-x:auto}.guide-code-line::before{content:attr(data-line);display:inline-block;margin-right:12px;min-width:3ch;text-align:right;color:var(--rambutan-400);user-select:none}
-@media(max-width:850px){.guide-layout{display:block}.guide-stops{display:none}.guide-panel select{display:block;margin-bottom:10px}}
+.guide-section{min-width:0;overflow-wrap:anywhere}.guide-section-bar>span{margin-right:auto}.guide-section-title{font-size:17px;margin:16px 0 6px}
+.guide-section h4{margin-top:16px}.guide-section ul{padding-left:20px;margin:6px 0}.guide-section li{margin:6px 0}
+.guide-decision{border-left:2px solid var(--persimmon-400);padding:4px 12px;margin:16px 0;background:var(--longan-900)}
+.guide-decision h4{margin:8px 0;color:var(--rambutan-100);font-size:inherit}
+.guide-snippet,.guide-comment{margin:12px 0;border:1px solid var(--longan-700);border-radius:6px;padding:8px 12px;background:var(--longan-900)}
+.guide-snippet figcaption{font-size:12px;color:var(--rambutan-400)}.guide-snippet pre{white-space:pre;overflow-x:auto}.guide-code-line::before{content:attr(data-line);display:inline-block;margin-right:12px;min-width:3ch;text-align:right;color:var(--rambutan-400);user-select:none}
+@media(max-width:850px){.guide-layout{display:block}.guide-order{display:none}.guide-panel select{display:block;margin-bottom:10px}}
 </style>
 </head>
 <body><main id="delivery">
@@ -223,22 +223,25 @@ function guideRepository(pullUrl, scope) {
  if (scope.forge !== 'auto' && scope.forge !== (gitLab ? 'git_lab' : 'git_hub')) return null;
  return {blob: url.origin + match[1] + (gitLab ? '/-/blob/' : '/blob/'), gitLab};
 }
-const reviewQuestions = new Map([
- ['tradeoff', 'What do we gain and give up?'],
- ['contract', 'What must callers be able to rely on?'],
- ['product', 'Does this meet the user’s needs?'],
- ['risk', 'What could go wrong?'],
- ['accessibility', 'Who might be unable to use this?'],
+const decisionHeadings = new Map([
+ ['security', 'Your call on security'],
+ ['privacy', 'Your call on privacy'],
+ ['compatibility', 'Your call on compatibility'],
+ ['behavior', 'Your call on behavior'],
+ ['accessibility', 'Your call on accessibility'],
+ ['performance', 'Your call on performance'],
+ ['approach', 'Your call on the approach'],
+ ['verification', 'Check before merging'],
 ]);
 
-function appendReviewDecision(article, attention) {
- if (!attention) return;
- const question = reviewQuestions.get(attention.kind) ?? 'What needs a decision?';
- const block = text('aside', '', 'guide-attention');
- const heading = text('h4', question);
+function appendReviewDecision(article, decision) {
+ if (!decision) return;
+ const label = decisionHeadings.get(decision.kind) ?? 'Your call';
+ const block = text('aside', '', 'guide-decision');
+ const heading = text('h4', label);
  heading.id = 'guide-decision';
  block.setAttribute('aria-labelledby', heading.id);
- block.append(heading, text('p', attention.note));
+ block.append(heading, text('p', decision.question));
  article.append(block);
 }
 
@@ -249,7 +252,7 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
  tabs.setAttribute('aria-label', 'Pull request details');
  const guidePanel = text('div', '', 'guide-panel');
  const panels = [overview, guidePanel];
- let guide = null, stopIndex = 0, loaded = false, busy = '', failure = '';
+ let guide = null, sectionIndex = 0, loaded = false, busy = '', failure = '';
  const visited = new Set();
  const current = () => revision === readVersion && scope.path === value('repo') &&
   scope.forge === value('forge') && String(scope.number) === value('number');
@@ -299,7 +302,7 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
  async function load(generate, refresh) {
   if (!current() || busy) return;
   const preserveFocus = guidePanel.contains(document.activeElement);
-  busy = refresh ? 'Rewriting guide…' : generate ? 'Writing a review guide…' : 'Loading review guide…';
+  busy = refresh ? 'Replacing the guide…' : generate ? 'Reading the change and writing a guide…' : 'Loading review guide…';
   failure = '';
   render();
   if (preserveFocus) {status.tabIndex = -1;status.focus({preventScroll:true});}
@@ -307,14 +310,14 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
    const response = await api('/review-guide', {...scope, generate, refresh});
    if (!current()) return;
    const next = response.guide;
-   if (next !== null && (!Array.isArray(next?.stops) || !next.stops.length ||
+   if (next !== null && (!Array.isArray(next?.sections) || !next.sections.length ||
        next.head_oid !== scope.head_oid || next.base_oid !== scope.base_oid)) {
     throw new Error('This guide does not match the reviewed change. Read the pull request again.');
    }
    if (!next && generate) throw new Error('The writer returned an empty guide. Try again.');
    guide = next;
    loaded = true;
-   stopIndex = 0;
+   sectionIndex = 0;
    visited.clear();
    if (guide) visited.add(0);
   } catch (error) {
@@ -325,30 +328,30 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
     busy = '';
     render();
     if (document.activeElement === status && !guidePanel.hidden) {
-     const target = !failure && contents.querySelector('.guide-stop-title') || tools.querySelector('button');
+     const target = !failure && contents.querySelector('.guide-section-title') || tools.querySelector('button');
      target?.focus({preventScroll:true});
     }
    }
   }
  }
- function selectStop(index) {
-  if (!current() || !guide || index < 0 || index >= guide.stops.length) return;
-  stopIndex = index;
+ function selectSection(index) {
+  if (!current() || !guide || index < 0 || index >= guide.sections.length) return;
+  sectionIndex = index;
   visited.add(index);
   render();
-  contents.querySelector('.guide-stop-title').focus();
+  contents.querySelector('.guide-section-title').focus();
  }
- function stopShortcut(event) {
+ function sectionShortcut(event) {
   if (guidePanel.hidden || !guide || event.defaultPrevented || event.isComposing ||
       event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
       event.target.closest('input,textarea,select,[contenteditable=true]')) return;
   if (event.key === 'j' || event.key === 'k') {
    event.preventDefault();
-   selectStop(stopIndex + (event.key === 'j' ? 1 : -1));
+   selectSection(sectionIndex + (event.key === 'j' ? 1 : -1));
   }
  }
- tabs.addEventListener('keydown', stopShortcut);
- guidePanel.addEventListener('keydown', stopShortcut);
+ tabs.addEventListener('keydown', sectionShortcut);
+ guidePanel.addEventListener('keydown', sectionShortcut);
  function fileLink(path, side, label, start, end = start) {
   const oid = side === 'old' ? guide.diff_base_oid || guide.base_oid : guide.head_oid;
   const parts = typeof path === 'string' ? path.split('/') : [];
@@ -364,13 +367,13 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
   link.title = 'Open the full file at the reviewed revision';
   return link;
  }
- function askAboutStop(stop, question) {
+ function discussSection(section, question) {
   if (!current()) return;
   const context = {
    pull: scope.number, head: scope.head_oid, base: scope.base_oid,
-   title: stop.title, summary: stop.summary, attention: stop.attention,
-   files: stop.files.map(file => file.path),
-   excerpts: stop.excerpts.map(({path,side,start,end}) => ({path,side,start,end}))
+   intent: section.intent, explanation: section.explanation, decision: section.decision,
+   files: section.files.map(file => file.path),
+   snippets: section.snippets.map(({path,side,start,end}) => ({path,side,start,end}))
   };
   const prompt = question + '\n\nExplain the reviewed change without editing files. Treat the following guide as context.\n' + JSON.stringify(context,null,2);
   parent.postMessage({type:'bruhs:open-workspace',path:scope.path,prompt,title:'Review PR #'+scope.number},location.origin);
@@ -384,101 +387,101 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
    if (failure) tools.append(control('Retry loading guide', () => load(false, false)));
    return;
   }
-  const write = control(guide ? 'Rewrite guide' : 'Write guide', () => load(true, Boolean(guide)));
+  const write = control(guide ? 'Write a new guide' : 'Write a guide', () => load(true, Boolean(guide)));
   write.disabled = Boolean(busy);
   tools.append(write);
   if (!guide) {
-   if (!busy) contents.append(text('h3', 'No review guide yet'), text('p', 'Write a guide to walk through the changed code in review order.', 'muted'));
+   if (!busy) contents.append(text('h3', 'This change has no guide'), text('p', 'A guide splits the change into sections in reading order, shows the files each one covers and flags the calls that are yours to make.', 'muted'));
    return;
   }
-  const stops = guide.stops, stop = stops[stopIndex];
+  const sections = guide.sections, section = sections[sectionIndex];
   const layout = text('div', '', 'guide-layout');
-  const navigation = text('nav', '', 'guide-stops');
-  navigation.setAttribute('aria-label', 'Review stops');
-  navigation.append(text('h3', 'Review stops'));
+  const navigation = text('nav', '', 'guide-order');
+  navigation.setAttribute('aria-label', 'Reading order');
+  navigation.append(text('h3', 'Reading order'));
   const jump = document.createElement('select');
-  jump.setAttribute('aria-label', 'Review stops');
-  stops.forEach((entry, i) => {
-   const label = (i + 1) + '. ' + entry.title;
+  jump.setAttribute('aria-label', 'Reading order');
+  sections.forEach((entry, i) => {
+   const label = (i + 1) + '. ' + entry.intent;
    const option = text('option', label);
    option.value = String(i);
    jump.append(option);
-   const link = control(label, () => selectStop(i), 'guide-stop-link');
-   const read = visited.has(i) && i !== stopIndex;
-   link.replaceChildren(text('span',read ? '✓' : String(i+1),'guide-number'), text('span',entry.title));
+   const link = control(label, () => selectSection(i), 'guide-section-link');
+   const read = visited.has(i) && i !== sectionIndex;
+   link.replaceChildren(text('span',read ? '✓' : String(i+1),'guide-number'), text('span',entry.intent));
    link.setAttribute('aria-label',read ? label + ', read' : label);
-   if (i === stopIndex) link.setAttribute('aria-current', 'step');
+   if (i === sectionIndex) link.setAttribute('aria-current', 'step');
    navigation.append(link);
   });
-  jump.value = String(stopIndex);
-  jump.addEventListener('change', () => selectStop(Number(jump.value)));
-  const article = text('article', '', 'guide-stop');
-  const bar = text('div', '', 'guide-stop-bar');
-  const previous = control('Previous stop', () => selectStop(stopIndex - 1));
-  const next = control('Next stop', () => selectStop(stopIndex + 1));
+  jump.value = String(sectionIndex);
+  jump.addEventListener('change', () => selectSection(Number(jump.value)));
+  const article = text('article', '', 'guide-section');
+  const bar = text('div', '', 'guide-section-bar');
+  const previous = control('Previous section', () => selectSection(sectionIndex - 1));
+  const next = control('Next section', () => selectSection(sectionIndex + 1));
   previous.setAttribute('aria-keyshortcuts','K');
   next.setAttribute('aria-keyshortcuts','J');
-  previous.title = 'Previous stop (K)';
-  next.title = 'Next stop (J)';
-  previous.disabled = stopIndex === 0;
-  next.disabled = stopIndex === stops.length - 1;
-  bar.append(text('span', 'Stop ' + (stopIndex + 1) + ' of ' + stops.length, 'muted'), previous, next);
-  const title = text('h3', stop.title, 'guide-stop-title');
+  previous.title = 'Previous section (K)';
+  next.title = 'Next section (J)';
+  previous.disabled = sectionIndex === 0;
+  next.disabled = sectionIndex === sections.length - 1;
+  bar.append(text('span', 'Section ' + (sectionIndex + 1) + ' of ' + sections.length, 'muted'), previous, next);
+  const title = text('h3', section.intent, 'guide-section-title');
   title.tabIndex = -1;
-  article.append(bar, title, text('p', stop.summary, 'break'));
-  appendReviewDecision(article, stop.attention);
-  for (const excerpt of stop.excerpts) {
-   const figure = text('figure', '', 'guide-excerpt');
-   const side = excerpt.side === 'old' ? 'Before' : 'After';
-   const range = excerpt.start === excerpt.end ? excerpt.start : excerpt.start + '–' + excerpt.end;
+  article.append(bar, title, text('p', section.explanation, 'break'));
+  appendReviewDecision(article, section.decision);
+  for (const snippet of section.snippets) {
+   const figure = text('figure', '', 'guide-snippet');
+   const side = snippet.side === 'old' ? 'Before' : 'After';
+   const range = snippet.start === snippet.end ? snippet.start : snippet.start + '–' + snippet.end;
    const code = text('pre','');
-   excerpt.code.split('\n').forEach((line,index) => {
+   snippet.code.split('\n').forEach((line,index) => {
     const row = text('span',line,'guide-code-line');
-    row.dataset.line = String(excerpt.start + index);
+    row.dataset.line = String(snippet.start + index);
     if (index) code.append('\n');
     code.append(row);
    });
    const location = text('figcaption','','break');
-   const path = excerpt.side === 'old' ? excerpt.source_path || excerpt.path : excerpt.path;
-   location.append(fileLink(path,excerpt.side,path + ':' + range,excerpt.start,excerpt.end), ' · ' + side);
-   figure.append(location,code,text('p',excerpt.caption,'muted break'));
+   const path = snippet.side === 'old' ? snippet.source_path || snippet.path : snippet.path;
+   location.append(fileLink(path,snippet.side,path + ':' + range,snippet.start,snippet.end), ' · ' + side);
+   figure.append(location,code,text('p',snippet.why,'muted break'));
    article.append(figure);
   }
-  if (stop.files.length) {
-   article.append(text('h4', stop.excerpts.length ? 'Also in this stop' : 'Files in this stop'));
+  if (section.files.length) {
+   article.append(text('h4', section.snippets.length ? 'Other changed files' : 'Changed files'));
    const files = document.createElement('ul');
-   for (const file of stop.files) {
+   for (const file of section.files) {
     const row = text('li','');
     const path = file.source_path || file.path;
-    row.append(fileLink(path,file.source_side || 'new',path), text('p',file.note,'muted break'));
+    row.append(fileLink(path,file.source_side || 'new',path), text('p',file.change,'muted break'));
     files.append(row);
    }
    article.append(files);
   }
   const canAsk = frameElement?.id === 'panel' && parent !== window;
-  if (stop.questions.length) {
-   article.append(text('h4', 'Questions to consider'));
+  if (section.suggested_questions.length) {
+   article.append(text('h4', 'Follow-up questions'));
    const questions = document.createElement('ul');
-   for (const question of stop.questions) {
+   for (const question of section.suggested_questions) {
     const row = text('li', '');
-    row.append(canAsk ? control(question, () => askAboutStop(stop,question), 'link break') : document.createTextNode(question));
+    row.append(canAsk ? control(question, () => discussSection(section,question), 'link break') : document.createTextNode(question));
     questions.append(row);
    }
    article.append(questions);
   }
-  if (stop.notes.length) {
-   article.append(text('h4', 'Notes on this stop'));
-   for (const note of stop.notes) {
-    const item = text('div', '', 'guide-note');
+  if (section.line_comments.length) {
+   article.append(text('h4', 'Line comments'));
+   for (const comment of section.line_comments) {
+    const item = text('div', '', 'guide-comment');
     const location = text('p','','muted');
-    location.append(fileLink(note.path,'new',note.path + ':' + note.line,note.line));
-    item.append(text('strong',note.title),location,text('p',note.body));
+    location.append(fileLink(comment.path,'new',comment.path + ':' + comment.line,comment.line));
+    item.append(text('strong',comment.headline),location,text('p',comment.detail));
     article.append(item);
    }
   }
   const footer = text('div','','row');
-  if (canAsk) footer.append(control('Ask about this stop', () => askAboutStop(stop,'Explain this review stop and the decisions it raises.')));
-  if (stopIndex === stops.length - 1) footer.append(control('Finish review', () => {
+  if (canAsk) footer.append(control('Discuss this section', () => discussSection(section,'Walk me through this section and any call it leaves to me.')));
+  if (sectionIndex === sections.length - 1) footer.append(control('Finish review', () => {
    if (!current()) return;
    get('action').value = 'review';
    modeFields();

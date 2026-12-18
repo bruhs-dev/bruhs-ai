@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(super) const PAGE: usize = 80;
-const EXCERPT_BYTES: usize = 65_536;
+const SNIPPET_BYTES: usize = 65_536;
 
 // Consume a complete line, retaining only its prefix. Generated files may
 // contain an entire bundle on one line.
@@ -297,7 +297,7 @@ impl Patch {
     pub fn has_line(&self, path: &str, line: usize) -> bool {
         self.hunk(path, GuideSide::New, line, line).is_some()
     }
-    pub fn excerpt(
+    pub fn snippet(
         &self,
         path: &str,
         side: GuideSide,
@@ -306,22 +306,22 @@ impl Patch {
     ) -> Result<String, String> {
         let h = self
             .hunk(path, side, start, end)
-            .ok_or_else(|| format!("Choose an excerpt within one changed hunk of {path}."))?;
+            .ok_or_else(|| format!("Quote lines from a single changed hunk of {path}."))?;
         let page = h
             .pages
             .partition_point(|p| p.number(side) <= start)
             .saturating_sub(1);
         let mut code = String::new();
-        self.visit(h, page, EXCERPT_BYTES, |_, pos, tag, text, clipped| {
+        self.visit(h, page, SNIPPET_BYTES, |_, pos, tag, text, clipped| {
             let present = match side {
                 GuideSide::Old => tag != b'+',
                 GuideSide::New => tag != b'-',
             };
             let n = pos.number(side);
             if present && (start..=end).contains(&n) {
-                if clipped || code.len() + text.len() + 1 > EXCERPT_BYTES {
+                if clipped || code.len() + text.len() + 1 > SNIPPET_BYTES {
                     return Err(DeliveryError::Invalid(
-                        "Choose a shorter code excerpt.".into(),
+                        "Quote fewer lines in this snippet.".into(),
                     ));
                 }
                 if n > start {
@@ -392,11 +392,11 @@ mod tests {
         assert_eq!(page["lines"][0][0], Value::Null);
         assert_eq!(page["lines"][0][1], 5944);
         assert_eq!(
-            patch.excerpt("search", GuideSide::New, 5944, 5945).unwrap(),
+            patch.snippet("search", GuideSide::New, 5944, 5945).unwrap(),
             format!("new 5944 {}\nnew 5945 {}", "z".repeat(100), "z".repeat(100))
         );
         assert_eq!(
-            patch.excerpt("search", GuideSide::Old, 6000, 6000).unwrap(),
+            patch.snippet("search", GuideSide::Old, 6000, 6000).unwrap(),
             format!("old 6000 {}", "a".repeat(100))
         );
     }
@@ -418,7 +418,7 @@ mod tests {
         let patch = Patch::open(file).unwrap();
         let page = patch.page("a", 0, 0).unwrap().unwrap();
         assert_eq!(page["lines"][0][2].as_str().unwrap().len(), 512);
-        assert!(patch.excerpt("a", GuideSide::New, 1, 1).is_err());
-        assert_eq!(patch.excerpt("a", GuideSide::New, 2, 2).unwrap(), "last");
+        assert!(patch.snippet("a", GuideSide::New, 1, 1).is_err());
+        assert_eq!(patch.snippet("a", GuideSide::New, 2, 2).unwrap(), "last");
     }
 }
