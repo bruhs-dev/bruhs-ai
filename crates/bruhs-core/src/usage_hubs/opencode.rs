@@ -36,7 +36,7 @@ const UNAVAILABLE: &str = "OpenCode usage limits are unavailable right now. Refr
 const NOT_STARTED: &str =
     "Bruhs couldn’t start OpenCode to read its usage limits. Check that OpenCode starts from a terminal.";
 const SIGNED_OUT: &str =
-    "OpenCode Console signed you out. To sign in again, run opencode auth login opencode in a terminal.";
+    "OpenCode Console signed you out. To sign in again, run opencode console login in a terminal.";
 
 const LIMITS_ROUTE: &str = "/api/experimental/usage/limits";
 const LOCATION_QUERY: &str = "location[directory]";

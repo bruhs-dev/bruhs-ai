@@ -516,7 +516,7 @@ async fn an_expired_console_sign_in_says_how_to_sign_in_again() {
         panic!("an expired sign-in should fail");
     };
     assert_eq!(failure.to_string(), SIGNED_OUT);
-    assert!(SIGNED_OUT.contains("opencode auth login opencode"));
+    assert!(SIGNED_OUT.contains("opencode console login"));
     let Err(failure) = answer(&server, "pw", "/other-service").await else {
         panic!("another service's refusal should fail");
     };
