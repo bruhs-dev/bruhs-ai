@@ -47,6 +47,8 @@ fn trailing(item: &crate::Item, styled: bool) -> f64 {
 }
 const TRAILING: f64 = 10.;
 const DETAIL_TOP: f64 = 35.5;
+const LABEL_INSET: f64 = 2.;
+const NOTE_GAP: f64 = 8.;
 const FOOTER_TOP: f64 = 57.5;
 const FOOTER_GAP: f64 = 2.;
 
@@ -148,13 +150,26 @@ impl super::Mounted {
             - button_width(&rows, item))
         .max(0.);
         let note = trailing_width(item, available);
-        frame.origin.x += leading;
+        let row = isize::try_from(index).ok()?;
+        let note_text = item
+            .trailing
+            .as_ref()
+            .and_then(|_| table.viewAtColumn_row_makeIfNecessary(0, row, false))
+            .and_then(|cell| cell.subviews().to_vec().into_iter().nth(2))
+            .and_then(|view| view.downcast::<NSTextField>().ok())
+            .and_then(|label| label.cell())
+            .map(|cell| cell.cellSize().width - LABEL_INSET);
+        frame.origin.x += leading + LABEL_INSET;
         frame.origin.y += if item.detail.is_some() {
-            12.
+            11.
         } else {
             (frame.size.height - 20.) / 2.
         };
-        frame.size.width = (available - note - if note > 0. { 2. } else { 0. }).max(0.);
+        frame.size.width = match note_text {
+            Some(text) => available - LABEL_INSET - text - NOTE_GAP,
+            None => available - note - if note > 0. { 2. } else { 0. },
+        }
+        .max(0.);
         frame.size.height = 20.;
         Some((table.clone(), frame))
     }

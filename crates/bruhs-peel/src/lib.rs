@@ -567,7 +567,8 @@ impl Sidebar {
         )
         .width(136)
         .height(height)
-        .icon(appearance::icon(icons::COMMAND, "").bytes);
+        .icon(appearance::icon(icons::COMMAND, "").bytes)
+        .control_style(appearance::sidebar_icon());
         let brand = label("sidebar", "bruhs").width(44).height(14);
         let search = input("filter", "Search", &self.query, Action::Search)
             .navigates("threads")
@@ -607,7 +608,13 @@ impl Sidebar {
                     spacer().width(8),
                     magnifier,
                     spacer().width(6),
-                    search.plain_field().height(16),
+                    search.plain_field().height(16).control_style(ControlStyle {
+                        text: TextStyle {
+                            foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
+                            ..appearance::theme().body
+                        },
+                        ..ControlStyle::default()
+                    }),
                 ])
                 .gap(0)
                 .center_items(),
@@ -650,7 +657,8 @@ impl Sidebar {
                         "",
                     )
                     .bytes,
-                ),
+                )
+                .control_style(appearance::sidebar_icon()),
                 spacer().width(4),
                 button(
                     "new",
@@ -661,7 +669,8 @@ impl Sidebar {
                 )
                 .width(106)
                 .height(height)
-                .icon(appearance::icon(icons::SQUARE_PEN, "").bytes),
+                .icon(appearance::icon(icons::SQUARE_PEN, "").bytes)
+                .control_style(appearance::sidebar_icon()),
                 spacer().width(u16::from(compact)),
             ])
             .gap(0)
@@ -711,7 +720,7 @@ impl Sidebar {
                     )),
                     border: Some(Rgb::from_hex(colors.accent[3])),
                     radius: 8,
-                    text_padding: Some((10, 2)),
+                    text_padding: Some((11, 2)),
                     ..Default::default()
                 })
                 .height(if cfg!(target_os = "macos") { 0 } else { 32 });

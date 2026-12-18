@@ -214,6 +214,20 @@ pub(crate) fn sidebar_label() -> TextStyle {
     }
 }
 
+pub(crate) fn sidebar_icon() -> peel::ControlStyle {
+    if !cfg!(target_os = "macos") {
+        return peel::ControlStyle::default();
+    }
+    let secondary = theme().secondary;
+    peel::ControlStyle {
+        text: TextStyle {
+            foreground: Some(Rgb::from_hex(CURRENT.get().palette.text[3])),
+            ..secondary
+        },
+        ..Default::default()
+    }
+}
+
 pub(crate) fn sidebar_selection() -> Rgb {
     CURRENT
         .get()
