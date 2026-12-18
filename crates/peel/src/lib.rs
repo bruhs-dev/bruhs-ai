@@ -26,6 +26,8 @@ pub use style::*;
 mod text;
 pub use text::*;
 mod drawing;
+#[cfg(any(test, all(feature = "native", target_os = "macos")))]
+mod retained;
 pub use drawing::*;
 mod scene;
 pub use scene::*;

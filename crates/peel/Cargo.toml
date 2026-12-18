@@ -29,17 +29,17 @@ dispatch2 = { version = "0.3", optional = true, default-features = false, featur
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSURL", "NSData", "NSAttributedString", "NSArray", "NSDictionary", "NSUndoManager", "NSValue", "NSGeometry", "NSIndexSet", "NSNotification", "NSObject", "NSString"] }
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
     "std", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-text", "objc2-quartz-core", "NSFontDescriptor", "NSTextStorage", "NSLayoutManager", "NSTextContainer", "NSAttributedString", "NSAppearance", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSEvent", "NSApplication", "NSButton", "NSButtonCell", "NSActionCell", "NSCell",
-    "NSAffineTransform", "NSGraphicsContext", "NSStringDrawing", "NSCursor", "NSTrackingArea", "NSImage", "NSImageRep", "NSImageView", "NSTableRowView", "NSBezierPath", "NSParagraphStyle", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSMenu", "NSMenuItem",
+    "NSAffineTransform", "NSBitmapImageRep", "NSGraphicsContext", "NSStringDrawing", "NSCursor", "NSTrackingArea", "NSImage", "NSImageRep", "NSImageView", "NSTableRowView", "NSBezierPath", "NSParagraphStyle", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSMenu", "NSMenuItem",
     "NSOpenPanel", "NSPanel", "NSSavePanel", "block2", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScrollView", "NSTableColumn",
     "NSTableHeaderView", "NSTableView", "NSText", "NSTextFieldCell", "NSTextField", "NSTextInputClient",
     "NSTextView", "NSView", "NSUserInterfaceItemIdentification", "NSWindow",
 ] }
 objc2-metal = { version = "0.3", optional = true, default-features = false, features = [
     "std", "MTLDevice", "MTLCommandQueue", "MTLCommandBuffer", "MTLCommandEncoder",
-    "MTLRenderCommandEncoder", "MTLRenderPipeline", "MTLRenderPass", "MTLTexture",
+    "MTLResource", "MTLTypes", "MTLRenderCommandEncoder", "MTLRenderPipeline", "MTLRenderPass", "MTLTexture",
 ] }
 objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = [
-    "std", "CALayer", "CAMetalLayer", "objc2-metal", "objc2-core-foundation", "objc2-core-graphics",
+    "std", "CALayer", "CATransaction", "CAMetalLayer", "objc2-metal", "objc2-core-foundation", "objc2-core-graphics",
 ] }
 
 [target.'cfg(target_os = "ios")'.dependencies]

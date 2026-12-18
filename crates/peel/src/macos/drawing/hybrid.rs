@@ -1,0 +1,551 @@
+use super::{label, Canvas};
+use crate::macos::metal::Pipeline;
+use crate::retained::{origin, Cache};
+use crate::{DrawItem, Drawing};
+use objc2::{rc::Retained, runtime::ProtocolObject, AllocAnyThread};
+use objc2_app_kit::{NSAffineTransformNSAppKitAdditions, NSAttributedStringNSStringDrawing};
+use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext};
+use objc2_foundation::{NSAffineTransform, NSSize};
+use objc2_metal::*;
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
+use std::{ptr::NonNull, rc::Rc};
+
+type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+struct Raster {
+    texture: Texture,
+    offset: [f64; 2],
+    size: [f64; 2],
+}
+
+enum Command {
+    Sprite(Texture, [f32; 4]),
+    Shapes(std::ops::Range<usize>),
+}
+
+type Shape = [[f32; 4]; 4];
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "The Metal vertex ABI uses 32-bit floats for bounded pixel coordinates"
+)]
+fn vertex(v: f64) -> f32 {
+    v as f32
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Integral pixel counts are checked against both limits before conversion"
+)]
+fn dimension(v: f64) -> Option<usize> {
+    (1.0..=4096.).contains(&v).then_some(v as usize)
+}
+
+fn shape(item: &DrawItem, scale: f64, size: NSSize) -> Option<Shape> {
+    let DrawItem::Path {
+        points,
+        closed,
+        fill,
+        stroke,
+    } = item
+    else {
+        return None;
+    };
+    let (ink, width) = stroke.unwrap_or(([0; 4], 0.));
+    let mut third = None;
+    let (kind, xy) = match *points.as_slice() {
+        [(x, y), (a, b), (u, v)] if *closed && fill.is_some() && stroke.is_none() => {
+            if ((a - x) * (v - y) - (b - y) * (u - x)).abs() < 1e-9
+                || (u * scale).abs() > 1_000_000.
+                || (v * scale).abs() > 1_000_000.
+                || !u.is_finite()
+                || !v.is_finite()
+            {
+                return None;
+            }
+            third = Some([vertex(u * scale), vertex(v * scale), 0., 0.]);
+            (2., [x, y, a, b])
+        }
+        [(x, y), (u, v)] if !closed && width > 0. && (x != u || y != v) => (1., [x, y, u, v]),
+        [(x, y), (a, b), (u, v), (c, d)]
+            if *closed
+                && x != u
+                && y != v
+                && ((x == a && b == v && c == u && y == d)
+                    || (x == c && d == v && a == u && y == b)) =>
+        {
+            (0., [x.min(u), y.min(v), x.max(u), y.max(v)])
+        }
+        _ => return None,
+    };
+    let xy = xy.map(|v| v * scale);
+    let width = width * scale;
+    if !xy.iter().all(|v| v.abs() <= 1_000_000.) || !(0.0..=65536.).contains(&width) {
+        return None;
+    }
+    let color = |rgba: [u8; 4]| {
+        let [r, g, b, a] = rgba.map(|c| f32::from(c) / 255.);
+        [r * a, g * a, b * a, a]
+    };
+    Some([
+        xy.map(vertex),
+        color(fill.unwrap_or([0; 4])),
+        third.unwrap_or_else(|| color(ink)),
+        [vertex(width), kind, vertex(size.width), vertex(size.height)],
+    ])
+}
+
+pub(super) struct Compositor {
+    pipeline: Rc<Pipeline>,
+    layer: Retained<CAMetalLayer>,
+    cache: Cache<Raster>,
+    commands: Vec<Command>,
+    shapes: Vec<Shape>,
+}
+
+impl Drop for Compositor {
+    fn drop(&mut self) {
+        self.layer.removeFromSuperlayer();
+    }
+}
+
+impl Compositor {
+    pub(super) fn requested() -> Option<Self> {
+        if std::env::var_os("PEEL_RENDERER").as_deref() != Some("hybrid".as_ref()) {
+            return None;
+        }
+        Self::new()
+    }
+
+    fn new() -> Option<Self> {
+        let pipeline = Pipeline::sprites().ok()?;
+        let device = pipeline.queue.device();
+        if !device.hasUnifiedMemory() {
+            return None;
+        }
+        let layer = CAMetalLayer::new();
+        layer.setDevice(Some(&device));
+        layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        Some(Self {
+            pipeline,
+            layer,
+            cache: Cache::new(MAX_BYTES),
+            commands: Vec::new(),
+            shapes: Vec::new(),
+        })
+    }
+
+    fn prepare(
+        &mut self,
+        data: &Drawing,
+        scale: f64,
+        size: NSSize,
+        render: impl Fn(&DrawItem),
+    ) -> Option<()> {
+        self.commands.clear();
+        self.shapes.clear();
+        self.cache.begin(scale);
+        let device = self.pipeline.queue.device();
+        for item in data.items.iter() {
+            if matches!(item, DrawItem::Path{points,..} if points.is_empty())
+                || matches!(item,DrawItem::Text{text,..} if text.is_empty())
+            {
+                continue;
+            }
+            if let Some(primitive) = shape(item, scale, size) {
+                let index = self.shapes.len();
+                self.shapes.push(primitive);
+                if let Some(Command::Shapes(range)) = self.commands.last_mut() {
+                    range.end += 1;
+                } else {
+                    self.commands.push(Command::Shapes(index..index + 1));
+                }
+                continue;
+            }
+            let (x, y) = origin(item)?;
+            let raster = self
+                .cache
+                .resolve(item, || rasterize(&device, item, scale, &render))?;
+            let rect = [
+                ((x * scale).round() + raster.offset[0]) / size.width,
+                ((y * scale).round() + raster.offset[1]) / size.height,
+                raster.size[0] / size.width,
+                raster.size[1] / size.height,
+            ];
+            self.commands
+                .push(Command::Sprite(raster.texture.clone(), rect.map(vertex)));
+        }
+        Some(())
+    }
+
+    pub(super) fn paint(&mut self, view: &Canvas, data: &Drawing) -> bool {
+        let Some(parent) = view.layer() else {
+            return false;
+        };
+        let bounds = view.bounds();
+        let backing = view.convertRectToBacking(bounds).size;
+        let size = NSSize::new(backing.width.round(), backing.height.round());
+        if size.width < 1. || size.height < 1. {
+            return true;
+        }
+        let scale = backing.width / bounds.size.width;
+        if data.background[3] != 255
+            || !scale.is_finite()
+            || scale <= 0.
+            || self
+                .prepare(data, scale, size, |i| view.render(i))
+                .is_none()
+        {
+            return false;
+        }
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.layer.setFrame(bounds);
+        self.layer.setContentsScale(scale);
+        self.layer.setDrawableSize(size);
+        if self.layer.superlayer().is_none() {
+            parent.addSublayer(&self.layer);
+        }
+        CATransaction::commit();
+        let Some(drawable) = self.layer.nextDrawable() else {
+            return false;
+        };
+        let Some(buffer) = self.encode(&drawable.texture(), data.background) else {
+            return false;
+        };
+        buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
+        buffer.commit();
+        true
+    }
+
+    fn encode(
+        &self,
+        texture: &ProtocolObject<dyn MTLTexture>,
+        background: [u8; 4],
+    ) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        let pass = MTLRenderPassDescriptor::new();
+        // SAFETY: The pipeline has one BGRA color attachment at index zero.
+        let target = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+        target.setTexture(Some(texture));
+        target.setLoadAction(MTLLoadAction::Clear);
+        target.setStoreAction(MTLStoreAction::Store);
+        let [r, g, b, a] = background.map(|v| f64::from(v) / 255.);
+        target.setClearColor(MTLClearColor {
+            red: r,
+            green: g,
+            blue: b,
+            alpha: a,
+        });
+        let buffer = self.pipeline.queue.commandBuffer()?;
+        let encoder = buffer.renderCommandEncoderWithDescriptor(&pass)?;
+        let mut sprites = false;
+        for command in &self.commands {
+            match command {
+                Command::Shapes(range) => {
+                    encoder.setRenderPipelineState(
+                        self.pipeline.shapes.as_deref().expect("shape pipeline"),
+                    );
+                    sprites = false;
+                    for batch in self.shapes[range.clone()].chunks(60) {
+                        // SAFETY: Each instance reads four float4s in the copied payload at slot zero.
+                        // Batches contain at most 3840 bytes, and the shader generates four vertices.
+                        unsafe {
+                            encoder.setVertexBytes_length_atIndex(
+                                NonNull::from(&batch[0]).cast(),
+                                size_of_val(batch),
+                                0,
+                            );
+                            encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
+                                MTLPrimitiveType::TriangleStrip,
+                                0,
+                                4,
+                                batch.len(),
+                            );
+                        }
+                    }
+                }
+                Command::Sprite(image, rect) => {
+                    if !sprites {
+                        encoder.setRenderPipelineState(&self.pipeline.state);
+                        sprites = true;
+                    }
+                    // SAFETY: Slot zero receives a copied float4 and a retained, immutable texture.
+                    // The shader synthesizes its four corners without reading a vertex array.
+                    unsafe {
+                        encoder.setVertexBytes_length_atIndex(
+                            NonNull::from(rect).cast(),
+                            size_of_val(rect),
+                            0,
+                        );
+                        encoder.setFragmentTexture_atIndex(Some(image), 0);
+                        encoder.drawPrimitives_vertexStart_vertexCount(
+                            MTLPrimitiveType::TriangleStrip,
+                            0,
+                            4,
+                        );
+                    }
+                }
+            }
+        }
+        encoder.endEncoding();
+        Some(buffer)
+    }
+}
+
+fn extent(item: &DrawItem) -> Option<[f64; 4]> {
+    match item {
+        DrawItem::Path { points, stroke, .. } => {
+            let (x, y) = origin(item)?;
+            let mut b = [x, y, x, y];
+            for &(x, y) in points {
+                if !x.is_finite() || !y.is_finite() {
+                    return None;
+                }
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            let pad = stroke.map_or(0., |(_, w)| w * 10.);
+            Some([b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad])
+        }
+        DrawItem::Image {
+            bounds, rotation, ..
+        }
+        | DrawItem::Text {
+            bounds, rotation, ..
+        } => {
+            let (mut w, mut h) = (bounds.width, bounds.height);
+            let (mut x, mut y) = (bounds.x + w * 0.5, bounds.y + h * 0.5);
+            let (s, c) = rotation.sin_cos();
+            if let DrawItem::Text {
+                text,
+                size,
+                color,
+                centered,
+                ..
+            } = item
+            {
+                if !size.is_finite() || *size <= 0. || *size > 4096. {
+                    return None;
+                }
+                let measured = label(text, *size, *color).size();
+                if !centered {
+                    let shift = (measured.width - w) * 0.5;
+                    x += shift * c;
+                    y += shift * s;
+                }
+                w = measured.width + size;
+                h = measured.height + size;
+            }
+            let (rw, rh) = (
+                (c.abs() * w + s.abs() * h) * 0.5,
+                (s.abs() * w + c.abs() * h) * 0.5,
+            );
+            Some([x - rw, y - rh, x + rw, y + rh])
+        }
+    }
+}
+
+fn rasterize(
+    device: &ProtocolObject<dyn MTLDevice>,
+    item: &DrawItem,
+    scale: f64,
+    render: &impl Fn(&DrawItem),
+) -> Option<(Raster, usize)> {
+    let [left, top, right, bottom] = extent(item)?;
+    let (x, y) = origin(item)?;
+    let (ax, ay) = (x * scale, y * scale);
+    let (l, t) = (
+        ((left - x) * scale).floor() - 1.,
+        ((top - y) * scale).floor() - 1.,
+    );
+    let (w, h) = (
+        ((right - x) * scale).ceil() + 1. - l,
+        ((bottom - y) * scale).ceil() + 1. - t,
+    );
+    let (width, height) = (dimension(w)?, dimension(h)?);
+    if width * height * 4 > MAX_BYTES {
+        return None;
+    }
+    let stride = isize::try_from(4 * width).ok()?;
+    // SAFETY: AppKit allocates one packed 8-bit premultiplied RGBA plane of the bounded size.
+    let bitmap = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            isize::try_from(width).ok()?,
+            isize::try_from(height).ok()?,
+            8,4,true,false,NSDeviceRGBColorSpace,stride,32,
+        )
+    }?;
+    let row = usize::try_from(bitmap.bytesPerRow()).ok()?;
+    let pixels = NonNull::new(bitmap.bitmapData())?;
+    // SAFETY: The bitmap owns all rows and no drawing context references its memory yet.
+    unsafe {
+        pixels.as_ptr().write_bytes(0, row * height);
+    }
+    let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap)?;
+    let flipped = NSGraphicsContext::graphicsContextWithCGContext_flipped(&ctx.CGContext(), true);
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&flipped));
+    let transform = NSAffineTransform::transform();
+    transform.translateXBy_yBy(-l - ax, h + t + ay);
+    transform.scaleXBy_yBy(scale, -scale);
+    transform.concat();
+    render(item);
+    NSGraphicsContext::restoreGraphicsState_class();
+    // SAFETY: Bounded nonzero dimensions and RGBA8 match the source pixel format.
+    let d = unsafe {
+        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+            MTLPixelFormat::RGBA8Unorm,
+            width,
+            height,
+            false,
+        )
+    };
+    d.setStorageMode(MTLStorageMode::Shared);
+    let texture = device.newTextureWithDescriptor(&d)?;
+    let region = MTLRegion {
+        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+        size: MTLSize {
+            width,
+            height,
+            depth: 1,
+        },
+    };
+    // SAFETY: The synchronous upload reads exactly the initialized rows of the live bitmap.
+    unsafe {
+        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, pixels.cast(), row);
+    }
+    let bytes = MTLResource::allocatedSize(&*texture).max(row * height);
+    Some((
+        Raster {
+            texture,
+            offset: [l, t],
+            size: [w, h],
+        },
+        bytes,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_app_kit::NSBezierPath;
+    use objc2_foundation::{NSPoint, NSRect};
+
+    #[test]
+    fn hybrid_retains_translated_ink_and_composites_in_painter_order() {
+        objc2::rc::autoreleasepool(|_| {
+            let Some(device) = MTLCreateSystemDefaultDevice() else {
+                return;
+            };
+            if !device.hasUnifiedMemory() {
+                return;
+            }
+            Pipeline::sprites().expect("sprite shader");
+            let mut gpu = Compositor::new().expect("compositor");
+            let square = |x: f64, color| DrawItem::Path {
+                points: vec![(x, 2.), (x + 2., 2.), (x + 4., 2.), (x + 4., 6.), (x, 6.)],
+                closed: true,
+                fill: Some(color),
+                stroke: None,
+            };
+            let frame = |x| Drawing {
+                background: [255; 4],
+                items: vec![
+                    square(x, [255, 0, 0, 255]),
+                    DrawItem::Path {
+                        points: vec![(x + 1., 8.), (x + 3., 8.), (x + 3., 10.), (x + 1., 10.)],
+                        closed: true,
+                        fill: Some([0, 255, 0, 255]),
+                        stroke: None,
+                    },
+                    square(x + 2., [0, 0, 255, 128]),
+                    DrawItem::Path {
+                        points: vec![(x + 6., 1.), (x + 6., 7.), (x + 12., 1.)],
+                        closed: true,
+                        fill: Some([255, 0, 255, 255]),
+                        stroke: None,
+                    },
+                    DrawItem::Path {
+                        points: vec![(-8000., 14.), (8000., 14.)],
+                        closed: false,
+                        fill: None,
+                        stroke: Some(([0, 0, 0, 255], 2.)),
+                    },
+                ]
+                .into(),
+            };
+            let size = NSSize::new(16., 16.);
+            gpu.prepare(&frame(0.), 1., size, |item| {
+                let DrawItem::Path {
+                    points,
+                    fill: Some(c),
+                    ..
+                } = item
+                else {
+                    unreachable!()
+                };
+                let (x, y) = points[0];
+                let ink = super::super::color(*c);
+                ink.setFill();
+                NSBezierPath::fillRect(NSRect::new(NSPoint::new(x, y), NSSize::new(4., 4.)));
+            })
+            .expect("initial raster");
+            assert_eq!(gpu.cache.uploads, 2);
+            gpu.prepare(&frame(3.), 1., size, |_| panic!("repainted retained ink"))
+                .unwrap();
+            assert_eq!(gpu.cache.uploads, 0);
+            // SAFETY: The target is a fixed 16 by 16 BGRA render attachment.
+            let descriptor = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    MTLPixelFormat::BGRA8Unorm,
+                    16,
+                    16,
+                    false,
+                )
+            };
+            descriptor.setStorageMode(MTLStorageMode::Shared);
+            descriptor.setUsage(MTLTextureUsage::RenderTarget);
+            let image = device.newTextureWithDescriptor(&descriptor).unwrap();
+            let buffer = gpu.encode(&image, [255; 4]).unwrap();
+            buffer.commit();
+            buffer.waitUntilCompleted();
+            let mut bytes = [0_u8; 16 * 16 * 4];
+            let region = MTLRegion {
+                origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                size: MTLSize {
+                    width: 16,
+                    height: 16,
+                    depth: 1,
+                },
+            };
+            // SAFETY: The shared target has finished writing and the array holds all 16 rows.
+            unsafe {
+                image.getBytes_bytesPerRow_fromRegion_mipmapLevel(
+                    NonNull::from(&mut bytes).cast(),
+                    64,
+                    region,
+                    0,
+                );
+            }
+            let pixel = |x: usize, y: usize| &bytes[(y * 16 + x) * 4..(y * 16 + x) * 4 + 4];
+            assert_eq!(pixel(10, 2), [255, 0, 255, 255]);
+            assert_eq!(pixel(14, 6), [255; 4]);
+            assert_eq!(pixel(5, 9), [0, 255, 0, 255]);
+            assert_eq!(pixel(5, 14), [0, 0, 0, 255]);
+            assert_eq!(pixel(1, 3), [255; 4]);
+            assert_eq!(pixel(4, 3), [0, 0, 255, 255]);
+            assert_eq!(pixel(4, 12), [255; 4]);
+            let overlap = pixel(6, 3);
+            assert!(
+                overlap[0].abs_diff(128) <= 1
+                    && overlap[1] == 0
+                    && overlap[2].abs_diff(127) <= 1
+                    && overlap[3] == 255,
+                "{overlap:?}"
+            );
+        })
+    }
+}

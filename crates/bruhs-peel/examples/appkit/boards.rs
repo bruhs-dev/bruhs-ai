@@ -30,6 +30,22 @@ fn draw(window: &NSWindow) {
     focused(window);
 }
 
+fn verify_renderer(window: &NSWindow) {
+    if std::env::var_os("PEEL_RENDERER").as_deref() == Some("hybrid".as_ref()) {
+        use objc2::{runtime::NSObjectProtocol, ClassType};
+        use objc2_quartz_core::CAMetalLayer;
+        let canvas = control(window, "board-surface");
+        window.displayIfNeeded();
+        let layer = canvas.layer().expect("layer-backed canvas");
+        // SAFETY: The mounted view owns these CALayer children. Inspect them synchronously on the main thread.
+        let children = unsafe { layer.sublayers() }.expect("canvas layers");
+        assert!(children
+            .iter()
+            .any(|layer| layer.isKindOfClass(CAMetalLayer::class()) && !layer.isHidden()));
+        println!("Metal board attached");
+    }
+}
+
 fn cancel_rename(window: &NSWindow) {
     press(window, "board-tools");
     let search = control(window, "board-command-search")
@@ -113,6 +129,7 @@ impl Store {
                 {
                     return Some(step);
                 }
+                verify_renderer(&window);
                 assert_eq!(saved.revision, revision);
                 assert_eq!(saved.title, "Untitled board");
                 assert_eq!(saved.shapes.len(), 1);

@@ -1,3 +1,4 @@
+mod hybrid;
 use super::{send, Event};
 use crate::{DrawEvent, DrawItem, Drawing, Key, Rect};
 use objc2::{define_class, msg_send, rc::Retained, AllocAnyThread, DefinedClass, MainThreadOnly};
@@ -11,6 +12,7 @@ use std::{cell::RefCell, collections::HashMap};
 pub(super) struct State {
     key: Key,
     current: RefCell<Option<Drawing>>,
+    gpu: RefCell<Option<hybrid::Compositor>>,
     images: RefCell<HashMap<*const u8, Retained<NSImage>>>,
 }
 
@@ -47,6 +49,11 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn paint(&self,_dirty:NSRect){
             if let Some(data)=self.ivars().current.borrow().as_ref(){
+                let mut gpu=self.ivars().gpu.borrow_mut();
+                if let Some(surface)=gpu.as_mut(){
+                    if surface.paint(self,data){return;}
+                    gpu.take();
+                }
                 color(data.background).setFill();
                 NSBezierPath::fillRect(self.bounds());
                 for item in data.items.iter(){ self.render(item); }
@@ -95,6 +102,7 @@ impl Canvas {
         let this = Self::alloc(mtm).set_ivars(State {
             key,
             current: RefCell::default(),
+            gpu: RefCell::new(hybrid::Compositor::requested()),
             images: RefCell::default(),
         });
         // SAFETY: The allocated NSView has initialized ivars and uses the inherited initializer.
@@ -248,20 +256,7 @@ impl Canvas {
                 if text.is_empty() || !size.is_finite() || *size <= 0. {
                     return;
                 }
-                let s = NSMutableAttributedString::initWithString(
-                    NSMutableAttributedString::alloc(),
-                    &NSString::from_str(text),
-                );
-                let range = NSRange::new(0, s.length());
-                // SAFETY: The font and color attributes cover the full UTF-16 string.
-                unsafe {
-                    s.addAttribute_value_range(
-                        NSFontAttributeName,
-                        &NSFont::systemFontOfSize(*size),
-                        range,
-                    );
-                    s.addAttribute_value_range(NSForegroundColorAttributeName, &color(*ink), range);
-                }
+                let s = label(text, *size, *ink);
                 let extent = s.size();
                 rotated(bounds, *rotation, |rect| {
                     s.drawAtPoint(NSPoint::new(
@@ -277,4 +272,18 @@ impl Canvas {
             }
         }
     }
+}
+
+fn label(text: &str, size: f64, ink: [u8; 4]) -> Retained<NSMutableAttributedString> {
+    let s = NSMutableAttributedString::initWithString(
+        NSMutableAttributedString::alloc(),
+        &NSString::from_str(text),
+    );
+    let range = NSRange::new(0, s.length());
+    // SAFETY: The font and color attributes cover the full UTF-16 string.
+    unsafe {
+        s.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size), range);
+        s.addAttribute_value_range(NSForegroundColorAttributeName, &color(ink), range);
+    }
+    s
 }

@@ -11,25 +11,36 @@ use std::{
     rc::{Rc, Weak},
 };
 
-struct Pipeline {
-    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
-    state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+pub(super) struct Pipeline {
+    pub(super) queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    pub(super) shapes: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    pub(super) state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
 }
 
 impl Pipeline {
     fn shared() -> io::Result<Rc<Self>> {
+        Self::load(false)
+    }
+
+    pub(super) fn sprites() -> io::Result<Rc<Self>> {
+        Self::load(true)
+    }
+
+    fn load(sprites: bool) -> io::Result<Rc<Self>> {
         thread_local! {
-            static ACTIVE: RefCell<Weak<Pipeline>> = const { RefCell::new(Weak::new()) };
+            static QUADS: RefCell<Weak<Pipeline>> = const { RefCell::new(Weak::new()) };
+            static SPRITES: RefCell<Weak<Pipeline>> = const { RefCell::new(Weak::new()) };
         }
-        if let Some(active) = ACTIVE.with_borrow(Weak::upgrade) {
+        let cache = if sprites { &SPRITES } else { &QUADS };
+        if let Some(active) = cache.with_borrow(Weak::upgrade) {
             return Ok(active);
         }
-        let pipeline = Rc::new(Self::new()?);
-        ACTIVE.set(Rc::downgrade(&pipeline));
+        let pipeline = Rc::new(Self::new(sprites)?);
+        cache.set(Rc::downgrade(&pipeline));
         Ok(pipeline)
     }
 
-    fn new() -> io::Result<Self> {
+    fn new(sprites: bool) -> io::Result<Self> {
         let device = MTLCreateSystemDefaultDevice()
             .ok_or_else(|| io::Error::other("Metal is unavailable"))?;
         let queue = device
@@ -47,15 +58,45 @@ impl Pipeline {
                 .ok_or_else(|| io::Error::other(format!("missing shader {name}")))
         };
         let descriptor = MTLRenderPipelineDescriptor::new();
-        descriptor.setVertexFunction(Some(&*function("vertex_main")?));
-        descriptor.setFragmentFunction(Some(&*function("fragment_main")?));
+        descriptor.setVertexFunction(Some(&*function(if sprites {
+            "sprite_vertex"
+        } else {
+            "vertex_main"
+        })?));
+        descriptor.setFragmentFunction(Some(&*function(if sprites {
+            "sprite_fragment"
+        } else {
+            "fragment_main"
+        })?));
         // SAFETY: Color attachment zero is the first valid attachment.
         let target = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
         target.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        if sprites {
+            target.setBlendingEnabled(true);
+            target.setSourceRGBBlendFactor(MTLBlendFactor::One);
+            target.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+            target.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+            target.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        }
         let state = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| io::Error::other(e.to_string()))?;
-        Ok(Self { queue, state })
+        let shapes = if sprites {
+            descriptor.setVertexFunction(Some(&*function("shape_vertex")?));
+            descriptor.setFragmentFunction(Some(&*function("shape_fragment")?));
+            Some(
+                device
+                    .newRenderPipelineStateWithDescriptor_error(&descriptor)
+                    .map_err(|e| io::Error::other(e.to_string()))?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            queue,
+            state,
+            shapes,
+        })
     }
 }
 

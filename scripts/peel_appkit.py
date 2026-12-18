@@ -18,7 +18,10 @@ def main():
     parser.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Life and license browsing with synthetic data")
     parser.add_argument("--boards", action="store_true", help="Exercise native whiteboard gestures and keyboard editing")
     parser.add_argument("--preview", action="store_true", help="Exercise the preview with an isolated loopback page")
+    parser.add_argument("--hybrid", action="store_true", help="Require the Metal compositor in the whiteboard probe")
     options = parser.parse_args()
+    if options.hybrid and (not options.boards or options.library or options.preview):
+        parser.error("--hybrid needs --boards alone")
     library = options.library
     probes = [
         ("--library", "AppKit library passed"),
@@ -51,10 +54,13 @@ def main():
         subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
         for option, marker in probes:
             stdout, stderr = root / f"{option}.out", root / f"{option}.err"
-            subprocess.run(["open", "-nW", "--stdout", stdout, "--stderr", stderr,
+            renderer = ["--env", "PEEL_RENDERER=hybrid"] if options.hybrid else []
+            subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", option], check=True, timeout=30)
             if marker not in stdout.read_text():
                 raise RuntimeError(f"{option} or key window check failed. {stderr.read_text()}")
+            if options.hybrid and "Metal board attached" not in stdout.read_text():
+                raise RuntimeError("Missing Metal board layer")
             print(stdout.read_text().strip())
 
 
