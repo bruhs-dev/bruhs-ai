@@ -425,11 +425,9 @@ async fn external_runtime_updates_are_manual_and_never_start_an_installer() {
     );
 }
 
-/// An installer on PATH that claims the CLI's files owns it, even where no
-/// documented layout would say so, and is asked whether it takes the option
-/// that lets Claude Code's install script run.
 #[tokio::test]
-async fn an_installer_that_claims_the_cli_owns_it() {
+async fn an_installer_on_path_that_claims_the_cli_owns_it_without_a_documented_layout_and_is_asked_about_allow_build(
+) {
     let dir = bruhs_os::temp::tempdir().unwrap();
     let bin = dir.path().join("bin");
     let root = dir.path().join("tools/modules");
@@ -458,10 +456,8 @@ async fn an_installer_that_claims_the_cli_owns_it() {
     );
 }
 
-/// mise names the tool behind its shim and the version its config asks
-/// for; `mise upgrade` is offered only inside that request.
 #[tokio::test]
-async fn mise_names_the_tool_behind_a_shim() {
+async fn mise_names_the_tool_behind_a_shim_and_upgrade_stays_inside_the_requested_version() {
     let dir = bruhs_os::temp::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let bin = base.join("bin");
@@ -471,8 +467,8 @@ async fn mise_names_the_tool_behind_a_shim() {
         std::fs::create_dir_all(d).unwrap();
     }
     script(&real, "claude", "echo '2.1.319 (Claude Code)'");
-    // A shim resolves to mise itself.
-    std::os::unix::fs::symlink(bin.join("mise"), shims.join("claude")).unwrap();
+    let shim_linking_to_mise_itself = shims.join("claude");
+    std::os::unix::fs::symlink(bin.join("mise"), &shim_linking_to_mise_itself).unwrap();
     let request = base.join("request");
     std::fs::write(&request, "latest").unwrap();
     script(

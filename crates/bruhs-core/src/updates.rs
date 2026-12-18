@@ -16,6 +16,31 @@
 //!   the installer's latest line.
 //! - The app check compares the build's commit with the checkout's remote
 //!   default branch through read-only `git ls-remote`. bruhs never pulls.
+//!
+//! # Asking the installers
+//!
+//! The global directories the installers on `PATH` name as their own:
+//!
+//! - `npm prefix -g`: packages in `{prefix}/lib/node_modules`, or
+//!   `{prefix}/node_modules` with `.cmd` bins in `{prefix}` on Windows
+//!   (<https://docs.npmjs.com/cli/v11/configuring-npm/folders>);
+//! - `pnpm root -g` and `pnpm bin -g` (<https://pnpm.io/cli/root>);
+//! - `yarn global dir` (<https://classic.yarnpkg.com/en/docs/cli/global>);
+//! - `brew --prefix`, with `Cellar` and `Caskroom` inside it
+//!   (<https://docs.brew.sh/Manpage>).
+//!
+//! Each answers in well under a second; they run together. Installers that
+//! are missing or fail are left to the documented layouts.
+//!
+//! A mise shim is a link to mise itself, so mise says what it would run: the
+//! tool behind the shim and the file it runs come from `mise which --plugin
+//! <bin>` and `mise which <bin>` (<https://mise.jdx.dev/cli/which.html>), and
+//! the version mise's config asks for (`latest`, `0.179`) from the active row
+//! of `mise ls --json <tool>`. `mise upgrade` is offered only inside that
+//! request.
+//!
+//! pnpm documents no release in which `add` takes `--allow-build`, the option
+//! that lets Claude Code's install script run, so Bruhs reads pnpm's own help.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -221,7 +246,6 @@ async fn check_provider_on(
         return update.settle();
     };
     let mut resolved = std::fs::canonicalize(&on_path).unwrap_or_else(|_| on_path.clone());
-    // A mise shim is a link to mise itself; mise says what it would run.
     let mut mise_tool = None;
     if resolved.file_name().is_some_and(|name| name == "mise") {
         if let Some((tool, real)) = mise_which(binary_name(provider), path).await {
@@ -292,9 +316,6 @@ async fn check_provider_on(
     update.settle()
 }
 
-/// The tool behind a mise shim and the file it runs: `mise which
-/// --plugin <bin>` and `mise which <bin>`
-/// (<https://mise.jdx.dev/cli/which.html>).
 async fn mise_which(bin: &str, path: Option<&OsString>) -> Option<(String, PathBuf)> {
     let mise = find_on_path("mise", path)?;
     let plugin_args = ["which", "--plugin", bin];
@@ -312,8 +333,6 @@ async fn mise_which(bin: &str, path: Option<&OsString>) -> Option<(String, PathB
     Some((answer(tool)?, PathBuf::from(answer(real)?)))
 }
 
-/// The version mise's config asks for `tool` (`latest`, `0.179`), from the
-/// active row of `mise ls --json <tool>`.
 async fn mise_request(tool: &str, path: Option<&OsString>) -> Option<String> {
     let mise = find_on_path("mise", path)?;
     let ran = query(&mise, &["ls", "--json", tool], None, &[])
@@ -327,8 +346,6 @@ async fn mise_request(tool: &str, path: Option<&OsString>) -> Option<String> {
         .map(String::from)
 }
 
-/// Whether this pnpm's `add` takes `--allow-build`. pnpm documents no
-/// release for it on `add`, so Bruhs reads pnpm's own help.
 async fn pnpm_add_allows_build(path: Option<&OsString>) -> bool {
     let Some(pnpm) = find_on_path("pnpm", path) else {
         return false;
@@ -338,17 +355,6 @@ async fn pnpm_add_allows_build(path: Option<&OsString>) -> bool {
         .is_ok_and(|ran| ran.stdout.contains("--allow-build"))
 }
 
-/// The global directories the installers on `PATH` name as their own:
-/// - `npm prefix -g`: packages in `{prefix}/lib/node_modules`, or
-///   `{prefix}/node_modules` with `.cmd` bins in `{prefix}` on Windows
-///   (<https://docs.npmjs.com/cli/v11/configuring-npm/folders>);
-/// - `pnpm root -g` and `pnpm bin -g` (<https://pnpm.io/cli/root>);
-/// - `yarn global dir` (<https://classic.yarnpkg.com/en/docs/cli/global>);
-/// - `brew --prefix`, with `Cellar` and `Caskroom` inside it
-///   (<https://docs.brew.sh/Manpage>).
-///
-/// Each answers in well under a second; they run together. Installers that
-/// are missing or fail are left to the documented layouts.
 async fn owned_dirs(path: Option<&OsString>) -> Vec<OwnedDir> {
     let ask = |program: &'static str, args: &'static [&'static str]| async move {
         let program = find_on_path(program, path)?;
