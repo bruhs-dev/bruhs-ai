@@ -231,11 +231,11 @@ fn needs(provider: AgentProvider) -> Option<Needs> {
     match provider {
         AgentProvider::Claude => Some(Needs {
             ready: "2.1.248",
-            chats: "1.0.125",
+            chats: "2.1.221",
         }),
         AgentProvider::Codex => Some(Needs {
             ready: "0.161.0",
-            chats: "0.44.0",
+            chats: "0.161.0",
         }),
         AgentProvider::Cursor
         | AgentProvider::Antigravity
@@ -254,7 +254,10 @@ fn needs(provider: AgentProvider) -> Option<Needs> {
 /// not start.
 ///
 /// A floor is the first release with every flag, value and event a chat
-/// (or, for `ready`, any Bruhs feature) passes or reads, per Claude Code's
+/// under any chat setting (effort, compaction, access, lean context, model
+/// options) or, for `ready`, any Bruhs feature passes or reads. Bruhs
+/// doesn't drop flags an older CLI lacks, so a setting the chat floor left
+/// out would fail every chat that uses it. Sources: Claude Code's
 /// `CHANGELOG.md`, the `openai/codex` release notes and source, and each
 /// vendor's published npm builds where the notes are silent.
 pub fn compat(provider: AgentProvider, version: &str) -> Option<Compat> {

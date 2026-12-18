@@ -51,12 +51,11 @@ fn tiers_follow_how_bruhs_fails() {
     assert_eq!(compat(CLAUDE, "2.1.352 (Claude Code)"), Some(Compat::Ready));
     assert_eq!(compat(CLAUDE, "2.1.248"), Some(Compat::Ready));
     assert_eq!(compat(CLAUDE, "2.1.247"), Some(Compat::Partial));
-    assert_eq!(compat(CLAUDE, "1.0.125"), Some(Compat::Partial));
-    assert_eq!(compat(CLAUDE, "1.0.124"), Some(Compat::Blocked));
+    assert_eq!(compat(CLAUDE, "2.1.221"), Some(Compat::Partial));
+    assert_eq!(compat(CLAUDE, "2.1.220"), Some(Compat::Blocked));
     assert_eq!(compat(CODEX, "codex-cli 0.177.1"), Some(Compat::Ready));
     assert_eq!(compat(CODEX, "0.161.0"), Some(Compat::Ready));
-    assert_eq!(compat(CODEX, "0.160.1"), Some(Compat::Partial));
-    assert_eq!(compat(CODEX, "0.44.0"), Some(Compat::Partial));
+    assert_eq!(compat(CODEX, "0.160.1"), Some(Compat::Blocked));
     assert_eq!(compat(CODEX, "0.43.0"), Some(Compat::Blocked));
     assert_eq!(compat(CODEX, "not a version"), None);
     assert!(!Compat::Ready.warns());
@@ -76,7 +75,7 @@ fn compat_copy_says_what_breaks_and_what_fixes_it() {
     );
     assert_eq!(
         compat_message(CODEX, Compat::Blocked, "0.43.0"),
-        "Bruhs needs Codex 0.44.0 or newer to start chats; 0.43.0 is installed."
+        "Bruhs needs Codex 0.161.0 or newer to start chats; 0.43.0 is installed."
     );
 }
 
@@ -682,7 +681,7 @@ fn provider_state_follows_the_versions() {
     assert_eq!(title, "Bruhs can't run chats on this version");
     assert_eq!(
         message,
-        "Bruhs needs Codex 0.44.0 or newer to start chats; 0.43.0 is installed."
+        "Bruhs needs Codex 0.161.0 or newer to start chats; 0.43.0 is installed."
     );
 }
 
