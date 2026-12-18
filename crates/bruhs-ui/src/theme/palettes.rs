@@ -235,9 +235,8 @@ mod tests {
             let [canvas, panel, card, floating, hover] = base.surface.map(luminance);
             match mode {
                 ThemeMode::Light => {
-                    assert!(panel < canvas && canvas < card);
+                    assert!(hover < card && card < canvas && canvas < panel);
                     assert_eq!(card, floating);
-                    assert!(hover < card);
                 }
                 ThemeMode::Dark => {
                     assert!(canvas < panel && panel < card && card < floating && floating < hover);

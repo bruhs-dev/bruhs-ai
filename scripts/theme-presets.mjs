@@ -38,9 +38,12 @@ const lines = ['use super::Palette;'];
 for (const mode of ['light', 'dark']) {
   const dark = mode === 'dark';
   const role = name => color(roles[name][mode]);
-  const card = role('surfaceCard');
-  const surfaces = [role('canvas'), role('surface'), card, role('surfaceFloating'),
-    hover(card, roles.fillHover[mode])];
+  // Native slots run canvas, raised, card, strong, hover. Dark raises by lightening;
+  // light raises to rambutan-50 and steps cards down the longan ramp, as Bruhs Light does.
+  const card = dark ? role('surfaceCard') : role('surface');
+  const surfaces = dark
+    ? [role('canvas'), role('surface'), card, role('surfaceFloating'), hover(card, roles.fillHover[mode])]
+    : [role('canvas'), role('surfaceCard'), card, card, hover(card, roles.fillHover[mode])];
   const text = [role('text'), color(dark ? 'rambutan-200' : 'longan-900'),
     color(dark ? 'rambutan-300' : 'longan-800'), role('textSecondary'), role('textTertiary'),
     color(dark ? 'rambutan-600' : 'longan-600')];

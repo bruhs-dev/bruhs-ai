@@ -2,7 +2,7 @@ use super::Palette;
 
 const fn light(accent: [u32; 6]) -> Palette {
     Palette {
-        surface: [0xf7f3ee, 0xeae3d9, 0xf8f5f1, 0xf8f5f1, 0xe1deda],
+        surface: [0xf7f3ee, 0xf8f5f1, 0xeae3d9, 0xeae3d9, 0xd5cec5],
         text: [0x15110d, 0x1e1a15, 0x29241f, 0x29241f, 0x645b53, 0x756a61],
         accent,
     }
