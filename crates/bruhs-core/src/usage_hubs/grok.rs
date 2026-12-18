@@ -1,7 +1,13 @@
-//! Subscription usage for the first-party Grok CLI sign-in.
-use super::{grouping::Identity, AccountUsage};
-use bruhs_models::{agent::AgentProvider, agent_extensions::QuotaWindow};
-use bruhs_time::{Date, Offset, Zone, Zoned};
+//! Usage limits for the Grok CLI's own subscription sign-in.
+//!
+//! The Grok CLI signs in through xAI's OIDC service (`https://auth.x.ai`) and keeps the session
+//! in `$GROK_HOME/auth.json`. Its session service reports the subscription's usage limit at
+//! `/v1/billing`. Bruhs reads it only when the CLI uses xAI's sign-in and session service:
+//! settings can point either somewhere else, and then the stored session isn't an xAI
+//! subscription Bruhs can describe.
+use super::{grouping::Identity, report::READER_TIMEOUT, AccountUsage};
+use bruhs_models::{agent::AgentProvider, agent_extensions::QuotaWindow, toml};
+use bruhs_time::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -9,38 +15,57 @@ use std::{
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
-    time::Duration,
 };
 use zeroize::{Zeroize, Zeroizing};
 
 pub(super) const BILLING_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
-const CURRENT: &str = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";
-const LEGACY: &str = "https://accounts.x.ai/sign-in";
+/// The Grok CLI's docs require this header, with this value, on session-service calls.
+pub(super) const TOKEN_HEADER: &str = "X-XAI-Token-Auth";
+pub(super) const TOKEN_KIND: &str = "xai-grok-cli";
+const XAI_ISSUER: &str = "https://auth.x.ai";
+/// xAI's marker in a billing refusal for an account without Privacy Mode.
+const PRIVACY_MARKER: &str = "WKE=privacy-mode:";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
-const CUSTOM_SETTINGS: &[&str] = &[
-    "XAI_API_KEY",
-    "GROK_OIDC_ISSUER",
-    "GROK_OIDC_CLIENT_ID",
-    "GROK_OAUTH2_ISSUER",
-    "GROK_OAUTH2_CLIENT_ID",
-    "GROK_OAUTH2_PRINCIPAL_TYPE",
-    "GROK_OAUTH2_PRINCIPAL_ID",
+
+/// Settings that move the CLI's sign-in or its session service (Grok CLI configuration
+/// reference). `XAI_API_KEY` isn't here: a stored session takes precedence over it. Nor are
+/// `GROK_CONFIG`/`GROK_CONFIG_PATH`, whose overlay can't change auth or network endpoints, or
+/// `GROK_MODELS_BASE_URL`, which only serves inference.
+const MOVES_SIGN_IN: &[&str] = &[
     "GROK_AUTH_PROVIDER_COMMAND",
-    "GROK_LOCAL_AUTH",
     "GROK_CLI_CHAT_PROXY_BASE_URL",
-    "GROK_MODELS_BASE_URL",
-    "GROK_CONFIG",
-    "GROK_CONFIG_PATH",
+    "GROK_OAUTH2_CLIENT_ID",
+    "GROK_OAUTH2_ISSUER",
+    "GROK_OAUTH2_PRINCIPAL_ID",
+    "GROK_OAUTH2_PRINCIPAL_TYPE",
+    "GROK_OIDC_CLIENT_ID",
+    "GROK_OIDC_ISSUER",
+];
+/// The same settings in config files, under `[auth]` or `[grok_com_config]`.
+const AUTH_KEYS: &[&[&str]] = &[
+    &["auth_provider_command"],
+    &["oidc", "issuer"],
+    &["oidc", "client_id"],
+    &["oauth2", "issuer"],
+    &["oauth2", "client_id"],
+    &["oauth2", "principal_type"],
+    &["oauth2", "principal_id"],
 ];
 
+const UNAVAILABLE: &str = "Grok usage limits are unavailable right now. Refresh to try again.";
+const PRIVACY_MODE: &str = "xAI reports Grok usage limits only for accounts with Privacy Mode on. Turn it on in your xAI account, then refresh.";
+
+// One message for every other failure: the details can carry account data.
 fn failed() -> io::Error {
-    io::Error::other("Grok could not read usage limits.")
+    io::Error::other(UNAVAILABLE)
 }
 
 #[derive(Deserialize)]
 struct Credential {
     key: Option<String>,
     auth_mode: Option<String>,
+    oidc_issuer: Option<String>,
+    create_time: Option<String>,
     email: Option<String>,
 }
 impl Drop for Credential {
@@ -65,20 +90,52 @@ fn read_file(path: &Path) -> io::Result<Option<Zeroizing<String>>> {
     Ok(Some(content))
 }
 
+fn lookup<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
+    let (last, parents) = path.split_last()?;
+    let mut table = table;
+    for key in parents {
+        match table.get(*key)? {
+            toml::Value::Table(inner) => table = inner,
+            _ => return None,
+        }
+    }
+    table.get(*last)
+}
+fn set(value: Option<&toml::Value>) -> bool {
+    match value {
+        None => false,
+        Some(toml::Value::String(s)) => !s.trim().is_empty(),
+        Some(toml::Value::Array(a)) => !a.is_empty(),
+        Some(toml::Value::Table(t)) => !t.is_empty(),
+        Some(_) => true,
+    }
+}
+/// Whether one config layer moves the sign-in or the session service.
+fn moves_sign_in(config: &toml::Table) -> bool {
+    ["auth", "grok_com_config"].iter().any(|section| {
+        AUTH_KEYS
+            .iter()
+            .any(|key| set(lookup(config, &[&[*section][..], key].concat())))
+            || matches!(
+                lookup(config, &[*section, "preferred_method"]),
+                Some(toml::Value::String(m)) if m.trim() == "api_key"
+            )
+    }) || set(lookup(config, &["endpoints", "cli_chat_proxy_base_url"]))
+}
+
+/// Whether the CLI's config layers, in the CLI's order (managed, user, requirements), leave
+/// it on xAI's sign-in and session service. A project's `.grok/config.toml` can't set auth or
+/// endpoints, so it isn't read.
 fn first_party(home: &Path, system: &Path) -> io::Result<bool> {
     for path in [
-        home.join("config.toml"),
-        home.join("managed_config.toml"),
-        home.join("requirements.toml"),
         system.join("managed_config.toml"),
+        home.join("managed_config.toml"),
+        home.join("config.toml"),
+        home.join("requirements.toml"),
         system.join("requirements.toml"),
     ] {
         if let Some(text) = read_file(&path)? {
-            let config = bruhs_models::toml::parse(&text).map_err(|_| failed())?;
-            if ["auth", "grok_com_config", "endpoints"]
-                .iter()
-                .any(|key| config.contains_key(*key))
-            {
+            if moves_sign_in(&toml::parse(&text).map_err(|_| failed())?) {
                 return Ok(false);
             }
         }
@@ -86,16 +143,31 @@ fn first_party(home: &Path, system: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// The newest xAI sign-in in an `auth.json`. Entries are keyed `{issuer}::{client_id}`; API
+/// keys and other issuers' sign-ins are skipped, and so is the retired web-login entry,
+/// which the current CLI no longer uses.
 fn subscription(text: &str) -> io::Result<Option<Credential>> {
-    let mut entries: HashMap<String, Credential> =
-        serde_json::from_str(text).map_err(|_| failed())?;
+    let entries: HashMap<String, Credential> = serde_json::from_str(text).map_err(|_| failed())?;
     Ok(entries
-        .remove(CURRENT)
-        .or_else(|| entries.remove(LEGACY))
-        .filter(|c| {
-            c.auth_mode.as_deref() != Some("api_key")
+        .into_iter()
+        .filter(|(name, c)| {
+            let issuer = c
+                .oidc_issuer
+                .as_deref()
+                .or_else(|| name.split_once("::").map(|(issuer, _)| issuer));
+            issuer.is_some_and(|i| i.trim().trim_end_matches('/') == XAI_ISSUER)
+                && c.auth_mode.as_deref() != Some("api_key")
                 && c.key.as_ref().is_some_and(|s| !s.trim().is_empty())
-        }))
+        })
+        .max_by(|(a_name, a), (b_name, b)| {
+            let created = |c: &Credential| {
+                c.create_time
+                    .as_deref()
+                    .and_then(|t| Timestamp::parse_rfc3339(t).ok())
+            };
+            (created(a), a_name).cmp(&(created(b), b_name))
+        })
+        .map(|(_, c)| c))
 }
 
 async fn credential() -> io::Result<Option<Credential>> {
@@ -111,7 +183,7 @@ async fn credential() -> io::Result<Option<Credential>> {
             .map(Zeroizing::new)
             .filter(|s| !s.trim().is_empty()))
     };
-    for name in CUSTOM_SETTINGS {
+    for name in MOVES_SIGN_IN {
         if setting(name).await?.is_some() {
             return Ok(None);
         }
@@ -121,20 +193,20 @@ async fn credential() -> io::Result<Option<Credential>> {
         .map(|s| PathBuf::from(s.trim()))
         .or_else(|| std::env::home_dir().map(|p| p.join(".grok")))
         .ok_or_else(failed)?;
-    let profile = tokio::task::spawn_blocking(move || {
-        Ok::<_, io::Error>(
-            first_party(&home, Path::new("/etc/grok"))?.then(|| home.join("auth.json")),
-        )
-    })
-    .await
-    .map_err(|_| failed())??;
-    let Some(path) = profile else { return Ok(None) };
-    if let Some(text) = setting("GROK_AUTH").await? {
-        return subscription(&text);
-    }
-    tokio::task::spawn_blocking(move || match read_file(&path)? {
-        Some(text) => subscription(&text),
-        None => Ok(None),
+    // GROK_AUTH holds the auth file's content, GROK_AUTH_PATH names another file.
+    let inline = setting("GROK_AUTH").await?;
+    let path = match setting("GROK_AUTH_PATH").await? {
+        Some(path) => PathBuf::from(path.trim()),
+        None => home.join("auth.json"),
+    };
+    tokio::task::spawn_blocking(move || {
+        if !first_party(&home, Path::new("/etc/grok"))? {
+            return Ok(None);
+        }
+        match inline {
+            Some(text) => subscription(&text),
+            None => read_file(&path)?.map_or(Ok(None), |text| subscription(&text)),
+        }
     })
     .await
     .map_err(|_| failed())?
@@ -142,25 +214,26 @@ async fn credential() -> io::Result<Option<Credential>> {
 
 pub(crate) async fn read() -> Option<AccountUsage> {
     crate::agent_extensions::availability::require_enabled(AgentProvider::Grok).ok()?;
-    let checked_at = bruhs_time::Timestamp::now();
-    let mut email = None;
-    let windows = match tokio::time::timeout(Duration::from_secs(10), credential()).await {
+    let checked_at = Timestamp::now();
+    let reading = tokio::time::timeout(READER_TIMEOUT, async {
+        let Some(mut credential) = credential().await? else {
+            return Ok(None);
+        };
+        let email = credential
+            .email
+            .take()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let key = credential.key.as_deref().unwrap_or_default().trim();
+        let account = email.as_deref().unwrap_or("Grok");
+        let windows = fetch(BILLING_URL, key, account, checked_at.as_secs()).await;
+        Ok::<_, io::Error>(Some((email, windows)))
+    })
+    .await;
+    let (email, windows) = match reading {
         Ok(Ok(None)) => return None,
-        Ok(Ok(Some(mut credential))) => {
-            email = credential
-                .email
-                .take()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty());
-            fetch(
-                BILLING_URL,
-                credential.key.as_deref()?.trim(),
-                email.as_deref().unwrap_or("Grok"),
-                checked_at.as_secs(),
-            )
-            .await
-        }
-        _ => Err(failed()),
+        Ok(Ok(Some(found))) => found,
+        Ok(Err(_)) | Err(_) => (None, Err(failed())),
     };
     Some(AccountUsage {
         id: "grok".into(),
@@ -184,7 +257,7 @@ async fn fetch(url: &str, token: &str, account: &str, now: i64) -> io::Result<Ve
         .map_err(|_| failed())?
         .get(url)
         .bearer_auth(token)
-        .timeout(Duration::from_secs(10))
+        .header(TOKEN_HEADER, TOKEN_KIND)
         .send()
         .await
         .map_err(|_| failed())?;
@@ -199,144 +272,172 @@ async fn fetch(url: &str, token: &str, account: &str, now: i64) -> io::Result<Ve
         }
         bytes.extend_from_slice(&chunk);
     }
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| failed())?;
     if !status.is_success() {
-        if body["error"]
-            .as_str()
-            .is_some_and(|s| s.contains("WKE=privacy-mode:"))
-        {
-            return Err(io::Error::other(
-                "Switch your xAI account to Privacy Mode to show Grok usage limits.",
-            ));
-        }
-        return Err(failed());
+        let privacy = String::from_utf8_lossy(&bytes).contains(PRIVACY_MARKER);
+        return Err(if privacy {
+            io::Error::other(PRIVACY_MODE)
+        } else {
+            failed()
+        });
     }
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| failed())?;
     windows(&body, account, now)
 }
 
-// Validate a full zoned ISO timestamp before using the period to infer zero usage.
-fn boundary(value: &Value) -> Option<Zoned> {
-    let (date, rest) = value.as_str()?.split_once('T')?;
-    let (year, month_day) = date.rsplit_once('-').and_then(|(prefix, day)| {
-        let (year, month) = prefix.rsplit_once('-')?;
-        Some((year, (month, day)))
-    })?;
-    let digits = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
-    if !(digits(year, 4) || year.strip_prefix(['+', '-']).is_some_and(|y| digits(y, 6)))
-        || !digits(month_day.0, 2)
-        || !digits(month_day.1, 2)
-    {
-        return None;
-    }
-    let date = Date::new(
-        year.parse().ok()?,
-        month_day.0.parse().ok()?,
-        month_day.1.parse().ok()?,
-    )?;
-    let (clock, zone) = rest.split_at(rest.find(['Z', '+', '-'])?);
-    let offset = if zone == "Z" {
-        Offset::UTC
-    } else {
-        let (hours, mins) = zone.get(1..)?.split_once(':')?;
-        if !digits(hours, 2) || !digits(mins, 2) {
-            return None;
-        }
-        let (hours, mins): (i32, i32) = (hours.parse().ok()?, mins.parse().ok()?);
-        if hours >= 24 || mins >= 60 {
-            return None;
-        }
-        let seconds = 3600 * hours + 60 * mins;
-        Offset::from_seconds(if zone.starts_with('-') {
-            -seconds
-        } else {
-            seconds
-        })?
-    };
-    let mut parts = clock.split(':');
-    let (h, m) = (parts.next()?, parts.next()?);
-    let (seconds, fraction) = match parts.next() {
-        Some(s) => match s.split_once('.') {
-            Some((s, f)) if !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()) => (s, f),
-            Some(_) => return None,
-            None => (s, ""),
-        },
-        None => ("00", ""),
-    };
-    if parts.next().is_some() || !digits(h, 2) || !digits(m, 2) || !digits(seconds, 2) {
-        return None;
-    }
-    let millis = fraction
-        .bytes()
-        .take(3)
-        .zip([100, 10, 1])
-        .map(|(b, p)| u32::from(b - b'0') * p)
-        .sum();
-    let local = if h == "24" && m == "00" && seconds == "00" && fraction.bytes().all(|b| b == b'0')
-    {
-        date.succ()?.start_of_day()
-    } else {
-        date.and_hms_milli(
-            h.parse().ok()?,
-            m.parse().ok()?,
-            seconds.parse().ok()?,
-            millis,
-        )?
-    };
-    Zone::fixed(offset).resolve(local).single()
-}
-
+/// The subscription's one usage window. xAI sends the percentage used; without it there is
+/// no window, since a missing number says nothing about usage.
 pub(super) fn windows(body: &Value, account: &str, now: i64) -> io::Result<Vec<QuotaWindow>> {
-    let config = &body["config"];
-    let period = &config["currentPeriod"];
-    if !body.is_object()
-        || body.get("config").is_some_and(|v| !v.is_object())
-        || config
-            .get("creditUsagePercent")
-            .is_some_and(|v| !v.is_number())
-        || config.get("currentPeriod").is_some_and(|v| !v.is_object())
-        || ["type", "end"]
-            .iter()
-            .any(|key| period.get(*key).is_some_and(|v| !v.is_string()))
-    {
-        return Err(failed());
-    }
-    let kind = period["type"].as_str().unwrap_or("");
-    let label = match kind.strip_prefix("USAGE_PERIOD_TYPE_").unwrap_or(kind) {
-        "WEEKLY" => "Weekly",
-        "MONTHLY" => "Monthly",
-        _ => "Subscription",
+    let config = match body.get("config") {
+        _ if !body.is_object() => return Err(failed()),
+        None | Some(Value::Null) => return Ok(vec![]),
+        Some(config) if config.is_object() => config,
+        Some(_) => return Err(failed()),
     };
-    let end = boundary(&period["end"]);
-    let millis = boundary(&period["start"])
+    let used = match config.get("creditUsagePercent") {
+        None | Some(Value::Null) => return Ok(vec![]),
+        Some(n) => n.as_f64().filter(|n| n.is_finite()).ok_or_else(failed)?,
+    };
+    let period = match config.get("currentPeriod") {
+        None | Some(Value::Null) => &Value::Null,
+        Some(period) if period.is_object() => period,
+        Some(_) => return Err(failed()),
+    };
+    let kind = period["type"].as_str().unwrap_or_default();
+    // The CLI's own usage view names the period the same way.
+    let (id, name) = match kind.strip_prefix("USAGE_PERIOD_TYPE_").unwrap_or(kind) {
+        "WEEKLY" => ("weekly", "Weekly limit"),
+        "MONTHLY" => ("monthly", "Monthly limit"),
+        _ => ("period", "Usage limit"),
+    };
+    let at = |key: &str| {
+        period[key]
+            .as_str()
+            .and_then(|s| Timestamp::parse_rfc3339(s).ok())
+    };
+    let end = at("end");
+    let duration_minutes = at("start")
         .zip(end)
-        .map(|(s, e)| e.as_millis() - s.as_millis())
-        .filter(|d| *d > 0);
-    let used = config["creditUsagePercent"]
-        .as_f64()
-        .or_else(|| (label != "Subscription" && millis.is_some()).then_some(0.));
-    Ok(used
-        .into_iter()
-        .map(|n| QuotaWindow {
-            window_id: Some("subscription".into()),
-            name: label.into(),
-            provider: "grok".into(),
-            account: account.into(),
-            used_percent: n.clamp(0., 100.),
-            duration_minutes: millis
-                .and_then(|d| u32::try_from((d + 30000) / 60000).ok())
-                .filter(|m| *m > 0),
-            resets_at: end.map(|e| e.as_secs()),
-            observed_at: now,
-        })
-        .collect())
+        .map(|(start, end)| end.as_secs() - start.as_secs())
+        .filter(|secs| *secs > 0)
+        .and_then(|secs| u32::try_from((secs + 30) / 60).ok());
+    Ok(vec![QuotaWindow {
+        window_id: Some(id.into()),
+        name: name.into(),
+        provider: "grok".into(),
+        account: account.into(),
+        used_percent: used.clamp(0., 100.),
+        duration_minutes,
+        resets_at: end.map(|e| e.as_secs()),
+        observed_at: now,
+    }])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn entry(issuer: &str, mode: &str, key: &str, created: &str) -> Value {
+        json!({"key":key,"auth_mode":mode,"oidc_issuer":issuer,"create_time":created,"email":format!("{key}@example.test")})
+    }
+
+    #[test]
+    fn sign_in_choice_keeps_only_the_newest_xai_login() {
+        let file = json!({
+            "https://accounts.x.ai/sign-in": {"key":"web-login"},
+            "xai::api_key": {"key":"console-key","auth_mode":"api_key"},
+            "https://sso.corp.test::client-7": entry("https://sso.corp.test", "oidc", "corp", "2031-05-01T00:00:00Z"),
+            "https://auth.x.ai::older-client": entry("https://auth.x.ai", "oidc", "earlier", "2031-01-01T08:00:00+08:00"),
+            "https://auth.x.ai::cli-client": entry("https://auth.x.ai", "oidc", "latest", "2031-01-01T01:00:00Z"),
+            "https://auth.x.ai::pasted": entry("https://auth.x.ai", "api_key", "pasted-key", "2032-01-01T00:00:00Z"),
+        });
+        let login = subscription(&file.to_string()).unwrap().unwrap();
+        assert_eq!(login.key.as_deref(), Some("latest"));
+        for rejected in [
+            json!({"https://accounts.x.ai/sign-in": {"key":"web-login"}}),
+            json!({"xai::api_key": {"key":"console-key"}}),
+            json!({"https://sso.corp.test::client-7": entry("https://sso.corp.test", "oidc", "corp", "2031-05-01T00:00:00Z")}),
+            json!({"https://auth.x.ai::blank": entry("https://auth.x.ai", "oidc", "  ", "2031-05-01T00:00:00Z")}),
+        ] {
+            assert!(
+                subscription(&rejected.to_string()).unwrap().is_none(),
+                "{rejected}"
+            );
+        }
+        assert!(subscription("[]").is_err());
+    }
+
+    #[test]
+    fn only_layers_that_move_the_sign_in_or_session_service_disqualify() {
+        let base = bruhs_os::temp::tempdir().unwrap();
+        let home = base.path().join("grok-home");
+        let system = base.path().join("etc-grok");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&system).unwrap();
+        let check = |file: &Path, text: &str| {
+            std::fs::write(file, text).unwrap();
+            let result = first_party(&home, &system);
+            std::fs::remove_file(file).unwrap();
+            result
+        };
+        let user = home.join("config.toml");
+        for kept in [
+            "[models]\ndefault = \"grok-build\"\n",
+            "[endpoints]\nmodels_base_url = \"https://models.example.test/v1\"\n",
+            "[auth]\npreferred_method = \"oidc\"\nforce_login_team_uuid = \"team-42\"\n",
+            "[grok_com_config.oidc]\nscopes = [\"openid\"]\n",
+        ] {
+            assert!(check(&user, kept).unwrap(), "{kept}");
+        }
+        for moved in [
+            "[auth.oidc]\nissuer = \"https://idp.example.test\"\n",
+            "[grok_com_config]\npreferred_method = \"api_key\"\n",
+            "[grok_com_config.oauth2]\nprincipal_type = \"Team\"\n",
+            "[endpoints]\ncli_chat_proxy_base_url = \"https://relay.example.test/v1\"\n",
+        ] {
+            assert!(!check(&user, moved).unwrap(), "{moved}");
+        }
+        let managed = system.join("requirements.toml");
+        assert!(!check(
+            &managed,
+            "[auth]\nauth_provider_command = \"/opt/mint-token\"\n"
+        )
+        .unwrap());
+        assert!(check(&home.join("managed_config.toml"), "not = [valid").is_err());
+        assert!(first_party(&home, &system).unwrap());
+    }
+
+    #[test]
+    fn windows_report_only_the_percentage_xai_sends() {
+        let read = |config: Value| windows(&json!({ "config": config }), "fixture", 7);
+        assert!(read(json!({"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2031-03-03T00:00:00Z","end":"2031-03-10T00:00:00Z"}})).unwrap().is_empty());
+        assert!(windows(&json!({}), "fixture", 7).unwrap().is_empty());
+        let rows = read(json!({"creditUsagePercent":12.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2031-03-03T09:00:00+09:00","end":"2031-03-10T00:00:00Z"}})).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].used_percent, 12.5);
+        assert_eq!(rows[0].window_id.as_deref(), Some("weekly"));
+        assert_eq!(rows[0].name, "Weekly limit");
+        assert_eq!(rows[0].duration_minutes, Some(7 * 1440));
+        assert_eq!(rows[0].resets_at, Some(1_930_867_200));
+        assert_eq!(rows[0].observed_at, 7);
+        let rows = read(json!({"creditUsagePercent":140,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY","end":"not a date"}})).unwrap();
+        assert_eq!(
+            (rows[0].name.as_str(), rows[0].used_percent),
+            ("Monthly limit", 100.)
+        );
+        assert_eq!((rows[0].duration_minutes, rows[0].resets_at), (None, None));
+        let rows = read(json!({"creditUsagePercent":3,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_SEASONAL","start":"2031-03-10T00:00:00Z","end":"2031-03-03T00:00:00Z"}})).unwrap();
+        assert_eq!(
+            (rows[0].window_id.as_deref(), rows[0].name.as_str()),
+            (Some("period"), "Usage limit")
+        );
+        assert_eq!(rows[0].duration_minutes, None);
+        assert!(read(json!({"creditUsagePercent":"9"})).is_err());
+        assert!(read(json!({"creditUsagePercent":1,"currentPeriod":"weekly"})).is_err());
+    }
+
     #[tokio::test]
-    async fn billing_reports_privacy_mode_and_sanitizes_other_failures() {
+    async fn billing_errors_name_privacy_mode_and_hide_other_details() {
         use bruhs_mock_http::{
             matchers::{header, method, path},
             Mock, MockServer, ResponseTemplate,
@@ -344,112 +445,47 @@ mod tests {
         let server = MockServer::start().await;
         for (route, code, body, expected) in [
             (
-                "privacy",
+                "needs-privacy",
                 403,
-                json!({"error":"private detail WKE=privacy-mode: value"}),
-                "Switch your xAI account to Privacy Mode to show Grok usage limits.",
+                json!({"error":"denied: WKE=privacy-mode: account 99"}),
+                PRIVACY_MODE,
             ),
             (
                 "denied",
                 403,
-                json!({"error":"private detail"}),
-                "Grok could not read usage limits.",
+                json!({"error":"account 99 is not allowed"}),
+                UNAVAILABLE,
             ),
             (
-                "bad",
+                "garbled",
                 200,
-                json!({"config":{"creditUsagePercent":"?"}}),
-                "Grok could not read usage limits.",
+                json!({"config":{"creditUsagePercent":[1]}}),
+                UNAVAILABLE,
+            ),
+            (
+                "down",
+                503,
+                json!({"error":"WKE=privacy-mode: but a server error"}),
+                UNAVAILABLE,
             ),
         ] {
             Mock::given(method("GET"))
                 .and(path(format!("/{route}")))
-                .and(header("authorization", "Bearer fixture"))
+                .and(header("authorization", "Bearer session-fixture"))
+                .and(header("x-xai-token-auth", "xai-grok-cli"))
                 .respond_with(ResponseTemplate::new(code).set_body_json(body))
                 .expect(1)
                 .mount(&server)
                 .await;
             let error = fetch(
                 &format!("{}/{route}", server.uri()),
-                "fixture",
+                "session-fixture",
                 "account",
                 0,
             )
             .await
             .unwrap_err();
-            assert_eq!(error.to_string(), expected);
+            assert_eq!(error.to_string(), expected, "{route}");
         }
-    }
-
-    #[test]
-    fn profile_requires_first_party_subscription() {
-        let base = bruhs_os::temp::tempdir().unwrap();
-        let home = base.path();
-        let system = home.join("etc/grok");
-        std::fs::create_dir_all(&system).unwrap();
-        assert!(first_party(home, &system).unwrap());
-        std::fs::write(
-            system.join("requirements.toml"),
-            "[endpoints.chat]\nurl='https://example.test'",
-        )
-        .unwrap();
-        assert!(!first_party(home, &system).unwrap());
-        let modern = json!({(CURRENT):{"key":"new"},(LEGACY):{"key":"old"}});
-        assert_eq!(
-            subscription(&modern.to_string())
-                .unwrap()
-                .unwrap()
-                .key
-                .as_deref(),
-            Some("new")
-        );
-        for skip in [
-            json!({(CURRENT):{"auth_mode":"api_key","key":"current"},(LEGACY):{"key":"old"}}),
-            json!({(LEGACY):{"key":" "}}),
-            json!({}),
-        ] {
-            assert!(subscription(&skip.to_string()).unwrap().is_none());
-        }
-    }
-    #[test]
-    fn zero_requires_valid_strictly_ordered_subscription_boundaries() {
-        let read = |kind: &str, start: Value, end: &str| {
-            windows(
-                &json!({"config":{"currentPeriod":{"type":kind,"start":start,"end":end}}}),
-                "fixture",
-                3,
-            )
-            .unwrap()
-        };
-        let start = json!("2028-02-29T24:00Z");
-        let rows = read(
-            "USAGE_PERIOD_TYPE_MONTHLY",
-            start.clone(),
-            "2028-03-01T02:01:30+02:00",
-        );
-        assert_eq!(rows[0].used_percent, 0.);
-        assert_eq!(rows[0].duration_minutes, Some(2));
-        assert_eq!(rows[0].window_id.as_deref(), Some("subscription"));
-        assert!(read("WEEKLY", start.clone(), "2028-03-01T00:00:00.001Z")[0]
-            .duration_minutes
-            .is_none());
-        assert!(read("DAILY", start.clone(), "2028-03-02T00:00Z").is_empty());
-        for invalid in [
-            json!("2027-02-29T00:00Z"),
-            json!("2028-01-01"),
-            json!("2028-01-01T24:00:00.1Z"),
-            json!("2028-02-29T00:00:60Z"),
-            json!("2028-2-9T00:00Z"),
-            json!(1),
-            start,
-        ] {
-            assert!(read("MONTHLY", invalid, "2028-03-01T00:00Z").is_empty());
-        }
-        let rows = windows(&json!({"config":{"creditUsagePercent":125}}), "fixture", 0).unwrap();
-        assert_eq!(
-            (rows[0].name.as_str(), rows[0].used_percent),
-            ("Subscription", 100.)
-        );
-        assert!(windows(&json!({"config":{"creditUsagePercent":"0"}}), "x", 0).is_err());
     }
 }

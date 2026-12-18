@@ -4,63 +4,83 @@ use bruhs_mock_http::{
     Mock, MockServer, ResponseTemplate,
 };
 
-const KEY: &str = "fixture";
-fn file() -> Value {
-    json!({"id":"pool-account","provider":"codex","auth_index":"current-slot","id_token":{"chatgpt_account_id":"workspace"}})
+const KEY: &str = "mgmt-fixture";
+fn refused<T>(result: io::Result<T>) -> io::Error {
+    match result {
+        Err(error) => error,
+        Ok(_) => panic!("expected the redemption to be refused"),
+    }
+}
+fn slot() -> Value {
+    json!({"id":"hub-slot-9","provider":"codex","auth_index":"slot-9","id_token":{"chatgpt_account_id":"acct-31"}})
 }
 fn management(s: &MockServer) -> Url {
-    Url::parse(&format!("{}/team/v0/management/", s.uri())).unwrap()
+    Url::parse(&format!("{}/edge/v0/management/", s.uri())).unwrap()
 }
-fn credit(s: &MockServer) -> ResetCredit {
+fn chosen(s: &MockServer) -> ResetCredit {
     ResetCredit {
-        expires_at: Timestamp::now() + bruhs_time::Span::days(1),
-        id: "oldest".into(),
-        account: "pool-account".into(),
-        identity: "workspace".into(),
+        expires_at: Timestamp::now() + bruhs_time::Span::days(3),
+        id: "c-near".into(),
+        account: "hub-slot-9".into(),
+        identity: "acct-31".into(),
         endpoint: management(s).join("api-call").unwrap(),
     }
 }
-async fn listed(s: &MockServer, file: Value, reads: u64) {
+fn proxied(data: Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"status_code":200,"body":data.to_string()}))
+}
+async fn listing(s: &MockServer, file: Value, reads: u64) {
     Mock::given(method("GET"))
-        .and(path("/team/v0/management/auth-files"))
-        .and(header("authorization", "Bearer fixture"))
+        .and(path("/edge/v0/management/auth-files"))
+        .and(header("authorization", "Bearer mgmt-fixture"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"files":[file]})))
         .expect(reads)
         .mount(s)
         .await;
 }
-fn wrapper(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({"status_code":200,"body":data.to_string()}))
+async fn consume(s: &MockServer, reply: ResponseTemplate, times: u64) {
+    Mock::given(method("POST"))
+        .and(path("/edge/v0/management/api-call"))
+        .and(body_partial_json(
+            json!({"auth_index":"slot-9","method":"POST","url":CONSUME}),
+        ))
+        .respond_with(reply)
+        .up_to_n_times(times)
+        .expect(times)
+        .mount(s)
+        .await;
 }
-fn consume() -> bruhs_mock_http::MockBuilder {
-    let data =
-        json!({"credit_id":"oldest","redeem_request_id":"e777f91b-f807-5d99-a8e9-7a97d0a6bf9f"});
-    Mock::given(method("POST")).and(path("/team/v0/management/api-call")).and(header("authorization","Bearer fixture")).and(body_json(json!({"auth_index":"current-slot","method":"POST","url":CONSUME,"header":codex_headers(&file()),"data":data.to_string()})))
+async fn clear(s: &MockServer, calls: u64) {
+    Mock::given(method("POST"))
+        .and(path("/edge/v0/management/reset-quota"))
+        .and(body_json(json!({"auth_index":"slot-9"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status":"ok"})))
+        .expect(calls)
+        .mount(s)
+        .await;
 }
 
 #[tokio::test]
-async fn availability_filters_sorts_and_never_redeems_on_refresh() {
+async fn availability_counts_open_credits_and_offers_the_soonest_to_expire() {
     let s = MockServer::start().await;
-    let mut base = json!({"id":"later","status":"available","reset_type":"codex_rate_limits","expires_at":"2100-01-01T00:00:00Z"});
-    let mut options = vec![base.clone()];
-    for (field, value) in [
-        ("status", "spent"),
-        ("reset_type", "other"),
-        ("expires_at", "2020-01-01T00:00:00Z"),
-        ("expires_at", "invalid"),
-    ] {
-        let mut skipped = base.clone();
-        skipped["id"] = json!(format!("{field}-{value}"));
-        skipped[field] = json!(value);
-        options.push(skipped);
-    }
-    base["expires_at"] = json!("2099-01-01T00:00:00Z");
-    base["id"] = json!("oldest");
-    options.extend([base.clone(), base]);
+    let credit = |id: &str, status: &str, kind: &str, expires: Value| json!({"id":id,"status":status,"reset_type":kind,"granted_at":"2030-01-01T00:00:00Z","expires_at":expires});
+    let listed = json!({"available_count":3,"credits":[
+        credit("c-far", "available", "codex_rate_limits", json!("2095-02-01T00:00:00Z")),
+        credit("c-none", "available", "codex_rate_limits", Value::Null),
+        credit("c-near", "available", "codex_rate_limits", json!("2090-02-01T00:00:00+02:00")),
+        credit("c-spent", "redeemed", "codex_rate_limits", json!("2096-01-01T00:00:00Z")),
+        credit("c-busy", "redeeming", "codex_rate_limits", json!("2096-01-01T00:00:00Z")),
+        credit("c-other", "available", "something_else", json!("2096-01-01T00:00:00Z")),
+        credit("c-gone", "available", "codex_rate_limits", json!("2021-01-01T00:00:00Z")),
+        credit("c-bad", "available", "codex_rate_limits", json!("next week")),
+        credit("", "available", "codex_rate_limits", json!("2096-01-01T00:00:00Z")),
+    ]});
     Mock::given(method("POST"))
-        .and(path("/team/v0/management/api-call"))
-        .and(body_partial_json(json!({"url":CREDITS,"method":"GET"})))
-        .respond_with(wrapper(json!({"credits":options})))
+        .and(path("/edge/v0/management/api-call"))
+        .and(body_partial_json(
+            json!({"url":CREDITS,"method":"GET","header":{"ChatGPT-Account-Id":"acct-31"}}),
+        ))
+        .respond_with(proxied(listed))
         .expect(1)
         .mount(&s)
         .await;
@@ -68,117 +88,104 @@ async fn availability_filters_sorts_and_never_redeems_on_refresh() {
         &client().unwrap(),
         &management(&s).join("api-call").unwrap(),
         KEY,
-        &file(),
+        &slot(),
     )
     .await
     .unwrap();
-    assert_eq!(bank.count, 2);
+    assert_eq!(bank.count, 3);
     let next = bank.next.unwrap();
-    assert_eq!(next.id, "oldest");
-    assert_eq!(next.identity, "workspace");
+    assert_eq!(
+        (next.id.as_str(), next.identity.as_str()),
+        ("c-near", "acct-31")
+    );
+    assert_eq!(next.expires_at.as_secs(), 3_789_583_200);
     assert_eq!(s.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]
-async fn retries_reuse_the_confirmed_request_and_refresh_the_current_slot() {
-    let s = MockServer::start().await;
-    listed(&s, file(), 2).await;
-    consume()
-        .respond_with(ResponseTemplate::new(502))
-        .up_to_n_times(1)
-        .expect(1)
-        .mount(&s)
-        .await;
-    consume()
-        .respond_with(wrapper(json!({"code":"already_redeemed"})))
-        .expect(1)
-        .mount(&s)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/team/v0/management/reset-quota"))
-        .and(header("authorization", "Bearer fixture"))
-        .and(body_json(json!({"auth_index":"current-slot"})))
-        .respond_with(ResponseTemplate::new(503))
-        .expect(1)
-        .mount(&s)
-        .await;
-    let c = credit(&s);
-    let m = management(&s);
-    let client = client().unwrap();
-    assert!(redeem_at(&client, &m, KEY, &c).await.is_err());
-    let receipt = redeem_at(&client, &m, KEY, &c).await.unwrap();
-    assert!(receipt.message.contains("already used"));
-    assert!(receipt.cooldown_warning);
-    assert_eq!(s.received_requests().await.unwrap().len(), 5);
-}
-
-#[tokio::test]
-async fn outcomes_clear_only_the_account_that_was_reset() {
-    for (code, expected, clear) in [
-        ("reset", "reset this account", true),
-        ("no_credit", "no credits", false),
-        ("nothing_to_reset", "do not need a reset", false),
+async fn hub_routing_is_cleared_whenever_chatgpt_reports_open_limits() {
+    for (code, message, cleared) in [
+        ("reset", RESET, true),
+        ("already_redeemed", ALREADY_USED, true),
+        ("nothing_to_reset", NOT_LIMITED, true),
+        ("no_credit", NO_CREDIT, false),
     ] {
         let s = MockServer::start().await;
-        listed(&s, file(), 1).await;
-        consume()
-            .respond_with(wrapper(json!({"code":code})))
-            .expect(1)
-            .mount(&s)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/team/v0/management/reset-quota"))
-            .and(body_json(json!({"auth_index":"current-slot"})))
-            .respond_with(ResponseTemplate::new(204))
-            .expect(u64::from(clear))
-            .mount(&s)
-            .await;
-        let receipt = redeem_at(&client().unwrap(), &management(&s), KEY, &credit(&s))
+        listing(&s, slot(), 1).await;
+        consume(&s, proxied(json!({"code":code,"windows_reset":2})), 1).await;
+        clear(&s, u64::from(cleared)).await;
+        let receipt = redeem_at(&client().unwrap(), &management(&s), KEY, &chosen(&s))
             .await
             .unwrap();
-        assert!(receipt.message.contains(expected));
+        assert_eq!(receipt.message, message, "{code}");
         assert!(!receipt.cooldown_warning);
-        assert_eq!(
-            s.received_requests().await.unwrap().len(),
-            2 + usize::from(clear)
-        );
     }
 }
 
 #[tokio::test]
-async fn a_changed_account_or_hub_cannot_redeem_the_displayed_credit() {
-    for field in ["disabled", "provider", "id_token", "id"] {
+async fn a_retry_sends_the_same_request_id_and_warns_when_the_hub_keeps_its_cooldown() {
+    let s = MockServer::start().await;
+    listing(&s, slot(), 2).await;
+    consume(&s, ResponseTemplate::new(504), 1).await;
+    consume(&s, proxied(json!({"code":"reset"})), 1).await;
+    Mock::given(method("POST"))
+        .and(path("/edge/v0/management/reset-quota"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&s)
+        .await;
+    let (c, m, http) = (chosen(&s), management(&s), client().unwrap());
+    let error = refused(redeem_at(&http, &m, KEY, &c).await);
+    assert_eq!(error.to_string(), UNCONFIRMED);
+    let receipt = redeem_at(&http, &m, KEY, &c).await.unwrap();
+    assert!(receipt.cooldown_warning);
+    let ids = s
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with("api-call"))
+        .map(|r| {
+            serde_json::from_slice::<Value>(&r.body).unwrap()["data"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], ids[1]);
+    assert!(ids[0].contains("\"credit_id\":\"c-near\""));
+}
+
+#[tokio::test]
+async fn a_changed_account_or_another_hub_cannot_spend_the_shown_credit() {
+    for (field, value) in [
+        ("disabled", json!(true)),
+        ("provider", json!("claude")),
+        ("id_token", json!({"chatgpt_account_id":"acct-99"})),
+        ("id", json!("hub-slot-10")),
+    ] {
         let s = MockServer::start().await;
-        let mut current = file();
-        current[field] = match field {
-            "disabled" => json!(true),
-            "id_token" => json!({"chatgpt_account_id":"different"}),
-            _ => json!("other"),
-        };
-        listed(&s, current, 1).await;
+        let mut changed = slot();
+        changed[field] = value;
+        listing(&s, changed, 1).await;
         let other = MockServer::start().await;
-        let c = credit(&s);
-        let client = client().unwrap();
-        assert!(redeem_at(&client, &management(&other), KEY, &c)
-            .await
-            .is_err());
+        let (c, http) = (chosen(&s), client().unwrap());
+        let wrong_hub = refused(redeem_at(&http, &management(&other), KEY, &c).await);
+        assert_eq!(wrong_hub.kind(), io::ErrorKind::InvalidInput);
         assert!(other.received_requests().await.unwrap().is_empty());
-        assert!(redeem_at(&client, &management(&s), KEY, &c).await.is_err());
+        let changed = refused(redeem_at(&http, &management(&s), KEY, &c).await);
+        assert_eq!(changed.kind(), io::ErrorKind::InvalidInput, "{field}");
         assert_eq!(s.received_requests().await.unwrap().len(), 1);
     }
 }
 
 #[test]
-fn uuid_v5_matches_rfc_and_uuid_crate() {
+fn uuid_v5_matches_rfc_9562() {
     // RFC 9562 Appendix A.4: v5 of "www.example.com" in the DNS namespace.
     let dns = Uuid::parse_str("6ba7b810-9dad-11d1-80b4-00c04fd430c8").unwrap();
     assert_eq!(
         super::uuid_v5(&dns, b"www.example.com").to_string(),
         "2ed6657d-e927-568b-95e1-2665a8aea6a2"
-    );
-    // Recorded from uuid 1.29.3 `Uuid::new_v5` with this module's namespace.
-    assert_eq!(
-        super::uuid_v5(&super::NAMESPACE, b"identity:credit").to_string(),
-        "172a35cd-5895-5c88-9039-e94adb3e5ecf"
     );
 }

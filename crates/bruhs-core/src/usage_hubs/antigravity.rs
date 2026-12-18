@@ -1,8 +1,16 @@
-//! Subscription windows and account models from the OAuth profile used by agy ACP
-//! (supporting both OS-keyring sign-ins and file-backed `acp_token.json`).
-use super::{grouping::Identity, AccountUsage};
+//! Usage limits and models for the Google sign-in `agy` keeps for its ACP server, from the
+//! OS keyring or `acp_token.json`.
+//!
+//! `agy` calls Google's Cloud Code service: personal (consumer) sign-ins use the daily host,
+//! business sign-ins the production host. Bruhs asks the same host first and the other one
+//! only when the first doesn't have the call (404).
+use super::{
+    grouping::{account_digest, Identity},
+    report::READER_TIMEOUT,
+    AccountUsage,
+};
 use bruhs_models::{agent::AgentProvider, agent_extensions::QuotaWindow};
-use reqwest::{Client, RequestBuilder};
+use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -25,26 +33,25 @@ const KEYRING_TARGETS: [(&str, &str); 3] = [
     ("antigravity-acp", "acp_token"),
     ("antigravity-acp", "oauth"),
 ];
+/// A cached session is reused only while it has more than this left, so a request never
+/// starts with a token about to expire.
+const EXPIRY_MARGIN: Duration = Duration::from_secs(300);
+/// Domain for the in-memory session cache key, versioned with its inputs.
+const SESSION_DOMAIN: &[u8] = b"bruhs.antigravity.session.v2";
+
+const UNAVAILABLE: &str =
+    "Antigravity usage limits are unavailable right now. Refresh to try again.";
+// One message for every failure: the details can carry account data.
 fn failed() -> io::Error {
-    io::Error::other("Could not read Antigravity subscription limits. Refresh to try again.")
+    io::Error::other(UNAVAILABLE)
 }
+/// Bruhs names itself, its version and the platform; it doesn't pose as another client.
 pub(super) fn user_agent() -> String {
-    let os = match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    };
-    let arch = match std::env::consts::ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "x64",
-        other => other,
-    };
-    format!("antigravity/hub/2.24.0 (aidev_client; os_type={os}; arch={arch}; cl=963137146)")
-}
-pub(super) fn google_account(id: &str) -> String {
     format!(
-        "{:x}",
-        Sha256::digest(format!("google-account\0{id}").as_bytes())
+        "bruhs/{} ({}; {})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
     )
 }
 #[derive(Deserialize)]
@@ -175,8 +182,13 @@ async fn profile() -> io::Result<Option<Profile>> {
     .await
     .map_err(|_| failed())?
 }
+/// The body of a successful answer. A 404 comes back as `NotFound`, so a caller can try the
+/// other host.
 async fn response(req: RequestBuilder) -> io::Result<Zeroizing<Vec<u8>>> {
     let mut res = req.send().await.map_err(|_| failed())?;
+    if res.status() == StatusCode::NOT_FOUND {
+        return Err(io::Error::new(io::ErrorKind::NotFound, UNAVAILABLE));
+    }
     if !res.status().is_success() {
         return Err(failed());
     }
@@ -203,7 +215,7 @@ impl Drop for Token {
 struct Session {
     profile_key: [u8; 32],
     access: Zeroizing<String>,
-    account: String,
+    account: Option<String>,
     expires: Instant,
 }
 type Cache = tokio::sync::Mutex<Option<Session>>;
@@ -221,23 +233,34 @@ const GOOGLE: Endpoints<'static> = Endpoints {
     prod: PROD,
 };
 
+/// Which sign-in a cached session belongs to: a domain-separated hash of the fields that
+/// make one, each length-prefixed so no two sign-ins can collide by shifting bytes.
+fn profile_key(c: &Credential) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(SESSION_DOMAIN);
+    for part in [
+        c.client_id.as_str(),
+        c.refresh_token.as_str(),
+        c.project_id.as_deref().unwrap_or_default(),
+    ] {
+        hash.update(u64::try_from(part.len()).unwrap_or(u64::MAX).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    hash.finalize().into()
+}
+
+/// An access token for the sign-in and the Google account it belongs to, if Google says.
 async fn session(
     client: &Client,
     c: &Credential,
     endpoints: &Endpoints<'_>,
     cache: &Cache,
-) -> io::Result<(Zeroizing<String>, String)> {
-    let mut hash = Sha256::new();
-    hash.update(&c.client_id);
-    hash.update([0]);
-    hash.update(&c.refresh_token);
-    hash.update([0]);
-    hash.update(c.project_id.as_deref().unwrap_or_default());
-    let profile_key: [u8; 32] = hash.finalize().into();
+) -> io::Result<(Zeroizing<String>, Option<String>)> {
+    let profile_key = profile_key(c);
     let mut slot = cache.lock().await;
     if let Some(s) = slot.as_ref().filter(|s| {
         s.profile_key == profile_key
-            && s.expires.saturating_duration_since(Instant::now()) > Duration::from_secs(60)
+            && s.expires.saturating_duration_since(Instant::now()) > EXPIRY_MARGIN
     }) {
         return Ok((s.access.clone(), s.account.clone()));
     }
@@ -248,7 +271,8 @@ async fn session(
         ("client_secret", &c.client_secret),
         ("refresh_token", &c.refresh_token),
     ]))
-    .await?;
+    .await
+    .map_err(|_| failed())?;
     let mut token: Token = serde_json::from_slice(&data).map_err(|_| failed())?;
     if token.expires_in == 0 || token.access_token.is_empty() {
         return Err(failed());
@@ -258,15 +282,14 @@ async fn session(
     struct User {
         id: String,
     }
+    // Without the account id the reading stays unidentified rather than guessed.
     let account = response(client.get(endpoints.identity).bearer_auth(&*access))
         .await
         .ok()
         .and_then(|v| serde_json::from_slice::<User>(&v).ok())
-        .filter(|u| !u.id.is_empty())
-        .map_or_else(
-            || profile_key.iter().map(|b| format!("{b:02x}")).collect(),
-            |u| google_account(&u.id),
-        );
+        .map(|u| u.id.trim().to_owned())
+        .filter(|id| !id.is_empty())
+        .map(|id| account_digest("google-account", &id));
     if let Some(expires) = Instant::now().checked_add(Duration::from_secs(token.expires_in)) {
         *slot = Some(Session {
             profile_key,
@@ -278,74 +301,95 @@ async fn session(
     drop(slot);
     Ok((access, account))
 }
-async fn read_profile(
+
+/// One Cloud Code call: the sign-in's own host first, the other only on a 404. `None` when
+/// neither host has the call.
+async fn call(
+    client: &Client,
     profile: &Profile,
     endpoints: &Endpoints<'_>,
-    cache: &Cache,
-) -> io::Result<(String, Vec<QuotaWindow>)> {
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| failed())?;
-    let c = &profile.credential;
-    let (access, account) = session(&client, c, endpoints, cache).await?;
-    let project = c
+    access: &str,
+    operation: &str,
+) -> io::Result<Option<Value>> {
+    let body = profile
+        .credential
         .project_id
         .as_ref()
         .filter(|s| !s.is_empty())
         .map_or_else(|| json!({}), |s| json!({"project":s}));
-    let (first, second) = if profile.business {
-        (endpoints.prod, endpoints.daily)
+    let hosts = if profile.business {
+        [endpoints.prod, endpoints.daily]
     } else {
-        (endpoints.daily, endpoints.prod)
+        [endpoints.daily, endpoints.prod]
     };
-    for (operation, parse) in [
-        (
-            "retrieveUserQuotaSummary",
-            windows::summary as fn(&Value, &str, i64) -> Vec<QuotaWindow>,
-        ),
-        ("fetchAvailableModels", windows::models),
-    ] {
-        let fetch = async |base: &str| {
-            let at = bruhs_time::Timestamp::now().as_millis();
-            let req = client
-                .post(format!("{base}/v1internal:{operation}"))
-                .header(reqwest::header::USER_AGENT, user_agent())
-                .bearer_auth(&*access)
-                .json(&project);
-            let bytes = response(req).await.ok()?;
-            Some(parse(
-                &serde_json::from_slice(&bytes).ok()?,
-                "Antigravity",
-                at,
-            ))
-        };
-        let (a, b) = tokio::join!(fetch(first), fetch(second));
-        let mut rows = a.unwrap_or_default();
-        for row in b.unwrap_or_default() {
-            if !rows.iter().any(|w| w.window_id == row.window_id) {
-                rows.push(row);
+    for host in hosts {
+        let request = client
+            .post(format!("{host}/v1internal:{operation}"))
+            .header(reqwest::header::USER_AGENT, user_agent())
+            .bearer_auth(access)
+            .json(&body);
+        match response(request).await {
+            Ok(bytes) => {
+                return serde_json::from_slice(&bytes)
+                    .map(Some)
+                    .map_err(|_| failed())
             }
-        }
-        if !rows.is_empty() {
-            return Ok((account, rows));
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(failed()),
         }
     }
-    // Refresh should recover if Google invalidated a still-unexpired access token.
+    Ok(None)
+}
+
+/// Forget a session Google may have revoked early, so the next refresh signs in again.
+async fn forget(cache: &Cache, access: &Zeroizing<String>) {
     let mut slot = cache.lock().await;
-    if slot.as_ref().is_some_and(|s| s.access == access) {
+    if slot.as_ref().is_some_and(|s| s.access == *access) {
         *slot = None;
     }
-    drop(slot);
-    Err(failed())
+}
+
+/// The usage summary `agy usage` shows, or the per-model limits when the summary isn't
+/// there or has no limits in it.
+async fn read_profile(
+    profile: &Profile,
+    endpoints: &Endpoints<'_>,
+    cache: &Cache,
+) -> io::Result<(Option<String>, Vec<QuotaWindow>)> {
+    let client = super::report::client().map_err(|_| failed())?;
+    let (access, account) = session(&client, &profile.credential, endpoints, cache).await?;
+    let read = async {
+        for (operation, parse) in [
+            (
+                "retrieveUserQuotaSummary",
+                windows::summary as fn(&Value, &str, i64) -> Vec<QuotaWindow>,
+            ),
+            ("fetchAvailableModels", windows::models),
+        ] {
+            let at = bruhs_time::Timestamp::now().as_millis();
+            if let Some(data) = call(&client, profile, endpoints, &access, operation).await? {
+                let rows = parse(&data, "Antigravity", at);
+                if !rows.is_empty() {
+                    return Ok(rows);
+                }
+            }
+        }
+        Err(failed())
+    };
+    match read.await {
+        Ok(rows) => Ok((account, rows)),
+        Err(e) => {
+            forget(cache, &access).await;
+            Err(e)
+        }
+    }
 }
 pub(crate) async fn read() -> Option<AccountUsage> {
     if crate::agent_extensions::availability::require_enabled(AgentProvider::Antigravity).is_err() {
         *CACHE.lock().await = None;
         return None;
     }
-    let result = tokio::time::timeout(Duration::from_secs(30), async {
+    let result = tokio::time::timeout(READER_TIMEOUT, async {
         let Some(p) = profile().await? else {
             *CACHE.lock().await = None;
             return Ok(None);
@@ -356,7 +400,7 @@ pub(crate) async fn read() -> Option<AccountUsage> {
     .unwrap_or_else(|_| Err(failed()));
     let (fingerprint, windows) = match result {
         Ok(None) => return None,
-        Ok(Some((id, rows))) => (Some(id), Ok(rows)),
+        Ok(Some((id, rows))) => (id, Ok(rows)),
         Err(_) => (None, Err(failed())),
     };
     Some(AccountUsage {
@@ -381,45 +425,18 @@ async fn read_models_profile(
     endpoints: &Endpoints<'_>,
     cache: &Cache,
 ) -> io::Result<Value> {
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| failed())?;
-    let c = &profile.credential;
-    let (access, _) = session(&client, c, endpoints, cache).await?;
-    let project = c
-        .project_id
-        .as_ref()
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| json!({}), |s| json!({"project":s}));
-    let (first, second) = if profile.business {
-        (endpoints.prod, endpoints.daily)
-    } else {
-        (endpoints.daily, endpoints.prod)
-    };
-    let fetch = async |base: &str| {
-        let req = client
-            .post(format!("{base}/v1internal:fetchAvailableModels"))
-            .header(reqwest::header::USER_AGENT, user_agent())
-            .bearer_auth(&*access)
-            .json(&project);
-        let bytes = response(req).await.ok()?;
-        serde_json::from_slice::<Value>(&bytes).ok()
-    };
-    let (a, b) = tokio::join!(fetch(first), fetch(second));
-    let mut merged = serde_json::Map::new();
-    for payload in [a, b].into_iter().flatten() {
-        if let Some(models) = payload["models"].as_object() {
-            for (id, value) in models {
-                merged.entry(id.clone()).or_insert_with(|| value.clone());
-            }
+    let client = super::report::client().map_err(|_| failed())?;
+    let (access, _) = session(&client, &profile.credential, endpoints, cache).await?;
+    let data = call(&client, profile, endpoints, &access, "fetchAvailableModels").await;
+    match data {
+        Ok(Some(data)) if data["models"].as_object().is_some_and(|m| !m.is_empty()) => {
+            Ok(json!({ "models": data["models"] }))
+        }
+        _ => {
+            forget(cache, &access).await;
+            Err(failed())
         }
     }
-    if merged.is_empty() {
-        return Err(failed());
-    }
-    Ok(json!({ "models": merged }))
 }
 
 /// Fetch available Antigravity models for the local signed-in OAuth account

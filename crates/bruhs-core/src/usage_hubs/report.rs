@@ -7,6 +7,31 @@ use serde_json::{json, Value};
 use std::{io, time::Duration};
 use url::Url;
 
+/// One limit per request for every usage reader and hub call, so a slow vendor reads the
+/// same everywhere.
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// One limit per reader, covering its local files, sign-in exchange and usage request.
+pub(super) const READER_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many hub accounts are read at once. CLIProxyAPI forwards each call with that
+/// account's credential, so a few at a time keeps one hub from bursting a vendor.
+const HUB_CONCURRENCY: usize = 3;
+
+pub(super) const ACCOUNT_UNREADABLE: &str = "The hub couldn’t read usage for this account.";
+const UNREACHABLE: &str = "Bruhs couldn’t reach the hub. Check its address and that it’s running.";
+const INTERRUPTED: &str = "The hub stopped answering partway through. Refresh to try again.";
+const TOO_LARGE: &str = "The hub sent more data than a usage report holds.";
+const NOT_JSON: &str = "The hub sent a reply Bruhs couldn’t read.";
+const NO_ACCOUNT_LIST: &str = "The hub’s account list was in a form Bruhs couldn’t read.";
+const NO_INDEX: &str = "The hub listed an account without the index it needs to call it.";
+const VENDOR_REPLY: &str = "The provider’s usage reply was in a form Bruhs couldn’t read.";
+const NO_PROJECT: &str = "The hub has no Google Cloud project for this Antigravity account.";
+
+fn timed_out() -> String {
+    format!(
+        "The hub didn’t answer within {} seconds.",
+        REQUEST_TIMEOUT.as_secs()
+    )
+}
 pub struct AccountUsage {
     pub zero_spend_cap: bool,
     pub external: Option<super::ExternalUsage>,
@@ -78,14 +103,14 @@ pub(super) fn text(value: &Value) -> Option<String> {
 pub(super) async fn management_response(request: RequestBuilder) -> io::Result<reqwest::Response> {
     let response = request.send().await.map_err(|e| {
         io::Error::other(if e.is_timeout() {
-            "The hub did not answer within 15 seconds."
+            timed_out()
         } else {
-            "Could not connect to the hub."
+            UNREACHABLE.to_owned()
         })
     })?;
     if !response.status().is_success() {
         return Err(io::Error::other(format!(
-            "The hub answered with HTTP {}.",
+            "The hub turned the request down (HTTP {}).",
             response.status().as_u16()
         )));
     }
@@ -98,14 +123,14 @@ async fn response_json(request: RequestBuilder) -> io::Result<Value> {
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| io::Error::other("The hub response was interrupted."))?
+        .map_err(|_| io::Error::other(INTERRUPTED))?
     {
         if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
-            return Err(io::Error::other("The hub response was too large."));
+            return Err(io::Error::other(TOO_LARGE));
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| io::Error::other("The hub returned invalid JSON."))
+    serde_json::from_slice(&bytes).map_err(|_| io::Error::other(NOT_JSON))
 }
 
 pub async fn report(hub: &Hub) -> io::Result<Vec<AccountUsage>> {
@@ -114,7 +139,7 @@ pub async fn report(hub: &Hub) -> io::Result<Vec<AccountUsage>> {
 }
 pub(super) fn client() -> io::Result<Client> {
     Client::builder()
-        .timeout(Duration::from_secs(15))
+        .timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(io::Error::other)
@@ -136,7 +161,7 @@ pub(super) async fn accounts(
     }
     serde_json::from_value::<AccountList>(list)
         .map(|list| list.files)
-        .map_err(|_| io::Error::other("The hub returned an invalid account list."))
+        .map_err(|_| io::Error::other(NO_ACCOUNT_LIST))
 }
 async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
     let client = client()?;
@@ -149,11 +174,13 @@ async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
             if file["disabled"] == true {
                 return None;
             }
+            // CLIProxyAPI's OAuth provider ids (management API v8). Bruhs reads usage only for
+            // the vendors it has a usage endpoint for; the rest are left out, not shown empty.
             let provider = match file["provider"].as_str()? {
-                "codex" => "Codex",
-                "claude" => "Claude",
-                "xai" => "Grok",
                 "antigravity" => "Antigravity",
+                "claude" => "Claude",
+                "codex" => "Codex",
+                "xai" => "Grok",
                 _ => return None,
             };
             let (client, endpoint) = (&client, &endpoint);
@@ -181,6 +208,8 @@ async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
                     fingerprint: None,
                 };
                 if provider == "Antigravity" && windows.as_ref().is_ok_and(|w| !w.is_empty()) {
+                    // The Google account id names the account; the email the hub lists may
+                    // be stale, so it is left out.
                     if let Ok(info) = account_call(
                         client,
                         endpoint,
@@ -194,7 +223,10 @@ async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
                     {
                         if let Some(id) = text(&info["id"]) {
                             identity = super::grouping::Identity {
-                                fingerprint: Some(super::antigravity::google_account(&id)),
+                                fingerprint: Some(super::grouping::account_digest(
+                                    "google-account",
+                                    &id,
+                                )),
                                 ..Default::default()
                             };
                         }
@@ -215,7 +247,10 @@ async fn fetch(base: Url, key: &str) -> io::Result<Vec<AccountUsage>> {
             })
         })
         .collect::<Vec<_>>();
-    Ok(stream::iter(accounts).buffered(4).collect().await)
+    Ok(stream::iter(accounts)
+        .buffered(HUB_CONCURRENCY)
+        .collect()
+        .await)
 }
 
 struct HubReading {
@@ -239,23 +274,24 @@ async fn probe(
             codex_headers(file),
             None,
         ),
+        // The OAuth beta flag is what the Claude CLI sends to the usage endpoint. Bruhs sends
+        // no client version it can't stand behind.
         "Claude" => (
             "https://api.anthropic.com/api/oauth/usage",
-            json!({"Authorization":token, "anthropic-beta":"oauth-2025-04-20","User-Agent":"claude-code/2.1.273"}),
+            json!({"Authorization":token, "anthropic-beta":"oauth-2025-04-20"}),
             None,
         ),
+        // The Grok CLI's session-service docs require this token marker on every call.
         "Grok" => (
             super::grok::BILLING_URL,
-            json!({"Authorization":token,"x-xai-token-auth":"xai-grok-cli","x-grok-client-version":"1.0.77","User-Agent":"grok-cli/1.0.77"}),
+            json!({"Authorization":token, (super::grok::TOKEN_HEADER):super::grok::TOKEN_KIND}),
             None,
         ),
         _ => {
             let project = file["project_id"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| {
-                    io::Error::other("The hub did not report an Antigravity project.")
-                })?;
+                .ok_or_else(|| io::Error::other(NO_PROJECT))?;
             let agent = super::antigravity::user_agent();
             (
                 "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
@@ -265,9 +301,9 @@ async fn probe(
         }
     };
     let requested_at = bruhs_time::Timestamp::now().as_millis();
-    let mut usage = account_call(client, endpoint, key, file, url, header, data)
+    let usage = account_call(client, endpoint, key, file, url, header, data)
         .await
-        .map_err(|_| io::Error::other("The hub could not read this account’s usage."))?;
+        .map_err(|_| io::Error::other(ACCOUNT_UNREADABLE))?;
     let plan = (provider == "Codex")
         .then(|| {
             text(&usage["plan_type"])
@@ -276,17 +312,6 @@ async fn probe(
         })
         .flatten();
     let windows = if provider == "Grok" {
-        // Some hubs serialize observed reset dates as epoch seconds.
-        if usage["config"]["creditUsagePercent"].is_number() {
-            for key in ["start", "end"] {
-                if let Some(date) = usage["config"]["currentPeriod"][key]
-                    .as_i64()
-                    .and_then(bruhs_time::Timestamp::from_secs)
-                {
-                    usage["config"]["currentPeriod"][key] = json!(date.to_rfc3339());
-                }
-            }
-        }
         super::grok::windows(&usage, account, bruhs_time::Timestamp::now().as_secs())?
     } else if provider == "Antigravity" {
         super::antigravity::windows::summary(&usage, account, requested_at)
@@ -301,10 +326,12 @@ async fn probe(
     })
 }
 
+/// The headers the Codex backend client sends for an account: its token and, for a
+/// workspace sign-in, the ChatGPT account it acts in.
 pub(super) fn codex_headers(file: &Value) -> Value {
-    let mut header = json!({"Authorization":"Bearer $TOKEN$", "Content-Type":"application/json","Originator":"Codex Desktop","OpenAI-Beta":"codex-1"});
-    if let Some(id) = file["id_token"]["chatgpt_account_id"].as_str() {
-        header["Chatgpt-Account-Id"] = json!(id);
+    let mut header = json!({"Authorization":"Bearer $TOKEN$"});
+    if let Some(id) = text(&file["id_token"]["chatgpt_account_id"]) {
+        header["ChatGPT-Account-Id"] = json!(id);
     }
     header
 }
@@ -320,7 +347,7 @@ pub(super) async fn account_call(
     let index = file["auth_index"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| io::Error::other("The hub did not identify this account."))?;
+        .ok_or_else(|| io::Error::other(NO_INDEX))?;
     let mut body = json!({"auth_index":index,"method": if data.is_some() {"POST"} else {"GET"}, "url":url,"header":header});
     if let Some(data) = data {
         body["data"] = json!(data.to_string());
@@ -331,12 +358,10 @@ pub(super) async fn account_call(
         .as_u64()
         .is_some_and(|n| (200..300).contains(&n))
     {
-        return Err(io::Error::other(
-            "The hub could not read this account’s usage.",
-        ));
+        return Err(io::Error::other(ACCOUNT_UNREADABLE));
     }
     serde_json::from_str(response["body"].as_str().unwrap_or(""))
-        .map_err(|_| io::Error::other("The provider returned an invalid response."))
+        .map_err(|_| io::Error::other(VENDOR_REPLY))
 }
 
 fn timestamp(v: &Value) -> Option<i64> {
@@ -440,70 +465,83 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hub_reads_enabled_accounts_and_keeps_individual_errors_local() {
+    async fn hub_calls_carry_only_the_headers_each_vendor_cli_sends() {
         let server = MockServer::start().await;
         let files = json!({"files":[
-            {"provider":"codex","auth_index":"a","id":"account-a","email":"fixture@example.test","id_token":{"chatgpt_account_id":"workspace"}},
-            {"provider":"claude","auth_index":"b","id":"account-b"},
-            {"provider":"xai","auth_index":"c","id":"account-c"},
-            {"provider":"antigravity","auth_index":"d","id":"account-d","project_id":"demo"},
-            {"provider":"codex","auth_index":"e","id":"no-access"},
-            {"provider":"codex","auth_index":"f","id":"disabled","disabled":true},
-            {"provider":"other","auth_index":"g","id":"unsupported"}
+            {"provider":"codex","auth_index":"k1","id":"slot-a","email":"ops@example.test","id_token":{"chatgpt_account_id":"acct-31"}},
+            {"provider":"claude","auth_index":"k2","id":"slot-b"},
+            {"provider":"xai","auth_index":"k3","id":"slot-c","email":"grok@example.test"},
+            {"provider":"antigravity","auth_index":"k4","id":"slot-d","project_id":"p-hub"},
+            {"provider":"gemini","auth_index":"k5","id":"slot-e"},
+            {"provider":"codex","auth_index":"k6","id":"slot-f","disabled":true},
+            {"provider":"codex","auth_index":"k7","id":"slot-g"}
         ]});
         Mock::given(method("GET"))
-            .and(path("/team/v0/management/auth-files"))
-            .and(header("authorization", "Bearer fixture"))
+            .and(path("/edge/v0/management/auth-files"))
+            .and(header("authorization", "Bearer mgmt-fixture"))
             .respond_with(ResponseTemplate::new(200).set_body_json(files))
             .expect(1)
             .mount(&server)
             .await;
-        let provider_cases = [
-            (
-                "a",
-                json!({"url":"https://chatgpt.com/backend-api/wham/usage","header":{"Chatgpt-Account-Id":"workspace"}}),
-                json!({"rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":18000,"reset_at":1900000000}}}),
-            ),
-            (
-                "b",
-                json!({"url":"https://api.anthropic.com/api/oauth/usage"}),
-                json!({"five_hour":{"utilization":20},"limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"Sonnet"}},"percent":35}]}),
-            ),
-            (
-                "c",
-                json!({"url":"https://cli-chat-proxy.grok.com/v1/billing?format=credits"}),
-                json!({"config":{"creditUsagePercent":40,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY","end":"2030-02-01T00:00:00Z"}}}),
-            ),
-            (
-                "d",
-                json!({"url":"https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary","method":"POST","data":"{\"project\":\"demo\"}"}),
-                json!({"groups":[{"buckets":[{"bucketId":"gemini-fixture","window":"weekly","remainingFraction":0.25}]}]}),
-            ),
-            (
-                "e",
-                json!({}),
-                json!({"private":"must never reach display"}),
-            ),
-        ];
-        for (index, mut expected, usage) in provider_cases {
-            expected["auth_index"] = json!(index);
-            expected["header"]["Authorization"] = json!("Bearer $TOKEN$");
+        let answer = |index: &str, url: &str, status: u16, body: Value| {
             Mock::given(method("POST"))
-                .and(path("/team/v0/management/api-call"))
-                .and(header("authorization", "Bearer fixture"))
-                .and(body_partial_json(expected))
-                .respond_with(ResponseTemplate::new(200).set_body_json(
-                    json!({"status_code":if index=="e"{403}else{200},"body":usage.to_string()}),
-                ))
+                .and(path("/edge/v0/management/api-call"))
+                .and(body_partial_json(json!({"auth_index":index,"url":url})))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"status_code":status,"body":body.to_string()})),
+                )
                 .expect(1)
-                .mount(&server)
-                .await;
+        };
+        for mock in [
+            answer(
+                "k1",
+                "https://chatgpt.com/backend-api/wham/usage",
+                200,
+                json!({"rate_limit":{"primary_window":{"used_percent":15,"limit_window_seconds":18000}}}),
+            ),
+            answer(
+                "k1",
+                "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+                200,
+                json!({"available_count":0,"credits":[]}),
+            ),
+            answer(
+                "k2",
+                "https://api.anthropic.com/api/oauth/usage",
+                200,
+                json!({"five_hour":{"utilization":22}}),
+            ),
+            answer(
+                "k3",
+                "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+                200,
+                json!({"config":{"creditUsagePercent":45,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY","end":"2031-02-01T00:00:00Z"}}}),
+            ),
+            answer(
+                "k4",
+                "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
+                200,
+                json!({"groups":[{"displayName":"Gemini Models","buckets":[{"bucketId":"flash-week","window":"weekly","remainingFraction":0.3}]}]}),
+            ),
+            answer(
+                "k4",
+                "https://www.googleapis.com/oauth2/v2/userinfo",
+                200,
+                json!({"id":"g-hub-3","email":"hidden@example.test"}),
+            ),
+            answer(
+                "k7",
+                "https://chatgpt.com/backend-api/wham/usage",
+                401,
+                json!({"detail":"must stay private"}),
+            ),
+        ] {
+            mock.mount(&server).await;
         }
-        Mock::given(method("POST")).and(path("/team/v0/management/api-call")).and(body_partial_json(json!({"url":"https://www.googleapis.com/oauth2/v2/userinfo","auth_index":"d","method":"GET","header":{"Authorization":"Bearer $TOKEN$"}})))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status_code":200,"body":json!({"id":"google-fixture","email":"private@example.test"}).to_string()}))).expect(1).mount(&server).await;
         let accounts = fetch(
-            normalize_url(&format!("{}/team", server.uri())).unwrap(),
-            "fixture",
+            normalize_url(&format!("{}/edge", server.uri())).unwrap(),
+            "mgmt-fixture",
         )
         .await
         .unwrap();
@@ -511,25 +549,69 @@ mod tests {
             accounts.iter().map(|a| a.provider).collect::<Vec<_>>(),
             ["Codex", "Claude", "Grok", "Antigravity", "Codex"]
         );
-        for (account, pct) in accounts.iter().zip([25., 20., 40., 75.]) {
-            assert_eq!(account.windows.as_ref().unwrap()[0].used_percent, pct);
+        for (account, used) in accounts.iter().zip([15., 22., 45., 70.]) {
+            assert_eq!(
+                account.windows.as_ref().unwrap()[0].used_percent,
+                used,
+                "{}",
+                account.provider
+            );
         }
-        assert_eq!(accounts[0].label, "fixture@example.test");
-        assert_eq!(accounts[0].identity.workspace.as_deref(), Some("workspace"));
+        assert_eq!(accounts[0].identity.workspace.as_deref(), Some("acct-31"));
+        assert_eq!(accounts[0].credits.as_ref().map(|c| c.count), Some(0));
+        assert_eq!(
+            accounts[2].identity.email.as_deref(),
+            Some("grok@example.test")
+        );
         assert_eq!(
             accounts[3].identity.fingerprint.as_deref(),
-            Some("5659d52fa56cbfde4bb95ae8ca043caef67edbf974296db85c5580a11cd9eb6c")
+            Some("7dce5c5a4b3ca231a053ff7cc550e209d2fa2790463439fb89347489168f24f7")
         );
         assert!(accounts[3].identity.email.is_none());
         assert_eq!(
-            accounts[1].windows.as_ref().unwrap()[1].name,
-            "Weekly · Sonnet"
+            accounts[4].windows.as_ref().unwrap_err().to_string(),
+            ACCOUNT_UNREADABLE
+        );
+        let sent = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.url.path().ends_with("api-call"))
+            .map(|r| {
+                let body: Value = serde_json::from_slice(&r.body).unwrap();
+                (
+                    format!(
+                        "{} {}",
+                        body["auth_index"].as_str().unwrap(),
+                        body["url"].as_str().unwrap()
+                    ),
+                    body["header"].clone(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let bearer = "Bearer $TOKEN$";
+        assert_eq!(
+            sent["k1 https://chatgpt.com/backend-api/wham/usage"],
+            json!({"Authorization":bearer,"ChatGPT-Account-Id":"acct-31"})
         );
         assert_eq!(
-            accounts[4].windows.as_ref().unwrap_err().to_string(),
-            "The hub could not read this account’s usage."
+            sent["k7 https://chatgpt.com/backend-api/wham/usage"],
+            json!({"Authorization":bearer})
         );
-        assert_eq!(server.received_requests().await.unwrap().len(), 8);
+        assert_eq!(
+            sent["k2 https://api.anthropic.com/api/oauth/usage"],
+            json!({"Authorization":bearer,"anthropic-beta":"oauth-2025-04-20"})
+        );
+        assert_eq!(
+            sent["k3 https://cli-chat-proxy.grok.com/v1/billing?format=credits"],
+            json!({"Authorization":bearer,"X-XAI-Token-Auth":"xai-grok-cli"})
+        );
+        assert_eq!(
+            sent["k4 https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"],
+            json!({"Authorization":bearer,"Content-Type":"application/json","User-Agent":super::super::antigravity::user_agent()})
+        );
+        assert_eq!(sent.len(), 7);
     }
 
     #[test]

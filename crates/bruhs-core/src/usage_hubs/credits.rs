@@ -1,4 +1,8 @@
-//! Codex reset credits reported by a particular account on a saved hub.
+//! Codex rate-limit reset credits for an account on a saved hub.
+//!
+//! ChatGPT lists an account's reset credits and redeems one on request. The listing and the
+//! redemption follow the shapes the Codex backend client uses: a credit is offered when it is
+//! `available`, resets `codex_rate_limits` and hasn't expired.
 use super::{
     normalize_url,
     report::{account_call, accounts, client, codex_headers, management_response},
@@ -14,7 +18,9 @@ use url::Url;
 
 const CREDITS: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const CONSUME: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume";
-// CLIProxyAPI clients use the same UUIDv5 for retries from any device.
+// Namespace for redeem request ids. The id is derived from the account and the credit, so a
+// retry after an unconfirmed result, from any Bruhs device, asks about the same redemption
+// instead of spending a second credit.
 const NAMESPACE: Uuid = Uuid::from_u128(0x6f1c2a9e_2d4b_4c1e_9a7f_3b8d5e0c1a42);
 
 /// RFC 9562 version 5 (name-based, SHA-1), as `uuid`'s `Uuid::new_v5`
@@ -30,8 +36,22 @@ fn uuid_v5(namespace: &Uuid, name: &[u8]) -> Uuid {
     Uuid::from_sha1_name_hash(hash)
 }
 
+const RESET: &str = "Usage limits for this account are reset.";
+const ALREADY_USED: &str = "This credit was already used.";
+const NOT_LIMITED: &str = "This account isn’t at a limit, so the credit wasn’t used.";
+const NO_CREDIT: &str = "This account has no reset credit left.";
+const UNCONFIRMED: &str = "The reset couldn’t be confirmed. Retry to check the same credit.";
+const UNKNOWN_RESULT: &str =
+    "ChatGPT answered with a result Bruhs doesn’t know. Retry to check the same credit.";
+const BAD_LIST: &str = "ChatGPT’s credit list was in a form Bruhs couldn’t read.";
+const ANOTHER_HUB: &str = "This credit was listed by a different hub. Refresh usage and try again.";
+const ACCOUNT_CHANGED: &str =
+    "This Codex account changed on the hub or was turned off. Refresh usage and try again.";
 pub struct ResetCredits {
+    /// Credits that can be spent now, including any that never expire.
     pub count: usize,
+    /// The credit to offer: the one that expires soonest. Credits without an expiry are
+    /// counted but kept for later, since nothing is lost by waiting to use them.
     pub next: Option<ResetCredit>,
 }
 #[derive(Clone)]
@@ -55,7 +75,8 @@ struct ListedCredit {
     id: String,
     status: String,
     reset_type: String,
-    expires_at: String,
+    /// RFC 3339; absent for a credit that doesn't expire.
+    expires_at: Option<String>,
 }
 fn identity(file: &Value) -> Option<&str> {
     file["id_token"]["chatgpt_account_id"]
@@ -83,29 +104,31 @@ pub(super) async fn available(
     struct Bank {
         credits: Vec<ListedCredit>,
     }
-    let bank: Bank = serde_json::from_value(data)
-        .map_err(|_| io::Error::other("The provider returned an invalid credit list."))?;
+    let bank: Bank = serde_json::from_value(data).map_err(|_| io::Error::other(BAD_LIST))?;
     let now = Timestamp::now();
-    let mut eligible = BTreeMap::new();
+    // Each open credit once, by id, with its expiry if it has one.
+    let mut open: BTreeMap<String, Option<Timestamp>> = BTreeMap::new();
     for entry in bank.credits {
         if entry.status != "available"
             || entry.reset_type != "codex_rate_limits"
-            || entry.id.is_empty()
+            || entry.id.trim().is_empty()
         {
             continue;
         }
-        if let Ok(expiry) = entry.expires_at.parse::<Timestamp>() {
-            if expiry > now {
-                eligible
-                    .entry(entry.id)
-                    .and_modify(|old: &mut Timestamp| *old = (*old).min(expiry))
-                    .or_insert(expiry);
-            }
-        }
+        let expiry = match entry.expires_at.as_deref() {
+            None => None,
+            // An expiry Bruhs can't read might already have passed.
+            Some(text) => match Timestamp::parse_rfc3339(text) {
+                Ok(at) if at > now => Some(at),
+                _ => continue,
+            },
+        };
+        open.insert(entry.id, expiry);
     }
-    let count = eligible.len();
-    let next = eligible
+    let count = open.len();
+    let next = open
         .into_iter()
+        .filter_map(|(id, expiry)| Some((id, expiry?)))
         .min_by_key(|(_, expiry)| *expiry)
         .and_then(|(id, expires_at)| {
             Some(ResetCredit {
@@ -138,10 +161,7 @@ async fn redeem_at(
 ) -> io::Result<Redemption> {
     let endpoint = management.join("api-call").map_err(io::Error::other)?;
     if endpoint != credit.endpoint {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "This credit belongs to another hub.",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, ANOTHER_HUB));
     }
     let files = accounts(client, management, key).await?;
     let file = files
@@ -152,12 +172,7 @@ async fn redeem_at(
                 && f["disabled"] != true
                 && identity(f) == Some(credit.identity.as_str())
         })
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "The selected Codex account changed or is disabled. Refresh its usage.",
-            )
-        })?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, ACCOUNT_CHANGED))?;
     let id = uuid_v5(
         &NAMESPACE,
         format!("{}:{}", credit.identity, credit.id).as_bytes(),
@@ -172,19 +187,17 @@ async fn redeem_at(
         Some(json!({"credit_id":credit.id,"redeem_request_id":id})),
     )
     .await
-    .map_err(|_| {
-        io::Error::other("Could not confirm the result. Retry to check the same credit.")
-    })?;
-    let (message, clear) =
-        match result["code"].as_str() {
-            Some("reset") => ("The provider reset this account’s usage limits.", true),
-            Some("already_redeemed") => ("The provider already used this credit.", true),
-            Some("nothing_to_reset") => ("This account’s limits do not need a reset.", false),
-            Some("no_credit") => ("This account has no credits available for a reset.", false),
-            _ => return Err(io::Error::other(
-                "The provider returned an unknown reset result. Retry to check the same credit.",
-            )),
-        };
+    .map_err(|_| io::Error::other(UNCONFIRMED))?;
+    // Every answer but `no_credit` means ChatGPT reports the account's windows open now
+    // (just reset, reset by an earlier try, or never limited), so the hub's own cooldown for
+    // the account is stale and is cleared. With no credit left the limit may still stand.
+    let (message, clear) = match result["code"].as_str() {
+        Some("reset") => (RESET, true),
+        Some("already_redeemed") => (ALREADY_USED, true),
+        Some("nothing_to_reset") => (NOT_LIMITED, true),
+        Some("no_credit") => (NO_CREDIT, false),
+        _ => return Err(io::Error::other(UNKNOWN_RESULT)),
+    };
     let cooldown_warning = if clear {
         let url = management.join("reset-quota").map_err(io::Error::other)?;
         management_response(
