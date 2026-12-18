@@ -1783,4 +1783,24 @@ async fn a_collapse_run_queued_by_an_older_build_waits_for_review_without_its_st
     let history = runtime.webhook_delivery(task.id, opener.id).await.unwrap();
     assert_eq!(history.summary.outcome, WebhookOutcome::AwaitingReview);
     assert_eq!(history.error.as_deref(), Some(reason));
+    let stale_id = stale.id.clone();
+    runtime
+        .command(ReactiveCommand::ApproveRun {
+            id: stale_id.clone(),
+        })
+        .await
+        .unwrap();
+    let approved = runtime
+        .snapshot()
+        .await
+        .unwrap()
+        .runs
+        .into_iter()
+        .find(|run| run.id == stale_id)
+        .unwrap();
+    assert_eq!(approved.status, RunStatus::Queued);
+    assert!(
+        approved.error.is_none(),
+        "the review note no longer applies"
+    );
 }

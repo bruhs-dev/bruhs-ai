@@ -1572,6 +1572,7 @@ pub(super) fn command(
                 check_run_enabled(connection, &run)?;
                 run.status = RunStatus::Queued;
                 run.updated_at = EpochMs::now();
+                run.error = None;
                 save_run(connection, &run)?;
             }
             ReactiveCommand::CancelRun { id } => {

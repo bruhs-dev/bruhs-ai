@@ -5,6 +5,20 @@ const CURRENT_FRAMING: i64 = 1;
 
 const OLDER_FRAMING_REASON: &str = "An earlier version of Bruhs held this request before it framed webhook data apart from your instructions and masked credentials. Bruhs doesn't keep the original headers or query, so it rebuilt the prompt from the saved body and needs you to review it before it runs.";
 
+fn older_framing_note(unfilled: &[String]) -> String {
+    if unfilled.is_empty() {
+        return OLDER_FRAMING_REASON.to_owned();
+    }
+    let names: Vec<String> = unfilled
+        .iter()
+        .map(|name| format!("{{{{{name}}}}}"))
+        .collect();
+    format!(
+        "{OLDER_FRAMING_REASON} These placeholders had no saved value and read as null: {}.",
+        names.join(", ")
+    )
+}
+
 pub(super) fn initialize(db: &Connection) -> Result<(), ReactiveError> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS webhook_replay(
         task TEXT NOT NULL, key BLOB NOT NULL, expires INTEGER NOT NULL, window_delivery TEXT, PRIMARY KEY(task,key));
@@ -191,6 +205,7 @@ pub(in crate::reactive) fn flush_due(db: &mut Connection) -> Result<usize, React
             } else {
                 RunStatus::AwaitingReview
             };
+            let mut unfilled = Vec::new();
             let prompt = match prompt.filter(|_| !older_framing) {
                 Some(prompt) => prompt,
                 None => {
@@ -208,15 +223,18 @@ pub(in crate::reactive) fn flush_due(db: &mut Connection) -> Result<usize, React
                         })
                         .flatten();
                     match rebuilt {
-                        Some(rendered) => rendered.text,
+                        Some(rendered) => {
+                            unfilled = rendered.missing;
+                            rendered.text
+                        }
                         None => event_prompt(&sub.source_id, &sub.instructions, &encode(&payload)?),
                     }
                 }
             };
             let mut run = new_run(db, &agent, prompt, Some(&event), Some(&sub), status, 0)?;
             run.trigger = Some(RunTrigger::WebhookWindow);
-            let note = older_framing.then_some(OLDER_FRAMING_REASON);
-            run.error = note.map(str::to_owned);
+            let note = older_framing.then(|| older_framing_note(&unfilled));
+            run.error = note.clone();
             let (outcome, reason) = match check_run_enabled(db, &run) {
                 Ok(()) => {
                     save_run(db, &run)?;
@@ -226,7 +244,7 @@ pub(in crate::reactive) fn flush_due(db: &mut Connection) -> Result<usize, React
                         } else {
                             WebhookOutcome::AwaitingReview
                         },
-                        note.map(str::to_owned),
+                        note,
                     )
                 }
                 Err(ReactiveError::Conflict(message)) => (WebhookOutcome::Rejected, Some(message)),
