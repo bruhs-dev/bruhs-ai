@@ -649,7 +649,7 @@ const TRANSCRIPT_PROSE_INSET: u16 = appearance::TRANSCRIPT_PROSE_INSET;
 const ACTIVITY_INSET: u16 = TRANSCRIPT_PROSE_INSET + 1;
 const ACTIVITY_NEST: u16 = 9;
 const ROW_HEIGHT: u16 = 24;
-const FOLD_AFTER: u16 = 12;
+const FOLD_AFTER: u16 = 11;
 const BUBBLE_PADDING_X: u16 = 12;
 const USER_SHARE: u8 = 15;
 
@@ -706,7 +706,7 @@ fn tool_panel(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
 
 fn message_gap(before: Role, after: Role, activity: bool) -> u16 {
     match (before, after) {
-        (Role::User, Role::Assistant) if activity => 50,
+        (Role::User, Role::Assistant) if activity => 51,
         (Role::User, _) => 54,
         (_, Role::User) => 60,
         _ => 32,
