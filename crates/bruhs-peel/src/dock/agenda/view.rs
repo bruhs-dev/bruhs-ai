@@ -38,6 +38,35 @@ fn centered(key: Key, text: impl Into<peel::Caption>) -> View<Action> {
     })
 }
 
+fn section_heading(key: Key, title: &'static str) -> View<Action> {
+    let palette = appearance::prose().palette;
+    let width = u16::try_from(title.chars().count()).unwrap_or(u16::MAX / 8) * 15 / 2 + 2;
+    row([
+        column([
+            spacer().height(9),
+            label(key, title).control_style(ControlStyle {
+                text: appearance::small_label(),
+                ..Default::default()
+            }),
+        ])
+        .gap(0)
+        .width(width),
+        column([
+            spacer(),
+            spacer().height(1).background(appearance::overlay(
+                appearance::sidebar(),
+                peel::Rgb::from_hex(palette.surface[2]),
+                80,
+            )),
+            spacer(),
+        ])
+        .gap(0),
+    ])
+    .gap(8)
+    .padding_xy(7, 0)
+    .height(32)
+}
+
 fn tabs(meetings: bool) -> View<Action> {
     appearance::controls().segmented(
         "agenda-pages",
@@ -95,26 +124,118 @@ impl Agenda {
         }
     }
 
-    fn grid(&self, mini: bool, expand: bool, width: f64) -> View<Action> {
-        let shown = if mini {
-            self.browsing.unwrap_or(self.anchor)
-        } else {
-            self.anchor
-        };
-        let (first, len) = if mini {
-            (cal::month_grid_start(shown), 42)
-        } else {
-            self.range()
-        };
-        let keys = if mini { &MINI } else { &DAYS };
-        let names = if mini {
-            ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
-        } else {
-            ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        };
+    fn month(&self) -> View<Action> {
+        let palette = appearance::prose().palette;
+        let theme = appearance::theme();
+        let line = appearance::overlay(theme.window, peel::Rgb::from_hex(palette.surface[2]), 30);
+        let (first, _) = self.range();
+        let today = cal::now().date();
+        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(|name| {
+            column([
+                spacer().height(9),
+                label(name, name).control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        font: appearance::medium(),
+                        size: 13,
+                        foreground: Some(peel::Rgb::from_hex(palette.text[3])),
+                        ..theme.body
+                    },
+                    centered: true,
+                    ..Default::default()
+                }),
+            ])
+            .gap(0)
+        });
+        let mut weeks = Vec::new();
+        for (week, &week_key) in WEEKS.iter().enumerate() {
+            weeks.push(
+                row((0..7).map(|i| {
+                    let index = week * 7 + i;
+                    let day = first + Span::days(i64::try_from(index).expect("calendar index"));
+                    let count = self.counts[index];
+                    let title = if count == 0 {
+                        day.day().to_string()
+                    } else {
+                        format!("{} ({count})", day.day())
+                    };
+                    let highlight = day == today;
+                    let color = if highlight {
+                        palette.surface[0]
+                    } else if day.month() == self.anchor.month() {
+                        palette.text[2]
+                    } else {
+                        palette.text[4]
+                    };
+                    let chars = u16::try_from(title.chars().count()).unwrap_or(8);
+                    let cell = button(DAYS[index], title, edit(Edit::Date(day))).control_style(
+                        ControlStyle {
+                            text: peel::TextStyle {
+                                font: appearance::medium(),
+                                size: 13,
+                                foreground: Some(peel::Rgb::from_hex(color)),
+                                ..theme.body
+                            },
+                            accessibility_label: Some(format!("{day}, {count} items")),
+                            leading: !highlight,
+                            ..Default::default()
+                        },
+                    );
+                    let cell = if highlight {
+                        cell.background(peel::Rgb::from_hex(palette.accent[4]))
+                            .corner_radius(10)
+                            .width(if count == 0 { 20 } else { chars * 8 + 8 })
+                    } else {
+                        cell.width(chars * 8 + 8)
+                    };
+                    let mut header = vec![cell.height(20), spacer()];
+                    if i == 0 {
+                        header.push(
+                            column([
+                                spacer().height(4),
+                                label(week_key, format!("W{}", cal::calendar_week_number(day)))
+                                    .control_style(ControlStyle {
+                                        text: peel::TextStyle {
+                                            size: 11,
+                                            foreground: Some(peel::Rgb::from_hex(palette.text[5])),
+                                            ..appearance::small_label()
+                                        },
+                                        trailing: true,
+                                        ..Default::default()
+                                    }),
+                            ])
+                            .gap(0)
+                            .width(30),
+                        );
+                    }
+                    column([row(header).gap(0).height(20), spacer()])
+                        .gap(0)
+                        .padding_xy(6, 6)
+                        .background(theme.window)
+                }))
+                .gap(1),
+            );
+        }
+        column([column([
+            row(names).gap(1).height(31).background(theme.window),
+            spacer().height(1),
+            column(weeks).gap(1),
+        ])
+        .gap(0)
+        .background(line)])
+        .gap(0)
+        .padding_xy(2, 0)
+    }
+
+    fn grid(&self, expand: bool, width: f64) -> View<Action> {
+        if expand {
+            return self.month();
+        }
+        let shown = self.anchor;
+        let (first, len) = self.range();
+        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         let mut body = vec![row(names.map(|name| centered(name, name)))
             .gap(0)
-            .height(if mini { 20 } else { 30 })
+            .height(30)
             .center_items()];
         let theme = appearance::theme();
         let today = cal::now().date();
@@ -126,54 +247,35 @@ impl Agenda {
             let days = row((0..7).map(|i| {
                 let index = week * 7 + i;
                 let day = first + Span::days(i64::try_from(index).expect("calendar index"));
-                let key = keys[index];
-                if mini && day.month() != shown.month() {
-                    return spacer();
-                }
+                let key = DAYS[index];
                 let count = self.counts[index];
-                let title = if mini || count == 0 {
+                let title = if count == 0 {
                     day.day().to_string()
                 } else {
                     format!("{} ({count})", day.day())
                 };
-                let highlight = if mini {
-                    day == self.anchor
-                } else {
-                    day == today
-                };
-                let mut cell = button(
-                    key,
-                    title,
-                    edit(if mini {
-                        Edit::Pick(day)
-                    } else {
-                        Edit::Date(day)
-                    }),
-                )
-                .control_style(ControlStyle {
-                    text: if highlight {
-                        peel::TextStyle {
-                            foreground: Some(theme.window),
-                            ..theme.body
-                        }
-                    } else if !mini && self.mode == Mode::Month && day.month() != shown.month() {
-                        appearance::small_action()
-                    } else {
-                        theme.body
-                    },
-                    accessibility_label: Some(if mini {
-                        day.to_string()
-                    } else {
-                        format!("{day}, {count} items")
-                    }),
-                    ..Default::default()
-                });
+                let highlight = day == today;
+                let mut cell =
+                    button(key, title, edit(Edit::Date(day))).control_style(ControlStyle {
+                        text: if highlight {
+                            peel::TextStyle {
+                                foreground: Some(theme.window),
+                                ..theme.body
+                            }
+                        } else if self.mode == Mode::Month && day.month() != shown.month() {
+                            appearance::small_action()
+                        } else {
+                            theme.body
+                        },
+                        accessibility_label: Some(format!("{day}, {count} items")),
+                        ..Default::default()
+                    });
                 if highlight {
                     cell = cell
                         .background(peel::Rgb::from_hex(appearance::prose().palette.accent[4]))
-                        .corner_radius(if mini { 6 } else { 10 });
+                        .corner_radius(10);
                 }
-                let show_number = i == 0 && !mini && self.mode == Mode::Month;
+                let show_number = i == 0 && self.mode == Mode::Month;
                 if expand {
                     let day_width = if count == 0 { 24 } else { 44 };
                     let mut header = vec![cell.width(day_width), spacer()];
@@ -198,21 +300,284 @@ impl Agenda {
                 }
             }))
             .gap(if expand { 1 } else { 2 });
-            body.push(if expand {
-                days
-            } else {
-                days.height(if mini { 26 } else { 32 })
-            });
+            body.push(if expand { days } else { days.height(32) });
         }
         let grid = column(body).gap(if expand { 1 } else { 2 });
         if expand {
             grid.background(appearance::theme().surface)
-        } else if mini {
-            grid.height(188)
         } else {
             grid.height(236)
         }
     }
+
+    fn mini_month(&self) -> View<Action> {
+        let shown = self.browsing.unwrap_or(self.anchor);
+        let palette = appearance::prose().palette;
+        let step = |key, name: &str, icon, delta| {
+            button(key, name, edit(Edit::Browse(delta)))
+                .icon(appearance::icon(icon, "").bytes)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: Some(peel::Rgb::from_hex(palette.text[2])),
+                        ..appearance::small_action()
+                    },
+                    svg_size: Some(14),
+                    ..Default::default()
+                })
+                .width(28)
+                .height(28)
+        };
+        let mut body = vec![
+            spacer().height(2),
+            row([
+                step("mini-prev", "Previous month", icons::CHEVRON_LEFT, -1),
+                column([
+                    spacer().height(3),
+                    label("mini-month", shown.format("%B %Y").to_string()).control_style(
+                        ControlStyle {
+                            text: peel::TextStyle {
+                                font: appearance::medium(),
+                                size: 14,
+                                foreground: Some(peel::Rgb::from_hex(palette.text[0])),
+                                ..appearance::theme().body
+                            },
+                            centered: true,
+                            ..Default::default()
+                        },
+                    ),
+                ])
+                .gap(0),
+                step("mini-next", "Next month", icons::CHEVRON_RIGHT, 1),
+            ])
+            .gap(0)
+            .center_items()
+            .height(28),
+            spacer().height(10),
+            row(["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(|name| {
+                label(name, name).control_style(ControlStyle {
+                    text: appearance::small_action(),
+                    centered: true,
+                    ..Default::default()
+                })
+            }))
+            .gap(2)
+            .height(18),
+            spacer().height(2),
+        ];
+        let first = cal::month_grid_start(shown);
+        let mut rows = Vec::new();
+        for week in 0..6 {
+            let start = first + Span::days(i64::try_from(week * 7).expect("week start"));
+            if week > 0 && start.month() != shown.month() {
+                break;
+            }
+            rows.push(
+                row((0..7).map(|i| {
+                    let index = week * 7 + i;
+                    let day = first + Span::days(i64::try_from(index).expect("calendar index"));
+                    if day.month() != shown.month() {
+                        return spacer();
+                    }
+                    let chosen = day == self.anchor;
+                    let cell = button(MINI[index], day.day().to_string(), edit(Edit::Pick(day)))
+                        .control_style(ControlStyle {
+                            text: peel::TextStyle {
+                                font: appearance::medium(),
+                                size: 14,
+                                foreground: Some(peel::Rgb::from_hex(if chosen {
+                                    palette.surface[0]
+                                } else {
+                                    palette.text[1]
+                                })),
+                                ..appearance::theme().body
+                            },
+                            accessibility_label: Some(day.to_string()),
+                            ..Default::default()
+                        })
+                        .width(28)
+                        .height(28);
+                    let cell = if chosen {
+                        cell.background(peel::Rgb::from_hex(palette.accent[4]))
+                            .corner_radius(4)
+                    } else {
+                        cell
+                    };
+                    row([spacer(), cell, spacer()]).gap(0)
+                }))
+                .gap(2)
+                .height(28),
+            );
+        }
+        let weeks = u16::try_from(rows.len()).expect("at most six weeks");
+        body.push(column(rows).gap(2));
+        body.push(spacer().height(6));
+        column(body)
+            .gap(0)
+            .padding_xy(2, 0)
+            .height(60 + weeks * 30 - 2 + 6)
+    }
+
+    fn wide_header(
+        &self,
+        toggle: View<Action>,
+        docked: bool,
+        can_plan: bool,
+        width: f64,
+    ) -> View<Action> {
+        let palette = appearance::prose().palette;
+        let theme = appearance::theme();
+        let title = self.range_title();
+        let (head, year) = match title.rsplit_once(' ') {
+            Some((head, year)) if year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()) => {
+                (head.trim_end_matches(','), Some(year))
+            }
+            _ => (title.as_str(), None),
+        };
+        let heading = |key, text: &str, color: u32| {
+            let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX / 10);
+            column([
+                spacer().height(7),
+                label(key, text).control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        font: appearance::prose().heading,
+                        size: 15,
+                        foreground: Some(peel::Rgb::from_hex(color)),
+                        ..theme.body
+                    },
+                    accessibility_label: (key == "agenda-heading-page").then(|| title.clone()),
+                    ..Default::default()
+                }),
+            ])
+            .gap(0)
+            .width((chars * 75).div_ceil(8))
+        };
+        let step = |key, glyph, name: &str, delta| {
+            button(key, glyph, edit(Edit::Shift(delta)))
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        font: appearance::prose().code,
+                        size: 13,
+                        foreground: Some(peel::Rgb::from_hex(palette.text[4])),
+                        ..theme.body
+                    },
+                    accessibility_label: Some(name.into()),
+                    radius: 8,
+                    ..Default::default()
+                })
+                .width(32)
+                .height(32)
+        };
+        let mut bar = vec![
+            toggle,
+            spacer().width(2),
+            heading("agenda-heading-page", head, palette.text[0]),
+        ];
+        if let Some(year) = year {
+            bar.push(spacer().width(6));
+            bar.push(heading("agenda-heading-year", year, palette.text[4]));
+        }
+        bar.extend([
+            spacer().width(14),
+            step("calendar-prev", "‹", "Previous", -1),
+            spacer().width(4),
+            button("calendar-today", "Today", edit(Edit::Today))
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        font: appearance::medium(),
+                        size: 13,
+                        foreground: Some(peel::Rgb::from_hex(palette.text[3])),
+                        ..theme.body
+                    },
+                    radius: 8,
+                    ..Default::default()
+                })
+                .width(55)
+                .height(32),
+            spacer().width(4),
+            step("calendar-next", "›", "Next", 1),
+            spacer(),
+        ]);
+        let rail = button(
+            "calendar-rail",
+            "Unscheduled tasks",
+            edit(if docked {
+                Edit::Rail
+            } else {
+                Edit::Drawer(true)
+            }),
+        )
+        .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
+        .control_style(ControlStyle {
+            text: peel::TextStyle {
+                foreground: Some(peel::Rgb::from_hex(if docked && !self.rail_hidden {
+                    palette.text[0]
+                } else {
+                    palette.text[3]
+                })),
+                ..theme.body
+            },
+            svg_size: Some(16),
+            radius: 8,
+            ..Default::default()
+        })
+        .width(34)
+        .height(34);
+        bar.push(if docked && !self.rail_hidden {
+            rail.background(theme.selection).corner_radius(8)
+        } else {
+            rail
+        });
+        let action_style = |foreground: u32, svg: &'static [u8]| ControlStyle {
+            text: peel::TextStyle {
+                font: appearance::medium(),
+                size: 13,
+                foreground: Some(peel::Rgb::from_hex(foreground)),
+                ..theme.body
+            },
+            svg: Some(svg),
+            svg_size: Some(16),
+            svg_spacing: 6,
+            text_padding: Some((13, 0)),
+            radius: 8,
+            ..Default::default()
+        };
+        let sun = appearance::icon(icons::SUN, "").bytes;
+        let plan = button("calendar-plan", "Plan my day", action(Event::PlanDay))
+            .control_style(action_style(palette.text[0], sun))
+            .enabled(can_plan);
+        bar.push(spacer().width(8));
+        bar.push(if width >= 980. || !cfg!(target_os = "macos") {
+            plan.width(137)
+        } else {
+            plan.icon(sun).width(34)
+        });
+        bar.push(spacer().width(8));
+        bar.push(self.modes());
+        bar.push(spacer().width(8));
+        let tint = appearance::overlay(
+            theme.window,
+            peel::Rgb::from_hex(palette.accent[4]),
+            if theme.dark { 16 } else { 14 },
+        );
+        bar.push(
+            button("agenda-new", "New event", edit(Edit::New))
+                .control_style(ControlStyle {
+                    border: Some(appearance::overlay(
+                        tint,
+                        peel::Rgb::from_hex(palette.accent[3]),
+                        20,
+                    )),
+                    accessibility_label: Some("New event".into()),
+                    ..action_style(palette.accent[1], appearance::icon(icons::PLUS, "").bytes)
+                })
+                .background(tint)
+                .corner_radius(8)
+                .width(121)
+                .height(32),
+        );
+        row(bar).gap(0).center_items()
+    }
+
     fn controls(&self) -> View<Action> {
         row([
             appearance::controls()
@@ -246,7 +611,7 @@ impl Agenda {
         .gap(2)
     }
     fn modes(&self) -> View<Action> {
-        appearance::controls().segmented(
+        appearance::controls().segmented_fit(
             "calendar-modes",
             appearance::theme().window,
             [
@@ -450,76 +815,52 @@ impl Sidebar {
                 );
             }
         } else {
-            let shown = a.browsing.unwrap_or(a.anchor);
+            body.push(a.mini_month());
+            body.push(section_heading("calendar-sources", "Calendars"));
+            let palette = appearance::prose().palette;
             body.push(
                 row([
-                    appearance::controls()
-                        .button(
-                            "mini-prev",
-                            "‹",
-                            edit(Edit::Browse(-1)),
-                            bruhs_ui::controls::ButtonStyle::Ghost,
-                            appearance::theme().window,
-                        )
-                        .width(26),
-                    centered("mini-month", shown.format("%B %Y").to_string()),
-                    appearance::controls()
-                        .button(
-                            "mini-next",
-                            "›",
-                            edit(Edit::Browse(1)),
-                            bruhs_ui::controls::ButtonStyle::Ghost,
-                            appearance::theme().window,
-                        )
-                        .width(26),
-                ])
-                .center_items()
-                .height(26),
-            );
-            body.push(a.grid(true, false, 0.));
-            body.push(
-                label("calendar-sources", "Calendars")
-                    .height(24)
-                    .control_style(ControlStyle {
-                        text: appearance::small_action(),
-                        ..Default::default()
-                    }),
-            );
-            body.push(
-                row([
-                    label("calendar-local-dot", "●")
-                        .width(9)
-                        .control_style(ControlStyle {
+                    column([
+                        spacer(),
+                        spacer()
+                            .width(8)
+                            .height(8)
+                            .background(peel::Rgb::from_hex(palette.accent[3]))
+                            .corner_radius(4),
+                        spacer(),
+                    ])
+                    .gap(0)
+                    .width(8),
+                    column([
+                        spacer().height(3),
+                        label("calendar-local", "On this device").control_style(ControlStyle {
                             text: peel::TextStyle {
-                                foreground: Some(peel::Rgb::from_hex(
-                                    appearance::prose().palette.accent[4],
-                                )),
-                                size: 12,
-                                ..appearance::small_label()
+                                foreground: Some(peel::Rgb::from_hex(palette.text[2])),
+                                ..appearance::theme().body
                             },
                             ..Default::default()
                         }),
-                    label("calendar-local", "On this device").control_style(ControlStyle {
-                        text: peel::TextStyle {
-                            foreground: appearance::theme().body.foreground,
-                            ..appearance::small_label()
-                        },
-                        ..Default::default()
-                    }),
-                    label("calendar-local-count", a.events.len().to_string())
-                        .width(42)
-                        .control_style(ControlStyle {
-                            trailing: true,
-                            text: peel::TextStyle {
-                                size: 11,
-                                ..appearance::small_label()
+                    ])
+                    .gap(0),
+                    column([
+                        spacer().height(4),
+                        label("calendar-local-count", a.events.len().to_string()).control_style(
+                            ControlStyle {
+                                trailing: true,
+                                text: peel::TextStyle {
+                                    size: 11,
+                                    ..appearance::small_label()
+                                },
+                                ..Default::default()
                             },
-                            ..Default::default()
-                        }),
+                        ),
+                    ])
+                    .gap(0)
+                    .width(42),
                 ])
-                .gap(8)
-                .padding_xy(8, 0)
-                .height(24),
+                .gap(6)
+                .padding_xy(7, 0)
+                .height(22),
             );
             body.push(self.dock.inbox.rail());
             if let Some(issue) = self.dock.inbox.issue() {
@@ -603,80 +944,81 @@ impl Sidebar {
         } else {
             a.range_title()
         };
-        let mut header = vec![
-            self.dock_back(compact),
-            label("agenda-heading-page", title)
-                .control_style(ControlStyle {
-                    text: appearance::theme().body,
-                    ..Default::default()
-                })
-                .width(if wide { 144 } else { 142 }),
-        ];
-        if wide && !meetings {
-            header.push(a.controls().width(128));
-        }
-        header.push(spacer());
-        if !meetings {
-            header.push(
-                button(
-                    "calendar-rail",
-                    if wide { "Unscheduled tasks" } else { "Panel" },
-                    edit(if docked {
-                        Edit::Rail
-                    } else {
-                        Edit::Drawer(true)
-                    }),
-                )
-                .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
-                .width(if cfg!(target_os = "macos") {
-                    34
-                } else if wide {
-                    146
-                } else {
-                    64
-                }),
-            );
-        }
-        if wide && !meetings {
-            let plan = if width >= 980. {
-                plan()
-            } else if cfg!(target_os = "macos") {
-                plan()
-                    .icon(appearance::icon(icons::SUN, "").bytes)
-                    .width(34)
-            } else {
-                plan()
-            };
-            header.push(plan);
-            header.push(a.modes().width(204));
-        }
-        header.push(
-            appearance::controls()
-                .button(
-                    "agenda-new",
-                    if meetings { "New note" } else { "+ New event" },
-                    edit(Edit::New),
-                    bruhs_ui::controls::ButtonStyle::Soft,
-                    appearance::theme().window,
-                )
-                .width(119)
-                .height(28),
-        );
-        let bar = row(header).gap(6).center_items();
-        let mut body = vec![if wide {
-            row([bar, spacer().width(6)]).gap(0)
+        let bar = if wide && !meetings {
+            a.wide_header(
+                self.dock_back(compact),
+                docked,
+                self.can_plan_today(),
+                width,
+            )
         } else {
-            bar
-        }
-        .height(32)];
+            let mut header = vec![
+                self.dock_back(compact),
+                label("agenda-heading-page", title)
+                    .control_style(ControlStyle {
+                        text: appearance::theme().body,
+                        ..Default::default()
+                    })
+                    .width(if wide { 144 } else { 142 }),
+            ];
+            header.push(spacer());
+            if !meetings {
+                header.push(
+                    button(
+                        "calendar-rail",
+                        "Panel",
+                        edit(if docked {
+                            Edit::Rail
+                        } else {
+                            Edit::Drawer(true)
+                        }),
+                    )
+                    .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes)
+                    .width(if cfg!(target_os = "macos") { 34 } else { 64 }),
+                );
+            }
+            header.push(
+                appearance::controls()
+                    .button(
+                        "agenda-new",
+                        if meetings { "New note" } else { "+ New event" },
+                        edit(Edit::New),
+                        bruhs_ui::controls::ButtonStyle::Soft,
+                        appearance::theme().window,
+                    )
+                    .width(119)
+                    .height(28),
+            );
+            row(header).gap(6).center_items()
+        };
+        let day_list = !meetings && a.mode == Mode::Day && a.narrow;
+        let timed = !meetings && a.mode != Mode::Month && !day_list;
+        let bleed = wide && timed;
+        let edge = |view: View<Action>, height: u16| {
+            if bleed {
+                row([spacer().width(12), view, spacer().width(12)])
+                    .gap(0)
+                    .height(height)
+            } else {
+                view.height(height)
+            }
+        };
+        let mut body = vec![edge(
+            if wide {
+                row([bar, spacer().width(6)]).gap(0)
+            } else {
+                bar
+            },
+            32,
+        )];
         if !sidebar {
-            body.push(
+            body.push(edge(
                 row([
                     tabs(meetings),
                     button("agenda-chat", "Chat", action(Event::Chat)).width(66),
-                ])
-                .height(32),
-            );
+                ]),
+                32,
+            ));
             if meetings {
                 if self.dock.library.available() {
                     body.push(a.history.compact());
@@ -702,13 +1044,15 @@ impl Sidebar {
         let rail_width = if docked && !a.rail_hidden { 265. } else { 0. };
         let main_width = width - 24. - rail_width;
         let mut content = vec![];
+        let mut plan = vec![];
         let strip = if meetings {
             0
+        } else if bleed {
+            self.plan_strip(&mut plan, main_width, (20, 20))
         } else {
-            self.plan_strip(&mut content, main_width)
+            self.plan_strip(&mut plan, main_width, (8, 7))
         };
         let available_height = bounds.height - f64::from(strip);
-        let day_list = !meetings && a.mode == Mode::Day && a.narrow;
         if day_list {
             content.push(
                 label(
@@ -722,7 +1066,6 @@ impl Sidebar {
                 .height(28),
             );
         }
-        let timed = !meetings && a.mode != Mode::Month && !day_list;
         if timed {
             content.push(a.time_grid());
         }
@@ -732,7 +1075,7 @@ impl Sidebar {
             && available_height >= 540.
             && (empty || docked && !a.rail_hidden);
         if !meetings && a.mode == Mode::Month {
-            content.push(a.grid(false, expand, main_width));
+            content.push(a.grid(expand, main_width));
         }
         let mut rail_list = None;
         if let Some(history) = a.history.view() {
@@ -751,6 +1094,13 @@ impl Sidebar {
             .initial_selection(first.id);
             if expand {
                 rail_list = Some(list);
+            } else if bleed {
+                let height = if available_height < 480. { 44 } else { 82 };
+                content.push(
+                    row([spacer().width(12), list, spacer().width(13)])
+                        .gap(0)
+                        .height(height),
+                );
             } else if timed {
                 content.push(list.height(if available_height < 480. { 44 } else { 82 }));
             } else {
@@ -779,7 +1129,7 @@ impl Sidebar {
             );
             content.push(spacer());
         }
-        let main = column(content).gap(if strip == 0 { 0 } else { 6 });
+        let main = column(plan.into_iter().chain([column(content).gap(0)])).gap(0);
         body.push(if docked && !a.rail_hidden {
             let rail = if let Some(list) = rail_list {
                 column([
@@ -788,23 +1138,35 @@ impl Sidebar {
                     a.rail.view(a, (bounds.height - 110.) / 2.),
                 ])
                 .padding_xy(0, 10)
-                .width(264)
+                .width(style::RAIL_WIDTH)
             } else {
                 a.rail.view(a, bounds.height - 100.)
             };
-            row([main, rail]).gap(1)
+            if bleed {
+                row([main, rail, spacer().width(12)]).gap(0)
+            } else {
+                row([main, spacer().width(13), rail]).gap(0)
+            }
         } else {
             main
         });
         if let Some(copy) = &self.workspace_copy {
-            body.push(copy.notice().height(32));
+            body.push(edge(copy.notice(), 32));
         } else if self.live.as_ref().is_some_and(|l| l.failed_save()) {
-            body.push(button("retry-save", "Save failed, retry", Action::RetrySave).height(32));
+            body.push(edge(
+                button("retry-save", "Save failed, retry", Action::RetrySave),
+                32,
+            ));
         }
+        let page = if bleed {
+            column(body).gap(6).padding_xy(0, 6)
+        } else {
+            column(body).gap(6).padding_xy(12, 6)
+        };
         row(sidebar
             .then(|| self.sidebar(false))
             .into_iter()
-            .chain([column(body).gap(6).padding_xy(12, 6)]))
+            .chain([page]))
         .gap(0)
     }
 }

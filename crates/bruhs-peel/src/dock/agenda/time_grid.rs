@@ -252,7 +252,24 @@ impl Agenda {
         let palette = appearance::prose().palette;
         let theme = appearance::theme();
         let edge = appearance::overlay(theme.window, Rgb::from_hex(palette.surface[3]), 30);
-        let mut header = vec![view::week_number("calendar-week-number", self.anchor).width(AXIS)];
+        let week = column([label(
+            "calendar-week-number",
+            format!("W{}", cal::calendar_week_number(self.anchor)),
+        )
+        .control_style(ControlStyle {
+            text: TextStyle {
+                size: 11,
+                foreground: Some(Rgb::from_hex(palette.text[4])),
+                ..appearance::small_label()
+            },
+            centered: true,
+            line_height: Some(31.),
+            ..Default::default()
+        })
+        .height(31)])
+        .width(AXIS)
+        .background(theme.window);
+        let mut header = vec![week];
         for (&date, key) in days.iter().zip(HEADERS) {
             let color = if date == now.date() {
                 palette.accent[2]
@@ -317,7 +334,7 @@ impl Agenda {
             viewport = viewport.reveal_vertical(y..y + HOUR);
         }
         column([
-            row(header).height(32).gap(1).background(edge),
+            row(header).height(31).gap(1).background(edge),
             viewport.background(theme.window),
         ])
         .gap(1)
@@ -472,7 +489,7 @@ impl Grid {
                 .to_string();
             if today.is_none() || now + 9. <= y + 2. || now - 9. >= y + 15. {
                 items.push((
-                    frame(6., y + 1., axis - 8., 18.),
+                    frame(4., y + 5., axis - 6., 18.),
                     label(key, &title).control_style(ControlStyle {
                         text: appearance::small_label(),
                         ..Default::default()
@@ -534,7 +551,7 @@ impl Grid {
                         ..Default::default()
                     })
                     .background(accent)
-                    .corner_radius(5),
+                    .corner_radius(4),
             ));
         }
         for ((index, b), key) in self

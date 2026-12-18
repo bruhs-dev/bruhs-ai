@@ -1202,6 +1202,7 @@ impl Mounted {
                 Control::Label {
                     heading,
                     style: hints,
+                    rich,
                     ..
                 },
             ) => {
@@ -1233,7 +1234,19 @@ impl Mounted {
                     NSFont::systemFontOfSize(13.)
                 };
                 widget.setFont(Some(&font));
-                if widget.stringValue() != name {
+                if let Some(height) = hints
+                    .as_ref()
+                    .and_then(|s| s.line_height)
+                    .filter(|_| rich.is_none())
+                {
+                    let text = style::spaced(&name, &font, ink.as_deref(), height, widget);
+                    if !widget
+                        .attributedStringValue()
+                        .isEqualToAttributedString(&text)
+                    {
+                        widget.setAttributedStringValue(&text);
+                    }
+                } else if widget.stringValue() != name {
                     widget.setStringValue(&name);
                 }
             }

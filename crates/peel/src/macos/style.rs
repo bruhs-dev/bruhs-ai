@@ -101,3 +101,45 @@ pub fn svg(
             .clone()
     })
 }
+
+/// `text` in `font` and `ink` with every line `height` points tall and
+/// its glyphs centered in the line, keeping the label's alignment and
+/// line breaking.
+pub fn spaced(
+    text: &objc2_foundation::NSString,
+    font: &NSFont,
+    ink: Option<&NSColor>,
+    height: f64,
+    label: &objc2_app_kit::NSTextField,
+) -> Retained<objc2_foundation::NSAttributedString> {
+    use objc2::AnyThread;
+    use objc2_app_kit::{
+        NSBaselineOffsetAttributeName, NSFontAttributeName, NSForegroundColorAttributeName,
+        NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+    };
+    use objc2_foundation::{NSMutableAttributedString, NSNumber, NSRange};
+    let spaced =
+        NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), text);
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setMinimumLineHeight(height);
+    paragraph.setMaximumLineHeight(height);
+    paragraph.setAlignment(label.alignment());
+    paragraph.setLineBreakMode(label.lineBreakMode());
+    let range = NSRange::new(0, text.length());
+    let raise = ((height - font.ascender() + font.descender()) / 2.).max(0.);
+    // SAFETY: Each value has the type its AppKit attribute declares, and the
+    // range covers the whole UTF-16 string just copied into this storage.
+    unsafe {
+        spaced.addAttribute_value_range(NSFontAttributeName, font, range);
+        if let Some(ink) = ink {
+            spaced.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
+        }
+        spaced.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
+        spaced.addAttribute_value_range(
+            NSBaselineOffsetAttributeName,
+            &NSNumber::new_f64(raise),
+            range,
+        );
+    }
+    Retained::into_super(spaced)
+}

@@ -13,6 +13,7 @@ mod folders;
 mod history;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
+mod style;
 mod time_grid;
 mod upcoming;
 mod view;

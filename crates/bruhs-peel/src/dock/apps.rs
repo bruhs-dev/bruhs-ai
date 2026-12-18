@@ -204,7 +204,7 @@ mod tests {
         assert!(ui.input("apps-list", Input::Up));
         assert!(ui.input("apps-list", Input::Activate));
         assert_eq!(ui.take_focus(), Some("agenda-new"));
-        assert_eq!(ui.node("agenda-new").unwrap().control.name(), "+ New event");
+        assert_eq!(ui.node("agenda-new").unwrap().control.name(), "New event");
         assert!(ui.input("apps", Input::Activate));
         assert_eq!(ui.node("apps-list").unwrap().selected, Some(2));
         assert!(ui.input("apps-list", Input::Open(0)));

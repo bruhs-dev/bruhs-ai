@@ -282,10 +282,45 @@ impl Controls {
         surface: Rgb,
         choices: [(Key, &str, A, bool); N],
     ) -> View<A> {
+        self.segmented_items(group, surface, choices, false)
+    }
+
+    /// Width of [`Self::segmented_fit`] for `titles`.
+    pub fn segmented_fit_width(titles: &[&str]) -> u16 {
+        let items: u16 = titles.iter().map(|title| Self::segment_width(title)).sum();
+        let gaps = u16::try_from(titles.len().saturating_sub(1)).unwrap_or(0) * 4;
+        items + gaps + 2 * tokens::SEGMENT_INSET + 2
+    }
+
+    fn segment_width(title: &str) -> u16 {
+        u16::try_from(title.chars().count()).unwrap_or(u16::MAX / 8) * 8 + 23
+    }
+
+    /// A [`Self::segmented`] whose choices take their titles' width.
+    pub fn segmented_fit<A, const N: usize>(
+        &self,
+        group: Key,
+        surface: Rgb,
+        choices: [(Key, &str, A, bool); N],
+    ) -> View<A> {
+        let titles = choices.each_ref().map(|choice| choice.1);
+        self.segmented_items(group, surface, choices, true)
+            .width(Self::segmented_fit_width(&titles))
+    }
+
+    fn segmented_items<A, const N: usize>(
+        &self,
+        group: Key,
+        surface: Rgb,
+        choices: [(Key, &str, A, bool); N],
+        fit: bool,
+    ) -> View<A> {
         let p = self.prose.palette;
         let ink = Rgb::from_hex(p.text[0]);
         let track = overlay(surface, ink, if self.theme.dark { 5 } else { 4 });
         let items = choices.map(|(key, title, action, selected)| {
+            let width = Self::segment_width(title);
+            let raised = Rgb::from_hex(p.surface[3]);
             let choice = button(key, title, action)
                 .radio_group(group, selected)
                 .control_style(ControlStyle {
@@ -298,13 +333,14 @@ impl Controls {
                         }),
                         ..self.prose.body
                     },
+                    border: selected.then(|| overlay(raised, ink, 10)),
+                    radius: tokens::TAB_RADIUS,
                     ..Default::default()
                 })
                 .fill_height();
+            let choice = if fit { choice.width(width) } else { choice };
             if selected {
-                choice
-                    .background(Rgb::from_hex(p.surface[3]))
-                    .corner_radius(tokens::TAB_RADIUS)
+                choice.background(raised).corner_radius(tokens::TAB_RADIUS)
             } else {
                 choice
             }

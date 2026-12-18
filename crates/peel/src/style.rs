@@ -98,7 +98,8 @@ pub struct ControlStyle {
     /// Reveal a desktop document match without focusing the document.
     /// Offsets count Unicode scalars in the displayed text.
     pub search_match: Option<std::ops::Range<usize>>,
-    /// Line height on UIKit labels and minimum numbered row height on AppKit.
+    /// Line height on UIKit labels and AppKit plain labels, whose glyphs sit
+    /// centered in each line, and minimum numbered row height on AppKit.
     pub line_height: Option<f64>,
     /// Maximum visible lines of a UIKit or AppKit table label. Defaults to one.
     pub cell_lines: Option<u8>,

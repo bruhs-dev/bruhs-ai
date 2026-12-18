@@ -130,6 +130,70 @@ impl Links {
             );
         }
     }
+    pub(super) fn rail_section(&self, prefs: &SchedulingPreferences, body: &mut Vec<View<Action>>) {
+        use super::style::{heading, inset, note, small_button, Kind, RAIL_CONTENT};
+        let field = |view: View<Action>| view.height(32);
+        body.extend([
+            heading("booking-heading", "Scheduling links"),
+            spacer().height(6),
+            inset(
+                field(input("booking-title", "Product review", &self.title, |v| {
+                    act(Command::Title(v))
+                })),
+                32,
+            ),
+            spacer().height(6),
+            inset(
+                row([
+                    field(
+                        input("booking-duration", "Minutes", &self.duration, |v| {
+                            act(Command::Duration(v))
+                        })
+                        .on_submit(act(Command::Create)),
+                    ),
+                    small_button(
+                        "booking-create",
+                        "Create link",
+                        act(Command::Create),
+                        Kind::Soft,
+                        !self.title.trim().is_empty(),
+                    )
+                    .height(32),
+                ])
+                .gap(6),
+                32,
+            ),
+        ]);
+        if let Some(message) = self.error {
+            body.push(spacer().height(6));
+            body.push(note(
+                "booking-error",
+                message,
+                appearance::prose().palette.text[4],
+                RAIL_CONTENT,
+            ));
+        }
+        if !prefs.links.is_empty() {
+            let rows = self
+                .rows
+                .get_or_init(|| {
+                    Rows::new((0..).zip(&prefs.links).map(|(id, l)| {
+                        Item::new(id, format!("{}, {} min", l.title, l.duration_minutes))
+                            .detail(format!("#/book/{}", l.slug))
+                    }))
+                    .expect("sequential link indices")
+                })
+                .clone();
+            body.push(spacer().height(6));
+            body.push(
+                list_box("booking-links", "Scheduling links", rows, |id| {
+                    act(Command::Open(id))
+                })
+                .without_default_selection()
+                .height(72),
+            );
+        }
+    }
     fn new_link(&self) -> Result<SchedulingLink, &'static str> {
         let title = self.title.trim();
         if title.is_empty() {

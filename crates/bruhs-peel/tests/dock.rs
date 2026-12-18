@@ -346,9 +346,14 @@ fn agenda_rail_preference_round_trips_but_calendar_starts_in_the_current_month()
     );
     assert!(ui.node("calendar-rail").is_some());
     assert!(ui.node("calendar-cell-41").is_some());
+    let today = bruhs_ui::calendar::now().date();
     assert_eq!(
         ui.node("agenda-heading-page").unwrap().control.name(),
-        bruhs_ui::calendar::now().date().format("%B %Y").to_string()
+        today.format("%B").to_string()
+    );
+    assert_eq!(
+        ui.node("agenda-heading-year").unwrap().control.name(),
+        today.format("%Y").to_string()
     );
     assert!(ui.input("calendar-rail", Input::Activate));
     assert!(ui.node("calendar-unscheduled").is_some());
