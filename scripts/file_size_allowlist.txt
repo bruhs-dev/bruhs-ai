@@ -87,7 +87,7 @@
 1042 crates/bruhs-desktop/src/views/workspace/project_actions.rs
 1850 crates/bruhs-desktop/src/views/workspace/project_picker_ui.rs
 1275 crates/bruhs-desktop/src/views/workspace/provider_editor.rs
-3139 crates/bruhs-desktop/src/views/workspace/settings_page_ui.rs
+1205 crates/bruhs-desktop/src/views/workspace/settings_page_ui.rs
 3199 crates/bruhs-desktop/src/views/workspace/sidebar_ui.rs
 1544 crates/bruhs-desktop/src/views/workspace/smoke.rs
 1757 crates/bruhs-desktop/src/views/workspace/task_forms_ui.rs
