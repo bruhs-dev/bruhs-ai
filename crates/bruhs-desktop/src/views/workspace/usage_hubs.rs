@@ -691,10 +691,12 @@ impl Workspace {
             if let Some(credit) = &bank.next {
                 let remaining = credit
                     .expires_at
-                    .duration_since(bruhs_time::Timestamp::now());
-                if remaining > bruhs_time::Span::ZERO {
-                    let time = super::thread_details::usage::countdown(remaining.num_seconds());
-                    expiry_badge = Some(format!("Next one expires in {time}"));
+                    .map(|at| at.duration_since(bruhs_time::Timestamp::now()));
+                if remaining.is_none_or(|left| left > bruhs_time::Span::ZERO) {
+                    if let Some(left) = remaining {
+                        let time = super::thread_details::usage::countdown(left.num_seconds());
+                        expiry_badge = Some(format!("Next one expires in {time}"));
+                    }
                     choice = Some(CreditChoice {
                         hub: hub.clone(),
                         account: id.to_owned(),

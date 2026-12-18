@@ -718,6 +718,8 @@ impl UsageLimitAccount {
 pub struct UsageCreditChoice {
     pub handle: crate::Uuid,
     pub hub: String,
+    /// Unix seconds when the offered credit expires; 0 when it never expires.
+    /// Kept as a plain number so paired builds that require it still read it.
     pub expires: i64,
 }
 

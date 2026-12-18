@@ -19,7 +19,7 @@ fn management(s: &MockServer) -> Url {
 }
 fn chosen(s: &MockServer) -> ResetCredit {
     ResetCredit {
-        expires_at: Timestamp::now() + bruhs_time::Span::days(3),
+        expires_at: Some(Timestamp::now() + bruhs_time::Span::days(3)),
         id: "c-near".into(),
         account: "hub-slot-9".into(),
         identity: "acct-31".into(),
@@ -98,8 +98,37 @@ async fn availability_counts_open_credits_and_offers_the_soonest_to_expire() {
         (next.id.as_str(), next.identity.as_str()),
         ("c-near", "acct-31")
     );
-    assert_eq!(next.expires_at.as_secs(), 3_789_583_200);
+    assert_eq!(next.expires_at.map(|at| at.as_secs()), Some(3_789_583_200));
     assert_eq!(s.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_credit_that_never_expires_is_offered_when_no_other_one_is_open() {
+    let s = MockServer::start().await;
+    let listed = json!({"credits":[
+        {"id":"c-forever","status":"available","reset_type":"codex_rate_limits","expires_at":null},
+        {"id":"c-used","status":"redeemed","reset_type":"codex_rate_limits","expires_at":"2096-01-01T00:00:00Z"},
+    ]});
+    Mock::given(method("POST"))
+        .and(path("/edge/v0/management/api-call"))
+        .respond_with(proxied(listed))
+        .expect(1)
+        .mount(&s)
+        .await;
+    let bank = available(
+        &client().unwrap(),
+        &management(&s).join("api-call").unwrap(),
+        KEY,
+        &slot(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bank.count, 1);
+    let next = bank
+        .next
+        .expect("a never-expiring credit can still be spent");
+    assert_eq!(next.id, "c-forever");
+    assert_eq!(next.expires_at, None);
 }
 
 #[tokio::test]

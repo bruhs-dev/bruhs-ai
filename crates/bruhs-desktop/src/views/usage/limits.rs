@@ -612,7 +612,11 @@ impl UsageWindow {
         cx: &Context<'_, Self>,
     ) -> Div {
         let details = detail_section();
-        let Some(choice) = account.reset.as_ref().filter(|choice| choice.expires > now) else {
+        let Some(choice) = account
+            .reset
+            .as_ref()
+            .filter(|choice| choice.expires == 0 || choice.expires > now)
+        else {
             return details.child(muted(summary));
         };
         if self.credit.confirming {

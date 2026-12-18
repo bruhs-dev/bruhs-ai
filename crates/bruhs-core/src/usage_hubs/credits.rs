@@ -50,13 +50,14 @@ const ACCOUNT_CHANGED: &str =
 pub struct ResetCredits {
     /// Credits that can be spent now, including any that never expire.
     pub count: usize,
-    /// The credit to offer: the one that expires soonest. Credits without an expiry are
-    /// counted but kept for later, since nothing is lost by waiting to use them.
+    /// The credit to offer: the one that expires soonest, or one that never expires when
+    /// none of them do, so every open credit can be spent.
     pub next: Option<ResetCredit>,
 }
 #[derive(Clone)]
 pub struct ResetCredit {
-    pub expires_at: Timestamp,
+    /// `None` for a credit that never expires.
+    pub expires_at: Option<Timestamp>,
     id: String,
     account: String,
     identity: String,
@@ -126,10 +127,10 @@ pub(super) async fn available(
         open.insert(entry.id, expiry);
     }
     let count = open.len();
+    // Expiring credits first, soonest first; `None` sorts after every expiry.
     let next = open
         .into_iter()
-        .filter_map(|(id, expiry)| Some((id, expiry?)))
-        .min_by_key(|(_, expiry)| *expiry)
+        .min_by_key(|(_, expiry)| (expiry.is_none(), *expiry))
         .and_then(|(id, expires_at)| {
             Some(ResetCredit {
                 id,

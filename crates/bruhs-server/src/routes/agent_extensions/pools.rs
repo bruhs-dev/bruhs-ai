@@ -47,7 +47,7 @@ fn remember(hub: &Hub, credit: &ResetCredit) -> Choice {
     Choice {
         handle,
         hub: hub.label.clone(),
-        expires: credit.expires_at.as_secs(),
+        expires: credit.expires_at.map_or(0, |at| at.as_secs()),
     }
 }
 pub async fn redeem(

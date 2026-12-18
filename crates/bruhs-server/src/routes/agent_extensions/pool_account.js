@@ -110,7 +110,7 @@ function createPoolAccountPopover({ showCredit, countdown, clock, outlookText })
       const count = el('span', account.credits + ' reset credit' + (account.credits === 1 ? '' : 's'));
       bank.append(count);
       if (account.reset) {
-        count.title = 'The next one expires ' + clock(account.reset.expires);
+        if (account.reset.expires > 0) count.title = 'The next one expires ' + clock(account.reset.expires);
         const use = el('button', 'Reset limits');
         use.type = 'button';
         use.onclick = () => {
