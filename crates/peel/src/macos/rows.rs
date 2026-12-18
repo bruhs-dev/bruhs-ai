@@ -598,10 +598,15 @@ impl TableRow {
     fn card_bounds(&self) -> crate::Rect {
         let size = self.bounds().size;
         let band = self.ivars().2.get();
+        let (x, width) = self
+            .ivars()
+            .3
+            .get()
+            .map_or((0., size.width), |card| card.style.span(size.width));
         crate::Rect {
-            x: 0.,
+            x,
             y: band,
-            width: size.width,
+            width,
             height: (size.height - band).max(0.),
         }
     }

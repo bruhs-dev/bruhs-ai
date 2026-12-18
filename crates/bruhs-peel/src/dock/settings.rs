@@ -2,6 +2,7 @@ mod about;
 pub(crate) mod diagnostics;
 mod licenses;
 mod restore;
+pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
 use super::*;
 use bruhs_models::logic::settings_search;
@@ -19,6 +20,13 @@ const DIAGNOSTICS: u64 = 6;
 const SHARING: u64 = 7;
 const HEADER_HEIGHT: u16 = 43;
 const BREADCRUMB_LINE: u16 = 20;
+const CRUMB_INSET: u16 = 18;
+const CRUMB_ROOT_WIDTH: u16 = 69;
+const CRUMB_GAP: u16 = 5;
+const CRUMB_DROP: u16 = 5;
+const CARET: u16 = 12;
+const CLOSE_INSET: u16 = 11;
+const PAGE_PADDING: u16 = 20;
 const GROUP_LABEL_TOP: u16 = 17;
 const GROUP_LABEL_LINE: u16 = 13;
 const GROUP_LABEL_INSET: u16 = 6;
@@ -27,6 +35,10 @@ const SEARCH_RADIUS: u16 = 8;
 const SEARCH_INSET: u16 = 8;
 const SEARCH_ICON: u16 = 14;
 const SEARCH_ICON_GAP: u16 = 6;
+const SEARCH_TEXT: u16 = 13;
+const SEARCH_TEXT_TOP: u16 = 6;
+const LINK_INSET: u16 = 9;
+const LINK_ICON_GAP: u16 = 5;
 const KBD: u16 = 18;
 const ABOUT: u64 = 8;
 const LICENSES: u64 = 9;
@@ -303,8 +315,8 @@ impl Settings {
                     style.leading = true;
                     style.svg = Some(icon);
                     style.svg_size = Some(16);
-                    style.svg_spacing = 6;
-                    style.text_padding = Some((10, 0));
+                    style.svg_spacing = LINK_ICON_GAP;
+                    style.text_padding = Some((LINK_INSET, 0));
                     item
                 }
                 .control_style(style);
@@ -402,13 +414,20 @@ impl Settings {
     }
 }
 
+fn lowered(crumb: View<Action>) -> View<Action> {
+    column([spacer().height(CRUMB_DROP), crumb])
+        .gap(0)
+        .height(BREADCRUMB_LINE + CRUMB_DROP)
+}
+
 fn search_box(field: View<Action>, empty: bool) -> View<Action> {
     let palette = appearance::prose().palette;
     let (mut style, border) = appearance::sidebar_search();
     let fill = style.fill.unwrap_or(border);
     style.border = None;
     style.radius = 0;
-    style.text_padding = Some((0, style.text_padding.map_or(0, |(_, y)| y)));
+    style.text.size = SEARCH_TEXT;
+    style.text_padding = Some((0, SEARCH_TEXT_TOP));
     let icon = label("settings-search-icon", "")
         .control_style(ControlStyle {
             svg: Some(appearance::icon(icons::SEARCH, "").bytes),
@@ -767,43 +786,67 @@ impl Sidebar {
             } else {
                 128
             };
+            let palette = appearance::prose().palette;
+            let crumb = |size, font, ink| TextStyle {
+                font,
+                size,
+                foreground: Some(Rgb::from_hex(ink)),
+                ..theme.body
+            };
+            let caret = label("settings-breadcrumb-caret", "")
+                .control_style(ControlStyle {
+                    svg: Some(appearance::icon(icons::CHEVRON_RIGHT, "").bytes),
+                    text: crumb(CARET, theme.body.font, palette.text[4]),
+                    ..Default::default()
+                })
+                .width(CARET)
+                .height(CARET);
             let header = row([
-                label("settings-breadcrumb", "Settings  ›")
-                    .width(88)
-                    .height(BREADCRUMB_LINE)
-                    .control_style(ControlStyle {
-                        text: theme.secondary,
-                        ..Default::default()
-                    }),
-                label("dock-title", title).height(BREADCRUMB_LINE),
+                spacer().width(CRUMB_INSET),
+                lowered(
+                    label("settings-breadcrumb", "Settings")
+                        .height(BREADCRUMB_LINE)
+                        .control_style(ControlStyle {
+                            text: crumb(13, appearance::prose().code, palette.text[3]),
+                            ..Default::default()
+                        }),
+                )
+                .width(CRUMB_ROOT_WIDTH),
+                caret,
+                spacer().width(CRUMB_GAP),
+                lowered(
+                    label("dock-title", title)
+                        .height(BREADCRUMB_LINE)
+                        .control_style(ControlStyle {
+                            text: crumb(13, appearance::neon_medium(), palette.text[0]),
+                            ..Default::default()
+                        }),
+                ),
                 button("settings-close", "Close", close.clone())
                     .height(28)
                     .width(68)
                     .icon(appearance::icon(icons::CLOSE, "").bytes),
+                spacer().width(CLOSE_INSET),
             ])
             .center_items()
             .gap(0)
             .height(HEADER_HEIGHT)
-            .padding_xy(16, 0);
+            .padding_xy(0, 0);
             let rule = spacer()
                 .height(1)
                 .background(appearance::pane_border(theme.window));
-            let padding = if height < 520. { 6 } else { 16 };
+            let padding = if height < 520. { 6 } else { PAGE_PADDING };
             let horizontal = if compact { 12 } else { 20 };
             let page_width =
                 (width - 2. - f64::from(rail) - 2. * f64::from(horizontal)).clamp(0., 704.);
             let page_height = height - 2. - f64::from(HEADER_HEIGHT) - 1. - 2. * f64::from(padding);
-            let page = if let Some(keyboard) = keyboard {
-                let page = self.keyboard_page();
-                if keyboard.cancel().is_some() {
-                    page
-                } else {
-                    column([
-                        page,
-                        button(restore::BUTTON, "Restore defaults", edit(Edit::Restore)).height(32),
-                    ])
-                    .gap(8)
-                }
+            let page = if keyboard.is_some() {
+                let area = height - 2. - f64::from(HEADER_HEIGHT) - 1. - f64::from(padding);
+                column([
+                    spacer().height(padding),
+                    self.keyboard_page(area, horizontal),
+                ])
+                .gap(0)
             } else if archived {
                 self.archive_view()
             } else if inbox {
@@ -830,17 +873,18 @@ impl Sidebar {
             } else {
                 self.appearance_settings()
             };
-            let main = column([
-                header,
-                rule,
+            let body = if keyboard.is_some() {
+                page
+            } else {
                 column([page.width(704)])
                     .center_items()
-                    .padding_xy(horizontal, padding),
-            ])
-            .gap(0)
-            .background(theme.window)
-            .corner_radius(pane)
-            .square_sides(true, false);
+                    .padding_xy(horizontal, padding)
+            };
+            let main = column([header, rule, body])
+                .gap(0)
+                .background(theme.window)
+                .corner_radius(pane)
+                .square_sides(true, false);
             let nav = nav
                 .width(rail - 1)
                 .corner_radius(pane)

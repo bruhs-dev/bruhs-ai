@@ -4,6 +4,7 @@ use super::{Action, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, Thread};
 mod dictation;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
 pub use crate::dock::inbox::{CalendarUpdates, InboxData, InboxRequest, InboxService};
+pub use crate::dock::keyboard::KeymapFile;
 pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::{About, Component};
 pub(crate) use dictation::Command as DictationCommand;
@@ -262,6 +263,7 @@ pub fn desktop_with_files(
     sidebar.appearance = services.appearance;
     sidebar.dock.boards.storage = services.boards;
     sidebar.dock.about = services.about;
+    sidebar.dock.keymap = services.keymap;
     sidebar.dock.diagnostics.read = services.diagnostics;
     sidebar.dock.inbox.service = services.inbox;
     if let Some(rules) = services

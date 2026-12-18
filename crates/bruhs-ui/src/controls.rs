@@ -10,11 +10,18 @@ use peel::{button, column, label, row, spacer, ControlStyle, Key, Rgb, TextStyle
 
 const KEYCAP_TEXT_TOP_INSET: u16 = 2;
 const KEYCAP_LINE_HEIGHT: u16 = 18;
+const KEYCAP_MODIFIER_TEXT: u16 = 10;
 const KBD_HEIGHT: u16 = 18;
 const KBD_TEXT_SIZE: u16 = 11;
 const KBD_TEXT_TOP_INSET: u16 = 1;
 const KBD_CHAR_WIDTH: u16 = 7;
 const KBD_PADDING: u16 = 7;
+const SMALL_HEIGHT: u16 = 28;
+const SMALL_TEXT: u16 = 12;
+const SMALL_ICON: u16 = 12;
+const SMALL_ICON_GAP: u16 = 6;
+const SMALL_ICON_ONLY: u16 = 15;
+const SMALL_PADDING: u16 = 9;
 
 #[derive(Clone, Copy)]
 pub struct Controls {
@@ -75,14 +82,15 @@ impl Controls {
     }
 
     /// Width of [`Self::keycap`] for `text`: a 24-point square for one
-    /// character, wider for named keys.
+    /// character, wider for named keys at 8.5 points a character.
     pub fn keycap_width(text: &str) -> u16 {
         let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
-        chars.saturating_mul(9).saturating_add(12).max(24)
+        (chars.saturating_mul(17).saturating_add(31) / 2).max(24)
     }
 
     /// One key of a shortcut, as Settings → Keybindings draws it: the card
-    /// tone with the card ring, medium text, 24 points tall.
+    /// tone with the card ring, medium text, 24 points tall. Modifier
+    /// symbols take a smaller size so they match the letters beside them.
     pub fn keycap<A>(&self, key: Key, text: &str) -> View<A> {
         let p = self.prose.palette;
         let fill = Rgb::from_hex(p.surface[2]);
@@ -91,9 +99,10 @@ impl Controls {
         } else {
             Rgb(0, 0, 0)
         };
+        let modifier = matches!(text, "⌘" | "⇧" | "⌥" | "⌃");
         let cap = label(key, text).control_style(ControlStyle {
             text: TextStyle {
-                size: 14,
+                size: if modifier { KEYCAP_MODIFIER_TEXT } else { 14 },
                 foreground: Some(Rgb::from_hex(p.text[1])),
                 ..self.small
             },
@@ -101,7 +110,7 @@ impl Controls {
             ..Default::default()
         });
         let cap = column([
-            spacer().height(KEYCAP_TEXT_TOP_INSET),
+            spacer().height(KEYCAP_TEXT_TOP_INSET + u16::from(!modifier)),
             cap.height(KEYCAP_LINE_HEIGHT),
         ])
         .gap(0);
@@ -175,9 +184,112 @@ impl Controls {
         variant: ButtonStyle,
         surface: Rgb,
     ) -> View<A> {
+        let (foreground, fill, border) = self.variant(variant, surface);
+        let control = button(key, title, action).control_style(ControlStyle {
+            text: TextStyle {
+                font: self.prose.strong,
+                foreground: Some(foreground),
+                ..self.prose.body
+            },
+            radius: 8,
+            border,
+            svg: icon,
+            svg_size: icon.map(|_| 14),
+            svg_spacing: 6,
+            ..Default::default()
+        });
+        match fill {
+            Some(color) => control.background(color).corner_radius(8),
+            None => control,
+        }
+    }
+
+    /// Width of [`Self::small_button`] for `title`: its 12-point mono
+    /// characters, an optional 12-point icon and its 6-point gap, and the
+    /// 8-point padding inside a one-point ring on each side.
+    pub fn small_width(title: &str, icon: bool) -> u16 {
+        let chars = u16::try_from(title.chars().count()).unwrap_or(u16::MAX / 8);
+        let ink = chars.saturating_mul(31) / 4;
+        ink.saturating_add(18)
+            .saturating_add(if icon { SMALL_ICON + SMALL_ICON_GAP } else { 0 })
+    }
+
+    /// The desktop's small button: 28 points tall, 12-point medium text and
+    /// an optional 12-point icon before the title.
+    pub fn small_button<A>(
+        &self,
+        key: Key,
+        title: &str,
+        icon: Option<&'static [u8]>,
+        action: A,
+        variant: ButtonStyle,
+        surface: Rgb,
+    ) -> View<A> {
+        let (foreground, fill, border) = self.variant(variant, surface);
+        let control = button(key, title, action)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: Some(foreground),
+                    size: SMALL_TEXT,
+                    ..self.small
+                },
+                radius: 8,
+                border,
+                svg: icon,
+                svg_size: icon.map(|_| SMALL_ICON),
+                svg_spacing: SMALL_ICON_GAP,
+                leading: icon.is_some(),
+                text_padding: icon.map(|_| (SMALL_PADDING, 0)),
+                ..Default::default()
+            })
+            .width(Self::small_width(title, icon.is_some()))
+            .height(SMALL_HEIGHT);
+        match fill {
+            Some(color) => control.background(color).corner_radius(8),
+            None => control,
+        }
+    }
+
+    /// A square small button showing only `icon`, in the muted third text
+    /// tone, where the host draws icons; elsewhere `title` names it in a
+    /// text-sized button.
+    pub fn small_icon<A>(
+        &self,
+        key: Key,
+        title: &str,
+        icon: &'static [u8],
+        action: A,
+        variant: ButtonStyle,
+        surface: Rgb,
+    ) -> View<A> {
+        let (_, fill, border) = self.variant(variant, surface);
+        let ink = Rgb::from_hex(self.prose.palette.text[2]);
+        let control = button(key, title, action)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: Some(ink),
+                    size: SMALL_TEXT,
+                    ..self.small
+                },
+                radius: 8,
+                border,
+                svg_size: Some(SMALL_ICON_ONLY),
+                accessibility_label: Some(title.to_owned()),
+                ..Default::default()
+            })
+            .height(SMALL_HEIGHT)
+            .width(Self::small_width(title, false))
+            .icon(icon);
+        match fill {
+            Some(color) => control.background(color).corner_radius(8),
+            None => control,
+        }
+    }
+
+    fn variant(&self, variant: ButtonStyle, surface: Rgb) -> (Rgb, Option<Rgb>, Option<Rgb>) {
         let p = self.prose.palette;
         let ink = Rgb::from_hex(p.text[0]);
-        let (foreground, fill, border) = match variant {
+        match variant {
             ButtonStyle::Ghost => (ink, None, None),
             ButtonStyle::Outline => {
                 let ink = field::readable(ink, surface, 4.5);
@@ -195,23 +307,6 @@ impl Controls {
                     Some(overlay(tint, Rgb::from_hex(p.accent[3]), 20)),
                 )
             }
-        };
-        let control = button(key, title, action).control_style(ControlStyle {
-            text: TextStyle {
-                font: self.prose.strong,
-                foreground: Some(foreground),
-                ..self.prose.body
-            },
-            radius: 8,
-            border,
-            svg: icon,
-            svg_size: icon.map(|_| 14),
-            svg_spacing: 6,
-            ..Default::default()
-        });
-        match fill {
-            Some(color) => control.background(color).corner_radius(8),
-            None => control,
         }
     }
 

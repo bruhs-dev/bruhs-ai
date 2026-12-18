@@ -5,6 +5,7 @@ use bruhs_models::logic::{
     },
     settings_search::{normalize_search, rank},
 };
+use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::controls::overlay;
 use bruhs_ui::shortcuts::{
     chord_caps, command_group, command_label, condition_label, GROUP_TITLES,
@@ -23,23 +24,44 @@ const CARD_RADIUS: u16 = 14;
 const CONDITION_CAPTION_HEIGHT: u16 = 18;
 const SECTION_GAP: u16 = 26;
 const SECTION_TITLE_LINE: u16 = 20;
-const SECTION_TITLE_GAP: u16 = 6;
+const SECTION_TITLE_GAP: u16 = 5;
 const LABEL_LINE: u16 = 16;
 const SECTION_TITLE_HEIGHT: u16 = SECTION_GAP + SECTION_TITLE_LINE + SECTION_TITLE_GAP;
-const SECTION_TITLE_INSET: u16 = 16;
-const ROW_LEADING_INSET: u16 = 12;
-const ROW_TRAILING_INSET: u16 = 14;
+const SECTION_TITLE_INSET: u16 = 14;
+const ROW_LEADING_INSET: u16 = 11;
+const ROW_TRAILING_INSET: u16 = 15;
 const OPTIONS_WIDTH: u16 = 24;
-const OPTIONS_GAP: u16 = 12;
+const OPTIONS_GAP: u16 = 13;
 const OPTIONS_DOT: u16 = 2;
 const OPTIONS_DOT_GAP: u16 = 3;
 const KEYCAP_TOP: u16 = 6;
 const TOOLBAR_HEIGHT: u16 = 32;
-const CAPTION_TOP_INSET: u16 = 5;
+const OR_TOP_INSET: u16 = 4;
 const CAPTION_CHAR_WIDTH: u16 = 8;
+const CAPTION_TEXT: u16 = 12;
+const CAPTION_DROP: u16 = 2;
 const UNSET: &str = "Set shortcut";
-const OR_SEPARATOR_WIDTH: u16 = 24;
+const OR_SEPARATOR_WIDTH: u16 = 29;
+const FILE: Key = "keyboard-file";
+const FILE_OPEN: Key = "keyboard-file-open";
+const FILE_SAVE: Key = "keyboard-file-save";
+const FILE_LABEL: &str = "Open keybindings.json";
+const FIELD_HEIGHT: u16 = 32;
+const TOOL_GAP: u16 = 8;
+const FIELD_PADDING: (u16, u16) = (10, 8);
+const PAGE_WIDTH: u16 = 704;
+const CARD_MARGIN: u16 = 20;
+const WIDE_CARDS: bool = cfg!(target_os = "macos");
 pub(super) const COMMAND_BASE: u64 = 100;
+
+/// The desktop's `keybindings.json`. Calls run on a worker thread.
+pub trait KeymapFile: Send + Sync {
+    /// Open the file with the system, writing `rules` first when there is
+    /// no file. Returns the file's rules when it was edited outside the app.
+    fn open(&self, rules: &[Keybinding]) -> Result<Option<Vec<Keybinding>>, String>;
+    /// Write an in-app edit to a file in use that is unchanged on disk.
+    fn save(&self, rules: &[Keybinding]) -> Result<(), String>;
+}
 
 pub(crate) struct Shortcuts {
     pub(crate) map: Keymap,
@@ -235,6 +257,8 @@ fn section_cards() -> CardStyle {
         ring: overlay(fill, ink, 5),
         divider: overlay(fill, Rgb::from_hex(palette.surface[2]), 70),
         radius: CARD_RADIUS,
+        max_width: if WIDE_CARDS { PAGE_WIDTH } else { 0 },
+        margin: if WIDE_CARDS { CARD_MARGIN } else { 0 },
     }
 }
 
@@ -242,8 +266,9 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
     let controls = appearance::controls();
     let captioned = item.detail.is_some();
     let caption = TextStyle {
-        size: 11,
-        ..appearance::small_label()
+        size: CAPTION_TEXT,
+        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[3])),
+        ..theme.body
     };
     let command = usize::try_from(item.id)
         .ok()
@@ -263,12 +288,9 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
                 ..Default::default()
             });
             keys.push(
-                column([
-                    spacer().height(CAPTION_TOP_INSET),
-                    or.height(24 - CAPTION_TOP_INSET),
-                ])
-                .gap(0)
-                .width(OR_SEPARATOR_WIDTH),
+                column([spacer().height(OR_TOP_INSET), or.height(24 - OR_TOP_INSET)])
+                    .gap(0)
+                    .width(OR_SEPARATOR_WIDTH),
             );
             widths.push(OR_SEPARATOR_WIDTH);
         }
@@ -327,7 +349,8 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
             keys.push(
                 column([
                     row([spacer(), group]).height(24),
-                    under.height(CONDITION_CAPTION_HEIGHT),
+                    spacer().height(CAPTION_DROP),
+                    under.height(CONDITION_CAPTION_HEIGHT - CAPTION_DROP),
                 ])
                 .gap(0)
                 .width(w),
@@ -338,8 +361,7 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
             group_width
         });
     }
-    let gaps = u16::try_from(widths.len().saturating_sub(1)).unwrap_or(0) * 6;
-    let width = widths.iter().sum::<u16>() + gaps;
+    let width = widths.iter().sum::<u16>();
     let height = line_height(item);
     let title_top = (height - LABEL_LINE) / 2;
     let options = options_dots(Rgb::from_hex(appearance::prose().palette.text[3]));
@@ -357,12 +379,12 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
         .gap(0),
         column([
             spacer().height(KEYCAP_TOP),
-            row(keys).gap(6).height(height - KEYCAP_TOP),
+            row(keys).gap(0).height(height - KEYCAP_TOP),
         ])
         .gap(0)
         .width(width),
         spacer().width(OPTIONS_GAP),
-        column([spacer().height(KEYCAP_TOP), options])
+        column([spacer().height((height - 24) / 2), options])
             .gap(0)
             .width(OPTIONS_WIDTH),
         spacer().width(ROW_TRAILING_INSET),
@@ -376,7 +398,6 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
             label("keyboard-section", title)
                 .control_style(ControlStyle {
                     text: TextStyle {
-                        size: 14,
                         foreground: Some(Rgb::from_hex(appearance::prose().palette.text[0])),
                         ..theme.body
                     },
@@ -392,6 +413,13 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
         .gap(0),
         None => column([line, edge()]).gap(0),
     }
+}
+
+fn centered(view: View<Action>, inset: u16) -> View<Action> {
+    column([view.width(PAGE_WIDTH)])
+        .gap(0)
+        .center_items()
+        .padding_xy(inset, 0)
 }
 
 fn record_key(press: Shortcut) -> Option<String> {
@@ -420,6 +448,9 @@ pub(crate) enum Edit {
     Cancel,
     Reset,
     Remove,
+    OpenFile,
+    FileOpened(Result<Option<Vec<Keybinding>>, String>),
+    FileSaved(Result<(), String>),
 }
 
 fn change(edit: Edit) -> Action {
@@ -630,6 +661,7 @@ pub(super) struct Keyboard {
     rules: Arc<Vec<Keybinding>>,
     choosing: bool,
     draft: Option<Draft>,
+    file_error: Option<String>,
 }
 
 impl Keyboard {
@@ -675,6 +707,7 @@ impl Keyboard {
             rules: bindings.rules.clone(),
             choosing,
             draft: None,
+            file_error: None,
         };
         page.title_first_row_of_each_group();
         page
@@ -752,6 +785,29 @@ impl Sidebar {
     }
 
     pub(super) fn keyboard_event(&mut self, edit: Edit, cx: &mut Context<Action>) {
+        let edit = match edit {
+            Edit::OpenFile => {
+                if let Some(file) = self.dock.keymap.clone() {
+                    let rules = self.keybindings.rules.clone();
+                    cx.latest(FILE_OPEN, move || {
+                        change(Edit::FileOpened(file.open(&rules)))
+                    });
+                }
+                return;
+            }
+            Edit::FileOpened(Ok(Some(rules))) => {
+                let removed = (0..self.keybindings.rules.len()).rev();
+                self.keybindings = Shortcuts::custom(rules);
+                if let Some(page) = &mut self.dock.keyboard {
+                    let query = std::mem::take(&mut page.query);
+                    *page = Keyboard::new(&self.keybindings, query, false);
+                }
+                self.shortcuts_saved(removed, false, cx);
+                return;
+            }
+            Edit::FileOpened(result) => Edit::FileSaved(result.map(|_| ())),
+            edit => edit,
+        };
         let Some(page) = &mut self.dock.keyboard else {
             return;
         };
@@ -780,6 +836,7 @@ impl Sidebar {
                 page.draft = Some(Draft::new(index, rules, page.choosing));
                 cx.focus(RECORD);
             }
+            Edit::FileSaved(result) => page.file_error = result.err(),
             Edit::Cancel => {
                 if let Some(draft) = page.draft.take() {
                     cx.select(
@@ -880,14 +937,29 @@ impl Sidebar {
             } else {
                 LIST
             });
-            if let Some(copy) = &mut self.workspace_copy {
-                copy.save_shortcuts(self.keybindings.rules.clone(), removed, cx);
-            }
-            self.schedule_checkpoint(cx, false);
+            self.shortcuts_saved(removed, true, cx);
         }
     }
 
-    pub(super) fn keyboard_page(&self) -> View<Action> {
+    pub(super) fn shortcuts_saved(
+        &mut self,
+        removed: impl IntoIterator<Item = usize>,
+        file: bool,
+        cx: &mut Context<Action>,
+    ) {
+        if let Some(copy) = &mut self.workspace_copy {
+            copy.save_shortcuts(self.keybindings.rules.clone(), removed, cx);
+        }
+        self.schedule_checkpoint(cx, false);
+        if let Some(keymap) = self.dock.keymap.clone().filter(|_| file) {
+            let rules = self.keybindings.rules.clone();
+            cx.latest(FILE_SAVE, move || {
+                change(Edit::FileSaved(keymap.save(&rules)))
+            });
+        }
+    }
+
+    pub(super) fn keyboard_page(&self, height: f64, inset: u16) -> View<Action> {
         let page = self.dock.keyboard.as_ref().expect("open keyboard settings");
         let rules = &self.keybindings.rules;
         if let Some(draft) = &page.draft {
@@ -962,7 +1034,7 @@ impl Sidebar {
                     .height(34),
                 );
             }
-            return column(content).gap(8);
+            return centered(column(content).gap(8), inset);
         }
         let mut field = input(
             FILTER,
@@ -991,24 +1063,82 @@ impl Sidebar {
                 list
             }
         };
-        let button = if page.choosing {
-            button("keyboard-back", "Back", change(Edit::Cancel))
+        let controls = appearance::controls();
+        let surface = appearance::theme().window;
+        let outline = bruhs_ui::controls::ButtonStyle::Outline;
+        let field = field.height(FIELD_HEIGHT).control_style(ControlStyle {
+            text_padding: Some(FIELD_PADDING),
+            ..appearance::field_style(false, Some(surface))
+        });
+        let mut tools = vec![field];
+        if page.choosing {
+            tools.push(controls.small_button(
+                "keyboard-back",
+                "Back",
+                None,
+                change(Edit::Cancel),
+                outline,
+                surface,
+            ));
         } else {
-            appearance::controls().icon_button(
+            tools.push(controls.small_button(
                 "keyboard-new",
                 "Add shortcut",
                 Some(appearance::icon(icons::PLUS, "").bytes),
                 change(Edit::New),
-                bruhs_ui::controls::ButtonStyle::Outline,
-                appearance::theme().surface,
-            )
-        };
+                outline,
+                surface,
+            ));
+            tools.push(
+                controls
+                    .small_icon(
+                        FILE,
+                        FILE_LABEL,
+                        appearance::icon(icons::FILE_TEXT, "").bytes,
+                        change(Edit::OpenFile),
+                        outline,
+                        surface,
+                    )
+                    .enabled(self.dock.keymap.is_some()),
+            );
+            if let Some(restore) = settings::restore_button(rules) {
+                tools.push(restore);
+            }
+        }
+        let toolbar = row(tools)
+            .center_items()
+            .gap(TOOL_GAP)
+            .height(TOOLBAR_HEIGHT);
+        let mut parts = vec![toolbar];
+        let mut above = TOOLBAR_HEIGHT;
+        if let Some(error) = &page.file_error {
+            above += TOOL_GAP + LABEL_LINE;
+            parts.push(
+                label("keyboard-file-error", error.as_str())
+                    .control_style(ControlStyle {
+                        text: appearance::small_label(),
+                        ..Default::default()
+                    })
+                    .height(LABEL_LINE),
+            );
+        }
         let sectioned = !page.choosing && !rows.items().is_empty();
-        column([row([field, button.width(130)]).height(TOOLBAR_HEIGHT), list]).gap(if sectioned {
-            0
-        } else {
-            8
-        })
+        if !(sectioned && WIDE_CARDS) {
+            parts.push(list);
+            let gap = if sectioned && page.file_error.is_none() {
+                0
+            } else {
+                TOOL_GAP
+            };
+            return centered(column(parts).gap(gap), inset);
+        }
+        let room = (height - f64::from(above)).max(1.) - 1.;
+        let list = row([list.height(room.to_u16_saturating())]).center_items();
+        column([
+            centered(column(parts).gap(TOOL_GAP), inset).height(above),
+            list,
+        ])
+        .gap(0)
     }
 }
 #[cfg(test)]
@@ -1029,6 +1159,98 @@ mod tests {
         assert!(ui.input(FILTER, Input::Edit(q.into())));
         assert!(ui.input(FILTER, Input::Activate));
         assert_eq!(ui.take_focus(), Some(RECORD));
+    }
+
+    #[derive(Default)]
+    struct Disk {
+        edited: std::sync::Mutex<Option<Vec<Keybinding>>>,
+        saved: std::sync::Mutex<Vec<Vec<Keybinding>>>,
+        opened: std::sync::Mutex<Vec<usize>>,
+        broken: bool,
+    }
+
+    impl KeymapFile for Disk {
+        fn open(&self, rules: &[Keybinding]) -> Result<Option<Vec<Keybinding>>, String> {
+            if self.broken {
+                return Err("Couldn’t open keybindings.json.".into());
+            }
+            self.opened.lock().unwrap().push(rules.len());
+            Ok(self.edited.lock().unwrap().take())
+        }
+
+        fn save(&self, rules: &[Keybinding]) -> Result<(), String> {
+            self.saved.lock().unwrap().push(rules.to_vec());
+            Ok(())
+        }
+    }
+
+    fn with_disk(disk: Arc<Disk>) -> Session<Sidebar> {
+        let mut model = Sidebar::fixture();
+        model.dock.keymap = Some(disk);
+        let mut ui = Session::new(model, 1100., 720.);
+        ui.take_requests();
+        assert!(ui.input("settings", Input::Activate));
+        assert!(ui.input(LINK, Input::Activate));
+        ui
+    }
+
+    fn settle(ui: &mut Session<Sidebar>) {
+        for request in ui.take_requests() {
+            if request.delay().is_none() {
+                assert!(ui.complete(request.run().unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn keybindings_file_opens_on_the_desktop_and_loads_outside_edits() {
+        let mut ui = page();
+        assert!(ui.node(FILE).is_some());
+        assert!(!ui.input(FILE, Input::Activate), "a snapshot has no file");
+        let disk = Arc::new(Disk::default());
+        let mut ui = with_disk(disk.clone());
+        let count = ui.model().keybindings.rules.len();
+        assert!(ui.input(FILE, Input::Activate));
+        settle(&mut ui);
+        assert_eq!(*disk.opened.lock().unwrap(), [count]);
+        assert!(ui.model().keybindings.saved().is_none());
+        let mut edited = default_keybindings();
+        edited.retain(|rule| rule.command != "thread.pin");
+        *disk.edited.lock().unwrap() = Some(edited.clone());
+        assert!(ui.input(FILE, Input::Activate));
+        settle(&mut ui);
+        assert_eq!(ui.model().keybindings.saved().as_deref(), Some(&edited));
+        assert!(ui.node("keyboard-restore").is_some());
+        assert!(
+            disk.saved.lock().unwrap().is_empty(),
+            "loading never writes"
+        );
+        find(&mut ui, "Toggle sidebar");
+        assert!(ui.input("keyboard-remove", Input::Activate));
+        settle(&mut ui);
+        let saved = disk.saved.lock().unwrap();
+        assert_eq!(saved.len(), 1, "an in-app edit keeps the file in step");
+        assert_eq!(Some(&saved[0]), ui.model().keybindings.saved().as_deref());
+        assert_ne!(saved[0], edited);
+    }
+
+    #[test]
+    fn keybindings_file_errors_stay_beside_the_toolbar() {
+        let mut ui = with_disk(Arc::new(Disk {
+            broken: true,
+            ..Disk::default()
+        }));
+        assert!(ui.input(FILE, Input::Activate));
+        settle(&mut ui);
+        assert_eq!(
+            ui.node("keyboard-file-error").unwrap().control.name(),
+            "Couldn’t open keybindings.json."
+        );
+        assert!(ui.node(LIST).is_some());
+        assert_eq!(
+            ui.node(FILE).unwrap().control.accessibility_label(),
+            Some(FILE_LABEL)
+        );
     }
 
     #[test]

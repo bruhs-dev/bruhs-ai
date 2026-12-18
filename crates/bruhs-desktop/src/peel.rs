@@ -31,6 +31,8 @@ mod editors;
 mod inbox;
 #[cfg(unix)]
 mod instance_lock;
+#[path = "peel/keymap.rs"]
+mod keymap;
 #[path = "peel/knowledge.rs"]
 mod knowledge;
 mod knowledge_storage;
@@ -383,10 +385,24 @@ fn desktop_with_preferences(
         .ok_or_else(|| io::Error::other("No application data directory available"))?
         .data_dir()
         .join("bruhs-ai");
-    let shortcuts = bruhs_models::logic::keybindings::rules_from_saved(
+    let mut shortcuts = bruhs_models::logic::keybindings::rules_from_saved(
         std::mem::take(&mut preferences.keybindings),
         preferences.keybinding_schema,
     );
+    let keymap = paths::desktop_state_file().map(|state| {
+        let opener = runtime.clone();
+        let (file, saved) = keymap::File::load_with_rules(
+            state.with_file_name("keybindings.json"),
+            Box::new(move |path| {
+                path.to_str()
+                    .is_some_and(|path| opener.block_on(open_browser(path)))
+            }),
+        );
+        if let Some(saved) = saved {
+            shortcuts = saved;
+        }
+        file
+    });
     let store = store(preferences.snapshots.unwrap_or_default());
     let usage = runtime.clone();
     let resources = app.clone();
@@ -405,6 +421,9 @@ fn desktop_with_preferences(
         paths::desktop_state_file().and_then(|path| path.parent().map(Path::to_path_buf))
     {
         services = services.with_boards(boards::Storage(profile.join("whiteboards")));
+    }
+    if let Some(file) = keymap {
+        services = services.with_keymap_file(file);
     }
     if let Some(path) = history {
         if let Some(dir) = paths::knowledge_attachments_dir() {

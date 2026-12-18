@@ -91,16 +91,26 @@ fn stale_confirmation_does_not_reset_or_write_shortcuts() {
         .all(|request| request.delay().is_some()));
     assert!(ui.input("settings", Input::Activate));
     assert!(ui.input("settings-keyboard", Input::Activate));
+    assert!(
+        ui.node("keyboard-restore").is_none(),
+        "default shortcuts have nothing to restore"
+    );
+    assert!(ui.input("keyboard-search", Input::Edit("Pin thread".into())));
+    assert!(ui.input("keyboard-search", Input::Activate));
+    assert!(ui.input("keyboard-remove", Input::Activate));
+    ui.take_requests();
+    let custom = ui.model().keybindings.rules().clone();
     assert!(ui.input("keyboard-restore", Input::Activate));
     assert!(ui.input("keyboard-restore-cancel", Input::Activate));
     ui.dispatch(edit(Edit::ConfirmRestore));
     assert!(ui.node("keyboard-search").is_some());
-    assert!(ui.model().keybindings.saved().is_none());
+    assert!(std::sync::Arc::ptr_eq(
+        &custom,
+        ui.model().keybindings.rules()
+    ));
     assert!(ui.input("keyboard-new", Input::Activate));
     assert!(ui.node("keyboard-restore").is_none());
     assert!(ui.dismiss_dialog());
-    assert!(ui.input("keyboard-restore", Input::Activate));
-    assert!(ui.input("keyboard-restore-confirm", Input::Activate));
-    assert!(ui.model().keybindings.saved().is_none());
+    assert!(ui.node("keyboard-restore").is_some());
     assert!(ui.take_requests().is_empty());
 }

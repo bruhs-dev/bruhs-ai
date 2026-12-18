@@ -130,6 +130,7 @@ pub struct DesktopServices {
     pub(super) files: FileStore,
     pub(super) dictation: Option<Dictation>,
     pub(super) shortcuts: Option<Vec<bruhs_models::logic::keybindings::Keybinding>>,
+    pub(super) keymap: Option<std::sync::Arc<dyn super::KeymapFile>>,
 }
 
 impl DesktopServices {
@@ -176,6 +177,7 @@ impl DesktopServices {
             dictation: Some(dictation),
             appearance: Default::default(),
             shortcuts: None,
+            keymap: None,
             usage: None,
             boards: None,
             about: None,
@@ -265,6 +267,13 @@ impl DesktopServices {
         self
     }
 
+    /// Back Settings → Keyboard shortcuts with the desktop's keybindings file.
+    #[must_use]
+    pub fn with_keymap_file(mut self, file: impl super::KeymapFile + 'static) -> Self {
+        self.keymap = Some(std::sync::Arc::new(file));
+        self
+    }
+
     #[must_use]
     pub fn with_shortcuts(
         mut self,
@@ -282,6 +291,7 @@ impl From<FileStore> for DesktopServices {
             dictation: None,
             appearance: Default::default(),
             shortcuts: None,
+            keymap: None,
             usage: None,
             boards: None,
             about: None,

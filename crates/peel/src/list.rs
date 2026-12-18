@@ -246,6 +246,24 @@ pub struct CardStyle {
     pub ring: crate::Rgb,
     pub divider: crate::Rgb,
     pub radius: u16,
+    /// The widest a card and its cell grow, centered in a wider row, so
+    /// the list and its scroller can span more than the cards. Zero fills.
+    pub max_width: u16,
+    /// The least space kept beside a card on each side of the row.
+    pub margin: u16,
+}
+
+impl CardStyle {
+    /// The left edge and width of a card in a row `width` points wide.
+    pub fn span(&self, width: f64) -> (f64, f64) {
+        let room = (width - 2. * f64::from(self.margin)).max(0.);
+        let card = if self.max_width == 0 {
+            room
+        } else {
+            room.min(f64::from(self.max_width))
+        };
+        ((width - card) / 2., card)
+    }
 }
 
 /// The part of a card one row draws. The first row draws the top ring and
@@ -445,6 +463,11 @@ impl Rows {
 
     pub fn has_cards(&self) -> bool {
         self.cells.as_ref().is_some_and(|c| c.card.is_some())
+    }
+
+    /// The card style behind every row, if the list draws cards.
+    pub fn card_style(&self) -> Option<CardStyle> {
+        self.cells.as_ref()?.card
     }
 
     /// The card part a row draws; `None` without cards or past the end.

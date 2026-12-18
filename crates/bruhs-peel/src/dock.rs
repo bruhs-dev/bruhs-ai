@@ -68,6 +68,7 @@ pub(super) struct Dock {
     pub inbox: inbox::Inbox,
     pub(crate) diagnostics: settings::diagnostics::Monitor,
     pub(crate) about: Option<settings::About>,
+    pub(crate) keymap: Option<std::sync::Arc<dyn keyboard::KeymapFile>>,
     settings: settings::Settings,
     keyboard: Option<keyboard::Keyboard>,
 }
