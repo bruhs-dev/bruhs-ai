@@ -24,6 +24,7 @@ use std::{
 #[derive(Deserialize)]
 struct Workspace {
     appearance: Option<serde_json::Value>,
+    custom_themes: Option<serde_json::Value>,
     browser_preferences: Option<Box<serde_json::value::RawValue>>,
     #[serde(default)]
     projects: Arc<Vec<super::dock::TaskProject>>,
@@ -523,6 +524,7 @@ pub(super) fn decode_with_metadata(
 ) -> io::Result<(Sidebar, CopyMetadata)> {
     let Workspace {
         appearance: saved_appearance,
+        custom_themes,
         browser_preferences,
         task_view_mode,
         projects,
@@ -562,7 +564,8 @@ pub(super) fn decode_with_metadata(
     let desktop = saved_appearance
         .as_ref()
         .map(appearance::Desktop::from_saved)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .with_custom_themes(custom_themes);
     let _appearance = desktop.enter();
     let permissions = permission_mode
         .as_deref()

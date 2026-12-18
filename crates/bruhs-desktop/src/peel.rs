@@ -391,6 +391,7 @@ fn desktop_with_preferences(
     let usage = runtime.clone();
     let resources = app.clone();
     let shells = terminal::launcher(runtime.clone(), app.terminals().clone());
+    let custom_themes = preferences.custom_themes.take();
     let appearance = preferences
         .appearance
         .take()
@@ -398,6 +399,7 @@ fn desktop_with_preferences(
     let mut services =
         chat::DesktopServices::new(store, dictation::service(runtime.clone(), preferences))
             .with_appearance(&appearance)
+            .with_custom_themes(custom_themes)
             .with_about(about::service(runtime.clone()));
     if let Some(profile) =
         paths::desktop_state_file().and_then(|path| path.parent().map(Path::to_path_buf))

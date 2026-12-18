@@ -604,7 +604,7 @@ impl Sidebar {
                 self.dock.board.sidebar()
             };
             return column([header, controls, self.dock(false)])
-                .background(appearance::theme().surface)
+                .background(appearance::sidebar())
                 .width(tokens::SIDEBAR_WIDTH)
                 .padding(8);
         }
@@ -726,7 +726,7 @@ impl Sidebar {
             );
         }
         contents.push(self.dock(compact));
-        let sidebar = column(contents).background(appearance::theme().surface);
+        let sidebar = column(contents).background(appearance::sidebar());
         if compact {
             sidebar
         } else {
@@ -1100,7 +1100,7 @@ impl App for Sidebar {
             return self.agenda_view(compact, bounds);
         }
         let current = &self.threads[&self.current];
-        let surface = appearance::theme().surface;
+        let (surface, ring) = appearance::composer();
         let radius = tokens::CHAT_COMPOSER_RADIUS;
         let inset = tokens::CHAT_COMPOSER_INPUT_INSET - 1;
         let input = editor(
@@ -1112,6 +1112,7 @@ impl App for Sidebar {
         )
         .control_style(ControlStyle {
             radius: radius - 1,
+            fill: Some(surface),
             text: TextStyle {
                 font: appearance::prose().code,
                 size: tokens::APP_INPUT_TEXT_SIZE,
@@ -1127,11 +1128,6 @@ impl App for Sidebar {
         } else {
             input.on_command(markdown_edit)
         };
-        let ring = appearance::overlay(
-            surface,
-            Rgb(255, 255, 255),
-            tokens::CHAT_COMPOSER_RING_PERCENT,
-        );
         let extra_height = current
             .draft
             .matches('\n')

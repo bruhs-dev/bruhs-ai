@@ -5,14 +5,14 @@ use peel::{column, heading, label, row, App, Context, ControlStyle, Key, View};
 /// Shared model for the CPU reference and native control probe.
 pub fn reference_controls(light: bool) -> impl App<Action = Key> {
     Fixture {
-        palette: Desktop {
-            mode: if light {
+        palette: Desktop::builtin(
+            if light {
                 ThemeMode::Light
             } else {
                 ThemeMode::Dark
             },
-            family: ThemeFamily::Bruhs,
-        },
+            ThemeFamily::Bruhs,
+        ),
         active: "day",
         saved: false,
         cancelled: false,

@@ -153,6 +153,13 @@ impl DesktopServices {
         self
     }
 
+    /// Apply the selected theme for the current appearance without importing workspace data.
+    #[must_use]
+    pub fn with_custom_themes(mut self, library: Option<serde_json::Value>) -> Self {
+        self.appearance = self.appearance.with_custom_themes(library);
+        self
+    }
+
     /// Attach an opt-in host to this workspace's private checkpoint.
     #[must_use]
     pub fn with_phone_host(

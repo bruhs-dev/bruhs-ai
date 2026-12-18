@@ -113,7 +113,7 @@ fn nested_desktop_rendering_restores_the_outer_theme_and_mobile_defaults() {
     ] {
         let outer = super::Desktop::from_saved(&json!({"scheme":"light", "light_theme":id}));
         let _outer = outer.enter();
-        let expected = family.palette(ThemeMode::Light);
+        let expected = *family.palette(ThemeMode::Light);
         assert_eq!(super::prose().palette, expected);
         {
             let _nested = super::Desktop::default().enter();
@@ -123,4 +123,147 @@ fn nested_desktop_rendering_restores_the_outer_theme_and_mobile_defaults() {
         assert!(super::theme_for(ThemeMode::Dark) == before);
     }
     assert!(super::theme() == before);
+}
+
+fn saved_colors() -> Value {
+    json!({
+        "light":"dawn", "dark":"night",
+        "themes":[
+            {"bruhs-theme":1, "name":"Night","modes":{"dark":{"canvas":"bad literal"}}},
+            {"bruhs-theme":1, "name":"Night","modes":{"dark":{
+                "canvas":"#152235", "surface":"#233653", "accent":"#8bdfff",
+                "accent-fill":"#2456ad","text-body":"#c0deff","sidebar":"#132332",
+                "field":"#253847", "ring":"#5689ac"
+            }}},
+            {"bruhs-theme":1, "name":"Night","modes":{"dark":{"canvas":"#000000"}}},
+            {"bruhs-theme":1, "name":"Dawn","modes":{"light":{"canvas":"#fff6f2"}}}
+        ]
+    })
+}
+
+#[test]
+fn custom_theme_colors_survive_thread_rendering_and_stay_window_local() {
+    let open = |scheme| {
+        snapshot(json!({
+            "appearance":{"scheme":scheme,"dark_theme":"ember"},
+            "custom_themes":saved_colors(),
+        }))
+    };
+    let mut dark = open("dark");
+    let light = open("light");
+    for _ in 0..2 {
+        assert!(dark.input("activity", Input::Activate));
+        let theme = dark.model().theme().unwrap();
+        assert_eq!(
+            theme.window,
+            Rgb::from_hex(0x152235),
+            "ignored selected custom canvas"
+        );
+        assert_eq!(theme.surface, Rgb::from_hex(0x233653));
+        assert_eq!(theme.checks.unwrap().selected, Rgb::from_hex(0x2456ad));
+        assert_custom_chrome(&dark);
+        assert_eq!(
+            light.model().theme().unwrap().window,
+            Rgb::from_hex(0xfff6f2)
+        );
+        let Control::Document { text, .. } = &dark.node("reply").unwrap().control else {
+            panic!("expected a transcript")
+        };
+        assert_eq!(
+            text.runs()
+                .into_iter()
+                .find(|run| run.style.underline)
+                .unwrap()
+                .style
+                .foreground,
+            Some(Rgb::from_hex(0x8bdfff))
+        );
+    }
+}
+
+fn assert_custom_chrome(ui: &Session<impl App>) {
+    let backgrounds = ui.backgrounds();
+    assert_eq!(backgrounds[0].color, Rgb::from_hex(0x132332));
+    for (radius, color) in [
+        (bruhs_ui::tokens::CHAT_COMPOSER_RADIUS, 0x5689ac),
+        (bruhs_ui::tokens::CHAT_COMPOSER_RADIUS - 1, 0x253847),
+    ] {
+        assert!(backgrounds
+            .iter()
+            .any(|b| b.radius == radius && b.color == Rgb::from_hex(color)));
+    }
+    let Control::Editor {
+        style: Some(style), ..
+    } = &ui.node("draft").unwrap().control
+    else {
+        panic!("expected styled composer")
+    };
+    assert_eq!(style.text.foreground, Some(Rgb::from_hex(0xc0deff)));
+}
+
+#[test]
+fn custom_theme_invalid_library_missing_selection_and_wrong_mode_use_saved_preset() {
+    let mut wrong_mode = saved_colors();
+    wrong_mode["dark"] = json!("dawn");
+    for library in [
+        json!(false),
+        json!({"themes":[],"dark":"gone"}),
+        json!({"dark":5}),
+        wrong_mode,
+    ] {
+        let ui = snapshot(json!({
+            "appearance":{"scheme":"dark","dark_theme":"ocean"},
+            "custom_themes":library
+        }));
+        assert_palette(&ui, ThemeFamily::Ocean, ThemeMode::Dark);
+    }
+}
+
+#[test]
+fn custom_theme_applies_to_live_launch_and_composer_edits() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let files = FileStore::new(|_, _| panic!("unexpected upload"), |_| false);
+    let services = DesktopServices::from(files)
+        .with_appearance(&json!({"scheme":"dark","dark_theme":"iris"}))
+        .with_custom_themes(Some(saved_colors()));
+    let app = desktop_with_files(
+        None,
+        Some(dir.path()),
+        "codex/fixture".into(),
+        |_| panic!("unexpected catalog request"),
+        None,
+        services,
+        |_| panic!("unexpected turn"),
+    )
+    .unwrap();
+    let mut ui = Session::new(app, 1280., 740.);
+    assert_custom_chrome(&ui);
+    assert!(ui.input("draft", Input::Edit("Preview".into())));
+    assert_custom_chrome(&ui);
+}
+
+#[test]
+fn custom_theme_field_paints_editor_and_composer_as_one_surface() {
+    let ui = snapshot(json!({
+        "appearance":{"scheme":"dark"},
+        "custom_themes":{"dark":"ink","themes":[
+            {"bruhs-theme":1,"name":"Ink","modes":{"dark":{"surface":"#233653","field":"#253847"}}}
+        ]}
+    }));
+    let Control::Editor {
+        style: Some(style), ..
+    } = &ui.node("draft").unwrap().control
+    else {
+        panic!("expected styled composer")
+    };
+    let fill = Rgb::from_hex(0x253847);
+    assert_eq!(
+        style.fill,
+        Some(fill),
+        "native editor covers the custom field"
+    );
+    assert!(ui
+        .backgrounds()
+        .iter()
+        .any(|b| b.color == fill && b.radius == bruhs_ui::tokens::CHAT_COMPOSER_RADIUS - 1));
 }

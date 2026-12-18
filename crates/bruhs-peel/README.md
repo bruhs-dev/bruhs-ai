@@ -5,12 +5,15 @@ in memory. It never discovers workspace files, reads credentials or contacts
 providers. The two client executables use Peel by default. Both accept
 `--features gpui` to run the previous UI.
 
-The desktop client reads the built-in light and dark theme selections at
-launch. On Mac, System uses the application appearance at startup. Other
-desktop hosts currently use the dark preset for System. Reopen the client
-to pick up changes. The imported workspace reader keeps its own palette
-and defaults to dark Bruhs if the copy has no appearance. Use the GPUI
-fallback for custom palettes, contrast adjustments and live system changes.
+The desktop client reads saved presets and selected custom theme colors
+at launch. Each window resolves the surface, text and accent ramps, the
+sidebar background, and the composer field and ring. If the selected
+theme is invalid or lacks the active mode, the saved preset applies.
+On Mac, System uses the application appearance at startup. Other desktop
+hosts use dark for System. Reopen the client to pick up changes. An
+imported copy keeps its own palette. Use the GPUI fallback for theme
+editing, CSS, images, other component-specific colors, contrast adjustments
+and live system changes.
 
 ## Shared controls
 

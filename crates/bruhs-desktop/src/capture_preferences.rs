@@ -13,6 +13,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 pub struct Preferences {
     pub current_model: Option<String>,
     pub appearance: Option<serde_json::Value>,
+    pub custom_themes: Option<serde_json::Value>,
     pub maintenance: Option<Maintenance>,
     pub keybindings: Vec<bruhs_models::logic::keybindings::Keybinding>,
     pub keybinding_schema: u8,
@@ -120,11 +121,13 @@ mod tests {
         ] {
             let prefs: Preferences = serde_json::from_value(serde_json::json!({
                 "appearance": appearance,
+                "custom_themes": {"dark":"night","themes":[]},
                 "current_model": "claude-sonnet-4-6",
                 "dictation_prefs": {"destination": "compatible"}
             }))
             .unwrap();
             assert_eq!(prefs.appearance, Some(appearance));
+            assert_eq!(prefs.custom_themes.unwrap()["dark"], "night");
             assert_eq!(prefs.current_model.as_deref(), Some("claude-sonnet-4-6"));
             assert_eq!(
                 prefs.dictation_prefs.unwrap().destination,

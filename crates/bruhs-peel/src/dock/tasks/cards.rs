@@ -118,7 +118,7 @@ pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {
     let priority = match symbol {
         Some(_) => row([
             spacer(),
-            priority_bars(symbol, appearance::prose().palette, theme.window),
+            priority_bars(symbol, &appearance::prose().palette, theme.window),
             spacer(),
         ])
         .center_items()
@@ -150,7 +150,7 @@ fn layout(item: &Item, theme: Theme) -> View<()> {
     use appearance::overlay;
     let palette = appearance::prose().palette;
     let surface = overlay(theme.window, theme.surface, 72);
-    let bars = priority_bars(item.leading.as_deref(), palette, surface);
+    let bars = priority_bars(item.leading.as_deref(), &palette, surface);
     let title = label("title", item.label.as_ref()).control_style(ControlStyle {
         text: peel::TextStyle {
             size: 12,

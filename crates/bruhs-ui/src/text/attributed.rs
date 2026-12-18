@@ -5,7 +5,7 @@ use peel::{Font, Rgb, TextBuffer, TextStyle};
 
 #[derive(Clone, Copy)]
 pub struct Prose {
-    pub palette: &'static Palette,
+    pub palette: Palette,
     pub body: TextStyle,
     pub heading: Font,
     pub strong: Font,
@@ -168,7 +168,7 @@ mod tests {
 
     fn prose() -> Prose {
         Prose {
-            palette: ThemeFamily::Bruhs.palette(ThemeMode::Dark),
+            palette: *ThemeFamily::Bruhs.palette(ThemeMode::Dark),
             body: TextStyle::default(),
             heading: Font::Bold,
             strong: Font::Bold,
