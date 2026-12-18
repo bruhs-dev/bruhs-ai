@@ -33,16 +33,20 @@ mod limits {
     /// All files expanded. Largest: 34.0 MB.
     pub(super) const EXPANDED: u64 = 128 * 1024 * 1024;
     /// Expanded size per compressed byte. Highest: 25. 100 is the default
-    /// floor of Apache POI's `ZipSecureFile` (minimum inflate ratio 0.01).
+    /// floor of Apache POI's `ZipSecureFile` (minimum inflate ratio 0.01),
+    /// and like POI the check skips entries up to its 100 KB grace size,
+    /// which the total expanded limit already bounds.
     pub(super) const RATIO: u64 = 100;
+    pub(super) const RATIO_GRACE: u64 = 100 * 1024;
     /// Color themes in one package. Most: 652.
     pub(super) const THEMES: usize = 1_024;
     /// Theme files in one `include` chain. Longest: 4.
     pub(super) const INCLUDE_DEPTH: usize = 16;
     /// An installed theme is a converted copy kept in the user's library, so
     /// its license must allow copying, changing and passing on that copy
-    /// without attaching terms to it. These SPDX ids do. File-level copyleft
-    /// (MPL-2.0) and the GPL family attach terms to the converted file, and a
+    /// without copyleft terms on the converted file. These SPDX ids do; some
+    /// still ask that their notice travel with copies. File-level copyleft
+    /// (MPL-2.0) and the GPL family would govern the converted file, and a
     /// package that only points at a license file cannot be checked.
     pub(super) const LICENSES: &[&str] = &[
         "0BSD",

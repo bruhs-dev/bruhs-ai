@@ -225,8 +225,10 @@ fn measured_theme_packages_fit_and_larger_ones_are_refused() {
         .unwrap_err()
         .contains("too many themes"));
 
-    assert!(!inflates_too_far(100 * 1000, 1000));
-    assert!(inflates_too_far(100 * 1000 + 1, 1000));
+    assert!(!inflates_too_far(100 * 2000, 2000));
+    assert!(inflates_too_far(100 * 2000 + 1, 2000));
+    // Small entries sit within the grace size whatever their ratio.
+    assert!(!inflates_too_far(50 * 1024, 10));
 
     let directory = |entries: u16| {
         let mut bytes = vec![0u8; 64];

@@ -108,7 +108,7 @@ fn check_directory(bytes: &[u8]) -> Result<(), String> {
 }
 
 fn inflates_too_far(size: u64, compressed: u64) -> bool {
-    size > compressed.saturating_mul(limits::RATIO)
+    size > limits::RATIO_GRACE && size > compressed.saturating_mul(limits::RATIO)
 }
 
 pub(super) fn convert(ext: &Extension, bytes: &[u8]) -> Result<Vec<Arc<InstalledTheme>>, String> {
