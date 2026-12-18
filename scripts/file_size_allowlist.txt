@@ -1,7 +1,6 @@
 # Rust files over the size limit in scripts/architecture.py (1,000 lines, 1,500 for tests),
 # with the most lines each may have. A file may shrink but not grow; one within the limit
 # must leave the list. `python3 scripts/architecture.py --tighten` lowers the ceilings after a split.
-1039 crates/bruhs-capture/src/subdiarize.rs
 2355 crates/bruhs-core/src/agent.rs
 1158 crates/bruhs-core/src/agent/providers/headless.rs
 1334 crates/bruhs-core/src/agent/providers/headless/acp.rs
@@ -104,34 +103,19 @@
 1018 crates/bruhs-mobile/src/companion.rs
 1274 crates/bruhs-mobile/src/companion/render.rs
 2419 crates/bruhs-mobile/src/reader/service/tests.rs
-1205 crates/bruhs-models/src/agent_extensions.rs
-1523 crates/bruhs-models/src/apps/rules.rs
-1438 crates/bruhs-models/src/backup.rs
-1255 crates/bruhs-models/src/backup/paths.rs
-1136 crates/bruhs-models/src/coordination/board.rs
-2914 crates/bruhs-models/src/crew/access.rs
-1696 crates/bruhs-models/src/crew/apps.rs
-1954 crates/bruhs-models/src/crew/computer.rs
-1282 crates/bruhs-models/src/crew/room/page.rs
-1556 crates/bruhs-models/src/css_color.rs
-1054 crates/bruhs-models/src/delivery.rs
+1052 crates/bruhs-models/src/agent_extensions.rs
+1418 crates/bruhs-models/src/crew/access.rs
+1404 crates/bruhs-models/src/css_color.rs
 1175 crates/bruhs-models/src/diagram/layout.rs
 1084 crates/bruhs-models/src/diagram/mermaid.rs
-1293 crates/bruhs-models/src/logic/composer_text.rs
-1045 crates/bruhs-models/src/logic/keybindings.rs
-1021 crates/bruhs-models/src/logic/sidebar.rs
-1083 crates/bruhs-models/src/logic/usage_pools.rs
+1016 crates/bruhs-models/src/logic/composer_text.rs
 1054 crates/bruhs-models/src/meeting_suggestions.rs
-1575 crates/bruhs-models/src/models/automation.rs
-1005 crates/bruhs-models/src/qr.rs
-1088 crates/bruhs-models/src/runtime_models.rs
-2683 crates/bruhs-models/src/syntax.rs
-2702 crates/bruhs-models/src/tex_math.rs
-1376 crates/bruhs-models/src/thread_link.rs
+1279 crates/bruhs-models/src/models/automation.rs
+2664 crates/bruhs-models/src/syntax.rs
+2637 crates/bruhs-models/src/tex_math.rs
 1022 crates/bruhs-models/src/toml.rs
 1643 crates/bruhs-models/src/updates.rs
-2266 crates/bruhs-models/src/vault.rs
-1198 crates/bruhs-models/src/vault/form.rs
+1215 crates/bruhs-models/src/vault.rs
 1020 crates/bruhs-os/src/temp.rs
 2781 crates/bruhs-peel/examples/appkit.rs
 1434 crates/bruhs-peel/examples/appkit/dock.rs
@@ -151,10 +135,10 @@
 2602 crates/bruhs-peel/src/workspace_copy.rs
 1764 crates/bruhs-peel/tests/dock.rs
 1008 crates/bruhs-server/src/main.rs
-2115 crates/bruhs-server/src/routes/coordination.rs
-2932 crates/bruhs-server/src/service.rs
-1677 crates/bruhs-ui/src/dropdown.rs
-1864 crates/bruhs-ui/src/input/state.rs
+1401 crates/bruhs-server/src/service.rs
+1526 crates/bruhs-server/src/service/tests.rs
+1217 crates/bruhs-ui/src/dropdown.rs
+1840 crates/bruhs-ui/src/input/state.rs
 1051 crates/bruhs-ui/src/input/view.rs
 1020 crates/peel/src/linux/controls.rs
 1168 crates/peel/src/list.rs
