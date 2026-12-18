@@ -7,13 +7,16 @@ providers. The two client executables use Peel by default. Both accept
 
 The desktop client reads saved presets and selected custom theme colors
 at launch. Each window resolves the surface, text and accent ramps, the
-sidebar background, and the composer field and ring. If the selected
-theme is invalid or lacks the active mode, the saved preset applies.
+sidebar background, Settings section labels and selection, and the field,
+placeholder and ring colors. On macOS the composer and ordinary inputs
+use native editing with contrast checks for text, hints and the caret.
+If the selected theme is invalid or lacks the active mode, the saved
+preset applies.
 On Mac, System uses the application appearance at startup. Other desktop
 hosts use dark for System. Reopen the client to pick up changes. An
 imported copy keeps its own palette. Use the GPUI fallback for theme
-editing, CSS, images, other component-specific colors, contrast adjustments
-and live system changes.
+editing, CSS, images, other component-specific colors, manual contrast
+adjustments and live system changes.
 
 ## Shared controls
 
@@ -1092,6 +1095,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --question-preview` | Opens the same project preview in both apps and returns to the form before answering |
 | `python3 scripts/peel_ios_pair.py --approval` | Checks review text and both buttons in each client, then denies the synthetic request in Peel |
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
+| `python3 scripts/peel_appkit.py --fields target/field-pairs` | Checks a light input in a dark theme with native and drawn buttons. Captures the composer and Settings search and verifies their text, hints, caret, labels, focus, emoji selection and undo. |
 | `python3 scripts/peel_appkit.py --dock [CAPTURES]` | Runs the same synthetic workspace through native and drawn buttons. Checks code language selection and undo, task modes, keyboard and draft selection, calendar scrolling and gestures, settings, archive recovery and meeting notes. Supply a directory to save composer and picker screenshots. |
 | `python3 scripts/peel_appkit.py --reference target/control-pairs` | Compares native buttons, full CPU frames and drawn buttons in a Mac window. Saves six light and dark states for each path. See `report.json` for CPU frames and `drawn-report.json` for the window. Add `--require-match` to fail on differences beyond the perceptual limits. |
 | `python3 scripts/peel_ios_pair.py --tasks` | Checks owner and guest task access, interrupted delivery, fallback and upgrade using a local synthetic task host |

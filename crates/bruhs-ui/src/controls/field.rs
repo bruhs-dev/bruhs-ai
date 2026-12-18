@@ -1,0 +1,77 @@
+use super::overlay;
+use crate::tokens::{Palette, ThemeMode, APP_INPUT_TEXT_SIZE};
+use bruhs_models::theme::color::Rgb as Color;
+use peel::{ControlStyle, Rgb, TextStyle};
+
+/// Resolved once per surface so editing does not repeat contrast calculations.
+#[derive(Clone, Copy, Debug)]
+pub struct FieldColors {
+    pub fill: Rgb,
+    pub border: Rgb,
+    pub value: Rgb,
+    pub action: Rgb,
+    pub placeholder: Rgb,
+    pub caret: Rgb,
+}
+
+impl FieldColors {
+    pub fn surface(background: Rgb, mode: ThemeMode) -> Rgb {
+        overlay(background, Self::ink(mode), 5)
+    }
+
+    fn ink(mode: ThemeMode) -> Rgb {
+        match mode {
+            ThemeMode::Dark => Rgb(255, 255, 255),
+            ThemeMode::Light => Rgb(0, 0, 0),
+        }
+    }
+
+    pub fn resolve(
+        palette: &Palette,
+        mode: ThemeMode,
+        fill: Rgb,
+        value: Rgb,
+        placeholder: Option<Rgb>,
+        border: Option<Rgb>,
+    ) -> Self {
+        let readable = |ink, minimum| readable(ink, fill, minimum);
+        Self {
+            fill,
+            border: border.unwrap_or_else(|| overlay(fill, Self::ink(mode), 10)),
+            value: readable(value, 4.5),
+            action: readable(Rgb::from_hex(palette.text[3]), 4.5),
+            placeholder: readable(
+                placeholder.unwrap_or_else(|| Rgb::from_hex(palette.text[4])),
+                4.5,
+            ),
+            caret: readable(Rgb::from_hex(palette.accent[3]), 3.),
+        }
+    }
+
+    pub fn style(self, text: TextStyle, multiline: bool) -> ControlStyle {
+        ControlStyle {
+            text: TextStyle {
+                foreground: Some(self.value),
+                size: APP_INPUT_TEXT_SIZE,
+                ..text
+            },
+            placeholder: Some(self.placeholder),
+            caret: Some(self.caret),
+            fill: Some(self.fill),
+            border: Some(self.border),
+            radius: 8,
+            text_padding: Some((10, if multiline { 8 } else { 4 })),
+            ..Default::default()
+        }
+    }
+}
+
+pub(super) fn readable(ink: Rgb, fill: Rgb, minimum: f64) -> Rgb {
+    let color = |Rgb(r, g, b)| Color::from_rgba8([r, g, b, 255]);
+    let background = color(fill);
+    if color(ink).contrast(background) >= minimum {
+        ink
+    } else {
+        Rgb::from_hex(background.readable_ink().to_hex())
+    }
+}

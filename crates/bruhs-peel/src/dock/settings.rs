@@ -271,29 +271,38 @@ impl Settings {
                 );
             }
         } else {
+            let palette = appearance::prose().palette;
             let link = |key, name, path, id, active| {
-                let mut item = button(key, name, edit(Edit::Section(id)))
+                let item = button(key, name, edit(Edit::Section(id)))
                     .height(36)
                     .focus_group("settings-sections");
-                if rail {
-                    item = item.width(112).icon(appearance::icon(path, "").bytes);
+                let mut style = ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: Some(peel::Rgb::from_hex(
+                            palette.text[if active { 0 } else { 3 }],
+                        )),
+                        ..theme.body
+                    },
+                    ..Default::default()
+                };
+                let icon = appearance::icon(path, "").bytes;
+                let item = if rail {
+                    item.width(112).icon(icon)
                 } else {
-                    item = item.control_style(ControlStyle {
-                        text: theme.body,
-                        leading: true,
-                        svg: Some(appearance::icon(path, "").bytes),
-                        svg_size: Some(16),
-                        svg_spacing: 6,
-                        text_padding: Some((10, 0)),
-                        ..Default::default()
-                    });
+                    style.leading = true;
+                    style.svg = Some(icon);
+                    style.svg_size = Some(16);
+                    style.svg_spacing = 6;
+                    style.text_padding = Some((10, 0));
+                    item
                 }
-                item.background(if active {
-                    theme.selection
+                .control_style(style);
+                if active {
+                    item.background(appearance::sidebar_selection())
+                        .corner_radius(8)
                 } else {
-                    theme.surface
-                })
-                .corner_radius(8)
+                    item
+                }
             };
             content.push(link(
                 "settings-appearance",
@@ -316,7 +325,7 @@ impl Settings {
             ));
             let group = |key, title: &'static str| {
                 label(key, title).height(30).control_style(ControlStyle {
-                    text: theme.secondary,
+                    text: appearance::sidebar_label(),
                     ..Default::default()
                 })
             };
@@ -363,7 +372,7 @@ impl Settings {
         let header = header.height(44).padding_xy(8, 7);
         column([header, column(content).padding(8).center_items().gap(4)])
             .gap(0)
-            .background(theme.surface)
+            .background(appearance::sidebar())
     }
 }
 
@@ -775,6 +784,81 @@ mod tests {
         assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
         assert!(ui.node("width-comfortable").is_some());
         ui
+    }
+
+    #[test]
+    fn settings_sidebar_roles_follow_the_active_section_across_layouts() {
+        use peel::{Control, Rgb};
+
+        let workspace = serde_json::json!({
+            "threads":[{"id":"a","title":"One","project_name":"","messages":[]}],
+            "appearance":{"scheme":"dark"},
+            "custom_themes":{"dark":"lake","themes":[{
+                "bruhs-theme":1, "name":"Lake", "modes":{"dark":{
+                    "sidebar":"#112233", "sidebar-selection":"#274465", "sidebar-label":"#bde2ff",
+                    "text":"#ffffff", "text-secondary":"#accadd"
+                }}
+            }]}
+        });
+        let model = crate::snapshot::decode(
+            &serde_json::to_vec(&workspace).unwrap(),
+            bruhs_models::EpochMs::now(),
+        )
+        .unwrap();
+        let mut ui = Session::new(model, 1100., 720.);
+        assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+        let check = |ui: &Session<Sidebar>, active, headings| {
+            let dialog = ui.dialog_bounds().unwrap();
+            assert!(
+                ui.backgrounds().iter().any(|fill| {
+                    fill.bounds.x == dialog.x
+                        && fill.bounds.height == dialog.height
+                        && fill.color == Rgb::from_hex(0x112233)
+                }),
+                "Settings ignored the custom sidebar background"
+            );
+            let selected = ui.node(active).unwrap().bounds;
+            let mut fills = ui
+                .backgrounds()
+                .iter()
+                .filter(|fill| fill.color == Rgb::from_hex(0x274465));
+            assert_eq!(fills.next().map(|fill| fill.bounds), Some(selected));
+            assert!(fills.next().is_none());
+            for key in ["settings-appearance", keyboard::LINK] {
+                let Control::Button {
+                    style: Some(style), ..
+                } = &ui.node(key).unwrap().control
+                else {
+                    panic!("expected a styled settings action")
+                };
+                let ink = if key == active { 0xffffff } else { 0xaccadd };
+                assert_eq!(style.text.foreground, Some(Rgb::from_hex(ink)));
+            }
+            for key in ["settings-connections", "settings-application"] {
+                if headings {
+                    let Control::Label {
+                        style: Some(style), ..
+                    } = &ui.node(key).unwrap().control
+                    else {
+                        panic!("expected a styled section heading")
+                    };
+                    assert_eq!(style.text.foreground, Some(Rgb::from_hex(0xbde2ff)));
+                } else {
+                    assert!(ui.node(key).is_none());
+                }
+            }
+        };
+        check(&ui, "settings-appearance", true);
+        assert!(ui.input(keyboard::LINK, Input::Activate));
+        check(&ui, keyboard::LINK, true);
+        ui.resize(650., 720.);
+        check(&ui, keyboard::LINK, false);
+        assert!(ui.input(SHOW, Input::Activate));
+        assert_eq!(ui.take_focus(), Some(SEARCH));
+        check(&ui, keyboard::LINK, true);
+        assert!(ui.input(SEARCH, Input::Cancel));
+        assert_eq!(ui.take_focus(), Some(SHOW));
+        check(&ui, keyboard::LINK, false);
     }
 
     #[test]

@@ -28,15 +28,13 @@ impl Sidebar {
         };
         let title = selection.label();
         let mut text = appearance::theme().secondary;
-        let mark: Option<&'static [u8]> = match AgentProvider::for_model(&selection.id) {
-            AgentProvider::Claude => {
-                if cfg!(target_os = "macos") {
-                    text.foreground = None;
-                }
-                Some(include_bytes!(
-                    "../../../bruhs-desktop/assets/logos/claude.svg"
-                ))
-            }
+        text.foreground = Some(appearance::composer().action);
+        let provider = AgentProvider::for_model(&selection.id);
+        let original = cfg!(target_os = "macos") && provider == AgentProvider::Claude;
+        let mark: Option<&'static [u8]> = match provider {
+            AgentProvider::Claude => Some(include_bytes!(
+                "../../../bruhs-desktop/assets/logos/claude.svg"
+            )),
             AgentProvider::Codex => Some(include_bytes!(
                 "../../../bruhs-desktop/assets/logos/openai.svg"
             )),
@@ -51,11 +49,7 @@ impl Sidebar {
         let label_width =
             |label: &str| 8 * u16::try_from(label.chars().take(20).count()).expect("bounded");
         let width = if fitted {
-            let icon = if text.foreground.is_none() {
-                text.size
-            } else {
-                16
-            };
+            let icon = if original { text.size } else { 16 };
             (icon + 6 + label_width(caption)).clamp(44, width)
         } else {
             width
@@ -75,6 +69,7 @@ impl Sidebar {
             .control_style(ControlStyle {
                 text,
                 svg: mark,
+                preserve_svg_color: original,
                 icon_only,
                 accessibility_label: Some(format!("Change model, {title}")),
                 ..Default::default()
@@ -89,7 +84,7 @@ impl Sidebar {
                     .width(effort_width)
                     .height(height)
                     .control_style(ControlStyle {
-                        text: appearance::theme().secondary,
+                        text,
                         accessibility_label: Some(format!("Change reasoning effort, {effort}")),
                         ..Default::default()
                     }),

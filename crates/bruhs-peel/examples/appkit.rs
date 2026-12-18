@@ -14,6 +14,9 @@ mod chrome;
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
+#[path = "appkit/fields.rs"]
+mod fields;
+#[cfg(target_os = "macos")]
 #[path = "appkit/folders.rs"]
 mod folders;
 #[cfg(target_os = "macos")]
@@ -94,6 +97,7 @@ fn main() -> std::io::Result<()> {
                     args.next().is_some_and(|s| s == "--fullscreen"),
                 )
             }
+            Some("--fields") => return fields::run(args.next().expect("capture directory").into()),
             Some("--dock") => return dock::run(args.next().map(Into::into)),
             Some("--boards") => return boards::run(),
             Some("--preview") => return preview::run(true),

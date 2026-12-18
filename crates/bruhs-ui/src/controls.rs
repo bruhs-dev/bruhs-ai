@@ -1,5 +1,7 @@
 //! Shared Bruhs controls for Peel. The caller owns actions and selection.
 
+mod field;
+pub use field::FieldColors;
 mod language_picker;
 pub use language_picker::LanguagePicker;
 
@@ -33,7 +35,10 @@ impl Controls {
         let ink = Rgb::from_hex(p.text[0]);
         let (foreground, fill, border) = match variant {
             ButtonStyle::Ghost => (ink, None, None),
-            ButtonStyle::Outline => (ink, None, Some(overlay(surface, ink, 15))),
+            ButtonStyle::Outline => {
+                let ink = field::readable(ink, surface, 4.5);
+                (ink, None, Some(overlay(surface, ink, 15)))
+            }
             ButtonStyle::Soft => {
                 let tint = overlay(
                     surface,

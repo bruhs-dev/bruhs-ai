@@ -267,3 +267,130 @@ fn custom_theme_field_paints_editor_and_composer_as_one_surface() {
         .iter()
         .any(|b| b.color == fill && b.radius == bruhs_ui::tokens::CHAT_COMPOSER_RADIUS - 1));
 }
+
+#[test]
+fn custom_theme_inputs_share_a_readable_field_across_settings_and_tasks() {
+    let mut ui = snapshot(json!({
+        "appearance":{"scheme":"dark"},
+        "custom_themes":{"dark":"paper","themes":[
+            {"bruhs-theme":1,"name":"Paper","modes":{"dark":{
+                "field":"#fffdfc","text-body":"#efefef","text":"#fefefe",
+                "ring":"#795533","field-placeholder":"#444455"
+            }}}
+        ]}
+    }));
+    let check = |ui: &Session<_>, key| {
+        let style = match &ui.node(key).unwrap().control {
+            Control::Field { style, .. } => style.as_deref(),
+            Control::Editor { style, .. } => style.as_deref(),
+            _ => panic!("expected an editable field"),
+        }
+        .expect("input ignored custom field colors");
+        assert_eq!(style.fill, Some(Rgb::from_hex(0xfffdfc)), "{key}");
+        assert_eq!(
+            style.text.foreground,
+            Some(Rgb::from_hex(0)),
+            "unreadable {key}"
+        );
+    };
+    assert!(ui.input("settings", Input::Activate));
+    check(&ui, "settings-search");
+    assert!(ui.input("settings-keyboard", Input::Activate));
+    check(&ui, "keyboard-search");
+    assert!(ui.input("settings-close", Input::Activate));
+    check(&ui, "draft");
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    check(&ui, "task-title");
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+    for key in ["task-detail-title", "task-body", "task-detail-due"] {
+        check(&ui, key);
+    }
+}
+
+#[test]
+fn custom_theme_composer_actions_stay_legible_on_a_light_field_in_dark_mode() {
+    let mut ui = snapshot(json!({
+        "appearance":{"scheme":"dark"},
+        "custom_themes":{"dark":"snow","themes":[
+            {"bruhs-theme":1,"name":"Snow","modes":{"dark":{
+                "field":"white","text":"white","text-body":"white",
+                "text-secondary":"white","text-tertiary":"white"
+            }}}
+        ]}
+    }));
+    assert!(ui.input("draft", Input::Edit("```sh\npwd\n```".into())));
+    for key in ["stash", "model", "effort", "draft-language"] {
+        let Control::Button {
+            style: Some(style), ..
+        } = &ui.node(key).unwrap().control
+        else {
+            panic!("expected a styled action")
+        };
+        assert_eq!(
+            style.text.foreground,
+            Some(Rgb::from_hex(0)),
+            "unreadable composer action {key}"
+        );
+    }
+}
+
+#[test]
+fn task_fields_composite_over_the_panel_instead_of_the_canvas() {
+    let mut ui = snapshot(json!({"appearance":{"scheme":"dark"}}));
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    let check = |ui: &Session<_>, key| {
+        let fill = match &ui.node(key).unwrap().control {
+            Control::Field { style, .. } | Control::Editor { style, .. } => {
+                style.as_ref().and_then(|style| style.fill)
+            }
+            _ => panic!("expected a task field"),
+        };
+        assert_eq!(
+            fill,
+            Some(Rgb(40, 37, 34)),
+            "task field did not composite over the panel: {key}"
+        );
+    };
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+    for key in [
+        "task-body",
+        "task-detail-title",
+        "task-detail-due",
+        "task-cycle",
+        "task-waiting-on",
+    ] {
+        check(&ui, key);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn saved_prompt_count_remains_visible_on_a_light_composer() {
+    let mut ui = snapshot(json!({
+        "appearance":{"scheme":"dark"},
+        "custom_themes":{"dark":"snow","themes":[
+            {"bruhs-theme":1,"name":"Snow","modes":{"dark":{
+                "field":"white","text":"white","text-body":"white"
+            }}}
+        ]}
+    }));
+    assert!(ui.input("draft", Input::Edit("Review the changes".into())));
+    assert!(ui.shortcut(peel::Shortcut::character('s', false, false), Some("draft")));
+    let Control::Label { style, text, .. } = &ui.node("stash-count").unwrap().control else {
+        panic!("expected saved prompt count")
+    };
+    assert_eq!(text.as_str(), "1");
+    assert_eq!(
+        style.as_deref().and_then(|s| s.text.foreground),
+        Some(Rgb(0, 0, 0)),
+        "unreadable saved prompt count"
+    );
+}

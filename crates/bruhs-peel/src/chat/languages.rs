@@ -107,7 +107,7 @@ impl State {
                 &title,
                 action(Event::Open(None)),
                 ButtonStyle::Outline,
-                controls.theme.surface,
+                appearance::composer().fill,
             )
             .on_editor_selection("draft", |range| action(Event::Open(Some(range))))
             .width(width)

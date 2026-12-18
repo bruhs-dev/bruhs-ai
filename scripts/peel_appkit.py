@@ -41,12 +41,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Meetings, Life and license browsing with synthetic data")
     parser.add_argument("--boards", action="store_true", help="Exercise native whiteboard gestures and keyboard editing")
+    parser.add_argument("--fields", type=Path, metavar="CAPTURES", help="Check custom fields, focus and undo with native and drawn buttons")
     parser.add_argument("--dock", nargs="?", const=True, type=Path, metavar="CAPTURES", help="Exercise the workspace with native and drawn buttons and optionally save composer captures")
     parser.add_argument("--preview", action="store_true", help="Exercise the preview with an isolated loopback page")
     parser.add_argument("--hybrid", action="store_true", help="Require the Metal compositor in the whiteboard probe")
     parser.add_argument("--reference", type=Path, help="Compare CPU and native Bruhs controls and save paired PNGs")
     parser.add_argument("--require-match", action="store_true", help="Fail when a control pair exceeds the perceptual limits")
     options = parser.parse_args()
+    if options.fields and (options.library or options.boards or options.preview or options.reference or options.hybrid or options.dock):
+        parser.error("--fields needs a separate run")
     if options.dock and (options.library or options.boards or options.preview or options.reference or options.hybrid):
         parser.error("--dock needs a separate run")
     if options.require_match and not options.reference:
@@ -65,6 +68,9 @@ def main():
         ("--licenses", "AppKit license browser passed"),
     ] if library else [("--boards", "AppKit whiteboards passed")] if options.boards else [("--preview", "AppKit preview passed")] if options.preview else [("--sharing-frontmost", "AppKit phone access passed")]
     features = []
+    if options.fields:
+        probes = [(name, "AppKit field colors, selection and undo passed")
+                  for name in ("--fields", "--drawn-fields")]
     if options.dock:
         probes = [("--dock", "AppKit dock passed"), ("--drawn-dock", "AppKit dock passed")]
     if options.reference:
@@ -96,13 +102,14 @@ def main():
         for option, marker in probes:
             stdout, stderr = root / f"{option}.out", root / f"{option}.err"
             renderer = ["--env", "PEEL_RENDERER=hybrid"] if options.hybrid else []
-            if options.reference or options.dock:
+            if options.reference or options.dock or options.fields:
                 backend = "reference" if option.startswith("--drawn-") else "native"
                 renderer = ["--env", f"PEEL_RENDERER={backend}"]
             args = [str(options.reference.resolve() / option.rsplit("-", 1)[1])] if options.reference else []
-            if isinstance(options.dock, Path):
-                args = [str(options.dock.resolve() / backend)]
-            action = "--dock" if options.dock else option
+            captures = options.fields or options.dock
+            if isinstance(captures, Path):
+                args = [str(captures.resolve() / backend)]
+            action = option.replace("--drawn-", "--") if captures else option
             subprocess.run(["open", "-nW", *renderer, "--stdout", stdout, "--stderr", stderr,
                             app, "--args", action, *args], check=True, timeout=60 if options.dock else 30)
             if marker not in stdout.read_text():

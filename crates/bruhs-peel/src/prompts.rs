@@ -173,7 +173,15 @@ impl Sidebar {
         let short = !cfg!(target_os = "macos")
             && pane_width - f64::from(mic_width) < if attach { 464. } else { 420. };
         let title = format!("Saved prompts ({count})");
-        let trigger = button(
+        let footer_text = || peel::TextStyle {
+            foreground: Some(crate::appearance::composer().action),
+            ..crate::appearance::small_action()
+        };
+        let mut trigger_style = peel::ControlStyle {
+            text: footer_text(),
+            ..Default::default()
+        };
+        let mut trigger = button(
             "stash",
             if short {
                 "Saved".to_owned()
@@ -181,17 +189,19 @@ impl Sidebar {
                 title.clone()
             },
             Action::Prompt(action),
-        )
-        .control_style(peel::ControlStyle {
-            accessibility_label: Some(title),
-            ..Default::default()
-        });
-        let footer_text = || peel::TextStyle {
-            foreground: Some(peel::Rgb::from_hex(
-                crate::appearance::prose().palette.text[3],
-            )),
-            ..crate::appearance::small_action()
-        };
+        );
+        trigger_style.accessibility_label = Some(title);
+        if cfg!(target_os = "macos") {
+            let bookmark = crate::appearance::icon(crate::icons::BOOKMARK, "").bytes;
+            if native_files {
+                trigger_style.svg = Some(bookmark);
+                trigger_style.svg_size = Some(12);
+                trigger_style.icon_only = true;
+            } else {
+                trigger = trigger.icon(bookmark);
+            }
+        }
+        let trigger = trigger.control_style(trigger_style);
         let mut controls = vec![spacer().width(if native_files { 12 } else { 11 })];
         if attach {
             let title = if cfg!(target_os = "macos") {
@@ -232,18 +242,6 @@ impl Sidebar {
         }
         let left;
         if cfg!(target_os = "macos") {
-            let bookmark = crate::appearance::icon(crate::icons::BOOKMARK, "").bytes;
-            let trigger = if native_files {
-                trigger.control_style(peel::ControlStyle {
-                    text: footer_text(),
-                    svg: Some(bookmark),
-                    svg_size: Some(12),
-                    icon_only: true,
-                    ..Default::default()
-                })
-            } else {
-                trigger.icon(bookmark)
-            };
             let (width, chip_height) = if native_files && !compact {
                 (30, 24)
             } else {
@@ -251,7 +249,14 @@ impl Sidebar {
             };
             controls.push(trigger.width(width).height(chip_height));
             if count > 0 && pane_width - f64::from(file_width + mic_width) >= 350. {
-                controls.push(label("stash-count", count.to_string()).width(48));
+                controls.push(
+                    label("stash-count", count.to_string())
+                        .width(48)
+                        .control_style(peel::ControlStyle {
+                            text: footer_text(),
+                            ..Default::default()
+                        }),
+                );
                 left = width + 48;
             } else {
                 left = width;

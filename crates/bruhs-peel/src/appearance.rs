@@ -1,4 +1,5 @@
 use bruhs_ui::{
+    controls::FieldColors,
     text::Prose,
     tokens::{Palette, ThemeFamily, ThemeMode},
 };
@@ -16,12 +17,48 @@ pub(crate) struct Desktop {
     mode: ThemeMode,
     palette: Palette,
     sidebar: Option<Rgb>,
-    field: Option<Rgb>,
-    ring: Option<Rgb>,
+    sidebar_label: Option<Rgb>,
+    sidebar_selection: Option<Rgb>,
+    fields: FieldRoles,
+    composer: FieldColors,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FieldRoles {
+    fill: Option<[u8; 4]>,
+    placeholder: Option<[u8; 4]>,
+    ring: Option<[u8; 4]>,
+}
+
+fn composite(rgba: [u8; 4], Rgb(r, g, b): Rgb) -> Rgb {
+    Rgb::from_hex(bruhs_models::theme::color::composite(
+        rgba,
+        u32::from_be_bytes([0, r, g, b]),
+    ))
+}
+
+impl FieldRoles {
+    fn resolve(
+        self,
+        palette: &Palette,
+        mode: ThemeMode,
+        fill: Rgb,
+        value: u32,
+        ring: Option<Rgb>,
+    ) -> FieldColors {
+        FieldColors::resolve(
+            palette,
+            mode,
+            fill,
+            Rgb::from_hex(value),
+            self.placeholder.map(|rgba| composite(rgba, fill)),
+            self.ring.map(|rgba| composite(rgba, fill)).or(ring),
+        )
+    }
 }
 
 thread_local! {
-    static CURRENT: Cell<Desktop> = const { Cell::new(Desktop::builtin(ThemeMode::Dark, ThemeFamily::Bruhs)) };
+    static CURRENT: Cell<Desktop> = Cell::new(Desktop::default());
 }
 
 impl Default for Desktop {
@@ -31,18 +68,48 @@ impl Default for Desktop {
 }
 
 impl Desktop {
-    const fn builtin(mode: ThemeMode, family: ThemeFamily) -> Self {
+    fn builtin(mode: ThemeMode, family: ThemeFamily) -> Self {
+        Self::resolve(mode, *family.palette(mode), &Default::default())
+    }
+
+    fn resolve(
+        mode: ThemeMode,
+        palette: Palette,
+        roles: &std::collections::BTreeMap<bruhs_models::theme::Role, [u8; 4]>,
+    ) -> Self {
+        use bruhs_models::theme::{color::composite, Role};
+        let color = |role, background| roles.get(&role).map(|&rgba| composite(rgba, background));
+        let canvas = palette.surface[0];
+        let sidebar = color(Role::Sidebar, canvas);
+        let rail = sidebar.unwrap_or(palette.surface[1]);
+        let fields = FieldRoles {
+            fill: roles.get(&Role::Field).copied(),
+            placeholder: roles.get(&Role::FieldPlaceholder).copied(),
+            ring: roles.get(&Role::Ring).copied(),
+        };
+        let draft = Rgb::from_hex(color(Role::Field, canvas).unwrap_or(palette.surface[1]));
+        let ring = overlay(
+            draft,
+            if mode == ThemeMode::Dark {
+                Rgb(255, 255, 255)
+            } else {
+                Rgb(0, 0, 0)
+            },
+            bruhs_ui::tokens::CHAT_COMPOSER_RING_PERCENT,
+        );
         Self {
             mode,
-            palette: *family.palette(mode),
-            sidebar: None,
-            field: None,
-            ring: None,
+            palette,
+            sidebar: sidebar.map(Rgb::from_hex),
+            sidebar_label: color(Role::SidebarLabel, rail).map(Rgb::from_hex),
+            sidebar_selection: color(Role::SidebarSelection, rail).map(Rgb::from_hex),
+            fields,
+            composer: fields.resolve(&palette, mode, draft, palette.text[1], Some(ring)),
         }
     }
 
-    pub(crate) fn with_custom_themes(mut self, library: Option<serde_json::Value>) -> Self {
-        use bruhs_models::theme::{self, Mode, Role};
+    pub(crate) fn with_custom_themes(self, library: Option<serde_json::Value>) -> Self {
+        use bruhs_models::theme::{self, Mode};
         let Some(serde_json::Value::Object(mut library)) = library else {
             return self;
         };
@@ -69,16 +136,11 @@ impl Desktop {
             return self;
         };
         let roles = theme::parse_tokens(tokens);
-        self.palette = theme::resolve(&roles, &reference(mode)).into();
-        let color = |role, background| {
-            roles
-                .get(&role)
-                .map(|&rgba| Rgb::from_hex(theme::color::composite(rgba, background)))
-        };
-        self.sidebar = color(Role::Sidebar, self.palette.surface[0]);
-        self.field = color(Role::Field, self.palette.surface[1]);
-        self.ring = color(Role::Ring, self.palette.surface[1]);
-        self
+        Self::resolve(
+            self.mode,
+            theme::resolve(&roles, &reference(mode)).into(),
+            &roles,
+        )
     }
 
     pub(crate) fn from_saved(value: &serde_json::Value) -> Self {
@@ -144,19 +206,42 @@ pub(crate) fn sidebar() -> Rgb {
         .unwrap_or_else(|| Rgb::from_hex(colors.palette.surface[1]))
 }
 
-pub(crate) fn composer() -> (Rgb, Rgb) {
+pub(crate) fn sidebar_label() -> TextStyle {
+    let secondary = theme().secondary;
+    TextStyle {
+        foreground: CURRENT.get().sidebar_label.or(secondary.foreground),
+        ..secondary
+    }
+}
+
+pub(crate) fn sidebar_selection() -> Rgb {
+    CURRENT
+        .get()
+        .sidebar_selection
+        .unwrap_or_else(|| theme().selection)
+}
+
+pub(crate) fn composer() -> FieldColors {
+    CURRENT.get().composer
+}
+
+pub(crate) fn field_style(multiline: bool, background: Option<Rgb>) -> peel::ControlStyle {
     let colors = CURRENT.get();
-    let surface = colors
-        .field
-        .unwrap_or_else(|| Rgb::from_hex(colors.palette.surface[1]));
-    let ring = colors.ring.unwrap_or_else(|| {
-        overlay(
-            surface,
-            Rgb(255, 255, 255),
-            bruhs_ui::tokens::CHAT_COMPOSER_RING_PERCENT,
+    let base = background.unwrap_or_else(|| Rgb::from_hex(colors.palette.surface[0]));
+    let fill = colors.fields.fill.map_or_else(
+        || FieldColors::surface(base, colors.mode),
+        |rgba| composite(rgba, base),
+    );
+    colors
+        .fields
+        .resolve(
+            &colors.palette,
+            colors.mode,
+            fill,
+            colors.palette.text[0],
+            None,
         )
-    });
-    (surface, ring)
+        .style(prose().body, multiline)
 }
 
 fn themed_prose(palette: Palette) -> Prose {

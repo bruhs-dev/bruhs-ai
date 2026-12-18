@@ -562,10 +562,7 @@ fn check(folder: Option<&std::path::Path>) {
     let description = control(&window, "task-body")
         .downcast::<NSTextView>()
         .expect("task description");
-    let surface = bruhs_ui::tokens::ThemeFamily::Bruhs
-        .palette(bruhs_ui::tokens::ThemeMode::Dark)
-        .surface[2];
-    let peel::Rgb(r, g, b) = peel::Rgb::from_hex(surface);
+    let peel::Rgb(r, g, b) = peel::Rgb(40, 37, 34);
     let fill = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(
         f64::from(r) / 255.,
         f64::from(g) / 255.,

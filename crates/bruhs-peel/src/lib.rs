@@ -1054,6 +1054,11 @@ impl App for Sidebar {
         })
     }
 
+    fn input_style(&self, multiline: bool, background: Option<peel::Rgb>) -> Option<ControlStyle> {
+        let _appearance = self.appearance.enter();
+        Some(appearance::field_style(multiline, background))
+    }
+
     fn scrollbar_style(&self) -> Option<peel::ScrollbarStyle> {
         let _appearance = self.appearance.enter();
         let palette = appearance::prose().palette;
@@ -1100,7 +1105,9 @@ impl App for Sidebar {
             return self.agenda_view(compact, bounds);
         }
         let current = &self.threads[&self.current];
-        let (surface, ring) = appearance::composer();
+        let composer = appearance::composer();
+        let surface = composer.fill;
+        let ring = composer.border;
         let radius = tokens::CHAT_COMPOSER_RADIUS;
         let inset = tokens::CHAT_COMPOSER_INPUT_INSET - 1;
         let input = editor(
@@ -1113,7 +1120,10 @@ impl App for Sidebar {
         .control_style(ControlStyle {
             radius: radius - 1,
             fill: Some(surface),
+            placeholder: Some(composer.placeholder),
+            caret: Some(composer.caret),
             text: TextStyle {
+                foreground: Some(composer.value),
                 font: appearance::prose().code,
                 size: tokens::APP_INPUT_TEXT_SIZE,
                 ..appearance::theme().body

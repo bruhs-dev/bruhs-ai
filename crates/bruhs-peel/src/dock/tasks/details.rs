@@ -93,15 +93,10 @@ impl Board {
         let prose = appearance::prose();
         let fill = Rgb::from_hex(prose.palette.surface[2]);
         let field_height = if stacked { 30 } else { 32 };
-        let field = |padding| ControlStyle {
-            text: TextStyle {
-                font: prose.code,
-                size: APP_INPUT_TEXT_SIZE,
-                ..theme.body
-            },
-            fill: Some(fill),
-            text_padding: Some((10, padding)),
-            ..appearance::outline(&theme, fill)
+        let field = |multiline| {
+            let mut style = appearance::field_style(multiline, Some(theme.surface));
+            style.text.font = prose.code;
+            style
         };
         let caption = |key: Key, text: &str| {
             label(key, text).height(18).control_style(ControlStyle {
@@ -185,7 +180,7 @@ impl Board {
                 change(Change::Title(s))
             })
             .height(field_height)
-            .control_style(field(5))
+            .control_style(field(false))
             .on_cancel(change(Change::Close)),
         );
         if !stacked {
@@ -200,7 +195,7 @@ impl Board {
                 |s| change(Change::Description(s)),
             )
             .flex_basis(54)
-            .control_style(field(8)),
+            .control_style(field(true)),
         );
         let mut meta = vec![self
             .projects
@@ -214,7 +209,7 @@ impl Board {
                 |s| change(Change::Due(s)),
             )
             .height(field_height)
-            .control_style(field(5))
+            .control_style(field(false))
             .on_cancel(change(Change::Close)),
         );
         body.push(row(meta).height(field_height).center_items().gap(6));
