@@ -33,6 +33,9 @@ use bruhs_models::{
     EpochMs,
 };
 use bruhs_ui::{icons, text::document::parse_markdown, tokens};
+
+const TRANSCRIPT_SIDE_PADDING: u16 = 11;
+const TRANSCRIPT_TOP_PADDING: u16 = 11;
 use peel::*;
 use std::collections::HashMap;
 
@@ -1291,6 +1294,30 @@ impl App for Sidebar {
                     content_width,
                 )
             });
+        let answering = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.needs_answer(current.key));
+        let offline = self.live.is_none() && self.workspace_copy.is_none();
+        let banner = |notice: View<Action>, compact_notice: bool| {
+            if compact_notice {
+                notice.height(20)
+            } else if offline {
+                notice_card(
+                    icons::PLUG,
+                    label("notice", "Offline").control_style(ControlStyle {
+                        text: peel::TextStyle {
+                            font: appearance::prose().strong,
+                            ..appearance::theme().body
+                        },
+                        ..Default::default()
+                    }),
+                    Some("Messages can’t be sent here. Drafts last until you quit."),
+                )
+            } else {
+                notice_card(icons::INFO, notice, None)
+            }
+        };
         let body =
             if self.prompts.is_open() {
                 column([
@@ -1302,34 +1329,17 @@ impl App for Sidebar {
                 column([
                     spacer(),
                     self.hero(current, content_width),
-                    setup.unwrap_or_else(|| {
-                        if self.live.is_none() && self.workspace_copy.is_none() {
-                            notice_card(
-                                icons::PLUG,
-                                label("notice", "Offline").control_style(ControlStyle {
-                                    text: peel::TextStyle {
-                                        font: appearance::prose().strong,
-                                        ..appearance::theme().body
-                                    },
-                                    ..Default::default()
-                                }),
-                                Some("Messages can’t be sent here. Drafts last until you quit."),
-                            )
-                        } else {
-                            notice_card(icons::INFO, notice, None)
-                        }
-                    }),
+                    setup.unwrap_or_else(|| banner(notice, false)),
                     draft,
                     spacer().flex_basis(menu_height),
                 ])
             } else {
-                let answering = self
-                    .live
-                    .as_ref()
-                    .is_some_and(|live| live.needs_answer(current.key));
-                let notice = if answering { notice.height(20) } else { notice };
-                let mut body = vec![setup.unwrap_or(notice)];
-                if let Some(title) = current.reply.activity_label() {
+                let mut body = Vec::new();
+                if let Some(title) = current
+                    .reply
+                    .activity_label()
+                    .filter(|_| !cfg!(any(target_os = "macos", target_os = "ios")))
+                {
                     body.push(
                         button("activity", title, Action::ToggleActivity).height(if compact {
                             44
@@ -1347,7 +1357,12 @@ impl App for Sidebar {
                     },
                     reply.clone(),
                 )
-                .text_actions(current.reply.actions());
+                .text_actions(current.reply.actions())
+                .control_style(ControlStyle {
+                    fill: Some(appearance::theme().window),
+                    text_padding: Some((TRANSCRIPT_SIDE_PADDING, TRANSCRIPT_TOP_PADDING)),
+                    ..ControlStyle::default()
+                });
                 body.push(if answering {
                     transcript.flex_basis(48)
                 } else {
@@ -1364,6 +1379,7 @@ impl App for Sidebar {
                             .height(if compact { 44 } else { 32 }),
                     );
                 }
+                body.push(setup.unwrap_or_else(|| banner(notice, answering)));
                 if let Some(live) = &self.live {
                     body.extend(live.permission(
                         current.key,

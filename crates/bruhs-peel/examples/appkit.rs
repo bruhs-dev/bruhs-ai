@@ -353,6 +353,23 @@ mod mac {
         unsafe { button.performClick(None) };
     }
 
+    pub(super) fn press_text(window: &NSWindow, key: &str, suffix: &str) {
+        let view = control(window, key);
+        let button = view
+            .subviews()
+            .to_vec()
+            .into_iter()
+            .filter_map(|child| child.downcast::<NSButton>().ok())
+            .find(|button| {
+                NSAccessibility::accessibilityLabel(&**button)
+                    .is_some_and(|label| label.to_string().ends_with(suffix))
+            })
+            .unwrap_or_else(|| panic!("missing text press {suffix} in {key}"));
+        assert!(!button.isHidden(), "text press {suffix} is laid out");
+        // SAFETY: The sender is optional and this button belongs to our test window.
+        unsafe { button.performClick(None) };
+    }
+
     pub(super) fn draft(window: &NSWindow) -> Retained<NSTextView> {
         control(window, "draft")
             .downcast::<NSTextView>()
@@ -1101,9 +1118,9 @@ mod mac {
         );
         assert_eq!(text.selectedRange(), selection);
         assert_eq!(transcript(), original);
-        press(&window, "activity");
+        press_text(&window, "reply", " activity");
         assert!(transcript().contains("Ran ls\n$ ls\n\nCargo.toml"));
-        press(&window, "activity");
+        press_text(&window, "reply", " activity");
         assert_eq!(transcript(), original);
         assert!(window.makeFirstResponder(Some(&draft(&window))));
         // SAFETY: The new conversation's mounted editor is empty.

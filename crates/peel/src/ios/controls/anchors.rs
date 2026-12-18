@@ -110,7 +110,7 @@ impl Anchors {
                 else {
                     continue;
                 };
-                let (frame, color, radius) = match decoration {
+                let (frame, color, radius, border) = match decoration {
                     TextDecoration::Rule { color, gap } => {
                         let x = last.origin.x + f64::from(gap);
                         let y = (last.origin.y + last.size.height * 0.5).round();
@@ -121,6 +121,7 @@ impl Anchors {
                             ),
                             color,
                             0,
+                            None,
                         )
                     }
                     TextDecoration::Background {
@@ -128,6 +129,7 @@ impl Anchors {
                         radius,
                         padding_x,
                         padding_y,
+                        border,
                     } => {
                         let x = if p.right_aligned && first.origin.y == last.origin.y {
                             (first.origin.x - f64::from(padding_x)).max(5.)
@@ -143,6 +145,7 @@ impl Anchors {
                             ),
                             color,
                             radius,
+                            border,
                         )
                     }
                 };
@@ -156,6 +159,13 @@ impl Anchors {
                 fill.setFrame(frame);
                 fill.setBackgroundColor(Some(&super::color(color)));
                 fill.layer().setCornerRadius(radius.into());
+                fill.layer()
+                    .setBorderWidth(if border.is_some() { 1. } else { 0. });
+                if let Some(ink) = border {
+                    // SAFETY: The color is created and read on the UIKit thread.
+                    let stroke = unsafe { super::color(ink).CGColor() };
+                    fill.layer().setBorderColor(Some(&stroke));
+                }
                 used += 1;
             }
             for old in fills.drain(used..) {

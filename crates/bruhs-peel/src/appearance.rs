@@ -296,8 +296,65 @@ fn themed_prose(palette: Palette) -> Prose {
         emphasis: face!("Argon-Italic.ttf"),
         strong_emphasis: face!("Argon-MediumItalic.ttf"),
         code: face!("Neon-Regular.otf"),
+        layout: None,
     }
 }
+
+/// The chat transcript's prose: Neon in a reading column with code panels.
+pub fn transcript() -> Prose {
+    let colors = CURRENT.get();
+    let palette = colors.palette;
+    let dark = colors.mode == ThemeMode::Dark;
+    let ink = if dark {
+        Rgb(255, 255, 255)
+    } else {
+        Rgb(0, 0, 0)
+    };
+    let panel = Rgb::from_hex(palette.surface[1]);
+    let syntax = |dark_hex, light_hex| Rgb::from_hex(if dark { dark_hex } else { light_hex });
+    let base = prose();
+    Prose {
+        body: TextStyle {
+            font: face!("Neon-Regular.otf"),
+            ..base.body
+        },
+        strong: face!("Neon-SemiBold.otf"),
+        emphasis: face!("Neon-Italic.ttf"),
+        strong_emphasis: face!("Neon-MediumItalic.ttf"),
+        layout: Some(bruhs_ui::text::Layout {
+            inset: TRANSCRIPT_PROSE_INSET,
+            end_inset: TRANSCRIPT_PROSE_INSET,
+            line_height: 21,
+            gap: 8,
+            item_gap: 5,
+            list_indent: 18,
+            marker: Rgb::from_hex(palette.text[4]),
+            chip: overlay(Rgb::from_hex(palette.surface[0]), ink, 5),
+            code: bruhs_ui::text::CodePanel {
+                fill: panel,
+                border: Some(overlay(panel, ink, 5)),
+                radius: 14,
+                padding_x: 12,
+                padding_y: 9,
+                size: 12,
+                line_height: 19,
+                syntax: [
+                    Rgb::from_hex(palette.text[4]),
+                    syntax(bruhs_ui::tokens::PANDAN_400_DARK, 0x286924),
+                    syntax(0xa87fcc, 0x724c92),
+                    Rgb::from_hex(palette.accent[3]),
+                    syntax(0x5b9adf, 0x225b96),
+                    syntax(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707),
+                ],
+            },
+        }),
+        ..base
+    }
+}
+
+/// Prose sits this far inside the transcript column; bubbles and panels
+/// reach its edges.
+pub const TRANSCRIPT_PROSE_INSET: u16 = 4;
 
 pub fn theme() -> Theme {
     colors(CURRENT.get().mode, prose())

@@ -12,6 +12,8 @@ pub struct Prose {
     pub emphasis: Font,
     pub strong_emphasis: Font,
     pub code: Font,
+    /// Lay blocks out as a reading column instead of blank lines.
+    pub layout: Option<super::layout::Layout>,
 }
 
 impl Prose {
@@ -23,7 +25,11 @@ impl Prose {
 
     /// Append a document to an existing transcript without resetting its text runs.
     pub fn append(&self, out: &mut TextBuffer, document: &Document) {
-        self.blocks(out, &document.blocks, self.body);
+        if let Some(layout) = self.layout {
+            self.laid_out(out, &layout, &document.blocks, self.body, 0, true);
+        } else {
+            self.blocks(out, &document.blocks, self.body);
+        }
     }
 
     fn blocks(&self, out: &mut TextBuffer, blocks: &[Block], base: TextStyle) {
@@ -116,7 +122,7 @@ impl Prose {
         }
     }
 
-    fn inline(&self, out: &mut TextBuffer, text: &Inline, base: TextStyle) {
+    pub(super) fn inline(&self, out: &mut TextBuffer, text: &Inline, base: TextStyle) {
         let mut pads = text.pads.iter().peekable();
         for (range, face) in &text.spans {
             let mut style = base;
@@ -136,7 +142,10 @@ impl Prose {
             if face.code {
                 style.font = self.code;
                 style.foreground = Some(Rgb::from_hex(self.palette.text[0]));
-                style.background = Some(Rgb::from_hex(self.palette.surface[2]));
+                style.background = Some(
+                    self.layout
+                        .map_or(Rgb::from_hex(self.palette.surface[2]), |l| l.chip),
+                );
             }
             if face
                 .link
@@ -175,6 +184,7 @@ mod tests {
             emphasis: Font::System,
             strong_emphasis: Font::Bold,
             code: Font::Monospace,
+            layout: None,
         }
     }
 

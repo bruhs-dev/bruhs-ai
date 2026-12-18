@@ -1,0 +1,398 @@
+use super::style::color;
+use crate::{Paragraph, Rgb, TextDecoration};
+use objc2::rc::Retained;
+use objc2_app_kit::{
+    NSAttributedStringNSStringDrawing, NSBezierPath, NSLayoutManager, NSMutableParagraphStyle,
+    NSParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment, NSTextContainer,
+    NSTextStorage, NSTextView,
+};
+use objc2_foundation::{NSMutableCopying, NSPoint, NSRange, NSRect, NSSize, NSString};
+
+const KEY: &str = "PeelDecoration";
+const WINDOW: usize = 1 << 16;
+
+fn key() -> Retained<NSString> {
+    NSString::from_str(KEY)
+}
+
+fn hex(Rgb(r, g, b): Rgb) -> u32 {
+    u32::from_be_bytes([0, r, g, b])
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Shape {
+    Fill {
+        color: Rgb,
+        radius: f64,
+        padding: (f64, f64),
+        border: Option<Rgb>,
+        inset: f64,
+        end_inset: f64,
+        right: bool,
+    },
+    Rule {
+        color: Rgb,
+        gap: f64,
+    },
+}
+
+fn encode(layout: &Paragraph) -> Option<String> {
+    Some(match layout.decoration? {
+        TextDecoration::Background {
+            color,
+            radius,
+            padding_x,
+            padding_y,
+            border,
+        } => format!(
+            "b,{},{radius},{padding_x},{padding_y},{},{},{},{}",
+            hex(color),
+            border.map_or(-1, |c| i64::from(hex(c))),
+            layout.inset,
+            layout.end_inset,
+            u8::from(layout.right_aligned),
+        ),
+        TextDecoration::Rule { color, gap } => format!("r,{},{gap}", hex(color)),
+    })
+}
+
+fn decode(value: &str) -> Option<Shape> {
+    let mut parts = value.split(',');
+    let kind = parts.next()?;
+    let mut number = || parts.next()?.parse::<i64>().ok();
+    let rgb = |value: i64| {
+        let [_, r, g, b] = u32::try_from(value).ok()?.to_be_bytes();
+        Some(Rgb(r, g, b))
+    };
+    let float = |value: i64| f64::from(i32::try_from(value).unwrap_or(0));
+    match kind {
+        "b" => {
+            let color = rgb(number()?)?;
+            let radius = float(number()?);
+            let padding = (float(number()?), float(number()?));
+            let border = rgb(number()?);
+            let inset = float(number()?);
+            let end_inset = float(number()?);
+            let right = number()? == 1;
+            Some(Shape::Fill {
+                color,
+                radius,
+                padding,
+                border,
+                inset,
+                end_inset,
+                right,
+            })
+        }
+        "r" => {
+            let color = rgb(number()?)?;
+            let gap = float(number()?);
+            Some(Shape::Rule { color, gap })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn mark(storage: &NSTextStorage, range: NSRange, layout: &Paragraph) {
+    let Some(value) = encode(layout) else { return };
+    // SAFETY: A private string attribute on a range just inserted in this storage.
+    unsafe {
+        storage.addAttribute_value_range(&key(), &NSString::from_str(&value), range);
+    }
+}
+
+fn runs(storage: &NSTextStorage, within: NSRange) -> Vec<(NSRange, Shape)> {
+    let name = key();
+    let end = within.location + within.length;
+    let mut at = within.location;
+    let mut found = Vec::new();
+    while at < end {
+        let mut range = NSRange::new(0, 0);
+        // SAFETY: The index lies inside the storage and the range outlives the call.
+        let value = unsafe {
+            storage.attribute_atIndex_longestEffectiveRange_inRange(&name, at, &mut range, within)
+        };
+        if let Some(shape) = value
+            .and_then(|v| v.downcast::<NSString>().ok())
+            .and_then(|v| decode(&v.to_string()))
+        {
+            found.push((range, shape));
+        }
+        at = (range.location + range.length).max(at + 1);
+    }
+    found
+}
+
+fn content(storage: &NSTextStorage, range: NSRange) -> NSRange {
+    let text = storage.string();
+    let mut length = range.length;
+    while length > 0 && text.characterAtIndex(range.location + length - 1) == u16::from(b'\n') {
+        length -= 1;
+    }
+    NSRange::new(range.location, length)
+}
+
+struct Geometry<'a> {
+    layout: &'a NSLayoutManager,
+    container: &'a NSTextContainer,
+    origin: NSPoint,
+}
+
+impl Geometry<'_> {
+    fn lines(&self, chars: NSRange) -> Option<(NSRect, NSRect, NSRect)> {
+        if chars.length == 0 {
+            return None;
+        }
+        // SAFETY: A null actual-range pointer is allowed; the range is in bounds.
+        let glyphs = unsafe {
+            self.layout
+                .glyphRangeForCharacterRange_actualCharacterRange(chars, std::ptr::null_mut())
+        };
+        if glyphs.length == 0 {
+            return None;
+        }
+        // SAFETY: Both glyph indices are inside the laid-out glyph range.
+        let (first, last) = unsafe {
+            (
+                self.layout.lineFragmentRectForGlyphAtIndex_effectiveRange(
+                    glyphs.location,
+                    std::ptr::null_mut(),
+                ),
+                self.layout.lineFragmentRectForGlyphAtIndex_effectiveRange(
+                    glyphs.location + glyphs.length - 1,
+                    std::ptr::null_mut(),
+                ),
+            )
+        };
+        let bounds = self
+            .layout
+            .boundingRectForGlyphRange_inTextContainer(glyphs, self.container);
+        Some((first, last, bounds))
+    }
+
+    fn rect(&self, shape: Shape, chars: NSRange) -> Option<(NSRect, f64)> {
+        let (first, last, bounds) = self.lines(chars)?;
+        let padding = self.container.lineFragmentPadding();
+        let width = self.container.size().width;
+        let (x, y, w, h, radius) = match shape {
+            Shape::Fill {
+                radius,
+                padding: (px, py),
+                inset,
+                end_inset,
+                right,
+                ..
+            } => {
+                let left = if right && first.origin.y == last.origin.y {
+                    bounds.origin.x - px
+                } else {
+                    padding + inset - px
+                };
+                let end = width - padding - end_inset + px;
+                let top = first.origin.y - py;
+                let bottom = last.origin.y + last.size.height + py;
+                (left, top, end - left, bottom - top, radius)
+            }
+            Shape::Rule { gap, .. } => {
+                let left = bounds.origin.x + bounds.size.width + gap;
+                let y = (last.origin.y + last.size.height * 0.5).round();
+                (left, y, width - padding - left, 1., 0.)
+            }
+        };
+        (w > 0. && h > 0.).then(|| {
+            (
+                NSRect::new(
+                    NSPoint::new(self.origin.x + x, self.origin.y + y),
+                    NSSize::new(w, h),
+                ),
+                radius,
+            )
+        })
+    }
+}
+
+fn intersects(a: NSRect, b: NSRect) -> bool {
+    a.origin.x < b.origin.x + b.size.width
+        && b.origin.x < a.origin.x + a.size.width
+        && a.origin.y < b.origin.y + b.size.height
+        && b.origin.y < a.origin.y + a.size.height
+}
+
+pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
+    // SAFETY: The attached view owns its text system and draws on the main thread.
+    let (Some(layout), Some(container), Some(storage)) = (unsafe {
+        (
+            view.layoutManager(),
+            view.textContainer(),
+            view.textStorage(),
+        )
+    }) else {
+        return;
+    };
+    let length = storage.length();
+    if length == 0 {
+        return;
+    }
+    let origin = view.textContainerOrigin();
+    let local = NSRect::new(
+        NSPoint::new(dirty.origin.x - origin.x, dirty.origin.y - origin.y),
+        dirty.size,
+    );
+    let glyphs = layout.glyphRangeForBoundingRect_inTextContainer(local, &container);
+    // SAFETY: A null actual-range pointer is allowed for this glyph range.
+    let visible = unsafe {
+        layout.characterRangeForGlyphRange_actualGlyphRange(glyphs, std::ptr::null_mut())
+    };
+    let start = visible.location.saturating_sub(WINDOW);
+    let end = (visible.location + visible.length + WINDOW).min(length);
+    let start_line = visible.location.saturating_sub(1).max(start);
+    let geometry = Geometry {
+        layout: &layout,
+        container: &container,
+        origin,
+    };
+    for (range, shape) in runs(&storage, NSRange::new(start, end - start)) {
+        if range.location + range.length < start_line {
+            continue;
+        }
+        let Some((rect, radius)) = geometry.rect(shape, content(&storage, range)) else {
+            continue;
+        };
+        if !intersects(rect, dirty) {
+            continue;
+        }
+        let (ink, border) = match shape {
+            Shape::Fill { color, border, .. } => (color, border),
+            Shape::Rule { color, .. } => (color, None),
+        };
+        color(ink).setFill();
+        if radius > 0. {
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
+        } else {
+            NSBezierPath::fillRect(rect);
+        }
+        if let Some(border) = border {
+            let inner = NSRect::new(
+                NSPoint::new(rect.origin.x + 0.5, rect.origin.y + 0.5),
+                NSSize::new(rect.size.width - 1., rect.size.height - 1.),
+            );
+            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                inner,
+                (radius - 0.5).max(0.),
+                (radius - 0.5).max(0.),
+            );
+            path.setLineWidth(1.);
+            color(border).setStroke();
+            path.stroke();
+        }
+    }
+}
+
+pub(super) fn fit(view: &NSTextView, from: usize) -> bool {
+    // SAFETY: The attached view owns its text system on the main thread.
+    let (Some(container), Some(storage)) = (unsafe { (view.textContainer(), view.textStorage()) })
+    else {
+        return false;
+    };
+    let length = storage.length();
+    if from >= length {
+        return false;
+    }
+    let width = container.size().width - 2. * container.lineFragmentPadding();
+    let mut changed = false;
+    for (range, shape) in runs(&storage, NSRange::new(from, length - from)) {
+        let Shape::Fill {
+            right: true,
+            inset,
+            end_inset,
+            ..
+        } = shape
+        else {
+            continue;
+        };
+        let text = content(&storage, range);
+        if text.length == 0 {
+            continue;
+        }
+        let natural = storage.attributedSubstringFromRange(text).size().width;
+        let alignment = if natural <= width - inset - end_inset {
+            NSTextAlignment::Right
+        } else {
+            NSTextAlignment::Left
+        };
+        // SAFETY: Read the paragraph style attribute at an index inside the storage.
+        let current = unsafe {
+            storage.attribute_atIndex_effectiveRange(
+                NSParagraphStyleAttributeName,
+                text.location,
+                std::ptr::null_mut(),
+            )
+        }
+        .and_then(|value| value.downcast::<NSParagraphStyle>().ok());
+        let Some(current) = current else { continue };
+        if current.alignment() == alignment {
+            continue;
+        }
+        let next: Retained<NSMutableParagraphStyle> = current.mutableCopy();
+        next.setAlignment(alignment);
+        if !changed {
+            storage.beginEditing();
+            changed = true;
+        }
+        // SAFETY: The attribute has its declared paragraph style type.
+        unsafe { storage.addAttribute_value_range(NSParagraphStyleAttributeName, &next, range) };
+    }
+    if changed {
+        storage.endEditing();
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decorations_round_trip_through_the_storage_attribute() {
+        let layout = Paragraph {
+            right_aligned: true,
+            inset: 40,
+            end_inset: 12,
+            decoration: Some(TextDecoration::Background {
+                color: Rgb(47, 41, 34),
+                radius: 14,
+                padding_x: 12,
+                padding_y: 8,
+                border: Some(Rgb(1, 2, 3)),
+            }),
+            ..Paragraph::default()
+        };
+        assert_eq!(
+            decode(&encode(&layout).unwrap()),
+            Some(Shape::Fill {
+                color: Rgb(47, 41, 34),
+                radius: 14.,
+                padding: (12., 8.),
+                border: Some(Rgb(1, 2, 3)),
+                inset: 40.,
+                end_inset: 12.,
+                right: true,
+            })
+        );
+        let rule = Paragraph {
+            decoration: Some(TextDecoration::Rule {
+                color: Rgb(9, 8, 7),
+                gap: 12,
+            }),
+            ..Paragraph::default()
+        };
+        assert_eq!(
+            decode(&encode(&rule).unwrap()),
+            Some(Shape::Rule {
+                color: Rgb(9, 8, 7),
+                gap: 12.
+            })
+        );
+        assert_eq!(encode(&Paragraph::default()), None);
+    }
+}

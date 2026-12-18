@@ -1,7 +1,9 @@
 //! Shared Markdown and HTML documents, selection and platform presentation.
 mod attributed;
+mod layout;
 mod stream;
 pub use attributed::Prose;
+pub use layout::{CodePanel, Layout};
 pub use stream::MarkdownStream;
 pub mod diff;
 pub mod document;

@@ -73,11 +73,12 @@ fn check_attributes(view: &NSTextView, value: &str) {
                 .to_string()
         };
         let body = face("Paragraph 0");
-        assert_eq!(body, "MonaspaceArgon-Regular");
-        assert_eq!(face("bold words"), "MonaspaceArgon-SemiBold");
+        assert_eq!(body, "MonaspaceNeon-Regular");
+        assert_eq!(face("bold words"), "MonaspaceNeon-SemiBold");
         assert_eq!(face(CODE), "MonaspaceNeon-Regular");
         assert_eq!(face(TOKEN), body);
-        assert!(attribute(CODE, NSBackgroundColorAttributeName).is_some());
+        assert!(attribute(CODE, &NSString::from_str("PeelDecoration")).is_some());
+        assert!(attribute("Paragraph 0", &NSString::from_str("PeelDecoration")).is_none());
         assert!(attribute(TOKEN, NSBackgroundColorAttributeName).is_none());
         assert!(attribute("link and enough", NSUnderlineStyleAttributeName).is_some());
         assert!(attribute("and enough", NSUnderlineStyleAttributeName).is_none());
@@ -270,7 +271,7 @@ fn step(index: usize, trace: Trace) {
                 if edit {
                     check_edit_links(&view, &value);
                 }
-                super::mac::press(&window, "activity");
+                super::mac::press_text(&window, "reply", " activity");
                 let expanded = text.string().to_string();
                 if edit {
                     assert!(expanded.contains("demo.rs\n\n--- old\nold\n\n+++ new\nnew"));

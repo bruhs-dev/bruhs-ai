@@ -2,6 +2,7 @@
 mod apple_text;
 mod cells;
 mod chrome;
+mod decoration;
 mod divider;
 mod document;
 mod drawing;
@@ -665,6 +666,12 @@ define_class!(
 
         #[unsafe(method(peelPress:))]
         fn press(&self,_:&NSButton){send(Event::Input(self.ivars().key,Input::Activate));}
+
+        #[unsafe(method(peelTextPress:))]
+        fn text_press(&self, button: &NSButton) {
+            let id = u64::from_ne_bytes(button.tag().to_ne_bytes());
+            send(Event::Input(self.ivars().key, Input::Open(id)));
+        }
 
         #[unsafe(method(peelCheck:))]
         fn check(&self, button: &NSButton) {

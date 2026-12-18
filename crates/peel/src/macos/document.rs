@@ -1,7 +1,7 @@
 use super::{apple_text, gutter::Gutter, style::color};
 use crate::{ControlStyle, Rgb, TextSnapshot, Theme};
 use objc2::{define_class, msg_send, rc::Retained, ClassType, MainThreadOnly};
-use objc2_app_kit::{NSAccessibility, NSScrollView, NSText, NSTextView};
+use objc2_app_kit::{NSAccessibility, NSButton, NSScrollView, NSText, NSTextView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 
@@ -13,6 +13,13 @@ define_class!(
     struct DocumentView;
 
     impl DocumentView {
+        #[unsafe(method(drawViewBackgroundInRect:))]
+        fn draw_background(&self, rect: NSRect) {
+            // SAFETY: Forward to the superclass before drawing decorations above its fill.
+            unsafe { let _: () = msg_send![super(self), drawViewBackgroundInRect: rect]; }
+            super::decoration::draw(self, rect);
+        }
+
         #[unsafe(method(setFrameSize:))]
         fn resize(&self, size: NSSize) {
             let pin_top = self.frame().size.width != size.width && {
@@ -75,6 +82,7 @@ pub(super) struct Document {
     overlay: bool,
     pub view: Retained<NSTextView>,
     links: RefCell<Vec<(u64, std::ops::Range<usize>)>>,
+    presses: RefCell<Vec<Retained<NSButton>>>,
     shown: RefCell<Option<TextSnapshot>>,
     search: RefCell<crate::search::Selection>,
     gutter: RefCell<Option<Retained<Gutter>>>,
@@ -110,6 +118,7 @@ impl Document {
             scroll,
             view,
             links: RefCell::default(),
+            presses: RefCell::default(),
             shown: RefCell::default(),
             search: RefCell::default(),
             gutter: RefCell::default(),
@@ -143,6 +152,66 @@ impl Document {
             let range = NSRange::new(target.start, target.len());
             text.setSelectedRange(range);
             text.scrollRangeToVisible(range);
+        }
+    }
+
+    fn place_presses<A>(&self, actions: &[crate::TextAction<A>], rebuild: bool, moved: bool) {
+        let mut presses = self.presses.borrow_mut();
+        if !rebuild && !moved && presses.len() == actions.len() {
+            return;
+        }
+        let keep = actions.len().min(presses.len());
+        for old in presses.drain(keep..) {
+            old.removeFromSuperview();
+        }
+        let mtm = MainThreadMarker::from(&*self.view);
+        let delegate = self.view.delegate();
+        let target: Option<&objc2::runtime::AnyObject> = delegate.as_deref().map(AsRef::as_ref);
+        while presses.len() < actions.len() {
+            // SAFETY: A main-thread button whose target outlives it through Mounted.
+            let press = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::new(),
+                    target,
+                    Some(objc2::sel!(peelTextPress:)),
+                    mtm,
+                )
+            };
+            press.setBordered(false);
+            self.view.addSubview(&press);
+            presses.push(press);
+        }
+        for (press, action) in presses.iter().zip(actions) {
+            press.setTag(isize::from_ne_bytes(action.id().to_ne_bytes()));
+            press.setAccessibilityLabel(Some(&NSString::from_str(&action.name)));
+        }
+        // SAFETY: The attached view owns its text system on the main thread.
+        let (Some(layout), Some(container)) =
+            (unsafe { (self.view.layoutManager(), self.view.textContainer()) })
+        else {
+            return;
+        };
+        let origin = self.view.textContainerOrigin();
+        let length = self.view.string().length();
+        for (press, action) in presses.iter().zip(actions) {
+            let range = action.utf16.clone();
+            if range.is_empty() || range.end > length {
+                press.setHidden(true);
+                continue;
+            }
+            // SAFETY: A null actual-range pointer is allowed; the range is in bounds.
+            let glyphs = unsafe {
+                layout.glyphRangeForCharacterRange_actualCharacterRange(
+                    NSRange::new(range.start, range.len()),
+                    std::ptr::null_mut(),
+                )
+            };
+            let bounds = layout.boundingRectForGlyphRange_inTextContainer(glyphs, &container);
+            press.setHidden(false);
+            press.setFrame(NSRect::new(
+                NSPoint::new(origin.x + bounds.origin.x, origin.y + bounds.origin.y),
+                bounds.size,
+            ));
         }
     }
 
@@ -189,7 +258,7 @@ impl Document {
             return;
         }
         let previous = shown.as_ref().filter(|prev| next.same_document(prev));
-        let visible = self.view.visibleRect();
+        let visible = self.scroll.documentVisibleRect();
         let selection = text.selectedRange();
         let follow = selection.length == 0
             && visible.origin.y + visible.size.height >= self.view.bounds().size.height - 1.;
@@ -327,6 +396,15 @@ impl Document {
                 )));
             }
             text.setSelectedRange(selected);
+        }
+        self.place_presses(actions, relink, resize || !unchanged);
+        if resize || !unchanged {
+            let from = if resize {
+                0
+            } else {
+                delta.map_or(0, |(_, units)| units)
+            };
+            super::decoration::fit(&self.view, from);
         }
         if let Some(gutter) = self.gutter.borrow().as_ref() {
             gutter.layout_dividers(&self.view, self.scroll.contentSize().width);

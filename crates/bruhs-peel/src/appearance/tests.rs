@@ -3,7 +3,7 @@ use bruhs_ui::tokens::{ThemeFamily, ThemeMode};
 use peel::{App, Control, Input, Rgb, Session};
 use serde_json::{json, Value};
 
-fn snapshot(mut workspace: Value) -> Session<impl App> {
+fn snapshot(mut workspace: Value) -> Session<crate::Sidebar> {
     workspace["threads"] = json!([{
         "id":"a", "title":"One", "project_name":"",
         "messages":[{
@@ -48,7 +48,7 @@ fn interleaved_snapshots_rebuild_transcripts_with_their_own_palettes() {
             (&mut light, ThemeFamily::Ocean, ThemeMode::Light),
             (&mut dark, ThemeFamily::Iris, ThemeMode::Dark),
         ] {
-            assert!(ui.input("activity", Input::Activate));
+            assert!(crate::snapshot::toggle_activity(ui));
             assert_palette(ui, family, mode);
             let Control::Document { text, .. } = &ui.node("reply").unwrap().control else {
                 panic!("expected a transcript")
@@ -152,7 +152,7 @@ fn custom_theme_colors_survive_thread_rendering_and_stay_window_local() {
     let mut dark = open("dark");
     let light = open("light");
     for _ in 0..2 {
-        assert!(dark.input("activity", Input::Activate));
+        assert!(crate::snapshot::toggle_activity(&mut dark));
         let theme = dark.model().theme().unwrap();
         assert_eq!(
             theme.window,

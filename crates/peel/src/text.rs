@@ -48,8 +48,8 @@ impl<A> TextAction<A> {
     }
 }
 
-/// Layout hints in points for a paragraph of styled text on UIKit.
-/// AppKit also uses line_height as a minimum for unnumbered paragraphs.
+/// Layout hints in points for a paragraph of styled text on UIKit and AppKit.
+/// A line height is exact; an empty paragraph with one is a fixed gap.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub struct Paragraph {
     pub right_aligned: bool,
@@ -63,6 +63,8 @@ pub struct Paragraph {
 }
 
 /// A noninteractive backdrop or trailing rule for a single styled run.
+/// A backdrop spans the paragraph's lines, from its inset to its end inset,
+/// grown by the padding. A right-aligned line that fits hugs its text.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TextDecoration {
     Background {
@@ -70,6 +72,7 @@ pub enum TextDecoration {
         radius: u16,
         padding_x: u16,
         padding_y: u16,
+        border: Option<crate::Rgb>,
     },
     Rule {
         color: crate::Rgb,

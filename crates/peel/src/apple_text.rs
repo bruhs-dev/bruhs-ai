@@ -185,16 +185,29 @@ fn apply_paragraph(
     layout: crate::Paragraph,
     style: TextStyle,
 ) {
-    use objc2_app_kit::{NSMutableParagraphStyle, NSParagraphStyleAttributeName};
-    if layout.line_height == 0 {
+    use objc2_app_kit::{NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment};
+    if layout == crate::Paragraph::default() {
         return;
     }
     let paragraph = NSMutableParagraphStyle::new();
-    paragraph.setMinimumLineHeight((f64::from(layout.line_height) - font(style).leading()).max(1.));
+    if layout.right_aligned {
+        paragraph.setAlignment(NSTextAlignment::Right);
+    }
+    paragraph.setHeadIndent(layout.inset.into());
+    paragraph.setFirstLineHeadIndent(layout.first_line_inset.unwrap_or(layout.inset).into());
+    paragraph.setTailIndent(-f64::from(layout.end_inset));
+    paragraph.setParagraphSpacingBefore(layout.before.into());
+    paragraph.setParagraphSpacing(layout.after.into());
+    if layout.line_height > 0 {
+        let height = (f64::from(layout.line_height) - font(style).leading()).max(1.);
+        paragraph.setMinimumLineHeight(height);
+        paragraph.setMaximumLineHeight(height);
+    }
     // SAFETY: This is the range just inserted in the attached storage.
     unsafe {
         storage.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
     }
+    super::decoration::mark(storage, range, &layout);
 }
 
 #[cfg(target_os = "ios")]

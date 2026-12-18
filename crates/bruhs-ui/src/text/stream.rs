@@ -66,8 +66,9 @@ impl MarkdownStream {
             return false;
         }
         let parsed = parse_markdown(text);
-        if !parsed.blocks.is_empty() {
-            self.body.push("\n\n");
+        if let Some(next) = parsed.blocks.first() {
+            self.prose
+                .separate(&mut self.body, &Block::Paragraph(Default::default()), next);
             self.prose.append(&mut self.body, &parsed);
         }
         self.plain_tail = plain_tail(text, &parsed);

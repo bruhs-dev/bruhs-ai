@@ -290,6 +290,7 @@ fn render(
                     radius: 14,
                     padding_x: 12,
                     padding_y: 8,
+                    border: None,
                 }),
                 ..Default::default()
             }));
@@ -334,6 +335,7 @@ fn render(
                                         radius: 12,
                                         padding_x: 12,
                                         padding_y: 12,
+                                        border: None,
                                     }),
                                     ..Default::default()
                                 }

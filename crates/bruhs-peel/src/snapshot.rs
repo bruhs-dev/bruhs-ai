@@ -11,6 +11,7 @@ use bruhs_models::{
         },
     },
 };
+use peel::{Paragraph, Rgb, TextDecoration, TextStyle};
 use serde::Deserialize;
 use std::{
     cell::OnceCell,
@@ -333,8 +334,14 @@ impl History {
         }
     }
 
-    fn append_activity(&self, buffer: &mut TextBuffer, message: &Message, latest: bool) {
-        let theme = appearance::theme();
+    fn append_activity(
+        &self,
+        buffer: &mut TextBuffer,
+        actions: &mut Vec<peel::TextAction<super::Action>>,
+        message: &Message,
+        latest: bool,
+    ) {
+        let prose = appearance::transcript();
         let calls: Vec<_> = message
             .tool_calls
             .iter()
@@ -345,25 +352,81 @@ impl History {
             .collect();
         let show_errors = self.visibility != Visibility::ShowAll
             && calls.iter().any(|(_, state)| *state == ToolState::Error);
-        let mut line = |text: &str, style| {
-            buffer.push("\n");
-            buffer.push_styled(text, style);
+        let row = TextStyle {
+            foreground: Some(Rgb::from_hex(prose.palette.text[3])),
+            ..prose.body
         };
-        if !latest && !show_errors && message.error.is_none() && !message.interrupted_by_restart {
+        let detail = TextStyle {
+            foreground: Some(Rgb::from_hex(prose.palette.text[4])),
+            size: 12,
+            ..prose.body
+        };
+        let expanded = self.expanded;
+        let toggle = |label: &str| {
+            format!(
+                "{label}, {} activity",
+                if expanded { "collapse" } else { "expand" }
+            )
+        };
+        let mut first = true;
+        let mut line =
+            |buffer: &mut TextBuffer, text: &str, style, layout, name: Option<String>| {
+                if !first {
+                    buffer.push_styled("\n", style);
+                }
+                first = false;
+                buffer.set_paragraph(Some(layout));
+                let start = buffer.snapshot().utf16_len();
+                buffer.push_styled(text, style);
+                if let Some(name) = name {
+                    actions.push(peel::TextAction::new(
+                        start..buffer.snapshot().utf16_len(),
+                        name,
+                        super::Action::ToggleActivity,
+                    ));
+                }
+            };
+        let folded =
+            !latest && !show_errors && message.error.is_none() && !message.interrupted_by_restart;
+        let rows = |line_height| Paragraph {
+            inset: if folded {
+                ACTIVITY_INSET + ACTIVITY_NEST
+            } else {
+                ACTIVITY_INSET
+            },
+            end_inset: TRANSCRIPT_PROSE_INSET,
+            line_height,
+            ..Paragraph::default()
+        };
+        let header = |label: &str| (!folded).then(|| toggle(label));
+        if folded {
             let elapsed = duration_ms(
                 message.started_at_ms,
                 message.completed_at_ms,
                 message.duration_ms,
             );
-            line(&turn_fold_label(elapsed, message.stopped), theme.secondary);
-            if !self.expanded {
+            let label = turn_fold_label(elapsed, message.stopped);
+            line(
+                buffer,
+                &format!("{label} {}", if expanded { "⌄" } else { "›" }),
+                row,
+                Paragraph {
+                    inset: ACTIVITY_INSET,
+                    line_height: ROW_HEIGHT,
+                    after: FOLD_AFTER,
+                    ..Paragraph::default()
+                },
+                Some(toggle(&label)),
+            );
+            if !expanded {
                 return;
             }
         }
         if self.visibility != Visibility::Zen && !message.thinking.is_empty() {
-            line("Thought process", theme.secondary);
-            if self.expanded {
-                line(&message.thinking, theme.body);
+            let title = "Thought process";
+            line(buffer, title, row, rows(ROW_HEIGHT), header(title));
+            if expanded {
+                line(buffer, &message.thinking, detail, rows(19), None);
             }
         }
         if calls.len() > 1 {
@@ -371,23 +434,28 @@ impl History {
                 .iter()
                 .map(|(call, _)| tool_kind(&call.tool))
                 .collect();
-            line(&work_summary(&kinds), theme.secondary);
-            if !self.expanded && !show_errors {
+            let summary = work_summary(&kinds);
+            line(buffer, &summary, row, rows(ROW_HEIGHT), header(&summary));
+            if !expanded && !show_errors {
                 return;
             }
         }
         for (call, state) in calls {
             let label = tool_label(call, state, self.root.as_deref());
-            line(&tool_title(&label, state), theme.secondary);
-            if self.expanded {
+            let title = tool_title(&label, state);
+            line(buffer, &title, row, rows(ROW_HEIGHT), header(&title));
+            if expanded {
                 let output = desktop_tool_body_text(call);
                 if !output.is_empty() {
                     line(
+                        buffer,
                         &output,
-                        peel::TextStyle {
-                            font: appearance::prose().code,
-                            ..theme.body
+                        TextStyle {
+                            font: prose.code,
+                            ..detail
                         },
+                        rows(18),
+                        None,
                     );
                 }
             }
@@ -405,44 +473,73 @@ impl History {
                 .peekable();
             let mut buffer = TextBuffer::for_document(&self.document);
             let theme = appearance::theme();
+            let prose = appearance::transcript();
+            let note = TextStyle {
+                foreground: theme.secondary.foreground,
+                size: 12,
+                ..prose.body
+            };
+            let column = Paragraph {
+                inset: TRANSCRIPT_PROSE_INSET,
+                end_inset: TRANSCRIPT_PROSE_INSET,
+                line_height: 21,
+                ..Paragraph::default()
+            };
             let latest = self
                 .messages
                 .iter()
                 .rposition(|m| Role::parse_lossy(&m.role) == Role::Assistant);
+            let mut previous = None;
             for (index, message) in self.messages.iter().enumerate() {
-                if index > 0 {
-                    buffer.push("\n\n");
-                }
                 let role = Role::parse_lossy(&message.role);
-                let author = match role {
-                    Role::User => "You",
-                    Role::Assistant => "Assistant",
-                    Role::Tool => "Tool",
-                };
-                buffer.push_styled(author, theme.heading);
-                for file in &message.files {
-                    buffer.push("\n");
-                    buffer.push_styled(&file.name, theme.secondary);
+                let activity = role == Role::Assistant && message.has_activity(self.visibility);
+                if let Some(before) = previous {
+                    buffer.push_styled("\n", prose.body);
+                    buffer.set_paragraph(Some(Paragraph {
+                        line_height: message_gap(before, role, activity),
+                        ..Paragraph::default()
+                    }));
+                    buffer.push_styled("\n", prose.body);
                 }
+                previous = Some(role);
+                let mut wrote = true;
                 if role == Role::Assistant {
-                    let activity = message.has_activity(self.visibility);
+                    buffer.set_paragraph(Some(column));
+                    for (i, file) in message.files.iter().enumerate() {
+                        if i > 0 {
+                            buffer.push_styled("\n", note);
+                        }
+                        buffer.push_styled(&file.name, note);
+                    }
+                    let mut started = !message.files.is_empty();
                     if activity {
-                        self.append_activity(&mut buffer, message, latest == Some(index));
+                        if started {
+                            buffer.push_styled("\n", prose.body);
+                        }
+                        self.append_activity(
+                            &mut buffer,
+                            &mut actions,
+                            message,
+                            latest == Some(index),
+                        );
+                        started = true;
                     }
                     let answer = message.answer(self.visibility);
                     if !answer.trim().is_empty() {
-                        buffer.push("\n");
+                        if started {
+                            buffer.push_styled("\n", prose.body);
+                        }
+                        buffer.set_paragraph(Some(column));
                         if message.streaming || message.rendered.get().is_some() {
-                            let rendered = message
-                                .rendered
-                                .get_or_init(|| appearance::prose().stream(answer));
+                            let rendered = message.rendered.get_or_init(|| prose.stream(answer));
                             buffer.push_snapshot(&rendered.snapshot());
                         } else {
-                            appearance::prose().append(
+                            prose.append(
                                 &mut buffer,
                                 &bruhs_ui::text::document::parse_markdown(answer),
                             );
                         }
+                        started = true;
                     } else if !message.streaming
                         && !activity
                         && message.tool_calls.is_empty()
@@ -450,16 +547,39 @@ impl History {
                         && message.error.is_none()
                         && !message.interrupted_by_restart
                     {
-                        buffer.push_styled("\n(empty response)", theme.secondary);
+                        if started {
+                            buffer.push_styled("\n", prose.body);
+                        }
+                        buffer.set_paragraph(Some(column));
+                        buffer.push_styled(
+                            "(empty response)",
+                            TextStyle {
+                                foreground: Some(Rgb::from_hex(prose.palette.text[4])),
+                                ..prose.body
+                            },
+                        );
+                        started = true;
                     }
+                    wrote = started;
                 } else {
                     let body = bruhs_models::logic::composer_text::without_uploaded_file_labels(
                         &message.content,
                         &message.files,
                     );
-                    if !body.is_empty() {
-                        buffer.push("\n");
-                        buffer.push_styled(body, theme.body);
+                    let (style, layout) = if role == Role::Tool {
+                        tool_panel(&prose)
+                    } else {
+                        user_bubble(&prose)
+                    };
+                    buffer.set_paragraph(Some(layout));
+                    buffer.push_styled(body, style);
+                    let mut any = !body.is_empty();
+                    for file in &message.files {
+                        if any {
+                            buffer.push_styled("\n", style);
+                        }
+                        any = true;
+                        buffer.push_styled(&file.name, note);
                     }
                 }
                 if let Some(change) = changes.next_if(|c| c.message == index) {
@@ -470,6 +590,7 @@ impl History {
                         &mut buffer,
                         &mut actions,
                     );
+                    wrote = true;
                 }
                 let status = if message.interrupted_by_restart {
                     Some("Interrupted by restart")
@@ -478,9 +599,13 @@ impl History {
                 } else {
                     None
                 };
-                for note in [status, message.error.as_deref()].into_iter().flatten() {
-                    buffer.push("\n");
-                    buffer.push_styled(note, theme.secondary);
+                for note_text in [status, message.error.as_deref()].into_iter().flatten() {
+                    if wrote {
+                        buffer.push_styled("\n", prose.body);
+                    }
+                    wrote = true;
+                    buffer.set_paragraph(Some(column));
+                    buffer.push_styled(note_text, note);
                 }
             }
             let snapshot = buffer.snapshot();
@@ -491,6 +616,90 @@ impl History {
             snapshot
         })
     }
+}
+
+const TRANSCRIPT_PROSE_INSET: u16 = appearance::TRANSCRIPT_PROSE_INSET;
+const ACTIVITY_INSET: u16 = TRANSCRIPT_PROSE_INSET + 1;
+const ACTIVITY_NEST: u16 = 9;
+const ROW_HEIGHT: u16 = 24;
+const FOLD_AFTER: u16 = 12;
+const BUBBLE_PADDING_X: u16 = 12;
+const USER_INSET: u16 = (super::tokens::TRANSCRIPT_MAX_WIDTH - 32) * 3 / 20 + BUBBLE_PADDING_X;
+
+fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
+    (
+        TextStyle {
+            foreground: Some(Rgb::from_hex(prose.palette.text[0])),
+            ..prose.body
+        },
+        Paragraph {
+            right_aligned: true,
+            inset: USER_INSET,
+            end_inset: BUBBLE_PADDING_X,
+            line_height: 20,
+            decoration: Some(TextDecoration::Background {
+                color: Rgb::from_hex(prose.palette.surface[2]),
+                radius: 14,
+                padding_x: BUBBLE_PADDING_X,
+                padding_y: 8,
+                border: None,
+            }),
+            ..Paragraph::default()
+        },
+    )
+}
+
+fn tool_panel(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
+    let window = Rgb::from_hex(prose.palette.surface[0]);
+    let (fill, border) = prose
+        .layout
+        .map_or((window, None), |layout| (window, layout.code.border));
+    (
+        TextStyle {
+            foreground: Some(Rgb::from_hex(prose.palette.text[2])),
+            size: 12,
+            ..prose.body
+        },
+        Paragraph {
+            inset: BUBBLE_PADDING_X + 1,
+            end_inset: BUBBLE_PADDING_X + 1,
+            line_height: 18,
+            decoration: Some(TextDecoration::Background {
+                color: fill,
+                radius: 8,
+                padding_x: BUBBLE_PADDING_X + 1,
+                padding_y: 9,
+                border,
+            }),
+            ..Paragraph::default()
+        },
+    )
+}
+
+fn message_gap(before: Role, after: Role, folded: bool) -> u16 {
+    match (before, after) {
+        (Role::User, Role::Assistant) if folded => 50,
+        (Role::User, _) => 54,
+        (_, Role::User) => 60,
+        _ => 32,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn toggle_activity<M: peel::App<Action = super::Action>>(
+    ui: &mut peel::Session<M>,
+) -> bool {
+    let Some(peel::Control::Document { actions, .. }) = ui.node("reply").map(|n| &n.control) else {
+        return false;
+    };
+    let Some(id) = actions
+        .iter()
+        .find(|a| matches!(a.action, super::Action::ToggleActivity))
+        .map(peel::TextAction::id)
+    else {
+        return false;
+    };
+    ui.input("reply", peel::Input::Open(id))
 }
 
 pub(super) use changes::CardAction;
@@ -800,8 +1009,8 @@ mod tests {
         assert!(model.threads.values().all(|t| t.reply.text.get().is_none()));
         let mut ui = Session::new(model, 1280., 800.);
         let original = transcript(&ui);
-        assert_eq!(original, "You\nhello\n\nAssistant\nWorked for 1.5s\nHi! Running a command.\n\nAssistant\npartial\nStopped\nProvider error");
-        assert!(ui.input("activity", Input::Activate));
+        assert_eq!(original, "hello\n\nWorked for 1.5s ›\nHi! Running a command.\n\npartial\nStopped\nProvider error");
+        assert!(toggle_activity(&mut ui));
         let expanded = transcript(&ui);
         assert!(
             expanded.contains(
@@ -809,7 +1018,8 @@ mod tests {
             ),
             "{expanded}"
         );
-        assert!(ui.input("activity", Input::Activate));
+        assert!(expanded.contains("Worked for 1.5s ⌄"), "{expanded}");
+        assert!(toggle_activity(&mut ui));
         assert_eq!(transcript(&ui), original);
         assert!(ui.model().threads["thread-b"].reply.text.get().is_none());
         assert!(ui.input("filter", Input::Edit("bruhs-ai".into())));
@@ -842,10 +1052,7 @@ mod tests {
         .unwrap();
         assert_eq!(model.order(), ["local-2"]);
         let mut ui = Session::new(model, 1024., 640.);
-        assert_eq!(
-            transcript(&ui),
-            "You\n**literal**\n\nAssistant\ncafé 👩🏽‍💻\n\nTool\noutput"
-        );
+        assert_eq!(transcript(&ui), "**literal**\n\ncafé 👩🏽‍💻\n\noutput");
         assert!(ui.input("new", Input::Activate));
         assert_eq!(ui.model().current, "local-2");
         assert_eq!(ui.take_focus(), Some("command-query"));
@@ -870,7 +1077,7 @@ mod tests {
         model.panel.service = Some(Arc::new(crate::panel::tests::TestPanel));
         assert_eq!(model.threads["a"].reply.changes().len(), 1);
         let ui = Session::new(model, 1024., 650.);
-        assert_eq!(transcript(&ui), "You\nFix\n\nAssistant\nDone");
+        assert_eq!(transcript(&ui), "Fix\n\nDone");
         let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
             panic!()
         };
@@ -894,9 +1101,15 @@ mod tests {
                 ]}]
         })).unwrap();
         let mut ui = Session::new(decode(&bytes, EpochMs::now()).unwrap(), 1024., 650.);
-        assert_eq!(transcript(&ui),"You\nnotes.md\nInspect\n\nAssistant\nRead a (failed)\nAnswer\n\nAssistant\nunavailable");
-        assert!(ui.input("activity", Input::Activate));
-        assert_eq!(transcript(&ui),"You\nnotes.md\nInspect\n\nAssistant\nRead a (failed)\n/root/a\n\ndenied\nAnswer\n\nAssistant\nunavailable");
+        assert_eq!(
+            transcript(&ui),
+            "Inspect\nnotes.md\n\nRead a (failed)\nAnswer\n\nunavailable"
+        );
+        assert!(toggle_activity(&mut ui));
+        assert_eq!(
+            transcript(&ui),
+            "Inspect\nnotes.md\n\nRead a (failed)\n/root/a\n\ndenied\nAnswer\n\nunavailable"
+        );
     }
 
     #[test]
@@ -914,9 +1127,9 @@ mod tests {
             1024.,
             650.,
         );
-        let collapsed = "Assistant\nRan echo (interrupted)";
+        let collapsed = "Ran echo (interrupted)";
         assert_eq!(transcript(&ui), collapsed);
-        assert!(ui.input("activity", Input::Activate));
+        assert!(toggle_activity(&mut ui));
         assert!(transcript(&ui).ends_with("$ echo hello"));
         assert!(ui.input("threads", Input::Open(1)));
         assert_eq!(transcript(&ui), collapsed);
