@@ -14,6 +14,11 @@
 //! value replaces the field on all of them. If they price the model in
 //! different ways the person has to choose one. Bruhs never guesses a price:
 //! new rates need all four, and 0 is a price.
+//!
+//! The desktop stages edits across environments: a draft keeps each form
+//! submitted for a model, and each environment applies them in order, with
+//! [`edit_for`], to the row it held when the form read it. Validation runs
+//! for every chosen environment before anything is staged.
 
 use crate::agent_extensions::{
     valid_usage_model_id, ModelPrice, TokenPrice, UsageModelPricing, UsageModelPricingChange,

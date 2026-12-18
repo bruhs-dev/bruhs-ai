@@ -1,7 +1,8 @@
 //! Pooled subscription limits (BNLE-123): the Bruhs rules for capacity,
 //! refills and pace that the server's Subscription limits cards follow
 //! (`bruhs-server/src/routes/agent_extensions/pools.js` and `pool_math.js`),
-//! so the desktop draws the same cards from the same reports.
+//! so the desktop draws the same cards from the same reports. Each adds its
+//! own wording; the desktop's needs the local clock.
 //!
 //! A pool is what a person can draw on for one kind of limit across every
 //! account they have signed in with one provider. Each account brings its

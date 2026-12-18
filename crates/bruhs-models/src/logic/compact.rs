@@ -85,6 +85,12 @@ pub enum IdleSummary {
     Offer,
     /// Summarize the open thread shortly before its cache lapses, while the
     /// history can still be read from the cache.
+    ///
+    /// Only the thread on screen is checked, on every idle poll: a warm
+    /// summary posts a visible `/compact` turn, which the user should see.
+    /// It is skipped while anything else is going on in the thread (a turn,
+    /// a queued prompt, a placement), since the summary would land between
+    /// them, and whatever the user is typing stays in the composer.
     WhileWarm,
     /// Never summarize because of idle time. `/compact` still works.
     Off,

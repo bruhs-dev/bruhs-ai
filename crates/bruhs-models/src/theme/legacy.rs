@@ -31,6 +31,20 @@
 //! Each earlier color name had a custom property of the app's own
 //! (`--app-theme-` and the name in kebab case) and a short alias beside it,
 //! such as `--background` for `canvas`.
+//!
+//! One rendered difference is kept on purpose. The earlier settings page
+//! read `mutedForeground` for descriptions while the ramps read `textMuted`;
+//! Bruhs has one secondary text role, so a file that gave the two different
+//! values now shows the ramp's value in descriptions too. Imported themes
+//! always gave both the same value.
+//!
+//! The desktop checks the migration against themes the earlier editor wrote
+//! (every built-in family as a saved theme, three VS Code imports, a
+//! hand-written file that uses most of the earlier names and one that styles
+//! the app with earlier custom properties) and what the earlier loader
+//! produced for each, captured before the schema changed: the three ramps
+//! and the colors views read directly. A view paints a ramp slot when its
+//! color is unset, so an unset color and that slot's color render the same.
 
 use super::{color, document, Collection, Mode, Ramps, Role, Theme, Tokens};
 use serde_json::Value;
