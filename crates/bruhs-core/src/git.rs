@@ -1298,7 +1298,7 @@ async fn add_worktree_inner(
     };
     let new_branch = create_branch.then_some(branch.as_str());
     #[cfg(target_os = "macos")]
-    let cached = checkout_cache::try_checkout(repo, dest, new_branch, start).await?;
+    let cached = Box::pin(checkout_cache::try_checkout(repo, dest, new_branch, start)).await?;
     #[cfg(not(target_os = "macos"))]
     let cached = false;
     if !cached {

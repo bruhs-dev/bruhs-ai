@@ -1126,7 +1126,16 @@ async fn use_copy(
     if prepare(repo, &target, stage.path()).await.is_none() {
         return Ok(false);
     }
-    publish(store, repo, dest, stage.path(), &target, new_branch, start).await?;
+    Box::pin(publish(
+        store,
+        repo,
+        dest,
+        stage.path(),
+        &target,
+        new_branch,
+        start,
+    ))
+    .await?;
     Ok(true)
 }
 
