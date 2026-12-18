@@ -459,8 +459,7 @@ pub fn detect_install(provider: AgentProvider, on_path: &str, resolved: &str) ->
 ///    installer that keeps packages inside another one's tree (npm's
 ///    `lib/node_modules` inside Homebrew's prefix) is the one that wrote
 ///    those files.
-/// 3. Documented layouts, for installers Bruhs could not ask (see
-///    [`layout_owner`]).
+/// 3. Documented layouts, for installers Bruhs could not ask.
 /// 4. Unknown: Bruhs shows how to update by hand.
 pub fn classify_install(provider: AgentProvider, probe: &InstallProbe<'_>) -> Install {
     let tool = binary_name(provider);

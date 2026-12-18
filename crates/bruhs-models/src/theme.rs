@@ -9,7 +9,7 @@
 //!
 //! - [`role`]: the vocabulary, grouped as the editor shows it.
 //! - [`document`]: the file envelope, validation and reading.
-//! - [`derive`]: the design system rules that fill in missing roles.
+//! - [`mod@derive`]: the design system rules that fill in missing roles.
 //! - [`vscode`]: VS Code workbench colors, one documented pairing per role.
 //! - [`legacy`]: reading files in the earlier format, and its CSS aliases.
 

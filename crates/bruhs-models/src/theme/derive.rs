@@ -1,7 +1,7 @@
 //! Filling in the roles a theme leaves out, by the design system's rules.
 //!
 //! Tools that make a theme from a few colors (the editor's two guided
-//! colors, an imported VS Code theme) call [`derive`] so every role reads as
+//! colors, an imported VS Code theme) call [`derive()`] so every role reads as
 //! one system. A theme file itself may still leave roles out; the renderer
 //! then uses the Bruhs family's own color for them.
 //!

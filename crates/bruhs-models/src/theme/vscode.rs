@@ -3,7 +3,7 @@
 //! Each pairing below takes a workbench color whose documented meaning
 //! (VS Code's Theme Color reference) matches a Bruhs role, and says why.
 //! A color with alpha is painted over the surface it is drawn on, as VS Code
-//! does. Roles VS Code has no color for are derived ([`super::derive`]).
+//! does. Roles VS Code has no color for are derived ([`super::derive()`]).
 //! Syntax colors (`tokenColors`) are not read.
 
 use super::color::{encoded, over, to_linear, Rgb};
