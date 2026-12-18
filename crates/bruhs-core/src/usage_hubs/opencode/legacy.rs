@@ -1,8 +1,3 @@
-//! OpenCode Go usage for OpenCode releases whose server has no usage route.
-//!
-//! These releases keep the Go key in OpenCode's `credential` table, in `auth.json` or in
-//! `OPENCODE_API_KEY`. Bruhs picks the credential OpenCode itself would use and asks
-//! opencode.ai's Go usage endpoint, the same request OpenCode's usage view makes.
 use super::{account, body, error, window, AccountUsage};
 use crate::usage_hubs::grouping::account_digest;
 use reqwest::{Client, StatusCode};
@@ -20,35 +15,32 @@ use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
 const USAGE: &str = "https://opencode.ai/zen/go/v1/usage";
-/// OpenCode's console, and the address it rewrites a retired console host to
-/// (`packages/core/src/console-access.ts`).
-const CONSOLE: &str = "https://opencode.ai/console";
-const RETIRED_CONSOLE: &str = "https://console.opencode.ai";
-/// The integrations OpenCode stores Go keys under, Go first as in its sign-in list
-/// (`packages/cli/src/commands/handlers/auth/shared.ts`).
-const INTEGRATIONS: [&str; 2] = ["opencode-go", "opencode"];
+const OPENCODE_CONSOLE: &str = "https://opencode.ai/console";
+const RETIRED_CONSOLE_NOW_OPENCODE_CONSOLE: &str = "https://console.opencode.ai";
+const GO_KEY_INTEGRATIONS_GO_FIRST: [&str; 2] = ["opencode-go", "opencode"];
+const KEY_REVOKED: StatusCode = StatusCode::UNAUTHORIZED;
+const NO_GO_SUBSCRIPTION: StatusCode = StatusCode::FORBIDDEN;
+const RATE_LIMITED: &str = "rate-limited";
+const KEY_DIGEST_KIND: &str = "opencode-go-key";
 const MAX_BYTES: usize = 1024 * 1024;
 
-/// A Go key and the Console workspace it was issued for, when OpenCode recorded one.
-struct Candidate {
+struct GoKey {
     key: Zeroizing<String>,
-    org: Option<String>,
+    issued_for_workspace: Option<String>,
 }
 
 pub(super) async fn read() -> io::Result<Option<AccountUsage>> {
-    let candidates = tokio::task::spawn_blocking(candidates)
+    let keys = tokio::task::spawn_blocking(keys_in_opencode_preference_order)
         .await
         .map_err(|_| error())??;
-    if candidates.is_empty() {
+    if keys.is_empty() {
         return Ok(None);
     }
     let client = crate::usage_hubs::report::client().map_err(|_| error())?;
-    fetch(&client, USAGE, candidates).await
+    first_accepted_key_usage(&client, USAGE, keys).await
 }
 
-/// Keys in the order OpenCode prefers them: its credential table, then the Go entry in
-/// `auth.json` (or `OPENCODE_AUTH_CONTENT` in its place), then `OPENCODE_API_KEY`.
-fn candidates() -> io::Result<Vec<Candidate>> {
+fn keys_in_opencode_preference_order() -> io::Result<Vec<GoKey>> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -63,7 +55,7 @@ fn candidates() -> io::Result<Vec<Candidate>> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "opencode.db".into());
     let mut found = if inline.is_none() && db != ":memory:" {
-        stored(&data.join(db))?
+        current_table_keys(&data.join(db))?
     } else {
         Vec::new()
     };
@@ -106,13 +98,15 @@ fn read_limited(path: &Path) -> io::Result<Option<Zeroizing<String>>> {
     Ok(Some(value))
 }
 
-fn add(found: &mut Vec<Candidate>, key: String, org: Option<String>) {
+fn add(found: &mut Vec<GoKey>, key: String, workspace: Option<String>) {
     let key = Zeroizing::new(key);
     let trimmed = key.trim();
     if !trimmed.is_empty() && !found.iter().any(|c| c.key.as_str() == trimmed) {
-        found.push(Candidate {
+        found.push(GoKey {
             key: Zeroizing::new(trimmed.to_owned()),
-            org: org.map(|o| o.trim().to_owned()).filter(|o| !o.is_empty()),
+            issued_for_workspace: workspace
+                .map(|o| o.trim().to_owned())
+                .filter(|o| !o.is_empty()),
         });
     }
 }
@@ -136,14 +130,13 @@ struct Metadata {
     org: Option<String>,
 }
 
-/// Whether a credential was issued by opencode.ai's console. OpenCode sends a key to the
-/// console it came from, so a key from any other console isn't a Go subscription Bruhs can
-/// read at opencode.ai.
-fn first_party(server: Option<&str>) -> bool {
+fn issued_by_opencode_console(server: Option<&str>) -> bool {
     let server = server.map(str::trim).filter(|s| !s.is_empty());
     let server = match server {
-        None => CONSOLE,
-        Some(s) if s.trim_end_matches('/') == RETIRED_CONSOLE => CONSOLE,
+        None => OPENCODE_CONSOLE,
+        Some(s) if s.trim_end_matches('/') == RETIRED_CONSOLE_NOW_OPENCODE_CONSOLE => {
+            OPENCODE_CONSOLE
+        }
         Some(s) => s,
     };
     Url::parse(server).is_ok_and(|url| {
@@ -155,12 +148,7 @@ fn first_party(server: Option<&str>) -> bool {
     })
 }
 
-/// The current credential of each Go integration, chosen as OpenCode's `currentActive` does
-/// (`packages/core/src/credential.ts`, commit b2053ba6): by the `active` flag, highest first
-/// (legacy rows have none and sort last), then newest. When the chosen row
-/// belongs to another console, that integration has no key for Bruhs: an older row isn't
-/// what OpenCode would use.
-fn stored(path: &Path) -> io::Result<Vec<Candidate>> {
+fn current_table_keys(path: &Path) -> io::Result<Vec<GoKey>> {
     let mut found = Vec::new();
     if !path.try_exists().map_err(|_| error())? {
         return Ok(found);
@@ -179,7 +167,7 @@ fn stored(path: &Path) -> io::Result<Vec<Candidate>> {
     if !exists {
         return Ok(found);
     }
-    for integration in INTEGRATIONS {
+    for integration in GO_KEY_INTEGRATIONS_GO_FIRST {
         let value: Option<Zeroizing<String>> = db
             .query_row(
                 "SELECT value FROM credential WHERE integration_id = ?1
@@ -198,7 +186,7 @@ fn stored(path: &Path) -> io::Result<Vec<Candidate>> {
         };
         let metadata = stored.metadata.take();
         let server = metadata.as_ref().and_then(|m| m.server.as_deref());
-        if stored.kind != "key" || !first_party(server) {
+        if stored.kind != "key" || !issued_by_opencode_console(server) {
             continue;
         }
         if let Some(key) = stored.key.take() {
@@ -227,9 +215,8 @@ struct Meter {
     resets_at: String,
 }
 impl Meter {
-    /// A rate-limited meter is at its limit whatever its percentage says.
-    fn used(&self) -> f64 {
-        if self.status == "rate-limited" {
+    fn used_or_full_when_rate_limited(&self) -> f64 {
+        if self.status == RATE_LIMITED {
             100.
         } else {
             self.percent
@@ -237,27 +224,29 @@ impl Meter {
     }
 }
 
-/// Try each key until one is accepted. A revoked key (401) passes to the next. A 403 means
-/// the workspace has no Go subscription, which another key for the same person won't change.
-async fn fetch(
+async fn first_accepted_key_usage(
     client: &Client,
     endpoint: &str,
-    candidates: Vec<Candidate>,
+    keys: Vec<GoKey>,
 ) -> io::Result<Option<AccountUsage>> {
-    for Candidate { key, org } in candidates {
+    for GoKey {
+        key,
+        issued_for_workspace: org,
+    } in keys
+    {
         let mut request = client.get(endpoint).bearer_auth(key.as_str());
         if let Some(org) = &org {
             request = request.header("x-opencode-org-id", org);
         }
         let response = request.send().await.map_err(|_| error())?;
-        match response.status() {
-            StatusCode::UNAUTHORIZED => continue,
-            StatusCode::FORBIDDEN => return Ok(None),
-            _ => {}
+        let status = response.status();
+        if status == KEY_REVOKED {
+            continue;
+        }
+        if status == NO_GO_SUBSCRIPTION {
+            return Ok(None);
         }
         let Usage { usage } = body(response).await?;
-        // OpenCode's own limit names: a 5-hour limit, a weekly limit and a monthly allowance
-        // that follows the billing cycle.
         let windows = [
             ("go-5h", "5-hour limit", usage.rolling, Some(300)),
             ("go-weekly", "Weekly limit", usage.weekly, Some(10080)),
@@ -269,7 +258,7 @@ async fn fetch(
                 "OpenCode Go",
                 Some(id.into()),
                 name.into(),
-                meter.used(),
+                meter.used_or_full_when_rate_limited(),
                 duration,
                 bruhs_time::Timestamp::parse_rfc3339(&meter.resets_at)
                     .map_err(|_| error())?
@@ -277,11 +266,9 @@ async fn fetch(
             ))
         })
         .collect::<io::Result<Vec<_>>>()?;
-        // The Console workspace names the account the way the newer OpenCode server does;
-        // without one, a keyed digest of the key stands in.
         let identity = match org {
             Some(org) => format!("workspace:{org}"),
-            None => account_digest("opencode-go-key", &key),
+            None => account_digest(KEY_DIGEST_KIND, &key),
         };
         return Ok(Some(account(
             "OpenCode Go".into(),
@@ -303,23 +290,22 @@ mod tests {
     use serde_json::json;
     use sha2::{Digest, Sha256};
 
-    // Test-side adapters keep the cases independent of the reader's internal types.
     fn active(path: &Path) -> Vec<(String, Option<String>)> {
-        stored(path)
+        current_table_keys(path)
             .unwrap()
             .into_iter()
-            .map(|c| (c.key.as_str().to_owned(), c.org))
+            .map(|c| (c.key.as_str().to_owned(), c.issued_for_workspace))
             .collect()
     }
     async fn go(endpoint: &str, keys: &[(&str, Option<&str>)]) -> io::Result<Option<AccountUsage>> {
-        let candidates = keys
+        let keys = keys
             .iter()
-            .map(|(key, org)| Candidate {
+            .map(|(key, org)| GoKey {
                 key: Zeroizing::new((*key).to_owned()),
-                org: org.map(str::to_owned),
+                issued_for_workspace: org.map(str::to_owned),
             })
             .collect();
-        fetch(&Client::new(), endpoint, candidates).await
+        first_accepted_key_usage(&Client::new(), endpoint, keys).await
     }
 
     #[test]
@@ -343,7 +329,6 @@ mod tests {
             .unwrap();
         };
         let key = |key: &str, metadata: Value| json!({"type":"key","key":key,"metadata":metadata});
-        // An unflagged newer row loses to the flagged one, as in OpenCode.
         row(
             "go-a",
             "opencode-go",
@@ -358,7 +343,6 @@ mod tests {
             10,
             key("go-flagged", json!({})),
         );
-        // With every row switched off, the newest one is still the current credential.
         row(
             "oc-a",
             "opencode",
@@ -382,9 +366,10 @@ mod tests {
             [
                 ("go-flagged".to_owned(), None),
                 ("console-newest".to_owned(), Some("wrk_51".to_owned()))
-            ]
+            ],
+            "a flagged row beats a newer unflagged one, and with every row switched off the \
+             newest one is still the current credential, as in OpenCode"
         );
-        // A self-hosted console keeps its key, and its row is not replaced by an older one.
         row(
             "go-c",
             "opencode-go",
@@ -397,7 +382,8 @@ mod tests {
         );
         assert_eq!(
             active(&path),
-            [("console-newest".to_owned(), Some("wrk_51".to_owned()))]
+            [("console-newest".to_owned(), Some("wrk_51".to_owned()))],
+            "a self-hosted console keeps its key, and an older row doesn't replace it"
         );
     }
 

@@ -68,6 +68,56 @@
 //! (Claude and GPT) that share one limit, so a family's window is its most-used model's. A
 //! quota without the fraction left gives no window, and a full limit hasn't started counting
 //! down, so, as in `agy usage`, it shows no reset.
+//!
+//! # OpenCode
+//!
+//! Bruhs starts `opencode serve` on loopback with a one-time password and asks the server for
+//! `GET /api/experimental/usage/limits` about an empty folder, so no project's config applies.
+//! That route returns the OpenCode Console workspace the location is signed in to, its Go
+//! allowance and its budgets (`packages/protocol/src/groups/usage.ts` and
+//! `packages/schema/src/usage-limits.ts` in github.com/sst/opencode). The card shows:
+//!
+//! - Go's 5-hour, weekly and monthly meters first, as OpenCode's `/usage` view does
+//!   (`packages/tui/src/component/usage.tsx`). A meter Go marks `limited` reads 100%.
+//! - One monthly window per Console budget, named by its limit and by who pools spend
+//!   against it: the member alone (`each`), everyone in the workspace (`combined` and
+//!   `shared`), or a group (`combined`). A budget on chosen models names them, by vendor, by
+//!   input price or by name.
+//! - For a budget that limits each model separately (`per: model`), one window per listed
+//!   model, from that model's own spend.
+//! - Spend missing counts as $0, as OpenCode's `entry.spent ?? 0` does, and a $0 limit reads
+//!   100% because OpenCode treats `spent >= limit` as reached
+//!   (`packages/tui/src/util/usage-limits.ts`). A budget without a limit has nothing to
+//!   measure and gets no window.
+//! - Window ids come from OpenCode's own ids (`budget:<rule>`, then `:<provider>/<model>`),
+//!   so they stay put across refreshes, and Go's ids match the older path below so both pool
+//!   on one card. The account is the workspace (`workspace:<id>`).
+//!
+//! OpenCode releases whose server has no usage route answer it with 404 or with their web
+//! app's page (`packages/cli/src/services/web-ui.ts`), and a signed-out server answers
+//! `null`. Bruhs then reads the Go allowance the way those releases do. They keep the Go key
+//! in OpenCode's `credential` table, in `auth.json` (or `OPENCODE_AUTH_CONTENT` in its place)
+//! or in `OPENCODE_API_KEY`, and that is the order Bruhs tries them in.
+//!
+//! - In the table, each Go integration (`opencode-go`, then `opencode`, Go first as in
+//!   OpenCode's sign-in list, `packages/cli/src/commands/handlers/auth/shared.ts`) has one
+//!   current credential, chosen as OpenCode's `currentActive` does
+//!   (`packages/core/src/credential.ts`, commit b2053ba6): the highest `active` flag first
+//!   (legacy rows have none and sort last), then the newest.
+//! - OpenCode sends a key only to the console that issued it, so a current row from any
+//!   console but opencode.ai's leaves that integration without a key for Bruhs. An older row
+//!   isn't what OpenCode would use. The retired `console.opencode.ai` host counts as
+//!   opencode.ai's console, as OpenCode rewrites it (`packages/core/src/console-access.ts`).
+//! - Bruhs asks opencode.ai's Go usage endpoint with each key in turn, the same request
+//!   OpenCode's usage view makes. A revoked key (401) passes to the next one. A 403 means the
+//!   workspace has no Go subscription, which another key for the same person won't change.
+//! - The windows keep OpenCode's own limit names: a 5-hour limit, a weekly limit, and a
+//!   monthly allowance that follows the billing cycle. The account is the Console workspace
+//!   the key was issued for, as the newer server names it. Without one, a keyed digest of the
+//!   key stands in.
+//!
+//! The OpenCode reader names one failure: OpenCode that can't start its server, when the
+//! older path finds no Go key either. Every other failure gets the generic message.
 use crate::secret_sources::{self, SecretReference};
 use bruhs_models::Uuid;
 use serde::{Deserialize, Serialize};
