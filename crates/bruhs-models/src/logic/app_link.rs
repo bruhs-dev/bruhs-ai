@@ -2,6 +2,7 @@
 
 use crate::AppView;
 
+mod joiners;
 mod targets;
 mod unicode;
 pub use targets::{PromptModel, PromptPullRequest, PromptRepository};
@@ -228,28 +229,23 @@ fn validate_prompt(raw: &str) -> Result<LinkedPrompt, PromptLinkError> {
     let normalized = raw
         .replace("\r\n", "\n")
         .replace(['\r', '\u{2028}', '\u{2029}'], "\n");
-    let mut chars = normalized.chars().peekable();
-    let mut previous = None;
-    let mut penultimate = None;
+    let chars: Vec<char> = normalized.chars().collect();
     let mut text = String::with_capacity(normalized.len());
     let mut removed_hidden_characters = false;
-    while let Some(c) = chars.next() {
+    let mut flag_end = 0;
+    for (at, &c) in chars.iter().enumerate() {
+        if let Some(length) = joiners::rgi_flag_length(&chars, at) {
+            flag_end = at + length;
+        }
+        let previous = at.checked_sub(1).map(|before| chars[before]);
         let keep = match c {
             '\t' | '\n' => true,
             '\u{fe0e}' | '\u{fe0f}' => {
                 previous.is_some_and(|base| unicode::VARIANTS.contains(base))
             }
-            '\u{200d}' => {
-                let left = match previous {
-                    Some('\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}') => penultimate,
-                    other => other,
-                };
-                left.zip(chars.peek().copied()).is_some_and(|(a, b)| {
-                    unicode::JOINS
-                        .iter()
-                        .any(|(from, to)| from.contains(a) && to.contains(b))
-                })
-            }
+            '\u{200c}' => joiners::keeps_non_joiner(&chars, at),
+            '\u{200d}' => emoji_join(&chars, at) || joiners::keeps_joiner(&chars, at),
+            '\u{e0020}'..='\u{e007f}' if at < flag_end => true,
             _ => !unicode::hidden(c),
         };
         if keep {
@@ -257,8 +253,6 @@ fn validate_prompt(raw: &str) -> Result<LinkedPrompt, PromptLinkError> {
         } else {
             removed_hidden_characters = true;
         }
-        penultimate = previous;
-        previous = Some(c);
     }
     let text = text.trim();
     if text.is_empty() {
@@ -271,6 +265,20 @@ fn validate_prompt(raw: &str) -> Result<LinkedPrompt, PromptLinkError> {
     Ok(LinkedPrompt {
         text: text.to_owned(),
         removed_hidden_characters,
+    })
+}
+
+fn emoji_join(chars: &[char], at: usize) -> bool {
+    let left = match at.checked_sub(1).map(|before| chars[before]) {
+        Some('\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}') => {
+            at.checked_sub(2).map(|before| chars[before])
+        }
+        other => other,
+    };
+    left.zip(chars.get(at + 1).copied()).is_some_and(|(a, b)| {
+        unicode::JOINS
+            .iter()
+            .any(|(from, to)| from.contains(a) && to.contains(b))
     })
 }
 

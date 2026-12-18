@@ -63,6 +63,9 @@ test('hosted drafts and removal warnings match the shared link cases', async () 
       assert.equal(parsed.link.threadId, thread_id);
       assert.equal(parsed.link.text, text, input);
       assert.equal(parsed.link.removedHiddenCharacters, removed, input);
+      assert.deepEqual(parseIncomingPromptLink(promptAppUrl(parsed.link)), {
+        kind: 'prompt', link: { ...parsed.link, removedHiddenCharacters: false },
+      }, `second pass for ${input}`);
     }
   }
 });

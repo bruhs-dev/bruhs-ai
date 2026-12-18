@@ -1,3 +1,4 @@
+import { rgiFlagLength, keepsJoiner, keepsNonJoiner } from './promptJoiners.ts';
 import { hidden, joins, variants } from './promptUnicode.ts';
 
 export const HOSTED_PROMPT_URL = 'https://bruhs.ai/prompt';
@@ -46,16 +47,27 @@ function isPresentationSelector(c: string): boolean {
   return c === '\ufe0e' || c === '\ufe0f';
 }
 
-function keepDraftCharacter(c: string, index: number, source: string[]): boolean {
-  if (c === '\n' || c === '\t') return true;
+function emojiJoin(index: number, source: readonly string[]): boolean {
   const previous = source[index - 1];
-  if (isPresentationSelector(c)) return previous !== undefined && variants.has(previous);
-  if (c !== '\u200d') return !hidden.test(c);
-
   const right = source[index + 1];
   if (!previous || !right) return false;
   const left = /[\ufe0f\u{1f3fb}-\u{1f3ff}]/u.test(previous) ? source[index - 2] : previous;
   return left !== undefined && joins.some(([from, to]) => from.includes(left) && to.includes(right));
+}
+
+function keepDraftCharacters(source: readonly string[]): string {
+  let flagEnd = 0;
+  return source.filter((c, index) => {
+    const flag = rgiFlagLength(source, index);
+    if (flag) flagEnd = index + flag;
+    if (c === '\n' || c === '\t') return true;
+    const previous = source[index - 1];
+    if (isPresentationSelector(c)) return previous !== undefined && variants.has(previous);
+    if (c === '\u200c') return keepsNonJoiner(source, index);
+    if (c === '\u200d') return emojiJoin(index, source) || keepsJoiner(source, index);
+    if (index < flagEnd && /[\u{e0020}-\u{e007f}]/u.test(c)) return true;
+    return !hidden.test(c);
+  }).join('');
 }
 
 export function parsePromptFragment(fragment: string): PromptLinkResult {
@@ -105,7 +117,7 @@ export function parsePromptFragment(fragment: string): PromptLinkResult {
   const raw = prompts[0] ?? '';
   if ([...raw].length > 8_000) return tooLong;
   const normalized = raw.replace(/\r\n?|[\u2028\u2029]/g, '\n');
-  const joined = [...normalized].filter(keepDraftCharacter).join('');
+  const joined = keepDraftCharacters([...normalized]);
   const removedHiddenCharacters = joined !== normalized;
   const text = joined.trim();
   if (!text && (removedHiddenCharacters || !target.pullRequest)) {

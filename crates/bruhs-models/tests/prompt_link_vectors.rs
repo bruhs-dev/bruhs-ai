@@ -1,4 +1,4 @@
-use bruhs_models::logic::app_link::{parse_prompt_link, PromptDestination};
+use bruhs_models::logic::app_link::{new_prompt_link, parse_prompt_link, PromptDestination};
 use serde::Deserialize;
 #[derive(Deserialize)]
 struct Vector {
@@ -26,6 +26,18 @@ fn shared_prompt_links() {
                     "removal notice for {}",
                     v.input
                 );
+                if let Some(prompt) = &link.prompt {
+                    let again = parse_prompt_link(&new_prompt_link(&prompt.text).unwrap())
+                        .unwrap()
+                        .and_then(|link| link.prompt)
+                        .unwrap();
+                    assert_eq!(
+                        (again.text.as_str(), again.removed_hidden_characters),
+                        (prompt.text.as_str(), false),
+                        "second pass for {}",
+                        v.input
+                    );
+                }
                 let id = match link.destination {
                     PromptDestination::Thread(id) => Some(id),
                     _ => None,

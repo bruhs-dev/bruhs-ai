@@ -208,5 +208,166 @@
     "input": "bruhs://new?prompt=%E2%80%8B",
     "repeat_x": 8000,
     "kind": "invalid"
+  },
+  {
+    "input": "bruhs://new?prompt=%D9%86%D8%A7%D9%85%D9%87%E2%80%8C%D8%A7%DB%8C",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "نامه‌ای",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%D9%85%DB%8C%E2%80%8C%D8%AE%D9%88%D8%A7%D9%87%D9%85",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "می‌خواهم",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%D9%87%E2%80%8C+%D8%A7",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "ه ا",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%D9%87%E2%80%8C%E2%80%8C%D8%A7",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "ها",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%D9%87%E2%80%8Ca",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "هa",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%E0%B4%A6%E0%B5%83%E0%B4%95%E0%B5%8D%E2%80%8C%E0%B4%B8%E0%B4%BE%E0%B4%95%E0%B5%8D%E0%B4%B7%E0%B4%BF",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "ദൃക്‌സാക്ഷി",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%E0%B7%81%E0%B7%8A%E2%80%8D%E0%B6%BB%E0%B7%93+%E0%B6%BD%E0%B6%82%E0%B6%9A%E0%B7%8F",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "ශ්‍රී ලංකා",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%E0%A4%95%E0%A5%8D%E2%80%8D%E0%A4%B7",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "क्‍ष",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%E0%A4%95%E0%A5%8D%E2%80%8C%E0%A4%B7",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "क्‌ष",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%E0%A4%95%E0%A5%8D%E2%80%8D%E0%A4%BE",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "क्ा",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%E0%A6%B0%E2%80%8D%E0%A7%8D%E0%A6%AF%E0%A6%BE%E0%A6%AC",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "র‍্যাব",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%E0%A4%95%E0%A5%8D%E2%80%8Da",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "क्a",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=a%E2%80%8Db",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "ab",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=a%E2%80%8Cb",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "ab",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%8F%B4%F3%A0%81%A7%F3%A0%81%A2%F3%A0%81%A5%F3%A0%81%AE%F3%A0%81%A7%F3%A0%81%BF+%F0%9F%8F%B4%F3%A0%81%A7%F3%A0%81%A2%F3%A0%81%B3%F3%A0%81%A3%F3%A0%81%B4%F3%A0%81%BF+%F0%9F%8F%B4%F3%A0%81%A7%F3%A0%81%A2%F3%A0%81%B7%F3%A0%81%AC%F3%A0%81%B3%F3%A0%81%BF",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%8F%B4%F3%A0%81%B5%F3%A0%81%B3%F3%A0%81%B4%F3%A0%81%B8%F3%A0%81%BF",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "🏴",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%8F%B4%F3%A0%81%A7%F3%A0%81%A2%F3%A0%81%A5%F3%A0%81%AE%F3%A0%81%A7",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "🏴",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%8F%B4%F3%A0%81%87%F3%A0%81%82%F3%A0%81%85%F3%A0%81%8E%F3%A0%81%87%F3%A0%81%BF",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "🏴",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=hi%F3%A0%81%A9%F3%A0%81%A7%F3%A0%81%AE%F3%A0%81%AF%F3%A0%81%B2%F3%A0%81%A5%F3%A0%81%BF",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "hi",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%E8%91%9B%F3%A0%84%80%E9%A3%BE",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "葛飾",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%E1%A0%AA%E1%A0%A2%E1%A0%8E%E1%A0%A0",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "ᠪᠢᠠ",
+    "removed": true
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "👩‍💻",
+    "removed": false
+  },
+  {
+    "input": "bruhs://new?prompt=%F0%9F%91%A9%E2%80%8D%E0%A4%95",
+    "kind": "prompt",
+    "thread_id": null,
+    "text": "👩क",
+    "removed": true
   }
 ]

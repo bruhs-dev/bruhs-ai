@@ -776,25 +776,64 @@ and opaque so the system can apply its own mask.
 
 ### Unicode data for linked drafts
 
-The native and web parsers use the same [Unicode Emoji](https://www.unicode.org/reports/tr51/)
-data. Expo uses the web parser. Keep presentation selectors after registered
-bases and joiners between neighboring bases found in recommended emoji
-sequences. Check the original neighbors so removing hidden text cannot
-create a join. This rule checks each pair independently. The draft preview
-warns about removed controls, including subdivision flag tags and join
-controls that can affect spelling in some scripts.
+The native and web parsers use the same Unicode 17.0 data and rules. Expo
+uses the web parser. A linked draft keeps spelling as written: the parsers
+never normalize it. They remove hidden characters, and the draft preview
+warns about every removal, except in these contexts:
+
+- **Presentation selectors** (U+FE0E, U+FE0F) stay once, after a base listed in
+  [emoji variation sequences](https://www.unicode.org/reports/tr51/).
+- **ZWNJ** (U+200C) stays in the [UTS #39](https://www.unicode.org/reports/tr39/#Joining_Controls)
+  §3.1.1.1 contexts A1 (`$LJ $T* ZWNJ $RJ`, by Joining_Type) and A2
+  (`$L $M* $V $M₁* ZWNJ $M₁* $L`, after a virama). Persian, Urdu and
+  Malayalam spell words with it.
+- **ZWJ** (U+200D) stays between neighbouring bases found in recommended
+  emoji ZWJ sequences, in UTS #39 context B (`$L $M* $V $M₁* ZWJ`, not followed
+  by a dependent vowel), and in its advanced form `$L ZWJ $V $L` (Bengali
+  ra-phala). Sinhala and Indic conjuncts need it.
+- **Tag characters** stay only as an exact `RGI_Emoji_Tag_Sequence`: the
+  England, Scotland and Wales flags. Other subdivision flags show as a black
+  flag, and tags elsewhere are removed, so they cannot carry hidden text.
+
+A joiner's context must use one script, ignoring Common and Inherited
+characters (Script_Extensions decides). The following character counts for
+context B. Each rule reads the original neighbours, and every character in
+the context must be one the parser keeps. A second joiner, or a removed
+character, beside a joiner therefore removes it too: at most one join control
+stays per position, and removing hidden text cannot create a join. Parsing a
+cleaned draft again gives the same text without a warning.
+
+These stay removed, with the warning:
+
+- **VS1–VS14** (U+FE00–U+FE0D), **Mongolian FVS1–4 and MVS**, and
+  **ideographic variation selectors** (U+E0100–U+E01EF). Any selector after
+  any base would reopen the variation-selector smuggling channel. Ideographic
+  variation sequences are registered in the IVD, which is outside the UCD and
+  has its own terms. The Mongolian and CJK cases wait for a language review.
+- Bidi marks, CGJ, Hangul fillers and the rest of Default_Ignorable_Code_Point.
 
 Download the pinned Unicode 17.0 files into one directory, keeping their names.
 
-- [DerivedCoreProperties.txt](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt)
+- [DerivedCoreProperties.txt](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt),
+  [Scripts.txt](https://www.unicode.org/Public/17.0.0/ucd/Scripts.txt),
+  [ScriptExtensions.txt](https://www.unicode.org/Public/17.0.0/ucd/ScriptExtensions.txt),
+  [PropertyValueAliases.txt](https://www.unicode.org/Public/17.0.0/ucd/PropertyValueAliases.txt)
+  and [IndicSyllabicCategory.txt](https://www.unicode.org/Public/17.0.0/ucd/IndicSyllabicCategory.txt)
+- [DerivedJoiningType.txt](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedJoiningType.txt),
+  [DerivedCombiningClass.txt](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedCombiningClass.txt)
+  and [DerivedGeneralCategory.txt](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
 - [emoji-variation-sequences.txt](https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-variation-sequences.txt)
-- [emoji-zwj-sequences.txt](https://www.unicode.org/Public/17.0.0/emoji/emoji-zwj-sequences.txt)
+- [emoji-sequences.txt](https://www.unicode.org/Public/17.0.0/emoji/emoji-sequences.txt)
+  and [emoji-zwj-sequences.txt](https://www.unicode.org/Public/17.0.0/emoji/emoji-zwj-sequences.txt)
 
 Run `python3 scripts/prompt_unicode.py <directory> --check` with the project
 Rust toolchain. Omit `--check` to regenerate both modules. For a new release,
 review the changed sequences, update the digests and [Unicode notice](third_party/unicode/LICENSE),
-and refresh the packaged catalog. Check the [shared cases](crates/bruhs-models/tests/fixtures/prompt-links.json)
-through all three entry points.
+and refresh the packaged catalog. The generated tables never rely on the
+JavaScript engine's `\p{}` classes, which lack Joining_Type, combining class
+and Indic categories and follow the host's Unicode version. Check the
+[shared cases](crates/bruhs-models/tests/fixtures/prompt-links.json) through
+all three entry points.
 
 ```sh
 scripts/check.sh -p bruhs-models --test prompt_link
