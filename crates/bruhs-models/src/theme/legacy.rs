@@ -11,13 +11,32 @@
 //! value the earlier name that painted it held, in the order the earlier
 //! renderer looked them up, and the earlier contrast fallbacks are written
 //! out as plain colors. Earlier names nothing painted are dropped.
+//!
+//! The migration tables:
+//!
+//! - `EARLIER_NAMES_PER_ROLE`: for each current role, the earlier names that
+//!   painted it, first match wins.
+//! - `EARLIER_NAMES_NOTHING_PAINTED`: names a file may hold; they are dropped.
+//! - `INK_STEPS_REPLACED_BY_PRIMARY_TEXT`: ink steps the earlier renderer
+//!   replaced with the primary text when a surface name was set and the
+//!   step did not read on the canvas.
+//! - `SHORT_ALIASES_OF_ANOTHER_ALIAS`: short aliases that only pointed at
+//!   another alias.
+//! - `NEAREST_ROLE_OF_ROLELESS_NAME`: for earlier names that no longer have
+//!   a role, the role a `var()` of them reads: the design system role with
+//!   the same job.
+//! - `EARLIER_NAME_SET_BY_DESIGN_ROLE`: the earlier name each design system
+//!   role set when a stylesheet chose `--bruhs-palette: roles`.
+//!
+//! Each earlier color name had a custom property of the app's own
+//! (`--app-theme-` and the name in kebab case) and a short alias beside it,
+//! such as `--background` for `canvas`.
 
 use super::{color, document, Collection, Mode, Ramps, Role, Theme, Tokens};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// For each current role, the earlier names that painted it, first match wins.
-const TABLE: &[(Role, &[&str])] = &[
+const EARLIER_NAMES_PER_ROLE: &[(Role, &[&str])] = &[
     (Role::Canvas, &["canvas"]),
     (Role::Surface, &["sidebar", "surface", "chrome"]),
     (Role::SurfaceCard, &["surfaceRaised", "surface"]),
@@ -52,8 +71,7 @@ const TABLE: &[(Role, &[&str])] = &[
     (Role::TerminalScrollbarHover, &["terminalScrollbarHover"]),
 ];
 
-/// Earlier names nothing painted. A file may hold them; they are dropped.
-const UNPAINTED: &[&str] = &[
+const EARLIER_NAMES_NOTHING_PAINTED: &[&str] = &[
     "toolbar",
     "toolbarControl",
     "toolbarBorder",
@@ -84,9 +102,7 @@ const UNPAINTED: &[&str] = &[
     "updateSurface",
 ];
 
-/// Ink steps the earlier renderer replaced with the primary text when a
-/// surface name was set and the step did not read on the canvas.
-const READABLE: &[(&str, Role)] = &[
+const INK_STEPS_REPLACED_BY_PRIMARY_TEXT: &[(&str, Role)] = &[
     ("secondary", Role::TextBody),
     ("codeBackground", Role::TextSoft),
     ("updateSurface", Role::AccentTextStrong),
@@ -94,15 +110,18 @@ const READABLE: &[(&str, Role)] = &[
 ];
 
 fn known(name: &str) -> bool {
-    UNPAINTED.contains(&name) || TABLE.iter().any(|(_, names)| names.contains(&name))
+    EARLIER_NAMES_NOTHING_PAINTED.contains(&name)
+        || EARLIER_NAMES_PER_ROLE
+            .iter()
+            .any(|(_, names)| names.contains(&name))
 }
 
 /// Every earlier color name, in no particular order.
 pub fn names() -> impl Iterator<Item = &'static str> {
-    let mut all: Vec<&'static str> = TABLE
+    let mut all: Vec<&'static str> = EARLIER_NAMES_PER_ROLE
         .iter()
         .flat_map(|(_, names)| names.iter().copied())
-        .chain(UNPAINTED.iter().copied())
+        .chain(EARLIER_NAMES_NOTHING_PAINTED.iter().copied())
         .collect();
     all.sort_unstable();
     all.dedup();
@@ -119,6 +138,10 @@ pub fn recognizes(value: &Value) -> bool {
 
 /// One mode's earlier colors as current tokens.
 ///
+/// A file with only unpainted names painted the family's own canvas, so it
+/// gets that canvas. The earlier contrast fallbacks are baked into plain
+/// colors.
+///
 /// # Errors
 ///
 /// When a name was never part of the earlier format.
@@ -130,20 +153,18 @@ pub fn migrate_colors(
         return Err(format!("Bruhs themes have no “{unknown}” color."));
     }
     let mut tokens = Tokens::new();
-    for (role, names) in TABLE {
+    for (role, names) in EARLIER_NAMES_PER_ROLE {
         if let Some(literal) = names.iter().find_map(|name| colors.get(*name)) {
             tokens.insert(*role, literal.clone());
         }
     }
     if tokens.is_empty() {
-        // Only unpainted names: the theme painted the family's own canvas.
         tokens.insert(Role::Canvas, color::Rgb::hex(reference.surface[0]).css());
     }
-    // Bake the earlier contrast fallbacks into plain colors.
     let rendered = document::resolve(&document::parse_tokens(&tokens), reference);
     let canvas = color::Rgb::hex(rendered.surface[0]);
     let primary = color::Rgb::hex(rendered.text[0]);
-    for (surface, role) in READABLE {
+    for (surface, role) in INK_STEPS_REPLACED_BY_PRIMARY_TEXT {
         let step = match role.slot() {
             Some(super::Slot::Text(i)) => rendered.text[i],
             Some(super::Slot::Accent(i)) => rendered.accent[i],
@@ -219,8 +240,7 @@ pub fn migrate(value: Value, reference: impl Fn(Mode) -> Ramps) -> Result<Theme,
     })
 }
 
-/// The custom property the earlier format gave a color name.
-fn variable(name: &str) -> String {
+fn earlier_custom_property(name: &str) -> String {
     if name == "terminalSelection" {
         return "--app-theme-terminal-selection-background".into();
     }
@@ -234,8 +254,7 @@ fn variable(name: &str) -> String {
     key
 }
 
-/// The short alias the earlier format also gave each color name.
-fn short_alias(name: &str) -> String {
+fn earlier_short_alias(name: &str) -> String {
     match name {
         "canvas" => "--background".into(),
         "chrome" => "--app-chrome-background".into(),
@@ -248,22 +267,19 @@ fn short_alias(name: &str) -> String {
         "errorForeground" => "--destructive-foreground".into(),
         "accentSurface" => "--accent".into(),
         "accentSurfaceForeground" => "--accent-foreground".into(),
-        "accent" | "accentForeground" => variable(name),
-        _ => variable(name).replacen("--app-theme-", "--", 1),
+        "accent" | "accentForeground" => earlier_custom_property(name),
+        _ => earlier_custom_property(name).replacen("--app-theme-", "--", 1),
     }
 }
 
-/// Short aliases that only pointed at another alias.
-const READ_ALIASES: &[(&str, &str)] = &[
+const SHORT_ALIASES_OF_ANOTHER_ALIAS: &[(&str, &str)] = &[
     ("--primary", "--message-action"),
     ("--primary-foreground", "--message-action-foreground"),
     ("--card-foreground", "--foreground"),
     ("--popover-foreground", "--foreground"),
 ];
 
-/// For earlier names that no longer have a role, the role a `var()` of
-/// them reads: the design system role with the same job.
-const NEAREST: &[(&str, Role)] = &[
+const NEAREST_ROLE_OF_ROLELESS_NAME: &[(&str, Role)] = &[
     ("toolbar", Role::Canvas),
     ("muted", Role::Surface),
     ("secondary", Role::SurfaceRaised),
@@ -280,9 +296,7 @@ const NEAREST: &[(&str, Role)] = &[
     ("messageAction", Role::AccentFill),
 ];
 
-/// The earlier name each design system role set when a stylesheet chose
-/// `--bruhs-palette: roles`.
-const DESIGN: &[(&str, &str)] = &[
+const EARLIER_NAME_SET_BY_DESIGN_ROLE: &[(&str, &str)] = &[
     ("--role-canvas", "canvas"),
     ("--role-surface", "sidebar"),
     ("--role-surface-card", "surfaceRaised"),
@@ -301,15 +315,14 @@ const DESIGN: &[(&str, &str)] = &[
 /// steps, so a stylesheet in this mode renders as it did.
 #[must_use]
 pub fn design_feeds() -> Vec<(&'static str, Vec<(Role, usize)>)> {
-    DESIGN
+    EARLIER_NAME_SET_BY_DESIGN_ROLE
         .iter()
-        .map(|(variable, name)| (*variable, feeds(name)))
+        .map(|(variable, name)| (*variable, roles_fed_with_rank(name)))
         .collect()
 }
 
-/// The current roles an earlier name fed, with its rank in each chain.
-fn feeds(name: &str) -> Vec<(Role, usize)> {
-    TABLE
+fn roles_fed_with_rank(name: &str) -> Vec<(Role, usize)> {
+    EARLIER_NAMES_PER_ROLE
         .iter()
         .filter_map(|(role, names)| Some((*role, names.iter().position(|n| *n == name)?)))
         .collect()
@@ -340,13 +353,13 @@ pub struct CssAlias {
 #[must_use]
 pub fn css_aliases() -> Vec<CssAlias> {
     let reads = |name: &str| {
-        let sets = feeds(name);
+        let sets = roles_fed_with_rank(name);
         sets.iter()
             .find(|(_, rank)| *rank == 0)
             .or_else(|| sets.first())
             .map(|(role, _)| *role)
             .or_else(|| {
-                NEAREST
+                NEAREST_ROLE_OF_ROLELESS_NAME
                     .iter()
                     .find(|(earlier, _)| *earlier == name)
                     .map(|(_, role)| *role)
@@ -354,27 +367,27 @@ pub fn css_aliases() -> Vec<CssAlias> {
     };
     let mut aliases = Vec::new();
     for name in names() {
-        let internal = variable(name);
+        let internal = earlier_custom_property(name);
         let role = reads(name);
         aliases.push(CssAlias {
             variable: internal.clone(),
             points_to: role.map(Role::css_variable),
             reads: role,
             internal: true,
-            sets: feeds(name),
+            sets: roles_fed_with_rank(name),
         });
-        let short = short_alias(name);
+        let short = earlier_short_alias(name);
         if short != internal {
             aliases.push(CssAlias {
                 variable: short,
                 points_to: Some(internal),
                 reads: role,
                 internal: false,
-                sets: feeds(name),
+                sets: roles_fed_with_rank(name),
             });
         }
     }
-    for (variable, source) in READ_ALIASES {
+    for (variable, source) in SHORT_ALIASES_OF_ANOTHER_ALIAS {
         let reads = aliases
             .iter()
             .find(|alias| alias.variable == *source)

@@ -3,8 +3,7 @@ use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-/// The Bruhs family's ramps, as `bruhs_ui` defines them.
-fn bruhs(mode: Mode) -> Ramps {
+fn bruhs_family_ramps_as_bruhs_ui_defines_them(mode: Mode) -> Ramps {
     match mode {
         Mode::Light => Ramps {
             surface: [0xfaf6f1, 0xfffcf9, 0xe8dfd5, 0xdbcebf, 0xc7b6a5],
@@ -90,14 +89,16 @@ fn theme_document_round_trips_both_modes_and_metadata() {
     assert_eq!(value["modes"]["dark"]["accent-fill"], "oklch(62% 0.2 280)");
     assert!(value.get("version").is_none() && value.get("colors").is_none());
 
-    let loaded = Theme::read(&json, bruhs).unwrap();
+    let loaded = Theme::read(&json, bruhs_family_ramps_as_bruhs_ui_defines_them).unwrap();
     assert!(!loaded.migrated);
     assert_eq!(loaded.theme, theme);
 }
 
 #[test]
 fn theme_document_rejects_unknown_roles_formats_and_bad_colors() {
-    let read = |value: serde_json::Value| Theme::read_value(value, bruhs).map(|l| l.theme);
+    let read = |value: serde_json::Value| {
+        Theme::read_value(value, bruhs_family_ramps_as_bruhs_ui_defines_them).map(|l| l.theme)
+    };
     let base = json!({"bruhs-theme": 1, "name": "Sea", "modes": {"dark": {"canvas": "#000"}}});
     assert!(read(base.clone()).is_ok());
     let mut unknown = base.clone();
@@ -132,7 +133,7 @@ fn theme_legacy_file_migrates_to_current_roles() {
         "collection": {"id": "studio", "label": "Studio"},
         "managed": true
     });
-    let loaded = Theme::read_value(earlier, bruhs).unwrap();
+    let loaded = Theme::read_value(earlier, bruhs_family_ramps_as_bruhs_ui_defines_them).unwrap();
     assert!(loaded.migrated);
     let theme = loaded.theme;
     assert_eq!(theme.id, "handmade");
@@ -167,9 +168,8 @@ fn theme_legacy_file_migrates_to_current_roles() {
         theme.modes[&Mode::Light],
         Tokens::from([(Role::Canvas, "#f8f4ee".into())])
     );
-    // Written back, it is the current format.
-    let again = Theme::read(&theme.json(), bruhs).unwrap();
-    assert!(!again.migrated);
+    let again = Theme::read(&theme.json(), bruhs_family_ramps_as_bruhs_ui_defines_them).unwrap();
+    assert!(!again.migrated, "written back, it is the current format");
     assert_eq!(again.theme, theme);
 }
 
@@ -183,20 +183,30 @@ fn theme_legacy_contrast_fallbacks_become_plain_colors() {
         ("accentSurface".to_owned(), "#550000".to_owned()),
         ("accentSurfaceForeground".to_owned(), "#ffcc00".to_owned()),
     ]);
-    let tokens = legacy::migrate_colors(&colors, &bruhs(Mode::Dark)).unwrap();
-    // Unreadable on the canvas while a surface was set: the primary text.
-    assert_eq!(tokens[&Role::TextBody], "#eeeeee");
-    // Readable already: kept.
-    assert_eq!(tokens[&Role::AccentSoftText], "#ffcc00");
+    let tokens = legacy::migrate_colors(
+        &colors,
+        &bruhs_family_ramps_as_bruhs_ui_defines_them(Mode::Dark),
+    )
+    .unwrap();
+    assert_eq!(
+        tokens[&Role::TextBody],
+        "#eeeeee",
+        "unreadable on the canvas while a surface was set: the primary text"
+    );
+    assert_eq!(
+        tokens[&Role::AccentSoftText],
+        "#ffcc00",
+        "readable already: kept"
+    );
     assert!(legacy::migrate_colors(
         &BTreeMap::from([("sparkle".to_owned(), "#fff".to_owned())]),
-        &bruhs(Mode::Dark)
+        &bruhs_family_ramps_as_bruhs_ui_defines_them(Mode::Dark)
     )
     .unwrap_err()
     .contains("sparkle"));
     let only_unpainted = legacy::migrate_colors(
         &BTreeMap::from([("toolbar".into(), "#000".into())]),
-        &bruhs(Mode::Dark),
+        &bruhs_family_ramps_as_bruhs_ui_defines_them(Mode::Dark),
     )
     .unwrap();
     assert_eq!(
@@ -232,15 +242,15 @@ fn theme_legacy_css_aliases_read_and_set_current_roles() {
         Some(Role::TerminalSelection)
     );
     assert_eq!(find("--search-match-background").reads, None);
-    // Earlier properties keep their chain: a short name points at the
-    // app's own earlier property, which points at the current role.
     assert_eq!(
         find("--foreground").points_to.as_deref(),
-        Some("--app-theme-text")
+        Some("--app-theme-text"),
+        "a short name points at the app's own earlier property"
     );
     assert_eq!(
         find("--app-theme-text").points_to.as_deref(),
-        Some("--bruhs-text")
+        Some("--bruhs-text"),
+        "the app's own earlier property points at the current role"
     );
     assert_eq!(
         find("--primary").points_to.as_deref(),
@@ -278,19 +288,21 @@ fn theme_design_roles_mode_feeds_the_steps_the_design_system_leaves_out() {
     assert!(find("--role-text-secondary").contains(&(Role::TextFaint, 1)));
     assert!(find("--role-accent-fill").contains(&(Role::AccentFill, 0)));
     assert!(find("--role-accent-fill").contains(&(Role::Accent, 1)));
-    // Each design property sets its own role first.
     for (variable, sets) in &feeds {
         let own = Role::ALL
             .into_iter()
             .find(|r| r.design_variable() == Some(variable))
             .unwrap_or_else(|| panic!("{variable}"));
-        assert!(sets.contains(&(own, 0)), "{variable}");
+        assert!(
+            sets.contains(&(own, 0)),
+            "{variable} sets its own role first"
+        );
     }
 }
 
 #[test]
 fn theme_resolve_paints_each_step_over_the_canvas() {
-    let reference = bruhs(Mode::Dark);
+    let reference = bruhs_family_ramps_as_bruhs_ui_defines_them(Mode::Dark);
     let roles = parse_tokens(&Tokens::from([
         (Role::Canvas, "#000000".into()),
         (Role::Surface, "#ffffff80".into()),
@@ -309,7 +321,7 @@ fn theme_resolve_paints_each_step_over_the_canvas() {
 #[test]
 fn theme_derivation_fills_every_role_and_keeps_floors() {
     for mode in Mode::ALL {
-        let reference = bruhs(mode);
+        let reference = bruhs_family_ramps_as_bruhs_ui_defines_them(mode);
         for canvas in ["#0b1d2a", "#fdfbf8", "#777777", "#2a0f12"] {
             let given = Tokens::from([
                 (Role::Canvas, canvas.to_owned()),
@@ -349,7 +361,7 @@ fn theme_derivation_fills_every_role_and_keeps_floors() {
 #[test]
 fn theme_derivation_from_the_bruhs_canvas_repeats_its_tone_steps() {
     for mode in Mode::ALL {
-        let reference = bruhs(mode);
+        let reference = bruhs_family_ramps_as_bruhs_ui_defines_them(mode);
         let canvas = Rgb::hex(reference.surface[0]);
         let tokens = derive(
             mode,
@@ -401,7 +413,8 @@ fn theme_vscode_import_covers_each_documented_pairing() {
             let source = json!({"type": "dark", "colors": {
                 vscode::CANVAS_KEY: canvas, *key: "#3c6e9f"
             }});
-            let theme = vscode::convert(&source, bruhs).unwrap();
+            let theme =
+                vscode::convert(&source, bruhs_family_ramps_as_bruhs_ui_defines_them).unwrap();
             let tokens = &theme.modes[&Mode::Dark];
             let floor = if pairing.role.is_text() {
                 4.5
@@ -430,11 +443,14 @@ fn theme_vscode_import_covers_each_documented_pairing() {
             );
         }
     }
-    // Every role a pairing names is a distinct pairing.
     let mut roles: Vec<_> = vscode::PAIRINGS.iter().map(|p| p.role).collect();
     roles.sort();
     roles.dedup();
-    assert_eq!(roles.len(), vscode::PAIRINGS.len());
+    assert_eq!(
+        roles.len(),
+        vscode::PAIRINGS.len(),
+        "every role a pairing names is a distinct pairing"
+    );
 }
 
 #[test]
@@ -447,7 +463,7 @@ fn theme_vscode_import_paints_transparency_on_its_surface_and_needs_a_canvas() {
         "terminal.selectionBackground": "#ffffff55",
         "textCodeBlock.background": "#123456ff"
     }});
-    let theme = vscode::convert(&source, bruhs).unwrap();
+    let theme = vscode::convert(&source, bruhs_family_ramps_as_bruhs_ui_defines_them).unwrap();
     assert_eq!(theme.name, "Signal Study");
     let tokens = &theme.modes[&Mode::Dark];
     assert_eq!(tokens[&Role::Sidebar], "#555555");
@@ -456,10 +472,14 @@ fn theme_vscode_import_paints_transparency_on_its_surface_and_needs_a_canvas() {
     assert_eq!(tokens[&Role::TerminalSelection], "#557799");
     assert_eq!(tokens[&Role::Code], "#123456");
     assert_eq!(tokens.len(), Role::ALL.len());
-    assert!(vscode::convert(&json!({"colors": {"foreground": "#fff"}}), bruhs).is_err());
+    assert!(vscode::convert(
+        &json!({"colors": {"foreground": "#fff"}}),
+        bruhs_family_ramps_as_bruhs_ui_defines_them
+    )
+    .is_err());
     let light = vscode::convert(
         &json!({"type": "hc-light", "colors": {"editor.background": "#000"}}),
-        bruhs,
+        bruhs_family_ramps_as_bruhs_ui_defines_them,
     )
     .unwrap();
     assert!(light.modes.contains_key(&Mode::Light));

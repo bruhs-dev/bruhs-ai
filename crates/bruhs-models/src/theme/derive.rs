@@ -37,21 +37,24 @@ use super::color::{parse, Rgb};
 use super::{Mode, Ramps, Role, Slot, Tokens};
 use std::collections::BTreeMap;
 
-/// The design system's overlay strengths for a mode.
-struct Alphas {
+const TEXT_FLOOR: f64 = 4.5;
+const MARK_FLOOR: f64 = 3.;
+const RAMP_STEP_WITHOUT_FLOOR: f64 = 1.;
+
+struct DesignSystemOverlayStrengths {
     selection: f64,
     fill: f64,
     soft: f64,
 }
 
-fn alphas(mode: Mode) -> Alphas {
+fn overlay_strengths(mode: Mode) -> DesignSystemOverlayStrengths {
     match mode {
-        Mode::Dark => Alphas {
+        Mode::Dark => DesignSystemOverlayStrengths {
             selection: 0.24,
             fill: 0.05,
             soft: 0.16,
         },
-        Mode::Light => Alphas {
+        Mode::Light => DesignSystemOverlayStrengths {
             selection: 0.18,
             fill: 0.04,
             soft: 0.14,
@@ -59,9 +62,12 @@ fn alphas(mode: Mode) -> Alphas {
     }
 }
 
-/// The point on the path canvas → `anchor` → `end` whose contrast against
-/// the canvas is `target`, or `end` when nothing on the path reaches it.
-fn along(anchor: Rgb, canvas: Rgb, end: Rgb, target: f64) -> Rgb {
+fn point_on_canvas_anchor_end_path_with_contrast_or_end(
+    anchor: Rgb,
+    canvas: Rgb,
+    end: Rgb,
+    target: f64,
+) -> Rgb {
     let at = |t: f64| {
         if t < 0. {
             anchor.mix(canvas, -t)
@@ -99,9 +105,7 @@ impl Reference {
         })
     }
 
-    /// The contrast the reference step has, and whether it is lighter than
-    /// the reference canvas.
-    fn target(&self, slot: Slot) -> (f64, bool) {
+    fn contrast_and_whether_lighter_than_canvas(&self, slot: Slot) -> (f64, bool) {
         let step = self.step(slot);
         (
             step.contrast(self.canvas),
@@ -118,11 +122,10 @@ pub fn derive(mode: Mode, given: &Tokens, reference: &Ramps) -> Tokens {
         canvas: Rgb::hex(reference.surface[0]),
         ramps: *reference,
     };
-    let alpha = alphas(mode);
+    let alpha = overlay_strengths(mode);
     let literal = |role: Role| given.get(&role).and_then(|l| Some((parse(l)?, l)));
     let mut out = Tokens::new();
-    // Resolved opaque colors, as painted on the canvas.
-    let mut seen: BTreeMap<Role, Rgb> = BTreeMap::new();
+    let mut painted_on_canvas: BTreeMap<Role, Rgb> = BTreeMap::new();
 
     let canvas = literal(Role::Canvas).map_or(reference.canvas, |((rgb, a), _)| {
         reference.canvas.mix(rgb, a).rounded()
@@ -133,22 +136,27 @@ pub fn derive(mode: Mode, given: &Tokens, reference: &Ramps) -> Tokens {
             .unwrap_or(ink)
     };
 
-    // Rule 1: the ramps.
-    let ramp = |role: Role, anchor: Rgb, text: Option<Rgb>, seen: &mut BTreeMap<_, _>| {
-        let slot = role.slot().unwrap_or(Slot::Surface(0));
-        let rgb = if let Some(((rgb, a), _)) = literal(role) {
-            canvas.mix(rgb, a).rounded()
-        } else {
-            let (target, lighter) = reference.target(slot);
-            along(anchor, canvas, side(lighter, text), target)
+    let rule_1_ramp_step =
+        |role: Role, anchor: Rgb, text: Option<Rgb>, painted_on_canvas: &mut BTreeMap<_, _>| {
+            let slot = role.slot().unwrap_or(Slot::Surface(0));
+            let rgb = if let Some(((rgb, a), _)) = literal(role) {
+                canvas.mix(rgb, a).rounded()
+            } else {
+                let (target, lighter) = reference.contrast_and_whether_lighter_than_canvas(slot);
+                point_on_canvas_anchor_end_path_with_contrast_or_end(
+                    anchor,
+                    canvas,
+                    side(lighter, text),
+                    target,
+                )
+            };
+            painted_on_canvas.insert(role, rgb);
+            rgb
         };
-        seen.insert(role, rgb);
-        rgb
-    };
-    seen.insert(Role::Canvas, canvas);
-    // The primary ink meets its floor before anything is mixed from it.
-    let text = ramp(Role::Text, canvas, None, &mut seen).contrasting(canvas, 4.5);
-    seen.insert(Role::Text, text);
+    painted_on_canvas.insert(Role::Canvas, canvas);
+    let text = rule_1_ramp_step(Role::Text, canvas, None, &mut painted_on_canvas)
+        .contrasting(canvas, TEXT_FLOOR);
+    painted_on_canvas.insert(Role::Text, text);
     for role in [
         Role::Surface,
         Role::SurfaceCard,
@@ -160,13 +168,13 @@ pub fn derive(mode: Mode, given: &Tokens, reference: &Ramps) -> Tokens {
         Role::TextTertiary,
         Role::TextFaint,
     ] {
-        ramp(role, canvas, Some(text), &mut seen);
+        rule_1_ramp_step(role, canvas, Some(text), &mut painted_on_canvas);
     }
     let fill = literal(Role::AccentFill).map_or_else(
         || Rgb::hex(reference.ramps.accent[4]),
         |((rgb, a), _)| canvas.mix(rgb, a).rounded(),
     );
-    seen.insert(Role::AccentFill, fill);
+    painted_on_canvas.insert(Role::AccentFill, fill);
     for role in [
         Role::AccentTextStrong,
         Role::AccentSoftText,
@@ -174,21 +182,22 @@ pub fn derive(mode: Mode, given: &Tokens, reference: &Ramps) -> Tokens {
         Role::Accent,
         Role::AccentFillActive,
     ] {
-        ramp(role, fill, Some(text), &mut seen);
+        rule_1_ramp_step(role, fill, Some(text), &mut painted_on_canvas);
     }
 
-    // Rules 2, 4 and 5: roles that name a job.
-    let get = |seen: &BTreeMap<Role, Rgb>, role| seen.get(&role).copied().unwrap_or(canvas);
-    let card = get(&seen, Role::SurfaceCard);
-    let raised = get(&seen, Role::SurfaceRaised);
+    let get = |painted_on_canvas: &BTreeMap<Role, Rgb>, role| {
+        painted_on_canvas.get(&role).copied().unwrap_or(canvas)
+    };
+    let card = get(&painted_on_canvas, Role::SurfaceCard);
+    let raised = get(&painted_on_canvas, Role::SurfaceRaised);
     let floating = match mode {
         Mode::Dark => card.mix(raised, 0.1).rounded(),
-        Mode::Light => get(&seen, Role::Surface),
+        Mode::Light => get(&painted_on_canvas, Role::Surface),
     };
-    let jobs: [(Role, Rgb, f64); 8] = [
+    let rules_2_4_5_roles_by_job: [(Role, Rgb, f64); 8] = [
         (Role::Ring, text, 1.),
         (Role::SurfaceFloating, floating, 1.),
-        (Role::Sidebar, get(&seen, Role::Surface), 1.),
+        (Role::Sidebar, get(&painted_on_canvas, Role::Surface), 1.),
         (Role::SidebarSelection, fill, alpha.selection),
         (Role::Field, text, alpha.fill),
         (Role::ChatBubble, card, 1.),
@@ -196,7 +205,7 @@ pub fn derive(mode: Mode, given: &Tokens, reference: &Ramps) -> Tokens {
         (Role::Terminal, canvas, 1.),
     ];
     let mut written: BTreeMap<Role, (Rgb, f64)> = BTreeMap::new();
-    for (role, rgb, a) in jobs {
+    for (role, rgb, a) in rules_2_4_5_roles_by_job {
         written.insert(role, literal(role).map_or((rgb, a), |(pair, _)| pair));
     }
     written.insert(
@@ -214,56 +223,84 @@ pub fn derive(mode: Mode, given: &Tokens, reference: &Ramps) -> Tokens {
     let terminal = under(&written, Role::Terminal, canvas);
     let soft = canvas.mix(fill, alpha.soft).rounded();
 
-    // Rules 3 and 6: inks and their floors.
-    let tertiary = get(&seen, Role::TextTertiary);
-    let secondary = get(&seen, Role::TextSecondary);
-    let accent = get(&seen, Role::Accent);
-    let inks: [(Role, Rgb, Rgb, f64); 22] = [
-        (Role::Text, text, canvas, 4.5),
-        (Role::TextBody, get(&seen, Role::TextBody), canvas, 4.5),
-        (Role::TextSoft, get(&seen, Role::TextSoft), canvas, 4.5),
-        (Role::TextSecondary, secondary, canvas, 4.5),
-        (Role::TextTertiary, tertiary, canvas, 4.5),
-        (Role::TextFaint, get(&seen, Role::TextFaint), canvas, 3.),
+    let tertiary = get(&painted_on_canvas, Role::TextTertiary);
+    let secondary = get(&painted_on_canvas, Role::TextSecondary);
+    let accent = get(&painted_on_canvas, Role::Accent);
+    let rules_3_6_inks_and_floors: [(Role, Rgb, Rgb, f64); 22] = [
+        (Role::Text, text, canvas, TEXT_FLOOR),
+        (
+            Role::TextBody,
+            get(&painted_on_canvas, Role::TextBody),
+            canvas,
+            TEXT_FLOOR,
+        ),
+        (
+            Role::TextSoft,
+            get(&painted_on_canvas, Role::TextSoft),
+            canvas,
+            TEXT_FLOOR,
+        ),
+        (Role::TextSecondary, secondary, canvas, TEXT_FLOOR),
+        (Role::TextTertiary, tertiary, canvas, TEXT_FLOOR),
+        (
+            Role::TextFaint,
+            get(&painted_on_canvas, Role::TextFaint),
+            canvas,
+            MARK_FLOOR,
+        ),
         (
             Role::AccentTextStrong,
-            get(&seen, Role::AccentTextStrong),
+            get(&painted_on_canvas, Role::AccentTextStrong),
             canvas,
-            4.5,
+            TEXT_FLOOR,
         ),
         (
             Role::AccentSoftText,
-            get(&seen, Role::AccentSoftText),
+            get(&painted_on_canvas, Role::AccentSoftText),
             soft,
-            4.5,
+            TEXT_FLOOR,
         ),
-        (Role::AccentText, get(&seen, Role::AccentText), canvas, 4.5),
-        (Role::Accent, accent, canvas, 3.),
-        (Role::SidebarLabel, tertiary, sidebar, 4.5),
-        (Role::FieldPlaceholder, tertiary, field, 4.5),
-        (Role::CodeText, text, code, 4.5),
-        (Role::TerminalText, text, terminal, 4.5),
-        (Role::TerminalCursor, accent, terminal, 3.),
-        (Role::TerminalScrollbar, tertiary, terminal, 3.),
-        (Role::TerminalScrollbarHover, secondary, terminal, 3.),
-        // Ramp steps without a floor still come out here, as derived.
-        (Role::Surface, get(&seen, Role::Surface), canvas, 1.),
-        (Role::SurfaceCard, card, canvas, 1.),
-        (Role::SurfaceRaised, raised, canvas, 1.),
+        (
+            Role::AccentText,
+            get(&painted_on_canvas, Role::AccentText),
+            canvas,
+            TEXT_FLOOR,
+        ),
+        (Role::Accent, accent, canvas, MARK_FLOOR),
+        (Role::SidebarLabel, tertiary, sidebar, TEXT_FLOOR),
+        (Role::FieldPlaceholder, tertiary, field, TEXT_FLOOR),
+        (Role::CodeText, text, code, TEXT_FLOOR),
+        (Role::TerminalText, text, terminal, TEXT_FLOOR),
+        (Role::TerminalCursor, accent, terminal, MARK_FLOOR),
+        (Role::TerminalScrollbar, tertiary, terminal, MARK_FLOOR),
+        (
+            Role::TerminalScrollbarHover,
+            secondary,
+            terminal,
+            MARK_FLOOR,
+        ),
+        (
+            Role::Surface,
+            get(&painted_on_canvas, Role::Surface),
+            canvas,
+            RAMP_STEP_WITHOUT_FLOOR,
+        ),
+        (Role::SurfaceCard, card, canvas, RAMP_STEP_WITHOUT_FLOOR),
+        (Role::SurfaceRaised, raised, canvas, RAMP_STEP_WITHOUT_FLOOR),
         (
             Role::SurfaceStrong,
-            get(&seen, Role::SurfaceStrong),
+            get(&painted_on_canvas, Role::SurfaceStrong),
             canvas,
-            1.,
+            RAMP_STEP_WITHOUT_FLOOR,
         ),
         (
             Role::AccentFillActive,
-            get(&seen, Role::AccentFillActive),
+            get(&painted_on_canvas, Role::AccentFillActive),
             canvas,
-            1.,
+            RAMP_STEP_WITHOUT_FLOOR,
         ),
     ];
-    for (role, derived, background, floor) in inks {
+    for (role, derived, background, floor) in rules_3_6_inks_and_floors {
         let shown = literal(role).map_or(derived, |((rgb, a), _)| background.mix(rgb, a).rounded());
         let readable = shown.contrasting(background, floor);
         let value = match literal(role) {

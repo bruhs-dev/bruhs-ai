@@ -69,127 +69,177 @@ impl Group {
 }
 
 macro_rules! roles {
-    ($($(#[$doc:meta])* $name:ident = $id:literal, $group:ident, $label:literal, $slot:expr;)*) => {
-        /// A color a Bruhs theme can set. See the module documentation.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum Role {
-            $($(#[$doc])* $name,)*
+    ($($name:ident = $id:literal, $group:ident, $label:literal, $slot:expr;)*) => {
+        const ROLES_IN_SCHEMA_ORDER: [Role; [$($id),*].len()] = [$(Role::$name),*];
+
+        const fn role_id(role: Role) -> &'static str {
+            match role {
+                $(Role::$name => $id,)*
+            }
         }
 
-        impl Role {
-            /// Every role, in schema order.
-            pub const ALL: [Self; [$($id),*].len()] = [$(Self::$name),*];
-
-            /// The role's ID in theme files and the suffix of its CSS
-            /// custom property.
-            #[must_use]
-            pub const fn id(self) -> &'static str {
-                match self {
-                    $(Self::$name => $id,)*
-                }
+        const fn role_group(role: Role) -> Group {
+            match role {
+                $(Role::$name => Group::$group,)*
             }
+        }
 
-            #[must_use]
-            pub const fn group(self) -> Group {
-                match self {
-                    $(Self::$name => Group::$group,)*
-                }
+        const fn role_label(role: Role) -> &'static str {
+            match role {
+                $(Role::$name => $label,)*
             }
+        }
 
-            /// The editor's label, read under the group's heading.
-            #[must_use]
-            pub const fn label(self) -> &'static str {
-                match self {
-                    $(Self::$name => $label,)*
-                }
-            }
-
-            /// The native palette step this role sets, if it is one.
-            #[must_use]
-            pub const fn slot(self) -> Option<Slot> {
-                match self {
-                    $(Self::$name => $slot,)*
-                }
+        const fn role_slot(role: Role) -> Option<Slot> {
+            match role {
+                $(Role::$name => $slot,)*
             }
         }
     };
 }
 
-roles! {
+/// A color a Bruhs theme can set. See the module documentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Role {
     /// The window behind everything: the chat, the settings dialog and the
     /// first tone step. Design system `canvas` (longan-950).
-    Canvas = "canvas", Surfaces, "Canvas", Some(Slot::Surface(0));
+    Canvas,
     /// Panels beside the content. Design system `surface` (longan-900).
-    Surface = "surface", Surfaces, "Panel", Some(Slot::Surface(1));
+    Surface,
     /// Cards and dialogs. Design system `surfaceCard` (longan-800).
-    SurfaceCard = "surface-card", Surfaces, "Card", Some(Slot::Surface(2));
+    SurfaceCard,
     /// One tone step above a card: the raised part of a control and hovered
     /// surfaces (longan-700).
-    SurfaceRaised = "surface-raised", Surfaces, "Raised", Some(Slot::Surface(3));
+    SurfaceRaised,
     /// The strongest tone step: emphasized outlines and strong hovers
     /// (longan-600).
-    SurfaceStrong = "surface-strong", Surfaces, "Strong", Some(Slot::Surface(4));
+    SurfaceStrong,
     /// Floating panels such as the theme editor and its color picker. Design
     /// system `surfaceFloating`.
-    SurfaceFloating = "surface-floating", Surfaces, "Floating", None;
+    SurfaceFloating,
     /// The ink inset rings are mixed from. Design system `ring`.
-    Ring = "ring", Surfaces, "Ring", None;
+    Ring,
     /// Headings, labels and primary text. Design system `text` (rambutan-100).
-    Text = "text", Text, "Primary", Some(Slot::Text(0));
+    Text,
     /// The window's default text (rambutan-200).
-    TextBody = "text-body", Text, "Body", Some(Slot::Text(1));
+    TextBody,
     /// Long-form and list text (rambutan-300).
-    TextSoft = "text-soft", Text, "Soft", Some(Slot::Text(2));
+    TextSoft,
     /// Descriptions and secondary labels. Design system `textSecondary`
     /// (rambutan-400).
-    TextSecondary = "text-secondary", Text, "Secondary", Some(Slot::Text(3));
+    TextSecondary,
     /// Placeholders and subtle text. Design system `textTertiary`
     /// (rambutan-500).
-    TextTertiary = "text-tertiary", Text, "Tertiary", Some(Slot::Text(4));
+    TextTertiary,
     /// Separators, tracks and other marks that are not read (rambutan-600).
-    TextFaint = "text-faint", Text, "Faint", Some(Slot::Text(5));
+    TextFaint,
     /// Brand text with the most contrast, such as event titles on a tint
     /// (persimmon-100).
-    AccentTextStrong = "accent-text-strong", Accent, "Strong text", Some(Slot::Accent(0));
+    AccentTextStrong,
     /// Text on a soft accent fill. Design system `accentSoftText`
     /// (persimmon-200).
-    AccentSoftText = "accent-soft-text", Accent, "Text on tint", Some(Slot::Accent(1));
+    AccentSoftText,
     /// Brand text on plain surfaces, such as today's date (persimmon-300).
-    AccentText = "accent-text", Accent, "Text", Some(Slot::Accent(2));
+    AccentText,
     /// Lines, marks, links and focus rings. Design system `accent`
     /// (persimmon-400).
-    Accent = "accent", Accent, "Marks and focus", Some(Slot::Accent(3));
+    Accent,
     /// Filled primary controls. Design system `accentFill` (persimmon-500).
-    AccentFill = "accent-fill", Accent, "Fill", Some(Slot::Accent(4));
+    AccentFill,
     /// A pressed primary control. Design system `accentFillActive`
     /// (toward persimmon-600).
-    AccentFillActive = "accent-fill-active", Accent, "Pressed fill", Some(Slot::Accent(5));
+    AccentFillActive,
     /// The sidebar and the settings navigation.
-    Sidebar = "sidebar", Sidebar, "Background", None;
+    Sidebar,
     /// Section labels in the sidebar.
-    SidebarLabel = "sidebar-label", Sidebar, "Section labels", None;
+    SidebarLabel,
     /// The chosen sidebar row. Design system `selection`.
-    SidebarSelection = "sidebar-selection", Sidebar, "Selected row", None;
+    SidebarSelection,
     /// Text field fill. Design system `fill`.
-    Field = "field", Fields, "Fill", None;
+    Field,
     /// Placeholder text in fields.
-    FieldPlaceholder = "field-placeholder", Fields, "Placeholder", None;
+    FieldPlaceholder,
     /// The bubble around your own chat messages.
-    ChatBubble = "chat-bubble", Chat, "Your messages", None;
+    ChatBubble,
     /// Code fields, such as the theme's own CSS.
-    Code = "code", Code, "Background", None;
+    Code,
     /// Text in code fields.
-    CodeText = "code-text", Code, "Text", None;
+    CodeText,
     /// The terminal's background.
-    Terminal = "terminal", Terminal, "Background", None;
+    Terminal,
     /// The terminal's default text.
+    TerminalText,
+    TerminalCursor,
+    TerminalSelection,
+    /// The terminal's scroll thumb. Design system `scrollbar`.
+    TerminalScrollbar,
+    /// The thumb while hovered or dragged. Design system `scrollbarHover`.
+    TerminalScrollbarHover,
+}
+
+roles! {
+    Canvas = "canvas", Surfaces, "Canvas", Some(Slot::Surface(0));
+    Surface = "surface", Surfaces, "Panel", Some(Slot::Surface(1));
+    SurfaceCard = "surface-card", Surfaces, "Card", Some(Slot::Surface(2));
+    SurfaceRaised = "surface-raised", Surfaces, "Raised", Some(Slot::Surface(3));
+    SurfaceStrong = "surface-strong", Surfaces, "Strong", Some(Slot::Surface(4));
+    SurfaceFloating = "surface-floating", Surfaces, "Floating", None;
+    Ring = "ring", Surfaces, "Ring", None;
+    Text = "text", Text, "Primary", Some(Slot::Text(0));
+    TextBody = "text-body", Text, "Body", Some(Slot::Text(1));
+    TextSoft = "text-soft", Text, "Soft", Some(Slot::Text(2));
+    TextSecondary = "text-secondary", Text, "Secondary", Some(Slot::Text(3));
+    TextTertiary = "text-tertiary", Text, "Tertiary", Some(Slot::Text(4));
+    TextFaint = "text-faint", Text, "Faint", Some(Slot::Text(5));
+    AccentTextStrong = "accent-text-strong", Accent, "Strong text", Some(Slot::Accent(0));
+    AccentSoftText = "accent-soft-text", Accent, "Text on tint", Some(Slot::Accent(1));
+    AccentText = "accent-text", Accent, "Text", Some(Slot::Accent(2));
+    Accent = "accent", Accent, "Marks and focus", Some(Slot::Accent(3));
+    AccentFill = "accent-fill", Accent, "Fill", Some(Slot::Accent(4));
+    AccentFillActive = "accent-fill-active", Accent, "Pressed fill", Some(Slot::Accent(5));
+    Sidebar = "sidebar", Sidebar, "Background", None;
+    SidebarLabel = "sidebar-label", Sidebar, "Section labels", None;
+    SidebarSelection = "sidebar-selection", Sidebar, "Selected row", None;
+    Field = "field", Fields, "Fill", None;
+    FieldPlaceholder = "field-placeholder", Fields, "Placeholder", None;
+    ChatBubble = "chat-bubble", Chat, "Your messages", None;
+    Code = "code", Code, "Background", None;
+    CodeText = "code-text", Code, "Text", None;
+    Terminal = "terminal", Terminal, "Background", None;
     TerminalText = "terminal-text", Terminal, "Text", None;
     TerminalCursor = "terminal-cursor", Terminal, "Cursor", None;
     TerminalSelection = "terminal-selection", Terminal, "Selection", None;
-    /// The terminal's scroll thumb. Design system `scrollbar`.
     TerminalScrollbar = "terminal-scrollbar", Terminal, "Scroll bar", None;
-    /// The thumb while hovered or dragged. Design system `scrollbarHover`.
     TerminalScrollbarHover = "terminal-scrollbar-hover", Terminal, "Scroll bar hover", None;
+}
+
+impl Role {
+    /// Every role, in schema order.
+    pub const ALL: [Self; ROLES_IN_SCHEMA_ORDER.len()] = ROLES_IN_SCHEMA_ORDER;
+
+    /// The role's ID in theme files and the suffix of its CSS
+    /// custom property.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        role_id(self)
+    }
+
+    #[must_use]
+    pub const fn group(self) -> Group {
+        role_group(self)
+    }
+
+    /// The editor's label, read under the group's heading.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        role_label(self)
+    }
+
+    /// The native palette step this role sets, if it is one.
+    #[must_use]
+    pub const fn slot(self) -> Option<Slot> {
+        role_slot(self)
+    }
 }
 
 /// The prefix of every role's CSS custom property.
