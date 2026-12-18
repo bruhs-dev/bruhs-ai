@@ -33,7 +33,7 @@ const plan = (targets, f) => rules.plan(targets, f).map(({ name, change }) =>
 test('new rates need all four prices, and the message names the missing one', () => {
   const f = form({ rates: typed({ input: '3', output: '15' }) });
   assert.throws(() => rules.plan([{ name: 'This computer', row: NONE }], f),
-    { message: 'Enter a cache read price for This computer. Use 0 when there is no charge.' });
+    { message: 'Enter the cache read price for This computer. Use 0 when there is no charge.' });
 });
 
 test('0 is a price', () => {
@@ -92,7 +92,7 @@ test('no price removes both rates and the model it counts as', () => {
 test('fast rates are all or nothing, and can be removed', () => {
   const row = { price: rates(3, 15, 0.3, 3.75), alias: null };
   assert.throws(() => rules.plan([{ name: 'This computer', row }], form({ rates: typed({}, { input: '6' }) })),
-    { message: 'Fast rates need all four prices. Enter a fast output price for This computer.' });
+    { message: 'Fast rates need all four prices. Enter the fast output price for This computer.' });
   const withFast = { price: { ...rates(3, 15, 0.3, 3.75), fast: rates(6, 30, 0.6, 7.5) }, alias: null };
   same(plan([{ name: 'This computer', row: withFast }], form({ dropFast: true }))[0].edit,
     { price: rates(3, 15, 0.3, 3.75), alias: null });

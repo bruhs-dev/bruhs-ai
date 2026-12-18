@@ -90,8 +90,8 @@ var bruhsPriceRules = (() => {
       const value = values[i] ?? current?.[key];
       if (value === undefined) {
         throw Error(tier === 'fast'
-          ? 'Fast rates need all four prices. Enter a fast ' + label + ' price for ' + name + '.'
-          : 'Enter a ' + label + ' price for ' + name + '. Use 0 when there is no charge.');
+          ? 'Fast rates need all four prices. Enter the fast ' + label + ' price for ' + name + '.'
+          : 'Enter the ' + label + ' price for ' + name + '. Use 0 when there is no charge.');
       }
       result[key] = value;
     });

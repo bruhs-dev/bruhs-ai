@@ -388,7 +388,7 @@ mod tests {
         batch.loaded(1, PriceRows::new());
         assert_eq!(
             batch.stage(typed(MODEL, ["4", "", "", ""])).unwrap_err(),
-            "Enter a output price for studio. Use 0 when there is no charge."
+            "Enter the output price for studio. Use 0 when there is no charge."
         );
         assert!(batch.drafts.is_empty());
         let mut undecided = typed(MODEL, ["4", "", "", ""]);

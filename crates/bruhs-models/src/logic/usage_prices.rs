@@ -293,10 +293,10 @@ fn tier_for(
             .or_else(|| current.map(|current| current[field]))
             .ok_or_else(|| match tier {
                 Tier::Fast => format!(
-                    "Fast rates need all four prices. Enter a fast {label} price for {name}."
+                    "Fast rates need all four prices. Enter the fast {label} price for {name}."
                 ),
                 Tier::Standard => {
-                    format!("Enter a {label} price for {name}. Use 0 when there is no charge.")
+                    format!("Enter the {label} price for {name}. Use 0 when there is no charge.")
                 }
             })?;
     }
@@ -455,7 +455,7 @@ mod tests {
         let input = typed(["3", "15", "", ""], BLANK);
         assert_eq!(
             plan(&[(HERE, &NONE)], &input).unwrap_err(),
-            "Enter a cache read price for This computer. Use 0 when there is no charge."
+            "Enter the cache read price for This computer. Use 0 when there is no charge."
         );
     }
 
@@ -561,7 +561,7 @@ mod tests {
         let row = priced(rates(3., 15., 0.3, 3.75));
         assert_eq!(
             plan(&[(HERE, &row)], &typed(BLANK, ["6", "", "", ""])).unwrap_err(),
-            "Fast rates need all four prices. Enter a fast output price for This computer."
+            "Fast rates need all four prices. Enter the fast output price for This computer."
         );
         let fast = TokenPrice {
             input_per_million: 6.,
