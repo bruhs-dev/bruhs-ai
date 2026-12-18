@@ -224,12 +224,24 @@ impl Workspace {
 
     #[cfg(feature = "visual-reference")]
     pub(crate) fn native_keyboard_scene(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
-        if visible {
+        self.native_settings_scene(visible.then_some("keyboard"), cx);
+    }
+
+    pub(crate) fn native_settings_scene(&mut self, page: Option<&str>, cx: &mut Context<'_, Self>) {
+        let visible = page.is_some();
+        if let Some(page) = page {
+            let section = match page {
+                "keyboard" => SettingsSection::Keyboard,
+                "notifications" => SettingsSection::Notifications,
+                "voice" => SettingsSection::Voice,
+                "providers" => SettingsSection::Updates,
+                other => panic!("no settings scene {other}"),
+            };
             self.open_overlay(Overlay::Settings {
                 open_dropdown: None,
             });
-            self.set_settings_section(SettingsSection::Keyboard, cx);
-            assert_eq!(self.settings_section, SettingsSection::Keyboard);
+            self.set_settings_section(section, cx);
+            assert_eq!(self.settings_section, section);
         } else {
             self.dismiss_overlay(|overlay| matches!(overlay, Overlay::Settings { .. }));
         }

@@ -1905,6 +1905,13 @@ mod mac {
             .expect("keyboard commands");
         assert!(bindings.numberOfRows() > 0);
         save("keyboard");
+        for page in ["notifications", "voice", "providers"] {
+            let key = format!("settings-{page}");
+            if find_control(&window, &key).is_some() {
+                press(&window, &key);
+                save(&key);
+            }
+        }
         press(&window, "settings-close");
         assert!(bindings.window().is_none());
         assert_eq!(table.selectedRow(), 0);

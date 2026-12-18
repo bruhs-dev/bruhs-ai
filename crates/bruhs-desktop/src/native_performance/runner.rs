@@ -371,6 +371,16 @@ fn reference(run: SharedRun, window: &mut Window, cx: &mut App) {
                         .expect("render Keyboard shortcuts")
                         .save(directory.join("keyboard.png"))
                         .expect("save Keyboard shortcuts");
+                    for page in ["notifications", "voice", "providers"] {
+                        workspace.update(cx, |ws, cx| ws.native_settings_scene(Some(page), cx));
+                        window.draw(cx).clear(cx);
+                        window.draw(cx).clear(cx);
+                        window
+                            .render_to_image()
+                            .expect("render a settings page")
+                            .save(directory.join(format!("settings-{page}.png")))
+                            .expect("save a settings page");
+                    }
                     workspace.update(cx, |ws, cx| ws.native_keyboard_scene(false, cx));
                     window.draw(cx).clear(cx);
                     crate::motion::set_reduced_motion(true, cx);
