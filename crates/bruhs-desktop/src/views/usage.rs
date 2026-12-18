@@ -25,7 +25,7 @@ use std::rc::Rc;
 mod history;
 mod limits;
 pub(crate) mod mobile;
-mod pools;
+pub(crate) mod pools;
 mod pricing;
 
 pub(super) use bruhs_models::logic::usage_dashboard::Metric as View;

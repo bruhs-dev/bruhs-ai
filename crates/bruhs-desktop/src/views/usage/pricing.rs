@@ -2,18 +2,18 @@ use super::*;
 use bruhs_core::agent_extensions::{directory, edit_usage_model_prices_at, usage_model_pricing_at};
 use bruhs_core::delivery::writer::desktop_state_file;
 use bruhs_core::usage_hubs::linked::{self, PriceDestination};
-use bruhs_models::agent_extensions::{
-    valid_usage_model_id, TokenPrice, UsageModelPricing, UsageModelPricingChange,
-};
+use bruhs_models::agent_extensions::{TokenPrice, UsageModelPricing, UsageModelPricingChange};
+use bruhs_models::logic::usage_prices::{self as price_rules, PriceInput, PriceSource, Tier};
 use bruhs_ui::checkbox::Checkbox;
-use bruhs_ui::input::{Input, InputEvent, InputState};
+use bruhs_ui::input::{Input, InputState};
 use futures_util::{stream, StreamExt};
 use std::{cell::Cell, collections::BTreeSet};
 
 mod batch;
-use batch::{number, rates, Attempt, Batch, PriceEdit, PriceRows, RateEdit, RateValue};
+use batch::{Attempt, Batch, PriceRows};
 
 const RATE_LABELS: [&str; 4] = ["Input", "Output", "Cache read", "Cache write"];
+const SOURCES: [PriceSource; 3] = [PriceSource::Rates, PriceSource::Alias, PriceSource::None];
 
 #[derive(Clone)]
 enum PriceTarget {
@@ -155,14 +155,14 @@ fn initial_selection(
 
 fn price_summary(row: &UsageModelPricing) -> String {
     if let Some(alias) = &row.alias {
-        format!("Maps to {alias}")
+        format!("Counts as {alias}")
     } else if let Some(price) = &row.price {
         format!(
             "${} input / ${} output",
             price.input_per_million, price.output_per_million
         )
     } else {
-        "Automatic".into()
+        "No price".into()
     }
 }
 
@@ -226,66 +226,27 @@ impl PricePage {
     }
 }
 
-#[derive(Default)]
-struct PriceFields {
-    alias: Option<String>,
-    standard: [Option<String>; 4],
-    fast: [Option<String>; 4],
-    has_settings: bool,
-    has_fast: bool,
-}
-
-impl PriceFields {
-    fn from_rows(rows: &[UsageModelPricing]) -> Self {
-        let common = |value: &dyn Fn(&UsageModelPricing) -> String| {
-            let mut values = rows.iter().map(value);
-            let first = values.next().unwrap_or_default();
-            values.all(|cell| cell == first).then_some(first)
-        };
-        let tier = |fast: bool| {
-            std::array::from_fn(|index| {
-                common(&|row| {
-                    row.price
-                        .as_ref()
-                        .and_then(|price| {
-                            if fast {
-                                price.fast
-                            } else {
-                                Some(price.standard())
-                            }
-                        })
-                        .map_or_else(String::new, |price| rates(price)[index].to_string())
-                })
-            })
-        };
-        Self {
-            alias: common(&|row| row.alias.clone().unwrap_or_default()),
-            standard: tier(false),
-            fast: tier(true),
-            has_settings: rows.iter().any(|row| *row != UsageModelPricing::default()),
-            has_fast: rows
-                .iter()
-                .any(|row| row.price.as_ref().is_some_and(|price| price.fast.is_some())),
-        }
-    }
-}
-
+/// The Model prices form for one model on every chosen environment
+/// (BNLE-123). What it may write, and what blank and differing fields mean,
+/// is `bruhs_models::logic::usage_prices`, shared with the server's form.
 struct PriceForm {
     model: Entity<InputState>,
     existing_model: Option<String>,
+    /// `None` until chosen when the environments price the model differently.
+    source: Option<PriceSource>,
     alias: Entity<InputState>,
-    standard: [Entity<InputState>; 4],
-    fast: [Entity<InputState>; 4],
-    initial: PriceFields,
-    reset: bool,
-    clear_alias: bool,
-    remove_fast: bool,
-    touched_rates: Rc<Cell<u8>>,
+    /// By tier (standard, fast), then field.
+    rates: [[Entity<InputState>; 4]; 2],
+    drop_fast: bool,
+    has_fast: bool,
+    /// One line per field the chosen environments disagree on.
+    differences: Vec<String>,
     _input_observers: Vec<Subscription>,
 }
 
 fn input(
     value: Option<String>,
+    differs: &str,
     window: &mut Window,
     cx: &mut Context<'_, UsageWindow>,
 ) -> Entity<InputState> {
@@ -293,62 +254,44 @@ fn input(
         let input = InputState::new(window, cx);
         match value {
             Some(value) => input.default_value(value),
-            None => input.placeholder("Mixed"),
+            None => input.placeholder(differs.to_owned()),
         }
     })
-}
-
-fn edit_rates(
-    fields: &[Entity<InputState>; 4],
-    initial: &[Option<String>; 4],
-    reset: bool,
-    touched: u8,
-    cx: &App,
-) -> Result<RateEdit, &'static str> {
-    let mut edit = RateEdit {
-        reset,
-        ..Default::default()
-    };
-    for (index, field) in fields.iter().enumerate() {
-        let value = field.read(cx).value();
-        let value = value.trim();
-        let original = if reset {
-            ""
-        } else {
-            initial[index].as_deref().unwrap_or_default()
-        };
-        let cleared_mixed_cache =
-            index >= 2 && initial[index].is_none() && touched & (1 << index) != 0;
-        if value == original && !(value.is_empty() && cleared_mixed_cache) {
-            continue;
-        }
-        edit.fields[index] = Some(if index >= 2 && value.is_empty() {
-            RateValue::Input
-        } else {
-            RateValue::Number(number(value)?)
-        });
-    }
-    Ok(edit)
 }
 
 impl PriceForm {
     fn new(
         model: Option<String>,
-        initial: PriceFields,
+        rows: &[(&str, &UsageModelPricing)],
         scroll: &ScrollHandle,
         window: &mut Window,
         cx: &mut Context<'_, UsageWindow>,
     ) -> Self {
-        let standard =
-            std::array::from_fn(|index| input(initial.standard[index].clone(), window, cx));
-        let fast = std::array::from_fn(|index| input(initial.fast[index].clone(), window, cx));
-        let alias = input(initial.alias.clone(), window, cx);
-        let model_input = input(Some(model.clone().unwrap_or_default()), window, cx);
-        // The scroll container's children are the ID, mapping, help, and two rate sections.
-        let mut input_observers = [(&model_input, 0), (&alias, 1)]
+        let view = price_rules::compare(rows);
+        let rates = Tier::ALL.map(|tier| {
+            std::array::from_fn(|field| {
+                let value = view
+                    .rate(tier, field)
+                    .same()
+                    .map(|value| value.map_or_else(String::new, |value| value.to_string()));
+                input(value, "Differs", window, cx)
+            })
+        });
+        let alias = input(
+            view.alias
+                .same()
+                .map(|alias| alias.clone().unwrap_or_default()),
+            "Differs, leave blank to keep",
+            window,
+            cx,
+        );
+        let model_input = input(Some(model.clone().unwrap_or_default()), "", window, cx);
+        // The scroll container's children: ID, source, alias or help, then the
+        // Standard and Fast rate sections.
+        let input_observers = [(&model_input, 0), (&alias, 2)]
             .into_iter()
-            .chain(standard.iter().map(|field| (field, 3)))
-            .chain(fast.iter().map(|field| (field, 4)))
+            .chain(rates[0].iter().map(|field| (field, 3)))
+            .chain(rates[1].iter().map(|field| (field, 4)))
             .map(|(field, row)| {
                 let scroll = scroll.clone();
                 let focus = field.focus_handle(cx);
@@ -362,76 +305,34 @@ impl PriceForm {
                 })
             })
             .collect::<Vec<_>>();
-        input_observers.push(cx.subscribe(&alias, |_, _, event: &InputEvent, cx| {
-            if *event == InputEvent::Change {
-                cx.notify();
-            }
-        }));
-        let touched_rates = Rc::new(Cell::new(0));
-        input_observers.extend(
-            standard
-                .iter()
-                .chain(&fast)
-                .enumerate()
-                .map(|(index, field)| {
-                    let touched = touched_rates.clone();
-                    cx.subscribe(field, move |_, _, event: &InputEvent, _| {
-                        if *event == InputEvent::Change {
-                            touched.set(touched.get() | (1 << index));
-                        }
-                    })
-                }),
-        );
         Self {
             model: model_input,
             existing_model: model,
+            source: view.source.same().copied(),
             alias,
-            standard,
-            fast,
-            initial,
-            reset: false,
-            clear_alias: false,
-            remove_fast: false,
-            touched_rates,
+            rates,
+            drop_fast: false,
+            has_fast: rows
+                .iter()
+                .any(|(_, row)| row.price.as_ref().is_some_and(|price| price.fast.is_some())),
+            differences: price_rules::differences(&view),
             _input_observers: input_observers,
         }
     }
 
-    fn edit(&self, cx: &App) -> Result<(String, PriceEdit), &'static str> {
-        let model = self.model.read(cx).value();
-        let model = model.trim();
-        if !valid_usage_model_id(model) {
-            return Err("Enter a model ID.");
+    /// What the form holds now.
+    fn input(&self, cx: &App) -> PriceInput {
+        let text = |field: &Entity<InputState>| field.read(cx).value().to_string();
+        PriceInput {
+            model: self.model.read(cx).value().trim().to_owned(),
+            source: self.source,
+            alias: text(&self.alias),
+            drop_fast: self.drop_fast,
+            rates: self
+                .rates
+                .each_ref()
+                .map(|tier| tier.each_ref().map(|field| text(field))),
         }
-        let alias = self.alias.read(cx).value();
-        let alias = alias.trim();
-        if !alias.is_empty() && !valid_usage_model_id(alias) {
-            return Err("Enter a valid model ID to map to.");
-        }
-        let mapping_changed =
-            self.clear_alias || alias != self.initial.alias.as_deref().unwrap_or_default();
-        let mut edit = PriceEdit {
-            reset: self.reset,
-            alias: mapping_changed.then(|| (!alias.is_empty()).then(|| alias.to_owned())),
-            ..Default::default()
-        };
-        if alias.is_empty() {
-            edit.standard = edit_rates(
-                &self.standard,
-                &self.initial.standard,
-                self.reset,
-                self.touched_rates.get() & 0x0f,
-                cx,
-            )?;
-            edit.fast = edit_rates(
-                &self.fast,
-                &self.initial.fast,
-                self.reset || self.remove_fast,
-                self.touched_rates.get() >> 4,
-                cx,
-            )?;
-        }
-        Ok((model.to_owned(), edit))
     }
 }
 
@@ -488,6 +389,10 @@ impl UsageWindow {
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(page) = &mut this.prices else { return };
                 let (selected, hint) = initial_selection(&targets, scope.as_deref());
+                page.batch.names = targets
+                    .iter()
+                    .map(|target| target.name().to_owned())
+                    .collect();
                 page.targets = targets;
                 page.batch.selected = selected;
                 page.error = hint.or(problem);
@@ -638,23 +543,19 @@ impl UsageWindow {
         if page.batch.selected.is_empty() || page.loading || page.saving || page.batch.is_retry() {
             return;
         }
-        let initial = PriceFields::from_rows(
-            &model
-                .as_ref()
-                .map_or_else(Vec::new, |id| page.batch.effective_rows(id)),
-        );
-        let form = PriceForm::new(model, initial, &page.scroll, window, cx);
-        let focus = if form
-            .initial
-            .alias
+        let rows = model
             .as_ref()
-            .is_some_and(|alias| !alias.is_empty())
-        {
-            &form.alias
-        } else if form.existing_model.is_some() {
-            &form.standard[0]
-        } else {
-            &form.model
+            .map_or_else(Vec::new, |id| page.batch.effective_rows(id));
+        let named = rows
+            .iter()
+            .map(|(index, row)| (page.targets[*index].name(), row))
+            .collect::<Vec<_>>();
+        let form = PriceForm::new(model, &named, &page.scroll, window, cx);
+        let focus = match (form.source, form.existing_model.is_some()) {
+            (_, false) => &form.model,
+            (Some(PriceSource::Alias), true) => &form.alias,
+            (Some(PriceSource::Rates), true) => &form.rates[0][0],
+            _ => &form.model,
         };
         focus.update(cx, |field, cx| field.focus(window, cx));
         page.choosing_targets = false;
@@ -664,19 +565,15 @@ impl UsageWindow {
         cx.notify();
     }
 
-    fn clear_price_form(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(form) = self.prices.as_mut().and_then(|page| page.form.as_mut()) else {
+    fn choose_price_source(&mut self, source: PriceSource, cx: &mut Context<'_, Self>) {
+        let Some(page) = &mut self.prices else { return };
+        if page.saving {
             return;
-        };
-        form.reset = true;
-        form.touched_rates.set(0);
-        for field in form.standard.iter().chain(&form.fast).chain([&form.alias]) {
-            field.update(cx, |state, cx| {
-                state.set_value("", window, cx);
-                state.set_placeholder("", window, cx);
-            });
         }
-        cx.notify();
+        if let Some(form) = &mut page.form {
+            form.source = Some(source);
+            cx.notify();
+        }
     }
 
     fn stage_price_row(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -685,18 +582,14 @@ impl UsageWindow {
         if page.saving || page.loading || page.batch.is_retry() {
             return;
         }
-        let result = form
-            .edit(cx)
-            .map_err(str::to_owned)
-            .and_then(|(model, edit)| {
-                if form.existing_model.is_none() && page.batch.model_ids().contains(model.as_str())
-                {
-                    return Err("This model already has settings. Open its row to edit it.".into());
-                }
-                page.batch.stage(model, edit).map_err(|(index, error)| {
-                    format!("Check {}. {error}", page.targets[index].name())
-                })
-            });
+        let input = form.input(cx);
+        let result = if form.existing_model.is_none()
+            && page.batch.model_ids().contains(input.model.as_str())
+        {
+            Err("This model already has settings. Open its row to edit it.".to_owned())
+        } else {
+            page.batch.stage(input)
+        };
         if let Err(error) = result {
             page.error = Some(error);
             cx.notify();
@@ -1118,7 +1011,9 @@ impl UsageWindow {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(muted("Overrides affect estimated usage costs."))
+                        .child(muted(
+                            "USD per million tokens. Bruhs estimates the cost of measured turns from them.",
+                        ))
                         .when(
                             page.batch.drafts.is_empty() && !page.batch.unavailable.is_empty(),
                             |el| {
@@ -1147,17 +1042,20 @@ impl UsageWindow {
             })
             .when(
                 ids.is_empty() && !busy && !page.batch.rows.is_empty(),
-                |el| el.child(muted("No model prices or mappings set.")),
+                |el| el.child(muted("No model prices set.")),
             )
             .children(ids.into_iter().map(|id| {
                 let pending = page.batch.drafts.contains_key(id);
                 let conflict = page.batch.conflict(id);
                 let rows = page.batch.effective_rows(id);
-                let summary = rows.first().map_or_else(String::new, |first| {
-                    if rows.iter().all(|row| row == first) {
+                let summary = rows.first().map_or_else(String::new, |(_, first)| {
+                    if rows
+                        .iter()
+                        .all(|(_, row)| price_rules::same_row(row, first))
+                    {
                         price_summary(first)
                     } else {
-                        "Mixed values".into()
+                        "Differs by environment".into()
                     }
                 });
                 let model = id.to_owned();
@@ -1261,7 +1159,12 @@ impl UsageWindow {
                 )
         };
         let compact = bruhs_ui::zoom::css_px(window.viewport_size().width) < 760.;
-        let rates = |name: &str, states: &[Entity<InputState>; 4], removable: bool| {
+        let rates = |tier: Tier| {
+            let name = match tier {
+                Tier::Standard => "Standard",
+                Tier::Fast => "Fast",
+            };
+            let states = &form.rates[usize::from(tier == Tier::Fast)];
             let pair = |start: usize| {
                 div()
                     .flex_1()
@@ -1271,12 +1174,16 @@ impl UsageWindow {
                     .children((start..start + 2).map(|index| {
                         field(
                             RATE_LABELS[index],
-                            &format!("{name} {}", RATE_LABELS[index]),
+                            &format!(
+                                "{name} {}, USD per million tokens",
+                                RATE_LABELS[index].to_lowercase()
+                            ),
                             &states[index],
                             false,
                         )
                     }))
             };
+            let view = cx.entity().downgrade();
             div()
                 .flex_none()
                 .flex()
@@ -1288,31 +1195,31 @@ impl UsageWindow {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(title(name.to_owned()))
-                        .when(removable, |el| {
-                            el.child(Self::button(
-                                "usage-price-remove-fast",
-                                "Remove Fast rates",
-                                WebButtonVariant::Ghost,
-                                saving,
-                                cx,
-                                |this, window, cx| {
-                                    let Some(form) =
-                                        this.prices.as_mut().and_then(|page| page.form.as_mut())
-                                    else {
-                                        return;
-                                    };
-                                    form.remove_fast = true;
-                                    form.touched_rates.set(form.touched_rates.get() & 0x0f);
-                                    for field in &form.fast {
-                                        field.update(cx, |state, cx| {
-                                            state.set_value("", window, cx);
-                                            state.set_placeholder("", window, cx);
+                        .child(title(if tier == Tier::Fast {
+                            "Fast (optional)".to_owned()
+                        } else {
+                            name.to_owned()
+                        }))
+                        .when(tier == Tier::Fast && form.has_fast, |el| {
+                            el.child(
+                                Checkbox::new("usage-price-drop-fast")
+                                    .debug_selector("usage-price-drop-fast")
+                                    .label("Remove fast rates")
+                                    .checked(form.drop_fast)
+                                    .disabled(saving)
+                                    .on_click(move |checked, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            if let Some(form) = this
+                                                .prices
+                                                .as_mut()
+                                                .and_then(|page| page.form.as_mut())
+                                            {
+                                                form.drop_fast = *checked;
+                                                cx.notify();
+                                            }
                                         });
-                                    }
-                                    cx.notify();
-                                },
-                            ))
+                                    }),
+                            )
                         }),
                 )
                 .child(
@@ -1324,6 +1231,32 @@ impl UsageWindow {
                         .child(pair(2)),
                 )
         };
+        let view = cx.entity().downgrade();
+        let choices = bruhs_ui::tabs::Tabs::new(
+            "usage-price-source",
+            "Price it with",
+            bruhs_ui::tabs::TabStyle::Segmented,
+            form.source
+                .and_then(|source| SOURCES.iter().position(|choice| *choice == source))
+                .unwrap_or(SOURCES.len()),
+        )
+        .radio()
+        .self_start()
+        .items(SOURCES.map(|source| {
+            let id = format!("usage-price-source-{source:?}").to_lowercase();
+            bruhs_ui::tabs::TabItem::new(SharedString::from(id.clone()), source.choice())
+                .debug_selector(id)
+                .disabled(saving)
+                .child(source.choice())
+        }))
+        .on_select(move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                if let Some(source) = SOURCES.get(index) {
+                    this.choose_price_source(*source, cx);
+                }
+            });
+        });
+        let rates_shown = form.source == Some(PriceSource::Rates);
         div()
             .flex()
             .flex_col()
@@ -1339,58 +1272,50 @@ impl UsageWindow {
             )
             .child(
                 div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
                     .flex_none()
-                    .child(field("Map to", "Map to", &form.alias, false))
-                    .when(!form.clear_alias && !form.reset && form.initial.alias.as_deref() != Some(""), |el| {
-                        el.child(Self::button(
-                            "usage-price-clear-mapping",
-                            "Clear mapping",
-                            WebButtonVariant::Ghost,
-                            saving,
-                            cx,
-                            |this, window, cx| {
-                                let Some(form) = this.prices.as_mut().and_then(|page| page.form.as_mut()) else { return };
-                                form.clear_alias = true;
-                                form.alias.update(cx, |state, cx| {
-                                    state.set_value("", window, cx);
-                                    state.set_placeholder("", window, cx);
-                                    state.focus(window, cx);
-                                });
-                                cx.notify();
-                            },
-                        ))
-                    }),
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(muted("Price it with"))
+                    .child(choices),
             )
-            .when_else(
-                form.alias.read(cx).value().trim().is_empty(),
-                |el| {
-                    let help = if form.reset {
-                        "Automatic pricing will apply where no new rates are entered."
-                    } else {
-                        "USD per million tokens. Mixed values stay as saved until edited. A cleared cache rate uses the input rate."
-                    };
-                    el.child(muted(help))
-                    .child(rates("Standard", &form.standard, false))
-                    .child(rates("Fast", &form.fast, form.initial.has_fast && !form.remove_fast && !form.reset))
-                },
-                |el| {
-                    el.child(muted(
-                        "Usage counts these tokens and costs under the mapped model.",
-                    ))
-                },
-            )
-            .when(form.initial.has_settings && !form.reset, |el| {
-                el.child(Self::button(
-                    "usage-price-reset",
-                    "Reset to automatic",
-                    WebButtonVariant::Ghost,
-                    saving,
-                    cx,
-                    |this, window, cx| this.clear_price_form(window, cx),
-                ))
+            .child(match form.source {
+                Some(PriceSource::Alias) => field(
+                    "Model to count it as",
+                    "Model to count it as",
+                    &form.alias,
+                    false,
+                )
+                .flex_none(),
+                Some(PriceSource::Rates) => div().flex_none().child(muted(
+                    "USD per million tokens. A blank field keeps each environment’s value. Use 0 when there is no charge.",
+                )),
+                Some(PriceSource::None) => div()
+                    .flex_none()
+                    .child(muted("Turns with this model show as unpriced.")),
+                None => div()
+                    .flex_none()
+                    .child(muted("These environments price this model differently. Choose how to price it.")),
+            })
+            .child(if rates_shown {
+                rates(Tier::Standard)
+            } else {
+                div()
+            })
+            .child(if rates_shown { rates(Tier::Fast) } else { div() })
+            .when(!form.differences.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .id("usage-price-differences")
+                        .debug_selector(|| "usage-price-differences".into())
+                        .role(Role::List)
+                        .aria_label("Where environments differ")
+                        .children(form.differences.iter().map(|line| muted(line.clone()))),
+                )
             })
     }
 }
@@ -1403,6 +1328,7 @@ mod tests {
     fn with_empty_prices(_: &mut Window, cx: &mut Context<'_, UsageWindow>) -> UsageWindow {
         let mut usage = UsageWindow::new(cx);
         let mut batch = Batch {
+            names: vec![LOCAL.into(), "studio".into()],
             selected: BTreeSet::from([0]),
             ..Default::default()
         };
@@ -1458,6 +1384,7 @@ mod tests {
         visual.run_until_parked();
         usage.update_in(visual, |view, window, cx| {
             view.edit_price_row(Some("codex/fixture".into()), window, cx);
+            view.choose_price_source(PriceSource::Rates, cx);
         });
         visual.run_until_parked();
         usage.read_with(visual, |view, _| {
@@ -1471,7 +1398,7 @@ mod tests {
         });
         usage.update_in(visual, |view, window, cx| {
             let page = view.prices.as_ref().unwrap();
-            let field = &page.form.as_ref().unwrap().fast[3];
+            let field = &page.form.as_ref().unwrap().rates[1][3];
             field.update(cx, |state, cx| state.focus(window, cx));
         });
         visual.run_until_parked();
@@ -1486,18 +1413,28 @@ mod tests {
         let (usage, visual) = cx.add_window_view(with_empty_prices);
         visual.update(|window, _| window.activate_window());
         visual.run_until_parked();
-        for (id, alias) in [
-            ("codex/canonical", ""),
-            ("codex/preview", "codex/canonical"),
+        for (id, source, alias) in [
+            ("codex/canonical", "usage-price-source-rates", ""),
+            (
+                "codex/preview",
+                "usage-price-source-alias",
+                "codex/canonical",
+            ),
         ] {
             let add = visual.debug_bounds("usage-price-add").unwrap().center();
             visual.simulate_click(add, Modifiers::default());
+            visual.run_until_parked();
+            let choice = visual.debug_bounds(source).expect(source).center();
+            visual.simulate_click(choice, Modifiers::default());
+            visual.run_until_parked();
             usage.update_in(visual, |view, window, cx| {
                 let form = view.prices.as_ref().unwrap().form.as_ref().unwrap();
                 for (field, value) in [
                     (&form.model, id),
-                    (&form.standard[0], "3"),
-                    (&form.standard[1], "4"),
+                    (&form.rates[0][0], "3"),
+                    (&form.rates[0][1], "4"),
+                    (&form.rates[0][2], "0.3"),
+                    (&form.rates[0][3], "0"),
                     (&form.alias, alias),
                 ] {
                     field.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -1510,44 +1447,36 @@ mod tests {
         }
         usage.read_with(visual, |view, _| {
             let page = view.prices.as_ref().unwrap();
+            assert_eq!(page.error, None);
             assert!(page.form.is_none());
             assert!(page.batch.rows[&0].is_empty());
             assert_eq!(page.batch.drafts.len(), 2);
             let attempt = page.batch.attempts().next().unwrap();
             let changes = attempt.changes(&page.batch.rows[&0]).unwrap();
             assert!(changes[0].edit.price.is_some());
-            assert_eq!(changes[1].edit.alias.as_deref(), Some("codex/canonical"));
+            // Counting as another model stores only the other model.
+            assert_eq!(
+                changes[1].edit,
+                UsageModelPricing {
+                    price: None,
+                    alias: Some("codex/canonical".into())
+                }
+            );
         });
         assert!(visual.debug_bounds("usage-price-save").is_some());
     }
 
-    #[gpui::test]
-    fn mixed_cache_can_be_cleared_to_each_destination_input(cx: &mut TestAppContext) {
-        use bruhs_models::agent_extensions::ModelPrice;
-
-        cx.update(bruhs_ui::init);
-        let (usage, visual) = cx.add_window_view(with_empty_prices);
-        visual.update(|window, _| window.activate_window());
-        let model = "codex/fixture";
+    fn two_environments(
+        visual: &mut VisualTestContext,
+        usage: &Entity<UsageWindow>,
+        rows: [UsageModelPricing; 2],
+    ) {
         usage.update_in(visual, |view, _, cx| {
             let page = view.prices.as_mut().unwrap();
             page.targets.push(PriceTarget::Local);
-            for (index, input, cache) in [(0, 2., 0.5), (1, 3., 1.)] {
-                page.batch.loaded(
-                    index,
-                    PriceRows::from([(
-                        model.into(),
-                        UsageModelPricing {
-                            price: Some(ModelPrice {
-                                input_per_million: input,
-                                output_per_million: 4.,
-                                cache_read_per_million: cache,
-                                ..Default::default()
-                            }),
-                            alias: None,
-                        },
-                    )]),
-                );
+            for (index, row) in rows.into_iter().enumerate() {
+                page.batch
+                    .loaded(index, PriceRows::from([(FIXTURE.into(), row)]));
             }
             cx.notify();
         });
@@ -1559,25 +1488,106 @@ mod tests {
         }
         usage.update_in(visual, |view, window, cx| {
             assert_eq!(view.prices.as_ref().unwrap().batch.selected.len(), 2);
-            view.edit_price_row(Some(model.into()), window, cx);
-            let form = view.prices.as_ref().unwrap().form.as_ref().unwrap();
-            assert!(form.initial.standard[2].is_none());
-            assert_eq!(form.edit(cx).unwrap().1, PriceEdit::default());
-            form.standard[2].update(cx, |field, cx| field.focus(window, cx));
+            view.edit_price_row(Some(FIXTURE.into()), window, cx);
         });
         visual.run_until_parked();
-        visual.simulate_keystrokes("9 backspace");
+    }
+
+    const FIXTURE: &str = "codex/fixture";
+
+    fn priced(input: f64, cache: f64) -> UsageModelPricing {
+        use bruhs_models::agent_extensions::ModelPrice;
+        UsageModelPricing {
+            price: Some(ModelPrice {
+                input_per_million: input,
+                output_per_million: 4.,
+                cache_read_per_million: cache,
+                cache_write_per_million: 0.,
+                fast: None,
+            }),
+            alias: None,
+        }
+    }
+
+    #[gpui::test]
+    fn differing_rates_start_blank_list_each_environment_and_a_blank_never_writes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(bruhs_ui::init);
+        let (usage, visual) = cx.add_window_view(with_empty_prices);
+        visual.update(|window, _| window.activate_window());
+        two_environments(visual, &usage, [priced(2., 0.5), priced(3., 1.)]);
+        assert!(visual.debug_bounds("usage-price-differences").is_some());
+        usage.update_in(visual, |view, window, cx| {
+            let form = view.prices.as_ref().unwrap().form.as_ref().unwrap();
+            assert_eq!(form.source, Some(PriceSource::Rates));
+            assert_eq!(
+                form.differences,
+                [
+                    "Input differs: This computer $2, This computer $3",
+                    "Cache read differs: This computer $0.5, This computer $1",
+                ]
+            );
+            assert_eq!(form.rates[0][0].read(cx).value().as_ref(), "");
+            assert_eq!(form.rates[0][1].read(cx).value().as_ref(), "4");
+            assert_eq!(form.rates[0][2].read(cx).value().as_ref(), "");
+            form.rates[0][1].update(cx, |state, cx| state.set_value("9", window, cx));
+            view.stage_price_row(window, cx);
+            let page = view.prices.as_ref().unwrap();
+            assert_eq!(page.error, None);
+            let mut written = Vec::new();
+            for attempt in page.batch.attempts() {
+                let rows = attempt.rows.as_ref().unwrap();
+                let changes = attempt.changes(rows).unwrap();
+                let price = changes[0].edit.price.as_ref().unwrap();
+                written.push([
+                    price.input_per_million,
+                    price.output_per_million,
+                    price.cache_read_per_million,
+                ]);
+            }
+            // Each environment keeps its own input and cache rates; the cache
+            // rate never takes the input rate.
+            assert_eq!(written, [[2., 9., 0.5], [3., 9., 1.]]);
+        });
+    }
+
+    #[gpui::test]
+    fn a_conflict_in_pricing_method_forces_a_choice(cx: &mut TestAppContext) {
+        cx.update(bruhs_ui::init);
+        let (usage, visual) = cx.add_window_view(with_empty_prices);
+        visual.update(|window, _| window.activate_window());
+        let counted = UsageModelPricing {
+            price: None,
+            alias: Some("codex/other".into()),
+        };
+        two_environments(visual, &usage, [priced(2., 0.5), counted]);
+        usage.update_in(visual, |view, window, cx| {
+            assert_eq!(
+                view.prices.as_ref().unwrap().form.as_ref().unwrap().source,
+                None
+            );
+            view.stage_price_row(window, cx);
+            let page = view.prices.as_ref().unwrap();
+            assert_eq!(
+                page.error.as_deref(),
+                Some("These environments price codex/fixture differently. Choose how to price it.")
+            );
+            assert!(page.form.is_some() && page.batch.drafts.is_empty());
+        });
+        let none = visual
+            .debug_bounds("usage-price-source-none")
+            .expect("No price choice")
+            .center();
+        visual.simulate_click(none, Modifiers::default());
         visual.run_until_parked();
         usage.update_in(visual, |view, window, cx| {
             view.stage_price_row(window, cx);
             let page = view.prices.as_ref().unwrap();
-            assert_eq!(page.batch.drafts.len(), 1);
+            assert_eq!(page.error, None);
             for attempt in page.batch.attempts() {
-                let rows = attempt.rows.as_ref().unwrap();
-                let changes = attempt.changes(rows).unwrap();
-                assert_eq!(changes.len(), 1);
-                let price = changes[0].edit.price.as_ref().unwrap();
-                assert_eq!(price.cache_read_per_million, price.input_per_million);
+                let changes = attempt.changes(attempt.rows.as_ref().unwrap()).unwrap();
+                assert_eq!(changes[0].edit, UsageModelPricing::default());
             }
         });
     }

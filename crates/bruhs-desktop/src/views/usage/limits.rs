@@ -1,11 +1,12 @@
 use super::*;
+use bruhs_models::logic::usage_pools::{Member, Pool};
 use bruhs_models::{
     agent_extensions::{quota_countdown, UsageLimitAccount},
     num::ToFloatLossy as _,
 };
 use std::collections::BTreeMap;
 
-use pools::{Kind, Pool, Segment};
+use pools::{percent, Period};
 
 impl UsageWindow {
     pub(super) fn render_limits(
@@ -64,7 +65,7 @@ impl UsageWindow {
             content = content.child(muted("No providers reported subscription limits."));
         }
         content = content.children(providers.into_iter().map(|((_, provider), accounts)| {
-            let (order, rows) = pools::collect(provider, &accounts, now);
+            let built = pools::collect(provider, &accounts, now);
             let logo = provider.to_ascii_lowercase().parse::<AgentProvider>().ok();
             div()
                 .flex()
@@ -78,13 +79,12 @@ impl UsageWindow {
                         .children(logo.map(usage_provider_mark))
                         .child(title(provider.to_owned())),
                 )
-                .children(rows.iter().enumerate().map(|(index, (kind, row))| {
+                .children(built.pools.iter().enumerate().map(|(index, row)| {
                     let card = PoolCard {
                         provider,
                         row,
                         index,
-                        kind: *kind,
-                        order: &order,
+                        order: &built.order,
                         accounts: &accounts,
                         now,
                     };
@@ -166,29 +166,25 @@ impl UsageWindow {
                     .flex()
                     .items_baseline()
                     .gap_2()
-                    .child(figure(format!("{:.0}%", row.left)))
+                    .child(figure(format!("{}%", percent(row.left))))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
                             .text_size(px(14.))
                             .text_color(theme::rambutan_400())
-                            .child("left")
-                            .children(row.pace.map(|pace| {
-                                usage_icon(pace_icon(pace), 14., theme::rambutan_400())
-                            })),
+                            .child("left"),
                     ),
             )
-            .when_some(
-                row.refill.filter(|_| card.accounts.len() > 1),
-                |el, (reset, refill)| {
-                    el.child(muted(format!(
-                        "↻ +{refill:.0}% {}",
-                        quota_countdown(reset, card.now)
-                    )))
-                },
-            );
+            .when_some(pools::pool_outlook(row, card.now), |el, (text, short)| {
+                el.child(
+                    muted(text)
+                        .debug_selector(|| "usage-pool-outlook".into())
+                        .when(short, |el| el.text_color(theme::durian_300())),
+                )
+            })
+            .when_some(pools::refill_line(row, card.now), |el, line| {
+                el.child(muted(line))
+            })
+            .when_some(pools::equal_note(row), |el, note| el.child(muted(note)));
         let track = div()
             .flex()
             .gap_1()
@@ -201,19 +197,19 @@ impl UsageWindow {
                 };
                 let data = card.accounts[account];
                 let cell = div().relative().flex_1().min_w_0();
-                match row.segments.get(&account) {
-                    Some(segment) => {
+                match row.members.get(&account) {
+                    Some(member) => {
                         let active = self.selection.as_ref() == Some(&selected);
-                        cell.child(self.segment_button(position, data, segment, selected, card, cx))
+                        cell.child(self.segment_button(position, data, member, selected, card, cx))
                             .when(active, |el| {
                                 el.child(bruhs_ui::menu_popover::menu_popover(
                                     size(px(180.), px(34.)),
-                                    self.render_account(data, segment, card, viewport, cx)
+                                    self.render_account(data, member, card, viewport, cx)
                                         .into_any_element(),
                                 ))
                             })
                     }
-                    None if card.kind == Kind::Monthly && data.zero_spend_cap => cell.child(
+                    None if row.period == Period::Monthly && data.zero_spend_cap => cell.child(
                         div()
                             .h(px(32.))
                             .border_1()
@@ -242,7 +238,7 @@ impl UsageWindow {
                         .iter()
                         .enumerate()
                         .filter_map(|(position, &account)| {
-                            let segment = row.segments.get(&account)?;
+                            let member = row.members.get(&account)?;
                             let data = card.accounts[account];
                             let selection = Selection {
                                 provider: card.provider.to_owned(),
@@ -250,10 +246,10 @@ impl UsageWindow {
                                 account,
                             };
                             let label = format!(
-                                "#{} {} ({:.0}% left)",
+                                "#{} {} ({}% left)",
                                 position + 1,
                                 short_name(data),
-                                segment.left
+                                percent(member.left)
                             );
                             Some(Self::button(
                                 ("usage-legend", position),
@@ -288,20 +284,35 @@ impl UsageWindow {
         &self,
         position: usize,
         account: &UsageLimitAccount,
-        segment: &Segment,
+        member: &Member,
         selection: Selection,
         card: &PoolCard<'_>,
         cx: &Context<'_, Self>,
     ) -> bruhs_ui::press::Control {
         let name = short_name(account);
-        let reset = segment.reset.map(|reset| quota_countdown(reset, card.now));
-        let label = format!(
-            "{name}, {:.0}% left{}",
-            segment.left,
-            reset
-                .as_ref()
-                .map_or_else(String::new, |reset| format!(", resets {reset}"))
-        );
+        let left = percent(member.left);
+        let reset = member
+            .resets_at
+            .filter(|at| *at > card.now)
+            .map(|reset| quota_countdown(reset, card.now));
+        let status = if member.waits_on.is_some() {
+            Some("waiting on its weekly limit".to_owned())
+        } else {
+            reset.as_ref().map(|reset| format!("resets {reset}"))
+        };
+        let label = [
+            Some(format!("{name}, {left}% left")),
+            status,
+            pools::account_outlook(member, card.now),
+            (account.credits > 0).then(|| {
+                let plural = if account.credits == 1 { "" } else { "s" };
+                format!("{} reset credit{plural}", account.credits)
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
         let is_selected = self.selection.as_ref() == Some(&selection);
         let accent = provider_color(card.provider);
         let fraction = |percent: f64| relative((percent * 0.01).to_f32_lossy());
@@ -310,7 +321,7 @@ impl UsageWindow {
         let badge = if compact {
             (position + 1).to_string()
         } else {
-            format!("{:.0}%", segment.left)
+            format!("{left}%")
         };
         let bar = div()
             .absolute()
@@ -324,32 +335,20 @@ impl UsageWindow {
                     .left_0()
                     .top_0()
                     .h_full()
-                    .w(fraction(segment.left))
+                    .w(fraction(f64::from(left)))
                     .rounded(px(5.))
                     .bg(accent.opacity(0.42)),
             )
-            .when(segment.refill() > 0., |el| {
+            .when(member.adds > 0., |el| {
                 el.child(
                     div()
                         .absolute()
-                        .right_0()
+                        .left(fraction(f64::from(left)))
                         .top_0()
                         .h_full()
-                        .w(fraction(segment.refill()))
+                        .w(fraction((member.refill_to - member.left) * 100.))
                         .bg(accent.opacity(0.08))
                         .child(refill_hatch(accent)),
-                )
-            })
-            .when_some(segment.time_left, |el, remaining| {
-                el.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .bottom(px(2.))
-                        .left(relative(remaining.min(0.99).to_f32_lossy()))
-                        .w(px(2.))
-                        .rounded_full()
-                        .bg(theme::rambutan_100()),
                 )
             });
         on_press_view(
@@ -456,7 +455,7 @@ impl UsageWindow {
     fn render_account(
         &self,
         account: &UsageLimitAccount,
-        segment: &Segment,
+        member: &Member,
         card: &PoolCard<'_>,
         viewport: Size<Pixels>,
         cx: &Context<'_, Self>,
@@ -510,24 +509,38 @@ impl UsageWindow {
             ("Signed in", locations),
             ("Workspace", account.workspace.clone()),
         ];
+        let now = card.now;
+        let refill = member
+            .refill_at
+            .filter(|at| *at > now)
+            .map(|at| pools::clock(at, now));
         let stats = detail_section()
-            .child(detail_row("Left", format!("{:.0}%", segment.left)))
-            .when_some(segment.reset, |el, reset| {
-                el.child(detail_row("Resets", reset_time(reset, card.now)))
-            })
-            .when_some(segment.time_left, |el, time| {
+            .child(detail_row("Left", format!("{}%", percent(member.left))))
+            .when_some(member.resets_at.filter(|at| *at > now), |el, reset| {
                 el.child(detail_row(
-                    "Even pace",
-                    format!("{:.0}% left by now", time * 100.),
+                    "Resets",
+                    format!(
+                        "{}, {}",
+                        pools::clock(reset, now),
+                        quota_countdown(reset, now)
+                    ),
                 ))
             })
-            .when(segment.pool_refill > 0., |el| {
-                let gain = if segment.pool_refill < 1. {
-                    "<1% of pool".into()
-                } else {
-                    format!("+{:.0}% of pool", segment.pool_refill)
-                };
-                el.child(detail_row("Restores", gain))
+            .when(member.waits_on.is_some(), |el| {
+                let back = refill
+                    .as_ref()
+                    .map_or_else(String::new, |at| format!(", back {at}"));
+                el.child(detail_row("Waiting on", format!("Weekly limit{back}")))
+            })
+            .when_some(pools::account_outlook(member, now), |el, outlook| {
+                el.child(detail_row("At this pace", outlook))
+            })
+            .when(card.accounts.len() > 1 && member.adds > 0., |el| {
+                let at = refill.clone().unwrap_or_default();
+                el.child(detail_row(
+                    "Brings back",
+                    format!("{}% of the pool at {at}", percent(member.adds)),
+                ))
             });
         let close = on_press_view(
             web_button(
@@ -727,7 +740,6 @@ struct PoolCard<'a> {
     provider: &'a str,
     row: &'a Pool,
     index: usize,
-    kind: Kind,
     order: &'a [usize],
     accounts: &'a [&'a UsageLimitAccount],
     now: i64,
@@ -789,14 +801,6 @@ fn short_name(account: &UsageLimitAccount) -> &str {
     }
 }
 
-fn pace_icon(pace: &str) -> &'static str {
-    match pace {
-        "Ahead of pace" => bruhs_ui::icons::TRENDING_UP,
-        "Under pace" => bruhs_ui::icons::TRENDING_DOWN,
-        _ => bruhs_ui::icons::GAUGE,
-    }
-}
-
 fn usage_icon(path: &'static str, size: f32, color: Hsla) -> impl IntoElement {
     svg()
         .path(path)
@@ -853,14 +857,4 @@ fn detail_row(label: &'static str, value: String) -> Div {
                 .line_height(px(17.))
                 .child(value),
         )
-}
-
-fn reset_time(reset: i64, now: i64) -> String {
-    let countdown = quota_countdown(reset, now);
-    let Some(date) = bruhs_time::Timestamp::from_secs(reset) else {
-        return countdown;
-    };
-    let date = date.to_local();
-    let clock = date.format(crate::clock_format::pattern());
-    format!("{} {clock}, {countdown}", date.format("%-m/%-d"))
 }

@@ -32,23 +32,21 @@ fn account(name: &str, plan: &str, used: f64, reset: i64) -> UsageLimitAccount {
 }
 
 #[test]
-fn pooled_limits_weight_known_plans_and_align_refills_by_account() {
+fn pooled_limits_count_unpublished_plans_equally_and_order_accounts_by_name() {
+    // OpenAI publishes no ratio between Codex plans, so both count as 1.
+    let b = account("second", "pro", 75., 900);
     let a = account("First", "plus", 25., 1000);
-    let b = account("Second", "pro", 75., 900);
-    let (order, rows) = pools::collect("Codex", &[&a, &b], 800);
-    assert_eq!(order, [1, 0]);
-    assert_eq!(rows[0].1.left.round().to_string(), "27");
-    assert_eq!(format!("{:.2}", rows[0].1.segments[&0].pool_refill), "1.19");
+    let built = pools::collect("Codex", &[&b, &a], 800);
+    assert_eq!(built.order, [1, 0]);
+    let pool = &built.pools[0];
+    assert!(pool.equal);
+    assert_eq!(pools::percent(pool.left), 50);
+    let next = pool.next.expect("a refill");
+    assert_eq!(next.at, 900);
+    assert_eq!(pools::percent(next.adds), 37);
     assert_eq!(
-        format!("{:.2}", rows[0].1.segments[&1].pool_refill),
-        "71.43"
-    );
-    assert_eq!(
-        rows[0]
-            .1
-            .refill
-            .map(|(time, gain)| (time, gain.to_string())),
-        Some((900, "71".into()))
+        pools::equal_note(pool),
+        Some("Accounts count equally: their plan sizes aren’t published.")
     );
 }
 
@@ -64,15 +62,86 @@ fn grok_pools_read_the_period_from_the_window_id_or_an_older_name() {
         a.windows[0].duration_minutes = None;
         a
     };
-    let kinds = |a: &UsageLimitAccount| {
-        let (_, rows) = pools::collect("Grok", &[a], 800);
-        rows.iter().map(|(kind, _)| *kind).collect::<Vec<_>>()
+    let periods = |a: &UsageLimitAccount| {
+        let built = pools::collect("Grok", &[a], 800);
+        built
+            .pools
+            .iter()
+            .map(|pool| pool.period)
+            .collect::<Vec<_>>()
     };
-    assert!(kinds(&grok(Some("weekly"), "Weekly limit")) == [pools::Kind::Weekly]);
-    assert!(kinds(&grok(Some("monthly"), "Monthly limit")) == [pools::Kind::Monthly]);
-    assert!(kinds(&grok(Some("period"), "Usage limit")) == [pools::Kind::Other]);
+    assert!(periods(&grok(Some("weekly"), "Weekly limit")) == [pools::Period::Weekly]);
+    assert!(periods(&grok(Some("monthly"), "Monthly limit")) == [pools::Period::Monthly]);
+    assert!(periods(&grok(Some("period"), "Usage limit")) == [pools::Period::Other]);
     // A report from an older Bruhs release on another environment.
-    assert!(kinds(&grok(Some("subscription"), "Weekly")) == [pools::Kind::Weekly]);
+    assert!(periods(&grok(Some("subscription"), "Weekly")) == [pools::Period::Weekly]);
+}
+
+#[test]
+fn cursor_cards_use_cursors_own_pool_names() {
+    let cursor = |windows: &[(&str, f64)]| {
+        let mut a = account("Cursor", "", 0., 1000);
+        a.provider = "Cursor".into();
+        a.windows = windows
+            .iter()
+            .map(|&(id, used)| QuotaWindow {
+                window_id: Some(id.into()),
+                provider: "cursor".into(),
+                account: "Cursor".into(),
+                name: id.into(),
+                used_percent: used,
+                duration_minutes: None,
+                resets_at: Some(1000),
+                observed_at: 700,
+            })
+            .collect();
+        pools::collect("Cursor", &[&a], 800)
+            .pools
+            .into_iter()
+            .map(|pool| (pool.label, pool.description))
+            .collect::<Vec<_>>()
+    };
+    let split = cursor(&[
+        ("totalPercentUsed", 30.),
+        ("autoPercentUsed", 20.),
+        ("apiPercentUsed", 60.),
+    ]);
+    assert_eq!(
+        split,
+        [
+            (
+                "First-party models".to_owned(),
+                Some("Composer, Auto and the other models Cursor lists as first-party.")
+            ),
+            (
+                "Third-party models".to_owned(),
+                Some("Models from other providers, such as Claude, GPT and Gemini.")
+            ),
+        ]
+    );
+    assert_eq!(
+        cursor(&[("totalPercentUsed", 30.), ("autoPercentUsed", 30.)])[0].0,
+        "Included usage"
+    );
+}
+
+#[test]
+fn a_pooled_card_projects_to_its_next_refill_in_words() {
+    // Two hours into a five-hour session with 80% used: the last 20% lasts 30 minutes.
+    let now = 1_000_800;
+    let a = account("solo", "plus", 80., now + 3 * 3600);
+    let built = pools::collect("Codex", &[&a], now);
+    let (text, short) = pools::pool_outlook(&built.pools[0], now).expect("a pace");
+    assert!(short);
+    assert_eq!(
+        text,
+        format!("Runs out around {}", pools::clock(now + 1800, now))
+    );
+    let b = account("pair", "plus", 20., now + 3600);
+    let built = pools::collect("Codex", &[&b], now);
+    let (text, short) = pools::pool_outlook(&built.pools[0], now).expect("a pace");
+    assert!(!short);
+    assert_eq!(text, "About 75% left at reset");
 }
 
 #[gpui::test]
@@ -181,14 +250,15 @@ fn usage_switches_between_limits_tokens_and_cost(cx: &mut TestAppContext) {
         .expect("limit details");
     assert!(details.top() >= segment.bottom());
     assert!(details.right() <= px(1024.));
+    assert!(visual.debug_bounds("usage-pool-outlook").is_some());
+    assert!(visual.debug_bounds("usage-detail-Even pace").is_none());
     assert_eq!(visual.debug_bounds("usage-segment-0"), Some(segment));
     for selector in [
         "usage-detail-Plan",
         "usage-detail-Signed in",
         "usage-detail-Left",
         "usage-detail-Resets",
-        "usage-detail-Even pace",
-        "usage-detail-Restores",
+        "usage-detail-At this pace",
     ] {
         let row = visual.debug_bounds(selector).expect(selector);
         assert!(row.top() >= details.top() && row.bottom() <= details.bottom());

@@ -5,7 +5,6 @@ use bruhs_core::mobile::{MobileError, MobileResult};
 use bruhs_models::{
     agent_extensions::{UsageDashboardRequest, UsageHistoryPeriod, UsageLimitAccount},
     mobile::*,
-    num::ToIntSaturating as _,
 };
 use std::collections::BTreeMap;
 
@@ -70,6 +69,10 @@ pub(crate) async fn read(request: MobileRead) -> MobileResult<MobileReadReply> {
     }
 }
 
+fn share(percent: u32) -> u8 {
+    u8::try_from(percent.min(100)).unwrap_or(100)
+}
+
 pub(crate) fn mobile_limits(mut accounts: Vec<UsageLimitAccount>, now: i64) -> Vec<MobileLimit> {
     let mut groups = BTreeMap::new();
     for account in &mut accounts {
@@ -83,21 +86,22 @@ pub(crate) fn mobile_limits(mut accounts: Vec<UsageLimitAccount>, now: i64) -> V
     }
     let mut rows = Vec::new();
     for (provider, accounts) in groups {
-        let (_, pools) = pools::collect(&provider, &accounts, now);
-        for (_, pool) in pools {
-            for (index, segment) in pool.segments {
+        let built = pools::collect(&provider, &accounts, now);
+        for pool in &built.pools {
+            let outlook = pools::pool_outlook(pool, now).map(|(text, _)| text);
+            for (position, index) in built.order.iter().copied().enumerate() {
+                let Some(member) = pool.members.get(&index) else {
+                    continue;
+                };
                 rows.push(MobileLimit {
                     provider: mobile_label(&provider, 64),
-                    account_number: index + 1,
+                    account_number: position + 1,
                     name: mobile_label(&pool.label, 96),
-                    used_percent: (100. - segment.left)
-                        .clamp(0., 100.)
-                        .round()
-                        .to_u8_saturating(),
-                    pool_refill: segment.pool_refill.round().to_u8_saturating(),
-                    pool_left: pool.left.clamp(0., 100.).round().to_u8_saturating(),
-                    pace: pool.pace.map(str::to_owned),
-                    resets_at: segment.reset,
+                    used_percent: share(100_u32.saturating_sub(pools::percent(member.left))),
+                    pool_refill: share(pools::percent(member.adds)),
+                    pool_left: share(pools::percent(pool.left)),
+                    pace: outlook.clone(),
+                    resets_at: member.resets_at,
                     observed_at: accounts[index]
                         .windows
                         .iter()

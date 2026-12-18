@@ -607,6 +607,8 @@ pub struct MobileLimits {
 pub struct MobileLimit {
     pub pool_left: u8,
     pub pool_refill: u8,
+    /// The pool's outlook to its next refill, worded as the Usage window
+    /// words it ("Runs out around Thu 14:00", "About 40% left at reset").
     pub pace: Option<String>,
     pub provider: String,
     pub account_number: usize,

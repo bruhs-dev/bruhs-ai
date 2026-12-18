@@ -194,28 +194,13 @@ pub(in crate::views::workspace) fn countdown(seconds: i64) -> String {
 }
 
 pub(in crate::views::workspace) fn window_row(w: &QuotaWindow, now: i64) -> AnyElement {
-    let (label, minutes) = label_and_minutes(w);
-    let left = (100. - w.used_percent).clamp(0., 100.).round();
+    let (label, _) = label_and_minutes(w);
+    // Shares round down, so a row never shows more than is left (BNLE-123).
+    let left = (100. - w.used_percent).clamp(0., 100.).floor();
     let remaining = w.resets_at.map(|end| end.saturating_sub(now).max(0));
-    let time_fraction = remaining.zip(minutes.filter(|m| *m > 0)).map(|(s, m)| {
-        (bruhs_models::num::ToFloatLossy::to_f64_lossy(s) / (f64::from(m) * 60.)).clamp(0., 1.)
-    });
-    let pace = time_fraction.map(|f| {
-        let delta = 100. - w.used_percent - f * 100.;
-        if delta < -5. {
-            "Ahead of pace"
-        } else if delta > 5. {
-            "Under pace"
-        } else {
-            "On pace"
-        }
-    });
     let mut hint = format!("{label}: {left:.0}% left");
-    if let Some(f) = time_fraction {
-        hint.push_str(&format!(", {:.0}% of the window left", f * 100.));
-    }
-    if let Some(p) = pace {
-        hint.push_str(&format!(", {p}"));
+    if let Some(outlook) = crate::views::usage::pools::window_outlook(w, now) {
+        hint.push_str(&format!(", {outlook}"));
     }
     if let Some(t) = w.resets_at.and_then(bruhs_time::Timestamp::from_secs) {
         hint.push_str(&format!(
@@ -224,11 +209,6 @@ pub(in crate::views::workspace) fn window_row(w: &QuotaWindow, now: i64) -> AnyE
                 .format(&format!("%b %-d {}", crate::clock_format::pattern()))
         ));
     }
-    let pace_icon = pace.map(|p| match p {
-        "Ahead of pace" => "↗",
-        "Under pace" => "↘",
-        _ => "→",
-    });
     // Theme `.meter`: a 6px `fill` track. Lychee would say critical, so
     // Claude takes the accent and Codex its blueberry data tone.
     let accent = if w.provider == "claude" {
@@ -252,20 +232,6 @@ pub(in crate::views::workspace) fn window_row(w: &QuotaWindow, now: i64) -> AnyE
                         left / 100.,
                     )))
                     .bg(accent),
-            )
-        })
-        .when_some(time_fraction, |el, f| {
-            el.child(
-                div()
-                    .absolute()
-                    .left(relative(bruhs_models::num::ToFloatLossy::to_f32_lossy(
-                        f.clamp(0., 0.99),
-                    )))
-                    // Centred on the 6px track.
-                    .top(px(-3.))
-                    .w(px(2.))
-                    .h(px(12.))
-                    .bg(theme::rambutan_100()),
             )
         });
     let stacked = label.chars().count() > 8;
@@ -302,7 +268,6 @@ pub(in crate::views::workspace) fn window_row(w: &QuotaWindow, now: i64) -> AnyE
                 .justify_end()
                 .gap_1()
                 .text_color(theme::rambutan_400())
-                .when_some(pace_icon, |el, icon| el.child(icon))
                 .when_some(remaining, |el, s| el.child(format!("in {}", countdown(s)))),
         );
     div()
