@@ -11,6 +11,8 @@ and [bruhs.ai/changelog](https://bruhs.ai/changelog) shows the same entries.
 
 ### Changed
 
+- Subscription limits on the Usage page now say when a pool runs out at your current pace, or how much will be left at its next refill. Account emails stay hidden until you choose Show email. Model prices edit one model on every chosen environment at once, list each environment's value where they differ, and need all four rates for a new price; enter 0 for a charge the provider doesn't make.
+
 - On macOS, new worktrees start as copies of files Bruhs already checked out, when the copy matches what Git would write: same files, permissions and hooks. Turn off **Reuse worktree files** in Settings → Labs to use plain Git and delete the copies. Copies kept by earlier builds are deleted.
 
 - On desktop, check the project and branch above your draft, adjust reasoning effort beside the model, and see what each access mode allows for the selected provider. Thread titles come first in the sidebar. Change summaries show two files up front, with the full list and diff a click away.

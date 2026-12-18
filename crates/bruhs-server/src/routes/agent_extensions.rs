@@ -214,6 +214,8 @@ pub async fn pools_script() -> impl axum::response::IntoResponse {
             "text/javascript; charset=utf-8",
         )],
         concat!(
+            include_str!("agent_extensions/pool_math.js"),
+            "\n",
             include_str!("agent_extensions/pool_account.js"),
             "\n",
             include_str!("agent_extensions/pools.js")
@@ -222,4 +224,93 @@ pub async fn pools_script() -> impl axum::response::IntoResponse {
 }
 pub async fn workbench() -> Html<&'static str> {
     Html(include_str!("workbench.html"))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::response::IntoResponse;
+
+    async fn body(response: impl IntoResponse) -> String {
+        let response = response.into_response();
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("script body");
+        String::from_utf8(bytes.to_vec()).expect("UTF-8 script")
+    }
+
+    fn before(script: &str, first: &str, then: &str) -> bool {
+        matches!((script.find(first), script.find(then)), (Some(a), Some(b)) if a < b)
+    }
+
+    /// The tested pool maths (tests/usage_pools.test.mjs) is the code the
+    /// page runs: it is served first, in the same script as its callers.
+    #[tokio::test]
+    async fn pools_script_serves_the_tested_maths_before_the_cards() {
+        let script = body(super::pools_script().await).await;
+        assert!(before(
+            &script,
+            "var bruhsPoolMath",
+            "createPoolAccountPopover("
+        ));
+        assert!(before(
+            &script,
+            "var bruhsPoolMath",
+            "const math = bruhsPoolMath;"
+        ));
+        assert!(
+            !script.contains("pool-pace"),
+            "the three-way pace verdict is gone"
+        );
+    }
+
+    #[tokio::test]
+    async fn prices_script_serves_the_tested_rules_before_the_form() {
+        let script = body(super::prices::script().await).await;
+        assert!(before(
+            &script,
+            "var bruhsPriceRules",
+            "const rules = bruhsPriceRules;"
+        ));
+    }
+
+    /// prices.js reads one input per tier and rate; the page must have them all.
+    #[test]
+    fn price_form_has_every_rate_the_rules_read() {
+        let page = include_str!("agent_extensions.html");
+        for tier in ["standard", "fast"] {
+            for rate in ["input", "output", "read", "write"] {
+                let name = format!("name=\"{tier}-{rate}\"");
+                assert_eq!(page.matches(&name).count(), 1, "{name}");
+            }
+        }
+        for source in ["rates", "alias", "none"] {
+            assert!(page.contains(&format!("name=\"source\" value=\"{source}\"")));
+        }
+        for id in [
+            "price-scope",
+            "price-targets",
+            "price-rates",
+            "price-alias-field",
+            "price-drop-fast",
+            "price-differs",
+            "price-revert",
+            "price-read",
+            "price-results",
+        ] {
+            assert!(page.contains(&format!("id=\"{id}\"")), "{id}");
+        }
+    }
+
+    /// The page keeps its scripts in served files; new code adds no inline
+    /// handlers.
+    #[test]
+    fn usage_page_has_no_inline_event_handlers() {
+        let page = include_str!("agent_extensions.html");
+        assert!(!page.contains(" onclick="), "inline handler");
+        assert!(!page.contains(" oninput="), "inline handler");
+    }
 }

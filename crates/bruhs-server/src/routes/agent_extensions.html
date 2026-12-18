@@ -28,44 +28,48 @@ form input:not([type=checkbox], [type=radio]), form select { min-height: var(--f
 #pool-notices:not([hidden]){display:flex;align-items:baseline;gap:10px;padding:10px 14px;border:1px solid #554737;border-radius:8px;color:#d5c5b2}#pool-notices>span{color:#deb882}#pool-notices ul{list-style:none;padding:0;margin:0;overflow-wrap:anywhere}#pool-notices li+li{margin-top:4px}
 .pool-provider h4{font-size:13px;margin-bottom:8px}
 .pool-card{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(0,3fr);gap:16px;align-items:center;background:#211c18;border:1px solid #3e352f;border-radius:8px;padding:16px;margin-bottom:6px}
-.pool-provider[data-provider=Cursor]{--pool-accent:#bcafa3}.pool-pace{margin-inline-start:6px}
+.pool-provider[data-provider=Cursor]{--pool-accent:#bcafa3}
 .pool-description{grid-column:1/-1;color:#c8b7a9}
-.pool-summary,.pool-column{display:grid;gap:6px;min-width:0}.pool-summary b{font-size:24px;line-height:1.15;font-weight:600}
+.pool-summary,.pool-column{display:grid;gap:6px;min-width:0}.pool-amount{display:flex;align-items:baseline;gap:6px;margin:0;color:inherit}.pool-amount b{font-size:24px;line-height:1.15;font-weight:600}.pool-amount span{color:#c8b7a9}.pool-short{color:#deb882}
 .pool-summary small,.pool-account small{color:#c8b7a9}
 .pool-column{container-type:inline-size}.pool-track{display:grid;grid-template-columns:repeat(var(--pool-columns),minmax(0,1fr));gap:4px;min-width:0}
 .pool-segment{position:relative;grid-row:1;min-width:0;min-height:0;height:20px;overflow:hidden;border:0;padding:0;border-radius:4px;background:#473c34;color:#fff}
 button.pool-segment:hover{background:#50443a}.pool-segment:focus-visible,.pool-account:focus-visible,.pool-segment[aria-expanded=true]{outline:2px solid #f2ba91;outline-offset:-2px}
-.pool-segment>span:first-child{position:absolute;inset:0 auto 0 0;background:var(--pool-accent);opacity:.7;border-radius:3px}
-.pool-segment .pool-refill{position:absolute;inset:0 0 0 auto;background:repeating-linear-gradient(135deg,var(--pool-accent) 0 1px,transparent 1px 5px);opacity:.36}
-.pool-segment i{position:absolute;top:2px;bottom:2px;width:2px;background:#ede3d9}
-.pool-number{position:absolute;inset:0;display:grid;place-content:center;font-size:10px;text-shadow:0 1px 2px #241e19}
+.pool-fill{position:absolute;inset-block:0;inset-inline-start:0;background:var(--pool-accent);opacity:.7;border-radius:3px}
+.pool-refill{position:absolute;inset-block:0;background:repeating-linear-gradient(135deg,var(--pool-accent) 0 1px,transparent 1px 5px);opacity:.4}
 .pool-zero-cap{display:grid;place-content:center;border:1px dashed #68584b;background:transparent;color:#c8b7a9;font-size:10px;white-space:nowrap}
-.pool-avatar{display:inline-grid;place-items:center;flex:0 0 17px;height:17px;border-radius:50%;background:oklch(.84 .07 var(--hue));color:oklch(.32 .08 var(--hue));font-size:10px;font-weight:600}
+.pool-avatar{display:inline-grid;place-items:center;flex:0 0 20px;height:17px;border-radius:4px;background:oklch(.84 .07 var(--hue));color:oklch(.32 .08 var(--hue));font-size:10px;font-weight:600}
 .pool-inline{display:none}.pool-missing{visibility:hidden}
 .pool-account{grid-column:1/-1;display:flex;gap:6px;align-items:center;min-width:0;min-height:28px;padding:3px 6px;border:0;border-radius:4px;background:transparent;text-align:start}
-.pool-account:hover,.pool-account[aria-expanded=true]{background:#2d251f}.pool-index{flex-shrink:0;font-size:11px;background:#4b3f35;padding:2px 5px;border-radius:4px}
+.pool-account:hover,.pool-account[aria-expanded=true]{background:#2d251f}
 .pool-account>span:nth-child(2),.pool-inline>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .pool-account small,.pool-inline small{margin-inline-start:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@container (min-width:672px){.pool-number,.pool-account{display:none}.pool-segment{height:32px}
+@container (min-width:672px){.pool-account{display:none}.pool-segment{height:32px}
 .pool-inline{position:relative;display:flex;height:100%;align-items:center;gap:6px;padding:0 8px;font-size:12px}.pool-inline small{background:#211c18dc;padding:2px 4px;border-radius:3px}}
-#pool-account-popup{position:fixed;inset:auto;z-index:10;box-sizing:border-box;width:min(300px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;margin:0;padding:14px;border:1px solid #574638;border-radius:8px;background:#211c18;color:#e8e0da;box-shadow:0 6px 20px #08060466;font-size:12px;overflow-wrap:anywhere}
-.pool-info strong{display:block;font-size:14px}.pool-email[aria-pressed=false]{filter:blur(2px);user-select:none}.pool-email{display:block;max-width:100%;min-height:24px;padding:2px 0;margin-top:2px;border:0;background:transparent;color:#c8b7a9;overflow-wrap:anywhere}
+#pool-account-popup{position:fixed;inset:auto;z-index:10;box-sizing:border-box;width:min(300px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;margin:0;padding:14px;border:1px solid #574638;border-radius:8px;background:#211c18;color:#e8e0da;font-size:12px;overflow-wrap:anywhere}
+.pool-info strong{display:block;font-size:14px}.pool-email{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;color:#c8b7a9;min-width:0}.pool-email span{min-width:0;overflow-wrap:anywhere}.pool-hidden{color:#a3958b}
+.pool-info button{min-height:28px;padding:4px 8px;flex-shrink:0}
 .pool-info dl,.pool-bank{border-top:1px solid #453930;margin:9px 0 0;padding-top:8px}.pool-info dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px}
 .pool-info dl:empty{display:none}.pool-info dt{color:#b4a69c}.pool-info dd{margin:0}.pool-bank{display:flex;align-items:center;justify-content:space-between}
 #pool-status:empty,#pool-action-status:empty{display:none}#pool-dialog{max-width:min(420px,90vw);border:1px solid #574638;border-radius:8px;padding:18px;background:#211c18;color:inherit}
 #pool-dialog::backdrop{background:#120f0ccb}#pool-dialog h3{margin:0}#pool-dialog .row{justify-content:flex-end}
 #pool-confirm{background:#b95413;color:white}
 @media(max-width:767px){.pool-card{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px}.pool-summary{justify-items:start}.pool-summary b{font-size:22px}}
-.price-target-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}
-#price-target-picker{position:relative;max-width:100%}
-#price-target-picker summary{cursor:pointer;min-height:32px;padding:6px 10px;border:1px solid #514135;border-radius:6px;background:#211b17;overflow-wrap:anywhere}
-#price-target-picker summary[aria-disabled=true]{opacity:.6;cursor:default}
-#price-target-list{position:absolute;z-index:2;top:calc(100% + 4px);min-width:188px;width:max-content;max-width:min(300px,72vw);max-height:220px;overflow:auto;display:grid;gap:4px;background:#211c18;border:1px solid #574638;border-radius:8px;padding:8px}
-#price-target-list label{display:flex;flex-direction:row;align-items:center;gap:8px;min-height:32px;overflow-wrap:anywhere}
-#price-target-list label:first-child{padding-bottom:4px;border-bottom:1px solid #453930}
-#price-target-list input{accent-color:#b95413}
-#price-results{display:grid;gap:6px;margin-bottom:12px;overflow-wrap:anywhere}
-#price-results:empty{display:none}.price-result{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.price-intro{margin-top:0}
+fieldset{border:0;margin:0 0 12px;padding:0;min-width:0}legend{padding:0;margin-bottom:6px;color:#c9b8aa}
+#price-scope[hidden],#price-rates[hidden],#price-alias-field[hidden],#price-drop-fast[hidden]{display:none}
+#price-targets,#price-source{display:flex;flex-wrap:wrap;gap:6px 16px}
+#price-targets label,#price-source label,.price-check{flex-direction:row;align-items:center;gap:8px;min-height:32px}
+#price-targets input,#price-source input,.price-check input{accent-color:#b95413;min-height:auto}
+#price>label{max-width:28rem}
+#price-rates{flex-basis:100%;display:grid;grid-template-columns:auto repeat(4,minmax(5.5rem,1fr));gap:6px 10px;align-items:center;max-width:44rem}
+#price-rates>span,.price-cell>span{color:#c9b8aa;font-size:12px}#price-rates input{min-width:0;width:100%}.price-cell{gap:4px;min-width:0}
+.price-cell>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#price-rates .price-check{grid-column:1/-1}
+#price-differs{flex-basis:100%;margin:0;padding:0;list-style:none;color:#c8b7a9;overflow-wrap:anywhere}#price-differs:empty{display:none}
+#price-results{display:grid;gap:6px;margin:12px 0;overflow-wrap:anywhere}
+#price-results:empty{display:none}.price-result{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:0}
+@media(max-width:560px){#price-rates{grid-template-columns:repeat(2,minmax(0,1fr))}#price-rates>span:not(.price-tier){display:none}.price-tier{grid-column:1/-1}.price-cell>span{position:static;width:auto;height:auto;clip-path:none}}
 .price-error{color:#f1a18c}
 </style>
 <div id="message" role="status" aria-live="polite"></div>
@@ -76,38 +80,26 @@ button.pool-segment:hover{background:#50443a}.pool-segment:focus-visible,.pool-a
 <div class="pool-header"><h2>Measured usage</h2><button id="refresh">Refresh usage</button></div>
 <p>Token totals come from completed bruhs turns. Estimated costs use your configured model prices.</p>
 <h3 id="usage-by-model">By model</h3><div class="table-wrap model-usage" tabindex="0" role="region" aria-labelledby="usage-by-model"><table><thead><tr><th>Model</th><th>Turns</th><th>Input</th><th>Output</th><th>Cache read/write</th><th>Est. USD</th></tr></thead><tbody id="models"></tbody></table></div><h3>Daily input and output</h3><div id="trend" class="spark" role="img" aria-label="Daily token usage"></div><div class="pool-header"><h3>Recorded subscription windows</h3><button id="limits">Check Codex limits</button></div><div id="windows"></div><p class="muted">Claude windows appear when its CLI reports them during a turn. Codex checks read metadata without starting an agent turn. Each window includes the time it was observed.</p><h3>By project</h3><div id="projects"></div><h3 id="price-title">Model prices</h3>
-<div class="price-target-row">
-<span id="price-apply-label">Apply to</span>
-<details id="price-target-picker">
-<summary id="price-target-label" aria-labelledby="price-apply-label price-target-label">This computer</summary>
-<div id="price-target-list"></div>
-</details>
-<button id="price-read" type="button" hidden>Refresh environment prices</button>
+<p class="price-intro">USD per million tokens, the unit provider price sheets use. Bruhs estimates the cost of measured turns from them.</p>
+<fieldset id="price-scope" hidden><legend>Save to</legend><div id="price-targets"></div></fieldset>
+<form id="price" aria-labelledby="price-title" novalidate>
+<label>Model ID<input name="model" required autocomplete="off" spellcheck="false"></label>
+<fieldset id="price-source"><legend>Price it with</legend>
+<label><input type="radio" name="source" value="rates">Its own rates</label>
+<label><input type="radio" name="source" value="alias">Another model’s price</label>
+<label><input type="radio" name="source" value="none">No price</label>
+</fieldset>
+<label id="price-alias-field" hidden>Model to count it as<input name="alias" autocomplete="off" spellcheck="false"></label>
+<div id="price-rates" role="group" aria-label="Rates" hidden>
+<span aria-hidden="true"></span><span aria-hidden="true">Input</span><span aria-hidden="true">Output</span><span aria-hidden="true">Cache read</span><span aria-hidden="true">Cache write</span>
+<span class="price-tier">Standard</span><label class="price-cell"><span>Input</span><input name="standard-input" inputmode="decimal" autocomplete="off" aria-label="Standard input, USD per million tokens"></label><label class="price-cell"><span>Output</span><input name="standard-output" inputmode="decimal" autocomplete="off" aria-label="Standard output, USD per million tokens"></label><label class="price-cell"><span>Cache read</span><input name="standard-read" inputmode="decimal" autocomplete="off" aria-label="Standard cache read, USD per million tokens"></label><label class="price-cell"><span>Cache write</span><input name="standard-write" inputmode="decimal" autocomplete="off" aria-label="Standard cache write, USD per million tokens"></label>
+<span class="price-tier">Fast (optional)</span><label class="price-cell"><span>Input</span><input name="fast-input" inputmode="decimal" autocomplete="off" aria-label="Fast input, USD per million tokens"></label><label class="price-cell"><span>Output</span><input name="fast-output" inputmode="decimal" autocomplete="off" aria-label="Fast output, USD per million tokens"></label><label class="price-cell"><span>Cache read</span><input name="fast-read" inputmode="decimal" autocomplete="off" aria-label="Fast cache read, USD per million tokens"></label><label class="price-cell"><span>Cache write</span><input name="fast-write" inputmode="decimal" autocomplete="off" aria-label="Fast cache write, USD per million tokens"></label>
+<label id="price-drop-fast" class="price-check" hidden><input type="checkbox" name="dropFast">Remove fast rates</label>
 </div>
-<div id="price-results" role="status" aria-live="polite"></div>
-<form id="price" aria-labelledby="price-title">
-<label>Model ID<input name="model" required placeholder="provider/model"></label>
-<label>Map to<input name="alias" placeholder="Optional model ID"></label>
-<label><span id="price-tier-label">Rate tier</span>
-<span class="select-field"><select name="tier" aria-labelledby="price-tier-label"><option value="standard">Standard</option><option value="fast">Fast</option></select><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></label>
-<label>Input / million<input name="input" type="number" min="0" step="any"></label>
-<label>Output / million<input name="output" type="number" min="0" step="any"></label>
-<label>Cache read / million<input name="read" type="number" min="0" step="any" placeholder="Input rate"></label>
-<label>Cache write / million<input name="write" type="number" min="0" step="any" placeholder="Input rate"></label>
-<button value="save">Stage change</button>
-<button value="remove-fast" formnovalidate>Remove Fast rates</button>
-<button value="clear-mapping" formnovalidate hidden>Clear mapping</button>
-<button value="reset" formnovalidate>Reset to automatic</button>
-<button id="price-cancel-edit" type="button" hidden>Cancel editing</button>
+<ul id="price-differs" aria-label="Where environments differ"></ul>
+<div class="row"><button value="save">Save prices</button><button id="price-revert" type="button">Revert</button><button id="price-read" type="button" hidden>Read saved prices again</button></div>
 </form>
-<section id="price-draft-panel" aria-label="Pending model prices" hidden>
-<p id="price-draft-count" aria-live="polite"></p>
-<div id="price-drafts" class="agents"></div>
-<div class="row">
-<button id="price-refresh" type="button">Refresh saved values</button>
-<button id="price-discard" type="button">Discard changes</button>
-<button id="price-save" type="button">Save changes</button>
-</div>
+<div id="price-results" role="status" aria-live="polite"></div>
 </section><h3>Import CLI usage history</h3><p>Preview token metadata from local Claude Code or Codex logs. Prompts and tool content are excluded. CLI history is shown separately because it can overlap Bruhs turns.</p>
 <form id="history-form"><label><span id="history-source-label">Source</span>
 <span class="select-field"><select name="source" aria-labelledby="history-source-label"><option value="claude">Claude Code</option><option value="codex">Codex</option></select><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></label><label>CLI data directory (optional)<input name="root" placeholder="Use the installed CLI default"></label><label>Files per page<input name="files" type="number" min="1" max="50" value="50" required></label><label>Scan budget (MiB)<input name="mib" type="number" min="1" value="50" required></label><button>Preview usage import</button></form>

@@ -1,6 +1,35 @@
-// Subscription capacity is independent of the historical token ledger.
+// Subscription limits: the Bruhs spec for pooled capacity (BNLE-123).
+//
+// A pool is what a person can draw on for one kind of limit across every
+// account they have signed in with one provider: all their five-hour
+// sessions are one pool, all their weekly limits another. Windows join a
+// pool when they meter the same limit (poolKey in pool_math.js); the
+// provider's window ids and lengths decide that.
+//
+// Capacity. Each account brings its plan's size: 1 for the provider's base
+// plan, or the ratio the provider publishes (Anthropic sells Max as 5x and
+// 20x Pro per session). If any account's size is unknown, every account
+// counts as 1 and the card says so, instead of mixing published and guessed
+// sizes.
+//   pool left = Σ size × left / Σ size, where left = 1 − used as reported.
+// An account whose all-model weekly limit is spent has no usable session,
+// whatever its session window says, until the week resets.
+//
+// Refills. When an account's window resets, its share comes back:
+//   adds = size × (left after the reset − left now) / Σ size.
+// The card names the next refill that adds anything.
+//
+// Pace. An account's pace is the share it has used divided by the time its
+// window has been open; there is none until a twentieth of the window has
+// passed. The pool's pace is Σ size × pace / Σ size. Bruhs runs the pool
+// forward at that pace to its next refill and says either when it runs out,
+// to the quarter hour, or how much will be left then, to five points. It
+// doesn't project past a refill: what happens next depends on the person.
+//
+// Rounding. Measured shares round down, so a card never shows more than is
+// there. Projections are estimates and round to the nearest step.
 (() => {
-  const kindOrder = ['Session', 'Weekly', 'Monthly', 'Other'];
+  const math = bruhsPoolMath;
   const host = document.getElementById('pool-results');
   const refresh = document.getElementById('pool-refresh');
   const status = document.getElementById('pool-status');
@@ -11,316 +40,168 @@
   let lastCheck = 0;
   let chosen = null;
   let opener = null;
-  const accountPopup = createPoolAccountPopover(showCredit, resetTime);
 
-  function windowKind(w) {
-    const name = w.name.toLowerCase();
-    if (w.provider.toLowerCase() === 'cursor') return 'Monthly';
-    if (w.provider.toLowerCase() === 'grok') {
-      // The period is the window id; older reports named it instead.
-      const period = w.window_id === 'weekly' || w.window_id === 'monthly' ? w.window_id : name;
-      if (period === 'weekly') return 'Weekly';
-      if (period === 'monthly') return 'Monthly';
-      return 'Other';
-    }
-    if (w.provider.toLowerCase() === 'codex') {
-      if (name === 'individual') return 'Monthly';
-      if (w.duration_minutes >= 43200) return 'Monthly';
-      if (w.duration_minutes >= 10080) return 'Weekly';
-      return 'Session';
-    }
-    if (w.duration_minutes === 300 || ['session', '5-hour', 'five_hour'].includes(name))
-      return 'Session';
-    if (w.duration_minutes === 10080 || name.startsWith('weekly') || name.startsWith('seven_day'))
-      return 'Weekly';
-    if (w.duration_minutes === 43200 || name.startsWith('monthly') || name === 'go · monthly')
-      return 'Monthly';
-    return 'Other';
+  const nowSeconds = () => Date.now() / 1000;
+  const time = { hour: '2-digit', minute: '2-digit' };
+  const formats = {
+    today: new Intl.DateTimeFormat(undefined, time),
+    week: new Intl.DateTimeFormat(undefined, { weekday: 'short', ...time }),
+    later: new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...time }),
+  };
+  // A wall-clock time, with as much date as it needs to be unambiguous.
+  function clock(at) {
+    const date = new Date(at * 1000);
+    const today = new Date();
+    if (date.toDateString() === today.toDateString()) return formats.today.format(date);
+    return (at - today / 1000 < 6 * 86400 ? formats.week : formats.later).format(date);
   }
-  function windowLabel(w, kind) {
-    if (w.provider.toLowerCase() === 'codex')
-      return w.name === 'individual' ? 'Monthly credit limit' : kind;
-    const name = w.name.replace(/^seven_day_/, 'Weekly · ').replaceAll('_', ' ');
-    if (
-      [
-        'primary',
-        'secondary',
-        '5-hour',
-        'five hour',
-        'seven day',
-        'weekly',
-        'session',
-        'monthly',
-      ].includes(name.toLowerCase()) &&
-      kind !== 'Other'
-    )
-      return kind;
-    return name.charAt(0).toUpperCase() + name.slice(1);
-  }
-  const codexWeights = new Map([
-    ['plus', 1],
-    ['prolite', 5],
-    ['pro', 20],
-  ]);
-  const claudeWeights = new Map([
-    ['pro', 1],
-    ['max', 5],
-    ['ultra', 20],
-  ]);
-  function weight(account, kind) {
-    const plan = account.plan?.toLowerCase();
-    if (account.provider === 'Codex' && ['Session', 'Weekly'].includes(kind)) {
-      return codexWeights.get(plan);
-    }
-    if (account.provider === 'Claude' && kind === 'Session') return claudeWeights.get(plan);
-  }
-  function groupKey(account, w) {
-    const kind = windowKind(w);
-    return account.provider === 'Codex' ? kind : kind + '/' + (w.window_id ?? windowLabel(w, kind));
-  }
-  function member(account, w, now) {
-    const kind = windowKind(w);
-    const blocked =
-      kind === 'Session' &&
-      account.windows.find(
-        (week) =>
-          week.used_percent >= 100 &&
-          ((account.provider === 'Codex' && windowKind(week) === 'Weekly') ||
-            (account.provider === 'Claude' &&
-              ['weekly', 'seven_day'].includes(week.name.toLowerCase()))),
-      );
-    const original = {
-      account,
-      used: w.used_percent,
-      reset: w.resets_at,
-      duration: w.duration_minutes,
-      refill: w.used_percent,
-    };
-    if (!blocked) return original;
-    const current = Math.max(now, blocked.observed_at, w.observed_at);
-    const unavailable = { account, used: 100, reset: null, duration: null, refill: 0 };
-    if (blocked.resets_at > current && w.resets_at > current) {
-      if (w.resets_at <= blocked.resets_at)
-        return { ...unavailable, reset: blocked.resets_at, refill: 100 };
-      if (w.used_percent >= 100) return { ...unavailable, reset: w.resets_at, refill: 100 };
-      return { ...unavailable, reset: blocked.resets_at, refill: 100 - w.used_percent };
-    }
-    return unavailable;
-  }
-  function providerPools(accounts, now) {
-    const first = accounts
-      .flatMap((a) => a.windows)
-      .sort((a, b) => kindOrder.indexOf(windowKind(a)) - kindOrder.indexOf(windowKind(b)))[0];
-    const firstKey = groupKey(accounts[0], first);
-    const resetOrder = (account) => {
-      const w = account.windows.find((w) => groupKey(account, w) === firstKey);
-      return w ? (member(account, w, now).reset ?? Infinity) : Infinity;
-    };
-    const ordered = [...accounts].sort(
-      (a, b) =>
-        resetOrder(a) - resetOrder(b) ||
-        a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }) ||
-        a.sources.join().localeCompare(b.sources.join()),
-    );
-    const rows = new Map();
-    for (const account of ordered) {
-      for (const w of account.windows) {
-        const kind = windowKind(w);
-        let key = groupKey(account, w);
-        if (rows.get(key)?.members.has(account)) key += '/' + w.name;
-        if (!rows.has(key))
-          rows.set(key, { id: w.window_id, kind, label: windowLabel(w, kind), members: new Map() });
-        rows.get(key).members.set(account, member(account, w, now));
-      }
-    }
-    const pools = [...rows.values()].sort(
-      (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind),
-    );
-    for (const pool of pools) {
-      const members = [...pool.members.values()];
-      const weighted = members.every((m) => weight(m.account, pool.kind) !== undefined);
-      const factor = (m) => (weighted ? weight(m.account, pool.kind) : 1);
-      const total = members.reduce((sum, m) => sum + factor(m), 0);
-      pool.remaining = Math.round(
-        100 - members.reduce((sum, m) => sum + m.used * factor(m), 0) / total,
-      );
-      let paceSum = 0,
-        timedWeight = 0;
-      for (const m of members) {
-        m.remaining = Math.round(100 - m.used);
-        m.restores = Math.round((m.refill * factor(m)) / total);
-        if (m.duration > 0 && m.reset != null) {
-          const elapsed = Math.min(1, Math.max(0, 1 - (m.reset - now) / (60 * m.duration)));
-          m.timeRemaining = (1 - elapsed) * 100;
-          paceSum += factor(m) * (m.used - elapsed * 100);
-          timedWeight += factor(m);
-        }
-      }
-      if (timedWeight) {
-        const pace = paceSum / timedWeight;
-        pool.pace = pace > 5 ? 'Ahead of pace' : pace < -5 ? 'Under pace' : 'On pace';
-      }
-      pool.next = members
-        .filter((m) => m.reset != null && m.restores > 0)
-        .sort((a, b) => a.reset - b.reset)[0];
-    }
-    return { ordered, pools };
-  }
-  // Cursor can report one shared allowance or two independent model allowances.
-  function cursorCards(pools) {
-    const details = new Map([
-      ['totalPercentUsed', 'Total usage for the current billing cycle.'],
-      ['autoPercentUsed', 'Grok, Composer, and Auto draw from this allowance.'],
-      ['apiPercentUsed', 'Third-party models such as Claude, GPT, and Gemini draw from this allowance.'],
-    ]);
-    const byId = new Map(pools.map((pool) => [pool.id, pool]));
-    const total = byId.get('totalPercentUsed');
-    const auto = byId.get('autoPercentUsed');
-    const other = byId.get('apiPercentUsed');
-    const shared = pools.length === 2 && total && auto &&
-      total.members.size === auto.members.size &&
-      [...total.members].every(([account, m]) => {
-        const peer = auto.members.get(account);
-        return peer && peer.used === m.used && peer.reset === m.reset;
-      });
-    return [...details].flatMap(([id, description]) => {
-      const pool = byId.get(id);
-      if (!pool || (pool === total && auto && (other || shared))) return [];
-      if (shared || (pool === total && pools.length === 1))
-        return [{ ...pool, label: null }];
-      return [{ ...pool, description }];
-    });
-  }
-  function showCredit(account, trigger) {
-    chosen = account.reset;
-    opener = trigger;
-    document.getElementById('pool-choice').textContent = chosen.hub + ' · ' + account.label;
-    document.getElementById('pool-action-status').textContent = '';
-    confirm.textContent = 'Spend credit';
-    dialog.showModal();
-    cancel.focus();
-  }
-  function shortLabel(label) {
-    const at = label.indexOf('@');
-    return at > 0
-      ? (label[0] + (label[at + 1] || '')).toUpperCase()
-      : label.replace(/\.json$/i, '');
-  }
-  function accountLabel(account) {
-    const label = el('span', shortLabel(account.email || account.label));
-    if (account.email) {
-      let hash = 0;
-      for (const char of account.email) hash = Math.imul(hash, 31) + char.charCodeAt(0) | 0;
-      label.className = 'pool-avatar';
-      label.style.setProperty('--hue', Math.abs(hash) % 360);
-    }
-    return label;
-  }
-  function drawPool(pool, ordered) {
-    const card = el('article');
-    card.className = 'pool-card';
-    const summary = el('div');
-    summary.className = 'pool-summary';
-    if (pool.label) summary.append(el('strong', pool.label));
-    const amount = el('div');
-    amount.append(el('b', pool.remaining + '%'), el('small', ' left'));
-    if (pool.pace) {
-      const symbol = { 'Ahead of pace': '↗', 'Under pace': '↘', 'On pace': '→' }[pool.pace];
-      const pace = el('small', symbol);
-      pace.className = 'pool-pace';
-      pace.title = pool.pace;
-      pace.setAttribute('role', 'img');
-      pace.setAttribute('aria-label', pool.pace);
-      amount.append(pace);
-    }
-    summary.append(amount);
-    if (pool.next && ordered.length > 1)
-      summary.append(el('small', '+' + pool.next.restores + '% ' + resetTime(pool.next.reset)));
-    const column = el('div');
-    column.className = 'pool-column';
-    const track = el('div');
-    track.className = 'pool-track';
-
-    track.style.setProperty('--pool-columns', ordered.length);
-    ordered.forEach((account, i) => {
-      const m = pool.members.get(account);
-      const segment = el(m ? 'button' : 'span');
-      segment.className = 'pool-segment';
-      segment.style.gridColumn = String(i + 1);
-      track.append(segment);
-      if (!m) {
-        if (pool.kind === 'Monthly' && account.zero_spend_cap) {
-          segment.classList.add('pool-zero-cap');
-          segment.textContent = '$0 cap';
-          segment.setAttribute('role', 'img');
-          segment.setAttribute('aria-label', shortLabel(account.label) + ', $0 monthly spend cap');
-        } else {
-          segment.classList.add('pool-missing');
-          segment.setAttribute('aria-hidden', 'true');
-        }
-        return;
-      }
-      const fill = el('span');
-      fill.style.width = m.remaining + '%';
-      segment.append(fill);
-      if (m.reset != null && m.refill > 0 && m.remaining < 100) {
-        const refill = el('span');
-        refill.className = 'pool-refill';
-        refill.style.width = Math.min(100 - m.remaining, m.refill) + '%';
-        segment.append(refill);
-      }
-      if (m.timeRemaining != null) {
-        const tick = el('i');
-        tick.style.left = Math.min(99, m.timeRemaining) + '%';
-        segment.append(tick);
-      }
-      const number = el('b', String(i + 1));
-      number.className = 'pool-number';
-      segment.append(number);
-      const name = shortLabel(account.email || account.label);
-      const left = m.remaining + '%';
-      const reset = m.reset == null ? '' : '↻ ' + resetTime(m.reset).replace(/^in /, '');
-      const credit = account.credits ? account.credits + (account.credits === 1 ? ' credit' : ' credits') : '';
-      const meta = [reset, credit].filter(Boolean).join(' · ');
-      const label = [name, left + ' left', reset && 'Resets ' + resetTime(m.reset),
-        m.timeRemaining != null && Math.round(m.timeRemaining) + '% of the window left', credit].filter(Boolean).join(', ');
-      const inline = el('span');
-      inline.className = 'pool-inline';
-      if (ordered.length > 1) inline.append(accountLabel(account), el('b', left));
-      if (meta) inline.append(el('small', meta));
-      segment.append(inline);
-      segment.type = 'button';
-      segment.setAttribute('aria-label', label);
-      accountPopup.bind(segment, account, m);
-
-      const head = el('button');
-      head.className = 'pool-account';
-      head.style.gridRow = String(i + 2);
-      head.type = 'button';
-      const index = el('span', String(i + 1));
-      index.className = 'pool-index';
-      head.append(index, accountLabel(account), el('b', left));
-      if (meta) head.append(el('small', meta));
-      head.setAttribute('aria-label', 'Segment ' + (i + 1) + ', ' + label);
-      accountPopup.bind(head, account, m);
-      track.append(head);
-    });
-    column.append(track);
-    card.append(summary, column);
-    if (pool.description) {
-      const description = el('small', pool.description);
-      description.className = 'pool-description';
-      card.append(description);
-    }
-    return card;
-  }
-  function resetTime(at) {
-    const minutes = Math.max(0, Math.floor((at - Date.now() / 1000) / 60));
+  function countdown(at) {
+    const minutes = Math.max(0, Math.floor((at - nowSeconds()) / 60));
     if (!minutes) return 'now';
     if (minutes < 60) return 'in ' + minutes + 'm';
     if (minutes < 1440) return 'in ' + Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
     return 'in ' + Math.floor(minutes / 1440) + 'd ' + Math.floor((minutes % 1440) / 60) + 'h';
   }
+  // The outlook in words. `refill` names what comes back at the horizon.
+  function outlookText(view, refill) {
+    if (!view) return null;
+    if (view.emptyAt != null) return 'Runs out around ' + clock(view.emptyAt);
+    return 'About ' + Math.round(view.leftAtRefill * 100) + '% left at ' + refill;
+  }
+  const accountPopup = createPoolAccountPopover({ showCredit, countdown, clock, outlookText });
+
+  function initials(account) {
+    const text = account.email || account.label;
+    const at = text.indexOf('@');
+    return (at > 0 ? text.slice(0, Math.min(2, at)) : text.replace(/\.json$/i, '').slice(0, 2))
+      .toLowerCase();
+  }
+  function badge(account) {
+    const mark = el('span', initials(account));
+    mark.className = 'pool-avatar';
+    let hue = 0;
+    for (const char of account.email || account.label) hue = (hue * 37 + char.codePointAt(0)) % 360;
+    mark.style.setProperty('--hue', hue);
+    mark.setAttribute('aria-hidden', 'true');
+    return mark;
+  }
+  // What assistive tech hears for an account: its badge, and its plan.
+  function accountName(account) {
+    const name = account.email ? 'Account ' + initials(account) : account.label;
+    return account.plan ? name + ', ' + account.plan + ' plan' : name;
+  }
+
+  function showCredit(account, trigger) {
+    chosen = account.reset;
+    opener = trigger;
+    document.getElementById('pool-choice').textContent = chosen.hub + ', ' + account.label;
+    document.getElementById('pool-action-status').textContent = '';
+    confirm.textContent = 'Spend credit';
+    dialog.showModal();
+    cancel.focus();
+  }
+
+  function segmentFor(pool, account, column, accounts, now) {
+    const m = pool.members.get(account);
+    const segment = el(m ? 'button' : 'span');
+    segment.className = 'pool-segment';
+    segment.style.gridColumn = String(column);
+    if (!m) {
+      if (pool.period === 'Monthly' && account.zero_spend_cap) {
+        segment.classList.add('pool-zero-cap');
+        segment.textContent = '$0 cap';
+        segment.setAttribute('role', 'img');
+        segment.setAttribute('aria-label', accountName(account) + ' has a $0 monthly spend cap');
+      } else {
+        segment.classList.add('pool-missing');
+        segment.setAttribute('aria-hidden', 'true');
+      }
+      return [segment];
+    }
+    const left = math.percent(m.left);
+    const fill = el('span');
+    fill.className = 'pool-fill';
+    fill.style.width = left + '%';
+    segment.append(fill);
+    if (m.adds > 0) {
+      const refill = el('span');
+      refill.className = 'pool-refill';
+      refill.style.width = Math.round((m.refillTo - m.left) * 100) + '%';
+      refill.style.insetInlineStart = left + '%';
+      segment.append(refill);
+    }
+    const view = math.accountOutlook(m, now);
+    const reset = m.resetsAt != null && m.resetsAt > now ? 'resets ' + countdown(m.resetsAt) : '';
+    const description = [accountName(account), left + '% left',
+      m.waitsOn ? 'waiting on its weekly limit' : reset,
+      outlookText(view, 'reset'),
+      account.credits ? account.credits + ' reset credit' + (account.credits === 1 ? '' : 's') : '',
+    ].filter(Boolean).join(', ');
+    const inline = el('span');
+    inline.className = 'pool-inline';
+    if (accounts.length > 1) inline.append(badge(account));
+    inline.append(el('b', left + '%'));
+    if (reset) inline.append(el('small', reset));
+    segment.append(inline);
+    segment.type = 'button';
+    segment.setAttribute('aria-label', description);
+    const context = { pooled: accounts.length > 1, outlook: view };
+    accountPopup.bind(segment, account, m, context);
+
+    // Below the bar on narrow cards: the same account, as a labelled row.
+    const row = el('button');
+    row.type = 'button';
+    row.className = 'pool-account';
+    row.style.gridRow = String(column + 1);
+    row.append(badge(account), el('span', account.email ? initials(account) : account.label),
+      el('b', left + '%'));
+    if (reset) row.append(el('small', reset));
+    row.setAttribute('aria-label', description);
+    accountPopup.bind(row, account, m, context);
+    return [segment, row];
+  }
+
+  function drawPool(pool, accounts, now) {
+    const card = el('article');
+    card.className = 'pool-card';
+    const summary = el('div');
+    summary.className = 'pool-summary';
+    if (pool.label) summary.append(el('strong', pool.label));
+    const amount = el('p');
+    amount.className = 'pool-amount';
+    amount.append(el('b', math.percent(pool.left) + '%'), el('span', 'left'));
+    summary.append(amount);
+    const view = math.outlook(pool, now);
+    const multiple = pool.members.size > 1;
+    const projection = outlookText(view, multiple ? 'the next refill' : 'reset');
+    if (projection) {
+      const line = el('small', projection);
+      line.className = view.emptyAt != null ? 'pool-outlook pool-short' : 'pool-outlook';
+      summary.append(line);
+    }
+    if (pool.next && multiple) {
+      summary.append(el('small', Math.floor(pool.next.adds * 100) + '% comes back at ' +
+        clock(pool.next.at)));
+    }
+    if (pool.equal && multiple) {
+      summary.append(el('small', 'Accounts count equally: their plan sizes aren’t published.'));
+    }
+    const track = el('div');
+    track.className = 'pool-track';
+    track.style.setProperty('--pool-columns', accounts.length);
+    accounts.forEach((account, i) => track.append(...segmentFor(pool, account, i + 1, accounts, now)));
+    const column = el('div');
+    column.className = 'pool-column';
+    column.append(track);
+    card.append(summary, column);
+    if (pool.description) {
+      const note = el('small', pool.description);
+      note.className = 'pool-description';
+      card.append(note);
+    }
+    return card;
+  }
+
   let desktopLinks = false;
   window.addEventListener('message', (event) => {
     if (
@@ -355,21 +236,23 @@
     section.append(details, link);
     return section;
   }
+
   function draw(snapshot) {
+    const now = nowSeconds();
     const byProvider = new Map();
-    for (const a of snapshot.accounts) {
-      if (!a.windows.length) continue;
-      if (!byProvider.has(a.provider)) byProvider.set(a.provider, []);
-      byProvider.get(a.provider).push(a);
+    for (const account of snapshot.accounts) {
+      if (!account.windows.length) continue;
+      if (!byProvider.has(account.provider)) byProvider.set(account.provider, []);
+      byProvider.get(account.provider).push(account);
     }
     const content = document.createDocumentFragment();
-    for (const [name, accounts] of byProvider) {
-      const { ordered, pools } = providerPools(accounts, Date.now() / 1000);
+    for (const [name, list] of byProvider) {
+      const { accounts, pools } = math.buildPools(list, now);
       const section = el('section');
       section.className = 'pool-provider';
       section.dataset.provider = name;
-      const visible = name === 'Cursor' ? cursorCards(pools) : pools;
-      section.append(el('h4', name), ...visible.map((pool) => drawPool(pool, ordered)));
+      const cards = name === 'Cursor' ? math.cursorCards(pools) : pools;
+      section.append(el('h4', name), ...cards.map((pool) => drawPool(pool, accounts, now)));
       content.append(section);
     }
     const pages = (snapshot.external || []).map(usagePage).filter(Boolean);
@@ -387,6 +270,7 @@
     accountPopup.close();
     host.replaceChildren(content);
   }
+
   function reload() {
     if (pending) return pending;
     lastCheck = Date.now();
@@ -414,7 +298,7 @@
       Date.now() - lastCheck < 60000
     )
       return;
-    // Preserve focus and expanded account details while the user is reading them.
+    // Leave the cards alone while someone is reading or tabbing through them.
     if (host.contains(document.activeElement) || accountPopup.isOpen()) return;
     reload();
   }

@@ -17,7 +17,11 @@ use std::path::PathBuf;
 pub async fn script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("prices.js"),
+        concat!(
+            include_str!("price_rules.js"),
+            "\n",
+            include_str!("prices.js")
+        ),
     )
 }
 

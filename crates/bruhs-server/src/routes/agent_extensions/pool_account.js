@@ -1,5 +1,6 @@
-// The graph and its compact legend open the same nonmodal account dialog.
-function createPoolAccountPopover(showCredit, resetTime) {
+// One account's details, opened from its bar segment or its row below the
+// bar. A nonmodal panel: hover previews it, a click or Enter pins it.
+function createPoolAccountPopover({ showCredit, countdown, clock, outlookText }) {
   const panel = el('div');
   panel.id = 'pool-account-popup';
   panel.className = 'pool-info';
@@ -48,64 +49,79 @@ function createPoolAccountPopover(showCredit, resetTime) {
     panel.style.left = Math.max(6, Math.min(left, width - box.width - 6)) + 'px';
     panel.style.top = Math.max(6, Math.min(top, height - box.height - 6)) + 'px';
   }
-  function emailSwitch(email) {
-    const button = el('button');
-    button.type = 'button';
-    button.className = 'pool-email';
-    button.setAttribute('aria-label', 'Toggle account email visibility');
-    const update = (visible) => {
-      button.setAttribute('aria-pressed', String(visible));
-      button.textContent = visible ? email : email.replace(/[^@._-]/gu, '•');
-      if (visible) button.setAttribute('aria-description', email);
-      else button.removeAttribute('aria-description');
-      button.title = visible ? 'Hide email' : 'Reveal email';
+  // Emails are personal and the page may be on a shared screen, so an
+  // account's email stays hidden until someone asks for it here.
+  function emailRow(email) {
+    const row = el('div');
+    row.className = 'pool-email';
+    const value = el('span', 'Email hidden');
+    value.id = 'pool-account-email';
+    const toggle = el('button', 'Show email');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-controls', value.id);
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.onclick = () => {
+      const show = toggle.getAttribute('aria-expanded') !== 'true';
+      toggle.setAttribute('aria-expanded', String(show));
+      toggle.textContent = show ? 'Hide email' : 'Show email';
+      value.textContent = show ? email : 'Email hidden';
+      value.classList.toggle('pool-hidden', !show);
     };
-    update(false);
-    button.onclick = () => update(button.getAttribute('aria-pressed') !== 'true');
-    return button;
+    value.classList.add('pool-hidden');
+    row.append(value, toggle);
+    return row;
   }
-  function detailList(rows) {
+  function rows(entries) {
     const list = el('dl');
-    for (const [label, value] of rows) {
+    for (const [label, value] of entries) {
       if (value != null && value !== '') list.append(el('dt', label), el('dd', value));
     }
     return list;
   }
-  function open(trigger, account, m, keyboard) {
+  function title(account) {
+    const plan = account.plan ? ' ' + account.plan.charAt(0).toUpperCase() + account.plan.slice(1) : '';
+    return account.provider + plan;
+  }
+  function open(trigger, account, m, context, keyboard) {
     close();
     anchor = trigger;
-    const title = el('strong', account.email ? account.provider : account.label);
-    title.id = 'pool-account-name';
-    panel.replaceChildren(title);
-    if (account.email) panel.append(emailSwitch(account.email));
-    panel.append(detailList([
+    const heading = el('strong', title(account));
+    heading.id = 'pool-account-name';
+    panel.replaceChildren(heading);
+    if (account.email) panel.append(emailRow(account.email));
+    const now = Date.now() / 1000;
+    const reset = m.resetsAt != null && m.resetsAt > now
+      ? clock(m.resetsAt) + ', ' + countdown(m.resetsAt) : null;
+    const refill = m.refillAt != null && m.refillAt > now ? clock(m.refillAt) : null;
+    panel.append(rows([
+      ['Account', account.email ? null : account.label],
+      ['Left', Math.floor(m.left * 100 + 1e-9) + '%'],
+      ['Resets', reset],
+      ['Waiting on', m.waitsOn ? 'Weekly limit' + (refill ? ', back ' + refill : '') : null],
+      ['At this pace', outlookText(context.outlook, 'reset')],
+      ['Brings back', context.pooled && m.adds > 0
+        ? Math.floor(m.adds * 100) + '% of the pool at ' + refill : null],
       ['Workspace', account.workspace],
-      ['Plan', account.plan],
-      ['Signed in', account.on_device ? 'This computer' : null],
-      ['Via', account.via.join(', ')],
-    ]), detailList([
-      ['Left', m.remaining + '%'],
-      ['Resets', m.reset != null ? time(m.reset) + ' · ' + resetTime(m.reset) : null],
-      ['Even pace', m.timeRemaining != null ? Math.round(m.timeRemaining) + '% left by now' : null],
-      ['Restores', m.reset != null && m.restores > 0 ? '+' + m.restores + '% of pool' : null],
+      ['Reported by', account.sources.join(', ')],
     ]));
     if (account.credits) {
       const bank = el('div');
       bank.className = 'pool-bank';
-      const credits = el('span', account.credits + ' banked');
+      const count = el('span', account.credits + ' reset credit' + (account.credits === 1 ? '' : 's'));
+      bank.append(count);
       if (account.reset) {
-        credits.title = 'Next credit expires ' + time(account.reset.expires);
+        count.title = 'The next one expires ' + clock(account.reset.expires);
         const use = el('button', 'Reset limits');
         use.type = 'button';
         use.onclick = () => {
           close();
           showCredit(account, trigger);
         };
-        bank.append(credits, use);
-      } else bank.append(credits);
+        bank.append(use);
+      }
       panel.append(bank);
     }
-    // This DOM order lets Tab continue from the exact trigger that opened it.
+    // In DOM order right after its trigger, so Tab moves into the panel next.
     trigger.after(panel);
     panel.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
@@ -118,7 +134,7 @@ function createPoolAccountPopover(showCredit, resetTime) {
     if (!pinned && !panel.contains(document.activeElement))
       leaveTimer = setTimeout(() => close(), 160);
   }
-  function bind(trigger, account, member) {
+  function bind(trigger, account, member, context) {
     trigger.setAttribute('aria-haspopup', 'dialog');
     trigger.setAttribute('aria-expanded', 'false');
     trigger.setAttribute('aria-controls', panel.id);
@@ -126,7 +142,7 @@ function createPoolAccountPopover(showCredit, resetTime) {
       if (event.pointerType !== 'mouse') return;
       clearTimers();
       if (anchor !== trigger && !pinned && !panel.contains(document.activeElement))
-        enterTimer = setTimeout(() => open(trigger, account, member, false), 300);
+        enterTimer = setTimeout(() => open(trigger, account, member, context, false), 300);
     };
     trigger.onpointerleave = scheduleClose;
     trigger.onclick = (event) => {
@@ -135,7 +151,7 @@ function createPoolAccountPopover(showCredit, resetTime) {
         close(true);
         return;
       }
-      open(trigger, account, member, event.detail === 0);
+      open(trigger, account, member, context, event.detail === 0);
       pinned = true;
     };
   }
