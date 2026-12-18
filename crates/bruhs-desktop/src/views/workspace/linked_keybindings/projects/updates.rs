@@ -326,7 +326,10 @@ impl Workspace {
             if let Some(Ok(providers)) = report {
                 for row in providers.iter().filter(|r| r.installed.is_some()) {
                     let busy = links.updates.active.contains(&(id, row.provider))
-                        || row.run.as_ref().is_some_and(|r| r.phase != RunPhase::Finished);
+                        || row
+                            .run
+                            .as_ref()
+                            .is_some_and(|r| r.phase != RunPhase::Finished);
                     let detail = if busy {
                         "Updating…".into()
                     } else {

@@ -339,7 +339,10 @@ fn sidebar_missing_folder_notice_names_what_blocks_a_folder_change() {
         "{idle}"
     );
     let fixed = missing_folder_notice(None, |_, _| {});
-    assert!(fixed.ends_with("Restore the folder to continue."), "{fixed}");
+    assert!(
+        fixed.ends_with("Restore the folder to continue."),
+        "{fixed}"
+    );
     let running = missing_folder_notice(root(), |c, _| {
         let turn: Box<dyn Turn> = Box::new(Stream(Rc::new(RefCell::new(Producer {
             request: Request {
