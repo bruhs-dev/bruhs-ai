@@ -85,6 +85,7 @@ struct Sidebar {
     folds: FoldOpen,
     query: String,
     rows: Rows,
+    unfiltered: Option<Rows>,
     current: String,
     visible: bool,
     compact_detail: bool,
@@ -289,6 +290,7 @@ impl Sidebar {
             folds,
             query: String::new(),
             rows: Rows::default(),
+            unfiltered: None,
             visible: true,
             compact_detail: false,
         }
@@ -425,7 +427,29 @@ impl Sidebar {
         }
     }
 
+    fn filter(&mut self, query: String) {
+        let was_empty = self.query.trim().is_empty();
+        self.query = query;
+        if self.query.trim().is_empty() {
+            if was_empty {
+                return;
+            }
+            if let Some(rows) = self.unfiltered.take() {
+                self.rows = rows;
+                return;
+            }
+        } else if was_empty {
+            self.unfiltered = Some(self.rows.clone());
+        }
+        self.rebuild_rows();
+    }
+
     fn refresh(&mut self) {
+        self.unfiltered = None;
+        self.rebuild_rows();
+    }
+
+    fn rebuild_rows(&mut self) {
         let mut ordered = if self.query.trim().is_empty() {
             self.groups.flattened(self.folds)
         } else {
@@ -1618,10 +1642,19 @@ impl Sidebar {
                     writer.save_settled(self.folds.settled, cx);
                 }
             }
-            Action::Search(value) => self.query = value,
-            Action::Clear => self.query.clear(),
+            Action::Search(value) => return self.apply_filter(value, cx),
+            Action::Clear => return self.apply_filter(String::new(), cx),
         }
         self.refresh();
+        self.select_current(cx);
+    }
+
+    fn apply_filter(&mut self, value: String, cx: &mut Context<Action>) {
+        self.filter(value);
+        self.select_current(cx);
+    }
+
+    fn select_current(&self, cx: &mut Context<Action>) {
         if self.query.trim().is_empty() {
             let current = self.threads[&self.current].key;
             if self.rows.position(current).is_some() {
@@ -1683,6 +1716,33 @@ fn native_sidebar(count: usize) -> Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sidebar_clear_restores_unchanged_rows_and_invalidates_on_rename() {
+        let mut ui = Session::new(native_sidebar(512), 1280., 900.);
+        let original = ui.model().rows.clone();
+        ui.dispatch(Action::Search("quartz".into()));
+        ui.dispatch(Action::Search("no matches".into()));
+        ui.dispatch(Action::Clear);
+        assert!(
+            original.same_snapshot(&ui.model().rows),
+            "clearing search rebuilt the unchanged thread list"
+        );
+        ui.dispatch(Action::Search("quartz".into()));
+        let key = ui.model().rows.items()[0].id;
+        ui.dispatch(Action::StartRename(key));
+        ui.dispatch(Action::EditTitle("Renamed".into()));
+        ui.dispatch(Action::CommitTitle {
+            restore_focus: false,
+        });
+        ui.dispatch(Action::Search(String::new()));
+        let rows = &ui.model().rows;
+        assert_eq!(rows.items().len(), 512);
+        assert_eq!(
+            rows.items()[rows.position(key).unwrap()].label.as_ref(),
+            "Renamed"
+        );
+    }
+
     #[test]
     fn sidebar_empty_search_reports_no_match_where_the_results_were() {
         let mut ui = Session::new(native_sidebar(512), 1280., 900.);
