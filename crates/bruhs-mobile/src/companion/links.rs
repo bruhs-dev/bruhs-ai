@@ -688,6 +688,7 @@ mod tests {
         let mut link = Linked::new_thread(None, Some(AgentProvider::Codex), Some("gpt-5.4".into()));
         let id = super::Uuid::new_v4();
         link.project = Some(super::MobileProject {
+            existing_only: false,
             current: false,
             branch: None,
             id,

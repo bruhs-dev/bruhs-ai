@@ -327,6 +327,19 @@ impl Sidebar {
         start: ThreadStart,
         cx: &mut Context<Action>,
     ) {
+        let key = self.insert_thread(project, start, self.models.initial.clone(), cx);
+        self.query.clear();
+        self.refresh();
+        self.activate_thread(key, cx);
+    }
+
+    fn insert_thread(
+        &mut self,
+        project: Option<usize>,
+        start: ThreadStart,
+        model: model_picker::Selection,
+        cx: &mut Context<Action>,
+    ) -> u64 {
         let key = u64::try_from(self.ids.len()).expect("thread count fits a key");
         let mut id = if self.live.is_some() || self.workspace_copy.is_some() {
             bruhs_models::Uuid::new_v4().to_string()
@@ -356,7 +369,7 @@ impl Sidebar {
             chips: Vec::new(),
             files: Default::default(),
             reply,
-            model: self.models.initial.clone(),
+            model,
         };
         if let ThreadStart::SideChat(parent) = &start {
             self.layout.link(&mut thread, Some(parent.clone()));
@@ -370,9 +383,7 @@ impl Sidebar {
         }
         self.ids.push(id.clone());
         self.groups.active.insert(0, id);
-        self.query.clear();
-        self.refresh();
-        self.activate_thread(key, cx);
+        key
     }
 
     fn activate_thread(&mut self, key: u64, cx: &mut Context<Action>) {

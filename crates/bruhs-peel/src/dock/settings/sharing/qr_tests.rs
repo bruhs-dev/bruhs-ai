@@ -14,6 +14,7 @@ struct Probe {
     reads: Cell<usize>,
     pending: Cell<bool>,
     prompts: Cell<bool>,
+    projects: Cell<bool>,
     approvals: Cell<bool>,
     diff: Cell<bool>,
     terminal: Cell<Option<bool>>,
@@ -26,11 +27,15 @@ impl Host for Local {
         match command {
             Command::Pair
             | Command::PairPrompts
+            | Command::PairProjects
             | Command::PairApprovals
             | Command::PairReviews
             | Command::PairDiff
             | Command::PairTerminal { .. } => {
                 self.0.pending.set(true);
+                self.0
+                    .projects
+                    .set(matches!(command, Command::PairProjects));
                 self.0.diff.set(matches!(command, Command::PairDiff));
                 self.0.terminal.set(match command {
                     Command::PairTerminal { input } => Some(input),
@@ -38,7 +43,7 @@ impl Host for Local {
                 });
                 self.0.prompts.set(matches!(
                     command,
-                    Command::PairPrompts | Command::PairReviews
+                    Command::PairPrompts | Command::PairProjects | Command::PairReviews
                 ));
                 self.0.approvals.set(matches!(
                     command,
@@ -54,6 +59,7 @@ impl Host for Local {
             offering: self.0.pending.get(),
             offering_diff: self.0.pending.get() && self.0.diff.get(),
             offering_terminal: self.0.terminal.get().filter(|_| self.0.pending.get()),
+            offering_projects: self.0.pending.get() && self.0.projects.get(),
             offering_prompts: self.0.pending.get() && self.0.prompts.get(),
             offering_approvals: self.0.pending.get() && self.0.approvals.get(),
             ..Status::default()
@@ -226,27 +232,34 @@ fn prompt_grant_survives_copy_and_resize_and_resets_after_cancellation() {
     app.dock.host = Some(Rc::new(RefCell::new(Box::new(Local(probe.clone())))));
     app.dock.phone.available = true;
     let mut ui = Session::new(app, 1100., 800.);
-    for key in ["settings", LINK, "sharing-start", PROMPTS] {
+    for key in ["settings", LINK, "sharing-start"] {
         assert!(ui.input(key, Input::Activate));
     }
-    assert_eq!(probe.reads.get(), 0);
-    assert!(ui.input(CONFIRM, Input::Activate));
-    assert!(probe.prompts.get());
-    let code = scene(&ui).clone();
     ui.set_clipboard_writer(|value| value == SAMPLE);
-    assert!(ui.input("sharing-copy", Input::Activate));
-    for (width, height) in [(420., 480.), (650., 480.), (1100., 800.)] {
-        ui.resize(width, height);
-        assert!(code.same_snapshot(scene(&ui)));
-        assert_eq!(
-            ui.node("sharing-title").unwrap().control.name(),
-            "Read + prompts"
-        );
-        assert!(ui.node("sharing-notice").is_some());
-        assert!(ui.node("sharing-cancel").unwrap().bounds.height >= 30.);
+    for (projects, grant) in [
+        (true, "Read + prompts + new threads"),
+        (false, "Read + prompts"),
+    ] {
+        assert!(ui.input(PROMPTS, Input::Activate));
+        if projects {
+            assert!(ui.input(PROJECTS, Input::Activate));
+            assert_eq!(probe.reads.get(), 0);
+        }
+        assert!(ui.input(CONFIRM, Input::Activate));
+        assert!(probe.prompts.get());
+        assert_eq!(probe.projects.get(), projects);
+        let code = scene(&ui).clone();
+        assert!(ui.input("sharing-copy", Input::Activate));
+        for (width, height) in [(315., 480.), (420., 480.), (650., 480.), (1100., 800.)] {
+            ui.resize(width, height);
+            assert!(code.same_snapshot(scene(&ui)));
+            assert_eq!(ui.node("sharing-title").unwrap().control.name(), grant);
+            assert!(ui.node("sharing-notice").is_some());
+            assert!(ui.node("sharing-cancel").unwrap().bounds.height >= 30.);
+        }
+        assert!(ui.input("sharing-cancel", Input::Activate));
+        assert!(ui.node("sharing-qr").is_none());
     }
-    assert!(ui.input("sharing-cancel", Input::Activate));
-    assert!(ui.node("sharing-qr").is_none());
     assert!(ui.input("sharing-pair", Input::Activate));
     assert!(!probe.prompts.get());
     assert_eq!(

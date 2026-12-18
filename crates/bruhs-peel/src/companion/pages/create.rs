@@ -34,11 +34,20 @@ pub enum Edit {
     Text(String),
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ProjectAccess {
+    #[default]
+    Unknown,
+    Unrestricted,
+    ExistingOnly,
+}
+
 #[derive(Default)]
 pub(in crate::companion) struct Draft {
     pub model: Option<ModelChoice>,
     pub project: Option<Uuid>,
     projects: Vec<MobileProject>,
+    pub(super) access: ProjectAccess,
     pub preferred: Option<String>,
     choosing: bool,
     cloning: bool,
@@ -58,7 +67,19 @@ fn command(key: Key, title: &str, edit: Edit) -> View<Action> {
 }
 
 impl Draft {
+    pub(super) fn reset(&mut self) {
+        *self = Self {
+            access: self.access,
+            ..Self::default()
+        };
+    }
+
     pub fn projects(&mut self, projects: Vec<MobileProject>) {
+        self.access = if projects.iter().any(|p| p.existing_only) {
+            ProjectAccess::ExistingOnly
+        } else {
+            ProjectAccess::Unrestricted
+        };
         let preferred = self.preferred.as_ref().and_then(|name| {
             let mut matches = projects.iter().filter(|p| &p.name == name);
             let first = matches.next()?;
@@ -71,7 +92,38 @@ impl Draft {
         self.ready = true;
     }
 
+    fn selected(&self) -> Option<&MobileProject> {
+        let id = self.project?;
+        self.projects.iter().find(|p| p.id == id)
+    }
+
+    fn matching_projects(&self) -> impl Iterator<Item = (u64, &MobileProject)> {
+        let query = self.query.trim().to_lowercase();
+        (0u64..)
+            .zip(&self.projects)
+            .filter(move |(_, p)| p.name.to_lowercase().contains(&query))
+    }
+
+    pub(super) fn destination_ready(&self) -> bool {
+        self.ready
+            && !self.choosing
+            && !self.cloning
+            && (self.access == ProjectAccess::Unrestricted
+                || (self.selected().is_some() && self.source.is_none() && self.pull.is_none()))
+    }
+
     pub fn update(&mut self, edit: Edit, cx: &mut Context<Action>) {
+        if !self.ready && !matches!(edit, Edit::Text(_)) {
+            return;
+        }
+        if self.access == ProjectAccess::ExistingOnly
+            && !matches!(
+                edit,
+                Edit::Choose | Edit::Query(_) | Edit::Select(Some(_)) | Edit::Back | Edit::Text(_)
+            )
+        {
+            return;
+        }
         self.error = None;
         match edit {
             Edit::Choose => {
@@ -80,10 +132,21 @@ impl Draft {
             }
             Edit::Query(value) => self.query = value,
             Edit::Select(key) => {
-                self.project = key
-                    .and_then(|k| usize::try_from(k).ok())
-                    .and_then(|i| self.projects.get(i))
-                    .map(|p| p.id);
+                if !self.choosing {
+                    return;
+                }
+                let project = if let Some(key) = key {
+                    let Some((_, row)) = self.matching_projects().find(|(i, _)| *i == key) else {
+                        return;
+                    };
+                    Some(row.id)
+                } else {
+                    None
+                };
+                if self.access == ProjectAccess::ExistingOnly && project != self.project {
+                    self.model = None;
+                }
+                self.project = project;
                 self.source = None;
                 self.pull = None;
                 self.choosing = false;
@@ -133,7 +196,7 @@ impl Draft {
     }
 
     pub fn target(&self) -> Option<MobileLinkTarget> {
-        if !self.ready || self.choosing || self.cloning {
+        if !self.destination_ready() {
             return None;
         }
         if let Some(pull) = &self.pull {
@@ -228,14 +291,13 @@ impl Draft {
                 })
                 .height(44),
             );
-            views.push(command("clone", "Clone repository…", Edit::Clone));
-            views.push(command("pull-request", "Open pull request…", Edit::Pull));
-            views.push(command("no-project", "No project", Edit::Select(None)));
-            let query = self.query.trim().to_lowercase();
+            if self.access == ProjectAccess::Unrestricted {
+                views.push(command("clone", "Clone repository…", Edit::Clone));
+                views.push(command("pull-request", "Open pull request…", Edit::Pull));
+                views.push(command("no-project", "No project", Edit::Select(None)));
+            }
             let rows = Rows::new(
-                (0u64..)
-                    .zip(&self.projects)
-                    .filter(|(_, p)| p.name.to_lowercase().contains(&query))
+                self.matching_projects()
                     .map(|(id, p)| Item::new(id, p.name.as_str())),
             )
             .expect("project indices");
@@ -248,19 +310,19 @@ impl Draft {
                 .pull
                 .as_deref()
                 .or(self.source.as_deref())
-                .or_else(|| {
-                    self.projects
-                        .iter()
-                        .find(|p| Some(p.id) == self.project)
-                        .map(|p| p.name.as_str())
-                })
-                .unwrap_or("No project");
-            views.push(command(
-                "change-project",
-                &format!("Change project, {name}"),
-                Edit::Choose,
-            ));
-            views.push(command("choose-project", "Choose a project", Edit::Choose));
+                .or_else(|| self.selected().map(|p| p.name.as_str()))
+                .or((self.ready && self.access == ProjectAccess::Unrestricted)
+                    .then_some("No project"));
+            if let Some(name) = name {
+                views.push(command(
+                    "change-project",
+                    &format!("Change project, {name}"),
+                    Edit::Choose,
+                ));
+            }
+            views.push(
+                command("choose-project", "Choose a project", Edit::Choose).enabled(self.ready),
+            );
             if self.hidden_removed {
                 views.push(label("hidden-removed", "Hidden characters were removed.").height(44));
             }
@@ -273,11 +335,10 @@ impl Draft {
                     .model
                     .as_ref()
                     .map_or("Computer default", |m| m.label.as_str());
-                views.push(action(
-                    "model",
-                    format!("Choose model, {model}"),
-                    Event::LoadModels,
-                ));
+                views.push(
+                    action("model", format!("Choose model, {model}"), Event::LoadModels)
+                        .enabled(self.destination_ready()),
+                );
             }
             if let Some(error) = self.error {
                 views.push(label("draft-error", error).height(58));
@@ -297,7 +358,7 @@ impl Draft {
                     .height(44)
                     .enabled(
                         !unavailable
-                            && self.ready
+                            && self.destination_ready()
                             && (self.pull.is_some() || !self.text.trim().is_empty()),
                     ),
                 );

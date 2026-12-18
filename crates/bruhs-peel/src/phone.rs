@@ -13,6 +13,8 @@ use std::{
 };
 
 mod projection;
+mod projects;
+pub use projects::Projects;
 
 /// A new pairing's inactivity window. Existing devices keep their own grants.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +56,7 @@ pub enum Command {
     Stop,
     Pair,
     PairPrompts,
+    PairProjects,
     PairApprovals,
     PairReviews,
     PairDiff,
@@ -77,6 +80,7 @@ pub struct Status {
     pub lifetime: Lifetime,
     pub remote: bool,
     pub offering_prompts: bool,
+    pub offering_projects: bool,
     pub offering_approvals: bool,
     pub offering_diff: bool,
     pub offering_terminal: Option<bool>,
@@ -126,10 +130,15 @@ impl Workspace<'_> {
             .then(|| thread.reply.project_path())
     }
 
-    pub fn diff_project(&self, thread: &str) -> Option<&str> {
+    pub fn visible_project(&self, thread: &str) -> Option<&str> {
         self.sidebar
             .phone_visible(thread)
             .then(|| self.sidebar.threads[thread].reply.project_path())
+    }
+
+    pub fn current_model_source(&self) -> Option<String> {
+        let current = &self.sidebar.current;
+        self.project(current).map(|_| current.clone())
     }
 
     pub fn load_models(

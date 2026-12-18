@@ -1,0 +1,38 @@
+appId: dev.bruhs.mobile.development
+---
+- launchApp
+- tapOn:
+    id: "paste"
+- assertVisible: "Review"
+- inputText: "${MAESTRO_BRUHS_OFFER}"
+- tapOn: "Review"
+- assertVisible: "Pair with this computer[?]"
+- assertVisible: ".*localhost:[0-9]+.*"
+- assertNotVisible: ".*#pair=.*"
+- tapOn:
+    id: "pair"
+- extendedWaitUntil:
+    visible: ".*Orchard planning.*"
+    timeout: 20000
+- tapOn: "New thread"
+- extendedWaitUntil:
+    visible: "Change project, orchard"
+    timeout: 15000
+- tapOn: "Choose a project"
+- assertNotVisible: "Clone repository.*"
+- assertNotVisible: "Open pull request.*"
+- assertNotVisible: "No project"
+- tapOn: "orchard"
+- tapOn: "Choose model, .*"
+- tapOn: "Use codex/next, .*"
+- assertVisible: "Choose model, codex/next"
+- tapOn:
+    id: "draft"
+- inputText: "Inspect the orchard"
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: ".*The fixture is ready.*"
+    timeout: 20000
+- assertVisible: ".*Inspect the orchard.*"
+- assertVisible: "Thread model, .*next.*"
+- assertNotVisible: ".*Private desktop draft.*"

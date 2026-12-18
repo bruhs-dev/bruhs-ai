@@ -1,4 +1,4 @@
-use super::tests::page;
+use super::tests::{callback, page};
 use super::*;
 use peel::{Control, Input};
 
@@ -26,7 +26,12 @@ fn prompt_access_needs_fresh_confirmation_for_each_offer() {
         .button_binding()
         .unwrap()
         .clone();
-    let review = ui.node("sharing-prompts-warning").unwrap().control.name();
+    let Control::Document { text, .. } = &ui.node("sharing-prompts-warning").unwrap().control
+    else {
+        panic!("expected a scrollable prompt warning")
+    };
+    let review = text.text();
+    assert!(review.contains("existing threads"));
     assert!(review.contains("act on this computer"));
     assert!(review.contains("Approvals and questions"));
     for (width, height) in [(420., 480.), (650., 480.), (1100., 800.)] {
@@ -41,7 +46,7 @@ fn prompt_access_needs_fresh_confirmation_for_each_offer() {
     assert!(ui.dismiss_dialog());
     assert_eq!(ui.take_focus(), Some(PROMPTS));
     assert!(ui.input(PROMPTS, Input::Activate));
-    ui.dispatch(change(Change::ConfirmPrompts(old)));
+    ui.dispatch(change(Change::ConfirmReview(old)));
     assert!(ui.model().sent.is_empty());
     assert!(ui.input(CONFIRM, Input::Activate));
     assert_eq!(ui.take_focus(), Some(LINK));
@@ -54,6 +59,107 @@ fn prompt_access_needs_fresh_confirmation_for_each_offer() {
 }
 
 #[test]
+fn new_threads_require_a_fresh_opt_in_and_confirmation() {
+    let mut ui = page(running());
+    ui.dispatch(change(Change::Send(Command::PairProjects)));
+    let open = callback(&ui, PROMPTS);
+    assert!(ui.input(PROMPTS, Input::Activate));
+    assert_eq!(
+        ui.node(PROJECTS).unwrap().control.name(),
+        "Allow new threads"
+    );
+    let prompts = callback(&ui, CONFIRM);
+    let toggle = callback(&ui, PROJECTS);
+    let back = callback(&ui, BACK);
+    assert!(ui.input(PROJECTS, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(PROJECTS));
+    ui.dispatch(prompts);
+    ui.dispatch(toggle);
+    ui.dispatch(back);
+    assert!(ui.model().sent.is_empty());
+    assert!(ui.node("sharing-qr").is_none());
+    assert_eq!(ui.node(CONFIRM).unwrap().control.name(), "Allow both");
+    let Control::Document { text, .. } = &ui.node("sharing-prompts-warning").unwrap().control
+    else {
+        panic!("expected a scrollable new thread warning")
+    };
+    let warning = text.text();
+    for phrase in [
+        "names of eligible shared projects",
+        "create new threads",
+        "run agents on this computer",
+        "cannot clone",
+        "check out",
+        "unshared projects",
+        "Approvals and questions stay on the desktop",
+    ] {
+        assert!(warning.contains(phrase), "{phrase}");
+    }
+
+    let projects = callback(&ui, CONFIRM);
+    assert!(ui.input(PROJECTS, Input::Activate));
+    ui.dispatch(projects);
+    assert_eq!(ui.node(CONFIRM).unwrap().control.name(), "Allow prompts");
+    assert!(ui.input(PROJECTS, Input::Activate));
+    let projects = callback(&ui, CONFIRM);
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some(PROMPTS));
+    ui.dispatch(open);
+    assert!(ui.node(CONFIRM).is_none());
+    assert!(ui.input(PROMPTS, Input::Activate));
+    ui.dispatch(projects);
+    assert!(ui.model().sent.is_empty());
+    assert!(ui.input(CONFIRM, Input::Activate));
+    assert!(ui.input(PROMPTS, Input::Activate));
+    assert!(ui.input(PROJECTS, Input::Activate));
+    let projects = callback(&ui, CONFIRM);
+    assert!(ui.input(CONFIRM, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(LINK));
+    ui.dispatch(projects);
+    assert!(matches!(
+        ui.model().sent.as_slice(),
+        [Command::PairPrompts, Command::PairProjects]
+    ));
+}
+
+#[test]
+fn new_thread_review_fits_compact_settings_and_rejects_changed_access() {
+    let mut ui = page(running());
+    assert!(ui.input(PROMPTS, Input::Activate));
+    for (width, height) in [(315., 480.), (420., 480.), (650., 480.), (1100., 800.)] {
+        ui.resize(width, height);
+        let dialog = ui.dialog_bounds().unwrap();
+        for _ in 0..2 {
+            for key in ["sharing-prompts-warning", PROJECTS, BACK, CONFIRM] {
+                let b = ui.node(key).unwrap().bounds;
+                assert!(b.height >= 30. && b.width >= 110., "{key} {b:?}");
+                assert!(b.y + b.height <= dialog.y + dialog.height);
+                assert!(b.x + b.width <= dialog.x + dialog.width);
+            }
+            assert!(ui.input(PROJECTS, Input::Activate));
+        }
+    }
+    assert!(ui.input(PROJECTS, Input::Activate));
+    let projects = callback(&ui, CONFIRM);
+    ui.dispatch(Action::Phone(Command::SetLifetime(Lifetime::Day)));
+    assert!(!ui.input(PROJECTS, Input::Activate));
+    assert!(!ui.input(CONFIRM, Input::Activate));
+    ui.dispatch(projects);
+    assert!(ui.input(BACK, Input::Activate));
+    assert!(ui.input(PROMPTS, Input::Activate));
+    assert_eq!(ui.node(CONFIRM).unwrap().control.name(), "Allow prompts");
+    assert!(matches!(
+        ui.model().sent.as_slice(),
+        [Command::SetLifetime(Lifetime::Day)]
+    ));
+    let panel = review::Panel::new(review::Grant::Prompts, &running());
+    assert!(!panel.current(&Status {
+        remote: true,
+        ..running()
+    }));
+}
+
+#[test]
 fn devices_show_scopes_and_link_fallback_keeps_the_grant_visible() {
     let device = |name: &str, scopes| MobileDevice {
         id: Uuid::new_v4(),
@@ -63,7 +169,7 @@ fn devices_show_scopes_and_link_fallback_keeps_the_grant_visible() {
         last_seen_ms: None,
         revoked: false,
     };
-    use MobileScope::{Prompt, Read};
+    use MobileScope::{LinkedDrafts, Prompt, Read};
     let mut ui = page(Status {
         offering: true,
         offering_prompts: true,
@@ -71,6 +177,7 @@ fn devices_show_scopes_and_link_fallback_keeps_the_grant_visible() {
         devices: vec![
             device("A", [Read].into()),
             device("B", [Read, Prompt].into()),
+            device("C", [Read, Prompt, LinkedDrafts].into()),
         ],
         ..running()
     });
@@ -87,6 +194,10 @@ fn devices_show_scopes_and_link_fallback_keeps_the_grant_visible() {
     };
     assert_eq!(rows.items()[0].detail.as_deref(), Some("Read only"));
     assert_eq!(rows.items()[1].detail.as_deref(), Some("Read + prompts"));
+    assert_eq!(
+        rows.items()[2].detail.as_deref(),
+        Some("Read + prompts + new threads")
+    );
     assert!(ui.input("sharing-copy", Input::Activate));
     assert!(ui.input("sharing-cancel", Input::Activate));
     assert!(matches!(
@@ -119,7 +230,11 @@ fn prompt_review_is_inert_while_busy_stopped_or_already_pairing() {
         assert!(ui.node(terminal::CONFIRM).is_none());
         ui.dispatch(change(Change::ReviewApprovals));
         assert!(ui.node(approvals::CONFIRM).is_none());
-        ui.dispatch(change(Change::ReviewPrompts));
+        ui.dispatch(change(Change::ReviewPrompts(
+            ButtonBinding::default(),
+            Lifetime::Month,
+        )));
+        ui.dispatch(change(Change::Send(Command::PairProjects)));
         ui.dispatch(change(Change::Send(Command::PairPrompts)));
         assert!(ui.node(CONFIRM).is_none());
         assert!(ui.model().sent.is_empty());

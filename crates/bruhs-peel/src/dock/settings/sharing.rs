@@ -20,9 +20,11 @@ const TERMINAL: Key = "sharing-pair-terminal";
 const APPROVALS: Key = "sharing-pair-approvals";
 const PROMPTS: Key = "sharing-pair-prompts";
 const BACK: Key = "sharing-prompts-back";
+const PROJECTS: Key = "sharing-projects-toggle";
 const CONFIRM: Key = "sharing-prompts-confirm";
 const READ_ONLY: &str = "Read only";
 const WITH_PROMPTS: &str = "Read + prompts";
+const WITH_PROJECTS: &str = "Read + prompts + new threads";
 const WITH_DIFFS: &str = "Read + diffs";
 
 fn grant(prompts: bool, approvals: bool) -> &'static str {
@@ -46,13 +48,17 @@ fn offer_title(status: &Status) -> View<Action> {
     let access = match status.offering_terminal {
         Some(input) => terminal_grant(input),
         None if status.offering_diff => WITH_DIFFS,
+        None if status.offering_projects => WITH_PROJECTS,
         None => grant(status.offering_prompts, status.offering_approvals),
     };
     let title = heading("sharing-title", access);
-    if status.offering_terminal.is_some() || (status.offering_prompts && status.offering_approvals)
+    if status.offering_terminal.is_some()
+        || status.offering_projects
+        || (status.offering_prompts && status.offering_approvals)
     {
         title.control_style(ControlStyle {
             text: appearance::small_action(),
+            wrap_label: status.offering_projects,
             ..Default::default()
         })
     } else {
@@ -65,6 +71,13 @@ fn access(device: &MobileDevice) -> String {
     let scopes = &device.scopes;
     if scopes.is_empty() {
         return "No permissions".into();
+    }
+    if scopes.len() == 3
+        && [Read, Prompt, LinkedDrafts]
+            .iter()
+            .all(|scope| scopes.contains(scope))
+    {
+        return WITH_PROJECTS.into();
     }
     if scopes.len() == 2 && scopes.contains(&Read) && scopes.contains(&Diff) {
         return WITH_DIFFS.into();
@@ -113,11 +126,10 @@ pub(crate) enum Change {
     ReviewApprovals,
     ReviewDiff(ButtonBinding, Lifetime),
     ConfirmDiff(ButtonBinding),
-    BackDiff(ButtonBinding),
     ToggleExtra(ButtonBinding),
     ConfirmReview(ButtonBinding),
-    ReviewPrompts,
-    ConfirmPrompts(ButtonBinding),
+    ReviewPrompts(ButtonBinding, Lifetime),
+    BackReview(ButtonBinding),
     Keep,
     Send(Command),
 }
@@ -126,13 +138,13 @@ enum Review {
     Switch(mode::Switch),
     Lifetime(lifetime::Picker),
     Diff(diff::Panel),
-    Prompts(ButtonBinding, Lifetime),
     Options(review::Panel),
 }
 
 #[derive(Default)]
 struct PairButtons {
     read: ButtonBinding,
+    prompts: ButtonBinding,
     diff: ButtonBinding,
 }
 
@@ -194,12 +206,14 @@ impl Page {
 
     pub(super) fn update(&mut self, event: Change, status: &Status, cx: &mut Context<Action>) {
         match event {
-            Change::Keep | Change::BackDiff(_) => {
-                if let Change::BackDiff(binding) = event {
-                    let Some(Review::Diff(panel)) = &self.review else {
-                        return;
+            Change::Keep | Change::BackReview(_) => {
+                if let Change::BackReview(binding) = event {
+                    let current = match &self.review {
+                        Some(Review::Options(panel)) => &panel.binding,
+                        Some(Review::Diff(panel)) => &panel.binding,
+                        _ => return,
                     };
-                    if panel.binding != binding {
+                    if *current != binding {
                         return;
                     }
                 }
@@ -210,7 +224,6 @@ impl Page {
                     Some(Review::Lifetime(_)) if status.busy => LINK,
                     Some(Review::Lifetime(_)) => lifetime::LINK,
                     Some(Review::Diff(_)) => diff::LINK,
-                    Some(Review::Prompts(..)) => PROMPTS,
                     Some(Review::Options(panel)) => panel.origin(),
                     None => DEVICES,
                 });
@@ -286,7 +299,7 @@ impl Page {
             Change::ReviewLifetime
             | Change::ReviewDiff(..)
             | Change::ReviewApprovals
-            | Change::ReviewPrompts
+            | Change::ReviewPrompts(..)
             | Change::ReviewTerminal => {
                 if !status.running || status.offering || self.confirming(status) {
                     return;
@@ -302,35 +315,29 @@ impl Page {
                         Review::Lifetime(lifetime::Picker::new(status.lifetime)),
                         lifetime::BACK,
                     ),
+                    Change::ReviewPrompts(binding, period) => {
+                        if self.pair.prompts != binding || period != status.lifetime {
+                            return;
+                        }
+                        (
+                            Review::Options(review::Panel::new(review::Grant::Prompts, status)),
+                            BACK,
+                        )
+                    }
                     Change::ReviewTerminal => (
-                        Review::Options(review::Panel::new(
-                            review::Grant::Terminal,
-                            false,
-                            status.lifetime,
-                        )),
+                        Review::Options(review::Panel::new(review::Grant::Terminal, status)),
                         terminal::BACK,
                     ),
-                    Change::ReviewApprovals => (
-                        Review::Options(review::Panel::new(
-                            review::Grant::Approvals,
-                            false,
-                            status.lifetime,
-                        )),
-                        approvals::BACK,
-                    ),
                     _ => (
-                        Review::Prompts(ButtonBinding::default(), status.lifetime),
-                        BACK,
+                        Review::Options(review::Panel::new(review::Grant::Approvals, status)),
+                        approvals::BACK,
                     ),
                 };
                 self.pair = PairButtons::default();
                 self.review = Some(page);
                 cx.focus(back);
             }
-            Change::ToggleExtra(_)
-            | Change::ConfirmReview(_)
-            | Change::ConfirmPrompts(_)
-            | Change::ConfirmDiff(_) => {
+            Change::ToggleExtra(_) | Change::ConfirmReview(_) | Change::ConfirmDiff(_) => {
                 if !status.running || status.offering {
                     return;
                 }
@@ -340,19 +347,14 @@ impl Page {
                     {
                         Command::PairDiff
                     }
-                    (Change::ConfirmPrompts(binding), Some(Review::Prompts(current, period)))
-                        if *current == binding && *period == status.lifetime =>
-                    {
-                        Command::PairPrompts
-                    }
                     (Change::ToggleExtra(binding), Some(Review::Options(panel)))
-                        if panel.binding == binding && panel.period == status.lifetime =>
+                        if panel.binding == binding && panel.current(status) =>
                     {
                         cx.focus(panel.toggle());
                         return;
                     }
                     (Change::ConfirmReview(binding), Some(Review::Options(panel)))
-                        if panel.binding == binding && panel.period == status.lifetime =>
+                        if panel.binding == binding && panel.current(status) =>
                     {
                         panel.command()
                     }
@@ -379,6 +381,7 @@ impl Page {
                     | Command::Start
                     | Command::StartRemote
                     | Command::PairPrompts
+                    | Command::PairProjects
                     | Command::PairApprovals
                     | Command::PairReviews
                     | Command::PairDiff
@@ -412,50 +415,12 @@ impl Page {
             .as_ref()
             .filter(|review| matches!(review, Review::Switch(_)) || (status.running && !offering))
         {
-            let (binding, period) = match review {
-                Review::Switch(panel) => return panel.view(status, width),
-                Review::Lifetime(picker) => return picker.view(status, width),
-                Review::Diff(panel) => return panel.view(status, width),
-                Review::Options(panel) => {
-                    return panel.view(width, status.busy || panel.period != status.lifetime)
-                }
-                Review::Prompts(binding, period) => (binding, *period),
+            return match review {
+                Review::Switch(panel) => panel.view(status, width),
+                Review::Lifetime(picker) => picker.view(status, width),
+                Review::Diff(panel) => panel.view(status, width),
+                Review::Options(panel) => panel.view(status, width),
             };
-            let back = button(BACK, "Back", change(Change::Keep)).height(34);
-            let confirm = button(
-                CONFIRM,
-                "Allow prompts",
-                change(Change::ConfirmPrompts(binding.clone())),
-            )
-            .button_binding(binding)
-            .enabled(!status.busy && period == status.lifetime)
-            .height(34);
-            let buttons = if width < 300. {
-                column([back, confirm]).gap(6).height(74)
-            } else {
-                row([back, confirm]).gap(8).height(34)
-            };
-            let warning = format!(
-                concat!(
-                    "Anyone with this one-time code can read project chats, send and queue prompts, ",
-                    "and change models. The agent may act on this computer. ",
-                    "Approvals and questions stay on the desktop. Each use renews access for {}."
-                ),
-                period.label()
-            );
-            let lines = if width < 300. {
-                204
-            } else if width < 480. {
-                154
-            } else {
-                112
-            };
-            return column([
-                heading("sharing-title", "Allow prompts?").height(30),
-                inbox::message("sharing-prompts-warning", warning).height(lines),
-                buttons,
-            ])
-            .gap(8);
         }
         let tight = status.running
             && !offering
@@ -654,8 +619,16 @@ impl Page {
                 )
                 .button_binding(&self.pair.read)
                 .enabled(!status.busy);
-                let prompts = button(PROMPTS, "Pair with prompts…", change(Change::ReviewPrompts))
-                    .enabled(!status.busy);
+                let prompts = button(
+                    PROMPTS,
+                    "Pair with prompts…",
+                    change(Change::ReviewPrompts(
+                        self.pair.prompts.clone(),
+                        status.lifetime,
+                    )),
+                )
+                .button_binding(&self.pair.prompts)
+                .enabled(!status.busy);
                 let approvals = button(
                     APPROVALS,
                     "Pair with approvals…",
@@ -743,7 +716,7 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use peel::{Input, Session, Shortcut};
+    use peel::{Control, Input, Session, Shortcut};
 
     fn open(status: Status, width: f64) -> Session<Sidebar> {
         let mut app = Sidebar::fixture();
@@ -829,6 +802,18 @@ mod tests {
         assert!(ui.input(LINK, Input::Activate));
         assert!(ui.model().sent.is_empty());
         ui
+    }
+
+    pub(super) fn callback(ui: &Session<Host>, key: Key) -> Action {
+        let Control::Button {
+            action,
+            binding: Some(_),
+            ..
+        } = &ui.node(key).unwrap().control
+        else {
+            panic!("expected a bound button for {key}")
+        };
+        action.clone()
     }
 
     #[test]

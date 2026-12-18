@@ -1,0 +1,247 @@
+use super::*;
+use crate::companion::{creation, Inbox};
+use bruhs_models::agent::AgentProvider;
+use create::Edit;
+
+fn project(id: u128, name: &str, current: bool, existing_only: bool) -> MobileProject {
+    MobileProject {
+        id: Uuid::from_u128(id),
+        name: name.into(),
+        branch: None,
+        current,
+        existing_only,
+    }
+}
+
+fn model() -> ModelChoice {
+    ModelChoice {
+        id: "gpt-5".into(),
+        label: "GPT-5".into(),
+        provider: AgentProvider::Codex,
+    }
+}
+
+fn phone(rows: Vec<MobileProject>, preferred: Option<&str>) -> Session<Inbox> {
+    let mut inbox = Inbox::new(vec![], Default::default()).unwrap();
+    inbox.project = preferred.map(str::to_owned);
+    inbox.pages.connection = Some(Connection {
+        host: "Desktop".into(),
+        terminal: None,
+        device: MobileDevice {
+            id: Uuid::from_u128(10),
+            name: "Phone".into(),
+            scopes: [MobileScope::LinkedDrafts, MobileScope::Prompt]
+                .into_iter()
+                .collect(),
+            expires_at_ms: i64::MAX,
+            last_seen_ms: None,
+            revoked: false,
+        },
+        answer_files: None,
+        open_web: None,
+        device_inputs: None,
+        read: Arc::new(move |request| match request {
+            Request::Projects => Ok(Data::Projects(rows.clone())),
+            Request::Models(id) => {
+                if rows.iter().any(|p| p.existing_only) {
+                    assert_eq!(id, Some(Uuid::from_u128(2)));
+                }
+                Ok(Data::Models(vec![model()]))
+            }
+            _ => panic!("unexpected read"),
+        }),
+        model: Some(model()),
+        save_model: Some(Arc::new(|_| Ok(()))),
+        save_pin: None,
+        appearance: None,
+        save_appearance: None,
+        drafts: Some(Drafts {
+            values: Default::default(),
+            save: Arc::new(|_, _| panic!("unexpected draft save")),
+        }),
+        saved: None,
+        submit: Some(Arc::new(|_| panic!("unexpected submission"))),
+    });
+    Session::new(inbox, 390., 844.)
+}
+
+fn read(ui: &mut Session<Inbox>) -> Completion<Action> {
+    let mut requests = ui.take_requests();
+    assert_eq!(requests.len(), 1);
+    requests.pop().unwrap().run().unwrap()
+}
+
+fn finish(ui: &mut Session<Inbox>) {
+    let result = read(ui);
+    assert!(ui.complete(result));
+}
+
+#[test]
+fn restricted_projects_prefer_a_unique_match_then_current_without_guessing() {
+    for (preferred, current, expected) in [
+        (Some("Web"), true, Some(2)),
+        (Some("Other"), true, Some(1)),
+        (None, true, Some(1)),
+        (Some("Other"), false, None),
+    ] {
+        let mut ui = phone(
+            vec![
+                project(1, "App", current, true),
+                project(2, "Web", false, true),
+            ],
+            preferred,
+        );
+        assert!(ui.input("new-thread", Input::Activate));
+        finish(&mut ui);
+        let target = ui.model().pages.draft.target();
+        assert_eq!(
+            target.as_ref().and_then(|t| t.project_id),
+            expected.map(Uuid::from_u128)
+        );
+        assert!(target.is_none_or(|t| t.model.is_none() && t.provider.is_none()));
+    }
+}
+
+#[test]
+fn restricted_projects_reject_ambiguous_names_and_unlisted_ids() {
+    let mut draft = create::Draft::default();
+    draft.preferred = Some("App".into());
+    draft.projects(vec![
+        project(1, "App", false, true),
+        project(2, "App", false, true),
+    ]);
+    assert!(draft.project.is_none());
+    draft.project = Some(Uuid::from_u128(3));
+    assert!(draft.target().is_none());
+    assert!(!draft.destination_ready());
+}
+
+#[test]
+fn restricted_creation_requires_a_listed_project_and_ignores_stale_destinations() {
+    let mut ui = phone(vec![project(1, "App", false, true)], None);
+    assert!(ui.input("new-thread", Input::Activate));
+    assert!(ui.input("draft", Input::Edit("First prompt".into())));
+    ui.dispatch(Action::Page(Event::LoadModels));
+    finish(&mut ui);
+    assert!(ui.model().pages.draft.target().is_none());
+    assert!(matches!(
+        ui.node("create-send").unwrap().control,
+        Control::Button { enabled: false, .. }
+    ));
+    assert!(!ui.input("create-send", Input::Activate));
+    assert!(!ui.input("model", Input::Activate));
+    ui.dispatch(Action::Page(Event::LoadModels));
+    ui.dispatch(Action::Creation(creation::Event::Start));
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("choose-project", Input::Activate));
+    for key in ["clone", "pull-request", "no-project"] {
+        assert!(ui.node(key).is_none());
+    }
+    for edit in [
+        Edit::Clone,
+        Edit::Repository("owner/repo".into()),
+        Edit::Use,
+        Edit::Pull,
+        Edit::PullLink("owner/repo#7".into()),
+        Edit::UsePull,
+        Edit::Select(None),
+        Edit::Select(Some(9)),
+    ] {
+        ui.dispatch(Action::Page(Event::Create(edit)));
+        assert!(ui.node("sources").is_some());
+    }
+    assert!(ui.input("sources", Input::Open(0)));
+    let target = ui.model().pages.draft.target().unwrap();
+    assert_eq!(target.project_id, Some(Uuid::from_u128(1)));
+    assert!(target.repository.is_none() && target.pull_request.is_none());
+    assert!(ui.input("create-send", Input::Activate));
+    assert_eq!(ui.take_requests().len(), 1);
+}
+
+#[test]
+fn restricted_project_search_keeps_identity_and_changes_discard_old_models() {
+    let mut ui = phone(
+        vec![
+            project(1, "App", false, false),
+            project(2, "Web", false, true),
+        ],
+        None,
+    );
+    assert!(ui.input("new-thread", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("choose-project", Input::Activate));
+    assert!(ui.input("project-query", Input::Edit(" WEB ".into())));
+    let Control::List { rows, .. } = &ui.node("sources").unwrap().control else {
+        panic!("missing project list");
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(rows.items()[0].id, 1);
+    ui.dispatch(Action::Page(Event::Create(Edit::Select(Some(0)))));
+    assert!(ui.model().pages.draft.project.is_none());
+    assert!(ui.input("sources", Input::Open(1)));
+    assert!(ui.input("model", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("models", Input::Open(1)));
+    assert_eq!(ui.model().pages.draft.model, Some(model()));
+    assert!(ui.input("change-project", Input::Activate));
+    assert!(ui.input("sources", Input::Open(1)));
+    assert_eq!(ui.model().pages.draft.model, Some(model()));
+    assert!(ui.input("model", Input::Activate));
+    let late = read(&mut ui);
+    assert!(ui.input("change-project", Input::Activate));
+    assert!(ui.input("sources", Input::Open(0)));
+    assert!(!ui.complete(late));
+    ui.dispatch(Action::Page(Event::Model(1)));
+    let target = ui.model().pages.draft.target().unwrap();
+    assert_eq!(target.project_id, Some(Uuid::from_u128(1)));
+    assert!(target.provider.is_none() && target.model.is_none());
+}
+
+#[test]
+fn legacy_projects_keep_scratch_clone_pull_and_saved_models_even_with_no_rows() {
+    for rows in [vec![], vec![project(1, "App", true, false)]] {
+        let mut ui = phone(rows, None);
+        assert!(ui.input("new-thread", Input::Activate));
+        finish(&mut ui);
+        assert!(ui.input("choose-project", Input::Activate));
+        assert!(ui.node("clone").is_some());
+        assert!(ui.node("pull-request").is_some());
+        assert!(ui.input("no-project", Input::Activate));
+        let target = ui.model().pages.draft.target().unwrap();
+        assert_eq!(target.project_id, None);
+        assert_eq!(target.model.as_deref(), Some("gpt-5"));
+        assert!(ui.input("model", Input::Activate));
+        finish(&mut ui);
+        assert!(ui.input("models", Input::Open(0)));
+        assert!(ui.model().pages.draft.model.is_none());
+        assert!(ui.input("draft", Input::Edit("First prompt".into())));
+        assert!(ui.input("create-send", Input::Activate));
+    }
+}
+
+#[test]
+fn settings_only_offer_global_models_on_unrestricted_hosts() {
+    let mut ui = phone(vec![project(1, "App", true, true)], None);
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("default-model", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.node("default-model").is_none());
+    assert!(ui.node("project-model").is_some());
+    ui.dispatch(Action::Page(Event::LoadModels));
+    assert!(ui.take_requests().is_empty());
+
+    let mut ui = phone(vec![], None);
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("default-model", Input::Activate));
+    finish(&mut ui);
+    finish(&mut ui);
+    assert!(ui.input("models", Input::Open(0)));
+    assert!(ui
+        .model()
+        .pages
+        .connection
+        .as_ref()
+        .unwrap()
+        .model
+        .is_none());
+}

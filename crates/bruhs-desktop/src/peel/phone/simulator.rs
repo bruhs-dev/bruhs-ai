@@ -165,7 +165,41 @@ async fn paired_diff() {
     serve(app, Scenario::Diff).await;
 }
 
+#[tokio::test]
+#[ignore = "driven by scripts/peel_phone.py --projects with a disposable iOS simulator"]
+async fn paired_projects() {
+    assert_eq!(
+        std::env::var("BRUHS_PHONE_SIMULATOR").as_deref(),
+        Ok("loopback")
+    );
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let root = dir.path().join("orchard");
+    std::fs::create_dir(&root).unwrap();
+    let launched = Rc::new(RefCell::new(Vec::new()));
+    let seen = launched.clone();
+    let app = chat::desktop_with_files(
+        Some(dir.path()),
+        Some(&root),
+        "codex/test".into(),
+        models,
+        None,
+        local_services(),
+        move |turn| {
+            assert!(turn.project_scoped);
+            seen.borrow_mut().push((turn.model, turn.prompt));
+            Box::new(Reply(true))
+        },
+    )
+    .unwrap();
+    serve(app, Scenario::Projects).await;
+    assert_eq!(
+        launched.borrow().as_slice(),
+        [("codex/next".into(), "Inspect the orchard".into())]
+    );
+}
+
 enum Scenario {
+    Projects,
     Reviews,
     Terminal(Console),
     Diff,
@@ -201,6 +235,10 @@ async fn serve(app: impl App, mut scenario: Scenario) {
         assert!(ui.input("sharing-pair-terminal", Input::Activate));
         assert!(ui.input("sharing-terminal-input", Input::Activate));
         assert!(ui.input("sharing-terminal-confirm", Input::Activate));
+    } else if matches!(scenario, Scenario::Projects) {
+        assert!(ui.input("sharing-pair-prompts", Input::Activate));
+        assert!(ui.input("sharing-projects-toggle", Input::Activate));
+        assert!(ui.input("sharing-prompts-confirm", Input::Activate));
     } else if matches!(scenario, Scenario::Diff) {
         assert!(ui.input("sharing-diff", Input::Activate));
         assert!(ui.input("sharing-diff-confirm", Input::Activate));

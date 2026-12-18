@@ -44,6 +44,7 @@ impl Host for Fixture {
             }
             Command::Pair
             | Command::PairPrompts
+            | Command::PairProjects
             | Command::PairApprovals
             | Command::PairReviews
             | Command::PairDiff
@@ -61,6 +62,7 @@ impl Host for Fixture {
             remote: self.remote,
             running: self.running,
             offering: self.offer.is_some(),
+            offering_projects: matches!(self.offer, Some(Command::PairProjects)),
             offering_diff: matches!(self.offer, Some(Command::PairDiff)),
             offering_terminal: match self.offer {
                 Some(Command::PairTerminal { input }) => Some(input),
@@ -68,7 +70,7 @@ impl Host for Fixture {
             },
             offering_prompts: matches!(
                 self.offer,
-                Some(Command::PairPrompts | Command::PairReviews)
+                Some(Command::PairPrompts | Command::PairProjects | Command::PairReviews)
             ),
             offering_approvals: matches!(
                 self.offer,
@@ -312,6 +314,27 @@ fn switch_modes(window: &NSWindow) {
     mode(window, true, true);
     lifetime_picker(window);
     diff_pairing(window, "7 days");
+    press(window, "sharing-pair-prompts");
+    focused(window, "sharing-prompts-back");
+    assert_eq!(
+        reachable(window, "sharing-projects-toggle"),
+        "Allow new threads"
+    );
+    press(window, "sharing-projects-toggle");
+    focused(window, "sharing-projects-toggle");
+    assert_eq!(reachable(window, "sharing-prompts-confirm"), "Allow both");
+    escape(window);
+    focused(window, "sharing-pair-prompts");
+    press(window, "sharing-pair-prompts");
+    assert_eq!(
+        reachable(window, "sharing-prompts-confirm"),
+        "Allow prompts"
+    );
+    press(window, "sharing-projects-toggle");
+    press(window, "sharing-prompts-confirm");
+    assert_eq!(title(window), "Read + prompts + new threads");
+    offer_inactivity(window, "7 days");
+    press(window, "sharing-cancel");
     reachable(window, "sharing-pair-prompts");
     press(window, "sharing-pair-prompts");
     reachable(window, "sharing-prompts-confirm");

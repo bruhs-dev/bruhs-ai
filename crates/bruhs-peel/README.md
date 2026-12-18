@@ -352,7 +352,8 @@ Imported text stays out of automatic retry and side-chat context. Files,
 tool details, provider sessions, project associations and pending work stay
 in the original workspace. Changes to the copy do not sync back. Explicit
 launch options skip the first-run copy. Use the GPUI fallback for other
-providers, linked drafts, browser profile management and interactive widgets.
+providers, creating phone threads outside shared projects, browser profile
+management and interactive widgets.
 Peel can [share live project chats](../bruhs-mobile/README.md#read-project-chats-on-the-same-network)
 on the same network or use [Remote](../bruhs-mobile/README.md#connect-away-from-home)
 on a provisioned computer. Each mode has separate keys and devices.

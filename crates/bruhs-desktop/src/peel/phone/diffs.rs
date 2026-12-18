@@ -45,7 +45,7 @@ impl Diffs {
         }
         let source = lease
             .with_scope(MobileScope::Diff, || {
-                workspace.diff_project(&thread).map(str::to_owned)
+                workspace.visible_project(&thread).map(str::to_owned)
             })
             .and_then(|project| project.ok_or_else(changed));
         let project = match source {
@@ -105,7 +105,7 @@ impl Diffs {
         }
         let reply = lease
             .with_scope(MobileScope::Diff, || {
-                if workspace.diff_project(&thread) != Some(project.as_str()) {
+                if workspace.visible_project(&thread) != Some(project.as_str()) {
                     return Err(changed());
                 }
                 result.map(MobileReadReply::Text)

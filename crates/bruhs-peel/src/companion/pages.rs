@@ -2,11 +2,14 @@
 //! key so leaving the page invalidates any outstanding worker result.
 use super::{paired::Failure, Action};
 use bruhs_models::{mobile::*, runtime_models::ModelChoice, Uuid};
+use create::ProjectAccess;
 use peel::*;
 use std::sync::Arc;
 
 mod create;
 pub mod terminal;
+#[cfg(test)]
+mod tests;
 mod usage;
 
 #[derive(Clone)]
@@ -187,12 +190,11 @@ impl Pages {
                 self.loading = false;
                 self.tab = tab;
                 self.usage = usage::Report::default();
-                self.draft = create::Draft::default();
+                self.draft.reset();
                 match tab {
                     Tab::Usage => self.load(self.usage.request(), cx),
                     Tab::Create => {
                         self.draft.preferred = project.map(str::to_owned);
-                        self.draft.model = self.connection.as_ref().and_then(|c| c.model.clone());
                         self.load(Request::Projects, cx);
                     }
                     _ => {}
@@ -219,30 +221,63 @@ impl Pages {
                     self.load(self.usage.request(), cx);
                 }
             }
-            Event::Create(edit) => self.draft.update(edit, cx),
+            Event::Create(edit) => {
+                if self.tab != Tab::Create || self.models.is_some() {
+                    return false;
+                }
+                if matches!(edit, create::Edit::Choose)
+                    && self.draft.access == ProjectAccess::ExistingOnly
+                    && self.draft.destination_ready()
+                {
+                    cx.cancel("page");
+                    self.loading = false;
+                    self.failed = false;
+                }
+                self.draft.update(edit, cx);
+            }
             Event::Loaded(data) => {
                 self.loading = false;
                 self.failed = data.is_none();
                 if let Some(data) = data {
                     match Arc::unwrap_or_clone(data) {
-                        Data::Projects(rows) => self.draft.projects(rows),
+                        Data::Projects(rows) => {
+                            self.draft.projects(rows);
+                            match (self.tab, self.draft.access) {
+                                (Tab::Settings, ProjectAccess::Unrestricted) => {
+                                    self.load(Request::Models(None), cx)
+                                }
+                                (Tab::Create, ProjectAccess::Unrestricted) => {
+                                    self.draft.model =
+                                        self.connection.as_ref().and_then(|c| c.model.clone());
+                                }
+                                _ => {}
+                            }
+                        }
                         Data::Models(rows) => self.models = Some(rows),
                         data => self.usage.receive(data),
                     }
                 }
             }
-            Event::LoadModels => {
-                self.load(Request::Models(self.draft.project), cx);
-            }
+            Event::LoadModels => match self.tab {
+                Tab::Create if self.draft.destination_ready() => {
+                    self.load(Request::Models(self.draft.project), cx);
+                }
+                Tab::Settings => match self.draft.access {
+                    ProjectAccess::Unknown => self.load(Request::Projects, cx),
+                    ProjectAccess::Unrestricted => self.load(Request::Models(None), cx),
+                    ProjectAccess::ExistingOnly => {}
+                },
+                _ => {}
+            },
             Event::CloseModels => self.models = None,
             Event::Model(id) => {
+                let Some(models) = &self.models else {
+                    return false;
+                };
                 let choice = if id == 0 {
                     None
                 } else {
-                    let Some(model) = self
-                        .models
-                        .as_ref()
-                        .and_then(|m| usize::try_from(id - 1).ok().and_then(|i| m.get(i)))
+                    let Some(model) = usize::try_from(id - 1).ok().and_then(|i| models.get(i))
                     else {
                         return false;
                     };
@@ -354,18 +389,28 @@ impl Pages {
         );
         if let Some(c) = &self.connection {
             if self.can_create() && c.save_model.is_some() {
-                let model = c
-                    .model
-                    .as_ref()
-                    .map_or("Computer default", |m| m.label.as_str());
-                views.push(
-                    action(
-                        "default-model",
-                        format!("Default model, {model}"),
-                        Event::LoadModels,
-                    )
-                    .enabled(!self.loading),
-                );
+                if self.draft.access == ProjectAccess::ExistingOnly {
+                    views.push(
+                        label(
+                            "project-model",
+                            "Choose a model in New thread after selecting a project.",
+                        )
+                        .height(58),
+                    );
+                } else {
+                    let model = c
+                        .model
+                        .as_ref()
+                        .map_or("Computer default", |m| m.label.as_str());
+                    views.push(
+                        action(
+                            "default-model",
+                            format!("Default model, {model}"),
+                            Event::LoadModels,
+                        )
+                        .enabled(!self.loading),
+                    );
+                }
             }
             views.push(action("sharing", "Sharing & access", Event::Sharing));
             views.push(

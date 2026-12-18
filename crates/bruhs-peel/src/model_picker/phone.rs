@@ -49,6 +49,22 @@ impl Sidebar {
         )
     }
 
+    pub(crate) fn phone_selection(
+        &self,
+        catalog: &WriterCatalog,
+        provider: Option<&str>,
+        id: &str,
+    ) -> Option<Selection> {
+        let active = AgentProvider::for_model(&self.models.initial.id);
+        if provider.is_some_and(|name| name != active.as_str()) {
+            return None;
+        }
+        let (entry, _) = offered(catalog, active).find(|(entry, _)| entry.id == id)?;
+        let mut selection = Selection::new(entry.id.clone());
+        selection.metadata = Some(Arc::new(entry.clone()));
+        Some(selection)
+    }
+
     pub(crate) fn phone_set_model(
         &mut self,
         id: &str,
@@ -64,20 +80,17 @@ impl Sidebar {
             return Err("Finish choosing a model on the desktop first.");
         }
         let live = self.live.as_ref().ok_or(CHANGED)?;
-        let thread = self.threads.get_mut(id).ok_or(CHANGED)?;
+        let thread = self.threads.get(id).ok_or(CHANGED)?;
         if thread.model.id != expected || favorite_key(expected) == favorite_key(model) {
             return Err(CHANGED);
         }
         if !live.phone_ready(thread) || !live.phone_model_idle(thread.key) {
             return Err("Check the desktop setup and finish pending turns before changing models.");
         }
-        let provider = AgentProvider::for_model(&self.models.initial.id);
-        let (entry, _) = offered(catalog, provider)
-            .find(|(entry, _)| entry.id == model)
+        let next = self
+            .phone_selection(catalog, None, model)
             .ok_or("Choose a model from the current list.")?;
-        let mut next = Selection::new(entry.id.clone());
-        next.metadata = Some(Arc::new(entry.clone()));
-        thread.model = next;
+        self.threads.get_mut(id).ok_or(CHANGED)?.model = next;
         Ok(Dispatch::Applied)
     }
 }

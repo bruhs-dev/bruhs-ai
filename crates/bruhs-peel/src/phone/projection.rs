@@ -1,7 +1,7 @@
 use crate::{chat::Live, Sidebar, Thread};
 use bruhs_models::{mobile::*, secrets::review_text, Uuid};
 
-fn label(text: &str, budget: usize) -> String {
+pub(super) fn label(text: &str, budget: usize) -> String {
     let prefix = text_slice(text, 0, budget)
         .expect("label budget fits a character")
         .0;

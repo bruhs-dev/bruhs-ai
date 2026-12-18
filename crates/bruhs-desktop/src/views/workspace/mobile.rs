@@ -597,6 +597,7 @@ impl Workspace {
                     .map(|name| crate::views::chat::mobile_label(name, 96));
                 self.mobile.project_ids.insert(project.path, id);
                 MobileProject {
+                    existing_only: false,
                     current,
                     branch,
                     id,

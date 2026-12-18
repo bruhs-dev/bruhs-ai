@@ -535,6 +535,9 @@ pub enum MobileReadReply {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MobileProject {
+    /// Only listed project IDs are valid destinations for new threads on this host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existing_only: bool,
     #[serde(default)]
     pub current: bool,
     #[serde(default)]
@@ -642,6 +645,26 @@ pub fn text_tail(text: &str, budget: usize) -> (usize, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mobile_project_offer_preserves_legacy_wire_format_and_marks_limited_hosts() {
+        let original = serde_json::json!({
+            "id": Uuid::new_v4(),
+            "name": "Example",
+            "current": true,
+            "branch": null,
+        });
+        let mut project: MobileProject = serde_json::from_value(original.clone()).unwrap();
+        assert!(!project.existing_only);
+        assert_eq!(serde_json::to_value(&project).unwrap(), original);
+        project.existing_only = true;
+        let offered = serde_json::to_value(&project).unwrap();
+        assert_eq!(offered["existing_only"], true);
+        assert_eq!(
+            serde_json::from_value::<MobileProject>(offered).unwrap(),
+            project
+        );
+    }
+
     #[test]
     fn mobile_project_selection_is_exclusive_and_legacy_targets_round_trip() {
         let mut target: MobileLinkTarget = serde_json::from_str(r#"{"provider":"codex"}"#).unwrap();

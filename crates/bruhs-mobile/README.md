@@ -58,8 +58,18 @@ terminal input** and then **Allow input**. Anyone paired with input
 access can run commands on your computer. This grant does not include
 prompts or tool approvals.
 
-For linked drafts, run `cargo run --locked -p bruhs-desktop --features gpui`
-and pair with that desktop.
+To start a thread in a shared project, choose **Pair with prompts…** on
+the desktop, select **Allow new threads**, then confirm **Allow both**.
+This permission also allows the phone to run agents. Existing pairings
+keep their original permissions. On the phone, choose **New thread**,
+check the project and model, enter a prompt and tap **Send**. The computer
+must have a live project chat and an agent ready for that folder. Creating
+the thread leaves the desktop selection and unsent draft in place.
+
+For a new thread without a project, cloning a repository or checking out
+a pull request from the phone, run
+`cargo run --locked -p bruhs-desktop --features gpui` and pair with that
+desktop.
 
 ## Connect away from home
 

@@ -39,9 +39,13 @@ impl Panel {
     }
 
     pub(super) fn view(&self, status: &Status, width: f64) -> View<Action> {
-        let back = button(BACK, "Back", change(Change::BackDiff(self.binding.clone())))
-            .button_binding(&self.binding)
-            .height(34);
+        let back = button(
+            BACK,
+            "Back",
+            change(Change::BackReview(self.binding.clone())),
+        )
+        .button_binding(&self.binding)
+        .height(34);
         let confirm = button(
             CONFIRM,
             "Allow diffs",
@@ -66,9 +70,9 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{page, Host};
+    use super::super::tests::{callback, page};
     use super::*;
-    use peel::{Control, Input, Session};
+    use peel::{Control, Input};
 
     fn running() -> Status {
         Status {
@@ -76,18 +80,6 @@ mod tests {
             running: true,
             ..Status::default()
         }
-    }
-
-    fn callback(ui: &Session<Host>, key: Key) -> Action {
-        let Control::Button {
-            action,
-            binding: Some(_),
-            ..
-        } = &ui.node(key).unwrap().control
-        else {
-            panic!("expected a bound button for {key}")
-        };
-        action.clone()
     }
 
     #[test]

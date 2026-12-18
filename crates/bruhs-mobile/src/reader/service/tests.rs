@@ -208,6 +208,7 @@ impl Transport for Fake {
             }
             "/api/mobile/projects" => {
                 serde_json::to_vec(&MobileReadReply::Projects(vec![MobileProject {
+                    existing_only: false,
                     current: true,
                     id: Uuid::from_u128(11),
                     name: "Atlas".into(),

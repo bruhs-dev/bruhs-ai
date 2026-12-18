@@ -446,6 +446,8 @@ async fn peel_phone_prompts_require_opt_in_and_replay_receipts_without_repeating
 mod diff;
 #[path = "tests/lifetime.rs"]
 mod lifetime;
+#[path = "tests/projects.rs"]
+mod projects;
 #[path = "reviews.rs"]
 mod reviews;
 #[path = "simulator.rs"]

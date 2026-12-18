@@ -294,6 +294,7 @@ impl Desktop {
                     .into_iter()
                     .zip(1_u128..)
                     .map(|(name, id)| MobileProject {
+                        existing_only: false,
                         id: Uuid::from_u128(id),
                         current: id == 1,
                         branch: Some("main".into()),

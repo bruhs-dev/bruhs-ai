@@ -5,7 +5,7 @@ use bruhs_core::mobile::{
 };
 use bruhs_desktop::phone_access::{load_bruhs_relay_token, RELAY_UNAVAILABLE};
 use bruhs_models::mobile::{MobileAction, MobileRead, MobileScope, MobileScopes};
-use bruhs_peel::phone::{Command, Dispatch, Host, Lifetime, Status, Workspace};
+use bruhs_peel::phone::{Command, Dispatch, Host, Lifetime, Projects, Status, Workspace};
 
 use std::{
     future::Future,
@@ -68,6 +68,7 @@ struct Online {
     changes: Watch,
     offer: Option<Offer>,
     models: catalog::Models,
+    projects: std::collections::HashMap<bruhs_models::Uuid, Projects>,
     diffs: diffs::Diffs,
     observers: Vec<watch::Sender<()>>,
     terminals: Vec<watch::Sender<()>>,
@@ -133,6 +134,7 @@ impl Online {
                 changes: watch_devices(&authority),
                 offer: None,
                 models: catalog::Models::default(),
+                projects: Default::default(),
                 diffs: diffs::Diffs::default(),
                 observers: Vec::new(),
                 terminals: Vec::new(),
@@ -158,6 +160,7 @@ impl Online {
         match command {
             Command::Pair
             | Command::PairPrompts
+            | Command::PairProjects
             | Command::PairApprovals
             | Command::PairReviews
             | Command::PairDiff
@@ -165,11 +168,17 @@ impl Online {
                 if self.offer.is_none() =>
             {
                 let mut scopes = MobileScopes::from([MobileScope::Read]);
-                if matches!(command, Command::PairPrompts | Command::PairReviews) {
+                if matches!(
+                    command,
+                    Command::PairPrompts | Command::PairProjects | Command::PairReviews
+                ) {
                     scopes.insert(MobileScope::Prompt);
                 }
                 if matches!(command, Command::PairApprovals | Command::PairReviews) {
                     scopes.insert(MobileScope::Approve);
+                }
+                if matches!(command, Command::PairProjects) {
+                    scopes.insert(MobileScope::LinkedDrafts);
                 }
                 if matches!(command, Command::PairDiff) {
                     scopes.insert(MobileScope::Diff);
@@ -193,6 +202,7 @@ impl Online {
             Command::Revoke(id) if self.revocation.is_none() => {
                 authority.revoke_now(id)?;
                 self.models.forget(id);
+                self.projects.remove(&id);
                 self.revocation =
                     Some(runtime.spawn(async move { authority.persist_revocation().await }));
             }
@@ -236,12 +246,57 @@ impl Online {
             }
             MobilePending::Read {
                 lease,
+                read:
+                    MobileRead::Models {
+                        thread_id: None,
+                        project_id,
+                    },
+                respond,
+            } => {
+                let source = lease.with_scope(MobileScope::LinkedDrafts, || match project_id {
+                    Some(id) => self.projects.get(&lease.id())?.model_source(workspace, id),
+                    None => workspace.current_model_source(),
+                });
+                match source {
+                    Ok(Some(thread)) => self
+                        .models
+                        .start(runtime, workspace, lease, thread, respond),
+                    Ok(None) => {
+                        let _ = respond.send(Err(MobileError::Conflict(
+                            "Refresh your project list.".into(),
+                        )));
+                    }
+                    Err(error) => {
+                        let _ = respond.send(Err(error));
+                    }
+                }
+            }
+            MobilePending::Read {
+                lease,
                 read,
                 mut respond,
             } => {
                 let result = lease.check(MobileScope::Read).and_then(|device| {
                     lease
                         .with_scope(read.scope(), || match read {
+                            MobileRead::Projects
+                                if device.scopes.contains(&MobileScope::Prompt) =>
+                            {
+                                self.projects
+                                    .entry(lease.id())
+                                    .or_default()
+                                    .list(workspace)
+                                    .map_err(|reason| MobileError::Conflict(reason.into()))
+                            }
+                            MobileRead::LinkedDraft { link_id } => self
+                                .projects
+                                .get(&lease.id())
+                                .and_then(|projects| projects.status(workspace, link_id))
+                                .ok_or_else(|| {
+                                    MobileError::Conflict(
+                                        "This linked draft is unavailable.".into(),
+                                    )
+                                }),
                             MobileRead::Console | MobileRead::Terminal => workspace
                                 .read(&read, &device.scopes)
                                 .ok_or(MobileError::Forbidden),
@@ -280,6 +335,24 @@ impl Online {
                 let mut chat = false;
                 let result = lease.check(MobileScope::Read).and_then(|device| {
                     lease.authority().commit(&lease, &ticket, |action| {
+                        if let MobileAction::OpenLinkedDraft { target } = action {
+                            if !device.scopes.contains(&MobileScope::Prompt) {
+                                return Err(MobileError::Forbidden);
+                            }
+                            let projects = self.projects.get_mut(&lease.id()).ok_or_else(|| {
+                                MobileError::Conflict("Refresh your project list.".into())
+                            })?;
+                            projects
+                                .open(
+                                    workspace,
+                                    ticket.id(),
+                                    target,
+                                    self.models.choices(lease.id()),
+                                )
+                                .map_err(|reason| MobileError::Conflict(reason.into()))?;
+                            chat = true;
+                            return Ok(MobileDispatch::Applied);
+                        }
                         if !matches!(
                             action,
                             MobileAction::Prompt { .. }
@@ -456,6 +529,7 @@ impl Host for Desktop {
                 status.running = true;
                 status.offering = online.offer.is_some();
                 if let Some(offer) = &online.offer {
+                    status.offering_projects = offer.scopes.contains(&MobileScope::LinkedDrafts);
                     status.offering_prompts = offer.scopes.contains(&MobileScope::Prompt);
                     status.offering_approvals = offer.scopes.contains(&MobileScope::Approve);
                     status.offering_diff = offer.scopes.contains(&MobileScope::Diff);

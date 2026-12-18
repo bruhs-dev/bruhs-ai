@@ -114,7 +114,7 @@ mod tests {
             assert!(ui.input(LINK, Input::Activate));
             ui.dispatch(change(Change::SetLifetime(stale.clone(), Lifetime::Month)));
             ui.dispatch(change(Change::Send(Command::SetLifetime(period))));
-            ui.dispatch(change(Change::ConfirmPrompts(stale_prompt.clone())));
+            ui.dispatch(change(Change::ConfirmReview(stale_prompt.clone())));
             let initial = binding(&ui, key);
             assert!(ui.input(key, Input::Activate));
             assert_eq!(ui.take_focus(), Some(LINK));
@@ -165,15 +165,8 @@ mod tests {
         }
         assert!(ui.input(LINK, Input::Activate));
         assert!(ui.input("sharing-lifetime-week", Input::Activate));
-        assert!(ui.input(PROMPTS, Input::Activate));
-        assert!(ui
-            .node("sharing-prompts-warning")
-            .unwrap()
-            .control
-            .name()
-            .contains("Each use renews access for 7 days"));
-        assert!(ui.dismiss_dialog());
         for (key, toggle, warning) in [
+            (PROMPTS, PROJECTS, "sharing-prompts-warning"),
             (TERMINAL, terminal::TOGGLE, "sharing-terminal-warning"),
             (APPROVALS, approvals::TOGGLE, "sharing-approvals-warning"),
         ] {
