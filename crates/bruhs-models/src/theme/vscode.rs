@@ -6,7 +6,7 @@
 //! does. Roles VS Code has no color for are derived ([`super::derive()`]).
 //! Syntax colors (`tokenColors`) are not read.
 
-use super::color::{encoded, over, to_linear, Rgb};
+use super::color::{over, Rgb};
 use super::{derive, document, Mode, Ramps, Role, Theme, Tokens};
 use std::collections::BTreeMap;
 
@@ -194,77 +194,43 @@ pub const PAIRINGS: &[Pairing] = &[
     ),
 ];
 
-/// A VS Code color: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or CSS
-/// `color(srgb …)` and `color(display-p3 …)` as some themes write them.
+/// A VS Code color, in one of the four forms VS Code's Theme Color reference
+/// accepts (“Color formats”): `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA`.
+/// VS Code reads nothing else, so neither does the importer.
 #[must_use]
 pub fn source_color(value: &str) -> Option<(Rgb, f64)> {
-    let value = value.trim();
-    let hex = value.strip_prefix('#').unwrap_or(value);
-    if matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let size = if hex.len() <= 4 { 1 } else { 2 };
-        let mut bytes = [255u8; 4];
-        for (i, chunk) in hex.as_bytes().chunks(size).enumerate() {
-            let v = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
-            bytes[i] = if size == 1 { v * 17 } else { v };
-        }
-        return Some((Rgb::from_rgba8(bytes), f64::from(bytes[3]) / 255.));
-    }
-    let body = value.strip_prefix("color(")?.strip_suffix(')')?.trim();
-    let (space, components) = body.split_once(char::is_whitespace)?;
-    let (channels, alpha) = components.split_once('/').unwrap_or((components, "1"));
-    let number = |s: &str| {
-        let s = s.trim();
-        let v = if let Some(p) = s.strip_suffix('%') {
-            p.parse::<f64>().ok()? / 100.
-        } else {
-            s.parse().ok()?
-        };
-        v.is_finite().then_some(v)
-    };
-    let mut channels = channels.split_whitespace();
-    let rgb = [
-        number(channels.next()?)?,
-        number(channels.next()?)?,
-        number(channels.next()?)?,
-    ];
-    if channels.next().is_some() {
+    let hex = value.trim().strip_prefix('#')?;
+    if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let rgb = if space.eq_ignore_ascii_case("srgb") {
-        rgb
-    } else if space.eq_ignore_ascii_case("display-p3") {
-        let [r, g, b] = rgb.map(to_linear);
-        [
-            1.224_940_176_280_5 * r - 0.224_940_176_280_5 * g,
-            -0.042_056_961_239 * r + 1.042_056_961_239 * g,
-            -0.019_637_554_764_3 * r - 0.078_636_065_501_2 * g + 1.098_273_620_265_6 * b,
-        ]
-        .map(encoded)
-    } else {
-        return None;
-    };
-    Some((Rgb(rgb.map(|v| v * 255.)), number(alpha)?.clamp(0., 1.)))
+    let size = if hex.len() <= 4 { 1 } else { 2 };
+    let mut bytes = [255u8; 4];
+    for (i, chunk) in hex.as_bytes().chunks(size).enumerate() {
+        let v = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
+        bytes[i] = if size == 1 { v * 17 } else { v };
+    }
+    Some((Rgb::from_rgba8(bytes), f64::from(bytes[3]) / 255.))
 }
 
-/// A theme name for display: words split on `-`, `_` and `.` and
-/// capitalized when the name has no spaces, cut to the name limit.
+/// A theme name for the picker, cut to the name limit.
+///
+/// A name written as a slug (no spaces, words joined by `-`, `_` or `.`, as
+/// in file names like `one-dark-pro`) reads as its words, each capitalized.
+/// Any other name is the author's own spelling and is kept as written.
 #[must_use]
 pub fn display_name(raw: &str) -> String {
     let raw = raw.trim();
-    let name = if raw.contains(char::is_whitespace) {
+    let separators = ['-', '_', '.'];
+    let name = if raw.contains(char::is_whitespace) || !raw.contains(separators) {
         raw.to_owned()
     } else {
-        raw.split(['-', '_', '.'])
+        raw.split(separators)
             .filter(|part| !part.is_empty())
             .map(|part| {
-                if part == raw {
-                    return part.to_owned();
-                }
                 let mut chars = part.chars();
-                let Some(first) = chars.next() else {
-                    return String::new();
-                };
-                format!("{}{}", first.to_uppercase(), chars.as_str())
+                chars.next().map_or_else(String::new, |first| {
+                    format!("{}{}", first.to_uppercase(), chars.as_str())
+                })
             })
             .collect::<Vec<_>>()
             .join(" ")
@@ -348,6 +314,18 @@ pub fn convert(
     )
 }
 
+/// The name of a theme whose file names none. A theme needs a name to show
+/// in the picker, and this one says where it came from; the importer renames
+/// it after its file when it would collide with one already there.
+pub const UNNAMED: &str = "VS Code theme";
+
+/// Added to the ID of a theme whose name slug is a built-in ID
+/// ([`document::reserved`]), so a VS Code theme named “Dark” gets a valid ID
+/// apart from the appearance choice. The ID stays the same each time the
+/// same theme is imported, and selections save it, so the suffix must not
+/// change.
+pub const RESERVED_ID_SUFFIX: &str = "-vscode";
+
 /// A Bruhs theme from a name, a VS Code `type` and its workbench colors.
 ///
 /// # Errors
@@ -361,13 +339,13 @@ pub fn from_workbench<'a>(
 ) -> Result<Theme, String> {
     let (mode, tokens) = tokens(kind, color, reference)?;
     let name = if name.is_empty() {
-        "VS Code theme".into()
+        UNNAMED.into()
     } else {
         name
     };
     let mut id = document::identifier(&name);
     if document::reserved(&id) {
-        id.push_str("-vscode");
+        id.push_str(RESERVED_ID_SUFFIX);
     }
     Ok(Theme {
         id,

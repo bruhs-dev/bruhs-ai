@@ -527,3 +527,66 @@ fn theme_vscode_import_paints_transparency_on_its_surface_and_needs_a_canvas() {
         &json!({"version": 1, "colors": {"a.b": "#000"}})
     ));
 }
+
+#[test]
+fn theme_vscode_import_reads_only_the_hex_colors_vscode_accepts() {
+    for (value, css, alpha) in [
+        ("#fa0", "#ffaa00", 255),
+        ("#fa08", "#ffaa00", 136),
+        ("#1e1f22", "#1e1f22", 255),
+        (" #1E1F2280 ", "#1e1f22", 128),
+    ] {
+        let (rgb, given) = vscode::source_color(value).unwrap();
+        assert_eq!(rgb.css(), css, "{value}");
+        assert!((given - f64::from(alpha) / 255.).abs() < 1e-9, "{value}");
+    }
+    for value in [
+        "fa0",
+        "1e1f22",
+        "#fa",
+        "#1e1f2",
+        "#1e1f22801",
+        "#ggg",
+        "red",
+        "rgb(30 31 34)",
+        "color(srgb 0.1 0.2 0.3)",
+        "color(display-p3 1 0 0)",
+    ] {
+        assert_eq!(vscode::source_color(value), None, "{value}");
+    }
+}
+
+#[test]
+fn theme_vscode_import_names_and_ids_a_theme_for_the_picker() {
+    for (raw, shown) in [
+        ("one-dark-pro", "One Dark Pro"),
+        ("github_dark.default", "Github Dark Default"),
+        ("-tokyo--night-", "Tokyo Night"),
+        ("Night Owl", "Night Owl"),
+        ("dracula", "dracula"),
+        ("nightOwl", "nightOwl"),
+    ] {
+        assert_eq!(vscode::display_name(raw), shown, "{raw}");
+    }
+    assert_eq!(
+        vscode::display_name(&"é".repeat(document::MAX_NAME + 5)),
+        "é".repeat(document::MAX_NAME)
+    );
+    let convert = |value| vscode::convert(&value, bruhs_family_ramps_as_bruhs_ui_defines_them);
+    let mut unnamed = convert(json!({"colors": {"editor.background": "#000"}})).unwrap();
+    assert_eq!(unnamed.name, vscode::UNNAMED);
+    assert_eq!(unnamed.id, "vs-code-theme");
+    assert!(unnamed.validate().is_ok());
+    for name in [
+        "Bruhs", "System", "Light", "Dark", "Grove", "Ocean", "Ember", "Iris",
+    ] {
+        let mut theme =
+            convert(json!({"name": name, "colors": {"editor.background": "#000"}})).unwrap();
+        assert_eq!(
+            theme.id,
+            format!("{}{}", name.to_lowercase(), vscode::RESERVED_ID_SUFFIX)
+        );
+        assert!(theme.validate().is_ok(), "{name}");
+    }
+    assert_eq!(vscode::RESERVED_ID_SUFFIX, "-vscode");
+}

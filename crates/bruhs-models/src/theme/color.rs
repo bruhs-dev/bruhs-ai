@@ -10,19 +10,6 @@ fn linear(v: f64) -> f64 {
     }
 }
 
-pub(super) fn encoded(v: f64) -> f64 {
-    let v = v.clamp(0., 1.);
-    if v <= 0.003_130_8 {
-        12.92 * v
-    } else {
-        1.055 * v.powf(1. / 2.4) - 0.055
-    }
-}
-
-pub(super) fn to_linear(v: f64) -> f64 {
-    linear(v)
-}
-
 /// An opaque sRGB color with channels in `0..=255`, kept as floats so mixes
 /// round once.
 #[derive(Clone, Copy, Debug, PartialEq)]
