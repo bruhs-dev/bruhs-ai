@@ -349,9 +349,10 @@ pub enum InstallManager {
     /// (<https://viteplus.dev/guide/package-management/global-packages>).
     VitePlus,
     /// Bun: `globalDir` `~/.bun/install/global`, bins `~/.bun/bin`
-    /// (<https://bun.sh/docs/cli/add>). Bun holds back lifecycle scripts of
-    /// packages outside its trusted list and documents no way to trust one
-    /// for a global install.
+    /// (<https://bun.sh/docs/cli/add>). Bun runs lifecycle scripts only for
+    /// trusted packages; Claude Code is on its default list from Bun 1.3.12,
+    /// which a `trustedDependencies` in the global `package.json` replaces
+    /// (<https://bun.com/docs/pm/lifecycle>).
     Bun,
     /// pnpm: global packages under `$PNPM_HOME/global`, bin scripts written
     /// directly into `$PNPM_HOME`; `~/Library/pnpm` on macOS (seen on this
