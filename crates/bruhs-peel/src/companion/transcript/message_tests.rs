@@ -134,7 +134,10 @@ fn phone_composer_uses_the_loaded_model_and_names_provider_defaults() {
 
 #[test]
 fn phone_empty_thread_respects_prompt_access_and_shows_the_provider() {
-    for (write, expected) in [(true, "What should we build?"), (false, "No messages yet")] {
+    for (write, expected) in [
+        (true, bruhs_ui::tokens::CHAT_HERO_GENERAL),
+        (false, "No messages yet"),
+    ] {
         let mut ui = phone(write, "");
         let page: MobileThreadSnapshot = serde_json::from_value(serde_json::json!({
             "thread":{"id":"test","title":"Test","project":"local","state":"idle","updated_at_ms":1},

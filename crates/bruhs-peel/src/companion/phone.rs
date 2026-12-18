@@ -43,7 +43,7 @@ impl Inbox {
     pub(super) fn empty_thread(&self, model: &str) -> View<Action> {
         let p = crate::appearance::prose_for(self.mode);
         let title = if self.pages.allowed(MobileScope::Prompt) {
-            "What should we build?"
+            bruhs_ui::tokens::CHAT_HERO_GENERAL
         } else {
             "No messages yet"
         };

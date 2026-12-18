@@ -154,7 +154,7 @@ def tablet_switch(uid, output, identifier, build_name):
     back = output / f"{build_name}-return.yaml"
     back.write_text(f"""appId: {identifier}
 ---
-- assertVisible: "What should we build.*"
+- assertVisible: "Where do we start.*"
 - assertVisible: "Thread model, Cursor"
 - tapOn: "Check phone access,.*"
 - assertVisible: "Check phone access"

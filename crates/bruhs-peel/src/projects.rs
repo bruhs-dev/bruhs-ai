@@ -255,11 +255,18 @@ impl Sidebar {
             })
             .width(16)
             .height(26);
-        let chars = u32::try_from(name.chars().take(64).count()).expect("bounded");
-        let width = u16::try_from((chars * u32::from(text.size) * 62).div_ceil(100) + 8)
-            .expect("bounded project width")
-            .max(44);
-        let fits = f64::from(width) + if stacked { 16. } else { 316. } <= available;
+        let text_width = |label: &str| {
+            let chars = u32::try_from(label.chars().take(64).count()).expect("bounded");
+            u16::try_from((chars * u32::from(text.size) * 62).div_ceil(100))
+                .expect("bounded heading width")
+        };
+        let width = (text_width(name) + 8).max(44);
+        let prefix_width = if stacked {
+            0
+        } else {
+            text_width(tokens::CHAT_HERO_PROJECT_PREFIX)
+        };
+        let fits = f64::from(width + prefix_width + 16) <= available;
         let mut parts = Vec::new();
         if fits {
             parts.push(spacer());
@@ -267,7 +274,7 @@ impl Sidebar {
         if !stacked {
             parts.push(
                 heading("hero", tokens::CHAT_HERO_PROJECT_PREFIX)
-                    .width(300)
+                    .width(prefix_width)
                     .height(26),
             );
         }
@@ -335,12 +342,11 @@ impl Sidebar {
                     },
                     ..Default::default()
                 });
-            let title = row([
-                spacer(),
-                heading("hero", tokens::CHAT_HERO_GENERAL).width(264),
-                spacer(),
-            ])
-            .gap(0);
+            let title = heading("hero", tokens::CHAT_HERO_GENERAL).control_style(ControlStyle {
+                text: appearance::theme().heading,
+                centered: true,
+                ..Default::default()
+            });
             let (leading, height) = if cfg!(target_os = "macos") {
                 (2, 79)
             } else {
@@ -456,7 +462,7 @@ mod tests {
         assert_eq!(ui.model().threads["a"].project, Some(1));
         assert_eq!(
             ui.node("hero").unwrap().control.name(),
-            "What should we build in Peel?"
+            format!("{}Peel?", bruhs_ui::tokens::CHAT_HERO_PROJECT_PREFIX)
         );
         assert!(ui.input("choose", Input::Activate));
         assert!(ui.input("project-filter", Input::Cancel));

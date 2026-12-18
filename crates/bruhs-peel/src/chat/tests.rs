@@ -985,6 +985,16 @@ fn sidebar_live_composer_project_heading_opens_picker_and_preserves_draft() {
             .node("hero-project")
             .expect("project name must open the folder picker");
         assert_eq!(picker.control.name(), name);
+        if width == 1280. {
+            let prefix = ui.node("hero").unwrap();
+            let cells = u16::try_from(prefix.control.name().chars().count()).unwrap();
+            let em = f64::from(bruhs_ui::tokens::CHAT_HERO_SIZE);
+            let advance = (picker.bounds.x - prefix.bounds.x) / f64::from(cells);
+            assert!(
+                (0.58 * em..=0.65 * em).contains(&advance),
+                "project heading has excess space"
+            );
+        }
         assert!(picker.bounds.width >= 90. && picker.bounds.x + picker.bounds.width <= width);
         assert!(ui.input("hero-project", Input::Activate));
         assert_eq!(ui.take_focus(), Some("project-filter"));

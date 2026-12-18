@@ -1097,7 +1097,7 @@ mod mac {
             .expect("project heading");
         assert_eq!(
             hero.stringValue().to_string(),
-            "What should we build in bruhs-ai?"
+            format!("{}bruhs-ai?", bruhs_ui::tokens::CHAT_HERO_PROJECT_PREFIX)
         );
         press(&window, "scope");
         let query = control(&window, "scope-query")

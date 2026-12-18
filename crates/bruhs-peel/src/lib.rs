@@ -2092,7 +2092,7 @@ mod tests {
         );
         assert_eq!(
             ui.node("hero").unwrap().control.name(),
-            "What should we build?"
+            tokens::CHAT_HERO_GENERAL
         );
         let heading = ui.node("hero").unwrap().bounds;
         let choose = ui.node("choose").unwrap().bounds;
