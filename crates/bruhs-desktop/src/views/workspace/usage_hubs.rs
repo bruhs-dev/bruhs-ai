@@ -531,7 +531,7 @@ impl Workspace {
                 };
                 let url = field("https://hub.example.ts.net:8318", false);
                 let key = field("Not set", true);
-                let label = field("Defaults to the hub’s host name", false);
+                let label = field("Optional (empty uses the URL’s host)", false);
                 let reference = field("op://vault/item/field", false);
                 let events = [&url, &key, &reference]
                     .into_iter()

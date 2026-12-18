@@ -145,7 +145,7 @@ impl Case {
     fn error(self) -> Option<&'static str> {
         match self {
             Self::Conflict => {
-                Some("This request_id was already used for a different title or ordered payload.")
+                Some("An earlier proposal with a different title or operations holds this request_id. Resend it unchanged, or use a new request_id.")
             }
             Self::StatusRevoked | Self::RollbackRevoked => {
                 Some("Write access was revoked. Review this workflow in the app.")

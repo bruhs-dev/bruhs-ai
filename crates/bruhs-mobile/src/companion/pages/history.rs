@@ -246,9 +246,9 @@ impl Companion {
         let sum: f64 = breakdown.iter().sum();
         if sum > 0. {
             let mut by_type = block(if cost {
-                "Cost by type"
+                "Spend per token kind"
             } else {
-                "Tokens by type"
+                "Tokens per kind"
             });
             let mut bar = div()
                 .flex()
@@ -293,7 +293,7 @@ impl Companion {
         }
         if cost && !data.by_speed.is_empty() {
             pane = pane.child(
-                block("Cost by speed").children(
+                block("Spend per speed tier").children(
                     data.by_speed
                         .iter()
                         .map(|(name, usd)| row(name.clone(), dollars(*usd))),

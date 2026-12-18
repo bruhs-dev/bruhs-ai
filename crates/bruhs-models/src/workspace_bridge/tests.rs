@@ -400,7 +400,7 @@ fn proposals_are_admitted_once_and_retries_must_match_exactly() {
             proposal("Changed", vec![task("Draft")]),
             12
         ),
-        Err("This request_id was already used for a different title or ordered payload.".into())
+        Err("An earlier proposal with a different title or operations holds this request_id. Resend it unchanged, or use a new request_id.".into())
     );
     // Nothing new is admitted while the first waits for review.
     assert_eq!(

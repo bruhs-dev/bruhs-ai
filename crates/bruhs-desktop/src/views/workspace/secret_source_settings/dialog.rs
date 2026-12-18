@@ -228,7 +228,7 @@ impl SourceSettings {
                 let account_field = div().flex().flex_col().gap_1()
                     .when(!*use_default, |el| el.child(field("Account", account, errors.1, "secret-provider-account-error"))
                         .child(div().text_xs().text_color(theme::rambutan_400()).child(
-                            "Use the shorthand, sign-in address without https://, or ID from op account list.")))
+                            "Pick a value op account list prints for the account: its URL without https://, its shorthand or its ID.")))
                     .child(host_default);
                 body = body
                     .child(muted("This host uses the 1Password CLI to read fields for agent variables and text generator API keys.".into()))

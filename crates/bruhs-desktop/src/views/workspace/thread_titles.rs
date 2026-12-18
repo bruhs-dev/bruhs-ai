@@ -256,7 +256,7 @@ impl Workspace {
         {
             if regenerate {
                 self.meetings_hub.update(cx, |hub, cx| {
-                    hub.show_notice("This thread has no messages to title yet.", true, cx)
+                    hub.show_notice("Send a message first, then regenerate the title.", true, cx)
                 });
             }
             self.title_requests.remove(id);

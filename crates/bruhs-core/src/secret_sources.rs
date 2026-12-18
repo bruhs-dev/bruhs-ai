@@ -253,13 +253,15 @@ fn validate_binding_reference(reference: &str) -> io::Result<()> {
         Ok(())
     } else {
         Err(invalid(
-            "Enter a 1Password reference such as op://vault/item/field.",
+            "A binding needs a 1Password secret reference in the op://vault/item/field form.",
         ))
     }
 }
 
 pub fn validate_reference(reference: &str) -> io::Result<()> {
-    let invalid_ref = || invalid("Use a 1Password reference like op://vault/item/field.");
+    let invalid_ref = || {
+        invalid("This isn’t a 1Password secret reference. Write it as op://vault/item/field, with an optional section before the field.")
+    };
     let path = reference
         .strip_prefix("op://")
         .filter(|_| reference.len() <= 1024)

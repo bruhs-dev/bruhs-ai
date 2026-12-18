@@ -218,7 +218,7 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|g| g.has_key() && g.reference.is_none())
                 {
-                    "Leave blank to keep the saved key"
+                    "Type a new key to replace the saved one"
                 } else {
                     "API key"
                 },

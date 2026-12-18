@@ -270,7 +270,7 @@ impl Companion {
                     {
                         s.status = Some((
                             BannerTone::Error,
-                            "Answer each question before submitting.".into(),
+                            "Some answers are missing or still uploading.".into(),
                         ));
                         cx.notify();
                         return;

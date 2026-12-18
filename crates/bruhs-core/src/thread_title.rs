@@ -181,7 +181,7 @@ pub(crate) async fn branch_name_with_options<'a>(
         return Err(SuggestionError::InvalidRequest);
     }
     let data = serde_json::json!({"first_message": message.text.chars().take(4096).collect::<String>(), "title_style": style.chars().take(4096).collect::<String>()});
-    generate_text(project, model, generation, message.files, data, "Name a Git branch for the supplied first message. Use attached images as primary context for visual issues. Follow the supplied naming instructions. Return only JSON with a single string field \"title\" containing the complete proposed name. Never use tools.", 4096).await
+    generate_text(project, model, generation, message.files, data, "Name a Git branch for the supplied first message. When the message includes screenshots or other images, let what they show shape the name. Follow the supplied naming instructions. Return only JSON with a single string field \"title\" containing the complete proposed name. Never use tools.", 4096).await
 }
 
 async fn generate_text(

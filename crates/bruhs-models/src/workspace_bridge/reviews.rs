@@ -196,7 +196,7 @@ impl BridgeReviews {
         if let Some((id, existing)) = self.proposals.get(&request_id) {
             if existing != &proposal {
                 return Err(
-                    "This request_id was already used for a different title or ordered payload."
+                    "An earlier proposal with a different title or operations holds this request_id. Resend it unchanged, or use a new request_id."
                         .into(),
                 );
             }

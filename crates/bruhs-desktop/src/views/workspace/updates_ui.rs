@@ -2368,7 +2368,7 @@ impl Workspace {
                         div()
                             .text_size(px(SETTINGS_ROW_TITLE_TEXT_SIZE_PX))
                             .text_color(theme::persimmon_200())
-                            .child("Intel build on Apple silicon"),
+                            .child("Running the Intel version through Rosetta"),
                     )
                     .child(meta(detail))
                     .into_any_element(),

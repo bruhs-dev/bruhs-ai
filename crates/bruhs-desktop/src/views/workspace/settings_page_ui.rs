@@ -1409,7 +1409,8 @@ impl Workspace {
                                 hit.keywords = "test model record sample".into()
                             }
                             Some("desktop-settings-row-dictation-shortcut-mode") => {
-                                hit.keywords = "auto hold to talk tap toggle".into()
+                                hit.keywords =
+                                    "auto hold to talk tap toggle short long press release".into()
                             }
                             Some("desktop-settings-row-voice-hardware") => {
                                 hit.keywords = format!("processor CPU GPU {}", hit.keywords).into()

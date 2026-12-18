@@ -1,6 +1,3 @@
-//! Settings → Keybindings. Each environment owns its shortcut file. The last
-//! matching rule wins. `mod` is Command on macOS and Control elsewhere.
-//!
 //! GPUI owns dispatch for most commands. Sidebar undo stays out of the keymap
 //! so a text field keeps ⌘Z. A rule whose `when` fails
 //! swallows a modified chord, so a customized condition can turn a shortcut

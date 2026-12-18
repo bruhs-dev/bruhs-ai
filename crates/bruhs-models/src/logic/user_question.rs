@@ -161,7 +161,7 @@ fn format_answers(
 ) -> Result<Value, &'static str> {
     let questions = questions(input).ok_or("This question could not be opened.")?;
     if questions.len() != answers.len() {
-        return Err("Answer each question before sending.");
+        return Err("Some questions still need an answer.");
     }
     let mut mapped = Map::new();
     let mut seen = HashSet::new();
@@ -185,7 +185,7 @@ fn format_answers(
             return Err("Attach each file once.");
         }
         if !answer.is_answered() {
-            return Err("Answer each question before sending.");
+            return Err("Some questions still need an answer.");
         }
         let mut selected = answer.selected.clone();
         selected.sort_unstable();
