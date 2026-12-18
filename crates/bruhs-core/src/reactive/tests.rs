@@ -1444,7 +1444,7 @@ async fn keyed_webhooks_keep_fixed_windows_and_seven_day_replay_across_restart()
                 db.query_row("SELECT MIN(expires) FROM webhook_replay", [], |r| r.get(0))?;
             let due: i64 =
                 db.query_row("SELECT MIN(due) FROM webhook_windows", [], |r| r.get(0))?;
-            assert_eq!(expires - first_time, 7 * 24 * 60 * 60 * 1000);
+            assert_eq!(expires - first_time, bruhs_models::reactive::RUN_ONCE_MS);
             assert_eq!(due - first_time, 10000);
             db.execute("UPDATE webhook_windows SET due=0", [])?;
             Ok(())

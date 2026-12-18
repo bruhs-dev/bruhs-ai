@@ -38,9 +38,7 @@ impl DedupeFields {
             coalesce_window_seconds: (!seconds.is_empty())
                 .then(|| seconds.parse::<u32>())
                 .transpose()
-                .map_err(|_| {
-                    "Enter a whole number from 10 to 3600 seconds for the coalesce window."
-                })?,
+                .map_err(|_| BATCH_WAIT_ERROR)?,
         };
         fields.validate()?;
         Ok(fields)
@@ -48,10 +46,10 @@ impl DedupeFields {
 
     pub(super) fn render(&self, disabled: bool) -> Div {
         div().flex().flex_col().gap_2()
-            .child(field("Request replay key",&self.replay,false,disabled))
-            .child(muted("Requests with the same key run once within seven days."))
-            .child(field("Coalesce key",&self.coalesce,false,disabled))
-            .child(field("Coalesce window (seconds)",&self.seconds,false,disabled))
-            .child(muted("Run the latest matching request when the first request’s window closes. Choose 10–3600 seconds. Requests with an empty key run normally."))
+            .child(field("Run-once key",&self.replay,false,disabled))
+            .child(muted(format!("Bruhs skips a request when its run-once key matches one it accepted in the last {RUN_ONCE_DAYS} days. A sender’s delivery ID, such as {{{{headers.delivery-id}}}}, works well.")))
+            .child(field("Batch key",&self.coalesce,false,disabled))
+            .child(field("Batch wait (seconds)",&self.seconds,false,disabled))
+            .child(muted(format!("The first request with a new batch key starts the wait. When it ends, Bruhs runs only the newest request with that key. Choose {BATCH_WAIT_MIN_SECONDS} to {BATCH_WAIT_MAX_SECONDS} seconds, or leave it empty for {DEFAULT_BATCH_WAIT_SECONDS}. Requests whose key comes out empty run right away.")))
     }
 }

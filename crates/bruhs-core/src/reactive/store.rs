@@ -672,7 +672,7 @@ fn validate_task_options(
     }
     if !subscription.webhook_dedupe.is_empty() && *kind != SourceKind::Webhook {
         return Err(ReactiveError::Invalid(
-            "Duplicate and coalesce keys require a webhook trigger.".into(),
+            "Run-once and batch keys only work with webhook triggers.".into(),
         ));
     }
     if let Some(prompt) = &subscription.webhook_prompt {

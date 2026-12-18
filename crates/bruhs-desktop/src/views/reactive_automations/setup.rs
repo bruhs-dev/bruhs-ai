@@ -1448,13 +1448,18 @@ fn review_fields_with(
     }
     let dedupe = &setup.subscription.webhook_dedupe;
     if !dedupe.replay_key.is_empty() {
-        fields.push(("Request replay key", dedupe.replay_key.clone()));
+        fields.push(("Run-once key", dedupe.replay_key.clone()));
     }
     if !dedupe.coalesce_key.is_empty() {
-        fields.push(("Coalesce key", dedupe.coalesce_key.clone()));
+        fields.push(("Batch key", dedupe.coalesce_key.clone()));
         fields.push((
-            "Coalesce window",
-            format!("{} seconds", dedupe.coalesce_window_seconds.unwrap_or(120)),
+            "Batch wait",
+            format!(
+                "{} seconds",
+                dedupe
+                    .coalesce_window_seconds
+                    .unwrap_or(DEFAULT_BATCH_WAIT_SECONDS)
+            ),
         ));
     }
     if !setup.subscription.webhook_filters.is_empty() {
@@ -1671,20 +1676,20 @@ mod tests {
             for (input, text) in [
                 (&editor.dedupe.replay, "{{headers.delivery-id}}"),
                 (&editor.dedupe.coalesce, "{{body.id}}"),
-                (&editor.dedupe.seconds, "9"),
+                (&editor.dedupe.seconds, "3601"),
             ] {
                 input.update(cx, |input, cx| input.set_value(text, window, cx));
             }
             assert!(editor
                 .build(None, None, cx)
                 .unwrap_err()
-                .contains("10 to 3600"));
+                .contains("1 to 3600"));
             editor
                 .dedupe
                 .seconds
                 .update(cx, |input, cx| input.set_value("2.5", window, cx));
             let message = editor.build(None, None, cx).unwrap_err();
-            assert!(message.contains("whole number") && message.contains("seconds"));
+            assert_eq!(message, bruhs_models::reactive::BATCH_WAIT_ERROR);
             editor
                 .dedupe
                 .seconds

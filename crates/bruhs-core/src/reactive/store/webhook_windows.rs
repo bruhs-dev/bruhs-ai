@@ -1,8 +1,6 @@
 //! Durable replay identities and coalescing windows are scoped to a subscription.
 use super::*;
 
-const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-
 pub(super) fn initialize(db: &Connection) -> Result<(), ReactiveError> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS webhook_replay(
         task TEXT NOT NULL, key BLOB NOT NULL, expires INTEGER NOT NULL, window_delivery TEXT, PRIMARY KEY(task,key));
@@ -53,7 +51,7 @@ pub(super) fn remember(
     )?;
     db.execute(
         "INSERT INTO webhook_replay(task,key,expires,window_delivery) VALUES(?1,?2,?3,?4)",
-        params![task, key, now.as_millis() + WEEK_MS, window_delivery],
+        params![task, key, now.as_millis() + RUN_ONCE_MS, window_delivery],
     )?;
     Ok(())
 }
@@ -84,7 +82,11 @@ pub(super) fn hold(
         Ok(first)
     } else {
         queue_capacity(db)?;
-        let window = i64::from(task.webhook_dedupe.coalesce_window_seconds.unwrap_or(120));
+        let window = i64::from(
+            task.webhook_dedupe
+                .coalesce_window_seconds
+                .unwrap_or(DEFAULT_BATCH_WAIT_SECONDS),
+        );
         db.execute("INSERT INTO webhook_windows(task,agent_id,key,due,delivery,event_id,prompt) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![task.id,task.agent_id,key,now + 1000*window,receipt.id(),event.id,prompt])?;
         receipt.record(db, task, WebhookOutcome::WindowOpened, None)?;

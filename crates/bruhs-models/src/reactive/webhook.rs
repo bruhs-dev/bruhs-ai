@@ -226,10 +226,10 @@ pub enum WebhookOutcome {
 impl WebhookOutcome {
     pub fn label(self) -> &'static str {
         match self {
-            Self::WindowOpened => "Opened window",
+            Self::WindowOpened => "Batch started",
             Self::Queued => "Queued",
             Self::AwaitingReview => "Awaiting review",
-            Self::Coalesced => "Coalesced",
+            Self::Coalesced => "Added to batch",
             Self::Filtered => "Filtered",
             Self::Paused => "Paused",
             Self::Throttled => "Throttled",

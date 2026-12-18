@@ -4,6 +4,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+/// Days Bruhs remembers an accepted run-once key.
+///
+/// Senders retry a failed delivery for up to three days: Stripe retries live-mode
+/// events for up to three days, and GitHub redelivers only deliveries from the past
+/// three days. The relay mailbox can hold a webhook for up to 24 more hours while
+/// this computer is offline, so a repeat can reach Bruhs up to four days later.
+pub const RUN_ONCE_DAYS: u32 = 4;
+
+/// [`RUN_ONCE_DAYS`] in milliseconds.
+pub const RUN_ONCE_MS: i64 = 4 * 24 * 60 * 60 * 1000;
+
+/// Shortest batch wait. The reactive worker closes batches once a second.
+pub const BATCH_WAIT_MIN_SECONDS: u32 = 1;
+
+/// Longest batch wait: one hour, the same ceiling as Hookdeck's de-duplication window.
+pub const BATCH_WAIT_MAX_SECONDS: u32 = 3600;
+
+/// Batch wait used when a batch key is set and the wait is left empty.
+pub const DEFAULT_BATCH_WAIT_SECONDS: u32 = 120;
+
+/// Shown when the batch wait is not a whole number in range.
+pub const BATCH_WAIT_ERROR: &str = "Enter a batch wait of 1 to 3600 whole seconds.";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WebhookDedupe {
@@ -23,22 +46,22 @@ impl WebhookDedupe {
 
     pub fn validate(&self) -> Result<(), String> {
         for (label, template) in [
-            ("Request replay key", &self.replay_key),
-            ("Coalesce key", &self.coalesce_key),
+            ("run-once key", &self.replay_key),
+            ("batch key", &self.coalesce_key),
         ] {
             if !template.is_empty()
                 && (template.len() > 4096 || !visit_template(template, |_, _| true))
             {
                 return Err(format!(
-                    "{label} must contain a valid request placeholder, such as {{{{body.id}}}}."
+                    "Write the {label} with a request field in double braces, such as {{{{body.id}}}}."
                 ));
             }
         }
         if self
             .coalesce_window_seconds
-            .is_some_and(|s| !(10..=3600).contains(&s))
+            .is_some_and(|s| !(BATCH_WAIT_MIN_SECONDS..=BATCH_WAIT_MAX_SECONDS).contains(&s))
         {
-            return Err("Choose a coalesce window of 10 to 3600 seconds.".into());
+            return Err(BATCH_WAIT_ERROR.into());
         }
         Ok(())
     }
@@ -256,16 +279,43 @@ mod tests {
         }
         .validate()
         .is_err());
-        for n in [9, 10, 120, 3600, 3601] {
-            assert_eq!(
-                WebhookDedupe {
-                    coalesce_window_seconds: Some(n),
-                    ..Default::default()
-                }
-                .validate()
-                .is_ok(),
-                (10..=3600).contains(&n)
-            );
+    }
+
+    #[test]
+    fn batch_wait_accepts_one_second_to_one_hour_and_every_earlier_value() {
+        let check = |n| {
+            WebhookDedupe {
+                coalesce_window_seconds: Some(n),
+                ..Default::default()
+            }
+            .validate()
+        };
+        for n in [1, 9, 10, DEFAULT_BATCH_WAIT_SECONDS, 3599, 3600] {
+            assert_eq!(check(n), Ok(()), "{n}");
         }
+        for n in [0, 3601, u32::MAX] {
+            assert_eq!(check(n), Err(BATCH_WAIT_ERROR.to_owned()), "{n}");
+        }
+        assert!(BATCH_WAIT_ERROR.contains(&format!(
+            "{BATCH_WAIT_MIN_SECONDS} to {BATCH_WAIT_MAX_SECONDS} "
+        )));
+        let saved: WebhookDedupe = serde_json::from_str(
+            r#"{"replay_key":"{{body.id}}","coalesce_key":"{{body.group}}","coalesce_window_seconds":10}"#,
+        )
+        .unwrap();
+        assert_eq!(saved.validate(), Ok(()));
+        assert_eq!(saved.coalesce_window_seconds, Some(10));
+    }
+
+    #[test]
+    fn run_once_window_covers_sender_retries_and_the_relay_hold() {
+        assert_eq!(RUN_ONCE_MS, i64::from(RUN_ONCE_DAYS) * 86_400_000);
+        let error = WebhookDedupe {
+            coalesce_key: "constant".into(),
+            ..Default::default()
+        }
+        .validate()
+        .unwrap_err();
+        assert!(error.starts_with("Write the batch key"), "{error}");
     }
 }
