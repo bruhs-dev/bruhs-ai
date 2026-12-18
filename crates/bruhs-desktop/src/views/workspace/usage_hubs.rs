@@ -627,7 +627,7 @@ impl Workspace {
                     Ok(outcome) => {
                         let mut message = outcome.message.to_owned();
                         if outcome.cooldown_warning {
-                            message.push_str(" The hub cooldown could not be cleared. Routing may resume when it expires.");
+                            message.push_str(" The hub still treats this account as limited until its own cooldown ends.");
                         }
                         CreditResult::Finished(message)
                     }
@@ -661,7 +661,7 @@ impl Workspace {
         let mut retry = None;
         if let Some(action) = action {
             let message = match &action.result {
-                CreditResult::Pending => "Using reset credit…",
+                CreditResult::Pending => "Spending credit…",
                 CreditResult::Finished(s) => s,
                 CreditResult::Retry(s) => {
                     retry = Some(action.choice.clone());
@@ -684,8 +684,8 @@ impl Workspace {
         let mut choice = None;
         if let Some(bank) = bank {
             let summary = match bank.count {
-                1 => "1 reset credit available".into(),
-                n => format!("{n} reset credits available"),
+                1 => "1 reset credit".into(),
+                n => format!("{n} reset credits"),
             };
             let mut expiry_badge = None;
             if let Some(credit) = &bank.next {
@@ -694,7 +694,7 @@ impl Workspace {
                     .duration_since(bruhs_time::Timestamp::now());
                 if remaining > bruhs_time::Span::ZERO {
                     let time = super::thread_details::usage::countdown(remaining.num_seconds());
-                    expiry_badge = Some(format!("Next expires in {time}"));
+                    expiry_badge = Some(format!("Next one expires in {time}"));
                     choice = Some(CreditChoice {
                         hub: hub.clone(),
                         account: id.to_owned(),
@@ -708,9 +708,9 @@ impl Workspace {
                 .when_some(expiry_badge, |el, badge| el.child(hub_pill(badge)));
         }
         let label = if retry.is_some() {
-            "Retry reset"
+            "Retry"
         } else {
-            "Use reset"
+            "Reset limits"
         };
         if let Some(choice) = retry.or(choice) {
             line = line.child(editor_button(
@@ -1182,10 +1182,10 @@ impl Workspace {
                             .child(hub_pill(choice.hub.label.clone()))
                             .child(div().text_sm().child(choice.label.clone())),
                     )
-                    .child(div().text_sm().text_color(theme::rambutan_400()).child("Using one credit clears this account’s current rate-limit windows. This action is permanent."));
+                    .child(div().text_sm().text_color(theme::rambutan_400()).child("This spends one reset credit and can’t be undone. ChatGPT clears the account’s current usage windows."));
                 (
-                    "Use a reset credit?".into(),
-                    "Use credit",
+                    "Reset this account’s limits?".into(),
+                    "Spend credit",
                     true,
                     WebButtonVariant::Primary,
                 )

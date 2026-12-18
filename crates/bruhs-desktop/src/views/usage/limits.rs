@@ -648,9 +648,9 @@ impl UsageWindow {
                         .child(Self::button(
                             "usage-credit-confirm",
                             if self.credit.pending {
-                                "Using credit…"
+                                "Spending credit…"
                             } else {
-                                "Use credit"
+                                "Spend credit"
                             },
                             WebButtonVariant::Primary,
                             self.credit.pending || self.limits.loading,
@@ -670,7 +670,7 @@ impl UsageWindow {
                     .child(
                         Self::button(
                             "usage-credit-open",
-                            "Use reset",
+                            "Reset limits",
                             WebButtonVariant::Outline,
                             self.limits.loading,
                             cx,

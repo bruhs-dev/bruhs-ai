@@ -52,6 +52,29 @@ fn pooled_limits_weight_known_plans_and_align_refills_by_account() {
     );
 }
 
+#[test]
+fn grok_pools_read_the_period_from_the_window_id_or_an_older_name() {
+    let grok = |id: Option<&str>, name: &str| {
+        let mut a = account("Grok", "", 40., 1000);
+        a.provider = "Grok".into();
+        a.plan = None;
+        a.windows[0].window_id = id.map(str::to_owned);
+        a.windows[0].provider = "grok".into();
+        a.windows[0].name = name.into();
+        a.windows[0].duration_minutes = None;
+        a
+    };
+    let kinds = |a: &UsageLimitAccount| {
+        let (_, rows) = pools::collect("Grok", &[a], 800);
+        rows.iter().map(|(kind, _)| *kind).collect::<Vec<_>>()
+    };
+    assert!(kinds(&grok(Some("weekly"), "Weekly limit")) == [pools::Kind::Weekly]);
+    assert!(kinds(&grok(Some("monthly"), "Monthly limit")) == [pools::Kind::Monthly]);
+    assert!(kinds(&grok(Some("period"), "Usage limit")) == [pools::Kind::Other]);
+    // A report from an older Bruhs release on another environment.
+    assert!(kinds(&grok(Some("subscription"), "Weekly")) == [pools::Kind::Weekly]);
+}
+
 #[gpui::test]
 fn usage_shortcuts_only_change_periods_on_history_views(cx: &mut TestAppContext) {
     let usage = cx.new(UsageWindow::new);

@@ -95,7 +95,7 @@ function createPoolAccountPopover(showCredit, resetTime) {
       const credits = el('span', account.credits + ' banked');
       if (account.reset) {
         credits.title = 'Next credit expires ' + time(account.reset.expires);
-        const use = el('button', 'Use reset');
+        const use = el('button', 'Reset limits');
         use.type = 'button';
         use.onclick = () => {
           close();

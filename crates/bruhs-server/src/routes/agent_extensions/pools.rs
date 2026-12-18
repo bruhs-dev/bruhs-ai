@@ -74,7 +74,8 @@ pub async fn redeem(
     })?;
     let mut message = result.message.to_owned();
     if result.cooldown_warning {
-        message.push_str(" The hub could not clear its cooldown.");
+        message
+            .push_str(" The hub still treats this account as limited until its own cooldown ends.");
     }
     Ok(Json(message))
 }

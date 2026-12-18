@@ -19,9 +19,13 @@ fn window_key(window: &QuotaWindow, provider: &str) -> (Kind, String, String) {
             _ => Kind::Session,
         },
         "Cursor" => Kind::Monthly,
-        "Grok" => match name.as_str() {
+        // Grok windows carry their period as the id; reports from older Bruhs releases
+        // named it instead.
+        "Grok" => match window.window_id.as_deref().unwrap_or_default() {
             "weekly" => Kind::Weekly,
             "monthly" => Kind::Monthly,
+            _ if name == "weekly" => Kind::Weekly,
+            _ if name == "monthly" => Kind::Monthly,
             _ => Kind::Other,
         },
         _ if duration == Some(300)

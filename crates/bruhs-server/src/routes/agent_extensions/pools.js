@@ -17,8 +17,10 @@
     const name = w.name.toLowerCase();
     if (w.provider.toLowerCase() === 'cursor') return 'Monthly';
     if (w.provider.toLowerCase() === 'grok') {
-      if (name === 'weekly') return 'Weekly';
-      if (name === 'monthly') return 'Monthly';
+      // The period is the window id; older reports named it instead.
+      const period = w.window_id === 'weekly' || w.window_id === 'monthly' ? w.window_id : name;
+      if (period === 'weekly') return 'Weekly';
+      if (period === 'monthly') return 'Monthly';
       return 'Other';
     }
     if (w.provider.toLowerCase() === 'codex') {
@@ -194,7 +196,7 @@
     opener = trigger;
     document.getElementById('pool-choice').textContent = chosen.hub + ' · ' + account.label;
     document.getElementById('pool-action-status').textContent = '';
-    confirm.textContent = 'Use credit';
+    confirm.textContent = 'Spend credit';
     dialog.showModal();
     cancel.focus();
   }
@@ -434,7 +436,7 @@
     confirm.disabled = true;
     cancel.disabled = true;
     const actionStatus = document.getElementById('pool-action-status');
-    actionStatus.textContent = 'Using credit…';
+    actionStatus.textContent = 'Spending credit…';
     try {
       const message = await api('/usage/pools/reset/' + encodeURIComponent(chosen.handle), null);
       chosen = null;
