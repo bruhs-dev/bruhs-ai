@@ -70,11 +70,7 @@ impl Picker {
         });
         Dialog {
             bounds: anchor.popover_below(bounds, (width, height), 4., 8.),
-            body: column(rows)
-                .padding(8)
-                .gap(2)
-                .background(appearance::theme().surface)
-                .corner_radius(12),
+            body: appearance::controls().date_picker_panel(column(rows).padding(7).gap(2)),
             dismiss,
         }
     }

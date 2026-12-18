@@ -19,9 +19,9 @@ mod prompt;
 pub(crate) use prompt::render_prompt;
 
 /// Modal scrim opacity (`bg-longan-950/70`).
-pub const DIALOG_OVERLAY_OPACITY: f32 = 0.70;
+pub const DIALOG_OVERLAY_OPACITY: f32 = crate::tokens::DIALOG_OVERLAY_PERCENT as f32 / 100.;
 /// Modal card corner radius (`rounded-mango`, as the bruhs `.dialog`).
-pub const DIALOG_RADIUS_PX: f32 = 22.0;
+pub const DIALOG_RADIUS_PX: f32 = crate::tokens::DIALOG_RADIUS as f32;
 /// Inside padding of a modal card (`.dialog`: `--spacing(6)`).
 pub const DIALOG_PADDING_PX: f32 = 24.0;
 /// Vertical edge padding for centered modals (`2rem` = 32px).

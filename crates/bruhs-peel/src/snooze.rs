@@ -338,12 +338,29 @@ impl Sidebar {
         } else {
             ((bounds.width - width) / 2., (bounds.height - height) / 2.)
         };
-        let (padding, surface, radius) = if menu.custom.is_some() {
-            (16, 2, 22)
-        } else if menu.anchor.is_some() {
-            (8, 3, 8)
+        let panel = column([
+            row([
+                label("snooze-title", title),
+                button("snooze-close", "Close", close.clone()).width(68),
+            ])
+            .center_items()
+            .height(32),
+            body,
+        ]);
+        let body = if menu.custom.is_some() {
+            appearance::modal_panel(panel.padding(15))
         } else {
-            (12, 1, 8)
+            let (padding, surface) = if menu.anchor.is_some() {
+                (8, 3)
+            } else {
+                (12, 1)
+            };
+            panel
+                .padding(padding)
+                .background(peel::Rgb::from_hex(
+                    appearance::prose().palette.surface[surface],
+                ))
+                .corner_radius(8)
         };
         Some(Dialog {
             bounds: Rect {
@@ -352,20 +369,7 @@ impl Sidebar {
                 x,
                 y,
             },
-            body: column([
-                row([
-                    label("snooze-title", title),
-                    button("snooze-close", "Close", close.clone()).width(68),
-                ])
-                .center_items()
-                .height(32),
-                body,
-            ])
-            .padding(padding)
-            .background(peel::Rgb::from_hex(
-                appearance::prose().palette.surface[surface],
-            ))
-            .corner_radius(radius),
+            body,
             dismiss: close,
         })
     }

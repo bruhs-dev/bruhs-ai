@@ -221,6 +221,11 @@ pub(crate) fn sidebar_selection() -> Rgb {
         .unwrap_or_else(|| theme().selection)
 }
 
+pub(crate) fn modal_panel<A>(content: peel::View<A>) -> peel::View<A> {
+    let ring = CURRENT.get().fields.ring.map(|[r, g, b, _]| Rgb(r, g, b));
+    controls().modal_panel(content, ring)
+}
+
 pub(crate) fn composer() -> FieldColors {
     CURRENT.get().composer
 }

@@ -93,7 +93,6 @@ impl Board {
             return self.planning_dialog(bounds);
         }
         let f = self.form.as_ref()?;
-        let theme = appearance::theme();
         let dismiss = field(Field::Cancel);
         let mut body = vec![
             heading("new-task-heading", "New task"),
@@ -181,14 +180,14 @@ impl Board {
                     "Cancel",
                     dismiss.clone(),
                     bruhs_ui::controls::ButtonStyle::Ghost,
-                    theme.surface,
+                    controls.modal_surface(),
                 ),
                 controls.button(
                     "task-create",
                     "Create task",
                     edit(Edit::Create),
                     bruhs_ui::controls::ButtonStyle::Soft,
-                    theme.surface,
+                    controls.modal_surface(),
                 ),
             ])
             .height(34),
@@ -208,11 +207,7 @@ impl Board {
                 width,
                 height,
             },
-            body: column(body)
-                .gap(6)
-                .padding(16)
-                .background(theme.surface)
-                .corner_radius(14),
+            body: appearance::modal_panel(column(body).gap(6).padding(15)),
             dismiss,
         })
     }

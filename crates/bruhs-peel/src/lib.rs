@@ -1042,16 +1042,14 @@ impl App for Sidebar {
             || self.languages.is_open()
             || self.dock.agenda.drawer
             || self.dock.board.calendar_open()
+            || (self.snooze.open() && !self.snooze.custom())
             || self.details_modal()
             || self.panel.adding
             || self.panel.scopes_visible()
         {
             return Some((appearance::theme().window, 0));
         }
-        self.snooze.open().then(|| {
-            let alpha = if self.snooze.custom() { 179 } else { 0 };
-            (appearance::theme().window, alpha)
-        })
+        (self.dock.open() || self.snooze.custom()).then(|| appearance::controls().modal_backdrop())
     }
 
     fn input_style(&self, multiline: bool, background: Option<peel::Rgb>) -> Option<ControlStyle> {

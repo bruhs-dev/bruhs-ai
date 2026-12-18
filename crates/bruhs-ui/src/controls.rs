@@ -22,7 +22,48 @@ pub enum ButtonStyle {
     Soft,
 }
 
+fn framed_panel<A>(content: View<A>, fill: Rgb, border: Rgb, radius: u16) -> View<A> {
+    column([content
+        .background(fill)
+        .corner_radius(radius.saturating_sub(1))])
+    .padding(1)
+    .background(border)
+    .corner_radius(radius)
+}
+
 impl Controls {
+    pub fn modal_backdrop(&self) -> (Rgb, u8) {
+        let alpha = (255 * u16::from(tokens::DIALOG_OVERLAY_PERCENT) + 50) / 100;
+        (
+            self.theme.window,
+            u8::try_from(alpha).expect("opacity must be a percentage"),
+        )
+    }
+
+    pub fn modal_surface(&self) -> Rgb {
+        Rgb::from_hex(self.prose.palette.surface[2])
+    }
+
+    /// Wrap modal content in the themed card and its one-point border.
+    pub fn modal_panel<A>(&self, content: View<A>, ring: Option<Rgb>) -> View<A> {
+        let fill = self.modal_surface();
+        let ink = ring.unwrap_or(if self.theme.dark {
+            Rgb(255, 255, 255)
+        } else {
+            Rgb(0, 0, 0)
+        });
+        framed_panel(content, fill, overlay(fill, ink, 20), tokens::DIALOG_RADIUS)
+    }
+
+    pub fn date_picker_panel<A>(&self, content: View<A>) -> View<A> {
+        framed_panel(
+            content,
+            self.theme.surface,
+            Rgb::from_hex(self.prose.palette.surface[3]),
+            8,
+        )
+    }
+
     pub fn button<A>(
         &self,
         key: Key,

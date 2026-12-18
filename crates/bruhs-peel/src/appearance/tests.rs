@@ -394,3 +394,46 @@ fn saved_prompt_count_remains_visible_on_a_light_composer() {
         "unreadable saved prompt count"
     );
 }
+
+#[test]
+fn modal_backdrops_use_the_window_theme_without_dimming_menus() {
+    for scheme in ["light", "dark"] {
+        let mut ui = snapshot(json!({"appearance":{"scheme":scheme}}));
+        fn check(ui: &Session<impl App>, alpha: u8) {
+            let window = ui.model().theme().unwrap().window;
+            assert!(ui.dialog_bounds().is_some());
+            assert_eq!(
+                ui.model().dialog_backdrop(),
+                Some((window, alpha)),
+                "modal backdrop ignored the window theme"
+            );
+        }
+        assert!(ui.input("settings", Input::Activate));
+        check(&ui, 179);
+        assert!(ui.input("settings-close", Input::Activate));
+        assert!(ui.input("apps", Input::Activate));
+        check(&ui, 0);
+        assert!(ui.input("apps-list", Input::Open(1)));
+        assert!(ui.input("task-new", Input::Activate));
+        check(&ui, 179);
+        assert!(ui.input("task-title", Input::Edit("Keep me".into())));
+        assert!(ui.input("task-create", Input::Activate));
+        assert!(ui.input("task-list", Input::Open(0)));
+        assert!(ui.input("task-detail-due-picker", Input::Activate));
+        check(&ui, 0);
+        assert!(ui.input("task-date-cancel", Input::Activate));
+        assert!(ui.input("task-delete", Input::Activate));
+        check(&ui, 179);
+        assert_eq!(ui.take_focus(), Some("remove-cancel"));
+        let bounds = ui.dialog_bounds().unwrap();
+        assert!(ui
+            .backgrounds()
+            .iter()
+            .any(|fill| fill.bounds == bounds && fill.radius == 22));
+        assert!(ui.input("remove-cancel", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("task-delete"));
+        assert!(
+            matches!(&ui.node("task-detail-title").unwrap().control, Control::Field {value, ..} if value == "Keep me")
+        );
+    }
+}

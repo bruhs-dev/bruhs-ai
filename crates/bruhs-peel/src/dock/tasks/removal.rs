@@ -17,7 +17,8 @@ impl Confirmation {
     pub(super) fn dialog(&self, bounds: Rect) -> Dialog<Action> {
         let task = matches!(self.target, Remove::Task(_));
         let dismiss = edit(Edit::Remove(Remove::Cancel));
-        let theme = appearance::theme();
+        let controls = appearance::controls();
+        let theme = controls.theme;
         let width = (bounds.width - 24.).clamp(0., 448.);
         let height = (bounds.height - 24.).clamp(0., if task { 204. } else { 174. });
         let mut body = vec![
@@ -65,16 +66,24 @@ impl Confirmation {
         body.push(
             row([
                 spacer(),
-                button("remove-cancel", "Cancel", dismiss.clone()).width(86),
+                controls
+                    .button(
+                        "remove-cancel",
+                        "Cancel",
+                        dismiss.clone(),
+                        bruhs_ui::controls::ButtonStyle::Ghost,
+                        controls.modal_surface(),
+                    )
+                    .width(72),
                 appearance::destructive(
                     "remove-confirm",
                     "Delete",
                     edit(Edit::Remove(Remove::Confirm)),
                 )
-                .width(78),
+                .width(66),
             ])
             .gap(8)
-            .height(32),
+            .height(28),
         );
         Dialog {
             bounds: Rect {
@@ -83,11 +92,7 @@ impl Confirmation {
                 width,
                 height,
             },
-            body: column(body)
-                .gap(12)
-                .padding(16)
-                .background(peel::Rgb::from_hex(appearance::prose().palette.surface[2]))
-                .corner_radius(14),
+            body: appearance::modal_panel(column(body).gap(12).padding(15)),
             dismiss,
         }
     }
