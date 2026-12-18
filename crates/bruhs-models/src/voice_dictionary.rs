@@ -329,8 +329,12 @@ pub fn without_fillers(text: &str, language: Option<&str>, correction: &str) -> 
                 .unwrap_or(text.len() - pos);
             let word = &text[pos..pos + len];
             let next = text[pos + len..].chars().next();
-            // "uh-huh" and "um's" are words, not hesitations.
-            let joined = prev == Some('-') || matches!(next, Some('-' | '\'' | '’'));
+            // "uh-huh" and "um's" are words, not hesitations, and one right after an
+            // opening quote, bracket or colon is quoted or labelled on purpose.
+            let opener = out
+                .trim_end_matches([' ', '\t'])
+                .ends_with(['"', '“', '\'', '‘', '(', '[', '{', ':']);
+            let joined = opener || prev == Some('-') || matches!(next, Some('-' | '\'' | '’'));
             if !joined && is_hesitation(word, &sounds) {
                 pos += len;
                 match next {
@@ -415,6 +419,11 @@ mod tests {
         assert_eq!(
             without_fillers("Uhm, um carro, mmm, ehm.", None, ""),
             "um carro."
+        );
+        // A quoted or labelled hesitation is deliberate text, so it stays.
+        assert_eq!(
+            without_fillers("He said \"hmm.\" Note: um, (uh) later", Some("en"), ""),
+            "He said \"hmm.\" Note: um, (uh) later"
         );
         // The correction cue survives so the correction step can find it.
         assert_eq!(
