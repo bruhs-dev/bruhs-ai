@@ -331,3 +331,43 @@ fn task_detail_shows_current_status_above_the_editor() {
     assert!(ui.input("task-detail-close", Input::Activate));
     assert!(ui.node("task-body").is_none());
 }
+
+#[test]
+fn task_list_keeps_the_window_background_beside_the_detail_panel() {
+    use peel::{Input, Session};
+    let mut ui = Session::new(Sidebar::fixture(), 1280., 800.);
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    let theme = appearance::theme();
+    let background = |ui: &Session<Sidebar>, key| {
+        let b = ui.node(key).unwrap().bounds;
+        ui.backgrounds()
+            .iter()
+            .rev()
+            .find(|fill| {
+                let r = fill.bounds;
+                r.x <= b.x
+                    && r.y <= b.y
+                    && r.x + r.width >= b.x + b.width
+                    && r.y + r.height >= b.y + b.height
+            })
+            .map(|fill| fill.color)
+    };
+    assert!(ui.input("task-list", Input::Open(0)));
+    assert_eq!(
+        background(&ui, "task-list"),
+        Some(theme.window),
+        "task list lost the window background"
+    );
+    assert_eq!(background(&ui, "task-body"), Some(theme.surface));
+    assert!(ui.input("task-detail-close", Input::Activate));
+    assert_eq!(background(&ui, "task-list"), Some(theme.window));
+    assert!(ui.input("task-mode-board", Input::Activate));
+    let board = background(&ui, "board-todo").expect("tinted board column");
+    assert_ne!(board, theme.window);
+    assert!(ui.input("task-mode-list", Input::Activate));
+    assert_eq!(background(&ui, "task-list"), Some(theme.window));
+}

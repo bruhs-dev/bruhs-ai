@@ -896,7 +896,7 @@ impl Sidebar {
             ])
             .gap(0)
         } else {
-            list("task-list", board.title(), &board.rows)
+            list("task-list", board.title(), &board.rows).background(theme.window)
         };
         let list = if cfg!(target_os = "macos") && board.columns.is_none() && !narrow {
             column([cards::list_header(), list]).gap(4)

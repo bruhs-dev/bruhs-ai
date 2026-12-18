@@ -456,6 +456,14 @@ fn check(folder: Option<&std::path::Path>) {
     let list = control(&window, "task-list")
         .downcast::<objc2_app_kit::NSTableView>()
         .expect("task list");
+    assert!(
+        !list
+            .enclosingScrollView()
+            .expect("task list scroll")
+            .drawsBackground(),
+        "native list covers the task canvas"
+    );
+    assert_eq!(list.backgroundColor().alphaComponent(), 0.);
     let row = list
         .viewAtColumn_row_makeIfNecessary(0, 0, true)
         .expect("task row");
