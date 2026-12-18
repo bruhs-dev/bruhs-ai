@@ -27,3 +27,9 @@ class MobileNoticeTests(unittest.TestCase):
 
     def test_mobile_archive_includes_prompt_unicode_data_notice(self):
         self.assertIn("third_party/unicode/LICENSE", self.command("for license in ").split())
+
+    def test_only_the_gpui_fallback_carries_the_gpui_ios_notice(self):
+        notices = self.command("for license in ").split()
+        self.assertNotIn("third_party/gpui-ios/LICENSE-APACHE", notices)
+        self.assertIn('${renderer_licenses[@]+"${renderer_licenses[@]}"}', notices)
+        self.assertIn("renderer_licenses+=(third_party/gpui-ios/LICENSE-APACHE)", self.lines)

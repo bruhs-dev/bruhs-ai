@@ -20,10 +20,14 @@ if [[ "$mode" != sim ]]; then
 fi
 # Build and inventory the same dependency graph. Profile flags are build-only.
 cargo_args=(--locked --target "$triple")
+renderer_licenses=()
 renderer=${BRUHS_MOBILE_RENDERER:-peel}
 case "$renderer" in
     peel) ;;
-    gpui) cargo_args+=(--no-default-features --features gpui) ;;
+    gpui)
+        cargo_args+=(--no-default-features --features gpui)
+        renderer_licenses+=(third_party/gpui-ios/LICENSE-APACHE)
+        ;;
     *) echo "Unknown BRUHS_MOBILE_RENDERER: $renderer" >&2; exit 2 ;;
 esac
 cargo build -p bruhs-mobile --bin bruhs-mobile "${cargo_args[@]}" ${flags[@]+"${flags[@]}"}
@@ -64,7 +68,8 @@ if [[ "$mode" != sim ]]; then
     cargo about generate --fail --manifest-path crates/bruhs-mobile/Cargo.toml \
         "${cargo_args[@]}" --config packaging/licenses/about.toml \
         -o "$notices" crates/bruhs-mobile/ios/notices.hbs
-    for license in LICENSE third_party/unicode/LICENSE third_party/gpui-ios/LICENSE-APACHE crates/bruhs-ui/assets/BRUHS-LICENSE \
+    for license in LICENSE third_party/unicode/LICENSE ${renderer_licenses[@]+"${renderer_licenses[@]}"} \
+        crates/bruhs-ui/assets/BRUHS-LICENSE \
         crates/bruhs-ui/assets/icons/LICENSE-LUCIDE packaging/licenses/octicons-LICENSE \
         crates/bruhs-models/assets/app-logos/LICENSE crates/bruhs-desktop/assets/fonts/LICENSE \
         packaging/licenses/t3code-LICENSE; do
