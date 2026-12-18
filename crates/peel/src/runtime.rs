@@ -177,6 +177,16 @@ pub trait App: 'static {
     fn theme(&self) -> Option<crate::Theme> {
         None
     }
+    /// Default presentation for ordinary text inputs. Plain fields, inline
+    /// row titles and controls with an explicit style keep their own appearance.
+    /// The background is the closest fill in the view tree, or None at the window root.
+    fn input_style(
+        &self,
+        _multiline: bool,
+        _background: Option<crate::Rgb>,
+    ) -> Option<crate::ControlStyle> {
+        None
+    }
     /// Opt into persistent themed overlays for overflowing AppKit lists,
     /// text editors and documents. By default the host uses system scrollbars.
     fn scrollbar_style(&self) -> Option<crate::ScrollbarStyle> {
@@ -655,6 +665,51 @@ impl<A> Context<A> {
     }
 }
 
+#[derive(Default)]
+struct CachedInput {
+    used: bool,
+    style: Option<std::rc::Rc<crate::ControlStyle>>,
+}
+
+#[derive(Default)]
+struct InputStyles(HashMap<(bool, Option<crate::Rgb>), CachedInput>);
+
+impl InputStyles {
+    fn apply<M: App>(
+        &mut self,
+        control: &mut Control<M::Action>,
+        background: Option<crate::Rgb>,
+        model: &M,
+    ) {
+        let (multiline, style) = match control {
+            Control::Field {
+                style,
+                plain: false,
+                row_title: None,
+                ..
+            } => (false, style),
+            Control::Editor { style, .. } => (true, style),
+            _ => return,
+        };
+        if style.is_some() {
+            return;
+        }
+        let cached = self.0.entry((multiline, background)).or_default();
+        if !cached.used {
+            let next = model.input_style(multiline, background);
+            if cached.style.as_deref() != next.as_ref() {
+                cached.style = next.map(std::rc::Rc::new);
+            }
+            cached.used = true;
+        }
+        style.clone_from(&cached.style);
+    }
+
+    fn finish(&mut self) {
+        self.0.retain(|_, cached| std::mem::take(&mut cached.used));
+    }
+}
+
 /// A window's model and retained interaction state. No timers or event loop
 /// are required for headless tests.
 pub struct Session<M: App> {
@@ -671,6 +726,7 @@ pub struct Session<M: App> {
     viewports: Vec<crate::view::WheelTarget<M::Action>>,
     nodes: Vec<Node<M::Action>>,
     spare_nodes: Vec<Node<M::Action>>,
+    input_styles: InputStyles,
     positions: HashMap<Key, usize>,
     backgrounds: Vec<crate::Background>,
     scrolls: Option<Vec<crate::ScrollArea>>,
@@ -799,6 +855,7 @@ impl<M: App> Session<M> {
             scrolls,
             nodes: Vec::new(),
             spare_nodes: Vec::new(),
+            input_styles: InputStyles::default(),
             positions: HashMap::new(),
             backgrounds: Vec::new(),
             revision: 0,
@@ -1017,9 +1074,11 @@ impl<M: App> Session<M> {
             bounds,
             &mut backgrounds,
             scrolls.as_mut(),
-            None,
+            Default::default(),
             &mut viewports,
-            &mut |key, mut control, bounds, scroll| {
+            &mut |key, mut control, bounds, parent| {
+                let scroll = parent.scroll;
+                self.input_styles.apply(&mut control, parent.background, &self.model);
                 if let Control::List { rows, transfer, .. } = &mut control {
                     rows.inherit_checks(transfer.is_some(), || *checks.get_or_insert_with(|| {
                         self.model.theme().and_then(|theme| theme.checks)
@@ -1094,6 +1153,7 @@ impl<M: App> Session<M> {
                 });
             },
         );
+        self.input_styles.finish();
         self.scrolls = scrolls;
         self.viewports = viewports;
         self.backgrounds = backgrounds;

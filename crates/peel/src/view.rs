@@ -235,7 +235,7 @@ pub enum Control<A> {
         style: Option<Box<ControlStyle>>,
     },
     Editor {
-        style: Option<Box<ControlStyle>>,
+        style: Option<Rc<ControlStyle>>,
         name: String,
         value: String,
         change: fn(String) -> A,
@@ -258,7 +258,7 @@ pub enum Control<A> {
         blur: Option<Box<A>>,
         row_title: Option<(Key, u64)>,
         select_on_focus: bool,
-        style: Option<Box<ControlStyle>>,
+        style: Option<Rc<ControlStyle>>,
     },
     List {
         name: String,
@@ -374,16 +374,15 @@ impl<A> Control<A> {
 
     /// Explicit label for assistive technology, independent of the displayed text or placeholder.
     pub fn accessibility_label(&self) -> Option<&str> {
-        match self {
-            Self::Button { style, .. } | Self::Label { style, .. } | Self::Field { style, .. } => {
-                style
-                    .as_ref()?
-                    .accessibility_label
-                    .as_deref()
-                    .filter(|label| !label.is_empty())
-            }
+        let style = match self {
+            Self::Button { style, .. } | Self::Label { style, .. } => style.as_deref(),
+            Self::Field { style, .. } | Self::Editor { style, .. } => style.as_deref(),
             _ => None,
-        }
+        }?;
+        style
+            .accessibility_label
+            .as_deref()
+            .filter(|label| !label.is_empty())
     }
 
     pub fn name(&self) -> &str {
@@ -487,6 +486,12 @@ enum Kind<A> {
         children: Vec<View<A>>,
     },
     Leaf(Key, Control<A>),
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Placement {
+    pub scroll: Option<Key>,
+    pub background: Option<crate::Rgb>,
 }
 
 pub(crate) struct WheelTarget<A> {
@@ -977,18 +982,18 @@ impl<A> View<A> {
 
     /// Customize a label, button, document surface, field or editor.
     pub fn control_style(mut self, value: ControlStyle) -> Self {
-        let Kind::Leaf(
-            _,
-            Control::Label { style, .. }
-            | Control::Button { style, .. }
-            | Control::Document { style, .. }
-            | Control::Field { style, .. }
-            | Control::Editor { style, .. },
-        ) = &mut self.kind
-        else {
-            panic!("control_style requires a label, button, document, field or editor")
-        };
-        *style = Some(Box::new(value));
+        match &mut self.kind {
+            Kind::Leaf(
+                _,
+                Control::Label { style, .. }
+                | Control::Button { style, .. }
+                | Control::Document { style, .. },
+            ) => *style = Some(Box::new(value)),
+            Kind::Leaf(_, Control::Field { style, .. } | Control::Editor { style, .. }) => {
+                *style = Some(Rc::new(value))
+            }
+            _ => panic!("control_style requires a label, button, document, field or editor"),
+        }
         self
     }
 
@@ -1373,11 +1378,12 @@ impl<A> View<A> {
         bounds: Rect,
         backgrounds: &mut Vec<Background>,
         mut areas: Option<&mut Vec<ScrollArea>>,
-        mut scroll: Option<Key>,
+        mut parent: Placement,
         targets: &mut Vec<WheelTarget<A>>,
-        emit: &mut impl FnMut(Key, Control<A>, Rect, Option<Key>),
+        emit: &mut impl FnMut(Key, Control<A>, Rect, Placement),
     ) {
         let mut bounds = bounds;
+        let mut scroll = parent.scroll;
         if let (Some((key, height)), Some(areas), None) =
             (self.scroll, areas.as_deref_mut(), scroll)
         {
@@ -1398,7 +1404,9 @@ impl<A> View<A> {
                 ..Default::default()
             };
         }
+        parent.scroll = scroll;
         if let Some(color) = self.background {
+            parent.background = Some(color);
             backgrounds.push(Background {
                 scroll,
                 bounds: bounds.inset(self.background_inset.into()),
@@ -1468,7 +1476,7 @@ impl<A> View<A> {
                         frame,
                         backgrounds,
                         areas.as_deref_mut(),
-                        scroll,
+                        parent,
                         targets,
                         emit,
                     );
@@ -1491,7 +1499,7 @@ impl<A> View<A> {
                 } else {
                     area
                 };
-                emit(key, control, hit, scroll);
+                emit(key, control, hit, parent);
             }
             return;
         };
@@ -1557,7 +1565,7 @@ impl<A> View<A> {
                 frame,
                 backgrounds,
                 areas.as_deref_mut(),
-                scroll,
+                parent,
                 targets,
                 emit,
             );

@@ -54,7 +54,7 @@ pub(super) fn render(
         rect,
         &mut Vec::new(),
         None,
-        None,
+        Default::default(),
         &mut Vec::new(),
         &mut |_, control, b, _| {
             let Control::Label {

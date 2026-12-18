@@ -106,6 +106,10 @@ pub struct ControlStyle {
     /// Horizontal and vertical text padding in points for editors and documents.
     pub text_padding: Option<(u16, u16)>,
     pub fill: Option<Rgb>,
+    /// Text shown when an editable control has no value.
+    pub placeholder: Option<Rgb>,
+    /// Insertion point in an editable control.
+    pub caret: Option<Rgb>,
     /// A one-point outline on UIKit and on AppKit editors.
     pub border: Option<Rgb>,
     pub radius: u16,
@@ -115,6 +119,8 @@ pub struct ControlStyle {
     /// Without one the original colors are retained. Untinted button
     /// artwork scales to the title's point size.
     pub svg: Option<&'static [u8]>,
+    /// Keep a button image's original colors even when its caption is tinted.
+    pub preserve_svg_color: bool,
     /// Point size of a leading or standalone button image on AppKit.
     pub svg_size: Option<u16>,
     /// Extra points between a leading SVG and its button title on AppKit.

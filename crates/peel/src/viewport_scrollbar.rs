@@ -98,7 +98,7 @@ impl Bar {
         style: Scrollbar,
         target: &WheelTarget<A>,
         fills: &mut Vec<Background>,
-        emit: &mut impl FnMut(Key, Control<A>, Rect, Option<Key>),
+        emit: &mut impl FnMut(Key, Control<A>, Rect, super::Placement),
     ) -> Option<Self> {
         let area = target.bounds;
         let thumb = Thumb::layout(area.height, area.height, target.limit, target.offset)?;
@@ -134,7 +134,7 @@ impl Bar {
         if let Control::Button { range, .. } = &mut control {
             *range = Some(Box::new(ButtonGesture::Scrollbar));
         }
-        emit(key, control, track, None);
+        emit(key, control, track, super::Placement::default());
         Some(bar)
     }
 

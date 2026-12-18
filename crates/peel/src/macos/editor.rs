@@ -178,6 +178,8 @@ fn apply(editor: &NSTextView, selector: Sel, handler: CommandHandler) -> bool {
 struct Surface {
     text: Option<TextStyle>,
     fill: Option<crate::Rgb>,
+    caret: Option<crate::Rgb>,
+    placeholder: Option<crate::Rgb>,
     padding: Option<(u16, u16)>,
     radius: u16,
     border: Option<crate::Rgb>,
@@ -191,6 +193,7 @@ pub(super) struct Editor {
     pub id: Cell<Option<u64>>,
     default_text: TextStyle,
     default_fill: Option<crate::Rgb>,
+    default_hint: Option<crate::Rgb>,
     surface: Cell<Surface>,
 }
 
@@ -239,6 +242,7 @@ impl Editor {
             id: Cell::new(None),
             default_text: theme.map(|t| t.body).unwrap_or_default(),
             default_fill: theme.map(|t| t.surface),
+            default_hint: theme.and_then(|t| t.secondary.foreground),
             surface: Cell::default(),
         }
     }
@@ -250,6 +254,8 @@ impl Editor {
         let next = Surface {
             text: style.map(|s| s.text),
             fill: style.and_then(|s| s.fill).or(self.default_fill),
+            caret: style.and_then(|s| s.caret),
+            placeholder: style.and_then(|s| s.placeholder).or(self.default_hint),
             padding,
             radius,
             border,
@@ -277,7 +283,19 @@ impl Editor {
                 .or(self.default_text.foreground)
                 .map_or_else(NSColor::textColor, style::color);
             self.view.setTextColor(Some(&ink));
-            self.view.setInsertionPointColor(Some(&ink));
+        }
+        if previous.caret != next.caret || previous.text != next.text {
+            let caret = next
+                .caret
+                .map(style::color)
+                .or_else(|| self.view.textColor());
+            self.view.setInsertionPointColor(caret.as_deref());
+        }
+        if previous.placeholder != next.placeholder {
+            let ink = next
+                .placeholder
+                .map_or_else(NSColor::placeholderTextColor, style::color);
+            self.hint.setTextColor(Some(&ink));
         }
         // SAFETY: The editor owns the text container and uses it on the UI thread.
         if let Some(container) = unsafe { self.view.textContainer() } {

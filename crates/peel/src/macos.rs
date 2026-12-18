@@ -485,6 +485,7 @@ fn paint_fills(fills: &[crate::Background], height: f64) {
 }
 
 struct TargetState {
+    field_caret: std::cell::Cell<Option<crate::Rgb>>,
     transfer: std::cell::Cell<bool>,
     press: std::cell::Cell<Option<Input>>,
     theme: Option<Theme>,
@@ -537,6 +538,12 @@ define_class!(
     }
     // SAFETY: Each control retains a matching target through its Mounted value.
     unsafe impl NSControlTextEditingDelegate for Target {
+        #[unsafe(method(controlTextDidBeginEditing:))]
+        fn begin(&self, note: &NSNotification) {
+            if let Some(field) = note.object().and_then(|o| o.downcast::<NSTextField>().ok()) {
+                self.sync_caret(&field);
+            }
+        }
         #[unsafe(method(controlTextDidEndEditing:))]
         fn blur(&self, _: &NSNotification) {
             send(Event::Input(self.ivars().key, Input::Blur));
@@ -667,6 +674,7 @@ impl Target {
     }
     fn make(mtm: MainThreadMarker, key: Key, theme: Option<Theme>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(TargetState {
+            field_caret: Default::default(),
             theme,
             key,
             rows: RefCell::default(),
@@ -678,6 +686,21 @@ impl Target {
         // SAFETY: The superclass initializer takes no arguments.
         unsafe { msg_send![super(this), init] }
     }
+    fn sync_caret(&self, field: &NSTextField) {
+        if let Some(editor) = field
+            .currentEditor()
+            .and_then(|v| v.downcast::<NSTextView>().ok())
+        {
+            let color = self
+                .ivars()
+                .field_caret
+                .get()
+                .map(style::color)
+                .or_else(|| field.textColor());
+            editor.setInsertionPointColor(color.as_deref());
+        }
+    }
+
     fn id_at(&self, index: isize) -> Option<u64> {
         self.ivars()
             .rows
@@ -702,7 +725,11 @@ enum Widget {
     Button(Retained<NSButton>),
     #[cfg(feature = "reference-appkit")]
     Drawn(Retained<drawn::Surface>),
-    Field(Retained<NSTextField>, Option<Retained<NSView>>),
+    Field(
+        Retained<NSTextField>,
+        Option<Retained<NSView>>,
+        std::cell::RefCell<Option<Rc<crate::ControlStyle>>>,
+    ),
     List(Retained<NSScrollView>, Retained<NSTableView>),
 }
 
@@ -819,11 +846,11 @@ impl Mounted {
                     frame.setWantsLayer(true);
                     field.setBezeled(false);
                     field.setDrawsBackground(false);
-                    field.setFocusRingType(NSFocusRingType::None);
+                    field.setFocusRingType(NSFocusRingType::Exterior);
                     frame.addSubview(&field);
                     frame
                 });
-                Widget::Field(field, frame)
+                Widget::Field(field, frame, Default::default())
             }
             Role::List => {
                 let scroll = NSScrollView::new(mtm);
@@ -862,7 +889,7 @@ impl Mounted {
             let surface = style::color(theme.surface);
             match &widget {
                 Widget::Button(button) => button.setFont(Some(&font)),
-                Widget::Field(field, _) => {
+                Widget::Field(field, _, _) => {
                     field.setFont(Some(&font));
                     field.setBackgroundColor(Some(&surface));
                     if let Some(ink) = theme.body.foreground {
@@ -960,14 +987,14 @@ impl Mounted {
             #[cfg(feature = "reference-appkit")]
             Widget::Drawn(v) => v,
             Widget::Image(v) => v,
-            Widget::Field(_, Some(frame)) => frame,
-            Widget::Field(v, None) | Widget::Label(v) => v,
+            Widget::Field(_, Some(frame), _) => frame,
+            Widget::Field(v, None, _) | Widget::Label(v) => v,
             Widget::List(v, _) => v,
         }
     }
     fn responder(&self) -> &NSView {
         match &self.widget {
-            Widget::Field(field, _) => field,
+            Widget::Field(field, _, _) => field,
             Widget::List(_, table) => table,
             Widget::Editor(e) => &e.view,
             Widget::Document(d) => &d.view,
@@ -984,7 +1011,7 @@ impl Mounted {
         }
         let responder: &NSResponder = self.responder();
         first == Some(responder)
-            || matches!(&self.widget, Widget::Field(field, _) if field.currentEditor().is_some())
+            || matches!(&self.widget, Widget::Field(field, _, _) if field.currentEditor().is_some())
     }
 
     fn select(
@@ -1195,7 +1222,7 @@ impl Mounted {
                 } else {
                     hints.as_ref().and_then(|style| {
                         let bytes = style.svg?;
-                        let template = style.text.foreground.is_some();
+                        let template = style.text.foreground.is_some() && !style.preserve_svg_color;
                         let size =
                             style
                                 .svg_size
@@ -1294,7 +1321,7 @@ impl Mounted {
                 widget.setEnabled(*enabled);
             }
             (
-                Widget::Field(widget, wrapper),
+                Widget::Field(widget, wrapper, applied),
                 Control::Field {
                     value,
                     plain,
@@ -1302,38 +1329,65 @@ impl Mounted {
                     ..
                 },
             ) => {
+                let restyle = *applied.borrow() != *hints;
+                if restyle {
+                    applied.borrow_mut().clone_from(hints);
+                    let text = hints
+                        .as_ref()
+                        .map(|s| s.text)
+                        .or_else(|| theme.map(|t| t.body))
+                        .unwrap_or_default();
+                    widget.setFont(Some(&style::font(text)));
+                    let ink = text
+                        .foreground
+                        .or_else(|| theme.and_then(|t| t.body.foreground))
+                        .map_or_else(NSColor::textColor, style::color);
+                    widget.setTextColor(Some(&ink));
+                    self.target
+                        .ivars()
+                        .field_caret
+                        .set(hints.as_ref().and_then(|s| s.caret));
+                    self.target.sync_caret(widget);
+                }
                 if let (Some(style), Some(wrapper)) = (hints, wrapper) {
-                    let (x, y) = style.text_padding.unwrap_or_default();
-                    let (x, y) = (f64::from(x), f64::from(y));
-                    let inner = NSRect::new(
-                        NSPoint::new(x, y),
-                        NSSize::new(
-                            (frame.size.width - 2. * x).max(0.),
-                            (frame.size.height - 2. * y).max(0.),
-                        ),
-                    );
-                    if widget.frame() != inner {
-                        widget.setFrame(inner);
-                    }
-                    if let Some(layer) = wrapper.layer() {
-                        let fill = style.fill.map(|color| style::color(color).CGColor());
-                        layer.setBackgroundColor(fill.as_deref());
-                        layer.setCornerRadius(style.radius.into());
-                        layer.setMasksToBounds(style.radius != 0);
-                        layer.setBorderWidth(if style.border.is_some() { 1. } else { 0. });
-                        if let Some(stroke) = style.border {
-                            layer.setBorderColor(Some(&style::color(stroke).CGColor()));
+                    if restyle || resized {
+                        let (x, y) = style.text_padding.unwrap_or_default();
+                        let (x, y) = (f64::from(x), f64::from(y));
+                        let y = y.min(
+                            ((frame.size.height - widget.intrinsicContentSize().height) / 2.)
+                                .max(0.),
+                        );
+                        let inner = NSRect::new(
+                            NSPoint::new(x, y),
+                            NSSize::new(
+                                (frame.size.width - 2. * x).max(0.),
+                                (frame.size.height - 2. * y).max(0.),
+                            ),
+                        );
+                        if widget.frame() != inner {
+                            widget.setFrame(inner);
+                        }
+                        if let Some(layer) = wrapper.layer() {
+                            let fill = style.fill.map(|color| style::color(color).CGColor());
+                            layer.setBackgroundColor(fill.as_deref());
+                            layer.setCornerRadius(style.radius.into());
+                            layer.setMasksToBounds(style.radius != 0);
+                            layer.setBorderWidth(if style.border.is_some() { 1. } else { 0. });
+                            if let Some(stroke) = style.border {
+                                layer.setBorderColor(Some(&style::color(stroke).CGColor()));
+                            }
                         }
                     }
                 } else if widget.isBezeled() == *plain {
                     widget.setBezeled(!*plain);
                     widget.setDrawsBackground(!*plain);
                 }
-                if widget.placeholderString().as_deref() != Some(&*name) {
-                    if let Some(ink) = theme
-                        .and_then(|t| t.secondary.foreground)
-                        .filter(|_| *plain)
-                    {
+                if restyle || widget.placeholderString().as_deref() != Some(&*name) {
+                    if let Some(ink) = hints.as_ref().and_then(|s| s.placeholder).or_else(|| {
+                        theme
+                            .and_then(|t| t.secondary.foreground)
+                            .filter(|_| *plain)
+                    }) {
                         use objc2::AnyThread;
                         use objc2_foundation::{NSMutableAttributedString, NSRange};
                         let hint = NSMutableAttributedString::initWithString(
@@ -1846,7 +1900,7 @@ impl<M: App> Host<M> {
                             mounted.role == Role::Canvas
                                 && matches!(widget, Widget::Drawing(_)) == drawing.is_some()
                         }
-                        (Widget::Field(_, wrapper), Control::Field { .. }) => {
+                        (Widget::Field(_, wrapper, _), Control::Field { .. }) => {
                             wrapper.is_some() == framed_field(&node.control)
                         }
                         (Widget::Editor(e), Control::Editor { document_id, .. }) => {
@@ -1975,7 +2029,8 @@ impl<M: App> Host<M> {
                     }
                 }
             }
-            if let Widget::Field(field, _) = &control.widget {
+            if let Widget::Field(field, _, _) = &control.widget {
+                control.target.sync_caret(field);
                 if matches!(
                     focus
                         .and_then(|k| self.ui.node(k))

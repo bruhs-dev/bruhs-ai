@@ -78,7 +78,7 @@ pub(super) fn render(
         },
         &mut fills,
         None,
-        None,
+        Default::default(),
         &mut Vec::new(),
         &mut |_, control, b, _| {
             let Control::Label {

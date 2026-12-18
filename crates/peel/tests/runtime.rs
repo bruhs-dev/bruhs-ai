@@ -2351,3 +2351,52 @@ fn editor_selection_validates_utf8_ranges_and_external_edits() {
     change.selection = 1..3;
     assert!(!change.transforms("🍊 rs", "🍊 Rust"));
 }
+
+#[test]
+fn input_style_is_shared_and_preserves_explicit_and_plain_fields() {
+    struct Form(u8);
+
+    impl App for Form {
+        type Action = u8;
+        fn view(&self) -> View<u8> {
+            column([
+                input("name", "Name", "", |_| 0),
+                input("email", "Email", "", |_| 0),
+                editor("note", "Notes", 1, "", |_| 0),
+                column([input("panel", "Panel", "", |_| 0)]).background(Rgb(1, 2, 3)),
+                input("query", "Search", "", |_| 0).plain_field(),
+                input("forced", "Fixed", "", |_| 0).control_style(ControlStyle {
+                    fill: Some(Rgb(2, 3, 4)),
+                    ..Default::default()
+                }),
+            ])
+        }
+        fn input_style(&self, multiline: bool, background: Option<Rgb>) -> Option<ControlStyle> {
+            Some(ControlStyle {
+                fill: Some(background.unwrap_or(Rgb(self.0, u8::from(multiline), 0))),
+                ..Default::default()
+            })
+        }
+        fn update(&mut self, value: u8, _: &mut Context<u8>) {
+            self.0 = value;
+        }
+    }
+
+    let mut ui = Session::new(Form(42), 500., 400.);
+    let style = |ui: &Session<Form>, key| match &ui.node(key).unwrap().control {
+        Control::Field { style, .. } | Control::Editor { style, .. } => style.clone(),
+        _ => unreachable!(),
+    };
+    let name = style(&ui, "name").unwrap();
+    assert_eq!(name.fill, Some(Rgb(42, 0, 0)));
+    assert!(std::rc::Rc::ptr_eq(&name, &style(&ui, "email").unwrap()));
+    assert_eq!(style(&ui, "note").unwrap().fill, Some(Rgb(42, 1, 0)));
+    assert_eq!(style(&ui, "panel").unwrap().fill, Some(Rgb(1, 2, 3)));
+    ui.resize(550., 410.);
+    assert!(std::rc::Rc::ptr_eq(&name, &style(&ui, "name").unwrap()));
+    ui.dispatch(7);
+    assert_eq!(style(&ui, "name").unwrap().fill, Some(Rgb(7, 0, 0)));
+    assert_eq!(style(&ui, "note").unwrap().fill, Some(Rgb(7, 1, 0)));
+    assert_eq!(style(&ui, "forced").unwrap().fill, Some(Rgb(2, 3, 4)));
+    assert!(style(&ui, "query").is_none());
+}
