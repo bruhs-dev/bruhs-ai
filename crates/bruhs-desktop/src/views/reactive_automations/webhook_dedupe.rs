@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) struct DedupeFields {
     pub(super) replay: Entity<InputState>,
-    pub(super) coalesce: Entity<InputState>,
+    pub(super) collapse: Entity<InputState>,
     pub(super) seconds: Entity<InputState>,
 }
 
@@ -18,10 +18,10 @@ impl DedupeFields {
         };
         Self {
             replay: input(&saved.replay_key, "{{headers.delivery-id}}"),
-            coalesce: input(&saved.coalesce_key, "{{body.id}}"),
+            collapse: input(&saved.collapse_key, "{{body.id}}"),
             seconds: input(
                 &saved
-                    .coalesce_window_seconds
+                    .collapse_wait_seconds
                     .map(|n| n.to_string())
                     .unwrap_or_default(),
                 "120",
@@ -34,22 +34,37 @@ impl DedupeFields {
         let seconds = text.trim();
         let fields = WebhookDedupe {
             replay_key: value(&self.replay, cx).trim().into(),
-            coalesce_key: value(&self.coalesce, cx).trim().into(),
-            coalesce_window_seconds: (!seconds.is_empty())
+            collapse_key: value(&self.collapse, cx).trim().into(),
+            collapse_wait_seconds: (!seconds.is_empty())
                 .then(|| seconds.parse::<u32>())
                 .transpose()
-                .map_err(|_| BATCH_WAIT_ERROR)?,
+                .map_err(|_| COLLAPSE_WAIT_ERROR)?,
         };
         fields.validate()?;
         Ok(fields)
     }
 
     pub(super) fn render(&self, disabled: bool) -> Div {
-        div().flex().flex_col().gap_2()
-            .child(field("Run-once key",&self.replay,false,disabled))
-            .child(muted(format!("Bruhs skips a request when its run-once key matches one it accepted in the last {RUN_ONCE_DAYS} days. A sender’s delivery ID, such as {{{{headers.delivery-id}}}}, works well.")))
-            .child(field("Batch key",&self.coalesce,false,disabled))
-            .child(field("Batch wait (seconds)",&self.seconds,false,disabled))
-            .child(muted(format!("The first request with a new batch key starts the wait. When it ends, Bruhs runs only the newest request with that key. Choose {BATCH_WAIT_MIN_SECONDS} to {BATCH_WAIT_MAX_SECONDS} seconds, or leave it empty for {DEFAULT_BATCH_WAIT_SECONDS}. Requests whose key comes out empty run right away.")))
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(field(RUN_ONCE_LABEL, &self.replay, false, disabled))
+            .child(muted(run_once_help()))
+            .child(field(COLLAPSE_KEY_LABEL, &self.collapse, false, disabled))
+            .child(field(COLLAPSE_WAIT_LABEL, &self.seconds, false, disabled))
+            .child(muted(collapse_help()))
     }
+}
+
+pub(super) const RUN_ONCE_LABEL: &str = "Run-once key";
+pub(super) const COLLAPSE_KEY_LABEL: &str = "Collapse key";
+pub(super) const COLLAPSE_WAIT_LABEL: &str = "Collapse wait (seconds)";
+
+fn run_once_help() -> String {
+    format!("Bruhs skips a request when its run-once key matches one it accepted in the last {RUN_ONCE_DAYS} days. A sender’s delivery ID, such as {{{{headers.delivery-id}}}}, works well.")
+}
+
+fn collapse_help() -> String {
+    format!("The first request with a new collapse key starts the wait. Each newer request with that key replaces the waiting one, and when the wait ends Bruhs runs only the newest. Choose {COLLAPSE_WAIT_MIN_SECONDS} to {COLLAPSE_WAIT_MAX_SECONDS} seconds, or leave it empty for {DEFAULT_COLLAPSE_WAIT_SECONDS}. Requests whose key comes out empty run right away.")
 }

@@ -672,7 +672,7 @@ fn validate_task_options(
     }
     if !subscription.webhook_dedupe.is_empty() && *kind != SourceKind::Webhook {
         return Err(ReactiveError::Invalid(
-            "Run-once and batch keys only work with webhook triggers.".into(),
+            "Run-once and collapse keys only work with webhook triggers.".into(),
         ));
     }
     if let Some(prompt) = &subscription.webhook_prompt {
@@ -2068,7 +2068,7 @@ pub(super) fn publish_with_metadata(
         };
         if let Some(receipt) = &mut receipt {
             if let Some(key) = webhook_key_hash(
-                &subscription.webhook_dedupe.coalesce_key,
+                &subscription.webhook_dedupe.collapse_key,
                 &event.payload,
                 metadata,
             ) {

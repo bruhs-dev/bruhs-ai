@@ -265,6 +265,11 @@ impl ReactiveAutomations {
                                 )
                             }),
                     )
+                    .when(detail.summary.outcome == WebhookOutcome::Coalesced, |el| {
+                        el.child(muted(
+                            "This request took the place of one still waiting. Only the newest waiting request runs, so a newer one replaces this one too.",
+                        ))
+                    })
                     .when_some(detail.error.as_ref(), |el, error| {
                         el.child(muted(error.clone()).when(
                             matches!(
@@ -284,7 +289,7 @@ impl ReactiveAutomations {
                         },
                         detail.prompt.as_deref().unwrap_or(
                             if detail.summary.outcome == WebhookOutcome::WindowOpened {
-                                "Bruhs waits for the window to close before scheduling the run."
+                                "When the collapse wait ends, Bruhs runs the newest request with this key."
                             } else {
                                 "This delivery has no recorded prompt."
                             },

@@ -26,6 +26,45 @@ fn field(name: &str, body: &Value, request: &WebhookMetadata) -> Option<String> 
     Some(value)
 }
 
+/// Placeholders in a webhook prompt template that select a field Bruhs masks.
+///
+/// A body path is masked when any of its field names is a credential name
+/// (see [`sensitive_webhook_field`]), and a header or query placeholder when
+/// its name is. Each of these renders as `[redacted]`, so the editor warns the
+/// owner. Whole `{{body}}`, `{{headers}}`, `{{query}}` and `{{request}}`
+/// placeholders are not listed: they mask only the credential fields inside.
+pub fn masked_placeholders(template: &str) -> Vec<String> {
+    let mut masked = Vec::new();
+    let mut rest = template;
+    while let Some((_, tail)) = rest.split_once("{{") {
+        let Some(end) = tail.find(['{', '}']) else {
+            break;
+        };
+        let Some(next) = tail[end..].strip_prefix("}}") else {
+            rest = tail;
+            continue;
+        };
+        rest = next;
+        let name = tail[..end].trim();
+        let mut path = name.split('.');
+        let selects_secret = match path.next() {
+            Some("body") => path.any(|part| {
+                let key = part.strip_suffix("[]").unwrap_or(part);
+                !key.is_empty() && sensitive_webhook_field(key)
+            }),
+            Some("headers" | "query") => {
+                let field = name.split_once('.').map_or("", |(_, field)| field);
+                !field.is_empty() && sensitive_webhook_field(field)
+            }
+            _ => false,
+        };
+        if selects_secret && !masked.iter().any(|seen| seen == name) {
+            masked.push(name.to_owned());
+        }
+    }
+    masked
+}
+
 /// Expand owner placeholders once and place external values in a separate JSON array.
 pub fn render_webhook_prompt(
     template: &str,
@@ -118,6 +157,25 @@ mod tests {
             assert!(!prompt.contains(['\r', '\u{202e}', '\u{2029}', '@']));
             assert!(prompt.contains("Réunion 👩‍🏫"));
         }
+    }
+
+    #[test]
+    fn templates_that_select_a_masked_field_are_listed_once() {
+        assert_eq!(
+            masked_placeholders(
+                "Use {{body.access_token}} {{ headers.X-Api-Key }} {{query.password}} \
+                 {{body.items[].refreshToken}} {{body.access_token}} {{body.usage.input_tokens}} \
+                 {{body}} {{headers}} {{request}} {{headers.x-team}} {{body.tokens_used}}"
+            ),
+            [
+                "body.access_token",
+                "headers.X-Api-Key",
+                "query.password",
+                "body.items[].refreshToken",
+            ]
+        );
+        assert!(masked_placeholders(DEFAULT_WEBHOOK_PROMPT).is_empty());
+        assert!(masked_placeholders("Leave {{body.token").is_empty());
     }
 
     fn values(rendered: &RenderedWebhookPrompt) -> Value {

@@ -246,8 +246,29 @@ pub(super) fn with_agent_fields(
     Ok(agent)
 }
 
-fn webhook_prompt_help() -> Div {
-    muted("Choose a field with {{body.action}}, {{headers.name}} or {{query.name}}. Use {{body}} for the body or {{request}} for the request. Bruhs puts values in a separate numbered list and masks recognized credentials. Avoid including other private data.")
+fn webhook_prompt_help(template: &str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(muted("Choose a field with {{body.action}}, {{headers.name}} or {{query.name}}. Use {{body}} for the body or {{request}} for the request. Bruhs puts values in a separate numbered list and masks recognized credentials. Avoid including other private data."))
+        .children(masked_field_notice(template).map(|notice| {
+            muted(notice)
+                .debug_selector(|| "webhook-prompt-masked-fields".into())
+                .text_color(theme::durian_300())
+        }))
+}
+
+fn masked_field_notice(template: &str) -> Option<String> {
+    let fields: Vec<String> = masked_placeholders(template)
+        .iter()
+        .map(|field| format!("{{{{{field}}}}}"))
+        .collect();
+    Some(match fields.as_slice() {
+        [] => return None,
+        [one] => format!("Bruhs replaces {one} with [redacted] in the prompt because its name marks a credential, such as a token, secret or password. The agent never sees that value."),
+        many => format!("Bruhs replaces {} with [redacted] in the prompt because their names mark credentials, such as tokens, secrets or passwords. The agent never sees those values.", many.join(", ")),
+    })
 }
 
 impl ReactiveAutomations {
@@ -262,7 +283,7 @@ impl ReactiveAutomations {
             return body;
         }
         if editor.webhook_prompt.is_some() {
-            return body.child(webhook_prompt_help());
+            return body.child(webhook_prompt_help(&value(editor.task_prompt(), cx)));
         }
         body.child(
             control(
@@ -688,7 +709,7 @@ impl ReactiveAutomations {
             if let Some(prompt) = &editor.webhook_prompt {
                 body = body
                     .child(field("Webhook prompt", prompt, true, self.busy))
-                    .child(webhook_prompt_help());
+                    .child(webhook_prompt_help(&value(prompt, cx)));
             }
         }
         if editor.scheduled_form {
@@ -1448,17 +1469,20 @@ fn review_fields_with(
     }
     let dedupe = &setup.subscription.webhook_dedupe;
     if !dedupe.replay_key.is_empty() {
-        fields.push(("Run-once key", dedupe.replay_key.clone()));
+        fields.push((webhook_dedupe::RUN_ONCE_LABEL, dedupe.replay_key.clone()));
     }
-    if !dedupe.coalesce_key.is_empty() {
-        fields.push(("Batch key", dedupe.coalesce_key.clone()));
+    if !dedupe.collapse_key.is_empty() {
         fields.push((
-            "Batch wait",
+            webhook_dedupe::COLLAPSE_KEY_LABEL,
+            dedupe.collapse_key.clone(),
+        ));
+        fields.push((
+            "Collapse wait",
             format!(
                 "{} seconds",
                 dedupe
-                    .coalesce_window_seconds
-                    .unwrap_or(DEFAULT_BATCH_WAIT_SECONDS)
+                    .collapse_wait_seconds
+                    .unwrap_or(DEFAULT_COLLAPSE_WAIT_SECONDS)
             ),
         ));
     }
@@ -1631,6 +1655,27 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_template_that_selects_a_masked_field_says_it_will_read_redacted() {
+        assert_eq!(
+            super::masked_field_notice("Use {{body.usage.input_tokens}}"),
+            None
+        );
+        assert_eq!(
+            super::masked_field_notice("Use {{body.access_token}}").as_deref(),
+            Some("Bruhs replaces {{body.access_token}} with [redacted] in the prompt because its name marks a credential, such as a token, secret or password. The agent never sees that value.")
+        );
+        let many =
+            super::masked_field_notice("{{headers.Authorization}} {{query.api_key}}").unwrap();
+        assert!(
+            many.starts_with(
+                "Bruhs replaces {{headers.Authorization}}, {{query.api_key}} with [redacted]"
+            ),
+            "{many}"
+        );
+        assert!(!many.contains(['•', '·']));
+    }
+
     #[gpui::test]
     fn scheduled_webhook_form_keeps_selected_filter_and_thread_mode(cx: &mut gpui::TestAppContext) {
         use super::{TaskConversation, WebhookFilter, WebhookTest};
@@ -1675,7 +1720,7 @@ mod tests {
                 .update(cx, |input, cx| input.set_value("/tmp", window, cx));
             for (input, text) in [
                 (&editor.dedupe.replay, "{{headers.delivery-id}}"),
-                (&editor.dedupe.coalesce, "{{body.id}}"),
+                (&editor.dedupe.collapse, "{{body.id}}"),
                 (&editor.dedupe.seconds, "3601"),
             ] {
                 input.update(cx, |input, cx| input.set_value(text, window, cx));
@@ -1689,7 +1734,7 @@ mod tests {
                 .seconds
                 .update(cx, |input, cx| input.set_value("2.5", window, cx));
             let message = editor.build(None, None, cx).unwrap_err();
-            assert_eq!(message, bruhs_models::reactive::BATCH_WAIT_ERROR);
+            assert_eq!(message, bruhs_models::reactive::COLLAPSE_WAIT_ERROR);
             editor
                 .dedupe
                 .seconds
@@ -1705,6 +1750,22 @@ mod tests {
             ));
         });
         cx.run_until_parked();
+        assert!(cx.debug_bounds("webhook-prompt-masked-fields").is_none());
+        let set_prompt = |text: &'static str, cx: &mut gpui::VisualTestContext| {
+            panel.update_in(cx, |panel, window, cx| {
+                let Some(Editor::Automation(editor)) = &mut panel.editor else {
+                    panic!("expected the task editor")
+                };
+                editor
+                    .task_prompt()
+                    .update(cx, |input, cx| input.set_value(text, window, cx));
+            });
+            cx.run_until_parked();
+        };
+        set_prompt("Summarize {{body.issue}} with {{body.access_token}}.", cx);
+        assert!(cx.debug_bounds("webhook-prompt-masked-fields").is_some());
+        set_prompt("Summarize {{body.issue}}.", cx);
+        assert!(cx.debug_bounds("webhook-prompt-masked-fields").is_none());
         for selector in [
             "task-webhook-signature",
             "task-signature-encoding",
@@ -1783,6 +1844,8 @@ mod tests {
             assert_eq!(policy.max_delivery_age_minutes, Some(15));
             let fields = review_fields(&reviewed, AccessLevel::ReadOnly);
             assert!(fields.contains(&("Maximum delivery age", "15 minutes".into())));
+            assert!(fields.contains(&("Collapse key", "{{body.id}}".into())));
+            assert!(fields.contains(&("Collapse wait", "30 seconds".into())));
             assert!(fields.contains(&("Task workspace", "Shared project folder".into())));
             assert_eq!(
                 policy.signature.as_ref().unwrap().encoding,
@@ -1795,8 +1858,8 @@ mod tests {
                 reviewed.subscription.webhook_dedupe,
                 super::WebhookDedupe {
                     replay_key: "{{headers.delivery-id}}".into(),
-                    coalesce_key: "{{body.id}}".into(),
-                    coalesce_window_seconds: Some(30),
+                    collapse_key: "{{body.id}}".into(),
+                    collapse_wait_seconds: Some(30),
                 }
             );
             assert_eq!(

@@ -1,6 +1,10 @@
 //! Durable replay identities and coalescing windows are scoped to a subscription.
 use super::*;
 
+const CURRENT_FRAMING: i64 = 1;
+
+const OLDER_FRAMING_REASON: &str = "An earlier version of Bruhs held this request before it framed webhook data apart from your instructions and masked credentials. Bruhs doesn't keep the original headers or query, so it rebuilt the prompt from the saved body and needs you to review it before it runs.";
+
 pub(super) fn initialize(db: &Connection) -> Result<(), ReactiveError> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS webhook_replay(
         task TEXT NOT NULL, key BLOB NOT NULL, expires INTEGER NOT NULL, window_delivery TEXT, PRIMARY KEY(task,key));
@@ -14,6 +18,9 @@ pub(super) fn initialize(db: &Connection) -> Result<(), ReactiveError> {
         DELETE FROM webhook_replay WHERE task=OLD.id; DELETE FROM webhook_windows WHERE task=OLD.id; END;")?;
     if !db.column_exists(None, "webhook_windows", "prompt")? {
         db.execute("ALTER TABLE webhook_windows ADD COLUMN prompt TEXT", [])?;
+    }
+    if !db.column_exists(None, "webhook_windows", "framing")? {
+        db.execute("ALTER TABLE webhook_windows ADD COLUMN framing INTEGER", [])?;
     }
     if !db.column_exists(None, "webhook_replay", "window_delivery")? {
         db.execute(
@@ -74,8 +81,8 @@ pub(super) fn hold(
         .optional()?;
     if let Some(first) = first {
         db.execute(
-            "UPDATE webhook_windows SET event_id=?1,prompt=?4 WHERE task=?2 AND delivery=?3",
-            params![event.id, task.id, first, prompt],
+            "UPDATE webhook_windows SET event_id=?1,prompt=?4,framing=?5 WHERE task=?2 AND delivery=?3",
+            params![event.id, task.id, first, prompt, CURRENT_FRAMING],
         )?;
         receipt.record(db, task, WebhookOutcome::Coalesced, None)?;
         receipt.replace_open_preview(db, &task.id, &first)?;
@@ -84,11 +91,11 @@ pub(super) fn hold(
         queue_capacity(db)?;
         let window = i64::from(
             task.webhook_dedupe
-                .coalesce_window_seconds
-                .unwrap_or(DEFAULT_BATCH_WAIT_SECONDS),
+                .collapse_wait_seconds
+                .unwrap_or(DEFAULT_COLLAPSE_WAIT_SECONDS),
         );
-        db.execute("INSERT INTO webhook_windows(task,agent_id,key,due,delivery,event_id,prompt) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-            params![task.id,task.agent_id,key,now + 1000*window,receipt.id(),event.id,prompt])?;
+        db.execute("INSERT INTO webhook_windows(task,agent_id,key,due,delivery,event_id,prompt,framing) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![task.id,task.agent_id,key,now + 1000*window,receipt.id(),event.id,prompt,CURRENT_FRAMING])?;
         receipt.record(db, task, WebhookOutcome::WindowOpened, None)?;
         Ok(receipt.id().to_owned())
     }
@@ -160,7 +167,7 @@ pub(super) fn cancel(
 pub(in crate::reactive) fn flush_due(db: &mut Connection) -> Result<usize, ReactiveError> {
     transaction(db, |db| {
         let mut query = db.prepare(
-            "SELECT task,delivery,event_id,prompt FROM webhook_windows WHERE due<=?1 ORDER BY due,rowid",
+            "SELECT task,delivery,event_id,prompt,framing FROM webhook_windows WHERE due<=?1 ORDER BY due,rowid",
         )?;
         let rows = query
             .query_map([EpochMs::now().as_millis()], |r| {
@@ -169,39 +176,57 @@ pub(in crate::reactive) fn flush_due(db: &mut Connection) -> Result<usize, React
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let count = rows.len();
-        for (task, delivery, event_id, prompt) in rows {
+        for (task, delivery, event_id, prompt, framing) in rows {
             let sub: Subscription = required(db, "reactive_subscriptions", &task, "task")?;
             let agent: ReactiveAgent = required(db, "reactive_agents", &sub.agent_id, "agent")?;
             let event: ReactiveEvent = required(db, "reactive_events", &event_id, "webhook event")?;
-            let status = if sub.auto_run {
+            let older_framing = prompt.is_some() && framing != Some(CURRENT_FRAMING);
+            let status = if sub.auto_run && !older_framing {
                 RunStatus::Queued
             } else {
                 RunStatus::AwaitingReview
             };
-            let prompt = match prompt {
+            let prompt = match prompt.filter(|_| !older_framing) {
                 Some(prompt) => prompt,
                 None => {
                     let mut payload = event.payload.clone();
                     webhook_deliveries::redact_json(&mut payload);
-                    event_prompt(&sub.source_id, &sub.instructions, &encode(&payload)?)
+                    let rebuilt = older_framing
+                        .then(|| {
+                            webhook_deliveries::task_prompt(
+                                &sub,
+                                &payload,
+                                &WebhookMetadata::default(),
+                                None,
+                            )
+                            .ok()
+                        })
+                        .flatten();
+                    match rebuilt {
+                        Some(rendered) => rendered.text,
+                        None => event_prompt(&sub.source_id, &sub.instructions, &encode(&payload)?),
+                    }
                 }
             };
             let mut run = new_run(db, &agent, prompt, Some(&event), Some(&sub), status, 0)?;
             run.trigger = Some(RunTrigger::WebhookWindow);
+            let note = older_framing.then_some(OLDER_FRAMING_REASON);
+            run.error = note.map(str::to_owned);
             let (outcome, reason) = match check_run_enabled(db, &run) {
                 Ok(()) => {
                     save_run(db, &run)?;
                     (
-                        if sub.auto_run {
+                        if status == RunStatus::Queued {
                             WebhookOutcome::Queued
                         } else {
                             WebhookOutcome::AwaitingReview
                         },
-                        None,
+                        note.map(str::to_owned),
                     )
                 }
                 Err(ReactiveError::Conflict(message)) => (WebhookOutcome::Rejected, Some(message)),

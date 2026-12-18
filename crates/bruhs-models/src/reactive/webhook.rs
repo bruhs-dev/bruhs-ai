@@ -80,24 +80,86 @@ impl WebhookMetadata {
     }
 }
 
+/// Whether a header, query or body field name marks a credential whose value
+/// Bruhs masks before an agent or the delivery history sees it.
+///
+/// The name is split into words at `_`, `-`, `.`, spaces and camelCase or digit
+/// boundaries. It is masked when a word is a credential word (`token`,
+/// `secret`, `password`, `passwd`, `authorization`, `cookie`, `signature`,
+/// `credential`, `apikey`, `privatekey`, `sessionid` or `auth`), when a word
+/// ends in one of the longer ones, such as `accesstoken` or `clientsecret`, or
+/// when two words spell one, such as `api_key`, `private_key` or `session_id`.
+/// The whole names `key` and `session` are masked too. A plural count such as
+/// `input_tokens` or `tokens_used` stays visible.
 pub fn sensitive_webhook_field(name: &str) -> bool {
-    let normalized = name.to_ascii_lowercase().replace(['-', '_', '.'], "");
-    [
-        "authorization",
-        "cookie",
+    const WORDS: [&str; 12] = [
         "token",
-        "apikey",
+        "secret",
         "password",
         "passwd",
-        "secret",
+        "authorization",
+        "cookie",
         "signature",
         "credential",
+        "apikey",
         "privatekey",
         "sessionid",
-    ]
-    .iter()
-    .any(|key| normalized.contains(key))
-        || matches!(normalized.as_str(), "key" | "auth" | "session")
+        "auth",
+    ];
+    const PLURALS: [&str; 6] = [
+        "secrets",
+        "passwords",
+        "cookies",
+        "signatures",
+        "credentials",
+        "apikeys",
+    ];
+    const PAIRS: [(&str, &str); 3] = [("api", "key"), ("private", "key"), ("session", "id")];
+    let words = field_words(name);
+    if let [only] = words.as_slice() {
+        if matches!(only.as_str(), "key" | "session") {
+            return true;
+        }
+    }
+    words.iter().any(|word| {
+        WORDS.contains(&word.as_str())
+            || PLURALS.contains(&word.as_str())
+            || WORDS[..WORDS.len() - 1]
+                .iter()
+                .any(|credential| word.ends_with(credential))
+    }) || words
+        .windows(2)
+        .any(|pair| PAIRS.contains(&(pair[0].as_str(), pair[1].as_str())))
+}
+
+fn field_words(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for (i, &ch) in chars.iter().enumerate() {
+        if !ch.is_alphanumeric() {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        if let Some(&before) = i.checked_sub(1).and_then(|j| chars.get(j)) {
+            let after_lower = chars.get(i + 1).is_some_and(|c| c.is_lowercase());
+            let starts_word = (ch.is_uppercase()
+                && (before.is_lowercase()
+                    || before.is_numeric()
+                    || (before.is_uppercase() && after_lower)))
+                || (ch.is_numeric() != before.is_numeric() && before.is_alphanumeric());
+            if starts_word && !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+        }
+        word.extend(ch.to_lowercase());
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 impl WebhookFilter {
@@ -210,9 +272,13 @@ impl WebhookFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebhookOutcome {
+    /// The first request with a new collapse key. It waits, and when the wait
+    /// ends it runs with the newest request that shares its key.
     WindowOpened,
     Queued,
     AwaitingReview,
+    /// A newer request took the place of one still waiting, either in a
+    /// collapse wait or a debounced run. Only the newest waiting request runs.
     Coalesced,
     Filtered,
     Paused,
@@ -226,10 +292,10 @@ pub enum WebhookOutcome {
 impl WebhookOutcome {
     pub fn label(self) -> &'static str {
         match self {
-            Self::WindowOpened => "Batch started",
+            Self::WindowOpened => "Waiting for newer requests",
             Self::Queued => "Queued",
             Self::AwaitingReview => "Awaiting review",
-            Self::Coalesced => "Added to batch",
+            Self::Coalesced => "Replaced the waiting request",
             Self::Filtered => "Filtered",
             Self::Paused => "Paused",
             Self::Throttled => "Throttled",
@@ -271,6 +337,72 @@ pub struct WebhookDelivery {
 mod request_body_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn credential_names_are_masked_by_whole_segment_and_usage_counts_stay_visible() {
+        for visible in [
+            "input_tokens",
+            "output_tokens",
+            "tokens_used",
+            "maxTokens",
+            "cache_read_input_tokens",
+            "author",
+            "keyboard",
+            "session_count",
+            "monkey",
+            "tokenizer",
+        ] {
+            assert!(!sensitive_webhook_field(visible), "{visible}");
+        }
+        for masked in [
+            "access_token",
+            "refreshToken",
+            "x-api-key",
+            "Authorization",
+            "proxy-authorization",
+            "apiKey",
+            "APIKey",
+            "api_key",
+            "apikey",
+            "x-csrftoken",
+            "accesstoken",
+            "client_secret",
+            "clientSecret",
+            "password",
+            "new_password",
+            "passwd",
+            "set-cookie",
+            "Cookie",
+            "x-hub-signature-256",
+            "stripe-signature",
+            "credentials",
+            "private_key",
+            "privateKey",
+            "session_id",
+            "sessionId",
+            "key",
+            "auth",
+            "session",
+            "x-auth",
+            "token",
+        ] {
+            assert!(sensitive_webhook_field(masked), "{masked}");
+        }
+        let body = json!({"usage":{"input_tokens":12,"output_tokens":34}});
+        let request = WebhookMetadata::default();
+        let rendered = render_webhook_prompt(
+            "{{body.usage.input_tokens}} {{body.usage.output_tokens}} {{headers.x-api-key}}",
+            &body,
+            &request,
+            crate::Uuid::nil(),
+        )
+        .unwrap();
+        assert!(
+            rendered.text.ends_with(r#"["12","34",null]"#),
+            "{}",
+            rendered.text
+        );
+    }
 
     #[test]
     fn body_filters_and_templates_resolve_the_same_form_and_wildcard_paths() {

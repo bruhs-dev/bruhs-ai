@@ -1,53 +1,69 @@
-//! Request templates used to identify repeated deliveries and fixed-time batches.
 use super::{sensitive_webhook_field, WebhookMetadata};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-/// Days Bruhs remembers an accepted run-once key.
+/// Days Bruhs remembers an accepted run-once key: 16, the longest repeat any
+/// supported sender can make plus the relay's hold.
 ///
-/// Senders retry a failed delivery for up to three days: Stripe retries live-mode
-/// events for up to three days, and GitHub redelivers only deliveries from the past
-/// three days. The relay mailbox can hold a webhook for up to 24 more hours while
-/// this computer is offline, so a repeat can reach Bruhs up to four days later.
-pub const RUN_ONCE_DAYS: u32 = 4;
+/// - Stripe lets an operator resend an event from the Dashboard for up to 15
+///   days after it was created (<https://docs.stripe.com/webhooks>), and asks
+///   receivers to log processed event IDs and skip repeats.
+/// - GitHub Enterprise Server redelivers within 7 days, and github.com within 3.
+/// - Bruhs's relay mailbox can hold a request for up to 24 more hours while
+///   this computer is offline.
+///
+/// 15 days plus 1 covers all of them. Keys remembered by an earlier build keep
+/// the expiry they were saved with.
+pub const RUN_ONCE_DAYS: u32 = 16;
 
 /// [`RUN_ONCE_DAYS`] in milliseconds.
-pub const RUN_ONCE_MS: i64 = 4 * 24 * 60 * 60 * 1000;
+pub const RUN_ONCE_MS: i64 = 16 * 24 * 60 * 60 * 1000;
 
-/// Shortest batch wait. The reactive worker closes batches once a second.
-pub const BATCH_WAIT_MIN_SECONDS: u32 = 1;
+/// Shortest collapse wait. The reactive worker closes waits once a second.
+///
+/// Known downgrade limit: builds before the 1 second minimum accepted 10 to
+/// 3600 seconds, so they reject a saved wait of 1 to 9 seconds.
+pub const COLLAPSE_WAIT_MIN_SECONDS: u32 = 1;
 
-/// Longest batch wait: one hour, the same ceiling as Hookdeck's de-duplication window.
-pub const BATCH_WAIT_MAX_SECONDS: u32 = 3600;
+/// Longest collapse wait: one hour, the same ceiling as Hookdeck's de-duplication window.
+pub const COLLAPSE_WAIT_MAX_SECONDS: u32 = 3600;
 
-/// Batch wait used when a batch key is set and the wait is left empty.
-pub const DEFAULT_BATCH_WAIT_SECONDS: u32 = 120;
+/// Collapse wait used when a collapse key is set and the wait is left empty.
+pub const DEFAULT_COLLAPSE_WAIT_SECONDS: u32 = 120;
 
-/// Shown when the batch wait is not a whole number in range.
-pub const BATCH_WAIT_ERROR: &str = "Enter a batch wait of 1 to 3600 whole seconds.";
+/// Shown when the collapse wait is not a whole number in range.
+pub const COLLAPSE_WAIT_ERROR: &str = "Enter a collapse wait of 1 to 3600 whole seconds.";
 
+/// How a webhook task recognizes repeated and superseded requests.
+///
+/// A collapse key works like Firebase's `collapse_key` and APNs's
+/// `apns-collapse-id`: of the requests that share a key during the wait, only
+/// the newest runs. Saved tasks keep the wire names `coalesce_key` and
+/// `coalesce_window_seconds`, so every build reads the same field.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WebhookDedupe {
     pub replay_key: String,
-    pub coalesce_key: String,
-    pub coalesce_window_seconds: Option<u32>,
+    #[serde(rename = "coalesce_key")]
+    pub collapse_key: String,
+    #[serde(rename = "coalesce_window_seconds")]
+    pub collapse_wait_seconds: Option<u32>,
 }
 
 impl WebhookDedupe {
     pub fn uses_request_keys(&self) -> bool {
-        !self.replay_key.is_empty() || !self.coalesce_key.is_empty()
+        !self.replay_key.is_empty() || !self.collapse_key.is_empty()
     }
 
     pub fn is_empty(&self) -> bool {
-        !self.uses_request_keys() && self.coalesce_window_seconds.is_none()
+        !self.uses_request_keys() && self.collapse_wait_seconds.is_none()
     }
 
     pub fn validate(&self) -> Result<(), String> {
         for (label, template) in [
             ("run-once key", &self.replay_key),
-            ("batch key", &self.coalesce_key),
+            ("collapse key", &self.collapse_key),
         ] {
             if !template.is_empty()
                 && (template.len() > 4096 || !visit_template(template, |_, _| true))
@@ -58,10 +74,10 @@ impl WebhookDedupe {
             }
         }
         if self
-            .coalesce_window_seconds
-            .is_some_and(|s| !(BATCH_WAIT_MIN_SECONDS..=BATCH_WAIT_MAX_SECONDS).contains(&s))
+            .collapse_wait_seconds
+            .is_some_and(|s| !(COLLAPSE_WAIT_MIN_SECONDS..=COLLAPSE_WAIT_MAX_SECONDS).contains(&s))
         {
-            return Err(BATCH_WAIT_ERROR.into());
+            return Err(COLLAPSE_WAIT_ERROR.into());
         }
         Ok(())
     }
@@ -282,40 +298,50 @@ mod tests {
     }
 
     #[test]
-    fn batch_wait_accepts_one_second_to_one_hour_and_every_earlier_value() {
+    fn collapse_wait_accepts_one_second_to_one_hour_and_every_earlier_value() {
         let check = |n| {
             WebhookDedupe {
-                coalesce_window_seconds: Some(n),
+                collapse_wait_seconds: Some(n),
                 ..Default::default()
             }
             .validate()
         };
-        for n in [1, 9, 10, DEFAULT_BATCH_WAIT_SECONDS, 3599, 3600] {
+        for n in [1, 9, 10, DEFAULT_COLLAPSE_WAIT_SECONDS, 3599, 3600] {
             assert_eq!(check(n), Ok(()), "{n}");
         }
         for n in [0, 3601, u32::MAX] {
-            assert_eq!(check(n), Err(BATCH_WAIT_ERROR.to_owned()), "{n}");
+            assert_eq!(check(n), Err(COLLAPSE_WAIT_ERROR.to_owned()), "{n}");
         }
-        assert!(BATCH_WAIT_ERROR.contains(&format!(
-            "{BATCH_WAIT_MIN_SECONDS} to {BATCH_WAIT_MAX_SECONDS} "
+        assert!(COLLAPSE_WAIT_ERROR.contains(&format!(
+            "{COLLAPSE_WAIT_MIN_SECONDS} to {COLLAPSE_WAIT_MAX_SECONDS} "
         )));
         let saved: WebhookDedupe = serde_json::from_str(
             r#"{"replay_key":"{{body.id}}","coalesce_key":"{{body.group}}","coalesce_window_seconds":10}"#,
         )
         .unwrap();
         assert_eq!(saved.validate(), Ok(()));
-        assert_eq!(saved.coalesce_window_seconds, Some(10));
+        assert_eq!(saved.collapse_wait_seconds, Some(10));
+        assert_eq!(saved.collapse_key, "{{body.group}}");
+        let written = serde_json::to_value(&saved).unwrap();
+        assert_eq!(written["coalesce_key"], "{{body.group}}");
+        assert_eq!(written["coalesce_window_seconds"], 10);
     }
 
     #[test]
     fn run_once_window_covers_sender_retries_and_the_relay_hold() {
+        let stripe_dashboard_resend_days = 15;
+        let relay_mailbox_hold_days = 1;
+        assert_eq!(
+            RUN_ONCE_DAYS,
+            stripe_dashboard_resend_days + relay_mailbox_hold_days
+        );
         assert_eq!(RUN_ONCE_MS, i64::from(RUN_ONCE_DAYS) * 86_400_000);
         let error = WebhookDedupe {
-            coalesce_key: "constant".into(),
+            collapse_key: "constant".into(),
             ..Default::default()
         }
         .validate()
         .unwrap_err();
-        assert!(error.starts_with("Write the batch key"), "{error}");
+        assert!(error.starts_with("Write the collapse key"), "{error}");
     }
 }
