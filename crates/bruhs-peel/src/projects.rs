@@ -223,6 +223,7 @@ impl Sidebar {
                     ..appearance::theme().body
                 },
                 svg: Some(icon),
+                svg_spacing: 2,
                 accessibility_label: Some(enabled_name),
                 ..Default::default()
             })
@@ -343,12 +344,15 @@ impl Sidebar {
                     ..Default::default()
                 });
             let title = heading("hero", tokens::CHAT_HERO_GENERAL).control_style(ControlStyle {
-                text: appearance::theme().heading,
+                text: peel::TextStyle {
+                    size: tokens::CHAT_HERO_SIZE,
+                    ..appearance::theme().heading
+                },
                 centered: true,
                 ..Default::default()
             });
             let (leading, height) = if cfg!(target_os = "macos") {
-                (2, 79)
+                (4, 79)
             } else {
                 (1, 76)
             };

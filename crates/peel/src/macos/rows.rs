@@ -447,7 +447,7 @@ impl Target {
         let note_width = trailing_width(item, available);
         let body = state.theme.map(|theme| theme.body).unwrap_or_default();
         let detail = state.theme.map_or(body, |theme| theme.secondary);
-        let set_image = |idx, icon: Option<&crate::SvgIcon>, x, size| {
+        let set_image = |idx, icon: Option<&crate::SvgIcon>, x, size, gap| {
             let view = fields
                 .objectAtIndex(idx)
                 .downcast::<NSImageView>()
@@ -470,14 +470,20 @@ impl Target {
                 if let Some(ink) = detail.foreground {
                     view.setContentTintColor(Some(&style::color(ink)));
                 }
-                size + 6.
+                size + gap
             } else {
                 0.
             }
         };
         let detail_x = leading + 1.;
-        let left = set_image(3, item.detail_icon, detail_x + 1., 14.);
-        let right = set_image(4, item.badge, width - reserved - SCROLLER_INSET - 23., 12.);
+        let left = set_image(3, item.detail_icon, detail_x + 1., 14., 5.);
+        let right = set_image(
+            4,
+            item.badge,
+            width - reserved - SCROLLER_INSET - 23.,
+            12.,
+            6.,
+        );
         let set_line = |idx, text: &str, top: f64, font: crate::TextStyle| {
             let label = fields
                 .objectAtIndex(idx)

@@ -273,7 +273,7 @@ impl Sidebar {
             row([
                 spacer(),
                 column([
-                    spacer().height(TOP - PADDING - 1),
+                    spacer().height(TOP - PADDING),
                     panel.height(height),
                     spacer(),
                 ])

@@ -204,7 +204,7 @@ impl Sidebar {
                 Event::Settings("settings"),
                 84,
             ),
-            spacer().width(1),
+            spacer().width(u16::from(compact)),
         ])
         .gap(0)
         .height(size)

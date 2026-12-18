@@ -577,7 +577,7 @@ impl Sidebar {
                     brand,
                     spacer(),
                     palette,
-                    spacer().width(1),
+                    spacer().width(u16::from(compact)),
                 ])
                 .gap(0),
                 row([
@@ -603,10 +603,7 @@ impl Sidebar {
             } else {
                 self.dock.board.sidebar()
             };
-            return column([header, controls, self.dock(false)])
-                .background(appearance::sidebar())
-                .width(tokens::SIDEBAR_WIDTH)
-                .padding(8);
+            return framed_sidebar(column([header, controls, self.dock(false)]));
         }
         let mut contents = vec![
             header,
@@ -642,7 +639,7 @@ impl Sidebar {
                 .width(106)
                 .height(height)
                 .icon(appearance::icon(icons::SQUARE_PEN, "").bytes),
-                spacer().width(1),
+                spacer().width(u16::from(compact)),
             ])
             .gap(0)
             .height(height),
@@ -679,8 +676,17 @@ impl Sidebar {
                     restore_focus: false,
                 })
                 .control_style(ControlStyle {
-                    fill: Some(Rgb::from_hex(colors.surface[2])),
-                    border: Some(Rgb::from_hex(colors.accent[4])),
+                    text: TextStyle {
+                        font: appearance::prose().strong,
+                        size: tokens::APP_INPUT_TEXT_SIZE,
+                        ..appearance::theme().body
+                    },
+                    fill: Some(appearance::overlay(
+                        appearance::sidebar(),
+                        Rgb(255, 255, 255),
+                        5,
+                    )),
+                    border: Some(Rgb::from_hex(colors.accent[3])),
                     radius: 8,
                     text_padding: Some((10, 2)),
                     ..Default::default()
@@ -726,13 +732,22 @@ impl Sidebar {
             );
         }
         contents.push(self.dock(compact));
-        let sidebar = column(contents).background(appearance::sidebar());
+        let sidebar = column(contents);
         if compact {
-            sidebar
+            sidebar.background(appearance::sidebar())
         } else {
-            sidebar.width(tokens::SIDEBAR_WIDTH).padding(8)
+            framed_sidebar(sidebar)
         }
     }
+}
+
+fn framed_sidebar(contents: View<Action>) -> View<Action> {
+    let fill = appearance::sidebar();
+    let border = appearance::pane_border(fill);
+    row([contents.padding(8), spacer().width(1).background(border)])
+        .gap(0)
+        .background(fill)
+        .width(tokens::SIDEBAR_WIDTH)
 }
 
 fn markdown_edit(
@@ -1136,6 +1151,7 @@ impl App for Sidebar {
         let _appearance = self.appearance.enter();
         let mut theme = appearance::theme();
         theme.heading.size = tokens::CHAT_HERO_SIZE;
+        theme.secondary = appearance::small_label();
         Some(theme)
     }
 
@@ -1192,7 +1208,7 @@ impl App for Sidebar {
                 size: tokens::APP_INPUT_TEXT_SIZE,
                 ..appearance::theme().body
             },
-            text_padding: Some((inset, inset)),
+            text_padding: Some((inset, inset + 2)),
             ..ControlStyle::default()
         });
         let input = if self.live.is_some() {
@@ -1233,7 +1249,7 @@ impl App for Sidebar {
         let panel = current.files.panel();
         let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
         let language = self.languages.trigger(&current.draft);
-        let draft_height = if compact { 112 } else { 100 }
+        let draft_height = if compact { 112 } else { 101 }
             + extra_height
             + if language.is_some() {
                 tokens::CONTROL_HEIGHT
@@ -1243,7 +1259,7 @@ impl App for Sidebar {
         let draft = column([column(panel.into_iter().chain(language).chain([
             input,
             self.prompt_footer(compact, content_width),
-            spacer().height(11),
+            spacer().height(if compact { 11 } else { 12 }),
         ]))
         .gap(0)
         .background(surface)
@@ -1403,7 +1419,16 @@ impl App for Sidebar {
                         620.
                     },
             ),
-            label("crumb-slash", "/").width(8).height(16),
+            label("crumb-slash", "/")
+                .width(8)
+                .height(16)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[5])),
+                        ..appearance::theme().body
+                    },
+                    ..ControlStyle::default()
+                }),
             label("title", &current.title).height(15),
         ];
         let stacked = if cfg!(target_os = "macos") {
@@ -1435,7 +1460,7 @@ impl App for Sidebar {
         .width(if narrow { 76 } else { 144 })
         .height(if tight { 32 } else { height })
         .icon(appearance::icon(icons::SQUARE_MENU, "").bytes);
-        if icon_group && self.layout.inline && self.details.is_some() {
+        if icon_group && self.details.is_some() {
             let theme = appearance::theme();
             let accent = Rgb::from_hex(appearance::prose().palette.accent[4]);
             details = details
@@ -1551,14 +1576,20 @@ impl App for Sidebar {
             }),
             row(controls).gap(if small { 3 } else { 8 }).center_items(),
         ])
-        .gap(0)
-        .padding(6)
-        .height(if compact { 56 } else { 44 });
+        .gap(0);
+        let header = if compact {
+            header.padding(6).height(56)
+        } else {
+            column([spacer().height(1), header.padding_xy(6, 5).height(42)])
+                .gap(0)
+                .height(43)
+        };
+        let rule = appearance::pane_border(appearance::theme().window);
         let pane = column(
             std::iter::once(header)
                 .chain(second_row)
                 .chain([
-                    spacer().height(1).background(appearance::theme().surface),
+                    spacer().height(1).background(rule),
                     self.conversation(body, gutter),
                 ])
                 .chain(if self.panel.side_terminal() {
@@ -2033,7 +2064,7 @@ mod tests {
                 if cfg!(target_os = "macos") {
                     assert_eq!(
                         list.bounds.x + list.bounds.width,
-                        sidebar.bounds.width,
+                        sidebar.bounds.width - 1.,
                         "scrollbar is inset from the sidebar edge"
                     );
                 } else {
@@ -2196,7 +2227,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (outer.bounds.x, outer.bounds.width, outer.bounds.height),
-            (396., 736., 100.)
+            (396., 736., 101.)
         );
         assert_eq!(inner.bounds.width, outer.bounds.width - 2.);
         assert_eq!(inner.bounds.height, outer.bounds.height - 2.);
@@ -2206,7 +2237,7 @@ mod tests {
         assert_eq!(bookmark.y, draft.y + draft.height);
         assert_eq!(
             bookmark.y + bookmark.height,
-            outer.bounds.y + outer.bounds.height - 12.
+            outer.bounds.y + outer.bounds.height - 13.
         );
         assert_eq!(
             ui.node("hero").unwrap().control.name(),

@@ -275,7 +275,7 @@ fn sidebar_snooze_uses_the_clicked_card_and_centers_only_the_custom_form() {
     assert!(ui.dialog_bounds().is_none());
     assert!(ui.context_menu_at("threads", 1, "snooze", rect));
     let options = ui.dialog_bounds().unwrap();
-    assert_eq!((options.x, options.y), (200., 192.));
+    assert_eq!((options.x, options.y), (193., 193.));
     ui.resize(320., 360.);
     let narrow = ui.dialog_bounds().unwrap();
     assert!(narrow.x + narrow.width <= 312.);
@@ -294,7 +294,7 @@ fn sidebar_snooze_uses_the_clicked_card_and_centers_only_the_custom_form() {
     let low = peel::Rect { y: 650., ..rect };
     assert!(ui.context_menu_at("threads", 1, "snooze", low));
     let above = ui.dialog_bounds().unwrap();
-    assert_eq!(above.y + above.height, 654.);
+    assert_eq!(above.y + above.height, 655.);
     assert_eq!(ui.model().current, "general");
 }
 

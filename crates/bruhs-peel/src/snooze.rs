@@ -9,6 +9,82 @@ use std::{collections::HashMap, time::Duration};
 mod calendar;
 
 const TIMER: &str = "next-snooze";
+const MENU_ROW: u16 = 32;
+
+fn menu_text() -> peel::TextStyle {
+    peel::TextStyle {
+        foreground: Some(peel::Rgb::from_hex(appearance::prose().palette.text[1])),
+        ..appearance::small_label()
+    }
+}
+
+fn menu_icon(key: peel::Key, path: &str) -> View<()> {
+    label(key, "")
+        .control_style(peel::ControlStyle {
+            text: peel::TextStyle {
+                foreground: Some(peel::Rgb::from_hex(appearance::prose().palette.text[3])),
+                ..appearance::small_label()
+            },
+            svg: Some(appearance::icon(path, "").bytes),
+            svg_size: Some(16),
+            ..Default::default()
+        })
+        .width(16)
+        .height(16)
+}
+
+fn menu_row(item: &Item, _: peel::Theme) -> View<()> {
+    let icon = if item.id == CUSTOM {
+        menu_icon("snooze-custom-icon", bruhs_ui::icons::CALENDAR)
+    } else {
+        peel::spacer().width(16)
+    };
+    column([
+        peel::spacer().height(5),
+        row([
+            icon,
+            label("snooze-choice", item.label.as_ref()).control_style(peel::ControlStyle {
+                text: menu_text(),
+                ..Default::default()
+            }),
+        ])
+        .gap(8)
+        .padding_xy(8, 0)
+        .center_items(),
+    ])
+    .gap(0)
+}
+
+fn menu_panel(list: View<Action>, close: Action) -> View<Action> {
+    let palette = appearance::prose().palette;
+    let surface = peel::Rgb::from_hex(palette.surface[3]);
+    let close = button("snooze-close", "Close", close)
+        .control_style(peel::ControlStyle {
+            text: menu_text(),
+            svg: Some(appearance::icon(bruhs_ui::icons::CLOSE, "").bytes),
+            svg_size: Some(16),
+            svg_spacing: 8,
+            text_padding: Some((8, 0)),
+            leading: true,
+            ..Default::default()
+        })
+        .height(MENU_ROW);
+    let separator = column([peel::spacer().height(1).background(appearance::overlay(
+        surface,
+        peel::Rgb(255, 255, 255),
+        10,
+    ))])
+    .padding_xy(0, 4)
+    .height(9);
+    column([column([close, separator, list])
+        .gap(0)
+        .padding(4)
+        .background(surface)
+        .corner_radius(7)])
+    .padding(1)
+    .background(appearance::overlay(surface, peel::Rgb(255, 255, 255), 15))
+    .corner_radius(8)
+}
 const CUSTOM: u64 = bruhs_ui::snooze::MAX_OPTIONS as u64;
 
 #[derive(Default)]
@@ -309,13 +385,19 @@ impl Sidebar {
                 if calendar { 380. } else { 262. },
             )
         } else {
-            let list = list_box("snooze-options", "Snooze", menu.rows.clone(), |id| {
+            let anchored = menu.anchor.is_some();
+            let rows = if anchored {
+                menu.rows.clone().with_cells(MENU_ROW - 2, menu_row)
+            } else {
+                menu.rows.clone()
+            };
+            let list = list_box("snooze-options", "Snooze", rows, |id| {
                 Action::Snooze(Event::Choose(id))
             })
             .wrap_navigation();
             let count = f64::from(u8::try_from(menu.rows.items().len()).expect("bounded menu"));
-            if menu.anchor.is_some() {
-                ("Snooze", list, 208., 62. + 30. * count)
+            if anchored {
+                ("Snooze", list, 208., 51. + f64::from(MENU_ROW) * count)
             } else {
                 ("Snooze", list, 300., 82. + 36. * count)
             }
@@ -327,8 +409,8 @@ impl Sidebar {
             let size = f64::from(bruhs_ui::tokens::CONTROL_XS_PX);
             menu_origin(
                 MenuRect {
-                    left: card.x + card.width - 16. - size,
-                    top: card.y + 8.,
+                    left: card.x + card.width - 23. - size,
+                    top: card.y + 9.,
                     width: size,
                     height: size,
                 },
@@ -338,16 +420,23 @@ impl Sidebar {
         } else {
             ((bounds.width - width) / 2., (bounds.height - height) / 2.)
         };
-        let panel = column([
-            row([
-                label("snooze-title", title),
-                button("snooze-close", "Close", close.clone()).width(68),
+        let anchored = menu.anchor.is_some() && menu.custom.is_none();
+        let panel = if anchored {
+            menu_panel(body, close.clone())
+        } else {
+            column([
+                row([
+                    label("snooze-title", title),
+                    button("snooze-close", "Close", close.clone()).width(68),
+                ])
+                .center_items()
+                .height(32),
+                body,
             ])
-            .center_items()
-            .height(32),
-            body,
-        ]);
-        let body = if menu.custom.is_some() {
+        };
+        let body = if anchored {
+            panel
+        } else if menu.custom.is_some() {
             appearance::modal_panel(panel.padding(15))
         } else {
             let (padding, surface) = if menu.anchor.is_some() {

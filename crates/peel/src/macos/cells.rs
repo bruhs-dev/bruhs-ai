@@ -96,22 +96,53 @@ pub(super) fn render(
                 supported = false;
                 return;
             };
-            if hints
-                .as_ref()
-                .is_some_and(|s| s.image.is_some() || s.svg.is_some())
-            {
+            if hints.as_ref().is_some_and(|s| s.image.is_some()) {
                 supported = false;
                 return;
             }
-            let label = old.next().map_or_else(
-                || {
+            if let Some((bytes, style)) = hints.as_ref().and_then(|s| Some((s.svg?, s))) {
+                let tint = style.text.foreground.filter(|_| !style.preserve_svg_color);
+                let size = style.svg_size.unwrap_or(16);
+                let Some(image) = style::svg(bytes, tint.is_some(), size, 0, 0) else {
+                    supported = false;
+                    return;
+                };
+                let view = match old.next().map(|v| v.downcast::<NSImageView>()) {
+                    Some(Ok(view)) => view,
+                    other => {
+                        if let Some(Err(stale)) = other {
+                            stale.removeFromSuperview();
+                        }
+                        let view = NSImageView::new(mtm);
+                        view.setAccessibilityElement(false);
+                        cell.addSubview(&view);
+                        view
+                    }
+                };
+                view.setImage(Some(&image));
+                view.setContentTintColor(tint.map(style::color).as_deref());
+                let side = f64::from(size);
+                view.setFrame(NSRect::new(
+                    NSPoint::new(
+                        b.x + (b.width - side) / 2.,
+                        height - b.y - b.height + (b.height - side) / 2.,
+                    ),
+                    NSSize::new(side, side),
+                ));
+                return;
+            }
+            let label = match old.next().map(|v| v.downcast::<NSTextField>()) {
+                Some(Ok(label)) => label,
+                other => {
+                    if let Some(Err(stale)) = other {
+                        stale.removeFromSuperview();
+                    }
                     let label = NSTextField::labelWithString(&NSString::new(), mtm);
                     label.setAccessibilityElement(false);
                     cell.addSubview(&label);
                     label
-                },
-                |v| v.downcast().expect("template label"),
-            );
+                }
+            };
             let font = hints
                 .as_ref()
                 .map_or(if heading { theme.heading } else { theme.body }, |s| s.text);
