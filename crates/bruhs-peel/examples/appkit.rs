@@ -87,6 +87,7 @@ fn main() -> std::io::Result<()> {
             Some("--boards") => return boards::run(),
             Some("--preview") => return preview::run(true),
             Some("--preview-window") => return preview::run(false),
+            Some("--meeting-history") => return library::run(library::Probe::Meetings),
             Some("--library") => return library::run(library::Probe::Read),
             Some("--library-write") => return library::run(library::Probe::Write),
             Some("--licenses") => return library::run(library::Probe::Licenses),

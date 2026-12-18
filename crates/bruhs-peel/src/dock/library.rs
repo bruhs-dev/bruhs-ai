@@ -16,6 +16,7 @@ pub trait KnowledgeStorage: Send + Sync {
 }
 mod knowledge;
 mod load;
+pub(super) use load::{follow_ups, meetings};
 mod people;
 
 pub(crate) struct Documents {

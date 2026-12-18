@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Life and license browsing with synthetic data")
+    parser.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Meetings, Life and license browsing with synthetic data")
     parser.add_argument("--boards", action="store_true", help="Exercise native whiteboard gestures and keyboard editing")
     parser.add_argument("--preview", action="store_true", help="Exercise the preview with an isolated loopback page")
     parser.add_argument("--hybrid", action="store_true", help="Require the Metal compositor in the whiteboard probe")
@@ -27,6 +27,7 @@ def main():
         ("--library", "AppKit library passed"),
         ("--library-write", "AppKit library write passed"),
         ("--people-write", "AppKit People write passed"),
+        ("--meeting-history", "AppKit meeting history passed"),
         ("--life-write", "AppKit Life write passed"),
         ("--licenses", "AppKit license browser passed"),
     ] if library else [("--boards", "AppKit whiteboards passed")] if options.boards else [("--preview", "AppKit preview passed")] if options.preview else [("--sharing-frontmost", "AppKit phone access passed")]

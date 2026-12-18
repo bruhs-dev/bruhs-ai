@@ -1502,6 +1502,7 @@ impl App for Sidebar {
                     | Action::Model(_)
                     | Action::NewThread { .. }
             );
+        let in_meetings = self.dock.page == dock::Page::Meetings;
         let in_library = self.dock.page.library();
         let in_boards = self.dock.page == dock::Page::Boards;
         let in_life = self.dock.page == dock::Page::Life;
@@ -1512,6 +1513,9 @@ impl App for Sidebar {
         }
         if in_life && self.dock.page != dock::Page::Life {
             self.dock.life.leave(cx);
+        }
+        if in_meetings && self.dock.page != dock::Page::Meetings {
+            self.dock.agenda.leave_history(cx);
         }
         if in_library && !self.dock.page.library() {
             self.dock.library.leave(cx);

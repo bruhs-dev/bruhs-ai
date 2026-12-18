@@ -148,6 +148,15 @@ sidebar shows up to three timed events in progress or starting through
 tomorrow. Open one to edit a local event or read a synced invitation.
 Searching notes leaves these events in place.
 
+On desktop with a saved workspace, **All meetings** opens the saved
+history, newest first. Select a meeting to read its summary. **Decisions**
+lists decisions from the past two weeks and opens the corresponding
+summary. **Follow ups** lists recent action items and opens the owner
+in People. Use the arrow keys and Return to open a row. Escape closes
+the summary and returns focus to the list. **Reload** reads the latest
+saved records. The list does not start capture, access audio files or
+display transcripts. **Notes** returns to the previous note search.
+
 Use **New folder** to organize meeting notes. On narrow windows, open
 **Folders** first. A new note starts in the selected folder. Check as
 many folders as you like in the note editor and choose **Save**. Cancel
@@ -482,7 +491,9 @@ across resize and preview, saves with Command-S, inspects history and
 discards changes to citations and links. It cancels deletion and checks the
 draft handoff, revision and backup. A separate launch opens People, edits
 a contact with the keyboard, resizes the notes editor, saves, and returns
-to the draft.
+to the draft. The Meetings probe checks the saved list, summary,
+owner profile and draft with keyboard navigation and verifies that
+the original workspace bytes are unchanged.
 
 The `bruhs-desktop-peel` alias opens or recovers the same chat workspace
 for a general chat or an explicit project. Choose one provider per window.

@@ -1,0 +1,368 @@
+use super::*;
+use bruhs_models::{planning_copy, Meeting, MeetingSummary};
+use peel::{document, TextBuffer, TextSnapshot};
+use std::{collections::HashMap, path::Path};
+
+const READ: Key = "meeting-history-read";
+const LIST: Key = "meeting-history";
+const RELOAD: Key = "meeting-history-reload";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Section {
+    All,
+    FollowUps,
+    Decisions,
+}
+
+impl Section {
+    fn info(self) -> (Key, &'static str, &'static str) {
+        match self {
+            Self::All => ("meeting-all", "All meetings", icons::MIC),
+            Self::FollowUps => ("meeting-follow-ups", "Follow ups", icons::SEND),
+            Self::Decisions => ("meeting-decisions", "Decisions", icons::CHECK),
+        }
+    }
+
+    fn empty(self) -> &'static str {
+        match self {
+            Self::All => "No saved meetings yet.",
+            Self::FollowUps => planning_copy::FOLLOW_UPS_EMPTY,
+            Self::Decisions => planning_copy::DECISIONS_EMPTY,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum Command {
+    Show(Section),
+    Loaded(Result<Arc<Results>, ()>),
+    Open(u64),
+    Close,
+}
+
+fn command(cmd: Command) -> Action {
+    edit(Edit::History(cmd))
+}
+
+struct Record {
+    title: String,
+    summary: Option<MeetingSummary>,
+    when: String,
+}
+
+impl From<Meeting> for Record {
+    fn from(m: Meeting) -> Self {
+        let ms = EpochMs::saturating_from_f64(m.started_at_ms).as_millis();
+        let when = wall(ms).map_or_else(String::new, |t| {
+            format!(
+                "{}  {}",
+                t.format("%b %-d, %Y"),
+                t.format(bruhs_ui::clock_format::pattern())
+            )
+        });
+        Self {
+            title: if m.title.trim().is_empty() {
+                "Untitled meeting".into()
+            } else {
+                m.title
+            },
+            summary: m.summary,
+            when,
+        }
+    }
+}
+
+impl Record {
+    fn document(&self) -> TextSnapshot {
+        let theme = appearance::theme();
+        let mut text = TextBuffer::default();
+        text.push_styled(&self.title, theme.heading);
+        text.push("\n");
+        text.push_styled(&self.when, theme.secondary);
+        if let Some(summary) = &self.summary {
+            text.push("\n\n");
+            text.push(&summary.tldr);
+            if !summary.decisions.is_empty() {
+                text.push_styled("\n\nDecisions", theme.heading);
+                for decision in &summary.decisions {
+                    text.push("\n• ");
+                    text.push(decision);
+                }
+            }
+            if !summary.action_items.is_empty() {
+                text.push_styled("\n\nAction items", theme.heading);
+                for action in &summary.action_items {
+                    text.push("\n• ");
+                    text.push(&action.text);
+                    if let Some(due) = &action.due_hint {
+                        text.push(" · ");
+                        text.push(due);
+                    }
+                }
+            }
+            for topic in &summary.topics {
+                text.push("\n\n");
+                text.push_styled(&topic.title, theme.heading);
+                for point in &topic.bullets {
+                    text.push("\n• ");
+                    text.push(point);
+                }
+            }
+        } else {
+            text.push("\n\nNo saved summary for this meeting.");
+        }
+        text.snapshot()
+    }
+}
+
+enum Link {
+    Person(String),
+    Meeting(Arc<Record>),
+}
+
+pub(crate) struct Results {
+    rows: Rows,
+    links: Vec<Link>,
+}
+
+fn read(path: &Path, section: Section, now: f64, first: u64) -> Result<Arc<Results>, ()> {
+    let mut rows = Vec::new();
+    let mut links = Vec::new();
+    let mut add = |name: &str, detail: &str, link| {
+        rows.push(Item::new(first + rows.len() as u64, name).detail(detail));
+        links.push(link);
+    };
+    match section {
+        Section::FollowUps => {
+            for item in library::follow_ups(path, now)? {
+                if item.person_id.chars().any(char::is_control) {
+                    return Err(());
+                }
+                add(&item.person_name, &item.text, Link::Person(item.person_id));
+            }
+        }
+        Section::All => {
+            let mut meetings = library::meetings(path)?;
+            meetings.sort_by(|a, b| b.started_at_ms.total_cmp(&a.started_at_ms));
+            for m in meetings {
+                let entry = Arc::new(Record::from(m));
+                add(&entry.title, &entry.when, Link::Meeting(Arc::clone(&entry)));
+            }
+        }
+        Section::Decisions => {
+            let meetings = library::meetings(path)?;
+            let decisions = bruhs_models::recent_decisions(&meetings, now);
+            let recent: HashSet<_> = decisions
+                .iter()
+                .map(|item| item.meeting_id.as_str())
+                .collect();
+            let records: HashMap<_, _> = meetings
+                .into_iter()
+                .filter(|m| recent.contains(m.id.as_str()))
+                .map(|m| (m.id.clone(), Arc::new(Record::from(m))))
+                .collect();
+            for item in decisions {
+                let entry = records.get(&item.meeting_id).ok_or(())?;
+                add(&item.text, &entry.title, Link::Meeting(Arc::clone(entry)));
+            }
+        }
+    }
+    Ok(Arc::new(Results {
+        rows: Rows::new(rows).map_err(|_| ())?,
+        links,
+    }))
+}
+
+#[derive(Default)]
+pub(super) struct History {
+    pub section: Option<Section>,
+    result: Option<Result<Arc<Results>, ()>>,
+    next: u64,
+    pub summary: Option<TextSnapshot>,
+}
+
+impl History {
+    pub(super) fn clear(&mut self, cx: &mut Context<Action>) {
+        if self.section.take().is_some() {
+            cx.cancel(READ);
+            self.result = None;
+            self.summary = None;
+        }
+    }
+
+    pub(super) fn title(&self) -> Option<&'static str> {
+        self.section.map(|s| s.info().1)
+    }
+
+    pub(super) fn button(&self, section: Section) -> View<Action> {
+        let (key, label, icon) = section.info();
+        appearance::controls().sidebar_action(
+            key,
+            label,
+            icon,
+            command(Command::Show(section)),
+            self.section == Some(section),
+        )
+    }
+
+    pub(super) fn compact(&self) -> View<Action> {
+        appearance::controls().segmented(
+            "meeting-views",
+            appearance::theme().surface,
+            [Section::All, Section::FollowUps, Section::Decisions].map(|s| {
+                let (key, title, _) = s.info();
+                (
+                    key,
+                    if s == Section::All { "All" } else { title },
+                    command(Command::Show(s)),
+                    self.section == Some(s),
+                )
+            }),
+        )
+    }
+
+    pub(super) fn view(&self) -> Option<View<Action>> {
+        let section = self.section?;
+        let hint = |key, value| {
+            label(key, value)
+                .control_style(ControlStyle {
+                    text: appearance::small_label(),
+                    centered: true,
+                    wrap_label: true,
+                    ..Default::default()
+                })
+                .height(46)
+        };
+        let content = match &self.result {
+            None => hint("meeting-history-loading", "Reading saved workspace…"),
+            Some(Err(())) => hint(
+                "meeting-history-error",
+                "Couldn’t read the saved workspace. Check the file and try again.",
+            ),
+            Some(Ok(data)) => {
+                if let Some(first) = data.rows.items().first() {
+                    list_box(LIST, section.info().1, data.rows.clone(), |id| {
+                        command(Command::Open(id))
+                    })
+                    .initial_selection(first.id)
+                } else {
+                    column([
+                        spacer(),
+                        heading("meeting-history-empty", section.empty()).height(32),
+                        hint(
+                            "meeting-history-hint",
+                            if section == Section::All {
+                                "Meetings appear here after they’re saved."
+                            } else {
+                                "They come from meeting summaries of the last two weeks."
+                            },
+                        ),
+                        spacer(),
+                    ])
+                }
+            }
+        };
+        Some(
+            column([
+                row([
+                    label("meeting-history-source", "Saved workspace").height(28),
+                    spacer(),
+                    button(RELOAD, "Reload", command(Command::Show(section)))
+                        .enabled(self.result.is_some())
+                        .width(80),
+                ])
+                .height(30),
+                content,
+            ])
+            .gap(6),
+        )
+    }
+
+    pub(super) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let summary = self.summary.clone()?;
+        let dismiss = command(Command::Close);
+        let width = (bounds.width - 24.).clamp(0., 760.);
+        let height = (bounds.height - 24.).clamp(0., 640.);
+        Some(Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) / 2.,
+                y: (bounds.height - height) / 2.,
+                width,
+                height,
+            },
+            body: column([
+                row([
+                    heading("meeting-summary-heading", "Meeting summary"),
+                    spacer(),
+                    button("meeting-summary-close", "Close", dismiss.clone()).width(72),
+                ])
+                .height(32),
+                document("meeting-summary", "Saved meeting summary", summary),
+            ])
+            .padding(16)
+            .gap(8)
+            .background(appearance::theme().surface)
+            .corner_radius(12),
+            dismiss,
+        })
+    }
+}
+
+impl Sidebar {
+    pub(super) fn edit_history(&mut self, cmd: Command, cx: &mut Context<Action>) {
+        let modal = self.dock.open();
+        let a = &mut self.dock.agenda;
+        let now = a.planning_now().as_f64();
+        let h = &mut a.history;
+        match cmd {
+            Command::Close if h.summary.is_some() => {
+                h.summary = None;
+                cx.focus(LIST);
+            }
+            Command::Show(section) if !modal => {
+                let Some(path) = self.dock.library.source.clone() else {
+                    return;
+                };
+                if a.current_folder().is_some() {
+                    a.leave_folder();
+                    a.refresh(true, &self.dock.board.items);
+                }
+                let h = &mut a.history;
+                h.clear(cx);
+                h.section = Some(section);
+                let first = h.next;
+                cx.latest(READ, move || {
+                    command(Command::Loaded(read(&path, section, now, first)))
+                });
+                cx.focus(section.info().0);
+            }
+            Command::Loaded(result) if h.section.is_some() && h.result.is_none() => {
+                let count = result.as_ref().map_or(0, |r| r.links.len());
+                h.next += count as u64;
+                h.result = Some(result);
+                if !modal {
+                    cx.focus(if count > 0 { LIST } else { RELOAD });
+                }
+            }
+            Command::Open(id) if !modal => {
+                let Some(Ok(data)) = &h.result else { return };
+                let Some(i) = data.rows.position(id) else {
+                    return;
+                };
+                match &data.links[i] {
+                    Link::Person(id) => {
+                        let id = id.clone();
+                        if self.open_library_record(Page::People, &id, cx).is_err() {
+                            cx.focus(RELOAD);
+                        }
+                    }
+                    Link::Meeting(record) => {
+                        h.summary = Some(record.document());
+                        cx.focus("meeting-summary");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

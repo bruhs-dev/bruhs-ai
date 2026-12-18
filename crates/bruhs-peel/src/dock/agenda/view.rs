@@ -258,6 +258,9 @@ impl Agenda {
         )
     }
     pub(in crate::dock) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        if let Some(dialog) = self.history.dialog(bounds) {
+            return Some(dialog);
+        }
         if self.folder_open() {
             return self.folder_dialog(bounds);
         }
@@ -436,14 +439,16 @@ impl Sidebar {
         let mut body = vec![tabs(meetings)];
         if meetings {
             a.coming_up(&mut body);
-            a.folder_section(&mut body);
-            body.push(
-                input("agenda-search", "Search meeting notes", &a.query, |v| {
-                    edit(Edit::Search(v))
-                })
-                .navigates("agenda-list")
-                .height(34),
-            );
+            a.folder_section(&mut body, self.dock.library.available());
+            if a.history.section.is_none() {
+                body.push(
+                    input("agenda-search", "Search meeting notes", &a.query, |v| {
+                        edit(Edit::Search(v))
+                    })
+                    .navigates("agenda-list")
+                    .height(34),
+                );
+            }
         } else {
             let shown = a.browsing.unwrap_or(a.anchor);
             body.push(
@@ -590,8 +595,11 @@ impl Sidebar {
         };
         let docked = !meetings && width >= DOCK_MIN;
         let title = if meetings {
-            a.current_folder()
-                .map_or_else(|| "Meetings".to_owned(), |folder| folder.name.clone())
+            a.history
+                .title()
+                .or_else(|| a.current_folder().map(|f| f.name.as_str()))
+                .unwrap_or("Meetings")
+                .to_owned()
         } else {
             a.range_title()
         };
@@ -670,14 +678,21 @@ impl Sidebar {
                 .height(32),
             );
             if meetings {
-                body.push(a.folder_button());
-                body.push(
-                    input("agenda-search", "Search meeting notes", &a.query, |v| {
-                        edit(Edit::Search(v))
-                    })
-                    .navigates("agenda-list")
-                    .height(34),
-                );
+                if self.dock.library.available() {
+                    body.push(a.history.compact());
+                }
+                if a.history.section.is_some() {
+                    body.push(a.notes_button());
+                } else {
+                    body.push(a.folder_button());
+                    body.push(
+                        input("agenda-search", "Search meeting notes", &a.query, |v| {
+                            edit(Edit::Search(v))
+                        })
+                        .navigates("agenda-list")
+                        .height(34),
+                    );
+                }
             }
         }
         if !meetings && !wide {
@@ -720,7 +735,9 @@ impl Sidebar {
             content.push(a.grid(false, expand, main_width));
         }
         let mut rail_list = None;
-        if let Some(first) = a.rows.items().first() {
+        if let Some(history) = a.history.view() {
+            content.push(history);
+        } else if let Some(first) = a.rows.items().first() {
             let list = list_box(
                 "agenda-list",
                 if meetings {

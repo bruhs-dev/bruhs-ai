@@ -86,6 +86,11 @@ impl Agenda {
         self.folders.prompt.is_some()
     }
 
+    pub(super) fn leave_folder(&mut self) {
+        self.folders.selected = None;
+        self.folders.filter = None;
+    }
+
     pub(super) fn current_folder(&self) -> Option<&MeetingFolder> {
         self.meeting_folders.get(self.folders.selected?)
     }
@@ -193,9 +198,8 @@ impl Agenda {
         )
     }
 
-    pub(super) fn folder_section(&self, body: &mut Vec<View<Action>>) {
-        let controls = appearance::controls();
-        body.push(controls.sidebar_action(
+    pub(super) fn notes_button(&self) -> View<Action> {
+        appearance::controls().sidebar_action(
             "meeting-notes",
             if self.notes.is_empty() {
                 "Notes".to_owned()
@@ -204,8 +208,19 @@ impl Agenda {
             },
             icons::FILE_TEXT,
             command(Command::All),
-            self.current_folder().is_none(),
-        ));
+            self.current_folder().is_none() && self.history.section.is_none(),
+        )
+    }
+    pub(super) fn folder_section(&self, body: &mut Vec<View<Action>>, saved: bool) {
+        let controls = appearance::controls();
+        if saved {
+            body.push(self.history.button(history::Section::All));
+        }
+        body.push(self.notes_button());
+        if saved {
+            body.push(self.history.button(history::Section::FollowUps));
+            body.push(self.history.button(history::Section::Decisions));
+        }
         body.push(
             label("meeting-folders-heading", "Folders")
                 .height(22)
@@ -277,7 +292,7 @@ impl Agenda {
         let mut body = vec![];
         let max_height = match prompt {
             Prompt::Choose => {
-                self.folder_section(&mut body);
+                self.folder_section(&mut body, false);
                 body.push(cancel.height(32));
                 420.
             }
@@ -474,6 +489,7 @@ impl Sidebar {
             }
             Command::File(..) | Command::Toggle(_) => return,
         }
+        a.history.clear(cx);
         folders.prompt = None;
         if changed {
             a.rebuild_folders();

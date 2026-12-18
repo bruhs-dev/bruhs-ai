@@ -18,6 +18,7 @@ pub enum Probe {
     Read,
     Write,
     People,
+    Meetings,
     Life,
     Licenses,
 }
@@ -25,12 +26,30 @@ pub enum Probe {
 pub fn run(probe: Probe) -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let source = root.path().join("saved.json");
-    let bytes = serde_json::to_vec(&serde_json::json!({
+    let mut saved = serde_json::json!({
         "threads": [],
         "knowledge_documents": [KnowledgeDocument::new("Harvest", "Orchard notes", 1)],
         "source_clips": [SourceClip::new("Weather", "https://weather.invalid", "Forecast", 2)],
         "people_cache":{"records":[PersonProfile::new("Robin"), PersonProfile::new("Dana")]}
-    }))?;
+    });
+    if probe == Probe::Meetings {
+        let now = bruhs_models::EpochMs::now();
+        let meeting = bruhs_models::Meeting::new("Roadmap", now.as_f64());
+        saved["people_cache"]["records"][1]["observations"] =
+            serde_json::json!([bruhs_models::PersonObservation {
+                at_meeting_id: meeting.id.clone(),
+                kind: bruhs_models::ObservationKind::ActionItemOwner,
+                text: "Invite reviewers".into(),
+                created_at: now.as_millis(),
+            }]);
+        let id = meeting.id.clone();
+        saved["meeting_cache"] =
+            serde_json::json!({"records":{(id.clone()):meeting},"transcripts":{}});
+        saved["meeting_cache"]["records"][&id]["summary"] = serde_json::json!({
+            "tldr":"Plan agreed","decisions":["Ship on Friday"],"action_items":[],"topics":[]
+        });
+    }
+    let bytes = serde_json::to_vec(&saved)?;
     fs::write(&source, &bytes)?;
     let files = FileStore::new(|_, _| unreachable!(), |_| false);
     let services = DesktopServices::from(files);
@@ -86,6 +105,7 @@ pub fn run(probe: Probe) -> std::io::Result<()> {
             }
             press(&window, "apps");
             let steps = match probe {
+                Probe::Meetings => 4,
                 Probe::Life => 3,
                 Probe::People => 1,
                 _ => 2,
@@ -111,6 +131,28 @@ pub fn run(probe: Probe) -> std::io::Result<()> {
                     std::process::exit(0);
                 },
             );
+            return;
+        }
+        if probe == Probe::Meetings {
+            wait("meeting-history", Instant::now(), check_all, move || {
+                wait(
+                    "meeting-history",
+                    Instant::now(),
+                    check_decision,
+                    move || {
+                        wait("meeting-history", Instant::now(), open_recent, move || {
+                            wait("people-profile", Instant::now(), check_owner, move || {
+                                let ok = fs::read(source).is_ok_and(|current| current == bytes);
+                                drop(root);
+                                if ok {
+                                    println!("AppKit meeting history passed");
+                                }
+                                std::process::exit(i32::from(!ok));
+                            });
+                        });
+                    },
+                );
+            });
             return;
         }
         if probe == Probe::Life {
@@ -649,4 +691,63 @@ fn check_licenses() {
     assert!(window.firstResponder().as_deref() == Some(&*control(&window, "about-open-licenses")));
     press(&window, "settings-close");
     assert_eq!(draft(&window).string().to_string(), "untouched draft");
+}
+
+fn capture_history(name: &str) {
+    if let Some(dir) = std::env::var_os("BRUHS_APPKIT_HISTORY_CAPTURES") {
+        super::mac::save_window(&test_window(), &std::path::Path::new(&dir).join(name));
+    }
+}
+
+fn check_all() {
+    let window = test_window();
+    let list = control(&window, "meeting-history")
+        .downcast::<NSTableView>()
+        .expect("saved meetings list");
+    assert!(window.firstResponder().as_deref() == Some(&*list));
+    assert_eq!(list.numberOfRows(), 1);
+    capture_history("all.png");
+    press(&window, "meeting-decisions");
+}
+
+fn open_recent() {
+    let window = test_window();
+    let list = control(&window, "meeting-history")
+        .downcast::<NSTableView>()
+        .expect("meeting results");
+    assert_eq!(list.numberOfRows(), 1);
+    assert_eq!(list.selectedRow(), 0);
+    assert!(window.firstResponder().as_deref() == Some(&*list));
+    enter(&window);
+}
+
+fn check_decision() {
+    capture_history("decisions.png");
+    open_recent();
+    let window = test_window();
+    let summary = control(&window, "meeting-summary")
+        .downcast::<NSTextView>()
+        .expect("meeting summary");
+    assert!(window.firstResponder().as_deref() == Some(&*summary));
+    let text = summary.string().to_string();
+    capture_history("summary.png");
+    assert!(text.contains("Roadmap") && text.contains("Ship on Friday"));
+    send_key(&window, "\u{1b}", 53, Mod::empty());
+    assert!(find_control(&window, "meeting-summary").is_none());
+    let list = control(&window, "meeting-history");
+    assert!(window.firstResponder().as_deref() == Some(&*list));
+    press(&window, "meeting-follow-ups");
+}
+
+fn check_owner() {
+    let window = test_window();
+    let profile = control(&window, "people-profile")
+        .downcast::<NSTextView>()
+        .expect("follow up owner");
+    assert!(profile.string().to_string().contains("Dana"));
+    assert!(window.firstResponder().as_deref() == Some(&*profile));
+    press(&window, "library-chat");
+    let editor = draft(&window);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    assert_eq!(editor.string().to_string(), "untouched draft");
 }

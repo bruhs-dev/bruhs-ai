@@ -10,6 +10,7 @@ use std::{collections::HashSet, sync::Arc};
 mod booking;
 mod day_plan;
 mod folders;
+mod history;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
 mod time_grid;
@@ -25,6 +26,7 @@ pub(crate) enum Edit {
     Calendar,
     Meetings,
     Folder(folders::Command),
+    History(history::Command),
     Upcoming { id: Arc<str>, read_only: bool },
     Mode(Mode),
     Shift(i32),
@@ -98,6 +100,7 @@ pub(crate) struct Agenda {
     pub notes: Arc<Vec<MeetingNote>>,
     pub(crate) meeting_folders: Arc<Vec<bruhs_models::MeetingFolder>>,
     folders: folders::Folders,
+    history: history::History,
     pub(crate) google_events: Arc<Vec<CalendarEvent>>,
     provider: Vec<Appointment>,
     upcoming: Option<upcoming::Upcoming>,
@@ -136,6 +139,7 @@ impl Default for Agenda {
             notes: Arc::default(),
             meeting_folders: Arc::default(),
             folders: Default::default(),
+            history: Default::default(),
             google_events: Arc::default(),
             provider: vec![],
             upcoming: None,
@@ -287,7 +291,10 @@ enum Form {
 
 impl Agenda {
     pub fn editing(&self) -> bool {
-        self.form.is_some() || self.drawer || self.folder_open()
+        self.form.is_some() || self.drawer || self.folder_open() || self.history.summary.is_some()
+    }
+    pub(crate) fn leave_history(&mut self, cx: &mut Context<Action>) {
+        self.history.clear(cx)
     }
     pub fn load_provider(&mut self, events: Vec<CalendarEvent>) {
         self.google_events = Arc::new(events);
@@ -607,16 +614,17 @@ impl Sidebar {
             .map_err(|error| error.to_string())?;
         let draft = MeetingNoteDraft::edit(note);
         self.dock.agenda.query.clear();
-        self.show_agenda(true, false, cx);
+        self.enter_agenda(true, cx);
         self.dock.agenda.begin(Form::Note(draft), cx);
         Ok(())
     }
 
-    pub(crate) fn show_agenda(&mut self, meetings: bool, new_note: bool, cx: &mut Context<Action>) {
+    fn enter_agenda(&mut self, meetings: bool, cx: &mut Context<Action>) {
         self.details = None;
         self.dock.agenda.drawer = false;
         self.dock.agenda.links.leave();
         self.compact_detail = true;
+        self.dock.agenda.leave_history(cx);
         self.dock.page = if meetings {
             Page::Meetings
         } else {
@@ -627,16 +635,35 @@ impl Sidebar {
             self.dock.inbox.refresh(false, cx);
         }
         cx.focus("agenda-new");
+    }
+
+    pub(crate) fn show_agenda(&mut self, meetings: bool, new_note: bool, cx: &mut Context<Action>) {
+        self.enter_agenda(meetings, cx);
         if new_note {
             cx.emit(edit(Edit::New));
+        } else if meetings && self.dock.library.available() {
+            self.edit_history(history::Command::Show(history::Section::All), cx);
         }
     }
+
     pub(super) fn edit_agenda(&mut self, cmd: Edit, cx: &mut Context<Action>) {
         if !self.dock.page.agenda() {
             return;
         }
         let meetings = self.dock.page == Page::Meetings;
         let a = &mut self.dock.agenda;
+        if let Edit::History(command) = cmd {
+            if meetings {
+                self.edit_history(command, cx);
+            }
+            return;
+        }
+        if a.history.summary.is_some() {
+            return;
+        }
+        if a.history.section.is_some() && matches!(cmd, Edit::Search(_) | Edit::Open(_)) {
+            return;
+        }
         if let Edit::Folder(command) = cmd {
             if meetings {
                 self.edit_folder(command, cx);
@@ -755,6 +782,7 @@ impl Sidebar {
                 return;
             }
             Edit::New => {
+                a.history.clear(cx);
                 let form = if meetings {
                     Form::Note(MeetingNoteDraft::new(None))
                 } else {

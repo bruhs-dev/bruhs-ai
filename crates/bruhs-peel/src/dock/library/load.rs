@@ -105,5 +105,70 @@ pub(super) fn read(source: &Path, page: Page) -> Result<Content, ()> {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct History {
+    meeting_cache: Object<MeetingCache>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct MeetingCache {
+    #[serde(deserialize_with = "meeting_records")]
+    records: Vec<bruhs_models::Meeting>,
+}
+
+fn meeting_records<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<bruhs_models::Meeting>, D::Error> {
+    struct Meetings;
+    impl<'de> Visitor<'de> for Meetings {
+        type Value = Vec<bruhs_models::Meeting>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("meetings keyed by ID")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut fields: M) -> Result<Self::Value, M::Error> {
+            let mut seen = HashSet::new();
+            let mut meetings = Vec::new();
+            while let Some((id, Object(mut meeting))) =
+                fields.next_entry::<String, Object<bruhs_models::Meeting>>()?
+            {
+                if id.trim().is_empty()
+                    || id.len() > 128
+                    || id != meeting.id
+                    || !seen.insert(id)
+                    || !meeting.started_at_ms.is_finite()
+                    || meeting
+                        .ended_at_ms
+                        .is_some_and(|end| !end.is_finite() || end < meeting.started_at_ms)
+                {
+                    return Err(serde::de::Error::custom("Invalid saved meeting"));
+                }
+                meeting.audio_path = None;
+                meetings.push(meeting);
+            }
+            Ok(meetings)
+        }
+    }
+    deserializer.deserialize_map(Meetings)
+}
+
+pub(in crate::dock) fn meetings(path: &Path) -> Result<Vec<bruhs_models::Meeting>, ()> {
+    let history: History = workspace(path)?;
+    Ok(history.meeting_cache.0.records)
+}
+
+pub(in crate::dock) fn follow_ups(
+    path: &Path,
+    now: f64,
+) -> Result<Vec<bruhs_models::FollowUp>, ()> {
+    let data: People = workspace(path)?;
+    let people = records(data.people_cache.0.records, |person| &person.id)?;
+    Ok(bruhs_models::recent_follow_ups(
+        people.iter().map(Arc::as_ref),
+        now,
+    ))
+}
+
 #[cfg(test)]
 mod tests;
