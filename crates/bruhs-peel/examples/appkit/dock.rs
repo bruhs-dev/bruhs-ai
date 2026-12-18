@@ -651,6 +651,11 @@ fn check() {
         .downcast::<objc2_app_kit::NSButton>()
         .expect("Meetings action");
     assert_eq!(meeting.title().to_string(), "New note");
+    let hint = control(&window, "meeting-upcoming-empty")
+        .downcast::<NSTextField>()
+        .expect("empty upcoming events");
+    assert!(hint.frame().size.height >= 32.);
+    assert!(hint.frame().size.width <= 248.);
     assert!(window.firstResponder().as_deref() == Some(&*meeting));
     assert!(find_control(&window, "agenda-title").is_none());
     press(&window, "apps");

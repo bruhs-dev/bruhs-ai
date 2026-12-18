@@ -143,7 +143,10 @@ No invitation is sent. If saving fails, use **Retry** on the booking page.
 A dot marks a day with events or due tasks. Open a due task to change its status in
 Tasks. Local events accept a title, local start and end times, an all-day
 option, color and notes. Cached invitations open read-only. Under
-**Meetings**, create, search, edit or delete local notes. The live desktop
+**Meetings**, create, search, edit or delete local notes. The desktop
+sidebar shows up to three timed events in progress or starting through
+tomorrow. Open one to edit a local event or read a synced invitation.
+Searching notes leaves these events in place. The live desktop
 stores saved events and notes in its private checkpoint. Selecting a
 different app keeps the chat draft.
 

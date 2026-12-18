@@ -60,6 +60,32 @@ impl Controls {
         }
     }
 
+    /// A sidebar action with a leading Bruhs icon and optional selection fill.
+    pub fn sidebar_action<A>(
+        &self,
+        key: Key,
+        title: impl Into<peel::Caption>,
+        icon: &str,
+        action: A,
+        selected: bool,
+    ) -> View<A> {
+        let item = button(key, title, action)
+            .height(tokens::CONTROL_HEIGHT)
+            .control_style(ControlStyle {
+                text: self.theme.body,
+                leading: true,
+                svg: Some(crate::icons::load(icon).expect("embedded Bruhs icon")),
+                svg_spacing: 8,
+                text_padding: Some((8, 0)),
+                ..Default::default()
+            });
+        if selected {
+            item.background(self.theme.selection).corner_radius(7)
+        } else {
+            item
+        }
+    }
+
     /// A compact choice in a group which may wrap onto more than one row.
     pub fn choice<A>(
         &self,

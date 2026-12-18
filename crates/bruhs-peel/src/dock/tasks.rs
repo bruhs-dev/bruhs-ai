@@ -290,27 +290,20 @@ impl Board {
 
     pub(crate) fn sidebar(&self) -> View<Action> {
         let theme = appearance::theme();
+        let controls = appearance::controls();
         let mut body = vec![];
         for (key, filter, path) in [
             ("task-all", Filter::All, icons::LIST_CHECKS),
             ("task-overdue", Filter::Overdue, icons::ALERT_TRIANGLE),
             ("task-waiting", Filter::Waiting, icons::CLOCK),
         ] {
-            let item = button(key, self.counts.title(filter), edit(Edit::View(filter)))
-                .height(32)
-                .control_style(ControlStyle {
-                    text: theme.body,
-                    leading: true,
-                    svg: Some(appearance::icon(path, "").bytes),
-                    svg_spacing: 8,
-                    text_padding: Some((8, 0)),
-                    ..Default::default()
-                });
-            body.push(if filter == self.view && self.projects.selected.is_none() {
-                item.background(theme.selection).corner_radius(7)
-            } else {
-                item
-            });
+            body.push(controls.sidebar_action(
+                key,
+                self.counts.title(filter),
+                path,
+                edit(Edit::View(filter)),
+                filter == self.view && self.projects.selected.is_none(),
+            ));
         }
         body.push(spacer().height(8));
         body.push(
@@ -338,18 +331,13 @@ impl Board {
                 list
             });
         }
-        body.push(
-            button("task-folder", "Choose project folder…", Action::Projects)
-                .height(32)
-                .control_style(ControlStyle {
-                    leading: true,
-                    svg: Some(appearance::icon(icons::FOLDER, "").bytes),
-                    svg_spacing: 8,
-                    text: theme.body,
-                    text_padding: Some((8, 0)),
-                    ..Default::default()
-                }),
-        );
+        body.push(controls.sidebar_action(
+            "task-folder",
+            "Choose project folder…",
+            icons::FOLDER,
+            Action::Projects,
+            false,
+        ));
         body.push(
             button("task-new-project", "New project", edit(Edit::AddProject))
                 .height(32)
@@ -368,8 +356,18 @@ impl Board {
         if count <= 3 {
             body.push(spacer());
         }
-        if !cfg!(target_os = "macos") && self.projects.picker.is_none() {
-            body.push(button("tasks-chat", "Chat", action(Event::Chat)).height(30));
+        if self.projects.picker.is_none() {
+            body.push(
+                controls
+                    .sidebar_action(
+                        "tasks-chat",
+                        "Chat",
+                        icons::MESSAGE_SQUARE,
+                        action(Event::Chat),
+                        false,
+                    )
+                    .height(30),
+            );
         }
         column(body).gap(2)
     }

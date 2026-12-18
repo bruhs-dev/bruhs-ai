@@ -265,6 +265,7 @@ impl Board {
         } else {
             body.push(caption("task-planning-label", "Planning"));
             body.push(planning::fields(&task.planning));
+            body.push(spacer());
             body.push(spacer().height(1).background(fill));
             body.push(delete);
             column(body)

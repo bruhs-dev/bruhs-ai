@@ -419,6 +419,7 @@ impl Sidebar {
         let meetings = self.dock.page == Page::Meetings;
         let mut body = vec![tabs(meetings)];
         if meetings {
+            a.coming_up(&mut body);
             body.push(
                 label(
                     "agenda-notes-count",
@@ -528,6 +529,9 @@ impl Sidebar {
     pub(crate) fn prepare_calendar(&mut self, bounds: Rect) {
         let narrow = bounds.width < bruhs_models::logic::layout::MD_BREAKPOINT;
         let a = &mut self.dock.agenda;
+        if self.dock.page == Page::Meetings {
+            a.prepare_upcoming();
+        }
         if a.narrow != narrow {
             a.narrow = narrow;
             if self.dock.page == Page::Calendar && a.mode == Mode::Day {

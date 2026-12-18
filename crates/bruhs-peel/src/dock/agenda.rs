@@ -12,6 +12,7 @@ mod day_plan;
 pub(crate) use day_plan::DayPlanReceipt;
 mod scheduling;
 mod time_grid;
+mod upcoming;
 mod view;
 
 const STORED: &str = "%Y-%m-%dT%H:%M:%S";
@@ -22,6 +23,7 @@ pub(crate) enum Edit {
     Booking(booking::Command),
     Calendar,
     Meetings,
+    Upcoming { id: Arc<str>, read_only: bool },
     Mode(Mode),
     Shift(i32),
     Today,
@@ -94,6 +96,7 @@ pub(crate) struct Agenda {
     pub notes: Arc<Vec<MeetingNote>>,
     pub(crate) google_events: Arc<Vec<CalendarEvent>>,
     provider: Vec<Appointment>,
+    upcoming: Option<upcoming::Upcoming>,
     mode: Mode,
     narrow: bool,
     anchor: Date,
@@ -129,6 +132,7 @@ impl Default for Agenda {
             notes: Arc::default(),
             google_events: Arc::default(),
             provider: vec![],
+            upcoming: None,
             mode: Mode::Month,
             narrow: false,
             anchor: cal::now().date(),
@@ -289,6 +293,7 @@ impl Agenda {
         calendars: &[bruhs_models::Calendar],
         accounts: &[bruhs_models::GoogleCalendarSyncState],
     ) {
+        self.upcoming = None;
         self.provider.clear();
         let mut ids: HashSet<_> = self.events.iter().map(|a| a.id.as_str()).collect();
         let mut invitations = HashSet::new();
@@ -364,6 +369,7 @@ impl Agenda {
                 }
             }
         } else {
+            self.upcoming = None;
             self.rail = scheduling::Rail::new(items);
             let (first, len) = self.range();
             let mut dates = vec![];
@@ -537,6 +543,7 @@ impl Agenda {
                 self.query.clear();
             }
             Form::Event(f) => {
+                self.upcoming = None;
                 let id = &f.event.id;
                 if f.read_only
                     || id.is_empty()
@@ -728,6 +735,24 @@ impl Sidebar {
                     Form::Event(EventForm::new(a.anchor))
                 };
                 return a.begin(form, cx);
+            }
+            Edit::Upcoming { id, read_only } if meetings => {
+                let source = if read_only {
+                    a.provider.as_slice()
+                } else {
+                    a.events.as_slice()
+                };
+                let mut matches = source.iter().filter(|event| event.id == id.as_ref());
+                let Some(event) = matches.next() else { return };
+                if matches.next().is_some() {
+                    return;
+                }
+                let Some(form) = EventForm::from(event, read_only) else {
+                    return;
+                };
+                a.anchor = times(event).expect("validated event").0.date();
+                a.begin(Form::Event(form), cx);
+                return;
             }
             Edit::Open(key) => {
                 let Some(i) = key
@@ -934,6 +959,65 @@ mod tests {
         assert!(ui.input("settings-inbox", Input::Activate));
         assert!(ui.input("settings-close", Input::Activate));
         assert_eq!(ui.take_focus(), Some("settings"));
+    }
+
+    #[test]
+    fn meetings_opens_the_next_three_timed_events_with_their_original_permissions() {
+        use peel::{Input, Session};
+        let mut model = Sidebar::fixture();
+        let a = &mut model.dock.agenda;
+        let day = Date::new(2026, 5, 12).unwrap();
+        let at = |hour| instant(cal::at_hour(day, 0) + Span::hours(hour));
+        a.test_now = EpochMs::new(at(10)).ok();
+        let event = |title: &str, hour, all_day| Appointment {
+            id: title.into(),
+            title: title.into(),
+            start_at_ms: Some(at(hour)),
+            end_at_ms: Some(at(hour + 1)),
+            all_day,
+            ..Default::default()
+        };
+        a.events = Arc::new(vec![
+            event("Already over", 9, false),
+            event("Holiday", 10, true),
+            event("Too late", 48, false),
+            event("Tomorrow", 35, false),
+            event("Current", 10, false),
+        ]);
+        a.provider = vec![event("Synced", 13, false)];
+        let mut ui = Session::new(model, 1280., 800.);
+        assert!(ui.input("apps", Input::Activate));
+        assert!(ui.input("apps-list", Input::Open(2)));
+        assert!(ui.input("agenda-meetings", Input::Activate));
+        let title = |ui: &Session<Sidebar>, key| {
+            ui.node(key)
+                .expect("missing upcoming meeting")
+                .control
+                .name()
+                .to_string()
+        };
+        assert_eq!(title(&ui, "meeting-next-0"), "Current");
+        assert_eq!(title(&ui, "meeting-time-0"), "Now");
+        assert_eq!(title(&ui, "meeting-next-1"), "Synced");
+        assert_eq!(title(&ui, "meeting-next-2"), "Tomorrow");
+        assert!(title(&ui, "meeting-time-2").starts_with("Wed "));
+        assert!(ui.input("agenda-search", Input::Edit("unmatched".into())));
+        assert!(ui.input("meeting-next-1", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("agenda-cancel"));
+        assert!(ui.node("agenda-details").is_some());
+        assert!(ui.node("agenda-save").is_none());
+        assert!(ui.input("agenda-cancel", Input::Activate));
+        assert!(ui.input("meeting-next-2", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("agenda-title"));
+        assert!(ui.input("agenda-title", Input::Edit("Rescheduled".into())));
+        assert!(ui.input("agenda-save", Input::Activate));
+        assert_eq!(title(&ui, "meeting-next-2"), "Rescheduled");
+        assert_eq!(ui.model().dock.agenda.query, "unmatched");
+        assert!(ui.input("meeting-next-0", Input::Activate));
+        assert!(ui.input("agenda-delete", Input::Activate));
+        assert!(ui.input("agenda-confirm", Input::Activate));
+        assert_eq!(title(&ui, "meeting-next-0"), "Synced");
+        assert!(ui.node("meeting-next-2").is_none());
     }
 
     #[test]

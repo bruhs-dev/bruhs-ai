@@ -1,0 +1,186 @@
+use super::*;
+
+const KEYS: [(Key, Key); 3] = [
+    ("meeting-next-0", "meeting-time-0"),
+    ("meeting-next-1", "meeting-time-1"),
+    ("meeting-next-2", "meeting-time-2"),
+];
+
+struct Visit {
+    id: Arc<str>,
+    title: String,
+    read_only: bool,
+    when: String,
+}
+
+pub(super) struct Upcoming {
+    from: i64,
+    until: i64,
+    clock: &'static str,
+    rows: Vec<Visit>,
+}
+
+impl Agenda {
+    pub(super) fn prepare_upcoming(&mut self) {
+        let now = self.planning_now().as_millis();
+        let pattern = bruhs_ui::clock_format::pattern();
+        if self
+            .upcoming
+            .as_ref()
+            .is_some_and(|s| s.clock == pattern && (s.from..s.until).contains(&now))
+        {
+            return;
+        }
+        let Some(today) = wall(now).map(|t| t.date()) else {
+            return;
+        };
+        let midnight = |days| instant(cal::at_hour(today + Span::days(days), 0));
+        let limit = midnight(2);
+        let mut next = Vec::with_capacity(KEYS.len());
+        for (events, read_only) in [
+            (self.events.as_slice(), false),
+            (self.provider.as_slice(), true),
+        ] {
+            for event in events {
+                if event.all_day || event.id.is_empty() {
+                    continue;
+                }
+                let Some((start, end)) = instants(event) else {
+                    continue;
+                };
+                if end <= now || start >= limit {
+                    continue;
+                }
+                let order = (start, &event.title, &event.id);
+                let slot = next.partition_point(|(key, _, _)| *key <= order);
+                if slot < KEYS.len() {
+                    if next.len() == KEYS.len() {
+                        next.pop();
+                    }
+                    next.insert(slot, (order, end, read_only));
+                }
+            }
+        }
+        let mut until = midnight(1);
+        let mut rows = Vec::with_capacity(next.len());
+        for ((start, title, id), end, read_only) in next {
+            let Some(time) = wall(start) else { continue };
+            until = until.min(if start > now { start } else { end });
+            let clock = time.format(pattern);
+            let when = if start <= now {
+                "Now".to_owned()
+            } else if time.date() == today {
+                clock.to_string()
+            } else {
+                format!("{} {clock}", time.format("%a"))
+            };
+            rows.push(Visit {
+                id: Arc::from(id.as_str()),
+                title: title.clone(),
+                read_only,
+                when,
+            });
+        }
+        self.upcoming = Some(Upcoming {
+            from: now,
+            clock: pattern,
+            until,
+            rows,
+        });
+    }
+
+    pub(super) fn coming_up(&self, body: &mut Vec<View<Action>>) {
+        let Some(upcoming) = &self.upcoming else {
+            return;
+        };
+        let muted = || ControlStyle {
+            text: appearance::small_action(),
+            ..Default::default()
+        };
+        body.push(
+            label("meeting-upcoming", "Coming up")
+                .height(22)
+                .control_style(muted()),
+        );
+        if upcoming.rows.is_empty() {
+            body.push(
+                label(
+                    "meeting-upcoming-empty",
+                    "Nothing on the calendar through tomorrow.",
+                )
+                .height(40)
+                .control_style(ControlStyle {
+                    wrap_label: true,
+                    ..muted()
+                }),
+            );
+            return;
+        }
+        let controls = appearance::controls();
+        for ((key, time_key), visit) in KEYS.into_iter().zip(&upcoming.rows) {
+            let action = edit(Edit::Upcoming {
+                id: visit.id.clone(),
+                read_only: visit.read_only,
+            });
+            let open = controls.sidebar_action(key, &visit.title, icons::CALENDAR, action, false);
+            let when = &visit.when;
+            let width = if when.len() <= 5 {
+                52
+            } else if when.len() <= 9 {
+                76
+            } else {
+                98
+            };
+            let time = label(time_key, when)
+                .width(width)
+                .control_style(ControlStyle {
+                    trailing: true,
+                    ..muted()
+                });
+            body.push(row([open, time]).height(32).gap(2).center_items());
+        }
+    }
+}
+
+#[test]
+fn upcoming_replaces_finished_events_and_relabels_tomorrow_after_midnight() {
+    let date = Date::new(2026, 5, 12).unwrap();
+    let at = |hour| instant(cal::at_hour(date, 0) + Span::hours(hour));
+    let mut agenda = Agenda {
+        events: Arc::new(
+            [48, 29, 27, 25, 23]
+                .into_iter()
+                .map(|hour| Appointment {
+                    id: hour.to_string(),
+                    title: format!("Event {hour}"),
+                    start_at_ms: Some(at(hour)),
+                    end_at_ms: Some(at(hour + 1)),
+                    ..Default::default()
+                })
+                .collect(),
+        ),
+        ..Default::default()
+    };
+    let mut show = |hour| {
+        agenda.test_now = Some(EpochMs::new(at(hour)).unwrap());
+        agenda.prepare_upcoming();
+        agenda
+            .upcoming
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .map(|v| (v.title.clone(), v.when.clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = show(22);
+    assert_eq!(before.len(), 3);
+    assert_eq!(before[2].0, "Event 27");
+    assert!(before[1].1.starts_with("Wed "));
+    assert_eq!(show(23)[0].1, "Now");
+    let midnight = show(24);
+    assert_eq!(midnight[0].0, "Event 25");
+    assert!(!midnight[0].1.starts_with("Wed "));
+    assert_eq!(show(26)[2].0, "Event 48");
+    assert_eq!(show(22), before);
+}
