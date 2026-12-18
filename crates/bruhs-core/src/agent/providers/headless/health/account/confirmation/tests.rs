@@ -18,8 +18,7 @@ fn agent(command: &str) -> AcpInstance {
     agent
 }
 
-fn write_program(dir: &Path, name: &str, body: &str) -> PathBuf {
-    // Installers swap in a new file rather than editing the old one.
+fn install_program_as_new_file(dir: &Path, name: &str, body: &str) -> PathBuf {
     let staged = dir.join(format!("{name}.new"));
     std::fs::write(&staged, body).expect("stage program");
     let path = dir.join(name);
@@ -28,7 +27,7 @@ fn write_program(dir: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 #[test]
-fn unix_profile_resolves_home_and_xdg_defaults() {
+fn unix_profile_resolves_home_and_xdg_defaults_and_ignores_relative_xdg_values() {
     let home = PathBuf::from("/home/ada");
     assert_eq!(
         profile_dirs(Platform::Unix, &env(&[("HOME", "/home/ada")])),
@@ -38,7 +37,6 @@ fn unix_profile_resolves_home_and_xdg_defaults() {
             home.join(".local").join("share")
         ]
     );
-    // The XDG spec says relative values are invalid and must be ignored.
     assert_eq!(
         profile_dirs(
             Platform::Unix,
@@ -187,12 +185,12 @@ fn the_fingerprint_follows_args_environment_secrets_and_profile() {
 #[test]
 fn replacing_the_executable_file_makes_the_fingerprint_stale() {
     let dir = bruhs_os::temp::tempdir().expect("tempdir");
-    let program = write_program(dir.path(), "demo-agent", "release 1");
+    let program = install_program_as_new_file(dir.path(), "demo-agent", "release 1");
     let agent = agent(program.to_str().expect("utf-8 path"));
     let secrets = SecretSources::default();
     let home = env(&[("HOME", "/home/ada")]);
     let before = fingerprint(&agent, &secrets, &home).expect("fingerprint");
-    write_program(dir.path(), "demo-agent", "release 2, a longer build");
+    install_program_as_new_file(dir.path(), "demo-agent", "release 2, a longer build");
     assert_ne!(
         fingerprint(&agent, &secrets, &home).expect("fingerprint"),
         before
@@ -202,7 +200,7 @@ fn replacing_the_executable_file_makes_the_fingerprint_stale() {
 #[test]
 fn a_bare_program_name_resolves_on_the_launch_path() {
     let dir = bruhs_os::temp::tempdir().expect("tempdir");
-    write_program(dir.path(), "demo-agent", "release 1");
+    install_program_as_new_file(dir.path(), "demo-agent", "release 1");
     let agent = agent("demo-agent");
     let secrets = SecretSources::default();
     let path = dir.path().to_str().expect("utf-8 path").to_owned();
@@ -212,7 +210,7 @@ fn a_bare_program_name_resolves_on_the_launch_path() {
         _ => None,
     };
     let before = fingerprint(&agent, &secrets, &launch).expect("fingerprint");
-    write_program(dir.path(), "demo-agent", "release 2, a longer build");
+    install_program_as_new_file(dir.path(), "demo-agent", "release 2, a longer build");
     assert_ne!(
         fingerprint(&agent, &secrets, &launch).expect("fingerprint"),
         before
@@ -223,8 +221,8 @@ fn a_bare_program_name_resolves_on_the_launch_path() {
 #[test]
 fn retargeting_a_linked_executable_makes_the_fingerprint_stale() {
     let dir = bruhs_os::temp::tempdir().expect("tempdir");
-    let first = write_program(dir.path(), "agent-1.0", "release 1");
-    let second = write_program(dir.path(), "agent-2.0", "release 1");
+    let first = install_program_as_new_file(dir.path(), "agent-1.0", "release 1");
+    let second = install_program_as_new_file(dir.path(), "agent-2.0", "release 1");
     let link = dir.path().join("demo-agent");
     std::os::unix::fs::symlink(&first, &link).expect("link");
     let agent = agent(link.to_str().expect("utf-8 path"));
@@ -248,9 +246,9 @@ fn a_confirmation_saved_under_another_binding_reads_as_signed_out() {
     assert!(saved.confirmed());
     let current = Confirmation::at(path.clone(), "new binding".into());
     assert!(!current.confirmed());
-    // Signing out under a new binding leaves the stale file for the next sign-in.
     current.set(false).expect("clear");
-    assert!(path.exists());
+    let stale_record_left_for_next_sign_in = path.exists();
+    assert!(stale_record_left_for_next_sign_in);
     current.set(true).expect("save");
     assert!(current.confirmed());
     assert!(!saved.confirmed());

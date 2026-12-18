@@ -2,8 +2,86 @@
 //!
 //! Methods, `authenticate` and `logout` follow the ACP authentication spec
 //! (<https://agentclientprotocol.com/protocol/v1/authentication>). Whether the
-//! user signed in is Bruhs's own record; the `confirmation` module says what it is
-//! bound to.
+//! user signed in is Bruhs's own record, described below.
+//!
+//! # The saved sign-in record
+//!
+//! ACP lets an agent list its sign-in methods (`authMethods` in the
+//! `initialize` response) and accept `authenticate`, but no request asks it
+//! who is signed in. A session that opens proves nothing either: an agent may
+//! allow anonymous sessions. So Bruhs saves a record only when the user signs
+//! in from the account page, and the record holds a fingerprint of what that
+//! sign-in applied to. When the fingerprint stops matching, the agent reads as
+//! signed out until the user signs in again.
+//!
+//! ## What the fingerprint covers
+//!
+//! A sign-in belongs to one program, started one way, reading one user's
+//! stored credentials. Each input follows from one of those three.
+//!
+//! The program. The executable is resolved the way the launch resolves it:
+//! a configured path as given, a bare name as the first match on the launch
+//! `PATH`. Links are followed, and the identity of the file they reach is
+//! recorded: its path, size, modification and creation times, and on Unix its
+//! device and inode numbers. Upgrades either write a new file (a new inode)
+//! or point a link at a new release (a new path). Size and times alone would
+//! miss some upgrades, because npm gives every installed file the same fixed
+//! modification time. Contents are not hashed: an agent binary can be hundreds
+//! of megabytes, and this runs every time the account page opens. The release
+//! Bruhs installed from the registry (agent ID and version) is recorded too,
+//! because a launcher such as `npx` stays the same file across releases.
+//!
+//! How it is started. The arguments, the agent's saved variables (plain
+//! values as text, secrets only as their references) and the secret source
+//! bindings for this agent (variable, source, source account, reference). No
+//! secret value is hashed, so the record on disk holds nothing derived from a
+//! credential. A rotated secret behind the same reference keeps the record;
+//! the account page still opens a fresh session to check that the agent works.
+//!
+//! Whose credentials it reads. The user profile directories the agent would
+//! see, resolved from its launch environment: Bruhs's own environment with
+//! the agent's plain variables on top.
+//!
+//! - Unix and macOS: `HOME`, the XDG config directory and the XDG data
+//!   directory. The XDG Base Directory spec puts user settings under
+//!   `XDG_CONFIG_HOME` (default `$HOME/.config`) and user files under
+//!   `XDG_DATA_HOME` (default `$HOME/.local/share`), and says relative values
+//!   are invalid and must be ignored. Its state and cache directories hold
+//!   history, logs and disposable files, not credentials, so they are left
+//!   out.
+//! - Windows: `USERPROFILE` and the roaming and local application data
+//!   folders (`APPDATA`, `LOCALAPPDATA`, by default under `AppData`).
+//!
+//! The resolved directories are recorded rather than the raw variables, so
+//! setting `XDG_CONFIG_HOME` to its own default changes nothing. Other
+//! inherited variables are left out, so a new terminal type or locale does not
+//! sign the user out.
+//!
+//! Known gaps: credentials an agent keeps in the OS keychain, or finds through
+//! a variable Bruhs does not set, can change without changing the
+//! fingerprint, and so can a script that the arguments name.
+//!
+//! The fingerprint changed in BNLE-123 (scheme `bruhs.acp.sign-in.v2`).
+//! Records saved by earlier builds no longer match, so each agent reads as
+//! signed out once; signing in again from the account page saves a new
+//! record.
+//!
+//! The fingerprint is the hex SHA-256 of a JSON document whose first field
+//! names the scheme; changing any input's meaning or encoding needs a new
+//! scheme name. A variable bound to a secret source is replaced at launch, so
+//! the fingerprint resolves the launch environment without it and records
+//! the binding instead.
+//!
+//! ## Saving and clearing the record
+//!
+//! There is one record per agent, written atomically and held under a lock
+//! file while an account action runs. Account actions apply only to an agent
+//! Bruhs starts itself and that is turned on. Discovery never saves a
+//! sign-in, because its session may be anonymous; it clears one only when
+//! the agent refuses the session outright, and a discovery that failed for
+//! another reason keeps what is saved. Clearing removes only a record that
+//! matches; a stale one already reads as signed out and is replaced by the
+//! next sign-in.
 use bruhs_models::agent_extensions::{valid_environment_name, AcpInstance};
 use serde_json::{json, Value};
 use std::{io, path::Path, process::Stdio, time::Duration};
@@ -395,16 +473,12 @@ async fn terminal(
 mod confirmation;
 use confirmation::Confirmation;
 
-/// The terminal sign-in method ran the agent's own command, which exited
-/// without success: the user closed it, or the command failed.
 fn login_unfinished(name: &str) -> io::Error {
     io::Error::other(format!(
         "The {name} sign-in command exited before sign-in finished. Choose the method again and complete the steps in the terminal."
     ))
 }
-/// Account actions apply only to an agent Bruhs starts itself and that is
-/// turned on.
-fn startable(instance: &AcpInstance) -> io::Result<()> {
+fn ensure_bruhs_starts_it_and_it_is_on(instance: &AcpInstance) -> io::Result<()> {
     let name = &instance.name;
     if instance.driver.is_some() {
         return Err(io::Error::other(format!(
@@ -418,15 +492,11 @@ fn startable(instance: &AcpInstance) -> io::Result<()> {
     }
     Ok(())
 }
-/// The chosen method was listed when the page opened but not by this launch.
 fn method_gone(name: &str) -> io::Error {
     io::Error::other(format!(
         "{name} stopped offering this sign-in method. Reopen Manage sign-in to see the methods it offers now."
     ))
 }
-/// What to save after an account action, or `None` to keep what is saved.
-/// Discovery never saves a sign-in: its session may be anonymous. It clears
-/// one only when the agent refuses the session outright.
 fn saved_state(explicit: bool, ready: bool, notice: bool) -> Option<bool> {
     (explicit || (!ready && !notice)).then_some(ready)
 }
@@ -437,7 +507,7 @@ pub async fn run(id: &str, action: Action, events: mpsc::Sender<Event>) -> io::R
         .into_iter()
         .find(|i| i.id == id)
         .ok_or_else(|| io::Error::other("This provider was removed."))?;
-    startable(&instance)?;
+    ensure_bruhs_starts_it_and_it_is_on(&instance)?;
     let dir = bruhs_os::temp::tempdir()?;
     let cwd = dir.path();
     let marker = Confirmation::new(&instance)?;
@@ -547,19 +617,23 @@ mod tests {
     fn a_turned_off_provider_says_where_to_turn_it_on() {
         let mut off = agent();
         off.enabled = false;
-        let text = startable(&off).expect_err("off").to_string();
+        let text = ensure_bruhs_starts_it_and_it_is_on(&off)
+            .expect_err("off")
+            .to_string();
         assert_eq!(
             text,
             "Demo Agent is turned off. Turn it on in the Providers settings, then sign in."
         );
         plain(&text);
-        assert!(startable(&agent()).is_ok());
+        assert!(ensure_bruhs_starts_it_and_it_is_on(&agent()).is_ok());
     }
 
     #[test]
     fn a_built_in_driver_points_to_its_own_sign_in() {
         let kiro = AcpInstance::kiro("kiro".into(), "Kiro".into(), "");
-        let text = startable(&kiro).expect_err("driver").to_string();
+        let text = ensure_bruhs_starts_it_and_it_is_on(&kiro)
+            .expect_err("driver")
+            .to_string();
         assert_eq!(
             text,
             "Kiro signs in through its own command line tool. Sign in there, then reopen Manage sign-in."
@@ -584,13 +658,22 @@ mod tests {
     }
 
     #[test]
-    fn only_an_explicit_sign_in_saves_a_confirmation() {
-        // A session that opens on discovery may be anonymous: keep what is saved.
+    fn a_session_opened_by_discovery_may_be_anonymous_and_keeps_what_is_saved() {
         assert_eq!(saved_state(false, true, false), None);
-        // A refused session on discovery clears an old confirmation.
+    }
+
+    #[test]
+    fn a_session_refused_on_discovery_clears_an_old_confirmation() {
         assert_eq!(saved_state(false, false, false), Some(false));
-        // A discovery that failed for another reason proves nothing either way.
+    }
+
+    #[test]
+    fn a_discovery_that_failed_for_another_reason_keeps_what_is_saved() {
         assert_eq!(saved_state(false, false, true), None);
+    }
+
+    #[test]
+    fn only_an_explicit_sign_in_saves_a_confirmation() {
         assert_eq!(saved_state(true, true, false), Some(true));
         assert_eq!(saved_state(true, false, false), Some(false));
     }
