@@ -563,8 +563,8 @@ impl<A> Context<A> {
         self.selections.insert(list, (id, false));
     }
 
-    /// Select without revealing the row when the same rows remain mounted.
-    /// Remounting, changing the rows or using arrow keys still reveals it.
+    /// Select without revealing the row while it keeps its position.
+    /// Remounting, moving the row or using arrow keys still reveals it.
     pub fn select_in_place(&mut self, list: Key, id: u64) {
         self.selections.insert(list, (id, true));
     }
@@ -1102,8 +1102,15 @@ impl<M: App> Session<M> {
                         Some(Control::List { rows: old, .. }) if old.same_snapshot(rows)
                     );
                     let choice = selections.get(key);
-                    preserve_scroll = same_rows
-                        && choice.is_some_and(|(id, keep)| *keep && rows.position(*id).is_some());
+                    let unmoved = |id: u64| match current.map(|n| &n.control) {
+                        Some(Control::List { rows: old, .. }) => {
+                            same_rows || old.position(id) == rows.position(id)
+                        }
+                        _ => false,
+                    };
+                    preserve_scroll = choice.is_some_and(|&(id, keep)| {
+                        keep && rows.position(id).is_some() && unmoved(id)
+                    });
                     let explicit = choice.map(|&(id, _)| id);
                     let retained = current.and_then(|node| node.retained);
                     let visible = |id: &u64| rows.position(*id).is_some();

@@ -104,6 +104,12 @@ impl History {
         }
     }
 
+    pub(crate) fn answering_with(&mut self, model: &str) {
+        if let Some(message) = self.messages.last_mut() {
+            Arc::make_mut(&mut message.data).model = Some(model.to_owned());
+        }
+    }
+
     pub(crate) fn begin(&mut self, prompt: String, files: Vec<UploadedFile>) {
         self.document = Default::default();
         self.invalidate();

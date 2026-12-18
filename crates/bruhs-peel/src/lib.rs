@@ -410,7 +410,11 @@ impl Sidebar {
         self.prompts.close();
         self.picker = None;
         self.details = None;
-        self.current = self.id(key).to_owned();
+        let next = self.id(key).to_owned();
+        let previous = std::mem::replace(&mut self.current, next);
+        if previous != self.current {
+            self.refresh();
+        }
         self.panel_project_changed(cx);
         self.compact_detail = true;
         cx.select_in_place("threads", key);
@@ -494,9 +498,21 @@ impl Sidebar {
             std::sync::LazyLock::new(|| appearance::icon(bruhs_ui::icons::PIN, "Pinned"));
         let (folder, pin) = (&*FOLDER, &*PIN);
         let mut menus = shelf::Menus::default();
+        let current = self.current.as_str();
         self.rows = Rows::new(ordered.iter().map(|id| {
             let t = &self.threads[id];
-            Item::new(t.key, t.title.as_str())
+            let open = id == current;
+            let model = open.then(|| t.reply.answer_model(&t.model.id)).flatten();
+            let footer = model.map(|id| {
+                let label = bruhs_models::agent::model_label(id);
+                let compact = label.strip_prefix("Claude ").unwrap_or(&label).to_owned();
+                (
+                    compact,
+                    model_picker::provider_mark(bruhs_models::agent::AgentProvider::for_model(id)),
+                )
+            });
+            let item = Item::new(t.key, t.title.as_str())
+                .emphasized(open)
                 .detail(
                     t.project
                         .map_or("No project", |i| self.projects[i].name.as_str()),
@@ -515,7 +531,11 @@ impl Sidebar {
                             RelativeTimeStyle::Compact,
                         )
                     },
-                )
+                );
+            match footer {
+                Some((text, mark)) => item.footer(text, Some(mark)),
+                None => item,
+            }
         }))
         .expect("each thread belongs to exactly one shelf");
     }
@@ -2175,6 +2195,43 @@ mod tests {
             assert_eq!(ui.take_focus(), Some("draft"));
         }
         assert_eq!(ui.model().threads.len(), 515);
+    }
+
+    #[test]
+    fn sidebar_open_thread_shows_the_answering_model_below_its_project() {
+        let snapshot = serde_json::json!({
+            "current_model": "claude-sonnet-4-6",
+            "threads": [
+                {"id":"a","title":"Asked","project_name":"","model_id":"claude-opus-4-1","updated_at_ms":4102444800000_u64,"messages":[
+                    {"role":"user","content":"Hi"},
+                    {"role":"assistant","content":"Hello","model":"claude-sonnet-4-6"}
+                ]},
+                {"id":"b","title":"Empty","project_name":"","updated_at_ms":4102444700000_u64,"messages":[]}
+            ],
+            "active_thread_id": "a"
+        });
+        let model =
+            snapshot::decode(&serde_json::to_vec(&snapshot).unwrap(), EpochMs::now()).unwrap();
+        let mut ui = Session::new(model, 1280., 640.);
+        let row = |ui: &Session<Sidebar>, id: &str| {
+            let rows = &ui.model().rows;
+            let key = ui.model().threads[id].key;
+            rows.items()[rows.position(key).unwrap()].clone()
+        };
+        let open = row(&ui, "a");
+        assert!(open.emphasized);
+        assert_eq!(open.footer.as_deref(), Some("Sonnet 4.6"));
+        assert_eq!(open.footer_icon.map(|icon| icon.alt), Some("Claude"));
+        assert!(!row(&ui, "b").emphasized && row(&ui, "b").footer.is_none());
+        let key = ui.model().threads["b"].key;
+        ui.dispatch(Action::Open(key));
+        assert!(row(&ui, "b").emphasized);
+        assert!(
+            row(&ui, "b").footer.is_none(),
+            "an empty thread has no model line"
+        );
+        let left = row(&ui, "a");
+        assert!(!left.emphasized && left.footer.is_none());
     }
 
     #[test]

@@ -694,6 +694,7 @@ impl Live {
         conversation.desktop_history = false;
         conversation.missing_retry_file = false;
         thread.reply.begin(visible, files);
+        thread.reply.answering_with(&thread.model.id);
         conversation.generation += 1;
         conversation.running = Some(Rc::new(RefCell::new((self.launch)(request))));
         listen(thread.key, conversation, cx);

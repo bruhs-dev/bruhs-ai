@@ -174,7 +174,7 @@ impl Sidebar {
                 accessory: Some((appearance::icon(icons::CHEVRON_DOWN, "").bytes, 12)),
                 border: Some(appearance::overlay(
                     theme.selection,
-                    peel::Rgb::from_hex(appearance::prose().palette.surface[4]),
+                    peel::Rgb::from_hex(appearance::prose().palette.surface[3]),
                     75,
                 )),
                 radius: 8,

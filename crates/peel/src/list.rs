@@ -41,6 +41,11 @@ pub struct Item {
     pub trailing: Option<Arc<str>>,
     pub detail_icon: Option<&'static SvgIcon>,
     pub badge: Option<&'static SvgIcon>,
+    /// A short line below the detail, aligned with the trailing note.
+    pub footer: Option<Arc<str>>,
+    pub footer_icon: Option<&'static SvgIcon>,
+    /// Draw the title in the theme's heading ink where supported.
+    pub emphasized: bool,
     pub commands: Option<Arc<[RowCommand]>>,
 }
 
@@ -59,6 +64,9 @@ impl Item {
             trailing: None,
             detail_icon: None,
             badge: None,
+            footer: None,
+            footer_icon: None,
+            emphasized: false,
             commands: None,
         }
     }
@@ -112,7 +120,38 @@ impl Item {
         self
     }
 
+    /// Add a third line at the trailing edge, below the detail, such as the
+    /// model that answered. AppKit grows the row by one line to fit it and
+    /// draws the image before the text. Other hosts read it after the detail.
+    pub fn footer(mut self, text: impl Into<Arc<str>>, icon: Option<&'static SvgIcon>) -> Self {
+        self.footer = Some(text.into()).filter(|text| !text.is_empty());
+        self.footer_icon = self.footer.as_ref().and(icon);
+        self
+    }
+
+    /// Mark the open or unread item. AppKit draws its title in the heading ink.
+    pub fn emphasized(mut self, value: bool) -> Self {
+        self.emphasized = value;
+        self
+    }
+
     pub fn secondary_text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        let Some(footer) = self.footer.as_deref() else {
+            return self.detail_text();
+        };
+        let alt = self.footer_icon.map_or("", |icon| icon.alt);
+        let detail = self.detail_text();
+        Some(
+            [detail.as_deref().unwrap_or(""), alt, footer]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+                .into(),
+        )
+    }
+
+    pub(crate) fn detail_text(&self) -> Option<std::borrow::Cow<'_, str>> {
         let detail = self.detail.as_deref()?;
         let prefix = self.detail_icon.map_or("", |i| i.alt);
         let suffix = self.badge.map_or("", |i| i.alt);
@@ -1088,6 +1127,30 @@ fn list_status_survives_without_image_support() {
         row.detail_icons(&PROJECT, None).display_text("\n"),
         "Title\nProject"
     );
+}
+
+#[test]
+fn list_footer_follows_the_detail_in_text() {
+    static MARK: SvgIcon = SvgIcon {
+        bytes: b"<svg/>",
+        alt: "Claude",
+    };
+    let row = Item::new(1, "Title").detail("Project");
+    assert_eq!(
+        row.clone()
+            .footer("Sonnet 4.6", Some(&MARK))
+            .display_text("\n"),
+        "Title\nProject, Claude, Sonnet 4.6"
+    );
+    assert_eq!(
+        Item::new(2, "Title")
+            .footer("Sonnet", None)
+            .display_text("\n"),
+        "Title\nSonnet"
+    );
+    let empty = row.footer("", Some(&MARK));
+    assert!(empty.footer.is_none() && empty.footer_icon.is_none());
+    assert_eq!(empty.detail_text().as_deref(), Some("Project"));
 }
 
 #[cfg(all(feature = "native", target_os = "macos"))]

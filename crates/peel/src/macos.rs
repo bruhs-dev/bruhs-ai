@@ -634,7 +634,11 @@ define_class!(
                     return f64::from(height);
                 }
             }
-            table.rowHeight()
+            let extra = usize::try_from(index)
+                .ok()
+                .and_then(|i| rows.items().get(i))
+                .map_or(0., |item| rows::footer_height(item, self.ivars().theme.is_some(), &rows));
+            table.rowHeight() + extra
         }
 
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]

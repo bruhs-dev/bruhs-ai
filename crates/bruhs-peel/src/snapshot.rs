@@ -173,6 +173,8 @@ pub(super) struct StoredMessage {
     stopped: bool,
     #[serde(default)]
     interrupted_by_restart: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
 }
 
 impl StoredMessage {
@@ -313,6 +315,20 @@ impl History {
                 self.invalidate();
             }
         }
+    }
+
+    pub(super) fn answer_model<'a>(&'a self, fallback: &'a str) -> Option<&'a str> {
+        if self.messages.is_empty() {
+            return None;
+        }
+        Some(
+            self.messages
+                .iter()
+                .rev()
+                .filter(|m| Role::parse_lossy(&m.role) == Role::Assistant)
+                .find_map(|m| m.model.as_deref())
+                .unwrap_or(fallback),
+        )
     }
 
     pub(super) fn project_path(&self) -> &str {

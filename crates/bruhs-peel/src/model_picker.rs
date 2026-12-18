@@ -116,6 +116,29 @@ pub(super) enum Event {
     Close,
 }
 
+pub(super) fn provider_mark(provider: AgentProvider) -> &'static peel::SvgIcon {
+    macro_rules! logo {
+        ($file:literal, $alt:literal) => {{
+            static MARK: peel::SvgIcon = peel::SvgIcon {
+                bytes: include_bytes!(concat!("../../bruhs-desktop/assets/logos/", $file)),
+                alt: $alt,
+            };
+            &MARK
+        }};
+    }
+    static AGENT: LazyLock<peel::SvgIcon> =
+        LazyLock::new(|| appearance::icon(bruhs_ui::icons::BOT, "Agent"));
+    match provider {
+        AgentProvider::Claude => logo!("claude.svg", "Claude"),
+        AgentProvider::Codex => logo!("openai.svg", "Codex"),
+        AgentProvider::Cursor => logo!("cursor.svg", "Cursor"),
+        AgentProvider::Antigravity => logo!("antigravity.svg", "Antigravity"),
+        AgentProvider::Grok => logo!("grok.svg", "Grok"),
+        AgentProvider::OpenCode => logo!("opencode.svg", "OpenCode"),
+        AgentProvider::Acp => &AGENT,
+    }
+}
+
 pub(super) fn open(options: bool) -> Action {
     Action::Model(Event::Open(options))
 }

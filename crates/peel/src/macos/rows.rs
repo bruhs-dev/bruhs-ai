@@ -6,6 +6,10 @@ use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
 pub(super) const SCROLLER_INSET: f64 = crate::view::scrollbar::TRACK - 2.;
 pub(super) const LEADING: f64 = 9.;
 pub(super) const CHECK: f64 = 24.;
+const FOOTER: f64 = 20.;
+const FIELDS: usize = 4;
+const IMAGES: usize = 3;
+const CONTROLS: usize = FIELDS + IMAGES;
 
 const SWITCH: f64 = 36.;
 const SWITCH_INSET: f64 = crate::view::scrollbar::TRACK;
@@ -42,6 +46,9 @@ fn trailing(item: &crate::Item, styled: bool) -> f64 {
     }
 }
 const TRAILING: f64 = 10.;
+const DETAIL_TOP: f64 = 35.5;
+const FOOTER_TOP: f64 = 57.5;
+const FOOTER_GAP: f64 = 2.;
 
 fn buttons<'a>(
     rows: &'a crate::Rows,
@@ -153,6 +160,14 @@ impl super::Mounted {
     }
 }
 
+pub(super) fn footer_height(item: &crate::Item, themed: bool, rows: &crate::Rows) -> f64 {
+    if item.footer.is_some() && !(themed && rows.cell_height().is_some()) {
+        FOOTER
+    } else {
+        0.
+    }
+}
+
 fn refresh_visible(table: &NSTableView, include: impl Fn(usize) -> bool) {
     use objc2_foundation::{NSIndexSet, NSMutableIndexSet};
     let dirty = NSMutableIndexSet::new();
@@ -200,7 +215,10 @@ impl Target {
         let common = prior.min(count);
         let heights_moved = (previous.has_variable_cells() || next.has_variable_cells())
             && (0..common).any(|i| previous.cell_height_at(i) != next.cell_height_at(i));
-        let cards_moved = (0..common).any(|i| previous.card_at(i) != next.card_at(i));
+        let cards_moved = (0..common).any(|i| {
+            previous.card_at(i) != next.card_at(i)
+                || previous.items()[i].footer.is_some() != next.items()[i].footer.is_some()
+        });
         if prior != previous.items().len()
             || (common > 0
                 && (height_changed
@@ -343,12 +361,12 @@ impl Target {
         let cell = unsafe { table.makeViewWithIdentifier_owner(id, None) }.unwrap_or_else(|| {
             let cell = NSView::new(self.mtm());
             cell.setIdentifier(Some(id));
-            for idx in 0..3 {
+            for idx in 0..FIELDS {
                 let label = NSTextField::labelWithString(&NSString::new(), self.mtm());
                 label.setUsesSingleLineMode(true);
                 label.setMaximumNumberOfLines(1);
                 label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-                if idx == 2 {
+                if idx >= 2 {
                     label.setAlignment(NSTextAlignment::Right);
                     label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
                 } else {
@@ -358,6 +376,7 @@ impl Target {
             }
             for mask in [
                 NSAutoresizingMaskOptions::empty(),
+                NSAutoresizingMaskOptions::ViewMinXMargin,
                 NSAutoresizingMaskOptions::ViewMinXMargin,
             ] {
                 let image = NSImageView::new(self.mtm());
@@ -372,12 +391,12 @@ impl Target {
             cell
         });
         let width = table.tableColumns().objectAtIndex(0).width();
-        let height = table.rowHeight();
+        let height = table.rowHeight() + footer_height(item, state.theme.is_some(), &rows);
         cell.setFrameSize(NSSize::new(width, height));
         let fields = cell.subviews();
         if let Some(value) = item.checked {
             let check = fields
-                .objectAtIndex(5)
+                .objectAtIndex(CONTROLS)
                 .downcast::<NSButton>()
                 .expect("row checkbox");
             Self::sync_check(&check, cell.bounds(), item, value, palette);
@@ -386,7 +405,7 @@ impl Target {
         let available = (width - leading - trailing(item, palette.is_some()) - reserved).max(0.);
         if reserved > 0. {
             let mut x = leading + available + 6.;
-            let mut slot = 5;
+            let mut slot = CONTROLS;
             for (spec, command) in buttons(&rows, item) {
                 let button = if slot < fields.count() {
                     fields
@@ -447,13 +466,13 @@ impl Target {
         let note_width = trailing_width(item, available);
         let body = state.theme.map(|theme| theme.body).unwrap_or_default();
         let detail = state.theme.map_or(body, |theme| theme.secondary);
-        let set_image = |idx, icon: Option<&crate::SvgIcon>, x, size, gap| {
+        let set_image = |idx, icon: Option<&crate::SvgIcon>, x, center, size, gap| {
             let view = fields
                 .objectAtIndex(idx)
                 .downcast::<NSImageView>()
                 .expect("row image");
             let image = icon
-                .filter(|_| item.detail.is_some() && available >= 64.)
+                .filter(|_| available >= 64.)
                 .and_then(|icon| style::template(icon.bytes));
             view.setImage(image.as_deref());
             view.setHidden(image.is_none());
@@ -464,7 +483,7 @@ impl Target {
             view.setAccessibilityLabel(alt.as_deref());
             if image.is_some() {
                 view.setFrame(NSRect::new(
-                    NSPoint::new(x, height - 44. - size / 2.),
+                    NSPoint::new(x, height - center - size / 2.),
                     NSSize::new(size, size),
                 ));
                 if let Some(ink) = detail.foreground {
@@ -476,11 +495,14 @@ impl Target {
             }
         };
         let detail_x = leading + 1.;
-        let left = set_image(3, item.detail_icon, detail_x + 1., 14., 5.);
+        let detail_icon = item.detail_icon.filter(|_| item.detail.is_some());
+        let badge = item.badge.filter(|_| item.detail.is_some());
+        let left = set_image(FIELDS, detail_icon, detail_x + 1., 44., 14., 5.);
         let right = set_image(
-            4,
-            item.badge,
+            FIELDS + 1,
+            badge,
             width - reserved - SCROLLER_INSET - 23.,
+            44.,
             12.,
             6.,
         );
@@ -509,7 +531,7 @@ impl Target {
         let top = if item.detail.is_some() {
             11.5
         } else {
-            (height - 20.) / 2. + if palette.is_some() { 1.5 } else { 0. }
+            (table.rowHeight() - 20.) / 2. + if palette.is_some() { 1.5 } else { 0. }
         };
         let body = if palette.is_some() {
             crate::TextStyle {
@@ -519,15 +541,47 @@ impl Target {
         } else {
             body
         };
-        set_line(0, &item.title(), top, body);
-        let missing =
-            (left == 0. && item.detail_icon.is_some()) || (right == 0. && item.badge.is_some());
+        let title = match state.theme.and_then(|theme| theme.heading.foreground) {
+            Some(ink) if item.emphasized => crate::TextStyle {
+                foreground: Some(ink),
+                ..body
+            },
+            _ => body,
+        };
+        set_line(0, &item.title(), top, title);
+        let missing = (left == 0. && detail_icon.is_some()) || (right == 0. && badge.is_some());
         if missing {
-            set_line(1, &item.secondary_text().unwrap_or_default(), 36., detail);
+            set_line(
+                1,
+                &item.detail_text().unwrap_or_default(),
+                DETAIL_TOP,
+                detail,
+            );
         } else {
-            set_line(1, item.detail.as_deref().unwrap_or(""), 36., detail);
+            set_line(1, item.detail.as_deref().unwrap_or(""), DETAIL_TOP, detail);
         }
         set_line(2, item.trailing.as_deref().unwrap_or(""), top, detail);
+        let footer = item.footer.as_deref().unwrap_or("");
+        set_line(3, footer, FOOTER_TOP, detail);
+        let text = if footer.is_empty() {
+            0.
+        } else {
+            fields
+                .objectAtIndex(3)
+                .downcast::<NSTextField>()
+                .ok()
+                .and_then(|label| label.cell())
+                .map_or(0., |cell| cell.cellSize().width.ceil())
+        };
+        let mark = item.footer_icon.filter(|_| text + 16. <= available);
+        set_image(
+            FIELDS + 2,
+            mark,
+            leading + available - text - FOOTER_GAP - 12.,
+            FOOTER_TOP + 8.5,
+            12.,
+            0.,
+        );
         Some(cell)
     }
 }
@@ -593,13 +647,17 @@ objc2::define_class!(
                 NSBezierPath::bezierPathWithRect(rect).stroke();
                 return;
             }
-            let radius = 13.5_f64.min(rect.size.height/2.);
-            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect,radius,radius);
+            let outer = NSRect::new(
+                NSPoint::new(0., flipped_section_band),
+                NSSize::new(rect.size.width + 1., rect.size.height + 1.),
+            );
+            let radius = 14_f64.min(outer.size.height / 2.);
             style::color(self.ivars().0).setFill();
-            path.fill();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(outer, radius, radius).fill();
+            let ring = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius - 0.5, radius - 0.5);
             NSColor::whiteColor().colorWithAlphaComponent(0.1).setStroke();
-            path.setLineWidth(1.);
-            path.stroke();
+            ring.setLineWidth(1.);
+            ring.stroke();
         }
     }
 );
