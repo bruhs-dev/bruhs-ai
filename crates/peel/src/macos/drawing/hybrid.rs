@@ -1,3 +1,6 @@
+mod atlas;
+mod geometry;
+mod pacing;
 use super::{label, Canvas};
 use crate::macos::metal::Pipeline;
 use crate::retained::{origin, Cache};
@@ -8,8 +11,10 @@ use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext};
 use objc2_foundation::{NSAffineTransform, NSSize};
 use objc2_metal::*;
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
+use std::time::{Duration, Instant};
 use std::{ptr::NonNull, rc::Rc};
 
+type Device = ProtocolObject<dyn MTLDevice>;
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
@@ -19,9 +24,14 @@ struct Raster {
     size: [f64; 2],
 }
 
+enum Ink {
+    Sprite(Raster),
+    Text(atlas::Run),
+}
+
 enum Command {
     Sprite(Texture, [f32; 4]),
-    Shapes(std::ops::Range<usize>),
+    Shapes(std::ops::Range<usize>, Option<usize>),
 }
 
 type Shape = [[f32; 4]; 4];
@@ -43,7 +53,12 @@ fn dimension(v: f64) -> Option<usize> {
     (1.0..=4096.).contains(&v).then_some(v as usize)
 }
 
-fn shape(item: &DrawItem, scale: f64, size: NSSize) -> Option<Shape> {
+fn premultiply(rgba: [u8; 4]) -> [f32; 4] {
+    let [r, g, b, a] = rgba.map(|c| f32::from(c) / 255.);
+    [r * a, g * a, b * a, a]
+}
+
+fn shape(item: &DrawItem, scale: f64, size: NSSize) -> Option<(Shape, [f32; 2])> {
     let DrawItem::Path {
         points,
         closed,
@@ -65,7 +80,7 @@ fn shape(item: &DrawItem, scale: f64, size: NSSize) -> Option<Shape> {
             {
                 return None;
             }
-            third = Some([vertex(u * scale), vertex(v * scale), 0., 0.]);
+            third = Some([vertex((u - x) * scale), vertex((v - y) * scale), 0., 0.]);
             (2., [x, y, a, b])
         }
         [(x, y), (u, v)] if !closed && width > 0. && (x != u || y != v) => (1., [x, y, u, v]),
@@ -85,22 +100,29 @@ fn shape(item: &DrawItem, scale: f64, size: NSSize) -> Option<Shape> {
     if !xy.iter().all(|v| v.abs() <= 1_000_000.) || !(0.0..=65536.).contains(&width) {
         return None;
     }
-    let color = |rgba: [u8; 4]| {
-        let [r, g, b, a] = rgba.map(|c| f32::from(c) / 255.);
-        [r * a, g * a, b * a, a]
-    };
-    Some([
-        xy.map(vertex),
-        color(fill.unwrap_or([0; 4])),
-        third.unwrap_or_else(|| color(ink)),
-        [vertex(width), kind, vertex(size.width), vertex(size.height)],
-    ])
+    let [x, y, u, v] = xy;
+    Some((
+        [
+            [0., 0., vertex(u - x), vertex(v - y)],
+            premultiply(fill.unwrap_or([0; 4])),
+            third.unwrap_or_else(|| premultiply(ink)),
+            [vertex(width), kind, vertex(size.width), vertex(size.height)],
+        ],
+        [vertex(x), vertex(y)],
+    ))
 }
 
 pub(super) struct Compositor {
     pipeline: Rc<Pipeline>,
     layer: Retained<CAMetalLayer>,
-    cache: Cache<Raster>,
+    cache: Cache<Ink>,
+    atlas: atlas::Atlas,
+    empty: Texture,
+    placements: Vec<[f32; 2]>,
+    slots: [geometry::Geometry; 2],
+    slot: usize,
+    pacer: pacing::Pacer,
+    uploads: usize,
     commands: Vec<Command>,
     shapes: Vec<Shape>,
 }
@@ -131,7 +153,14 @@ impl Compositor {
         Some(Self {
             pipeline,
             layer,
-            cache: Cache::new(MAX_BYTES),
+            cache: Cache::new(MAX_BYTES - atlas::LIMIT),
+            atlas: atlas::Atlas::default(),
+            empty: bitmap(&device, 1, 1, 1., [0., 0.], false, || {})?.0,
+            placements: Vec::new(),
+            slots: Default::default(),
+            slot: 0,
+            pacer: pacing::Pacer::default(),
+            uploads: 0,
             commands: Vec::new(),
             shapes: Vec::new(),
         })
@@ -146,6 +175,9 @@ impl Compositor {
     ) -> Option<()> {
         self.commands.clear();
         self.shapes.clear();
+        self.placements.clear();
+        self.atlas.begin(scale);
+        self.uploads = 0;
         self.cache.begin(scale);
         let device = self.pipeline.queue.device();
         for item in data.items.iter() {
@@ -154,20 +186,46 @@ impl Compositor {
             {
                 continue;
             }
-            if let Some(primitive) = shape(item, scale, size) {
-                let index = self.shapes.len();
+            if let Some((primitive, origin)) = shape(item, scale, size) {
+                self.placements.push(origin);
                 self.shapes.push(primitive);
-                if let Some(Command::Shapes(range)) = self.commands.last_mut() {
-                    range.end += 1;
-                } else {
-                    self.commands.push(Command::Shapes(index..index + 1));
-                }
+                extend(
+                    &mut self.commands,
+                    self.shapes.len() - 1..self.shapes.len(),
+                    None,
+                );
                 continue;
             }
             let (x, y) = origin(item)?;
-            let raster = self
-                .cache
-                .resolve(item, || rasterize(&device, item, scale, &render))?;
+            let ink = self.cache.resolve(item, || {
+                if let Some(run) = self.atlas.shape(&device, item) {
+                    let bytes = size_of_val(run.glyphs.as_slice());
+                    return Some((Ink::Text(run), bytes));
+                }
+                let (raster, bytes) = rasterize(&device, item, scale, &render)?;
+                self.uploads += 1;
+                Some((Ink::Sprite(raster), bytes))
+            })?;
+            let raster = match ink {
+                Ink::Sprite(raster) => raster,
+                Ink::Text(run) => {
+                    let start = self.shapes.len();
+                    let cell = self.atlas.pages[run.page].cell;
+                    let (x, y) = (vertex((x * scale).round()), vertex((y * scale).round()));
+                    for glyph in &run.glyphs {
+                        self.placements
+                            .push([x + glyph.offset[0], y + glyph.offset[1]]);
+                        self.shapes.push([
+                            [0., 0., cell, cell],
+                            run.color,
+                            [glyph.uv[0], glyph.uv[1], 0., 0.],
+                            [0., 3., vertex(size.width), vertex(size.height)],
+                        ]);
+                    }
+                    extend(&mut self.commands, start..self.shapes.len(), Some(run.page));
+                    continue;
+                }
+            };
             let rect = [
                 ((x * scale).round() + raster.offset[0]) / size.width,
                 ((y * scale).round() + raster.offset[1]) / size.height,
@@ -177,7 +235,12 @@ impl Compositor {
             self.commands
                 .push(Command::Sprite(raster.texture.clone(), rect.map(vertex)));
         }
+        self.uploads += self.atlas.uploads;
         Some(())
+    }
+
+    pub(super) fn wake(&mut self) -> bool {
+        self.pacer.wake()
     }
 
     pub(super) fn paint(&mut self, view: &Canvas, data: &Drawing) -> bool {
@@ -189,6 +252,24 @@ impl Compositor {
         let size = NSSize::new(backing.width.round(), backing.height.round());
         if size.width < 1. || size.height < 1. {
             return true;
+        }
+        let start = Instant::now();
+        let hz = view
+            .window()
+            .and_then(|w| w.screen())
+            .map_or(60, |s| s.maximumFramesPerSecond());
+        let interval = Duration::from_secs(1) / u32::try_from(hz.clamp(1, 480)).unwrap_or(60);
+        match self.pacer.admit(
+            start,
+            interval,
+            self.slots.each_ref().map(geometry::Geometry::ready),
+        ) {
+            pacing::Admission::Draw(slot) => self.slot = slot,
+            pacing::Admission::Wake(delay) => {
+                view.defer_display(delay);
+                return true;
+            }
+            pacing::Admission::Pending => return true,
         }
         let scale = backing.width / bounds.size.width;
         if data.background[3] != 255
@@ -216,15 +297,19 @@ impl Compositor {
             return false;
         };
         buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
+        self.slots[self.slot].submit(&buffer);
         buffer.commit();
+        self.pacer.submitted(start, start.elapsed());
         true
     }
 
     fn encode(
-        &self,
+        &mut self,
         texture: &ProtocolObject<dyn MTLTexture>,
         background: [u8; 4],
     ) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        let instances =
+            self.slots[self.slot].upload(&self.pipeline.queue.device(), &self.shapes)?;
         let pass = MTLRenderPassDescriptor::new();
         // SAFETY: The pipeline has one BGRA color attachment at index zero.
         let target = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
@@ -243,19 +328,28 @@ impl Compositor {
         let mut sprites = false;
         for command in &self.commands {
             match command {
-                Command::Shapes(range) => {
+                Command::Shapes(range, page) => {
                     encoder.setRenderPipelineState(
                         self.pipeline.shapes.as_deref().expect("shape pipeline"),
                     );
                     sprites = false;
-                    for batch in self.shapes[range.clone()].chunks(60) {
-                        // SAFETY: Each instance reads four float4s in the copied payload at slot zero.
-                        // Batches contain at most 3840 bytes, and the shader generates four vertices.
+                    let texture = page.map_or(&self.empty, |i| &self.atlas.pages[i].texture);
+                    // SAFETY: Texture zero is an immutable atlas or a placeholder for non-text batches.
+                    unsafe { encoder.setFragmentTexture_atIndex(Some(texture), 0) };
+                    let mut index = range.start;
+                    for batch in self.placements[range.clone()].chunks(480) {
+                        // SAFETY: The retained slot holds a 64-byte record per instance. The matching
+                        // translations are copied into slot one in batches of at most 3840 bytes.
                         unsafe {
+                            encoder.setVertexBuffer_offset_atIndex(
+                                Some(instances),
+                                index * size_of::<Shape>(),
+                                0,
+                            );
                             encoder.setVertexBytes_length_atIndex(
                                 NonNull::from(&batch[0]).cast(),
                                 size_of_val(batch),
-                                0,
+                                1,
                             );
                             encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
                                 MTLPrimitiveType::TriangleStrip,
@@ -264,6 +358,7 @@ impl Compositor {
                                 batch.len(),
                             );
                         }
+                        index += batch.len();
                     }
                 }
                 Command::Sprite(image, rect) => {
@@ -292,6 +387,20 @@ impl Compositor {
         encoder.endEncoding();
         Some(buffer)
     }
+}
+
+fn extend(commands: &mut Vec<Command>, range: std::ops::Range<usize>, page: Option<usize>) {
+    if range.is_empty() {
+        return;
+    }
+    if let Some(Command::Shapes(previous, texture)) = commands.last_mut() {
+        if page.is_none() || texture.is_none() || *texture == page {
+            previous.end = range.end;
+            *texture = texture.or(page);
+            return;
+        }
+    }
+    commands.push(Command::Shapes(range, page));
 }
 
 fn extent(item: &DrawItem) -> Option<[f64; 4]> {
@@ -367,6 +476,34 @@ fn rasterize(
     if width * height * 4 > MAX_BYTES {
         return None;
     }
+    let (texture, bytes) = bitmap(
+        device,
+        width,
+        height,
+        scale,
+        [-l - ax, h + t + ay],
+        false,
+        || render(item),
+    )?;
+    Some((
+        Raster {
+            texture,
+            offset: [l, t],
+            size: [w, h],
+        },
+        bytes,
+    ))
+}
+
+fn bitmap(
+    device: &Device,
+    width: usize,
+    height: usize,
+    scale: f64,
+    offset: [f64; 2],
+    mask: bool,
+    render: impl FnOnce(),
+) -> Option<(Texture, usize)> {
     let stride = isize::try_from(4 * width).ok()?;
     // SAFETY: AppKit allocates one packed 8-bit premultiplied RGBA plane of the bounded size.
     let bitmap = unsafe {
@@ -389,18 +526,27 @@ fn rasterize(
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&flipped));
     let transform = NSAffineTransform::transform();
-    transform.translateXBy_yBy(-l - ax, h + t + ay);
+    transform.translateXBy_yBy(offset[0], offset[1]);
     transform.scaleXBy_yBy(scale, -scale);
     transform.concat();
-    render(item);
+    render();
     NSGraphicsContext::restoreGraphicsState_class();
-    // SAFETY: Bounded nonzero dimensions and RGBA8 match the source pixel format.
+    let mut alpha;
+    let (format, pixels, row) = if mask {
+        alpha = Vec::with_capacity(width * height);
+        // SAFETY: The restored context has completed drawing into the live packed RGBA bitmap.
+        let rgba = unsafe { std::slice::from_raw_parts(pixels.as_ptr(), row * height) };
+        for line in rgba.chunks_exact(row) {
+            alpha.extend(line[..4 * width].as_chunks::<4>().0.iter().map(|p| p[3]));
+        }
+        (MTLPixelFormat::R8Unorm, NonNull::from(&mut alpha[0]), width)
+    } else {
+        (MTLPixelFormat::RGBA8Unorm, pixels, row)
+    };
+    // SAFETY: Dimensions are bounded and the selected pixel format matches the source rows.
     let d = unsafe {
         MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-            MTLPixelFormat::RGBA8Unorm,
-            width,
-            height,
-            false,
+            format, width, height, false,
         )
     };
     d.setStorageMode(MTLStorageMode::Shared);
@@ -418,14 +564,7 @@ fn rasterize(
         texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, pixels.cast(), row);
     }
     let bytes = MTLResource::allocatedSize(&*texture).max(row * height);
-    Some((
-        Raster {
-            texture,
-            offset: [l, t],
-            size: [w, h],
-        },
-        bytes,
-    ))
+    Some((texture, bytes))
 }
 
 #[cfg(test)]
@@ -547,5 +686,66 @@ mod tests {
                 "{overlap:?}"
             );
         })
+    }
+    #[test]
+    fn hybrid_shapes_native_runs_and_reuses_geometry_across_translation() {
+        objc2::rc::autoreleasepool(|_| {
+            let Some(device) = MTLCreateSystemDefaultDevice() else {
+                return;
+            };
+            if !device.hasUnifiedMemory() {
+                return;
+            }
+            let mut gpu = Compositor::new().unwrap();
+            let frame = |x, text: &str, rotation| Drawing {
+                background: [255; 4],
+                items: vec![DrawItem::Text {
+                    bounds: crate::Rect {
+                        x,
+                        y: 2.,
+                        width: 100.,
+                        height: 20.,
+                    },
+                    rotation,
+                    text: text.to_owned(),
+                    centered: false,
+                    color: [10, 20, 30, 255],
+                    size: 14.,
+                }]
+                .into(),
+            };
+            let size = NSSize::new(400., 160.);
+            let draw = |_: &DrawItem| panic!("unnecessary sprite");
+            gpu.prepare(&frame(2., "AV 12", 0.), 2., size, draw)
+                .unwrap();
+            assert_eq!(gpu.uploads, 1);
+            assert_eq!(gpu.shapes.len(), 4);
+            let original = gpu.placements.clone();
+            gpu.slots[0].upload(&device, &gpu.shapes).unwrap();
+            assert_eq!(gpu.slots[0].writes, 4);
+            gpu.prepare(&frame(12., "AV 12", 0.), 2., size, draw)
+                .unwrap();
+            assert_eq!(gpu.uploads, 0);
+            assert_eq!(gpu.cache.uploads, 0);
+            assert_eq!(gpu.placements[0][0], original[0][0] + 20.);
+            gpu.slots[0].upload(&device, &gpu.shapes).unwrap();
+            assert_eq!(gpu.slots[0].writes, 0);
+            gpu.prepare(&frame(12., "AV 13", 0.), 2., size, draw)
+                .unwrap();
+            assert_eq!(gpu.uploads, 0);
+            gpu.slots[0].upload(&device, &gpu.shapes).unwrap();
+            assert_eq!(gpu.slots[0].writes, 1);
+            gpu.prepare(&frame(12., "AV 13", 0.), 1., size, draw)
+                .unwrap();
+            assert_eq!(gpu.uploads, 1);
+            for item in [
+                frame(0., "👩🏽‍💻", 0.),
+                frame(0., "e\u{301}", 0.),
+                frame(0., "漢字", 0.),
+                frame(0., "ABC", 0.5),
+            ] {
+                assert!(gpu.atlas.shape(&device, &item.items[0]).is_none());
+            }
+        });
     }
 }

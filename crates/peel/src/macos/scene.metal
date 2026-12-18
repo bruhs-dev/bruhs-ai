@@ -47,13 +47,19 @@ float edge_distance(float2 a, float2 b, float2 p) {
     return dot(float2(-v.y, v.x), p - a) / max(length(v), 0.00001);
 }
 
-vertex Edge shape_vertex(constant Shape *shapes [[buffer(0)]],
+vertex Edge shape_vertex(device const Shape *shapes [[buffer(0)]],
+                         constant float2 *origins [[buffer(1)]],
                          uint id [[vertex_id]], uint instance [[instance_id]]) {
     Shape q = shapes[instance];
-    float2 a = q.endpoints.xy, delta = q.endpoints.zw - a;
+    float2 a = origins[instance], delta = q.endpoints.zw;
     float2 corner = float2(id & 1, id >> 1);
+    if (q.style.y == 3) {
+        float2 p = (a + corner * delta) / q.style.zw;
+        return {float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1), q.ink.xy + corner * delta,
+                float2(0), q.style.xy, q.fill, float4(0)};
+    }
     if (q.style.y == 2) {
-        float2 b = q.endpoints.zw, c = q.ink.xy;
+        float2 b = a + delta, c = a + q.ink.xy;
         float2 pos = mix(min(a, min(b, c)) - 1, max(a, max(b, c)) + 1, corner);
         float2 clip = pos / q.style.zw;
         float3 edges = sign(edge_distance(a, b, c)) * float3(
@@ -76,7 +82,10 @@ float coverage(float2 pos, float2 extent, float2 inset) {
     return area.x * area.y;
 }
 
-fragment float4 shape_fragment(Edge in [[stage_in]]) {
+fragment float4 shape_fragment(Edge in [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+    if (in.pen.y == 3) {
+        return in.fill * atlas.read(uint2(in.local)).r;
+    }
     float r = in.pen.x;
     if (in.pen.y == 2) {
         return in.fill * saturate(0.5 + min(in.ink.x, min(in.ink.y, in.ink.z)));

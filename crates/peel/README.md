@@ -251,18 +251,32 @@ Mac. Use the same `drawing` API. Leave the variable unset for the original
 AppKit painter. The switch affects interactive drawings only. Native text
 input, focus, accessibility and event coordinates remain on the same view.
 
-Metal batches axis-aligned rectangles, straight segments and filled triangles
-in painter order. AppKit rasterizes text, images and other paths into immutable
-textures. Moving an item reuses its ink. A scale change discards the old
-textures. A canvas caches up to 32 MiB of textures and source payloads.
-In-flight commands, transient bitmaps and object overhead require additional
-memory. Textures snap to backing pixels, so fractional motion can differ
-from drawing each item again at its new position.
+Metal batches rectangles, straight segments, filled triangles and glyphs in
+painter order. AppKit lays out each label. Unrotated, single-line printable
+ASCII labels of up to 512 bytes at 6–64 points can share an alpha atlas when
+the native glyph IDs match. Each font size has four horizontal subpixel
+positions per glyph. Rotation, font substitutions, complex shaping and other
+scripts use the original full-label texture path. Images and other paths use
+the same sprite cache. A scale change discards the old textures.
+
+The canvas reserves 8 MiB for up to eight atlas pages and 24 MiB for cached
+runs, sprites and source payloads. Transient bitmaps, instance buffers, object
+overhead and in-flight commands add to this. Textures snap to backing pixels,
+so fractional motion can differ from redrawing at the new position.
+
+Two Metal buffer slots retain geometry separately from translations. Moving
+a batch only changes its placements when the geometry and order stay the
+same. Each slot accepts writes after its previous submission finishes.
+The renderer estimates the next deadline from the screen's maximum refresh
+rate and recent preparation cost. Early or backlogged draws share one
+delayed wake and use the latest snapshot. No periodic timer runs at idle.
+This policy applies to canvas paints. Native text editing, document selection
+and list scrolling still use AppKit.
 
 An unavailable device, unsupported background alpha, oversized sprite or
 resource failure during preparation or submission switches that canvas to
 AppKit for the rest of its lifetime. Run
-`scripts/check.sh -p peel-ui --test hybrid_retains` to exercise actual GPU
+`scripts/check.sh -p peel-ui --test hybrid` to exercise actual GPU
 readback on a supported Mac. The test exits early without a suitable device.
 Run `python3 scripts/peel_appkit.py --boards --hybrid` to require the Metal
 layer through native drawing, saving, keyboard movement and undo.

@@ -46,6 +46,13 @@ define_class!(
             let factor=if event.hasPreciseScrollingDeltas(){1.}else{40.};
             self.emit(DrawEvent::Scroll{x:point.x,y:point.y,dx:event.scrollingDeltaX()*factor,dy:event.scrollingDeltaY()*factor,zoom:event.modifierFlags().intersects(NSEventModifierFlags::Command|NSEventModifierFlags::Control)});
         }
+        #[unsafe(method(peelResumeDrawing:))]
+        fn resume_drawing(&self,_sender:Option<&objc2::runtime::AnyObject>){
+            let needed=self.ivars().gpu.borrow_mut().as_mut().is_some_and(hybrid::Compositor::wake);
+            if needed && self.window().is_some() {
+                self.setNeedsDisplay(true);
+            }
+        }
         #[unsafe(method(drawRect:))]
         fn paint(&self,_dirty:NSRect){
             if let Some(data)=self.ivars().current.borrow().as_ref(){
@@ -123,6 +130,17 @@ impl Canvas {
         }
         *state = Some(data.clone());
         self.setNeedsDisplay(true);
+    }
+    fn defer_display(&self, delay: std::time::Duration) {
+        use objc2_foundation::NSObjectNSDelayedPerforming;
+        // SAFETY: The main run loop retains this target until its one-argument callback, which accepts nil.
+        unsafe {
+            self.performSelector_withObject_afterDelay(
+                objc2::sel!(peelResumeDrawing:),
+                None,
+                delay.as_secs_f64(),
+            )
+        };
     }
     fn track(&self, event: &NSEvent, release: bool) {
         let NSPoint { x, y } = self.point(event);
