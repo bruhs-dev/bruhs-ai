@@ -431,7 +431,7 @@ impl Companion {
                         .font_weight(FontWeight::MEDIUM)
                         .text_center()
                         .line_height(relative(1.3))
-                        .child(label("hero-heading", "What should we build?")),
+                        .child(label("hero-heading", "Where do we start?")),
                 )
                 .child(activate_control(source, true, cx, |s, w, cx| {
                     s.picker(Picker::Project, w, cx)

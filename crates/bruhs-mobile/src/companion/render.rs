@@ -780,7 +780,7 @@ impl Companion {
                         .child(super::tools::provider_mark(&snapshot.model, 34.))
                         .child(
                             page_title(if self.can_compose() {
-                                "What should we build?"
+                                "Where do we start?"
                             } else {
                                 "No messages yet"
                             })

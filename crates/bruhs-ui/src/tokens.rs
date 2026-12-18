@@ -114,9 +114,9 @@ impl From<bruhs_models::theme::Ramps> for Palette {
 pub const SIDEBAR_WIDTH: u16 = 248;
 pub const TRANSCRIPT_MAX_WIDTH: u16 = 736;
 pub const CHAT_HERO_SIZE: u16 = 20;
-pub const CHAT_HERO_GENERAL: &str = "What should we build?";
+pub const CHAT_HERO_GENERAL: &str = "Where do we start?";
 pub const CHAT_CHOOSE_PROJECT: &str = "Choose a project";
-pub const CHAT_HERO_PROJECT_PREFIX: &str = "What should we build in ";
+pub const CHAT_HERO_PROJECT_PREFIX: &str = "Where do we start in ";
 pub const CHAT_HERO_PROJECT_SUFFIX: &str = "?";
 pub const CHAT_COMPOSER_RADIUS: u16 = 16;
 pub const CHAT_COMPOSER_INPUT_INSET: u16 = 14;

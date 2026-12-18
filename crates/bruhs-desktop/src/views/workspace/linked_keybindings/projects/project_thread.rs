@@ -2502,7 +2502,7 @@ impl Render for Composer {
                     composer_hero_heading().text_center().child(
                         div()
                             .min_w_0()
-                            .child(format!("What should we build in {title}?")),
+                            .child(format!("Where do we start in {title}?")),
                     ),
                 )
             })
