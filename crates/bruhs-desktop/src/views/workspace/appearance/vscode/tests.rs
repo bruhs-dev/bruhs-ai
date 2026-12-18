@@ -130,6 +130,37 @@ fn vscode_theme_supplies_readable_ink_even_for_invisible_source_ink() {
 }
 
 #[test]
+fn vscode_theme_keeps_a_legible_gray_and_replaces_the_next_lighter_step() {
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    const GRAY_118: [u8; 4] = [118, 118, 118, 255];
+    const GRAY_119: [u8; 4] = [119, 119, 119, 255];
+    let text_on_white = |gray: &str| {
+        let theme = import(json!({
+            "colors": {"editor.background": "#fff", "editor.foreground": gray}
+        }));
+        theme.installed_palette(ThemeMode::Light).unwrap().roles[Role::Text.id()]
+    };
+    let legible = contrast(GRAY_118, WHITE);
+    let illegible = contrast(GRAY_119, WHITE);
+    assert!(
+        (legible - 4.542).abs() < 0.001,
+        "#767676 on white: {legible}"
+    );
+    assert!(
+        (illegible - 4.478).abs() < 0.001,
+        "#777777 on white: {illegible}"
+    );
+    assert_eq!(text_on_white("#767676"), GRAY_118);
+    let replaced = text_on_white("#777777");
+    assert_ne!(replaced, GRAY_119);
+    assert!(
+        contrast(replaced, WHITE) >= 4.5,
+        "{replaced:?} on white: {}",
+        contrast(replaced, WHITE)
+    );
+}
+
+#[test]
 fn vscode_theme_fills_every_role_without_taking_a_builtin_name() {
     let theme = import(
         json!({"name": "Bruhs", "type": "dark", "colors": {"editor.background": "#101820"}}),
