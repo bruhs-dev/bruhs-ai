@@ -17,7 +17,7 @@ workspace = true
 [features]
 default = ["native"]
 webview = ["native", "dep:objc2-web-kit"]
-native = ["dep:block2", "dep:windows-sys", "dep:ttf-parser", "dep:gtk", "dep:libc", "dep:objc2-ui-kit", "dep:objc2", "dep:objc2-core-foundation", "dep:objc2-core-text", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:dispatch2", "dep:objc2-metal", "dep:objc2-quartz-core"]
+native = ["dep:block2", "dep:windows-sys", "dep:read-fonts", "dep:gtk", "dep:libc", "dep:objc2-ui-kit", "dep:objc2", "dep:objc2-core-foundation", "dep:objc2-core-text", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:dispatch2", "dep:objc2-metal", "dep:objc2-quartz-core"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-web-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "objc2-app-kit", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "objc2-core-foundation"] }
@@ -65,7 +65,7 @@ gtk = { version = "0.18", optional = true }
 libc = { version = "0.2", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std"] }
+read-fonts = { version = "0.37", optional = true, default-features = false, features = ["std"] }
 windows-sys = { version = "0.61", optional = true, features = [
     "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_SystemServices",
     "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole",

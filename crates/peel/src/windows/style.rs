@@ -1,3 +1,5 @@
+mod font;
+
 use super::wide;
 use crate::{Font, Rgb, Role, Scene, TextSnapshot, TextStyle, Theme};
 use std::{io, ptr::null_mut};
@@ -43,33 +45,18 @@ impl Face {
             resource: null_mut(),
         };
         if let Font::Embedded(bytes) = font {
-            if let (Ok(parsed), Ok(size)) = (
-                ttf_parser::Face::parse(bytes, 0),
-                u32::try_from(bytes.len()),
-            ) {
-                let family = parsed
-                    .names()
-                    .into_iter()
-                    .filter(|n| n.name_id == ttf_parser::name_id::FAMILY)
-                    .find_map(|n| n.to_string());
-                if let Some(name) = family {
-                    let mut count = 0;
-                    // SAFETY: Windows copies the static font bytes. The count
-                    // output is writable and the registration is process-private.
-                    let handle = unsafe {
-                        AddFontMemResourceEx(
-                            bytes.as_ptr().cast(),
-                            size,
-                            null_mut(),
-                            &raw mut count,
-                        )
-                    };
-                    if !handle.is_null() {
-                        face.resource = handle;
-                        face.family = wide(&name);
-                        face.weight = parsed.weight().to_number().into();
-                        face.italic = parsed.is_italic();
-                    }
+            if let (Some(parsed), Ok(size)) = (font::metadata(bytes), u32::try_from(bytes.len())) {
+                let mut count = 0;
+                // SAFETY: Windows copies the static font bytes. The count
+                // output is writable and the registration is process-private.
+                let handle = unsafe {
+                    AddFontMemResourceEx(bytes.as_ptr().cast(), size, null_mut(), &raw mut count)
+                };
+                if !handle.is_null() {
+                    face.resource = handle;
+                    face.family = wide(&parsed.family);
+                    face.weight = parsed.weight;
+                    face.italic = parsed.italic;
                 }
             }
         }
