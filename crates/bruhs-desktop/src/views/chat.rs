@@ -21,6 +21,7 @@ use bruhs_models::logic::follow_up::QueueEdit;
 use bruhs_models::logic::queue::PromptQueue;
 use bruhs_models::logic::run_place::{RememberedWorktree, WorkspaceChoice};
 use bruhs_models::num::{ToFloatLossy, ToIntSaturating};
+use bruhs_models::theme::Role as ThemeRole;
 use bruhs_models::EpochMs;
 use bruhs_ui::input::{
     Enter as InputEnter, Escape as InputEscape, Input, InputEvent, InputState,
@@ -2607,11 +2608,11 @@ impl Render for ChatView {
             .bg(cx
                 .theme()
                 .color_role("cssConversationBackground")
-                .or_else(|| cx.theme().color_role("canvas"))
+                .or_else(|| cx.theme().role(ThemeRole::Canvas))
                 .unwrap_or(cx.theme().background))
             .when(
                 cx.theme().color_role("cssConversationBackground").is_none(),
-                |el| el.theme_region("canvas", cx),
+                |el| el.theme_region(ThemeRole::Canvas, cx),
             )
             .children(crate::views::workspace::appearance::background_layer(
                 "Conversation",

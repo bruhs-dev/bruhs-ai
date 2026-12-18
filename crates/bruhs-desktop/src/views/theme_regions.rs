@@ -1,4 +1,5 @@
 //! Geometry of rendered theme usages. Each native window owns its own inspection session.
+use bruhs_models::theme::Role;
 use bruhs_ui::ActiveTheme;
 use gpui::{prelude::*, *};
 use std::{
@@ -11,7 +12,7 @@ type Rect = Bounds<Pixels>;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Usage {
     pub bounds: Rect,
-    pub role: &'static str,
+    pub role: Role,
 }
 
 #[derive(Default)]
@@ -57,21 +58,21 @@ pub(crate) fn boundary(capture: Capture, begin: bool) -> impl IntoElement {
 }
 
 pub(crate) trait ThemeRegion: ParentElement + Styled + Sized {
-    fn theme_background(self, role: &'static str, fallback: Hsla, cx: &App) -> Self {
-        self.bg(cx.theme().color_role(role).unwrap_or(fallback))
+    fn theme_background(self, role: Role, fallback: Hsla, cx: &App) -> Self {
+        self.bg(cx.theme().role(role).unwrap_or(fallback))
             .theme_region(role, cx)
     }
-    fn theme_foreground(self, role: &'static str, fallback: Hsla, cx: &App) -> Self {
-        self.text_color(cx.theme().color_role(role).unwrap_or(fallback))
+    fn theme_foreground(self, role: Role, fallback: Hsla, cx: &App) -> Self {
+        self.text_color(cx.theme().role(role).unwrap_or(fallback))
             .theme_region(role, cx)
     }
-    fn theme_region(self, role: &'static str, cx: &App) -> Self {
+    fn theme_region(self, role: Role, cx: &App) -> Self {
         self.region(role, false, cx)
     }
-    fn theme_dialog(self, role: &'static str, cx: &App) -> Self {
+    fn theme_dialog(self, role: Role, cx: &App) -> Self {
         self.region(role, true, cx)
     }
-    fn region(self, role: &'static str, dialog: bool, cx: &App) -> Self {
+    fn region(self, role: Role, dialog: bool, cx: &App) -> Self {
         if !cx
             .try_global::<Sessions>()
             .is_some_and(|s| s.0.values().any(|slot| slot.strong_count() > 0))
@@ -127,7 +128,7 @@ pub(crate) fn outside(r: Rect, cover: Rect) -> Vec<Rect> {
     .collect()
 }
 impl Regions {
-    pub fn matches(&self, roles: &[&str]) -> (usize, Vec<Rect>) {
+    pub fn matches(&self, roles: &[Role]) -> (usize, Vec<Rect>) {
         let mut boxes = Vec::new();
         let mut count = 0;
         for (i, u) in self

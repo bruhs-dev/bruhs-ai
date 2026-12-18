@@ -1,7 +1,8 @@
 //! Read and group theme files on the background executor. A malformed file
 //! does not prevent another theme from the same selection from being installed.
-use super::library::{InstalledTheme, ThemeFile, MAX_THEME_BYTES};
+use super::library::{FileExt as _, InstalledTheme, ThemeFile, MAX_THEME_BYTES};
 use super::vscode::display_name;
+use bruhs_models::theme::Mode;
 use bruhs_ui::theme::ThemeMode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -155,7 +156,7 @@ pub(super) fn pair_variants(
 ) -> Vec<InstalledTheme> {
     let mut groups = BTreeMap::<String, Vec<usize>>::new();
     for (index, theme) in themes.iter().enumerate() {
-        if !theme.file.variants.is_empty() {
+        if theme.file.modes.len() != 1 {
             continue;
         }
         let Some(name) = strip_mode_words(&theme.file.name) else {
@@ -174,21 +175,27 @@ pub(super) fn pair_variants(
             continue;
         };
         let (a, b) = (&a.file, &b.file);
-        if a.appearance == b.appearance {
+        let mode = |file: &ThemeFile| file.modes.keys().next().copied();
+        if mode(a) == mode(b) {
             continue;
         }
-        let (light, dark) = if a.appearance == ThemeMode::Light {
+        let (light, dark) = if mode(a) == Some(Mode::Light) {
             (a, b)
         } else {
             (b, a)
+        };
+        let (Some(light_colors), Some(dark_colors)) =
+            (light.modes.get(&Mode::Light), dark.modes.get(&Mode::Dark))
+        else {
+            continue;
         };
         let mut pair = ThemeFile::single(
             paired_id(&light.id, &dark.id),
             name,
             ThemeMode::Light,
-            light.colors.clone(),
+            light_colors.clone(),
         );
-        pair.variants.insert(ThemeMode::Dark, dark.colors.clone());
+        pair.modes.insert(Mode::Dark, dark_colors.clone());
         if let Ok(theme) = InstalledTheme::try_from(pair) {
             result[*first] = Some(theme);
             result[*second] = None;

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::views::theme_regions::ThemeRegion as _;
+use bruhs_models::theme::Role as ThemeRole;
 use bruhs_ui::dropdown::Dropdown;
 use bruhs_ui::input::Input;
 use bruhs_ui::press::on_press_view;
@@ -429,7 +430,7 @@ impl RenderOnce for SettingsRow {
                 .font_family(theme::CODE_FONT_FAMILY)
                 .font_weight(FontWeight::NORMAL)
                 .line_height(px(SETTINGS_ROW_LINE_PX))
-                .theme_foreground("mutedForeground", theme::rambutan_400(), cx)
+                .theme_foreground(ThemeRole::TextSecondary, theme::rambutan_400(), cx)
                 .child(text)
         };
         div()
@@ -479,7 +480,7 @@ impl RenderOnce for SettingsRow {
                             .text_size(px(SETTINGS_ROW_TITLE_TEXT_SIZE_PX))
                             .font_weight(FontWeight::MEDIUM)
                             .line_height(px(SETTINGS_ROW_LINE_PX))
-                            .theme_foreground("text", theme::rambutan_100(), cx)
+                            .theme_foreground(ThemeRole::Text, theme::rambutan_100(), cx)
                             .when(self.title_mark.is_some() || self.reset.is_some(), |title| {
                                 title.flex().items_center().gap_1()
                             })
@@ -1825,7 +1826,7 @@ impl Workspace {
             .debug_selector(|| "desktop-settings-nav".to_owned())
             .when(expanded, |nav| nav.flex_1().min_w_0())
             .when(!expanded, |nav| nav.w(px(settings_nav_width(width))))
-            .theme_background("sidebar", theme::longan_900(), cx)
+            .theme_background(ThemeRole::Sidebar, theme::longan_900(), cx)
             .flex_shrink_0()
             .border_r_1()
             .border_color(search_header_border)
@@ -1951,7 +1952,7 @@ impl Workspace {
                             .mt_3()
                             .px_2()
                             .text_xs()
-                            .theme_foreground("sidebarMutedForeground", theme::rambutan_500(), cx)
+                            .theme_foreground(ThemeRole::SidebarLabel, theme::rambutan_500(), cx)
                             .child(self.ui_language().text(group)),
                     )
                 };
@@ -1980,7 +1981,7 @@ impl Workspace {
                         theme::rambutan_400()
                     })
                     .when(active, |el| {
-                        el.theme_background("sidebarRowSelected", theme::selection(), cx)
+                        el.theme_background(ThemeRole::SidebarSelection, theme::selection(), cx)
                     })
                     .when(!active, |el| {
                         el.hover(|el| el.bg(theme::fill_hover()).text_color(theme::rambutan_100()))
@@ -2798,7 +2799,7 @@ impl Workspace {
                     .role(Role::Dialog)
                     .aria_label(self.ui_language().text("Settings"))
                     .debug_selector(|| "desktop-settings-dialog".to_string())
-                    .theme_dialog("canvas", cx)
+                    .theme_dialog(ThemeRole::Canvas, cx)
                     .rounded(radius)
                     .when(!matches!(self.overlay, Some(Overlay::UpdateConfirm { .. })), |card| {
                         card.child(bruhs_ui::dialog::dialog_blur(&self.blur_scrim))
@@ -2808,7 +2809,7 @@ impl Workspace {
                     .border_color(theme::ring_modal())
                     .bg(theme::glass_surface(
                         cx.theme()
-                            .color_role("canvas")
+                            .role(ThemeRole::Canvas)
                             .unwrap_or_else(theme::longan_950),
                     ))
                     .h(px((bruhs_ui::zoom::css_px(window.viewport_size().height)

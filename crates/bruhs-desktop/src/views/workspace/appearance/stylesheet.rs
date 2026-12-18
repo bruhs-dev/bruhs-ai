@@ -1,13 +1,13 @@
 //! Resolve native theme colors and stable workspace surface selectors from author CSS.
 //! Keep the source intact in ThemeFile so other clients can render their own selectors.
-use super::color_families;
+use bruhs_models::theme::{legacy, Role, CSS_PREFIX};
 use bruhs_ui::theme::ThemeMode;
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser,
     ParserInput, ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser,
     StyleSheetParser,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Rgba = [u8; 4];
 type Properties<'a> = BTreeMap<&'a str, ((bool, u16), &'a str)>;
@@ -257,54 +257,6 @@ fn resolve(
     color
 }
 
-fn variable(role: &str) -> String {
-    if role == "terminalSelection" {
-        return "--app-theme-terminal-selection-background".into();
-    }
-    let mut key = String::from("--app-theme-");
-    for ch in role.chars() {
-        if ch.is_ascii_uppercase() {
-            key.push('-')
-        }
-        key.push(ch.to_ascii_lowercase());
-    }
-    key
-}
-
-fn design_variable(role: &str) -> Option<&'static str> {
-    Some(match role {
-        "canvas" => "--role-canvas",
-        "sidebar" => "--role-surface",
-        "surfaceRaised" => "--role-surface-card",
-        "text" => "--role-text",
-        "textMuted" => "--role-text-secondary",
-        "secondaryLabel" => "--role-text-tertiary",
-        "focus" => "--role-accent",
-        "accent" => "--role-accent-fill",
-        "accentSurfaceForeground" => "--role-accent-soft-text",
-        _ => return None,
-    })
-}
-
-fn compatibility_variable(role: &str, internal: &str) -> String {
-    match role {
-        "canvas" => "--background",
-        "chrome" => "--app-chrome-background",
-        "toolbar" => "--toolbar-background",
-        "surface" => "--card",
-        "surfaceOverlay" => "--popover",
-        "text" => "--foreground",
-        "focus" => "--ring",
-        "error" => "--destructive",
-        "errorForeground" => "--destructive-foreground",
-        "accentSurface" => "--accent",
-        "accentSurfaceForeground" => "--accent-foreground",
-        "accent" | "accentForeground" => internal,
-        _ => return internal.replacen("--app-theme-", "--", 1),
-    }
-    .to_owned()
-}
-
 pub(super) fn apply(
     css: &str,
     mode: ThemeMode,
@@ -319,36 +271,42 @@ pub(super) fn apply(
     let rules = StyleSheetParser::new(&mut parser, &mut Rules)
         .filter_map(Result::ok)
         .collect::<Vec<_>>();
+    // The app installs the theme's colors as `--bruhs-*` custom properties,
+    // as a browser page would inline them: a stylesheet overrides one only
+    // with `!important`.
     let mut variables = BTreeMap::new();
-    for (role, [r, g, b, a]) in &*colors {
-        variables.insert(variable(role), format!("#{r:02x}{g:02x}{b:02x}{a:02x}"));
-    }
-    let roles = color_families::roles()
-        .map(|role| {
-            let internal = variable(role);
-            let alias = compatibility_variable(role, &internal);
-            (role, internal, alias)
-        })
-        .collect::<Vec<_>>();
-    for (_, internal, alias) in &roles {
-        if alias != internal {
-            variables.insert(alias.clone(), format!("var({internal})"));
+    for role in Role::ALL {
+        if let Some([r, g, b, a]) = colors.get(role.id()) {
+            variables.insert(
+                role.css_variable(),
+                format!("#{r:02x}{g:02x}{b:02x}{a:02x}"),
+            );
         }
     }
-    for (alias, source) in [
-        ("--primary", "--message-action"),
-        ("--primary-foreground", "--message-action-foreground"),
-        ("--card-foreground", "--foreground"),
-        ("--popover-foreground", "--foreground"),
-    ] {
-        variables.insert(alias.into(), format!("var({source})"));
-    }
-    for (key, ((important, _), value)) in properties(&rules, mode, Surface::Root) {
-        // The app installs its raw palette as inline custom properties.
-        if key.starts_with("--")
-            && (important || !key.starts_with("--app-theme-") || !variables.contains_key(key))
+    // Earlier custom properties keep working: each points at the current
+    // role's property, as `legacy::css_aliases` lays out.
+    let aliases = legacy::css_aliases();
+    for alias in &aliases {
+        let Some(target) = &alias.points_to else {
+            continue;
+        };
+        if alias.internal
+            && !alias
+                .reads
+                .is_some_and(|role| colors.contains_key(role.id()))
         {
+            continue;
+        }
+        variables.insert(alias.variable.clone(), format!("var({target})"));
+    }
+    let installed = |key: &str| {
+        key.starts_with(CSS_PREFIX) || aliases.iter().any(|a| a.internal && a.variable == key)
+    };
+    let mut declared = BTreeSet::new();
+    for (key, ((important, _), value)) in properties(&rules, mode, Surface::Root) {
+        if key.starts_with("--") && (important || !installed(key) || !variables.contains_key(key)) {
             variables.insert(key.into(), value.into());
+            declared.insert(key);
         }
     }
     let use_roles = variables
@@ -359,10 +317,42 @@ pub(super) fn apply(
             .get(name)
             .and_then(|v| resolve(v, &variables, &mut Vec::new()))
     };
-    for (role, _, alias) in roles {
-        let preferred = design_variable(role).filter(|_| use_roles);
-        if let Some(color) = preferred.and_then(read).or_else(|| read(&alias)) {
-            colors.insert(role.into(), color);
+    // Each earlier property the stylesheet declared, and in the design
+    // roles mode each design property, with the roles it sets.
+    let design = if use_roles {
+        legacy::design_feeds()
+    } else {
+        Vec::new()
+    };
+    let feeds = aliases
+        .iter()
+        .map(|a| (a.variable.as_str(), &a.sets))
+        .chain(design.iter().map(|(variable, sets)| (*variable, sets)))
+        .filter(|(variable, _)| declared.contains(variable))
+        .collect::<Vec<_>>();
+    for role in Role::ALL {
+        let own = role.css_variable();
+        // Those that set this role, lowest rank first: the first that
+        // resolves to a color sets it.
+        let mut earlier = feeds
+            .iter()
+            .filter_map(|(variable, sets)| {
+                let (_, rank) = sets.iter().find(|(r, _)| *r == role)?;
+                Some((*rank, *variable))
+            })
+            .collect::<Vec<_>>();
+        earlier.sort_unstable();
+        let color = [
+            role.design_variable().filter(|_| use_roles),
+            declared.contains(own.as_str()).then_some(own.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(earlier.into_iter().map(|(_, variable)| variable))
+        .chain([own.as_str()])
+        .find_map(read);
+        if let Some(color) = color {
+            colors.insert(role.id().into(), color);
         }
     }
     let sidebar = properties(&rules, mode, Surface::Sidebar);
@@ -457,14 +447,15 @@ mod tests {
             (ThemeMode::Light, [1, 2, 3, 255], [0, 0, 0, 255]),
             (ThemeMode::Dark, [4, 5, 6, 255], [19, 20, 21, 255]),
         ] {
-            let mut colors = BTreeMap::from([("accent".into(), [0, 0, 0, 255])]);
+            let mut colors = BTreeMap::from([("accent-fill".into(), [0, 0, 0, 255])]);
             apply(css, mode, &mut colors);
             assert_eq!(colors["canvas"], canvas);
-            assert_eq!(colors["accent"], fill);
+            assert_eq!(colors["accent-fill"], fill);
             assert_eq!(colors["sidebar"], [7, 8, 9, 255]);
+            assert_eq!(colors["surface"], [7, 8, 9, 255]);
             assert_eq!(colors["text"], [10, 11, 12, 255]);
-            assert_eq!(colors["accentSurface"], [16, 17, 18, 255]);
-            assert_eq!(colors["focus"], [22, 23, 24, 255]);
+            assert_eq!(colors["accent-text"], [16, 17, 18, 255]);
+            assert_eq!(colors["accent"], [22, 23, 24, 255]);
             assert_eq!(colors["cssHeaderForeground"], [32, 33, 34, 255]);
             assert_eq!(colors["cssSidebarForeground"], [35, 36, 37, 255]);
         }
@@ -496,14 +487,14 @@ mod tests {
         ] {
             let mut colors = BTreeMap::from([
                 ("text".into(), [0, 0, 0, 255]),
-                ("accent".into(), [1, 2, 3, 255]),
+                ("accent-fill".into(), [1, 2, 3, 255]),
             ]);
             apply(css, mode, &mut colors);
             assert_eq!(colors["cssSidebarBackground"], bg);
             assert_eq!(colors["text"], text);
             assert_eq!(colors["canvas"], [0x12, 0x14, 0x16, 255]);
             assert_eq!(colors["cssUserBubbleForeground"], colors["canvas"]);
-            assert_eq!(colors["accent"], [1, 2, 3, 255]);
+            assert_eq!(colors["accent-fill"], [1, 2, 3, 255]);
             assert_eq!(colors["cssSidebarInnerBackground"], [0x33, 0x44, 0x55, 255]);
             assert_eq!(colors["cssConversationBackground"], [255, 255, 0, 128]);
             assert_eq!(colors["cssHeaderBackground"], [255, 255, 0, 128]);

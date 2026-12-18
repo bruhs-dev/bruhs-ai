@@ -1,27 +1,23 @@
 use super::*;
+use bruhs_models::theme::{self, Mode, Ramps, Role};
 use bruhs_ui::theme::{Palette, ThemeMode};
 use serde_json::Value;
 
 pub(super) const MAX_THEME_BYTES: usize = 262_144;
 
-pub(super) type Colors = BTreeMap<String, String>;
+/// A theme file, in the Bruhs format (`bruhs_models::theme`).
+pub(super) type ThemeFile = theme::Theme;
+/// One mode's colors by role.
+pub(super) type Colors = theme::Tokens;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct ThemeFile {
-    version: u8,
-    #[serde(default)]
-    pub(super) id: String,
-    pub(super) name: String,
-    pub(super) appearance: ThemeMode,
-    pub(super) colors: Colors,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) variants: BTreeMap<ThemeMode, Colors>,
-    #[serde(flatten)]
-    extra: BTreeMap<String, Value>,
+pub(super) use theme::identifier;
+
+/// The Bruhs family's palette, which a theme's unset roles fall back to.
+pub(super) fn reference(mode: Mode) -> Ramps {
+    (*ThemeFamily::Bruhs.palette(mode.into())).into()
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
-#[serde(try_from = "ThemeFile")]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct InstalledTheme {
     pub(super) file: ThemeFile,
     palettes: BTreeMap<ThemeMode, InstalledPalette>,
@@ -40,12 +36,25 @@ impl Serialize for InstalledTheme {
     }
 }
 
+impl<'de> Deserialize<'de> for InstalledTheme {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        Self::load(value)
+            .map(|(theme, _)| theme)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(from = "SavedLibrary")]
 pub(in crate::views::workspace) struct ThemeLibrary {
     pub(super) themes: Vec<Arc<InstalledTheme>>,
     pub(super) light: Option<String>,
     pub(super) dark: Option<String>,
+    /// Some saved theme was in the earlier format: save the library again,
+    /// so the state file holds only the current one.
+    #[serde(skip)]
+    migrated: bool,
 }
 
 // Recover the rest of the workspace even when an individual saved theme is damaged.
@@ -61,9 +70,10 @@ impl From<SavedLibrary> for ThemeLibrary {
     fn from(saved: SavedLibrary) -> Self {
         let mut library = Self::default();
         for value in saved.themes {
-            match serde_json::from_value::<InstalledTheme>(value) {
-                Ok(theme) if library.find(&theme.file.id).is_none() => {
-                    library.themes.push(Arc::new(theme))
+            match InstalledTheme::load(value) {
+                Ok((theme, migrated)) if library.find(&theme.file.id).is_none() => {
+                    library.migrated |= migrated;
+                    library.themes.push(Arc::new(theme));
                 }
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "Ignoring an invalid saved theme"),
@@ -185,41 +195,12 @@ impl ThemeLibrary {
     }
 }
 
-pub(super) fn reserved(id: &str) -> bool {
-    matches!(
-        id,
-        "bruhs" | "system" | "light" | "dark" | "grove" | "ocean" | "ember" | "iris"
-    )
-}
-
-pub(super) fn identifier(name: &str) -> String {
-    let name = name.trim().to_lowercase();
-    let slug: String = name
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-        .chars()
-        .take(48)
-        .collect();
-    if !slug.is_empty() {
-        return slug;
+impl ThemeLibrary {
+    /// Whether loading moved a saved theme from the earlier format, so the
+    /// library should be saved once in the current one.
+    pub(in crate::views::workspace) fn migrated(&self) -> bool {
+        self.migrated
     }
-    let hash = name.encode_utf16().fold(2166136261u32, |hash, c| {
-        (hash ^ u32::from(c)).wrapping_mul(16777619)
-    });
-    let mut n = hash;
-    let mut digits = Vec::new();
-    loop {
-        if let Some(ch) = char::from_digit(n % 36, 36) {
-            digits.push(ch);
-        }
-        n /= 36;
-        if n == 0 {
-            break;
-        }
-    }
-    format!("theme-{}", digits.into_iter().rev().collect::<String>())
 }
 
 pub(super) fn native_palette(
@@ -228,72 +209,21 @@ pub(super) fn native_palette(
     css: &str,
 ) -> Result<InstalledPalette, String> {
     if colors.is_empty() {
-        return Err("Add at least one color role.".into());
+        return Err("Set at least one color in each mode.".into());
     }
-    let mut parsed = BTreeMap::new();
-    for (role, literal) in colors {
-        if !super::color_families::roles().any(|key| key == role) {
-            return Err(format!("Unknown theme color role “{role}”."));
-        }
-        let rgba = bruhs_models::css_color::parse(literal)
-            .map_err(|_| format!("Enter a literal CSS color for {role}."))?
-            .to_rgba8();
-        parsed.insert(role.clone(), rgba);
+    let mut parsed: BTreeMap<String, [u8; 4]> = theme::parse_tokens(colors)
+        .into_iter()
+        .map(|(role, rgba)| (role.id().to_owned(), rgba))
+        .collect();
+    if parsed.len() != colors.len() {
+        return Err("Use CSS colors for every role.".into());
     }
     let images = super::stylesheet::apply(css, mode, &mut parsed);
-    let mut palette = *ThemeFamily::Bruhs.palette(mode);
-    let resolve = |roles: &[&str], fallback: u32, canvas: u32| {
-        let Some([r, g, b, a]) = roles.iter().find_map(|role| parsed.get(*role).copied()) else {
-            return fallback;
-        };
-        let channel = |value: u8, shift: u32| {
-            (u32::from(value) * u32::from(a) + ((canvas >> shift) & 255) * u32::from(255 - a) + 127)
-                / 255
-        };
-        channel(r, 16) << 16 | channel(g, 8) << 8 | channel(b, 0)
-    };
-    let canvas = resolve(&["canvas"], palette.surface[0], palette.surface[0]);
-    palette.surface[0] = canvas;
-    for (value, roles) in palette.surface[1..].iter_mut().zip([
-        &["sidebar", "surface", "chrome"][..],
-        &["surfaceRaised", "surface"][..],
-        &["border", "surfaceOverlay"][..],
-        &["toolbarControlHover", "border"][..],
-    ]) {
-        *value = resolve(roles, *value, canvas);
-    }
-    for (value, roles) in palette.text.iter_mut().zip([
-        &["text"][..],
-        &["secondaryForeground", "text"],
-        &["codeForeground", "text"],
-        &["textMuted", "mutedForeground"],
-        &["secondaryLabel", "textMuted"],
-        &["iconMuted", "textMuted"],
-    ]) {
-        *value = resolve(roles, *value, canvas);
-    }
-    for (value, roles) in palette.accent.iter_mut().zip([
-        &["updateForeground", "accent"][..],
-        &["accentSurfaceForeground", "accent"],
-        &["accentSurface", "accent"],
-        &["focus", "accent"],
-        &["accent"],
-        &["messageActionHover", "accent"],
-    ]) {
-        *value = resolve(roles, *value, canvas);
-    }
-    let contrast = |ink| color::Rgb::hex(ink).contrast(color::Rgb::hex(canvas));
-    let workspace_text = palette.text[0];
-    let keep_readable = |surface: &str, slot: &mut u32| {
-        if parsed.contains_key(surface) && contrast(*slot) < 4.5 && contrast(workspace_text) >= 4.5
-        {
-            *slot = workspace_text;
-        }
-    };
-    keep_readable("secondary", &mut palette.text[1]);
-    keep_readable("codeBackground", &mut palette.text[2]);
-    keep_readable("updateSurface", &mut palette.accent[0]);
-    keep_readable("accentSurface", &mut palette.accent[1]);
+    let roles = Role::ALL
+        .into_iter()
+        .filter_map(|role| Some((role, *parsed.get(role.id())?)))
+        .collect();
+    let palette = theme::resolve(&roles, &reference(mode.into())).into();
     Ok(InstalledPalette {
         images,
         palette,
@@ -304,81 +234,38 @@ pub(super) fn native_palette(
 impl TryFrom<ThemeFile> for InstalledTheme {
     type Error = String;
     fn try_from(mut file: ThemeFile) -> Result<Self, String> {
-        if file.version != 1 {
-            return Err("This theme needs version 1.".into());
-        }
-        file.name = file.name.trim().to_owned();
-        if file.name.is_empty() || file.name.encode_utf16().count() > 48 {
-            return Err("Use a theme name of 1 to 48 characters.".into());
-        }
-        if file.id.is_empty() {
-            file.id = identifier(&file.name);
-        }
-        if file.id.len() > 48
-            || !file.id.as_bytes()[0].is_ascii_alphanumeric()
-            || !file
-                .id
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-        {
-            return Err(
-                "Use a theme ID of up to 48 lowercase letters, numbers and hyphens.".into(),
-            );
-        }
-        if reserved(&file.id) {
-            return Err(format!("“{}” is reserved for a built-in theme.", file.id));
-        }
-        if let Some(css) = file.extra.get("css") {
-            if !css
-                .as_str()
-                .is_some_and(|s| s.encode_utf16().count() <= 50000)
-            {
-                return Err("Theme CSS must be text of at most 50,000 characters.".into());
-            }
-        }
-        if let Some(collection) = file.extra.get("collection") {
-            let valid_id = collection["id"].as_str().is_some_and(|s| {
-                !s.is_empty()
-                    && s.len() <= 128
-                    && s.as_bytes()[0].is_ascii_alphanumeric()
-                    && s.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b".:-".contains(&b))
-            });
-            let valid_name = collection["label"]
-                .as_str()
-                .is_some_and(|s| !s.trim().is_empty() && s.trim().encode_utf16().count() <= 48);
-            if !valid_id || !valid_name {
-                return Err("Enter a valid theme collection ID and label.".into());
-            }
-        }
-        let mut palettes = BTreeMap::from([(
-            file.appearance,
-            native_palette(file.appearance, &file.colors, file.css())?,
-        )]);
-        for (&mode, colors) in &file.variants {
-            if mode == file.appearance {
-                return Err("The alternate palette must use the other appearance.".into());
-            }
-            palettes.insert(mode, native_palette(mode, colors, file.css())?);
-        }
+        file.validate()?;
+        let palettes = file
+            .modes
+            .iter()
+            .map(|(&mode, colors)| {
+                let mode = ThemeMode::from(mode);
+                Ok((mode, native_palette(mode, colors, &file.css)?))
+            })
+            .collect::<Result<_, String>>()?;
         Ok(Self { file, palettes })
     }
 }
 
 impl InstalledTheme {
+    /// A saved or imported Bruhs theme in either format, and whether it was
+    /// in the earlier one.
+    pub(super) fn load(value: Value) -> Result<(Self, bool), String> {
+        let loaded = ThemeFile::read_value(value, reference)?;
+        Ok((Self::try_from(loaded.theme)?, loaded.migrated))
+    }
+
     pub(super) fn relabel(&self, name: String) -> Option<Self> {
         let mut file = self.file.clone();
         file.name = name;
         file.id.clear();
-        file.extra.remove("collection");
+        file.collection = None;
         Self::try_from(file).ok()
     }
 
     pub(super) fn keep_collection(&mut self, previous: &Self) {
-        if let Some(collection) = previous.file.extra.get("collection") {
-            self.file
-                .extra
-                .insert("collection".into(), collection.clone());
+        if let Some(collection) = &previous.file.collection {
+            self.file.collection = Some(collection.clone());
         }
     }
 
@@ -392,82 +279,90 @@ impl InstalledTheme {
         if json.len() > MAX_THEME_BYTES {
             return Err("Theme files must be 256 KiB or smaller.".into());
         }
-        // The native theme schema uses strict JSON. VS Code additionally accepts
-        // line comments, block comments and trailing commas.
-        let value: Value = parse_jsonc(json).map_err(|e| format!("Invalid theme JSON. {e}"))?;
-        let file: ThemeFile = if super::vscode::recognizes(&value) {
-            super::vscode::convert(&value)?
-        } else {
-            serde_json::from_str(json).map_err(|e| format!("Invalid theme JSON. {e}"))?
-        };
-        Self::try_from(file)
+        // Bruhs themes are strict JSON. VS Code themes may also have line
+        // comments, block comments and trailing commas.
+        let value: Value =
+            parse_jsonc(json).map_err(|e| format!("This theme’s JSON is invalid. {e}"))?;
+        if super::vscode::recognizes(&value) {
+            return Self::try_from(super::vscode::convert(&value)?);
+        }
+        let value: Value =
+            serde_json::from_str(json).map_err(|e| format!("This theme’s JSON is invalid. {e}"))?;
+        Self::load(value).map(|(theme, _)| theme)
     }
+    /// The theme as a file in the current format.
     pub(super) fn json(&self) -> String {
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&self.file).expect("theme JSON")
-        )
+        self.file.json()
     }
 }
 
-impl ThemeFile {
-    pub(super) fn css(&self) -> &str {
-        self.extra
-            .get("css")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
+/// The desktop's helpers on a theme file.
+pub(super) trait FileExt {
+    fn css(&self) -> &str;
+    fn set_css(&mut self, css: &str);
+    fn managed(&self) -> bool;
+    fn collection(&self) -> Option<&str>;
+    fn collection_label(&self) -> Option<&str>;
+    fn set_collection(&mut self, id: &str, label: &str);
+    fn single(id: String, name: String, mode: ThemeMode, colors: Colors) -> Self;
+    fn duplicate(&self) -> Self;
+    fn copy_name(&self) -> String;
+    fn colors_for(&self, mode: ThemeMode) -> Option<&Colors>;
+    fn set_colors(&mut self, mode: ThemeMode, colors: Colors);
+    /// The modes the file has, light first.
+    fn modes_present(&self) -> Vec<ThemeMode>;
+    fn seed(name: &str, light: &Palette, dark: &Palette) -> Self;
+}
+
+impl FileExt for ThemeFile {
+    fn css(&self) -> &str {
+        &self.css
     }
 
-    pub(super) fn set_css(&mut self, css: &str) {
-        if css.trim().is_empty() {
-            self.extra.remove("css");
+    fn set_css(&mut self, css: &str) {
+        self.css = if css.trim().is_empty() {
+            String::new()
         } else {
-            self.extra
-                .insert("css".into(), Value::String(css.to_owned()));
-        }
+            css.to_owned()
+        };
     }
 
-    pub(super) fn managed(&self) -> bool {
-        self.extra.get("managed").and_then(Value::as_bool) == Some(true)
+    fn managed(&self) -> bool {
+        self.managed
     }
 
-    pub(super) fn collection(&self) -> Option<&str> {
-        self.extra.get("collection")?.get("id")?.as_str()
+    fn collection(&self) -> Option<&str> {
+        self.collection.as_ref().map(|c| c.id.as_str())
     }
 
-    pub(super) fn collection_label(&self) -> Option<&str> {
-        self.extra.get("collection")?.get("label")?.as_str()
+    fn collection_label(&self) -> Option<&str> {
+        self.collection.as_ref().map(|c| c.label.as_str())
     }
 
-    pub(super) fn set_collection(&mut self, id: &str, label: &str) {
-        self.extra.insert(
-            "collection".into(),
-            serde_json::json!({"id":id,"label":label}),
-        );
+    fn set_collection(&mut self, id: &str, label: &str) {
+        self.collection = Some(theme::Collection {
+            id: id.into(),
+            label: label.into(),
+        });
     }
 
-    pub(super) fn single(id: String, name: String, appearance: ThemeMode, colors: Colors) -> Self {
+    fn single(id: String, name: String, mode: ThemeMode, colors: Colors) -> Self {
         Self {
-            version: 1,
             id,
-            name,
-            appearance,
-            colors,
-            variants: BTreeMap::new(),
-            extra: BTreeMap::new(),
+            ..Self::new(name, BTreeMap::from([(mode.into(), colors)]))
         }
     }
 
-    pub(super) fn duplicate(&self) -> Self {
+    fn duplicate(&self) -> Self {
         let mut file = self.clone();
         file.name = self.copy_name();
         file.id.clear();
-        file.extra.remove("collection");
-        file.extra.remove("managed");
+        file.collection = None;
+        file.managed = false;
         file
     }
 
-    pub(super) fn copy_name(&self) -> String {
+    fn copy_name(&self) -> String {
         let mut prefix = String::new();
         let mut length = 0;
         for ch in self.name.chars() {
@@ -480,58 +375,39 @@ impl ThemeFile {
         format!("{prefix} copy")
     }
 
-    pub(super) fn colors_for(&self, mode: ThemeMode) -> Option<&Colors> {
-        if self.appearance == mode {
-            Some(&self.colors)
-        } else {
-            self.variants.get(&mode)
-        }
+    fn colors_for(&self, mode: ThemeMode) -> Option<&Colors> {
+        self.modes.get(&mode.into())
     }
 
-    pub(super) fn set_colors(&mut self, mode: ThemeMode, colors: Colors) {
-        if self.appearance == mode {
-            self.colors = colors;
-        } else {
-            self.variants.insert(mode, colors);
-        }
+    fn set_colors(&mut self, mode: ThemeMode, colors: Colors) {
+        self.modes.insert(mode.into(), colors);
     }
 
-    pub(super) fn seed(name: &str, light: &Palette, dark: &Palette) -> Self {
+    fn modes_present(&self) -> Vec<ThemeMode> {
+        self.modes.keys().map(|&mode| mode.into()).collect()
+    }
+
+    /// A theme that paints like `light` and `dark`: one role per palette step.
+    fn seed(name: &str, light: &Palette, dark: &Palette) -> Self {
         let colors = |p: &Palette| {
-            [
-                ("canvas", p.surface[0]),
-                ("sidebar", p.surface[1]),
-                ("surfaceRaised", p.surface[2]),
-                ("border", p.surface[3]),
-                ("toolbarControlHover", p.surface[4]),
-                ("input", p.surface[2]),
-                ("text", p.text[0]),
-                ("secondaryForeground", p.text[1]),
-                ("codeForeground", p.text[2]),
-                ("textMuted", p.text[3]),
-                ("secondaryLabel", p.text[4]),
-                ("placeholder", p.text[4]),
-                ("iconMuted", p.text[5]),
-                ("updateForeground", p.accent[0]),
-                ("accentSurfaceForeground", p.accent[1]),
-                ("accentSurface", p.accent[2]),
-                ("terminalCursor", p.accent[3]),
-                ("messageActionHover", p.accent[5]),
-                ("focus", p.accent[3]),
-                ("accent", p.accent[4]),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.into(), format!("#{v:06x}")))
-            .collect()
+            Role::ALL
+                .into_iter()
+                .filter_map(|role| {
+                    let value = match role.slot()? {
+                        theme::Slot::Surface(i) => p.surface[i],
+                        theme::Slot::Text(i) => p.text[i],
+                        theme::Slot::Accent(i) => p.accent[i],
+                    };
+                    Some((role, format!("#{value:06x}")))
+                })
+                .collect()
         };
         Self {
-            version: 1,
             id: identifier(name),
-            name: name.into(),
-            appearance: ThemeMode::Light,
-            colors: colors(light),
-            variants: BTreeMap::from([(ThemeMode::Dark, colors(dark))]),
-            extra: BTreeMap::new(),
+            ..Self::new(
+                name,
+                BTreeMap::from([(Mode::Light, colors(light)), (Mode::Dark, colors(dark))]),
+            )
         }
     }
 }
@@ -635,18 +511,24 @@ fn strip_jsonc(input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_jsonc, InstalledTheme, ThemeFamily, ThemeFile, ThemeLibrary, ThemeMode};
+    use super::{
+        parse_jsonc, FileExt as _, InstalledTheme, Role, ThemeFamily, ThemeFile, ThemeLibrary,
+        ThemeMode,
+    };
 
     #[test]
     fn theme_input_edits_leave_hover_colors_alone() {
         let hover = |fill: &str| {
             let json = serde_json::json!({
-                "version": 1, "name": "Sea", "appearance": "dark",
-                "colors": {"input": fill, "toolbarControlHover": "#357084"}
+                "bruhs-theme": 1, "name": "Sea",
+                "modes": {"dark": {"field": fill, "surface-strong": "#357084"}}
             });
             let theme = InstalledTheme::parse(&json.to_string()).unwrap();
             let restored = InstalledTheme::parse(&theme.json()).unwrap();
-            assert_eq!(restored.file.colors["input"], fill);
+            assert_eq!(
+                restored.file.colors_for(ThemeMode::Dark).unwrap()[&Role::Field],
+                fill
+            );
             restored.palette(ThemeMode::Dark).unwrap().surface[4]
         };
         assert_eq!(
@@ -733,8 +615,8 @@ mod tests {
 
     #[test]
     fn damaged_theme_leaves_other_saved_themes_usable() {
-        let saved = serde_json::json!({"themes":[null, {"version":1, "name":"Aurora","appearance":"dark",
-            "colors":{"canvas":"red"}}], "light":"aurora", "dark":"aurora"});
+        let saved = serde_json::json!({"themes":[null, {"bruhs-theme":1, "name":"Aurora",
+            "modes":{"dark":{"canvas":"red"}}}], "light":"aurora", "dark":"aurora"});
         let library: ThemeLibrary = serde_json::from_value(saved).unwrap();
         assert_eq!(library.themes.len(), 1);
         assert_eq!(library.selection(ThemeMode::Dark), Some("aurora"));
@@ -748,7 +630,7 @@ mod tests {
                 name.into(),
                 name.into(),
                 mode,
-                [(String::from("canvas"), String::from(color))].into(),
+                [(Role::Canvas, String::from(color))].into(),
             );
             file.set_collection("open-vsx:studio.harbor", "Harbor");
             Arc::new(InstalledTheme::try_from(file).unwrap())

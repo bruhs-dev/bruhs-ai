@@ -2,21 +2,22 @@ use super::*;
 use bruhs_ui::theme::ThemeFamily;
 mod background;
 mod collection;
-mod color;
-mod palette;
 mod stylesheet;
 pub(crate) use background::{
     layer as background_layer, layer_with_radius as rounded_background_layer,
 };
-mod color_families;
 mod community;
 mod editor;
 mod import;
 mod library;
+#[cfg(test)]
+mod migration_tests;
 mod picker;
+mod roles;
 mod vscode;
 pub(super) use collection::{CollectionNavigation, VariantRemoval};
 pub(super) use editor::ThemeEditor;
+use library::FileExt;
 pub(super) use library::ThemeLibrary;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

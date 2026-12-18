@@ -4,6 +4,7 @@
 //! with the Settled fold, and the footer view switcher, in bruhs tokens.
 
 use crate::views::theme_regions::ThemeRegion as _;
+use bruhs_models::theme::Role as ThemeRole;
 use bruhs_ui::input::{Input, InputEvent, InputState};
 use bruhs_ui::scroll::ScrollableElement;
 use bruhs_ui::zoom::px;
@@ -912,12 +913,12 @@ impl Workspace {
             .key_context("Sidebar")
             .bg(theme
                 .color_role("cssSidebarBackground")
-                .or_else(|| theme.color_role("sidebar"))
+                .or_else(|| theme.role(ThemeRole::Sidebar))
                 .unwrap_or_else(theme::longan_900))
             .when(
                 theme.color_role("cssSidebarBackground").is_none()
                     && theme.color_role("cssSidebarInnerBackground").is_none(),
-                |el| el.theme_region("sidebar", cx),
+                |el| el.theme_region(ThemeRole::Sidebar, cx),
             )
             .border_r_1()
             .children(crate::views::workspace::appearance::background_layer(

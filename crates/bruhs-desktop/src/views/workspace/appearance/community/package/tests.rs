@@ -80,7 +80,8 @@ fn vscode_theme_extension_inherits_the_canvas_and_overrides_the_sidebar() {
     assert_eq!(theme.file.name, "Evening Paper");
     let palette = theme.palette(ThemeMode::Dark).unwrap();
     assert_eq!(palette.surface[0], 0x112233);
-    assert_eq!(palette.surface[1], 0x334455);
+    let colors = theme.file.modes[&bruhs_models::theme::Mode::Dark].clone();
+    assert_eq!(colors[&bruhs_models::theme::Role::Sidebar], "#334455");
 }
 
 #[test]
@@ -129,14 +130,14 @@ fn vscode_theme_package_keeps_the_same_input_surface_as_local_import() {
     let local = super::InstalledTheme::parse(&theme).unwrap();
     let packaged = convert(&selection(), &archive(&theme, "{}")).unwrap();
     let mode = ThemeMode::Dark;
-    let expected = local.installed_palette(mode).unwrap().roles["input"];
+    let expected = local.installed_palette(mode).unwrap().roles["field"];
     assert_eq!(expected, [0x81, 0xaa, 0x43, 255]);
     assert_eq!(
-        packaged[0].installed_palette(mode).unwrap().roles["input"],
+        packaged[0].installed_palette(mode).unwrap().roles["field"],
         expected,
         "packaged input lost its workbench color"
     );
-    assert_eq!(packaged[0].file.colors, local.file.colors);
+    assert_eq!(packaged[0].file.modes, local.file.modes);
 }
 
 #[test]
@@ -177,7 +178,7 @@ fn vscode_theme_package_resolves_each_key_before_trying_other_color_roles() {
         .to_string(),
     )
     .unwrap();
-    assert_eq!(themes[0].file.colors, expected.file.colors);
+    assert_eq!(themes[0].file.modes, expected.file.modes);
 }
 
 #[test]
@@ -201,7 +202,11 @@ fn vscode_theme_package_bounds_includes_even_when_layers_have_no_colors() {
         let bytes = package_files(entries.iter().map(|(p, body)| (p.as_str(), body.as_str())));
         let result = convert(&selected, &bytes);
         if depth == 16 {
-            assert_eq!(result.unwrap()[0].file.colors["canvas"], "#181818");
+            assert_eq!(
+                result.unwrap()[0].file.modes[&bruhs_models::theme::Mode::Dark]
+                    [&bruhs_models::theme::Role::Canvas],
+                "#181818"
+            );
         } else {
             assert!(result.unwrap_err().contains("deeply"));
         }

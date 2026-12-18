@@ -247,7 +247,7 @@ impl Render for Stylesheet {
         } else {
             "Tab to leave"
         };
-        let code_ink = cx.theme().color_role("codeForeground");
+        let code_ink = cx.theme().role(ColorRole::CodeText);
         let input = form_textarea(Textarea::new(&self.input).appearance(false), 148.)
             .when_some(code_ink, |field, ink| field.text_color(ink))
             .text_size(px(13.))
@@ -262,7 +262,7 @@ impl Render for Stylesheet {
             })
             .bg(cx
                 .theme()
-                .color_role("codeBackground")
+                .role(ColorRole::Code)
                 .unwrap_or_else(theme::longan_950))
             .overflow_hidden()
             .child(
@@ -344,7 +344,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{indent_edit, Overlay, ThemeEditor};
+    use super::{indent_edit, FileExt as _, Overlay, ThemeEditor};
     use crate::views::workspace::{
         tests::thread_menu_workspace, OpenSettings, SettingsSection, Workspace,
     };

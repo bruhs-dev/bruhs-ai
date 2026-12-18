@@ -4,6 +4,7 @@
 //! async-channel bridge the local-server scan uses.
 
 use bruhs_models::num::{ToFloatLossy, ToIntSaturating};
+use bruhs_models::theme::Role as ThemeRole;
 use bruhs_ui::zoom::px;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -153,13 +154,13 @@ impl TerminalColors {
                 .map(hsla_from_rgb)
                 .or_else(|| {
                     theme
-                        .color_role(role)
+                        .role(role)
                         .filter(|color| color.a > 0.)
                         .map(|color| Hsla { a: 1., ..color })
                 })
                 .unwrap_or(fallback)
         };
-        let foreground = theme.color_role("text").unwrap_or_else(|| {
+        let foreground = theme.role(ThemeRole::Text).unwrap_or_else(|| {
             if theme.is_dark() {
                 hsla_from_hex(DEFAULT_FOREGROUND)
             } else {
@@ -179,20 +180,24 @@ impl TerminalColors {
             },
             background: opaque(
                 NamedColor::Background,
-                "terminalBackground",
+                ThemeRole::Terminal,
                 theme::longan_950(),
             ),
-            foreground: opaque(NamedColor::Foreground, "terminalForeground", foreground),
-            cursor: opaque(NamedColor::Cursor, "terminalCursor", theme::persimmon_400()),
+            foreground: opaque(NamedColor::Foreground, ThemeRole::TerminalText, foreground),
+            cursor: opaque(
+                NamedColor::Cursor,
+                ThemeRole::TerminalCursor,
+                theme::persimmon_400(),
+            ),
             selection: theme
-                .color_role("terminalSelection")
+                .role(ThemeRole::TerminalSelection)
                 .filter(|c| c.a > 0.)
                 .unwrap_or_else(theme::longan_700),
             scrollbar: theme
-                .color_role("terminalScrollbar")
+                .role(ThemeRole::TerminalScrollbar)
                 .unwrap_or_else(theme::rambutan_500),
             scrollbar_hover: theme
-                .color_role("terminalScrollbarHover")
+                .role(ThemeRole::TerminalScrollbarHover)
                 .unwrap_or_else(theme::rambutan_400),
         }
     }
@@ -1306,17 +1311,18 @@ mod tests {
             index::{Column, Line, Point, Side},
             selection::{Selection, SelectionType},
         };
+        use bruhs_models::theme::Role;
         use bruhs_ui::{ActiveTheme, Theme, ThemeMode};
         let roles = [
-            ("terminalForeground", [0xdf, 0xec, 0xfa, 255]),
-            ("terminalBackground", [0x11, 0x21, 0x32, 255]),
-            ("terminalCursor", [0xff, 0x79, 0x00, 255]),
-            ("terminalSelection", [0x24, 0xba, 0xca, 136]),
-            ("terminalScrollbar", [0xee, 0x99, 0xee, 255]),
-            ("terminalScrollbarHover", [0x87, 0xe3, 0x98, 255]),
+            (Role::TerminalText, [0xdf, 0xec, 0xfa, 255]),
+            (Role::Terminal, [0x11, 0x21, 0x32, 255]),
+            (Role::TerminalCursor, [0xff, 0x79, 0x00, 255]),
+            (Role::TerminalSelection, [0x24, 0xba, 0xca, 136]),
+            (Role::TerminalScrollbar, [0xee, 0x99, 0xee, 255]),
+            (Role::TerminalScrollbarHover, [0x87, 0xe3, 0x98, 255]),
         ]
         .into_iter()
-        .map(|(key, value)| (key.to_owned(), value))
+        .map(|(role, value)| (role.id().to_owned(), value))
         .collect();
         cx.update(|cx| {
             let mode = ThemeMode::Dark;

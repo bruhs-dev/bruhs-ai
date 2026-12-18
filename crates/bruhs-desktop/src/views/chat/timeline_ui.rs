@@ -8,6 +8,7 @@ use crate::views::copy_feedback::CopyFeedback;
 use crate::views::theme_regions::ThemeRegion as _;
 use bruhs_models::logic::context_meter::format_tokens;
 use bruhs_models::num::{ToFloatLossy, ToIntSaturating};
+use bruhs_models::theme::Role as ThemeRole;
 use bruhs_time::Timestamp;
 use bruhs_ui::press::on_press_view;
 use bruhs_ui::zoom::px;
@@ -262,11 +263,11 @@ pub(crate) fn user_message_bubble(cx: &App) -> Div {
         .bg(cx
             .theme()
             .color_role("cssUserBubbleBackground")
-            .or_else(|| cx.theme().color_role("messageSurface"))
+            .or_else(|| cx.theme().role(ThemeRole::ChatBubble))
             .unwrap_or(theme::longan_800()))
         .when(
             cx.theme().color_role("cssUserBubbleBackground").is_none(),
-            |el| el.theme_region("messageSurface", cx),
+            |el| el.theme_region(ThemeRole::ChatBubble, cx),
         )
         .px(px(USER_BUBBLE_X_PADDING_PX))
         .py(px(USER_BUBBLE_Y_PADDING_PX))

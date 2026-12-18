@@ -1,26 +1,12 @@
-//! Spotlight the uses of a selected color family.
+//! Spotlight the uses of a selected theme role.
 use super::*;
 use crate::views::theme_regions;
 use gpui::{Bounds, Pixels};
 
 #[derive(Default)]
 pub(super) struct Inspector {
-    pub(super) selected: Option<&'static str>,
+    pub(super) selected: Option<ColorRole>,
     count: usize,
-}
-
-fn family(role: &str) -> Option<&'static color_families::Family> {
-    GROUPS
-        .iter()
-        .flat_map(|(_, group)| group.iter())
-        .find(|f| f.roles.split_whitespace().any(|r| r == role))
-}
-fn label(role: &'static str, advanced: bool) -> &'static str {
-    if !advanced && role == "accent" {
-        "Accent"
-    } else {
-        family(role).map_or(role, |f| f.label)
-    }
 }
 
 impl Workspace {
@@ -42,7 +28,7 @@ impl Workspace {
     }
     pub(super) fn select_theme_usage(
         &mut self,
-        role: &'static str,
+        role: ColorRole,
         toggle: bool,
         cx: &mut Context<'_, Self>,
     ) {
@@ -71,7 +57,7 @@ pub(super) fn status(panel: &panel::Panel, advanced: bool) -> String {
     if let Some(role) = inspector.selected {
         format!(
             "{} ({} {})",
-            label(role, advanced),
+            roles::label(role, advanced),
             inspector.count,
             if inspector.count == 1 { "use" } else { "uses" }
         )
@@ -104,30 +90,24 @@ pub(super) fn layer(d: &Draft, cx: &Context<'_, Workspace>) -> Option<AnyElement
     let inspector = &p.inspector;
     let role = inspector.selected?;
     let capture = p.capture.clone();
-    let mut roles = Vec::new();
-    if d.advanced {
-        if let Some(f) = family(role) {
-            roles.extend(f.roles.split_ascii_whitespace());
-        }
-    } else {
-        roles.push(role);
-        if let Some(colors) = d.file.colors_for(d.mode) {
-            if let Some(value) = colors.get(role) {
-                roles.extend(
-                    colors
-                        .iter()
-                        .filter(|(k, v)| k.as_str() != role && v.eq_ignore_ascii_case(value))
-                        .map(|(k, _)| k.as_str()),
-                );
-            }
+    // In the guided view one color stands for every role that shares it.
+    let mut shown = vec![role];
+    if !d.advanced {
+        if let Some(value) = d.file.colors_for(d.mode).and_then(|c| c.get(&role)) {
+            shown.extend(
+                d.file
+                    .colors_for(d.mode)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(other, v)| **other != role && v.eq_ignore_ascii_case(value))
+                    .map(|(other, _)| *other),
+            );
         }
     }
-    let roles = roles.into_iter().map(str::to_owned).collect::<Vec<_>>();
     let state = d.panel.clone();
     let drawing = canvas(
         move |_, _, cx| {
-            let roles = roles.iter().map(String::as_str).collect::<Vec<_>>();
-            let (count, matched) = capture.borrow().matches(&roles);
+            let (count, matched) = capture.borrow().matches(&shown);
             if state.read(cx).inspector.count != count {
                 state.update(cx, |p, cx| {
                     p.inspector.count = count;

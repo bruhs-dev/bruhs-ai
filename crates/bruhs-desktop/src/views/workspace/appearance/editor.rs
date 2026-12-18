@@ -2,11 +2,12 @@ mod color_picker;
 mod inspector;
 mod panel;
 mod stylesheet;
-use super::color_families::{self, GROUPS};
 use super::import::{filename_label, read_selection, Selection};
 use super::library::{InstalledTheme, ThemeFile};
 use super::picker::ThemeChoice;
+use super::roles;
 use super::*;
+use bruhs_models::theme::{Group, Mode, Role as ColorRole};
 use bruhs_ui::press::on_press_view;
 use bruhs_ui::theme::ThemeMode;
 use std::collections::BTreeSet;
@@ -22,7 +23,7 @@ pub(super) enum ThemeAction {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ColorField {
-    role: &'static str,
+    role: ColorRole,
     input: Entity<InputState>,
     swatch: FocusHandle,
 }
@@ -50,12 +51,12 @@ impl Draft {
         cx: &mut Context<'_, Workspace>,
     ) -> Vec<ColorField> {
         let colors = file.colors_for(mode);
-        GROUPS
+        ColorRole::ALL
             .iter()
-            .flat_map(|(_, families)| families.iter().map(|family| family.role))
+            .copied()
             .map(|role| {
                 let value = colors
-                    .and_then(|map| map.get(role))
+                    .and_then(|map| map.get(&role))
                     .cloned()
                     .unwrap_or_default();
                 let field = cx.new(|cx| {
@@ -85,7 +86,7 @@ impl Draft {
             role, input: field, ..
         } in &self.fields
         {
-            let value = colors.and_then(|c| c.get(*role)).map_or("", String::as_str);
+            let value = colors.and_then(|c| c.get(role)).map_or("", String::as_str);
             if Some(field) != except && field.read(cx).value().as_ref() != value {
                 field.update(cx, |input, cx| input.set_value(value.to_owned(), w, cx));
             }
@@ -308,7 +309,7 @@ impl Workspace {
         let json = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(10)
-                .placeholder("{\n  \"version\": 1,\n  \"name\": \"Aurora\",\n  \"appearance\": \"light\",\n  \"colors\": { \"canvas\": \"#faf6f1\" }\n}")
+                .placeholder("{\n  \"bruhs-theme\": 1,\n  \"name\": \"Aurora\",\n  \"modes\": {\n    \"light\": { \"canvas\": \"#faf6f1\" }\n  }\n}")
         });
         cx.subscribe(&json, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -321,7 +322,7 @@ impl Workspace {
             let mode = if file.colors_for(active).is_some() {
                 active
             } else {
-                file.appearance
+                file.modes_present().first().copied().unwrap_or(active)
             };
             let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter colors"));
             cx.subscribe(&filter, |ws, source, event: &InputEvent, cx| {
@@ -567,7 +568,7 @@ impl Workspace {
     fn edit_theme_color(
         &mut self,
         source: &Entity<InputState>,
-        role: &str,
+        role: ColorRole,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -592,7 +593,7 @@ impl Workspace {
         if draft.advanced {
             draft.custom_palettes.insert(draft.mode);
         }
-        color_families::edit(
+        roles::edit(
             &mut colors,
             draft.mode,
             role,
@@ -642,11 +643,11 @@ impl Workspace {
         }
         draft.picker = None;
         draft.file = draft.current_file(cx);
-        if mode != draft.file.appearance && !draft.file.variants.contains_key(&mode) {
+        if draft.file.colors_for(mode).is_none() {
             let inherited = ThemeFamily::Bruhs.palette(mode).surface[0];
-            draft.file.variants.insert(
-                mode,
-                BTreeMap::from([("canvas".into(), format!("#{inherited:06x}"))]),
+            draft.file.modes.insert(
+                Mode::from(mode),
+                BTreeMap::from([(ColorRole::Canvas, format!("#{inherited:06x}"))]),
             );
         }
         draft.fields = Draft::fields(&draft.file, mode, window, cx);
@@ -1067,34 +1068,30 @@ impl Workspace {
                 );
             }
             let mut matched = false;
-            for &(section, families) in GROUPS {
+            for section in Group::ALL {
                 let mut group = div().flex().flex_col().gap_1();
                 let mut any = false;
-                for family in families {
+                for role in section.roles() {
                     if draft.advanced {
-                        if !family.matches(&query) {
+                        if !roles::matches(role, &query) {
                             continue;
                         }
-                    } else if !matches!(family.role, "canvas" | "accent") {
+                    } else if !roles::GUIDED.contains(&role) {
                         continue;
                     }
-                    let role = family.role;
                     let field = draft
                         .fields
                         .iter()
                         .find(|f| f.role == role)
-                        .expect("theme family field");
-                    let label = if role == "accent" && !draft.advanced {
-                        "Accent"
-                    } else {
-                        family.label
-                    };
+                        .expect("theme role field");
+                    let label = roles::label(role, draft.advanced);
+                    let id = role.id();
                     let panel = draft.panel.read(cx);
                     let selected = panel.inspector.selected == Some(role);
                     let name = format!("{} {label} usage", if selected { "Hide" } else { "Show" });
                     let usage = div()
-                        .id(SharedString::from(format!("theme-usage-{role}")))
-                        .debug_selector(move || format!("theme-usage-{role}"))
+                        .id(SharedString::from(format!("theme-usage-{id}")))
+                        .debug_selector(move || format!("theme-usage-{id}"))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -1131,7 +1128,7 @@ impl Workspace {
                                     .w(px(120.))
                                     .min_w_0()
                                     .max_w_full()
-                                    .debug_selector(move || format!("theme-role-{role}"))
+                                    .debug_selector(move || format!("theme-role-{id}"))
                                     .child(Input::new(&field.input).aria_label(label)),
                             ),
                     );
@@ -1143,7 +1140,7 @@ impl Workspace {
                             div()
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(section),
+                                .child(section.label()),
                         );
                     }
                     content = content.child(group);

@@ -3597,6 +3597,11 @@ impl Workspace {
             }
         }
         workspace.resume_title_requests(cx);
+        // Saved themes read from the earlier format are written back once
+        // in the current one, through the atomic writer and its backup.
+        if !untrusted_workspace_state && workspace.custom_themes.migrated() {
+            workspace.persist_view(cx);
+        }
         #[cfg(debug_assertions)]
         if let (Some(prompt), Some(thread)) = (
             crate::views::chat::desktop_smoke_prompt(),

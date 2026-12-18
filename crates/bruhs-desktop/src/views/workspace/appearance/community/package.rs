@@ -1,5 +1,6 @@
 use super::super::{
     import::{pair_variants, unique_names},
+    library::FileExt as _,
     vscode,
 };
 use super::{

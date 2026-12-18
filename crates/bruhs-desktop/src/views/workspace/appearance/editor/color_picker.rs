@@ -5,7 +5,7 @@ use gpui::{Bounds, Pixels};
 use std::{cell::Cell, rc::Rc};
 
 pub(super) struct ColorPicker {
-    role: &'static str,
+    role: ColorRole,
     label: &'static str,
     source: Entity<InputState>,
     trigger: FocusHandle,
@@ -199,7 +199,7 @@ impl Render for ColorPicker {
             .border_color(theme::ring_modal())
             .bg(cx
                 .theme()
-                .color_role("surfaceOverlay")
+                .role(ColorRole::SurfaceFloating)
                 .unwrap_or_else(theme::longan_900))
             .text_color(cx.theme().popover_foreground)
             .flex()
@@ -294,7 +294,7 @@ impl Workspace {
 
     pub(super) fn open_swatch(
         &mut self,
-        role: &'static str,
+        role: ColorRole,
         label: &'static str,
         w: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -382,8 +382,8 @@ impl Workspace {
             .ok()
             .map(|c| gpui::rgba(u32::from_be_bytes(c.to_rgba8())));
         let button = div()
-            .id(SharedString::from(format!("swatch-{role}")))
-            .debug_selector(move || format!("theme-picker-{role}"))
+            .id(SharedString::from(format!("swatch-{}", role.id())))
+            .debug_selector(move || format!("theme-picker-{}", role.id()))
             .role(Role::Button)
             .aria_label(format!("Choose {label} color"))
             .tooltip(move |w, cx| Tooltip::new(format!("Choose {label} color")).build(w, cx))
@@ -426,7 +426,9 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{OpenSettings, Overlay, SettingsSection, ThemeEditor, Workspace};
+    use super::{
+        ColorRole, FileExt as _, OpenSettings, Overlay, SettingsSection, ThemeEditor, Workspace,
+    };
     use crate::views::workspace::tests::thread_menu_workspace;
     use gpui::px;
 
@@ -452,7 +454,7 @@ mod tests {
             d.file.colors_for(d.mode).unwrap().clone()
         };
         let before = workspace.read_with(cx, |ws, _| colors(ws));
-        click(cx, "theme-picker-accent");
+        click(cx, "theme-picker-accent-fill");
         let pop = cx.debug_bounds("theme-color-picker").unwrap();
         assert!(pop.left() >= px(0.) && pop.right() <= px(820.) && pop.size.width > px(250.));
         click(cx, "color-picker-field");
@@ -483,14 +485,14 @@ mod tests {
         cx.simulate_input("rgb(12, 107, 241)");
         cx.run_until_parked();
         assert_eq!(
-            workspace.read_with(cx, |ws, _| colors(ws)["accent"].clone()),
+            workspace.read_with(cx, |ws, _| colors(ws)[&ColorRole::AccentFill].clone()),
             "#0c6bf1"
         );
         cx.simulate_keystrokes("shift-tab cmd-a");
         cx.simulate_input("#fe1201");
         cx.run_until_parked();
         assert_eq!(
-            workspace.read_with(cx, |ws, _| colors(ws)["accent"].clone()),
+            workspace.read_with(cx, |ws, _| colors(ws)[&ColorRole::AccentFill].clone()),
             "#fe1201"
         );
         cx.simulate_keystrokes("cmd-a");
@@ -505,12 +507,12 @@ mod tests {
             assert_eq!(p.hex.read(cx).value().as_ref(), "#fe1201");
             assert_eq!(p.rgb.read(cx).value().as_ref(), "254, 18, 1");
         });
-        let outside = cx.debug_bounds("theme-role-accent").unwrap().center();
+        let outside = cx.debug_bounds("theme-role-accent-fill").unwrap().center();
         assert!(!cx
             .debug_bounds("theme-color-picker")
             .unwrap()
             .contains(&outside));
-        click(cx, "theme-role-accent");
+        click(cx, "theme-role-accent-fill");
         assert!(cx.debug_bounds("theme-color-picker").is_none());
         workspace.update_in(cx, |ws, w, cx| {
             ws.toggle_advanced_colors(w, cx);
@@ -520,20 +522,20 @@ mod tests {
             let field = d
                 .fields
                 .iter()
-                .find(|f| f.role == "surface")
+                .find(|f| f.role == ColorRole::Surface)
                 .unwrap()
                 .input
                 .clone();
             field.update(cx, |f, cx| f.set_value("#12345680", w, cx));
-            ws.edit_theme_color(&field, "surface", w, cx);
-            ws.open_swatch("surface", "Surface", w, cx);
+            ws.edit_theme_color(&field, ColorRole::Surface, w, cx);
+            ws.open_swatch(ColorRole::Surface, "Panel", w, cx);
         });
         cx.run_until_parked();
         cx.simulate_keystrokes("tab tab tab cmd-a");
         cx.simulate_input("#987654");
         cx.run_until_parked();
         assert_eq!(
-            workspace.read_with(cx, |ws, _| colors(ws)["surface"].clone()),
+            workspace.read_with(cx, |ws, _| colors(ws)[&ColorRole::Surface].clone()),
             "#98765480"
         );
     }

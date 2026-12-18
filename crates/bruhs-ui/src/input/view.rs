@@ -147,9 +147,9 @@ impl Chrome {
     }
 
     fn ink(&self, cx: &App) -> FieldInk {
-        let hint = self.field_color("placeholder", cx);
+        let hint = self.field_color(theme::Role::FieldPlaceholder.id(), cx);
         let fill = self
-            .field_color("input", cx)
+            .field_color(theme::Role::Field.id(), cx)
             .or_else(|| hint.map(|_| theme::control_surface()));
         let background = fill.map(|fill| {
             let rgb = theme::longan_950().to_rgb().blend(fill.to_rgb());
@@ -426,7 +426,7 @@ fn frame<K: FieldKind>(
                 theme::status_critical().opacity(INVALID_FILL_OPACITY)
             } else {
                 chrome
-                    .field_color("input", cx)
+                    .field_color(theme::Role::Field.id(), cx)
                     .unwrap_or_else(theme::control_surface)
             })
             .rounded(css_px(RADIUS_PX))
@@ -921,7 +921,7 @@ fn theme_input_frame_uses_the_named_field_surface() {
         theme::Theme::use_color_roles(
             *theme::ThemeFamily::Bruhs.palette(mode),
             Some(std::sync::Arc::new(
-                [("input".to_string(), [0x23, 0x35, 0x47, 255])].into(),
+                [(theme::Role::Field.id().to_string(), [0x23, 0x35, 0x47, 255])].into(),
             )),
             mode,
             None,
@@ -956,7 +956,7 @@ fn theme_input_preserves_frame_states_and_caller_styles(cx: &mut gpui::TestAppCo
         theme::Theme::use_color_roles(
             *theme::ThemeFamily::Bruhs.palette(mode),
             Some(std::sync::Arc::new(
-                [("input".to_string(), [255, 255, 255, 255])].into(),
+                [(theme::Role::Field.id().to_string(), [255, 255, 255, 255])].into(),
             )),
             mode,
             None,
@@ -1005,7 +1005,7 @@ fn theme_input_ink_checks_effective_fill_and_preserves_readable_colors(
             theme::Theme::use_color_roles(
                 palette,
                 Some(std::sync::Arc::new(
-                    [("input".to_string(), [255, 255, 255, alpha])].into(),
+                    [(theme::Role::Field.id().to_string(), [255, 255, 255, alpha])].into(),
                 )),
                 mode,
                 None,
@@ -1030,7 +1030,11 @@ fn theme_input_hint_is_local_to_the_field(cx: &mut gpui::TestAppContext) {
         theme::Theme::use_color_roles(
             palette,
             Some(std::sync::Arc::new(
-                [("placeholder".to_string(), [255, 238, 170, 255])].into(),
+                [(
+                    theme::Role::FieldPlaceholder.id().to_string(),
+                    [255, 238, 170, 255],
+                )]
+                .into(),
             )),
             mode,
             None,

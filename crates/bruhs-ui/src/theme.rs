@@ -7,6 +7,7 @@ use std::sync::Arc;
 mod fonts;
 
 pub use crate::tokens::*;
+pub use bruhs_models::theme::Role;
 pub use fonts::{
     label_text, set_font_families, set_text_layout, show_composer_context, wrap_code, FontFace,
 };
@@ -27,6 +28,8 @@ thread_local! {
     static ACTIVE_PALETTE: std::cell::Cell<Palette> = const { std::cell::Cell::new(*ThemeFamily::Bruhs.palette(ThemeMode::Dark)) };
     static GLASS_OPACITY: std::cell::Cell<u8> = const { std::cell::Cell::new(100) };
     static CONTRAST: std::cell::Cell<u8> = const { std::cell::Cell::new(100) };
+    // The active theme's `ring` ink, when it sets one.
+    static RING: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 fn palette_color(dark: u32, light: u32) -> Hsla {
@@ -52,6 +55,9 @@ fn toned_color(color: u32) -> Hsla {
 }
 
 fn surface_ring(alpha: f32) -> Hsla {
+    if let Some(ring) = RING.get() {
+        return Hsla::from(rgb(ring)).opacity(alpha);
+    }
     hsla(
         0.,
         0.,
@@ -287,7 +293,8 @@ color_tokens! {
 // The app theme
 // =====================================================================
 
-/// Literal RGBA values for the selected appearance of an imported theme.
+/// Literal RGBA values for the selected appearance of a custom theme, keyed
+/// by role ID (`bruhs_models::theme::Role::id`) and by stylesheet surface.
 pub type ColorRoles = Arc<BTreeMap<String, [u8; 4]>>;
 
 /// The few theme values the window and app read globally: the surface,
@@ -354,6 +361,10 @@ impl Theme {
     ) {
         PALETTE_MODE.set(mode);
         ACTIVE_PALETTE.set(palette);
+        RING.set(roles.as_ref().and_then(|roles| {
+            let &[r, g, b, _] = roles.get(Role::Ring.id())?;
+            Some(u32::from_be_bytes([0, r, g, b]))
+        }));
         let theme = cx.default_global::<Theme>();
         theme.mode = mode;
         theme.color_roles = roles;
@@ -364,6 +375,13 @@ impl Theme {
         }
     }
 
+    /// The active custom theme's color for `role`, if it sets one.
+    pub fn role(&self, role: Role) -> Option<Hsla> {
+        self.color_role(role.id())
+    }
+
+    /// A color the active custom theme carries under `key`: a role ID, or
+    /// a color its stylesheet gives one of the app's surfaces.
     pub fn color_role(&self, role: &str) -> Option<Hsla> {
         let &[r, g, b, a] = self.color_roles.as_ref()?.get(role)?;
         let rgb = u32::from_be_bytes([0, r, g, b]);

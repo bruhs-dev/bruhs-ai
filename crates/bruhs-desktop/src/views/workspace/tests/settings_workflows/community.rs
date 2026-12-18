@@ -168,8 +168,8 @@ async fn community_theme_search_install_update_and_restart(cx: &mut gpui::TestAp
     let themes = first["themes"].as_array().unwrap();
     assert_eq!(themes.len(), 2);
     let pair = &themes[0];
-    assert_eq!(pair["colors"]["canvas"], "#fafafa");
-    assert_eq!(pair["variants"]["dark"]["canvas"], "#102030");
+    assert_eq!(pair["modes"]["light"]["canvas"], "#fafafa");
+    assert_eq!(pair["modes"]["dark"]["canvas"], "#102030");
     assert_eq!(pair["collection"]["id"], "open-vsx:studio.harbor");
     registry.revision.store(2, Ordering::Relaxed);
     open(cx);
@@ -189,7 +189,7 @@ async fn community_theme_search_install_update_and_restart(cx: &mut gpui::TestAp
         let lib = serde_json::to_value(&ws.custom_themes).unwrap();
         assert_eq!(lib["themes"].as_array().unwrap().len(), 1);
         assert_eq!(lib["themes"][0]["id"], pair["id"]);
-        assert_eq!(lib["themes"][0]["colors"]["canvas"], "#fefdfc");
+        assert_eq!(lib["themes"][0]["modes"]["light"]["canvas"], "#fefdfc");
         assert!(lib["dark"].is_null() && lib["light"].is_null());
     });
 }
@@ -202,10 +202,10 @@ async fn settings_collection_swatches_actions_and_variant_removal(cx: &mut gpui:
     let mut relaunch = cx.clone();
     let (workspace, cx) = launch(cx, &state);
     let library = json!({"themes":[
-        {"version":1,"id":"pair","name":"Tide Coast","appearance":"light","colors":{"canvas":"#fafafa"},"variants":{"dark":{"canvas":"#112233"}},"collection":{"id":"studio.tide","label":"Tide Collection"}},
-        {"version":1,"id":"deep","name":"Tide Deep","appearance":"dark","colors":{"canvas":"#202038"},"collection":{"id":"studio.tide","label":"Tide Collection"}},
-        {"version":1,"id":"midnight","name":"Tide Midnight","appearance":"dark","colors":{"canvas":"#030405"},"collection":{"id":"studio.tide","label":"Tide Collection"}},
-        {"version":1,"id":"custom-sand","name":"Sand","appearance":"light","colors":{"canvas":"#eeeeee"}}
+        {"bruhs-theme":1,"id":"pair","name":"Tide Coast","modes":{"light":{"canvas":"#fafafa"},"dark":{"canvas":"#112233"}},"collection":{"id":"studio.tide","label":"Tide Collection"}},
+        {"bruhs-theme":1,"id":"deep","name":"Tide Deep","modes":{"dark":{"canvas":"#202038"}},"collection":{"id":"studio.tide","label":"Tide Collection"}},
+        {"bruhs-theme":1,"id":"midnight","name":"Tide Midnight","modes":{"dark":{"canvas":"#030405"}},"collection":{"id":"studio.tide","label":"Tide Collection"}},
+        {"bruhs-theme":1,"id":"custom-sand","name":"Sand","modes":{"light":{"canvas":"#eeeeee"}}}
     ]});
     cx.simulate_resize(gpui::size(px(1440.), px(1100.)));
     workspace.update_in(cx, |ws, w, cx| {

@@ -72,6 +72,44 @@ pub enum ThemeMode {
     Dark,
 }
 
+impl From<bruhs_models::theme::Mode> for ThemeMode {
+    fn from(mode: bruhs_models::theme::Mode) -> Self {
+        match mode {
+            bruhs_models::theme::Mode::Light => Self::Light,
+            bruhs_models::theme::Mode::Dark => Self::Dark,
+        }
+    }
+}
+
+impl From<ThemeMode> for bruhs_models::theme::Mode {
+    fn from(mode: ThemeMode) -> Self {
+        match mode {
+            ThemeMode::Light => Self::Light,
+            ThemeMode::Dark => Self::Dark,
+        }
+    }
+}
+
+impl From<Palette> for bruhs_models::theme::Ramps {
+    fn from(p: Palette) -> Self {
+        Self {
+            surface: p.surface,
+            text: p.text,
+            accent: p.accent,
+        }
+    }
+}
+
+impl From<bruhs_models::theme::Ramps> for Palette {
+    fn from(r: bruhs_models::theme::Ramps) -> Self {
+        Self {
+            surface: r.surface,
+            text: r.text,
+            accent: r.accent,
+        }
+    }
+}
+
 /// Default desktop workspace geometry, in logical points before zoom.
 pub const SIDEBAR_WIDTH: u16 = 248;
 pub const TRANSCRIPT_MAX_WIDTH: u16 = 736;

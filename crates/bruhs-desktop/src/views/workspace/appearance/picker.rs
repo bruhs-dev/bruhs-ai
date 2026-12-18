@@ -470,8 +470,8 @@ mod tests {
                 id.as_str()
             };
             let saved = serde_json::json!({
-                "themes": [{"version":1, "id":custom_id, "name":label, "appearance":"dark",
-                    "colors":{"canvas":"#151921"}}],
+                "themes": [{"bruhs-theme":1, "id":custom_id, "name":label,
+                    "modes":{"dark":{"canvas":"#151921"}}}],
                 "dark":custom_id
             });
             let library: ThemeLibrary = serde_json::from_value(saved).unwrap();

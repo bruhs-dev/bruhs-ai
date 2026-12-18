@@ -179,7 +179,7 @@ pub(super) fn render(
         .border_color(theme::ring_modal())
         .bg(cx
             .theme()
-            .color_role("surfaceOverlay")
+            .role(ColorRole::SurfaceFloating)
             .unwrap_or_else(theme::longan_900))
         .text_color(cx.theme().popover_foreground)
         .flex()

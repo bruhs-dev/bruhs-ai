@@ -1,5 +1,6 @@
 use super::*;
 use bruhs_models::delivery::writer_catalog::WriterCatalog;
+use bruhs_models::theme::Role as ThemeRole;
 
 #[gpui::test]
 fn live_peel_recovery_opens_in_the_shipping_workspace(cx: &mut gpui::TestAppContext) {
@@ -3141,8 +3142,8 @@ async fn custom_theme_import_conflicts_export_and_restart(cx: &mut gpui::TestApp
     init(cx);
     let dir = bruhs_os::temp::tempdir().unwrap();
     let state = dir.path().join("state.json");
-    let source = json!({"version": 1, "id":"aurora", "name":"Aurora", "appearance":"dark",
-        "colors":{"canvas":"#123456","accent":"oklch(62% 0.2 280)","text":"#eee","terminalForeground":"#dae9fa","terminalBackground":"#112132","terminalCursor":"#ff7900","terminalSelection":"#267bc488"},
+    let source = json!({"bruhs-theme": 1, "id":"aurora", "name":"Aurora",
+        "modes":{"dark":{"canvas":"#123456","accent-fill":"oklch(62% 0.2 280)","text":"#eee","terminal-text":"#dae9fa","terminal":"#112132","terminal-cursor":"#ff7900","terminal-selection":"#267bc488"}},
         "collection":{"id":"studio","label":"Studio"},"css":"/* preserved */ .dark [data-slot=sidebar] {background: #257c70;}"});
     let path = dir.path().join("aurora.json");
     std::fs::write(&path, source.to_string()).unwrap();
@@ -3168,11 +3169,11 @@ async fn custom_theme_import_conflicts_export_and_restart(cx: &mut gpui::TestApp
     workspace.read_with(cx, |_, cx| {
         assert_eq!(cx.theme().background, gpui::rgb(0x123456).into());
         assert_eq!(
-            cx.theme().color_role("terminalCursor"),
+            cx.theme().role(ThemeRole::TerminalCursor),
             Some(gpui::rgb(0xff7900).into())
         );
         assert_eq!(
-            cx.theme().color_role("terminalSelection"),
+            cx.theme().role(ThemeRole::TerminalSelection),
             Some(gpui::rgba(0x267bc488).into())
         );
     });
@@ -3197,11 +3198,11 @@ async fn custom_theme_import_conflicts_export_and_restart(cx: &mut gpui::TestApp
         );
         assert_eq!(cx.theme().background, gpui::rgb(0x123456).into());
         assert_eq!(
-            cx.theme().color_role("terminalCursor"),
+            cx.theme().role(ThemeRole::TerminalCursor),
             Some(gpui::rgb(0xff7900).into())
         );
         assert_eq!(
-            cx.theme().color_role("terminalSelection"),
+            cx.theme().role(ThemeRole::TerminalSelection),
             Some(gpui::rgba(0x267bc488).into())
         );
     });
@@ -3257,10 +3258,7 @@ fn custom_theme_editor_creates_edits_and_validates_colors(cx: &mut gpui::TestApp
     workspace.read_with(cx, |ws, _| {
         let library = serde_json::to_value(&ws.custom_themes).unwrap();
         assert_eq!(library["dark"], "forest");
-        assert_eq!(
-            library["themes"][0]["variants"]["dark"]["canvas"],
-            "#163925"
-        );
+        assert_eq!(library["themes"][0]["modes"]["dark"]["canvas"], "#163925");
     });
     workspace.update(cx, |ws, cx| {
         ws.settings_scroll
@@ -3338,7 +3336,7 @@ async fn theme_editor_previews_filters_and_restores_the_saved_palette(
     );
     assert_no_rendered_bounds(cx, "theme-minimize");
     assert_no_rendered_bounds(cx, "theme-inspect");
-    assert!(cx.debug_bounds("theme-role-border").is_none());
+    assert!(cx.debug_bounds("theme-role-surface-raised").is_none());
     let type_in = |cx: &mut gpui::VisualTestContext, selector: &'static str, value: &str| {
         click_debug_selector(cx, selector);
         cx.simulate_keystrokes("cmd-a");
@@ -3346,36 +3344,40 @@ async fn theme_editor_previews_filters_and_restores_the_saved_palette(
         cx.run_until_parked();
     };
     type_in(cx, "theme-role-canvas", "#16283a");
-    type_in(cx, "theme-role-accent", "#62b8aa");
+    type_in(cx, "theme-role-accent-fill", "#62b8aa");
     workspace.read_with(cx, |ws, cx| {
         assert_eq!(
-            cx.theme().color_role("terminalCursor"),
+            cx.theme().role(ThemeRole::AccentFill),
             Some(gpui::rgb(0x62b8aa).into())
         );
-        assert!(cx.theme().color_role("sidebar").is_some());
+        // The guided colors set every role: the cursor is the accent mark.
+        assert!(cx.theme().role(ThemeRole::Accent).is_some());
+        assert_eq!(
+            cx.theme().role(ThemeRole::TerminalCursor),
+            cx.theme().role(ThemeRole::Accent)
+        );
+        assert!(cx.theme().role(ThemeRole::Sidebar).is_some());
         assert!(ws.custom_themes.empty());
     });
     click_debug_selector(cx, "theme-advanced-colors");
     type_in(cx, "theme-filter-colors", "no such color");
     assert!(cx.debug_bounds("theme-no-colors").is_some());
-    type_in(cx, "theme-filter-colors", "terminal scrollbar");
+    type_in(cx, "theme-filter-colors", "terminal");
     assert!(cx.debug_bounds("theme-role-canvas").is_none());
-    type_in(cx, "theme-role-terminalBackground", "#fafafa");
+    assert!(cx.debug_bounds("theme-role-terminal-scrollbar").is_some());
+    type_in(cx, "theme-role-terminal", "#fafafa");
     workspace.read_with(cx, |_, cx| {
-        assert_eq!(
-            cx.theme().color_role("terminalBackground"),
-            Some(gpui::rgb(0xfafafa).into())
-        );
-        assert_eq!(
-            cx.theme().color_role("terminalForeground"),
-            Some(gpui::black())
-        );
+        let background = cx.theme().role(ThemeRole::Terminal);
+        assert_eq!(background, Some(gpui::rgb(0xfafafa).into()));
+        // The terminal text set for the dark canvas moves to stay readable.
+        let text = cx.theme().role(ThemeRole::TerminalText).unwrap();
+        assert!(text.l < 0.5, "terminal text {text:?} on a light terminal");
     });
     click_debug_selector(cx, "theme-advanced-colors");
-    type_in(cx, "theme-role-accent", "#408080");
+    type_in(cx, "theme-role-accent-fill", "#408080");
     workspace.read_with(cx, |_, cx| {
         assert_eq!(
-            cx.theme().color_role("terminalBackground"),
+            cx.theme().role(ThemeRole::Terminal),
             Some(gpui::rgb(0xfafafa).into())
         );
     });
@@ -3384,23 +3386,23 @@ async fn theme_editor_previews_filters_and_restores_the_saved_palette(
     click_debug_selector(cx, "theme-editor-cancel");
     workspace.read_with(cx, |ws, cx| {
         assert!(ws.custom_themes.empty());
-        assert!(cx.theme().color_role("terminalBackground").is_none());
+        assert!(cx.theme().role(ThemeRole::Terminal).is_none());
     });
 
     click_debug_selector(cx, "settings-add-theme");
     assert_rendered_bounds(cx, "theme-editor-panel");
     cx.simulate_input("Coast");
     cx.run_until_parked();
-    type_in(cx, "theme-role-accent", "#c09e40");
+    type_in(cx, "theme-role-accent-fill", "#c09e40");
     click_debug_selector(cx, "settings-import-theme");
     click_debug_selector(cx, "theme-editor-cancel");
     assert_rendered_bounds(cx, "theme-editor-panel");
     click_debug_selector(cx, "theme-edit-light");
-    type_in(cx, "theme-role-accent", "#254728");
+    type_in(cx, "theme-role-accent-fill", "#254728");
     click_debug_selector(cx, "theme-edit-dark");
     workspace.read_with(cx, |_, cx| {
         assert_eq!(
-            cx.theme().color_role("focus"),
+            cx.theme().role(ThemeRole::AccentFill),
             Some(gpui::rgb(0xc09e40).into())
         )
     });
@@ -3410,7 +3412,7 @@ async fn theme_editor_previews_filters_and_restores_the_saved_palette(
     let (workspace, cx) = launch(&mut relaunch, &state);
     workspace.read_with(cx, |_, cx| {
         assert_eq!(
-            cx.theme().color_role("focus"),
+            cx.theme().role(ThemeRole::AccentFill),
             Some(gpui::rgb(0xc09e40).into())
         )
     });
@@ -3464,8 +3466,8 @@ async fn vscode_theme_batch_pairs_files_keeps_valid_imports_and_restores_selecti
         assert_eq!(library["themes"].as_array().unwrap().len(), 1);
         let pair = &library["themes"][0];
         assert_eq!(pair["id"], "coast");
-        assert_eq!(pair["colors"]["canvas"], "#f0faf7");
-        assert_eq!(pair["variants"]["dark"]["canvas"], "#122131");
+        assert_eq!(pair["modes"]["light"]["canvas"], "#f0faf7");
+        assert_eq!(pair["modes"]["dark"]["canvas"], "#122131");
     });
     click_debug_selector(cx, "theme-editor-cancel");
     assert_rendered_bounds(cx, "theme-editor-panel");
@@ -3522,8 +3524,8 @@ fn vscode_batch_installs_new_files_before_resolving_an_existing_theme(
         ws.open_settings(&OpenSettings, w, cx);
         ws.set_settings_section(super::super::SettingsSection::Appearance, cx);
     });
-    let original = json!({"version":1,"id":"coast","name":"Coast","appearance":"dark",
-        "colors":{"canvas":"#222222"},"collection":{"id":"studio","label":"Studio"}});
+    let original = json!({"bruhs-theme":1,"id":"coast","name":"Coast",
+        "modes":{"dark":{"canvas":"#222222"}},"collection":{"id":"studio","label":"Studio"}});
     click_debug_selector(cx, "settings-add-theme");
     click_debug_selector(cx, "settings-import-theme");
     click_debug_selector(cx, "theme-json-input");
@@ -3552,7 +3554,7 @@ fn vscode_batch_installs_new_files_before_resolving_an_existing_theme(
     click_debug_selector(cx, "theme-editor-save");
     workspace.read_with(cx, |ws, _| {
         let lib = serde_json::to_value(&ws.custom_themes).unwrap();
-        assert_eq!(lib["themes"][0]["colors"]["canvas"], "#fafaf1");
+        assert_eq!(lib["themes"][0]["modes"]["light"]["canvas"], "#fafaf1");
         assert_eq!(lib["themes"][0]["collection"], original["collection"]);
         assert!(lib["dark"].is_null() && lib["light"].is_null());
     });
