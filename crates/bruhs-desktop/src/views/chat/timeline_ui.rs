@@ -452,9 +452,6 @@ impl ChatView {
                 .contains_focused(window, cx)
     }
 
-    /// Copy, clock, and Edit from here, shown on hover, while focus is in
-    /// the row, or while a rewind waits for confirmation (web: hover or
-    /// `focus-within`). Hidden rows stay in the tab order.
     fn render_user_actions(
         &self,
         index: usize,

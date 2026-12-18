@@ -721,8 +721,7 @@ pub struct ChatView {
     pub(crate) effort_label: bool,
     pub(crate) text_generation_model: String,
     pub(crate) dictation_prefs: crate::voice_capture::DictationPreferences,
-    /// Edit from here focuses the composer after that write.
-    focus_pending_composer: bool,
+    focus_composer_after_pending_write: bool,
     recall: Option<bruhs_models::logic::recall::RecallCursor>,
     /// Index of the user message whose rewind confirm is open.
     rewind_confirm: Option<usize>,
@@ -1335,7 +1334,7 @@ impl ChatView {
             branch_naming: Default::default(),
             setup_actions: Vec::new(),
             effort_label: true,
-            focus_pending_composer: false,
+            focus_composer_after_pending_write: false,
             recall: None,
             rewind_confirm: None,
             fresh_session: false,
@@ -1559,7 +1558,7 @@ impl ChatView {
         self.queue_edit = None;
         self.linked_draft = None;
         self.pending_composer = None;
-        self.focus_pending_composer = false;
+        self.focus_composer_after_pending_write = false;
         self.recall = None;
         self.rewind_confirm = None;
         self.fresh_session = false;
@@ -2518,9 +2517,9 @@ impl Render for ChatView {
         self.hide_blocked_prompt_suggestion(cx);
         self.sync_dictation_dialog_focus(window, cx);
         if let Some(text) = self.pending_composer.take() {
-            let focus = self.focus_pending_composer;
+            let focus = self.focus_composer_after_pending_write;
             let chips = self.pending_chips.take();
-            self.focus_pending_composer = false;
+            self.focus_composer_after_pending_write = false;
             cx.defer_in(window, move |this, window, cx| {
                 if let Some(chips) = chips {
                     this.install_chips(&text, chips, text.len(), window, cx);

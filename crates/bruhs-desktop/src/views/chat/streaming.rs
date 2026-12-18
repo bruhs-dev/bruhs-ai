@@ -984,7 +984,6 @@ impl ChatView {
         claimed
     }
 
-    /// Open the Edit from here confirm on a user message.
     pub(super) fn request_rewind_confirm(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         if self.is_streaming {
             return;
@@ -1054,7 +1053,7 @@ impl ChatView {
         self.session_id = None;
         self.session_provider = None;
         self.pending_composer = Some(compose_after_rewind(draft, &prompt));
-        self.focus_pending_composer = true;
+        self.focus_composer_after_pending_write = true;
         true
     }
 
@@ -2321,7 +2320,7 @@ impl ChatView {
     /// the window the editor needs).
     pub(crate) fn seed_composer(&mut self, text: String) {
         self.pending_composer = Some(text);
-        self.focus_pending_composer = true;
+        self.focus_composer_after_pending_write = true;
     }
 
     /// The finished `/handoff` reply, once. A failed or empty reply opens

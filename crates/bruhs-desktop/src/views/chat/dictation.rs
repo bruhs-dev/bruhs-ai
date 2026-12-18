@@ -326,7 +326,8 @@ impl ChatView {
                             Ok(draft) => {
                                 this.dismiss_prompt_suggestion(cx);
                                 this.pending_composer = Some(draft);
-                                this.focus_pending_composer = this.dictation.notice.is_none();
+                                this.focus_composer_after_pending_write =
+                                    this.dictation.notice.is_none();
                             }
                             Err(error) => {
                                 this.dictation.notice =

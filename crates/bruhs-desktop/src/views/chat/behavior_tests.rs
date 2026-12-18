@@ -1109,7 +1109,7 @@ fn rewind_returns_the_prompt_and_starts_a_fresh_session(cx: &mut TestAppContext)
         assert_eq!(chat.messages[0].content, "older");
         assert_eq!(chat.pending_composer.as_deref(), Some("draft\n\nnewer"));
         assert!(chat.fresh_session);
-        assert!(chat.focus_pending_composer);
+        assert!(chat.focus_composer_after_pending_write);
         assert!(chat.rewind_confirm.is_none());
         assert!(chat.recall.is_none());
     });

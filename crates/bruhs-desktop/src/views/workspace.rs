@@ -1248,8 +1248,6 @@ struct PersistedThread {
     /// Prompts waiting for this thread. Missing on states saved before the queue.
     #[serde(default)]
     prompt_queue: Vec<bruhs_models::logic::queue::QueuedPrompt>,
-    /// The next turn forgets the provider session. Set by Edit from here
-    /// until a new session id arrives.
     #[serde(default, skip_serializing_if = "skip_false")]
     fresh_session: bool,
     /// Provider session the next turn resumes, so a restart keeps the
