@@ -17,7 +17,8 @@
 //! `id` is optional and comes from the name when left out. A theme has one or
 //! both modes; a role a mode leaves out takes the Bruhs family's own color for
 //! it. `collection` and `managed` are written by the app for themes installed
-//! from a community package.
+//! from a community package, and `earlier-css-variables` by migration from
+//! the earlier format, for a stylesheet written for it.
 
 use super::{color, Mode, Ramps, Role, Slot};
 use serde::{Deserialize, Serialize};
@@ -75,6 +76,19 @@ pub struct Theme {
     pub modes: BTreeMap<Mode, Tokens>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub css: String,
+    /// For a theme migrated from the earlier format with a stylesheet: per
+    /// mode, the earlier custom properties (such as `--app-theme-error`) as
+    /// the earlier format defined them, where the current roles would define
+    /// them differently. The value is the color the earlier file gave the
+    /// name, or [`super::legacy::UNDEFINED`] where the earlier file left it
+    /// out, so a stylesheet written for the earlier format reads what it
+    /// read before. A property not listed reads its current role.
+    #[serde(
+        rename = "earlier-css-variables",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub earlier_css_variables: BTreeMap<Mode, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collection: Option<Collection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -98,6 +112,7 @@ impl Theme {
             id: String::new(),
             modes,
             css: String::new(),
+            earlier_css_variables: BTreeMap::new(),
             collection: None,
             managed: false,
         }
@@ -135,6 +150,15 @@ impl Theme {
         }
         if self.css.encode_utf16().count() > MAX_CSS {
             return Err("Keep the theme’s CSS under 50,000 characters.".into());
+        }
+        for (variable, value) in self.earlier_css_variables.values().flatten() {
+            if !super::legacy::is_earlier_custom_property(variable)
+                || (value != super::legacy::UNDEFINED && crate::css_color::parse(value).is_err())
+            {
+                return Err(format!(
+                    "{variable} is not an earlier Bruhs color property with a CSS color."
+                ));
+            }
         }
         if let Some(collection) = &self.collection {
             let id = &collection.id;

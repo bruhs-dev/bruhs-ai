@@ -484,7 +484,7 @@ impl Workspace {
             return;
         };
         let Some(palette) = draft.file.colors_for(draft.mode).and_then(|colors| {
-            super::library::native_palette(draft.mode, colors, draft.file.css()).ok()
+            super::library::native_palette(draft.mode, colors, &draft.file).ok()
         }) else {
             return;
         };

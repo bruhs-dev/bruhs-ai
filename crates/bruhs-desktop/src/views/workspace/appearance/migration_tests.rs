@@ -109,7 +109,7 @@ const READ_DIRECTLY_BY_VIEWS_AS_EARLIER_NAME_ROLE_AND_FALLBACK: &[(
     ),
 ];
 
-const EARLIER_SAVED_THEMES: usize = 12;
+const EARLIER_SAVED_THEMES: usize = 15;
 
 const ONE_DIFFERENCE_KEPT_ON_PURPOSE_IN_THE_HANDWRITTEN_FIXTURE: &[(&str, &str)] =
     &[("handmade", "mutedForeground")];

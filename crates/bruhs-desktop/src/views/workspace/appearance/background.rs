@@ -496,7 +496,8 @@ mod tests {
           [data-user-message-bubble] { background: var(--wall) left / 25% auto; background:none; }
           [data-workspace-area=conversation] { background-image:url("https://invalid.test/outside.png"); }
         "#;
-        let dark = stylesheet::apply(css, ThemeMode::Dark, &mut BTreeMap::new());
+        let dark =
+            stylesheet::apply(css, ThemeMode::Dark, &BTreeMap::new(), &mut BTreeMap::new()).images;
         let expected = Geometry {
             sizing: Sizing::Cover,
             position: (Length::Percent(5000), Length::Percent(5000)),
@@ -511,7 +512,13 @@ mod tests {
             (Length::Percent(10000), Length::Percent(10000))
         );
         assert!(!dark.contains_key("UserBubble") && !dark.contains_key("Conversation"));
-        let light = stylesheet::apply(css, ThemeMode::Light, &mut BTreeMap::new());
+        let light = stylesheet::apply(
+            css,
+            ThemeMode::Light,
+            &BTreeMap::new(),
+            &mut BTreeMap::new(),
+        )
+        .images;
         assert!(!light.contains_key("Sidebar"));
         assert!(light["Header"].active() && light["SidebarInner"].active());
     }

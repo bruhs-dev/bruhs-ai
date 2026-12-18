@@ -596,5 +596,73 @@
       },
       "css": ":root:not(.dark) { --app-theme-text: #111111 !important; --text-muted: #444444; }\n:root.dark { --bruhs-palette: roles; --role-text: #f5f5f5; --role-accent-fill: #40d0a0; }"
     }
+  },
+  {
+    "label": "stylesheet reads dropped names",
+    "file": {
+      "version": 1,
+      "id": "dropped-names",
+      "name": "Dropped names",
+      "appearance": "dark",
+      "colors": {
+        "canvas": "#16181d",
+        "text": "#e6e6e6",
+        "textMuted": "#a0a0a0",
+        "accent": "#4c8dff",
+        "error": "#e5484d",
+        "errorForeground": "#ffd7d9",
+        "warning": "#f5a524",
+        "updateSurface": "#1f3d2b",
+        "accentForeground": "#0b1020"
+      },
+      "css": "[data-slot=sidebar] { background: var(--destructive); border-color: var(--warning); color: var(--accent-foreground); }\n[data-chat-header] { background: var(--update-surface, #000000); color: var(--destructive-foreground); }\n:root { --text-muted: var(--destructive-foreground); }"
+    }
+  },
+  {
+    "label": "stylesheet reads names without a role of their own",
+    "file": {
+      "version": 1,
+      "id": "roleless-names",
+      "name": "Roleless names",
+      "appearance": "dark",
+      "colors": {
+        "canvas": "#1b1d23",
+        "sidebar": "#15171c",
+        "surface": "#23262e",
+        "border": "#3a3f4b",
+        "secondary": "#2c313c",
+        "text": "#dcdfe4",
+        "mutedForeground": "#9aa0aa",
+        "accent": "#61afef"
+      },
+      "variants": {
+        "light": {
+          "canvas": "#fafafa",
+          "text": "#202020",
+          "secondary": "#e4e4e4",
+          "border": "#d0d0d0"
+        }
+      },
+      "css": "[data-slot=sidebar] { background: var(--secondary); color: var(--text-muted, #ff00ff); border-color: var(--card); }\n[data-workspace-area=conversation] { background: var(--muted, #00ff00); }\n[data-chat-header] { background: var(--card); color: var(--secondary-foreground, #00ffff); }\n:root { --app-theme-input: var(--secondary); }"
+    }
+  },
+  {
+    "label": "stylesheet sets surfaces that keep ink readable",
+    "file": {
+      "version": 1,
+      "id": "readable-ink",
+      "name": "Readable ink",
+      "appearance": "light",
+      "colors": {
+        "canvas": "#ffffff",
+        "text": "#1a1a1a",
+        "secondaryForeground": "#b8b8b8",
+        "codeForeground": "#c4c4c4",
+        "updateForeground": "#ffcc66",
+        "accentSurfaceForeground": "#9cc3ff",
+        "accent": "#0a5bd3"
+      },
+      "css": ":root { --secondary: #f0f0f0; --code-background: #f6f8fa; --update-surface: #fff6e0; --accent: #e8f0fe; }"
+    }
   }
 ]

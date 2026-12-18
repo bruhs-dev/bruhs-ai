@@ -590,3 +590,85 @@ fn theme_vscode_import_names_and_ids_a_theme_for_the_picker() {
     }
     assert_eq!(vscode::RESERVED_ID_SUFFIX, "-vscode");
 }
+
+#[test]
+fn theme_legacy_stylesheet_keeps_reading_the_earlier_values_roles_would_change() {
+    let file = |css: &str| {
+        json!({
+            "version": 1, "name": "Kept", "appearance": "dark",
+            "colors": {
+                "canvas": "#101010", "sidebar": "#151515", "surface": "#202020",
+                "secondary": "#303030", "mutedForeground": "#909090",
+                "text": "#eeeeee", "error": "#e5484d"
+            },
+            "css": css
+        })
+    };
+    let migrate = |value| legacy::migrate(value, bruhs_family_ramps_as_bruhs_ui_defines_them);
+    let mut theme = migrate(file(
+        "[data-slot=sidebar] { background: var(--destructive); }",
+    ))
+    .unwrap();
+    let earlier = &theme.earlier_css_variables[&Mode::Dark];
+    for (variable, value) in [
+        ("--app-theme-error", "#e5484d"),
+        ("--app-theme-secondary", "#303030"),
+        ("--app-theme-surface", "#202020"),
+        ("--app-theme-text-muted", legacy::UNDEFINED),
+        ("--app-theme-muted", legacy::UNDEFINED),
+    ] {
+        assert_eq!(
+            earlier.get(variable).map(String::as_str),
+            Some(value),
+            "{variable}"
+        );
+    }
+    for read_through_its_role in [
+        "--app-theme-canvas",
+        "--app-theme-sidebar",
+        "--app-theme-text",
+        "--app-theme-muted-foreground",
+    ] {
+        assert!(
+            !earlier.contains_key(read_through_its_role),
+            "{read_through_its_role}"
+        );
+    }
+    assert!(theme.validate().is_ok());
+    let saved = serde_json::to_value(&theme).unwrap();
+    assert_eq!(
+        saved["earlier-css-variables"]["dark"]["--app-theme-error"],
+        "#e5484d"
+    );
+    let read = Theme::read_value(saved, bruhs_family_ramps_as_bruhs_ui_defines_them).unwrap();
+    assert!(!read.migrated);
+    assert_eq!(read.theme, theme);
+    assert!(migrate(file("")).unwrap().earlier_css_variables.is_empty());
+    for (variable, value) in [("--bruhs-text", "#ffffff"), ("--app-theme-error", "nope")] {
+        let mut bad = theme.clone();
+        bad.earlier_css_variables
+            .get_mut(&Mode::Dark)
+            .unwrap()
+            .insert(variable.into(), value.into());
+        assert!(bad.validate().is_err(), "{variable}: {value}");
+    }
+    theme
+        .earlier_css_variables
+        .get_mut(&Mode::Dark)
+        .unwrap()
+        .clear();
+    assert!(theme.validate().is_ok());
+    let aliases = legacy::css_aliases();
+    let keeps = |variable: &str| {
+        aliases
+            .iter()
+            .find(|a| a.variable == variable)
+            .and_then(|a| a.keeps_readable)
+    };
+    assert_eq!(keeps("--secondary"), Some(Role::TextBody));
+    assert_eq!(keeps("--app-theme-secondary"), Some(Role::TextBody));
+    assert_eq!(keeps("--code-background"), Some(Role::TextSoft));
+    assert_eq!(keeps("--update-surface"), Some(Role::AccentTextStrong));
+    assert_eq!(keeps("--accent"), Some(Role::AccentSoftText));
+    assert_eq!(keeps("--background"), None);
+}

@@ -199,7 +199,7 @@ impl ThemeLibrary {
 pub(super) fn native_palette(
     mode: ThemeMode,
     colors: &Colors,
-    css: &str,
+    file: &ThemeFile,
 ) -> Result<InstalledPalette, String> {
     if colors.is_empty() {
         return Err("Set at least one color in each mode.".into());
@@ -211,12 +211,33 @@ pub(super) fn native_palette(
     if parsed.len() != colors.len() {
         return Err("Use CSS colors for every role.".into());
     }
-    let images = super::stylesheet::apply(css, mode, &mut parsed);
+    let applied = super::stylesheet::apply(
+        &file.css,
+        mode,
+        file.earlier_css_variables
+            .get(&mode.into())
+            .unwrap_or(&BTreeMap::new()),
+        &mut parsed,
+    );
+    let images = applied.images;
     let roles = Role::ALL
         .into_iter()
         .filter_map(|role| Some((role, *parsed.get(role.id())?)))
         .collect();
-    let palette = theme::resolve(&roles, &reference(mode.into())).into();
+    let mut palette: Palette = theme::resolve(&roles, &reference(mode.into())).into();
+    let canvas = theme::color::Rgb::hex(palette.surface[0]);
+    let primary = palette.text[0];
+    let reads = |ink: u32| theme::color::Rgb::hex(ink).contrast(canvas) >= 4.5;
+    for role in applied.inks_to_keep_readable {
+        let ink = match role.slot() {
+            Some(theme::Slot::Text(i)) => &mut palette.text[i],
+            Some(theme::Slot::Accent(i)) => &mut palette.accent[i],
+            _ => continue,
+        };
+        if !reads(*ink) && reads(primary) {
+            *ink = primary;
+        }
+    }
     Ok(InstalledPalette {
         images,
         palette,
@@ -233,7 +254,7 @@ impl TryFrom<ThemeFile> for InstalledTheme {
             .iter()
             .map(|(&mode, colors)| {
                 let mode = ThemeMode::from(mode);
-                Ok((mode, native_palette(mode, colors, &file.css)?))
+                Ok((mode, native_palette(mode, colors, &file)?))
             })
             .collect::<Result<_, String>>()?;
         Ok(Self { file, palettes })

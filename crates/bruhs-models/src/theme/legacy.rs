@@ -7,10 +7,21 @@
 //! [`css_aliases`] keeps stylesheets that use the earlier custom properties
 //! working. Nothing here writes the earlier format.
 //!
-//! A migrated theme paints exactly as it did: each current role takes the
-//! value the earlier name that painted it held, in the order the earlier
-//! renderer looked them up, and the earlier contrast fallbacks are written
-//! out as plain colors. Earlier names nothing painted are dropped.
+//! A migrated theme paints as it did: each current role takes the value the
+//! earlier name that painted it held, in the order the earlier renderer
+//! looked them up, and the earlier contrast fallbacks are written out as
+//! plain colors. Earlier names nothing painted have no role and are dropped
+//! from the colors.
+//!
+//! A stylesheet written for the earlier format can still read any earlier
+//! name through its custom property. Where the current roles would give such
+//! a property a different value (a dropped name such as `error`, a name with
+//! no role of its own such as `secondary`, a name whose role another name
+//! painted, or a name the file left undefined), migration records the
+//! earlier value in the theme's `earlier-css-variables`, so `var()` reads
+//! what it read before. When a stylesheet sets one of the surface names
+//! behind the contrast fallbacks, the desktop applies that fallback again
+//! ([`CssAlias::keeps_readable`]).
 //!
 //! The migration tables:
 //!
@@ -32,19 +43,31 @@
 //! (`--app-theme-` and the name in kebab case) and a short alias beside it,
 //! such as `--background` for `canvas`.
 //!
-//! One rendered difference is kept on purpose. The earlier settings page
-//! read `mutedForeground` for descriptions while the ramps read `textMuted`;
+//! Two rendered differences remain. The earlier settings page read
+//! `mutedForeground` for descriptions while the ramps read `textMuted`;
 //! Bruhs has one secondary text role, so a file that gave the two different
 //! values now shows the ramp's value in descriptions too. Imported themes
-//! always gave both the same value.
+//! always gave both the same value. And a contrast fallback the file's own
+//! colors switched on is decided with those colors at migration, so a
+//! stylesheet that changes the canvas or the primary text of such a file
+//! can leave that ink step as the fallback chose before the stylesheet.
 //!
 //! The desktop checks the migration against themes the earlier editor wrote
 //! (every built-in family as a saved theme, three VS Code imports, a
-//! hand-written file that uses most of the earlier names and one that styles
-//! the app with earlier custom properties) and what the earlier loader
-//! produced for each, captured before the schema changed: the three ramps
-//! and the colors views read directly. A view paints a ramp slot when its
-//! color is unset, so an unset color and that slot's color render the same.
+//! hand-written file that uses most of the earlier names, and stylesheets
+//! that style the app with earlier custom properties, read dropped and
+//! roleless names, and set the surfaces behind the contrast fallbacks) and
+//! what the earlier loader produced for each: the three ramps and the colors
+//! views read directly. A view paints a ramp slot when its color is unset,
+//! so an unset color and that slot's color render the same.
+//!
+//! Those expected colors are the earlier loader's own output, on purpose: a
+//! stated exception to never taking a suspect program's output as a test's
+//! oracle. The requirement is that users' saved themes keep looking as they
+//! did, so the earlier behavior is the specification, odd parts included.
+//! `scripts/capture_earlier_theme_rendering.py` builds the desktop at the
+//! last commit with the earlier loader and records what it rendered; with
+//! `--check` it renders every fixture again and compares.
 
 use super::{color, document, Collection, Mode, Ramps, Role, Theme, Tokens};
 use serde_json::Value;
@@ -222,22 +245,30 @@ pub fn migrate(value: Value, reference: impl Fn(Mode) -> Ramps) -> Result<Theme,
     if earlier.version != 1 {
         return Err("Bruhs reads earlier themes of version 1 only.".into());
     }
-    let mut modes = BTreeMap::new();
-    modes.insert(
-        earlier.appearance,
-        migrate_colors(&earlier.colors, &reference(earlier.appearance))?,
-    );
-    for (mode, colors) in &earlier.variants {
-        if *mode == earlier.appearance {
-            return Err("The second palette must use the other mode.".into());
-        }
-        modes.insert(*mode, migrate_colors(colors, &reference(*mode))?);
-    }
     let css = match earlier.css {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(css)) => css,
         Some(_) => return Err("The theme’s CSS must be text.".into()),
     };
+    let mut modes = BTreeMap::new();
+    let mut earlier_css_variables = BTreeMap::new();
+    let variants = earlier
+        .variants
+        .iter()
+        .map(|(mode, colors)| (*mode, colors));
+    for (mode, colors) in std::iter::once((earlier.appearance, &earlier.colors)).chain(variants) {
+        if modes.contains_key(&mode) {
+            return Err("The second palette must use the other mode.".into());
+        }
+        let tokens = migrate_colors(colors, &reference(mode))?;
+        if !css.trim().is_empty() {
+            let variables = custom_properties_a_stylesheet_read_differently(colors, &tokens);
+            if !variables.is_empty() {
+                earlier_css_variables.insert(mode, variables);
+            }
+        }
+        modes.insert(mode, tokens);
+    }
     let collection = match earlier.collection {
         None | Some(Value::Null) => None,
         Some(value) => Some(
@@ -248,6 +279,7 @@ pub fn migrate(value: Value, reference: impl Fn(Mode) -> Ramps) -> Result<Theme,
     Ok(Theme {
         id: earlier.id,
         css,
+        earlier_css_variables,
         collection,
         managed: earlier.managed == Some(Value::Bool(true)),
         ..Theme::new(earlier.name, modes)
@@ -335,6 +367,50 @@ pub fn design_feeds() -> Vec<(&'static str, Vec<(Role, usize)>)> {
         .collect()
 }
 
+fn role_a_var_reads(name: &str) -> Option<Role> {
+    let sets = roles_fed_with_rank(name);
+    sets.iter()
+        .find(|(_, rank)| *rank == 0)
+        .or_else(|| sets.first())
+        .map(|(role, _)| *role)
+        .or_else(|| {
+            NEAREST_ROLE_OF_ROLELESS_NAME
+                .iter()
+                .find(|(earlier, _)| *earlier == name)
+                .map(|(_, role)| *role)
+        })
+}
+
+fn custom_properties_a_stylesheet_read_differently(
+    colors: &BTreeMap<String, String>,
+    tokens: &Tokens,
+) -> BTreeMap<String, String> {
+    let rgba = |literal: &str| crate::css_color::parse(literal).ok().map(|c| c.to_rgba8());
+    names()
+        .filter_map(|name| {
+            let through_the_role = role_a_var_reads(name).and_then(|role| tokens.get(&role));
+            let value = match (colors.get(name), through_the_role) {
+                (Some(own), Some(now)) if rgba(own) == rgba(now) => return None,
+                (Some(own), _) => own.clone(),
+                (None, Some(_)) => UNDEFINED.to_owned(),
+                (None, None) => return None,
+            };
+            Some((earlier_custom_property(name), value))
+        })
+        .collect()
+}
+
+/// The value that leaves an earlier custom property undefined, as CSS's
+/// guaranteed-invalid `initial` does, so a `var()` of it takes its fallback.
+pub const UNDEFINED: &str = "initial";
+
+/// Whether `variable` is one of the app's own earlier custom properties,
+/// such as `--app-theme-error`.
+#[must_use]
+pub fn is_earlier_custom_property(variable: &str) -> bool {
+    names().any(|name| earlier_custom_property(name) == variable)
+}
+
 fn roles_fed_with_rank(name: &str) -> Vec<(Role, usize)> {
     EARLIER_NAMES_PER_ROLE
         .iter()
@@ -365,35 +441,31 @@ pub struct CssAlias {
     /// fallback; a color the theme gives the role apart from that wins, as
     /// it did in the earlier format.
     pub sets: Vec<(Role, usize)>,
+    /// The ink role the earlier renderer replaced with the primary text when
+    /// a stylesheet set this property and that ink did not read on the
+    /// canvas at 4.5:1 while the primary text did.
+    pub keeps_readable: Option<Role>,
 }
 
 /// The earlier custom properties, aliased to current roles when a
 /// stylesheet loads.
 #[must_use]
 pub fn css_aliases() -> Vec<CssAlias> {
-    let reads = |name: &str| {
-        let sets = roles_fed_with_rank(name);
-        sets.iter()
-            .find(|(_, rank)| *rank == 0)
-            .or_else(|| sets.first())
-            .map(|(role, _)| *role)
-            .or_else(|| {
-                NEAREST_ROLE_OF_ROLELESS_NAME
-                    .iter()
-                    .find(|(earlier, _)| *earlier == name)
-                    .map(|(_, role)| *role)
-            })
-    };
     let mut aliases = Vec::new();
     for name in names() {
         let internal = earlier_custom_property(name);
-        let role = reads(name);
+        let role = role_a_var_reads(name);
+        let keeps_readable = INK_STEPS_REPLACED_BY_PRIMARY_TEXT
+            .iter()
+            .find(|(surface, _)| *surface == name)
+            .map(|(_, role)| *role);
         aliases.push(CssAlias {
             variable: internal.clone(),
             points_to: role.map(Role::css_variable),
             reads: role,
             internal: true,
             sets: roles_fed_with_rank(name),
+            keeps_readable,
         });
         let short = earlier_short_alias(name);
         if short != internal {
@@ -403,6 +475,7 @@ pub fn css_aliases() -> Vec<CssAlias> {
                 reads: role,
                 internal: false,
                 sets: roles_fed_with_rank(name),
+                keeps_readable,
             });
         }
     }
@@ -417,6 +490,7 @@ pub fn css_aliases() -> Vec<CssAlias> {
             reads,
             internal: false,
             sets: Vec::new(),
+            keeps_readable: None,
         });
     }
     aliases
