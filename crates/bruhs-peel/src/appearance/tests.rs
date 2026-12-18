@@ -360,6 +360,7 @@ fn task_fields_composite_over_the_panel_instead_of_the_canvas() {
     assert!(ui.input("task-title", Input::Edit("Review".into())));
     assert!(ui.input("task-create", Input::Activate));
     assert!(ui.input("task-list", Input::Open(0)));
+    ui.resize(1280., 900.);
     for key in [
         "task-body",
         "task-detail-title",
@@ -421,7 +422,7 @@ fn modal_backdrops_use_the_window_theme_without_dimming_menus() {
         assert!(ui.input("task-list", Input::Open(0)));
         assert!(ui.input("task-detail-due-picker", Input::Activate));
         check(&ui, 0);
-        assert!(ui.input("task-date-cancel", Input::Activate));
+        assert!(ui.dismiss_dialog());
         assert!(ui.input("task-delete", Input::Activate));
         check(&ui, 179);
         assert_eq!(ui.take_focus(), Some("remove-cancel"));

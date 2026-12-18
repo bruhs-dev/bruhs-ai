@@ -1031,10 +1031,16 @@ fn agenda_task_inline_edits_keep_the_same_record_through_filter_and_reopen() {
     let first = ui.take_requests().pop().unwrap().run().unwrap();
     assert!(ui.input("task-body", Input::Edit("日本語\nline two".into())));
     assert!(ui.input("task-detail-due", Input::Edit("2028-02-29".into())));
-    assert!(ui.input("task-detail-high", Input::Activate));
+    assert!(ui.input("task-detail-priority", Input::Activate));
+    assert!(ui.input("task-detail-menu", Input::Open(2)));
     assert!(ui.input("task-progress", Input::Activate));
     assert!(
-        !ui.input("task-progress", Input::Activate),
+        ui.node("task-progress")
+            .unwrap()
+            .control
+            .accessibility_label()
+            .unwrap()
+            .ends_with(", selected"),
         "new status should be active after editing a filtered task"
     );
     assert!(ui.complete(first));

@@ -5,6 +5,7 @@ pub(crate) use checkout::{Checkout, CheckoutList};
 mod details;
 mod due;
 mod form;
+mod panel;
 mod planning;
 mod projects;
 #[cfg(test)]
@@ -157,6 +158,8 @@ pub(crate) struct Board {
     keys: Keys,
     confirmation: Option<Confirmation>,
     planning: Option<planning::Sheet>,
+    menu: Option<panel::OpenMenu>,
+    docked: bool,
     inline_planning: bool,
     pub items: Arc<Vec<Arc<Task>>>,
     rows: Rows,
@@ -208,6 +211,7 @@ impl Board {
             || self.form.is_some()
             || self.projects.picker.is_some()
             || self.confirmation.is_some()
+            || self.menu.is_some()
     }
     pub fn saved_projects(&self) -> Arc<Vec<Project>> {
         self.projects.records.clone()
@@ -670,8 +674,10 @@ impl Sidebar {
     }
 
     pub(crate) fn prepare_tasks(&mut self, bounds: Rect) {
-        self.dock.board.inline_planning =
-            self.task_pane_width(bounds) >= 820. && bounds.height >= 620.;
+        let wide = self.task_pane_width(bounds) >= 820.;
+        let board = &mut self.dock.board;
+        board.docked = wide && bounds.height >= 660.;
+        board.inline_planning = board.docked && bounds.height >= panel::INLINE_PLANNING_HEIGHT;
     }
 
     pub(crate) fn tasks_view(&self, compact: bool, bounds: Rect) -> View<Action> {
@@ -718,7 +724,10 @@ impl Sidebar {
         let hide = button("task-hide", "Open only", edit(Edit::HideDone))
             .width(if width < 350. { 84 } else { 92 })
             .control_style(ControlStyle {
-                text: appearance::small_action(),
+                text: peel::TextStyle {
+                    foreground: theme.heading.foreground,
+                    ..appearance::small_action()
+                },
                 accessibility_label: Some(format!(
                     "Open only, {}",
                     if board.hide_done { "on" } else { "off" }
@@ -732,13 +741,19 @@ impl Sidebar {
         };
         let mut bar = vec![
             self.dock_back(compact),
-            heading("tasks-heading", board.title()).control_style(ControlStyle {
-                text: peel::TextStyle {
-                    font: components.prose.strong,
-                    ..theme.body
-                },
-                ..Default::default()
-            }),
+            column([
+                spacer().height(6),
+                heading("tasks-heading", board.title()).control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        font: components.prose.heading,
+                        size: 15,
+                        foreground: Some(peel::Rgb::from_hex(components.prose.palette.text[0])),
+                        ..theme.body
+                    },
+                    ..Default::default()
+                }),
+            ])
+            .gap(0),
         ];
         let mut controls = vec![modes, hide];
         if !self.visible || compact {
@@ -772,17 +787,35 @@ impl Sidebar {
         if width >= 700. {
             bar.append(&mut controls);
         }
+        let palette = components.prose.palette;
+        let tint = appearance::overlay(
+            theme.window,
+            peel::Rgb::from_hex(palette.accent[4]),
+            if theme.dark { 16 } else { 14 },
+        );
         bar.push(
-            components
-                .button(
-                    "task-new",
-                    "+ New task",
-                    edit(Edit::New(Status::Backlog, "task-new")),
-                    ButtonStyle::Soft,
-                    theme.window,
-                )
-                .width(100)
-                .height(28),
+            button(
+                "task-new",
+                "+ New task",
+                edit(Edit::New(Status::Backlog, "task-new")),
+            )
+            .background(tint)
+            .corner_radius(8)
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(peel::Rgb::from_hex(palette.accent[1])),
+                    ..appearance::small_action()
+                },
+                border: Some(appearance::overlay(
+                    tint,
+                    peel::Rgb::from_hex(palette.accent[3]),
+                    20,
+                )),
+                radius: 8,
+                ..Default::default()
+            })
+            .width(98)
+            .height(28),
         );
         body.push(row(bar).gap(4).height(32).center_items());
         if !controls.is_empty() {
@@ -857,7 +890,7 @@ impl Sidebar {
             if narrow {
                 column([row(cards.by_ref().take(2)), row(cards)])
             } else {
-                column([spacer().height(14), row(cards).gap(12), spacer().height(10)]).gap(0)
+                column([spacer().height(16), row(cards).gap(12), spacer().height(10)]).gap(0)
             }
         } else if board.rows.items().is_empty() {
             let message = if !board.filter.trim().is_empty() || board.hide_done {
@@ -890,7 +923,7 @@ impl Sidebar {
                 }),
             );
             column([
-                spacer().height(bruhs_ui::tokens::EMPTY_STATE_PADDING_Y),
+                spacer().height(bruhs_ui::tokens::EMPTY_STATE_PADDING_Y + u16::from(!narrow) * 2),
                 empty.height(88),
                 spacer(),
             ])
@@ -903,28 +936,49 @@ impl Sidebar {
         } else {
             list
         };
-        body.push(if let Some(key) = board.selected {
-            if narrow {
-                let detail = board.details(key, width - 32., true);
+        let docked = board.selected.filter(|_| !narrow && board.docked);
+        body.push(match board.selected {
+            Some(key) if narrow => {
+                let detail = board.details(key, width - 32.);
                 if bounds.height < 560. {
                     detail
                 } else {
                     column([list, detail.height(350)])
                 }
-            } else {
-                row([
-                    list,
-                    board.details(key, 384., !board.inline_planning).width(384),
-                ])
-                .gap(10)
             }
-        } else {
-            list
+            Some(key) if docked.is_none() => {
+                row([list, board.details(key, 384.).width(384)]).gap(10)
+            }
+            _ => list,
         });
         if let Some(copy) = &self.workspace_copy {
             body.push(copy.notice().height(32));
         }
-        let pane = column(body).padding_xy(16, 6);
+        let pane = if narrow {
+            column(body).padding_xy(16, 6)
+        } else {
+            let mut body = body.into_iter();
+            let bar = body.next().expect("tasks bar");
+            let top = column([
+                spacer().height(6),
+                row([spacer().width(9), bar, spacer().width(18)]).gap(0),
+                spacer().height(5),
+                spacer()
+                    .height(1)
+                    .background(appearance::pane_border(theme.window)),
+            ])
+            .gap(0)
+            .height(44);
+            let content = column(body).padding_xy(16, 0);
+            column([
+                top,
+                match docked {
+                    Some(key) => row([content, board.panel(key)]).gap(0),
+                    None => column([content, spacer().height(6)]).gap(0),
+                },
+            ])
+            .gap(0)
+        };
         row((self.visible && !compact)
             .then(|| self.sidebar(false))
             .into_iter()

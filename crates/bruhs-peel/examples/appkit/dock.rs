@@ -669,7 +669,16 @@ fn check(folder: Option<&std::path::Path>) {
         .to_string()
         .ends_with("-12"));
     assert_eq!(body.selectedRange(), selected);
-    press(&window, "task-detail-high");
+    press(&window, "task-detail-priority");
+    let menu = control(&window, "task-detail-menu")
+        .downcast::<objc2_app_kit::NSTableView>()
+        .expect("priority menu");
+    assert!(window.makeFirstResponder(Some(&menu)));
+    menu.selectRowIndexes_byExtendingSelection(
+        &objc2_foundation::NSIndexSet::indexSetWithIndex(2),
+        false,
+    );
+    enter(&window);
     assert_eq!(body.selectedRange(), selected);
     press(&window, "task-estimate");
     press(&window, "task-repeat");

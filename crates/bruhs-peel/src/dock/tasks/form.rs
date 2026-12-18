@@ -89,6 +89,9 @@ impl Board {
         if let Some(picker) = self.projects.picker {
             return Some(self.picker_dialog(picker, bounds));
         }
+        if let Some(open) = &self.menu {
+            return self.menu_dialog(open, bounds);
+        }
         if self.planning.is_some() {
             return self.planning_dialog(bounds);
         }

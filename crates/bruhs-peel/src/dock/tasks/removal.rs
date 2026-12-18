@@ -19,10 +19,13 @@ impl Confirmation {
         let dismiss = edit(Edit::Remove(Remove::Cancel));
         let controls = appearance::controls();
         let theme = controls.theme;
+        let prose = controls.prose;
+        let ink = |index: usize| Some(peel::Rgb::from_hex(prose.palette.text[index]));
         let width = (bounds.width - 24.).clamp(0., 448.);
-        let height = (bounds.height - 24.).clamp(0., if task { 204. } else { 174. });
-        let mut body = vec![
-            row([
+        let height = (bounds.height - 24.).clamp(0., if task { 184. } else { 150. });
+        let header = row([
+            column([
+                spacer().height(6),
                 label(
                     "remove-heading",
                     if task {
@@ -32,37 +35,65 @@ impl Confirmation {
                     },
                 )
                 .control_style(ControlStyle {
-                    text: theme.body,
+                    text: peel::TextStyle {
+                        font: prose.heading,
+                        size: 16,
+                        foreground: ink(0),
+                        ..theme.body
+                    },
                     ..Default::default()
                 }),
-                button("remove-close", "Close", dismiss.clone())
-                    .width(54)
-                    .control_style(ControlStyle {
-                        svg: Some(appearance::icon(icons::CLOSE, "").bytes),
-                        icon_only: true,
-                        text: theme.secondary,
-                        ..Default::default()
-                    }),
             ])
-            .center_items()
-            .height(30),
-            label("remove-prompt", &self.prompt)
-                .height(42)
+            .gap(0),
+            button("remove-close", "Close", dismiss.clone())
+                .width(28)
+                .height(28)
                 .control_style(ControlStyle {
-                    text: theme.body,
+                    svg: Some(appearance::icon(icons::CLOSE, "").bytes),
+                    svg_size: Some(16),
+                    icon_only: true,
+                    text: peel::TextStyle {
+                        foreground: ink(3),
+                        ..theme.secondary
+                    },
+                    ..Default::default()
+                }),
+        ])
+        .padding_xy(16, 10)
+        .height(48);
+        let mut body = vec![
+            spacer().height(5),
+            label("remove-prompt", &self.prompt)
+                .height(21)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        font: prose.code,
+                        size: 14,
+                        foreground: ink(0),
+                        ..theme.body
+                    },
                     wrap_label: true,
                     ..Default::default()
                 }),
         ];
         if task {
+            body.push(spacer().height(16));
             body.push(
                 label(
                     "remove-warning",
                     bruhs_models::logic::task_detail::DELETE_TASK_NOTE,
                 )
-                .height(22),
+                .height(18)
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: ink(2),
+                        ..appearance::small_action()
+                    },
+                    ..Default::default()
+                }),
             );
         }
+        body.push(spacer().height(14));
         body.push(
             row([
                 spacer(),
@@ -74,17 +105,18 @@ impl Confirmation {
                         bruhs_ui::controls::ButtonStyle::Ghost,
                         controls.modal_surface(),
                     )
-                    .width(72),
+                    .width(70),
                 appearance::destructive(
                     "remove-confirm",
                     "Delete",
                     edit(Edit::Remove(Remove::Confirm)),
                 )
-                .width(66),
+                .width(64),
             ])
             .gap(8)
             .height(28),
         );
+        let body = column([header, column(body).gap(0).padding(16)]).gap(0);
         Dialog {
             bounds: Rect {
                 x: (bounds.width - width) / 2.,
@@ -92,7 +124,7 @@ impl Confirmation {
                 width,
                 height,
             },
-            body: appearance::modal_panel(column(body).gap(12).padding(15)),
+            body: appearance::modal_panel(body),
             dismiss,
         }
     }

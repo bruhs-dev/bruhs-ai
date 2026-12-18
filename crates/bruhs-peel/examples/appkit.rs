@@ -2088,7 +2088,7 @@ mod mac {
         press(&window, "task-detail-due-picker");
         control(&window, "day-1");
         save("task-calendar");
-        press(&window, "task-date-cancel");
+        send_key(&window, "\u{1b}", 53, NSEventModifierFlags::empty());
         press(&window, "task-delete");
         control(&window, "remove-confirm");
         save("task-delete");

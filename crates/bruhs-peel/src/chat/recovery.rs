@@ -1135,7 +1135,8 @@ mod tests {
         assert!(ui.input("task-detail-title", Input::Edit("Keep 🍊".into())));
         assert!(ui.input("task-body", Input::Edit("Review\n保存".into())));
         assert!(ui.input("task-detail-due", Input::Edit("2028-02-29".into())));
-        assert!(ui.input("task-detail-high", Input::Activate));
+        assert!(ui.input("task-detail-priority", Input::Activate));
+        assert!(ui.input("task-detail-menu", Input::Open(2)));
         drop(ui);
         let mut restored = window(dir.path()).unwrap();
         assert!(

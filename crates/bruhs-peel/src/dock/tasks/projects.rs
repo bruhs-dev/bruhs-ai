@@ -14,7 +14,7 @@ pub(crate) enum Picker {
 }
 
 impl Picker {
-    fn origin(self) -> Key {
+    pub(super) fn origin(self) -> Key {
         match self {
             Self::Scope => "task-project-menu",
             Self::New => "new-task-project",

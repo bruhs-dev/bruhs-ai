@@ -10,6 +10,9 @@ pub(crate) enum Change {
     Priority(Priority),
     Close,
     Plan(planning::Command),
+    Menu(panel::Menu),
+    Choose(u64),
+    CloseMenu,
 }
 
 fn change(value: Change) -> Action {
@@ -21,7 +24,45 @@ impl Sidebar {
         let b = &mut self.dock.board;
         let Some(key) = b.selected else { return };
         let Some(i) = b.keys.index(key) else { return };
+        let change = match change {
+            Change::Menu(menu) => {
+                b.menu = Some(panel::OpenMenu {
+                    menu,
+                    anchor: cx.button_anchor(),
+                });
+                cx.focus("task-detail-menu");
+                return;
+            }
+            Change::CloseMenu => {
+                if let Some(open) = b.menu.take() {
+                    cx.focus(open.menu.origin());
+                }
+                return;
+            }
+            Change::Choose(option) => {
+                let Some(open) = b.menu.take() else { return };
+                cx.focus(open.menu.origin());
+                let Ok(option) = usize::try_from(option) else {
+                    return;
+                };
+                match open.menu {
+                    panel::Menu::Status => {
+                        if let Some(&status) = Status::all().get(option) {
+                            self.edit_task(Edit::Set(key, status), cx);
+                        }
+                        return;
+                    }
+                    panel::Menu::Priority => match Priority::all().get(option) {
+                        Some(&priority) => Change::Priority(priority),
+                        None => return,
+                    },
+                }
+            }
+            change => change,
+        };
+        let b = &mut self.dock.board;
         if matches!(change, Change::Close) {
+            b.menu = None;
             b.selected = None;
             cx.focus(if b.rows.items().is_empty() {
                 "task-new"
@@ -87,25 +128,16 @@ pub(super) fn replace<T: PartialEq>(field: &mut T, next: T) -> bool {
 }
 
 impl Board {
-    pub(super) fn details(&self, key: u64, width: f64, stacked: bool) -> View<Action> {
+    pub(super) fn details(&self, key: u64, width: f64) -> View<Action> {
         let task = &self.items[self.keys.index(key).expect("loaded task index")];
         let theme = appearance::theme();
         let prose = appearance::prose();
         let fill = Rgb::from_hex(prose.palette.surface[2]);
-        let field_height = if stacked { 30 } else { 32 };
+        let field_height = 30;
         let field = |multiline| {
             let mut style = appearance::field_style(multiline, Some(theme.surface));
             style.text.font = prose.code;
             style
-        };
-        let caption = |key: Key, text: &str| {
-            label(key, text).height(18).control_style(ControlStyle {
-                text: TextStyle {
-                    foreground: theme.body.foreground,
-                    ..appearance::small_action()
-                },
-                ..Default::default()
-            })
         };
         let status = task.status();
         let set = |id, target: Status| {
@@ -172,9 +204,6 @@ impl Board {
             .gap(6)
             .height(28),
         ];
-        if !stacked {
-            body.push(caption("task-detail-title-label", "Title"));
-        }
         body.push(
             input("task-detail-title", "Task title", &task.title, |s| {
                 change(Change::Title(s))
@@ -183,9 +212,6 @@ impl Board {
             .control_style(field(false))
             .on_cancel(change(Change::Close)),
         );
-        if !stacked {
-            body.push(caption("task-detail-description-label", "Description"));
-        }
         body.push(
             peel::editor(
                 "task-body",
@@ -213,9 +239,6 @@ impl Board {
             .on_cancel(change(Change::Close)),
         );
         body.push(row(meta).height(field_height).center_items().gap(6));
-        if !stacked {
-            body.push(caption("task-detail-priority-label", "Priority"));
-        }
         let choices = [
             ("task-detail-none", Priority::None),
             ("task-detail-urgent", Priority::Urgent),
@@ -244,30 +267,18 @@ impl Board {
             "Delete task",
             edit(Edit::Remove(Remove::Task(key))),
         );
-        if stacked {
-            body.push(
-                row([
-                    button(
-                        "task-planning",
-                        "Planning",
-                        change(Change::Plan(planning::Command::Show)),
-                    ),
-                    delete.width(112),
-                ])
-                .height(30),
-            );
-            column(body).gap(4).padding(8).background(theme.surface)
-        } else {
-            body.push(caption("task-planning-label", "Planning"));
-            body.push(planning::fields(&task.planning));
-            body.push(spacer());
-            body.push(spacer().height(1).background(fill));
-            body.push(delete);
-            column(body)
-                .gap(6)
-                .padding_xy(16, 12)
-                .background(theme.surface)
-        }
+        body.push(
+            row([
+                button(
+                    "task-planning",
+                    "Planning",
+                    change(Change::Plan(planning::Command::Show)),
+                ),
+                delete.width(112),
+            ])
+            .height(30),
+        );
+        column(body).gap(4).padding(8).background(theme.surface)
     }
 }
 
@@ -326,7 +337,14 @@ fn task_detail_shows_current_status_above_the_editor() {
         let editor = ui.node("task-body").unwrap().bounds;
         let delete = ui.node("task-delete").unwrap().bounds;
         assert!(editor.height >= 44. && editor.y + editor.height < delete.y);
-        assert!(!ui.input(selected, Input::Activate));
+        ui.input(selected, Input::Activate);
+        assert!(ui
+            .node(selected)
+            .unwrap()
+            .control
+            .accessibility_label()
+            .unwrap()
+            .ends_with(", selected"));
     }
     assert!(ui.input("task-detail-close", Input::Activate));
     assert!(ui.node("task-body").is_none());

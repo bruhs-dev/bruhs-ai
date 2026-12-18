@@ -310,6 +310,11 @@ pub fn small_label() -> TextStyle {
     }
 }
 
+/// Argon at weight 500, the desktop's field label and panel title face.
+pub fn medium() -> Font {
+    face!("Argon-Medium.otf")
+}
+
 pub fn small_action() -> TextStyle {
     TextStyle {
         font: face!("ArgonTracked-Medium.ttf"),

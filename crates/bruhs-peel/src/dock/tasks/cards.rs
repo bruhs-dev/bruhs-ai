@@ -79,15 +79,8 @@ pub(super) fn list_header() -> View<Action> {
             ..Default::default()
         })
     };
-    let line = || {
-        spacer().height(1).background(appearance::overlay(
-            theme.window,
-            theme.body.foreground.unwrap_or(theme.surface),
-            10,
-        ))
-    };
     column([
-        line(),
+        spacer().height(9),
         row([
             spacer().width(33),
             caption("task-column-title", "Title", false, false),
@@ -96,11 +89,14 @@ pub(super) fn list_header() -> View<Action> {
             spacer().width(14),
         ])
         .center_items()
-        .gap(0),
-        line(),
+        .gap(0)
+        .height(24),
+        spacer()
+            .height(1)
+            .background(appearance::pane_border(theme.window)),
     ])
     .gap(0)
-    .height(32)
+    .height(34)
 }
 
 pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {

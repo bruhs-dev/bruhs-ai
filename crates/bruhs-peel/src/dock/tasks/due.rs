@@ -20,7 +20,7 @@ fn command(cmd: Command) -> Action {
 }
 
 impl Target {
-    fn key(self) -> Key {
+    pub(super) fn key(self) -> Key {
         match self {
             Self::New => "task-due-picker",
             Self::Detail(_) => "task-detail-due-picker",
@@ -46,31 +46,152 @@ pub(super) struct Picker {
     selected: Option<(i32, u32, u32)>,
 }
 
+const DAY_KEYS: [&str; 31] = [
+    "day-1", "day-2", "day-3", "day-4", "day-5", "day-6", "day-7", "day-8", "day-9", "day-10",
+    "day-11", "day-12", "day-13", "day-14", "day-15", "day-16", "day-17", "day-18", "day-19",
+    "day-20", "day-21", "day-22", "day-23", "day-24", "day-25", "day-26", "day-27", "day-28",
+    "day-29", "day-30", "day-31",
+];
+const CELL: u16 = 28;
+const GRID_GAP: u16 = 2;
+const PADDING: u16 = 12;
+const WIDTH: f64 = 256.;
+
+fn month_grid((year, month): (i32, u32), selected: Option<(i32, u32, u32)>) -> (View<Action>, u16) {
+    use bruhs_models::calendar::picker::{month_grid, MONTHS, WEEKDAYS};
+    use peel::{Rgb, TextStyle};
+    let prose = appearance::prose();
+    let ink = |index: usize| Some(Rgb::from_hex(prose.palette.text[index]));
+    let medium = |size, foreground| TextStyle {
+        font: appearance::medium(),
+        size,
+        foreground,
+        ..prose.body
+    };
+    let index = usize::try_from(month.clamp(1, 12) - 1).expect("month index");
+    let navigation = |key, name: &str, icon, delta: i32| {
+        button(key, name, command(Command::Step(delta)))
+            .width(CELL)
+            .height(CELL)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: ink(2),
+                    ..prose.body
+                },
+                svg: Some(appearance::icon(icon, "").bytes),
+                svg_size: Some(14),
+                icon_only: true,
+                ..Default::default()
+            })
+    };
+    let header = row([
+        navigation("previous-month", "Previous month", icons::CHEVRON_LEFT, -1)
+            .enabled((year, month) > (1, 1)),
+        column([
+            spacer().height(2),
+            label("month", format!("{} {}", MONTHS[index], year)).control_style(ControlStyle {
+                centered: true,
+                text: medium(14, ink(0)),
+                ..Default::default()
+            }),
+        ])
+        .gap(0),
+        navigation("next-month", "Next month", icons::CHEVRON_RIGHT, 1)
+            .enabled((year, month) < (9999, 12)),
+    ])
+    .center_items()
+    .height(CELL);
+    let weekdays = row(WEEKDAYS.map(|day| {
+        label(day, day).control_style(ControlStyle {
+            centered: true,
+            text: TextStyle {
+                size: 12,
+                foreground: ink(4),
+                ..prose.body
+            },
+            ..Default::default()
+        })
+    }))
+    .gap(GRID_GAP)
+    .height(18);
+    let mut grid = Vec::new();
+    for week in month_grid(year, month, false).chunks(7) {
+        grid.push(
+            row(week.iter().map(|date| {
+                let Some((_, _, day)) = *date else {
+                    return spacer();
+                };
+                let chosen = selected == *date;
+                let cell = button(
+                    DAY_KEYS[usize::try_from(day - 1).expect("day index")],
+                    day.to_string(),
+                    command(Command::Pick(day)),
+                )
+                .width(CELL)
+                .control_style(ControlStyle {
+                    text: medium(
+                        14,
+                        if chosen {
+                            Some(Rgb::from_hex(prose.palette.surface[0]))
+                        } else {
+                            ink(1)
+                        },
+                    ),
+                    accessibility_label: Some(format!(
+                        "{year:04}-{month:02}-{day:02}{}",
+                        if chosen { ", selected" } else { "" }
+                    )),
+                    ..Default::default()
+                });
+                let cell = if chosen {
+                    cell.background(Rgb::from_hex(prose.palette.accent[4]))
+                        .corner_radius(4)
+                } else {
+                    cell
+                };
+                row([spacer(), cell, spacer()]).gap(0)
+            }))
+            .gap(GRID_GAP)
+            .height(CELL),
+        );
+    }
+    let weeks = u16::try_from(grid.len()).expect("at most six calendar weeks");
+    let height = 2 + 2 * PADDING + CELL + 8 + 18 + 4 + weeks * (CELL + GRID_GAP) - GRID_GAP;
+    let body = column([
+        header,
+        spacer().height(9),
+        weekdays,
+        spacer().height(2),
+        column(grid).gap(GRID_GAP),
+    ])
+    .gap(0)
+    .padding(PADDING);
+    (body, height)
+}
+
 impl Picker {
     pub(super) fn dialog(&self, bounds: Rect) -> Dialog<Action> {
         let dismiss = command(Command::Close);
-        let mut rows = crate::month_picker::rows(
-            self.month,
-            self.selected,
-            |step| command(Command::Step(step)),
-            |day| command(Command::Pick(day)),
-        );
-        let weeks = u8::try_from(rows.len() - 2).expect("at most six calendar weeks");
-        rows.push(button("task-date-cancel", "Cancel", dismiss.clone()).height(28));
-        let width = if cfg!(target_os = "macos") {
-            256.
-        } else {
-            352.
+        let (grid, height) = month_grid(self.month, self.selected);
+        let height = f64::from(height);
+        let anchor = match (self.target, self.anchor) {
+            (Target::Detail(_), Some(trigger)) => {
+                let field = panel::due_field(trigger);
+                Rect {
+                    x: field.x + field.width - WIDTH,
+                    ..field
+                }
+            }
+            (_, Some(anchor)) => anchor,
+            (_, None) => Rect {
+                x: bounds.x + (bounds.width - WIDTH) / 2.,
+                y: bounds.y + (bounds.height - height) / 2. - 4.,
+                ..Default::default()
+            },
         };
-        let height = 100. + 30. * f64::from(weeks);
-        let anchor = self.anchor.unwrap_or(Rect {
-            x: bounds.x + (bounds.width - width) / 2.,
-            y: bounds.y + (bounds.height - height) / 2. - 4.,
-            ..Default::default()
-        });
         Dialog {
-            bounds: anchor.popover_below(bounds, (width, height), 4., 8.),
-            body: appearance::controls().date_picker_panel(column(rows).padding(7).gap(2)),
+            bounds: anchor.popover_below(bounds, (WIDTH, height), 4., 8.),
+            body: appearance::controls().date_picker_panel(grid),
             dismiss,
         }
     }
