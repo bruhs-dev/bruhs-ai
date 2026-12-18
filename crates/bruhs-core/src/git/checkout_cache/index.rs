@@ -1,18 +1,3 @@
-//! Point a stored copy's index at a clone of its files.
-//!
-//! Git decides whether a work tree file still matches its index entry from
-//! the stat data the entry records (gitformat-index(5) INDEX ENTRY). A clone
-//! made with clonefile(2) keeps the contents, mode and modification time of
-//! its source but gets a new inode, device and change time. [`retarget`]
-//! checks that every cloned path still is what its entry describes and then
-//! records the clone's identity, so Git trusts the clone without reading it.
-//!
-//! Only the form the private build asks for is accepted (`PRIVATE_INDEX` in
-//! the parent module): version 2, SHA-1 object names, a real checksum, no
-//! conflicts and no assume-valid entries. Optional extensions (first byte
-//! `A` to `Z`, gitformat-index(5)) describe the private folder or are caches,
-//! so they are dropped; the cache tree comes back when `git write-tree`
-//! checks the result. A required extension refuses the index.
 use sha1::{Digest, Sha1};
 use std::{
     ffi::OsStr,
@@ -23,21 +8,19 @@ use std::{
 
 const HEADER: usize = 12;
 const CHECKSUM: usize = 20;
-/// Fixed part of a version 2 entry with a SHA-1 name.
-const FIXED: usize = 62;
+const V2_SHA1_ENTRY_FIXED_LEN: usize = 62;
 
-// Byte offsets inside an entry.
-const CTIME: usize = 0;
-const CTIME_NS: usize = 4;
-const MTIME: usize = 8;
-const MTIME_NS: usize = 12;
-const DEV: usize = 16;
-const INO: usize = 20;
-const MODE: usize = 24;
-const UID: usize = 28;
-const GID: usize = 32;
-const SIZE: usize = 36;
-const FLAGS: usize = 60;
+const OFFSET_CTIME: usize = 0;
+const OFFSET_CTIME_NS: usize = 4;
+const OFFSET_MTIME: usize = 8;
+const OFFSET_MTIME_NS: usize = 12;
+const OFFSET_DEV: usize = 16;
+const OFFSET_INO: usize = 20;
+const OFFSET_MODE: usize = 24;
+const OFFSET_UID: usize = 28;
+const OFFSET_GID: usize = 32;
+const OFFSET_SIZE: usize = 36;
+const OFFSET_FLAGS: usize = 60;
 
 const ASSUME_VALID: u16 = 0x8000;
 const EXTENDED: u16 = 0x4000;
@@ -55,28 +38,21 @@ fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
     ))
 }
 
-/// The low 32 bits, which is what a stat field of the index stores.
 fn low32(value: u64) -> u32 {
     u32::try_from(value & u64::from(u32::MAX)).unwrap_or_default()
 }
 
-/// The low 32 bits of a signed time, as two's complement.
 fn low32_signed(value: i64) -> u32 {
     low32(u64::from_ne_bytes(value.to_ne_bytes()))
 }
 
-/// A path Git can have written: no empty, `.` or `..` component, and no
-/// component APFS would treat as `.git`.
-fn safe_name(name: &[u8]) -> bool {
+fn is_path_git_can_write(name: &[u8]) -> bool {
     !name.is_empty()
         && name.split(|&b| b == b'/').all(|part| {
             !part.is_empty() && part != b"." && part != b".." && !part.eq_ignore_ascii_case(b".git")
         })
 }
 
-/// The index for a clone of the files an index was written for, or `None`
-/// when any entry does not match the clone or the index is not in the
-/// expected form.
 pub(super) fn retarget(index: &[u8], files: &Path) -> Option<Vec<u8>> {
     let body_end = index.len().checked_sub(CHECKSUM)?;
     let (body, checksum) = index.split_at(body_end);
@@ -87,27 +63,26 @@ pub(super) fn retarget(index: &[u8], files: &Path) -> Option<Vec<u8>> {
     let mut out = body.get(..HEADER)?.to_vec();
     let mut at = HEADER;
     for _ in 0..count {
-        let fixed = body.get(at..at.checked_add(FIXED)?)?;
-        let flags = u16::from_be_bytes(fixed.get(FLAGS..FLAGS + 2)?.try_into().ok()?);
+        let fixed = body.get(at..at.checked_add(V2_SHA1_ENTRY_FIXED_LEN)?)?;
+        let flags = u16::from_be_bytes(fixed.get(OFFSET_FLAGS..OFFSET_FLAGS + 2)?.try_into().ok()?);
         if flags & (ASSUME_VALID | EXTENDED | STAGE) != 0 {
             return None;
         }
-        let name_start = at + FIXED;
+        let name_start = at + V2_SHA1_ENTRY_FIXED_LEN;
         let name_len = match flags & NAME_LENGTH {
             NAME_LENGTH => body.get(name_start..)?.iter().position(|&b| b == 0)?,
             short => usize::from(short),
         };
         let name = body.get(name_start..name_start + name_len)?;
-        // Version 2 pads each entry with 1 to 8 NUL bytes to a multiple of 8.
-        let entry_len = (FIXED + name_len + 1).next_multiple_of(8);
+        let entry_len = nul_padded_v2_entry_len(name_len);
         let padding = body.get(name_start + name_len..at + entry_len)?;
-        if !safe_name(name) || padding.iter().any(|&b| b != 0) {
+        if !is_path_git_can_write(name) || padding.iter().any(|&b| b != 0) {
             return None;
         }
         let mut entry = body.get(at..at + entry_len)?.to_vec();
         let path = files.join(OsStr::from_bytes(name));
         let stat = fs::symlink_metadata(&path).ok()?;
-        let mode = read_u32(&entry, MODE)?;
+        let mode = read_u32(&entry, OFFSET_MODE)?;
         let matches_kind = match mode {
             GITLINK => stat.is_dir() && fs::read_dir(&path).ok()?.next().is_none(),
             SYMLINK => stat.is_symlink(),
@@ -119,23 +94,20 @@ pub(super) fn retarget(index: &[u8], files: &Path) -> Option<Vec<u8>> {
         if !matches_kind {
             return None;
         }
-        // Git does not compare stat data for a gitlink: it looks at the
-        // submodule instead.
         if mode != GITLINK {
-            // A clone keeps these; any difference means the file changed.
-            if read_u32(&entry, SIZE)? != low32(stat.size())
-                || read_u32(&entry, MTIME)? != low32_signed(stat.mtime())
-                || read_u32(&entry, MTIME_NS)? != low32_signed(stat.mtime_nsec())
+            if read_u32(&entry, OFFSET_SIZE)? != low32(stat.size())
+                || read_u32(&entry, OFFSET_MTIME)? != low32_signed(stat.mtime())
+                || read_u32(&entry, OFFSET_MTIME_NS)? != low32_signed(stat.mtime_nsec())
             {
                 return None;
             }
             for (field, value) in [
-                (CTIME, low32_signed(stat.ctime())),
-                (CTIME_NS, low32_signed(stat.ctime_nsec())),
-                (DEV, low32(stat.dev())),
-                (INO, low32(stat.ino())),
-                (UID, stat.uid()),
-                (GID, stat.gid()),
+                (OFFSET_CTIME, low32_signed(stat.ctime())),
+                (OFFSET_CTIME_NS, low32_signed(stat.ctime_nsec())),
+                (OFFSET_DEV, low32(stat.dev())),
+                (OFFSET_INO, low32(stat.ino())),
+                (OFFSET_UID, stat.uid()),
+                (OFFSET_GID, stat.gid()),
             ] {
                 entry[field..field + 4].copy_from_slice(&value.to_be_bytes());
             }
@@ -159,6 +131,10 @@ pub(super) fn retarget(index: &[u8], files: &Path) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn nul_padded_v2_entry_len(name_len: usize) -> usize {
+    (V2_SHA1_ENTRY_FIXED_LEN + name_len + 1).next_multiple_of(8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,7 +143,6 @@ mod tests {
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::process::Command;
 
-    /// One entry the way Git records it for the file at `files/name`.
     fn entry(files: &Path, name: &str, mode: u32) -> Vec<u8> {
         let stat = fs::symlink_metadata(files.join(name)).unwrap();
         let mut bytes = Vec::new();
@@ -193,7 +168,7 @@ mod tests {
         let len = u16::try_from(name.len()).unwrap();
         bytes.extend_from_slice(&len.to_be_bytes());
         bytes.extend_from_slice(name.as_bytes());
-        let padded = (FIXED + name.len() + 1).next_multiple_of(8);
+        let padded = (V2_SHA1_ENTRY_FIXED_LEN + name.len() + 1).next_multiple_of(8);
         bytes.resize(padded, 0);
         bytes
     }
@@ -218,7 +193,6 @@ mod tests {
         bytes
     }
 
-    /// Source files of every kind a checkout writes, and a clone of them.
     struct Fixture {
         _dir: bruhs_os::temp::TempDir,
         source: std::path::PathBuf,
@@ -265,36 +239,39 @@ mod tests {
         for (name, before) in [("README", &f.entries[0]), ("bin/run", &f.entries[1])] {
             let after = &body[at..at + before.len()];
             let clone = fs::symlink_metadata(f.clone.join(name)).unwrap();
-            assert_eq!(field(after, INO), low32(clone.ino()), "{name}");
-            assert_eq!(field(after, CTIME), low32_signed(clone.ctime()), "{name}");
+            assert_eq!(field(after, OFFSET_INO), low32(clone.ino()), "{name}");
             assert_eq!(
-                field(after, CTIME_NS),
+                field(after, OFFSET_CTIME),
+                low32_signed(clone.ctime()),
+                "{name}"
+            );
+            assert_eq!(
+                field(after, OFFSET_CTIME_NS),
                 low32_signed(clone.ctime_nsec()),
                 "{name}"
             );
             assert_ne!(
-                field(after, INO),
-                field(before, INO),
+                field(after, OFFSET_INO),
+                field(before, OFFSET_INO),
                 "{name} is a new inode"
             );
-            for kept in [MTIME, MTIME_NS, MODE, SIZE] {
+            for kept in [OFFSET_MTIME, OFFSET_MTIME_NS, OFFSET_MODE, OFFSET_SIZE] {
                 assert_eq!(field(after, kept), field(before, kept), "{name} {kept}");
             }
             assert_eq!(
-                after[SIZE + 4..],
-                before[SIZE + 4..],
+                after[OFFSET_SIZE + 4..],
+                before[OFFSET_SIZE + 4..],
                 "{name} name and object"
             );
             at += before.len();
         }
     }
 
-    /// A described edit made to a clone after its index was written.
-    type Change = (&'static str, fn(&Path));
+    type DescribedCloneEditAfterIndex = (&'static str, fn(&Path));
 
     #[test]
     fn checkout_cache_retarget_refuses_a_clone_that_differs() {
-        let changes: [Change; 6] = [
+        let changes: [DescribedCloneEditAfterIndex; 6] = [
             ("content size", |c| {
                 fs::write(c.join("README"), "changed\n!").unwrap()
             }),
@@ -340,12 +317,17 @@ mod tests {
         version_3[7] = 3;
         let with_flag = |flag: u16| {
             let mut entries = f.entries.clone();
-            let flags = u16::from_be_bytes(entries[0][FLAGS..FLAGS + 2].try_into().unwrap());
-            entries[0][FLAGS..FLAGS + 2].copy_from_slice(&(flags | flag).to_be_bytes());
+            let flags = u16::from_be_bytes(
+                entries[0][OFFSET_FLAGS..OFFSET_FLAGS + 2]
+                    .try_into()
+                    .unwrap(),
+            );
+            entries[0][OFFSET_FLAGS..OFFSET_FLAGS + 2]
+                .copy_from_slice(&(flags | flag).to_be_bytes());
             index(&entries, &[])
         };
         let mut unknown_mode = f.entries.clone();
-        unknown_mode[0][MODE..MODE + 4].copy_from_slice(&0o100_664u32.to_be_bytes());
+        unknown_mode[0][OFFSET_MODE..OFFSET_MODE + 4].copy_from_slice(&0o100_664u32.to_be_bytes());
         for (what, bytes) in [
             ("bad checksum", damaged),
             ("version 3", version_3),
@@ -363,10 +345,13 @@ mod tests {
         for name in [".git/config", "a/../README", "x/.GIT/y", "a//b", "./README"] {
             let mut bad = entry(&f.source, "README", REGULAR);
             let len = u16::try_from(name.len()).unwrap();
-            bad[FLAGS..FLAGS + 2].copy_from_slice(&len.to_be_bytes());
-            bad.truncate(FIXED);
+            bad[OFFSET_FLAGS..OFFSET_FLAGS + 2].copy_from_slice(&len.to_be_bytes());
+            bad.truncate(V2_SHA1_ENTRY_FIXED_LEN);
             bad.extend_from_slice(name.as_bytes());
-            bad.resize((FIXED + name.len() + 1).next_multiple_of(8), 0);
+            bad.resize(
+                (V2_SHA1_ENTRY_FIXED_LEN + name.len() + 1).next_multiple_of(8),
+                0,
+            );
             assert!(retarget(&index(&[bad], &[]), &f.clone).is_none(), "{name}");
         }
     }
@@ -416,16 +401,16 @@ mod tests {
             .success());
         let source_index = dir.path().join("source-index");
         assert!(git(&source, &source_index, &["add", "-A"]).success());
-        // Let the source files age past the index's racy window.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        let past_the_racy_index_window = std::time::Duration::from_millis(20);
+        std::thread::sleep(past_the_racy_index_window);
         assert!(git(&source, &source_index, &["update-index", "--refresh", "-q"]).success());
         let clone = dir.path().join("clone");
         clone_fs::clone_path(&source, &clone).unwrap();
         let clone_index = dir.path().join("clone-index");
         fs::copy(&source_index, &clone_index).unwrap();
-        // Before: every entry points at the source inodes, so Git sees all
-        // three paths as changed.
-        assert!(!git(&clone, &clone_index, &["diff-files", "--quiet"]).success());
+        let copied_index_matches_clone =
+            git(&clone, &clone_index, &["diff-files", "--quiet"]).success();
+        assert!(!copied_index_matches_clone);
         let out = retarget(&fs::read(&source_index).unwrap(), &clone).unwrap();
         fs::write(&clone_index, out).unwrap();
         assert!(git(&clone, &clone_index, &["diff-files", "--quiet"]).success());

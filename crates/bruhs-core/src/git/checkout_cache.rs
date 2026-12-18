@@ -11,9 +11,11 @@
 //!
 //! # Layout
 //!
+//! The setting is the file `worktree-reuse` in the data folder. It holds
+//! `off`, or an epoch while reuse is on. Copies live in the cache folder:
 //! `<cache>/worktree-reuse/<repository>/<profile>/<tree>/` holds `files/`
 //! (a checkout written by `git read-tree -u` into a private index), `index`
-//! and `fingerprint` (see `fingerprint`).
+//! and `fingerprint`.
 //!
 //! * `<repository>` is a SHA-256 of the canonical common Git directory. Config
 //!   and objects belong to a repository, so copies are never shared across
@@ -27,6 +29,51 @@
 //! An exact tree match is cloned as is. Otherwise the copy in the same profile
 //! with the fewest changed paths is cloned and Git applies the difference with
 //! a two way `read-tree -m -u`, which writes only those paths.
+//!
+//! The fingerprint is a digest of the type, identity, mode, size and times of
+//! everything under a stored copy. Any edit, replacement or added file
+//! changes it without reading file contents, and symlinks are recorded, never
+//! followed. It is checked before and after a copy is cloned: a copy whose
+//! fingerprint no longer matches is deleted, and a copy changed while it was
+//! cloned is never used.
+//!
+//! # Limits
+//!
+//! * After a checkout Bruhs stores a new copy unless one in the same profile
+//!   is at most `NEAR_ENOUGH` (128) paths away.
+//! * Pruning keeps `TREES_PER_PROFILE` copies per profile and
+//!   `PROFILES_PER_REPOSITORY` profiles per repository, most recently used
+//!   first, and removes repositories unused for three weeks unless their
+//!   build lock is held.
+//! * Bruhs reads at most `OUTPUT_LIMIT` (64 MiB) from one Git command or
+//!   attributes file.
+//!
+//! # Turning reuse on and off
+//!
+//! A lock beside the setting orders turning reuse off against builds and
+//! clones: builds and clones hold it shared, turning reuse off holds it
+//! exclusively. Turning reuse off writes `off`, moves the copies aside while
+//! holding the lock, so turning reuse back on starts from an empty folder,
+//! and deletes them after releasing it. Turning reuse on again picks a new
+//! epoch, so a build that started under an earlier epoch never stores into
+//! the emptied folder.
+//!
+//! Within a repository a build lock admits one writer. A build writes into a
+//! partial folder and renames it into place when finished, so readers only
+//! see finished copies; partial folders left by a stopped build are deleted
+//! by the next build, under the build lock.
+//!
+//! # Earlier releases
+//!
+//! Earlier releases named the setting `fast-worktree-checkout` and the copies
+//! folder `worktree-checkouts`. Until this release writes its own setting it
+//! consults the earlier one to keep the owner's choice; reuse defaults to on,
+//! and a lock file without a setting file is how the oldest releases recorded
+//! that the owner turned reuse off. Opening the lock records the current
+//! choice under this release's name and deletes the earlier names. The
+//! earlier copies, and folders an earlier release was deleting when it
+//! stopped, are only a cache and are deleted; a symlink among them is
+//! removed, never followed.
 //!
 //! # What decides the files Git writes
 //!
@@ -54,13 +101,24 @@
 //!   `export-*`, `diff`, `merge`, `delta` and `whitespace` do not apply to a
 //!   checkout.
 //! * Config (git-config(1)), listed in `profile::CHECKOUT_KEYS`:
-//!   `core.autocrlf`, `core.eol` and `core.safecrlf` (line endings),
-//!   `core.symlinks`, `core.fileMode`, `core.ignoreCase`,
-//!   `core.precomposeUnicode`, `core.protectHFS`, `core.protectNTFS`,
-//!   `core.sharedRepository`, `core.attributesFile`, `attr.tree`,
-//!   `core.worktree`, `core.sparseCheckout`, `core.sparseCheckoutCone`,
-//!   `core.repositoryFormatVersion`, `extensions.*` and
-//!   `filter.<driver>.smudge`, `.process` and `.required`. Settings that only
+//!   `core.autocrlf` and `core.eol` (line endings when `eol` is unspecified,
+//!   gitattributes(5) "eol"), `core.safecrlf` (checks conversions that modify
+//!   work tree files), `core.symlinks` (symlinks become plain files when
+//!   false), `core.fileMode` (whether the executable bit is honored),
+//!   `core.ignoreCase`, `core.precomposeUnicode`, `core.protectHFS` and
+//!   `core.protectNTFS` (path spelling workarounds and refused paths),
+//!   `core.sharedRepository` (modes of files Git creates),
+//!   `core.attributesFile` (the global attributes file), `attr.tree`,
+//!   `core.worktree`, `core.sparseCheckout` and `core.sparseCheckoutCone`
+//!   (refused when set, and kept in the digest so a change is never missed),
+//!   `core.repositoryFormatVersion` (which `extensions.*` needs),
+//!   `extensions.*` (the object format and per worktree config change the
+//!   index and which config a new worktree reads) and
+//!   `filter.<driver>.smudge`, `.process` and `.required`. Section and
+//!   variable names are ASCII; only a subsection, such as a filter driver
+//!   name, can hold other bytes. Git booleans follow git-config(1) "Values":
+//!   case insensitive, a variable without `= value` is true, and any other
+//!   spelling is unknown and treated as on. Settings that only
 //!   tune speed (`checkout.workers`, `index.threads`), only affect check in
 //!   (`filter.<driver>.clean`, `core.checkRoundtripEncoding`), or never touch
 //!   files (`user.*`, `branch.*`, `remote.*`, `core.editor`) are left out so
@@ -76,8 +134,9 @@
 //!   `--no-recurse-submodules`, and the index rewriter requires gitlink
 //!   folders to be empty.
 //! * Permission bits. Git creates files and folders with the process umask
-//!   applied, and clonefile(2) keeps the mode of the copy. The umask is in the
-//!   profile.
+//!   applied (mode 0666 or 0777 minus the bits the umask clears), and
+//!   clonefile(2) keeps the mode of the copy. The umask is in the profile;
+//!   Bruhs measures it by creating a probe file.
 //! * Names on APFS. APFS compares names without regard to Unicode
 //!   normalization, and the default variant without regard to case, while
 //!   keeping the spelling it was given. Two tree paths that share one APFS
@@ -86,6 +145,9 @@
 //!   update is refused when a path it removes or adds shares an APFS name
 //!   with a differently spelled path of the target, so a spelling change is
 //!   always written fresh by Git. Names must be UTF-8, which APFS requires.
+//!   The spelling key (compatibility decomposition and a round trip through
+//!   upper case) folds more than APFS does (`ß` and `ss`, the Kelvin sign and
+//!   `k`), which only costs a cache miss.
 //! * Attribute changes. During checkout Git reads `.gitattributes` from the
 //!   index and then the work tree (gitattributes(5) DESCRIPTION). A two way
 //!   update rewrites only changed blobs, so when an attributes file changes
@@ -109,11 +171,36 @@
 //! takes; `PRIVATE_INDEX` holds the settings and `index` the checks:
 //!
 //! * Stat data (times, device, inode, owner) describes the private files.
-//!   `index::retarget` checks each clone and records its identity.
-//! * Split index mode keeps entries in `$GIT_DIR/sharedindex.<hash>`, behind
-//!   a required `link` extension: turned off.
+//!   Git decides whether a work tree file still matches its index entry from
+//!   that stat data (gitformat-index(5) INDEX ENTRY). A clone made with
+//!   clonefile(2) keeps the contents, mode, size and modification time of its
+//!   source, so any difference there means the file changed, but it gets a
+//!   new inode, device and change time. `index::retarget` checks that every
+//!   cloned path still is what its entry describes and records the clone's
+//!   identity, so Git trusts the clone without reading it. Git does not
+//!   compare stat data for a gitlink; it looks at the submodule instead.
+//! * Every entry name must be a path Git can have written: no empty, `.` or
+//!   `..` component, and no component APFS would treat as `.git`.
+//! * Only the form the private build asks for is accepted: version 2, SHA-1
+//!   object names, a real checksum, no conflicts and no assume-valid or
+//!   extended entries. gitformat-index(5): object names and the checksum are
+//!   SHA-1 sized only in SHA-1 repositories, so other object formats are
+//!   refused. Version 2 pads each entry with 1 to 8 NUL bytes to a multiple
+//!   of 8.
+//! * Optional extensions (first byte `A` to `Z`) describe the private folder
+//!   or are caches, so they are dropped. A required extension refuses the
+//!   index.
+//! * Split index mode (git-update-index(1) SPLIT INDEX) keeps entries in
+//!   `$GIT_DIR/sharedindex.<hash>`, behind a `link` extension that
+//!   gitformat-index(5) marks as required, so the index would not stand
+//!   alone: turned off.
 //! * Version 4 compresses names; version 2 keeps the fixed layout the
 //!   rewriter edits in place.
+//! * git-config(1) `core.fsmonitor` can name a hook program, and
+//!   gitformat-index(5) FSMN stores a token from a monitor of the private
+//!   folder: turned off.
+//! * git-config(1) `index.skipHash` would drop the trailing checksum: kept
+//!   off, so a damaged copy is detected before use.
 //! * The untracked cache, file system monitor data and offset tables are
 //!   optional extensions about the private folder. They are dropped, and Git
 //!   rebuilds what it needs. The cache tree is dropped too and rebuilt by
@@ -130,11 +217,33 @@
 //! and writes the index itself, so neither runs; for trusted workspaces it
 //! runs `post-index-change 1 0` and then `post-checkout`, in the new
 //! worktree, as a stock checkout does. As with Git, a failing
-//! `post-checkout` fails the command and a failing `post-index-change` does
-//! not. `reference-transaction` also runs during a stock checkout, possibly
+//! `post-checkout` fails the command, leaving the worktree in place, and a
+//! failing `post-index-change` does not. `reference-transaction` also runs during a stock checkout, possibly
 //! several times and with updates on standard input that githooks(5) leaves
-//! open, so it cannot be replayed: when it would run, Git checks out.
-//! Untrusted workspaces run no hooks either way. Private builds disable hooks.
+//! open, so it cannot be replayed: when it would run, Git checks out. Which
+//! updates a checkout makes is not documented. A relative `core.hooksPath` is
+//! resolved in the worktree the hook runs in (git-config(1)), so for a new
+//! worktree its hooks are files of the target tree. Git ignores hooks
+//! without the executable bit (githooks(5)). Untrusted workspaces run no
+//! hooks either way. Private builds disable hooks: hooks such as
+//! `post-index-change` belong to the owner's worktree and run once, for the
+//! published worktree.
+//!
+//! # Publishing
+//!
+//! Bruhs registers the worktree in a private folder beside the destination,
+//! swaps the prepared files in, and moves it to the destination, so Git only
+//! learns of the destination once it is complete. Before the swap it checks
+//! again that the branch, config and umask still describe the prepared
+//! target. Whole folders are swapped so every file keeps the inode and ctime
+//! the prepared index records. The index is copied rather than renamed,
+//! because the Git directory can be on another volume than the worktree. The
+//! move names the parent folder: Git moves into an existing folder by
+//! appending the source name, so a folder created at the destination
+//! meanwhile makes the move fail instead of nesting. On any failure the
+//! registration is removed and Git checks out the destination itself, by
+//! branch name, since the registration already created the branch. A
+//! checkout no copy can serve creates nothing and falls back to Git.
 mod index;
 mod profile;
 
@@ -156,12 +265,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// The setting file in the data folder and the copies folder in the cache
-/// folder.
 const SETTING: &str = "worktree-reuse";
 const COPIES: &str = "worktree-reuse";
-/// Names an earlier release used. The setting is read once to keep the
-/// owner's choice; the old copies are only a cache and are deleted.
 const EARLIER_SETTING: &str = "fast-worktree-checkout";
 const EARLIER_COPIES: &str = "worktree-checkouts";
 const EARLIER_RETIRED: &str = "retired-checkouts-";
@@ -169,40 +274,21 @@ const EARLIER_RETIRED: &str = "retired-checkouts-";
 const RETIRED: &str = ".worktree-reuse-retired-";
 const PARTIAL: &str = ".partial-";
 const BUILD_LOCK: &str = "build.lock";
-/// Copies kept per profile, profiles kept per repository, and how long an
-/// unused repository keeps its copies.
 const TREES_PER_PROFILE: usize = 4;
 const PROFILES_PER_REPOSITORY: usize = 2;
 const UNUSED_REPOSITORY: Duration = Duration::from_secs(21 * 24 * 60 * 60);
-/// After a checkout, Bruhs stores a new copy unless one in the same profile
-/// is at most this many paths away.
 const NEAR_ENOUGH: usize = 128;
-/// Bound on what Bruhs reads from one Git command or attributes file.
 const OUTPUT_LIMIT: usize = 64 * 1024 * 1024;
 
-/// Settings for Git commands that write a private copy and its index. The
-/// copy must work as the index of a different worktree, and building it must
-/// have no effects beyond its folder.
 const PRIVATE_INDEX: [&str; 10] = [
-    // githooks(5): hooks such as post-index-change belong to the owner's
-    // worktree. They run once, for the published worktree.
     "-c",
     "core.hooksPath=/dev/null",
-    // git-config(1): core.fsmonitor can name a hook program, and
-    // gitformat-index(5) FSMN stores a token from a monitor of this folder.
     "-c",
     "core.fsmonitor=false",
-    // git-update-index(1) SPLIT INDEX: entries would move to
-    // $GIT_DIR/sharedindex.<hash>, and gitformat-index(5) marks the `link`
-    // extension as required, so the index would not stand alone.
     "-c",
     "core.splitIndex=false",
-    // gitformat-index(5): version 2 entries have a fixed layout that
-    // `index::retarget` edits in place. Version 4 compresses names.
     "-c",
     "index.version=2",
-    // git-config(1) index.skipHash: keep the trailing checksum so a damaged
-    // copy is detected before use.
     "-c",
     "index.skipHash=false",
 ];
@@ -219,14 +305,15 @@ fn private_dir(path: &Path) -> io::Result<()> {
         .create(path)
 }
 
+const SHA1_HEX_LEN: usize = 40;
+const SHA256_HEX_LEN: usize = 64;
+
 fn hex_name(name: &[u8], len: usize) -> bool {
     name.len() == len && name.iter().all(u8::is_ascii_hexdigit)
 }
 
-/// Where the setting and the copies live.
 #[derive(Clone)]
 struct Store {
-    /// "off", or the epoch while reuse is on.
     setting: PathBuf,
     copies: PathBuf,
 }
@@ -245,9 +332,6 @@ impl Store {
             .ok_or_else(|| io::Error::other("The worktree reuse folder has no parent."))
     }
 
-    /// The epoch while reuse is on. Turning reuse on again picks a new one,
-    /// so a build that started under an earlier epoch never stores into the
-    /// emptied folder.
     fn epoch(&self) -> Option<Uuid> {
         match fs::read_to_string(&self.setting) {
             Ok(text) => Uuid::parse_str(text.trim()).ok(),
@@ -256,14 +340,10 @@ impl Store {
         }
     }
 
-    /// The choice an earlier release recorded, consulted until this release
-    /// writes its own setting. Reuse defaults to on.
     fn earlier_choice(&self) -> Option<Uuid> {
         let earlier = Self::parent(&self.setting).ok()?.join(EARLIER_SETTING);
         match fs::read_to_string(&earlier) {
             Ok(text) => Uuid::parse_str(text.trim()).ok().map(|_| Uuid::nil()),
-            // A lock file without a setting file was how the oldest
-            // releases recorded that the owner turned reuse off.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 match earlier.with_extension("lock").try_exists() {
                     Ok(false) => Some(Uuid::nil()),
@@ -288,9 +368,6 @@ impl Store {
         Ok(())
     }
 
-    /// The lock that orders turning reuse off against builds and clones.
-    /// Opening it records the current choice under this release's name and
-    /// deletes the earlier names.
     fn lock(&self) -> io::Result<File> {
         let folder = Self::parent(&self.setting)?;
         private_dir(folder)?;
@@ -325,9 +402,7 @@ impl Store {
             return Ok(());
         }
         self.write_setting("off", true)?;
-        // Move the copies aside while holding the lock, so turning reuse back
-        // on starts from an empty folder, and delete them after releasing it.
-        let retired = retire(&self.copies)?;
+        let retired = move_aside(&self.copies)?;
         drop(lock);
         if let Some(path) = retired {
             clone_fs::remove_partial(&path)?;
@@ -336,8 +411,7 @@ impl Store {
     }
 }
 
-/// Move `path` into a fresh folder beside it and return that folder.
-fn retire(path: &Path) -> io::Result<Option<PathBuf>> {
+fn move_aside(path: &Path) -> io::Result<Option<PathBuf>> {
     if path.symlink_metadata().is_err() {
         return Ok(None);
     }
@@ -349,9 +423,6 @@ fn retire(path: &Path) -> io::Result<Option<PathBuf>> {
     Ok(Some(holder))
 }
 
-/// Delete copies stored by an earlier release under its own folder name, and
-/// folders it was deleting when it stopped. Nothing reads them any more. A
-/// symlink is removed, never followed.
 fn forget_earlier_copies(cache: &Path) -> io::Result<()> {
     let mut doomed = vec![cache.join(EARLIER_COPIES)];
     let listing = match fs::read_dir(cache) {
@@ -376,7 +447,7 @@ fn forget_earlier_copies(cache: &Path) -> io::Result<()> {
         }
     }
     for path in doomed {
-        if let Some(holder) = retire(&path)? {
+        if let Some(holder) = move_aside(&path)? {
             clone_fs::remove_partial(&holder)?;
         }
     }
@@ -413,8 +484,6 @@ async fn text(dir: &Path, args: &[&str]) -> Option<String> {
     Some(text.trim_end_matches('\n').to_owned())
 }
 
-/// A Git command against a private copy: its own index and work tree, with
-/// [`PRIVATE_INDEX`] settings. Returns standard output on success.
 async fn private_git(repo: &Path, copy: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let mut all = PRIVATE_INDEX.to_vec();
     all.extend_from_slice(args);
@@ -428,8 +497,6 @@ async fn private_git(repo: &Path, copy: &Path, args: &[&str]) -> Option<Vec<u8>>
     out.success().then_some(out.stdout)
 }
 
-/// The permission bits the process umask clears. Git creates files with
-/// mode 0666 or 0777, minus these bits.
 fn creation_mask() -> io::Result<u32> {
     let probe = bruhs_os::temp::tempdir()?;
     let path = probe.path().join("probe");
@@ -460,11 +527,9 @@ fn read_attributes(path: &Path) -> Option<AttributesFile> {
     }
 }
 
-/// What a checkout of one tree in one environment needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Target {
     tree: String,
-    /// `<copies>/<repository>`.
     repository: PathBuf,
     profile: Profile,
 }
@@ -479,8 +544,6 @@ impl Target {
     }
 }
 
-/// Describe checking out `start` from the worktree at `dir`, or `None` when
-/// the environment is one the cache never serves.
 async fn describe(store: &Store, dir: &Path, start: &str) -> Option<Target> {
     let spec = format!("{start}^{{tree}}");
     let found = text(
@@ -499,8 +562,7 @@ async fn describe(store: &Store, dir: &Path, start: &str) -> Option<Target> {
     let common = Path::new(lines.next()?).canonicalize().ok()?;
     let info = PathBuf::from(lines.next()?);
     let tree = lines.next()?.to_owned();
-    // A SHA-1 tree name. profile() refuses other object formats too.
-    if lines.next().is_some() || !hex_name(tree.as_bytes(), 40) {
+    if lines.next().is_some() || !hex_name(tree.as_bytes(), SHA1_HEX_LEN) {
         return None;
     }
     let (config, system, global, version) = tokio::join!(
@@ -540,10 +602,6 @@ async fn describe(store: &Store, dir: &Path, start: &str) -> Option<Target> {
     })
 }
 
-/// The APFS spelling key of every path of the target tree, directories
-/// included, mapped to its spelling. `None` when the tree cannot be served:
-/// a name is not UTF-8, two names share an APFS name, or a path goes through
-/// a filter that runs a program.
 async fn spellings(repo: &Path, target: &Target) -> Option<HashMap<String, String>> {
     let listing = stdout(
         repo,
@@ -573,20 +631,18 @@ async fn spellings(repo: &Path, target: &Target) -> Option<HashMap<String, Strin
         .run()
         .await
         .ok()?;
-    // `-z` output is path, attribute and value, each NUL terminated.
-    let runs_program = out
-        .stdout
-        .split(|&b| b == 0)
-        .skip(2)
-        .step_by(3)
-        .any(|value| target.profile.active_filters.contains(value));
+    let runs_program =
+        check_attr_values(&out.stdout).any(|value| target.profile.active_filters.contains(value));
     (out.success() && !runs_program).then_some(names)
 }
 
-/// How many paths a two way update from `base` to the target writes, or
-/// `None` when the copy of `base` cannot serve the target: an attributes file
-/// changes, or a removed or added path shares an APFS name with a
-/// differently spelled path of the target.
+fn check_attr_values(nul_separated_path_attribute_value: &[u8]) -> impl Iterator<Item = &[u8]> {
+    nul_separated_path_attribute_value
+        .split(|&b| b == 0)
+        .skip(2)
+        .step_by(3)
+}
+
 async fn distance(
     repo: &Path,
     base: &str,
@@ -630,13 +686,12 @@ async fn distance(
     Some(count)
 }
 
-/// Stored copies in the target's profile, most recently used first.
-fn shelf_entries(shelf: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+fn shelf_entries_most_recent_first(shelf: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut found = Vec::new();
     for item in fs::read_dir(shelf)? {
         let item = item?;
         let name = item.file_name();
-        if hex_name(name.as_bytes(), 40) && item.file_type()?.is_dir() {
+        if hex_name(name.as_bytes(), SHA1_HEX_LEN) && item.file_type()?.is_dir() {
             let used = item.metadata()?.modified()?;
             found.push((used, name.to_string_lossy().into_owned(), item.path()));
         }
@@ -655,9 +710,6 @@ fn touch(paths: &[&Path]) {
     }
 }
 
-/// A digest of the type, identity, mode, size and times of everything under
-/// a stored copy. Any edit, replacement or added file changes it without
-/// reading file contents. Symlinks are recorded, never followed.
 fn fingerprint(entry: &Path) -> io::Result<String> {
     let mut hash = Sha256::new();
     let mut queue = vec![PathBuf::from("files"), PathBuf::from("index")];
@@ -691,10 +743,8 @@ fn fingerprint(entry: &Path) -> io::Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-/// Remove copies beyond the per profile limit, profiles beyond the per
-/// repository limit, and repositories unused for [`UNUSED_REPOSITORY`].
 fn prune(store: &Store, target: &Target) {
-    if let Ok(entries) = shelf_entries(&target.shelf()) {
+    if let Ok(entries) = shelf_entries_most_recent_first(&target.shelf()) {
         for (_, path) in entries.into_iter().skip(TREES_PER_PROFILE) {
             let _ = clone_fs::remove_partial(&path);
         }
@@ -705,7 +755,7 @@ fn prune(store: &Store, target: &Target) {
         .flatten()
         .flatten()
     {
-        if hex_name(item.file_name().as_bytes(), 64) {
+        if hex_name(item.file_name().as_bytes(), SHA256_HEX_LEN) {
             if let Ok(used) = item.metadata().and_then(|meta| meta.modified()) {
                 profiles.push((used, item.path()));
             }
@@ -724,22 +774,31 @@ fn prune(store: &Store, target: &Target) {
             .ok()
             .and_then(|time| time.elapsed().ok())
             .is_some_and(|age| age > UNUSED_REPOSITORY);
-        if !unused || !hex_name(item.file_name().as_bytes(), 64) {
+        if !unused || !hex_name(item.file_name().as_bytes(), SHA256_HEX_LEN) {
             continue;
         }
-        // A repository whose build lock is held is being written.
-        let building = File::options()
-            .write(true)
-            .open(item.path().join(BUILD_LOCK))
-            .is_ok_and(|lock| lock.try_lock().is_err());
-        if !building {
+        if !build_in_progress(&item.path()) {
             let _ = clone_fs::remove_partial(&item.path());
         }
     }
 }
 
-/// Store a copy of the tree just checked out at `worktree`, unless a copy in
-/// the same profile already serves it closely.
+fn build_in_progress(repository: &Path) -> bool {
+    File::options()
+        .write(true)
+        .open(repository.join(BUILD_LOCK))
+        .is_ok_and(|lock| lock.try_lock().is_err())
+}
+
+fn remove_partial_copies_of_stopped_builds(shelf: &Path) -> Option<()> {
+    for item in fs::read_dir(shelf).ok()?.flatten() {
+        if item.file_name().as_bytes().starts_with(PARTIAL.as_bytes()) {
+            let _ = clone_fs::remove_partial(&item.path());
+        }
+    }
+    Some(())
+}
+
 async fn store_copy(store: Store, epoch: Uuid, worktree: PathBuf) -> Option<()> {
     let lock = store.lock().ok()?;
     lock.try_lock_shared().ok()?;
@@ -749,7 +808,6 @@ async fn store_copy(store: Store, epoch: Uuid, worktree: PathBuf) -> Option<()> 
     let target = describe(&store, &worktree, "HEAD").await?;
     let shelf = target.shelf();
     private_dir(&shelf).ok()?;
-    // One writer per repository. Readers only see renamed, finished copies.
     let build = File::options()
         .create(true)
         .write(true)
@@ -762,7 +820,7 @@ async fn store_copy(store: Store, epoch: Uuid, worktree: PathBuf) -> Option<()> 
         return None;
     }
     let names = spellings(&worktree, &target).await?;
-    for (base, _) in shelf_entries(&shelf).ok()? {
+    for (base, _) in shelf_entries_most_recent_first(&shelf).ok()? {
         if distance(&worktree, &base, &target, &names)
             .await
             .is_some_and(|count| count <= NEAR_ENOUGH)
@@ -770,12 +828,7 @@ async fn store_copy(store: Store, epoch: Uuid, worktree: PathBuf) -> Option<()> 
             return None;
         }
     }
-    // Partial copies left by a stopped build. The build lock is held.
-    for item in fs::read_dir(&shelf).ok()?.flatten() {
-        if item.file_name().as_bytes().starts_with(PARTIAL.as_bytes()) {
-            let _ = clone_fs::remove_partial(&item.path());
-        }
-    }
+    remove_partial_copies_of_stopped_builds(&shelf)?;
     let partial = bruhs_os::temp::Builder::new()
         .prefix(PARTIAL)
         .tempdir_in(&shelf)
@@ -826,9 +879,6 @@ pub(super) fn warm_after_checkout(worktree: &Path) {
     });
 }
 
-/// Clone a stored copy into `stage` and give it an index that matches the
-/// clone. The fingerprint is checked before and after, so a copy changed
-/// while it was cloned is never used.
 fn clone_copy(entry: &Path, stage: &Path) -> Option<()> {
     let stamp = fs::read_to_string(entry.join("fingerprint")).ok()?;
     if stamp != fingerprint(entry).ok()? {
@@ -842,8 +892,6 @@ fn clone_copy(entry: &Path, stage: &Path) -> Option<()> {
     (stamp == fingerprint(entry).ok()?).then_some(())
 }
 
-/// Fill `stage` with `files/` and `index` for the target: the exact copy, or
-/// the nearest usable copy brought to the target by Git.
 async fn prepare(repo: &Path, target: &Target, stage: &Path) -> Option<()> {
     let exact = target.entry();
     let (entry, base) = if exact.join("fingerprint").is_file() {
@@ -851,7 +899,7 @@ async fn prepare(repo: &Path, target: &Target, stage: &Path) -> Option<()> {
     } else {
         let names = spellings(repo, target).await?;
         let mut nearest: Option<(usize, PathBuf, String)> = None;
-        for (base, path) in shelf_entries(&target.shelf()).ok()? {
+        for (base, path) in shelf_entries_most_recent_first(&target.shelf()).ok()? {
             let Some(count) = distance(repo, &base, target, &names).await else {
                 continue;
             };
@@ -881,25 +929,20 @@ async fn prepare(repo: &Path, target: &Target, stage: &Path) -> Option<()> {
         )
         .await?;
     }
-    // The index must describe exactly the target tree.
-    let written = private_git(repo, stage, &["write-tree"]).await?;
-    if written.trim_ascii_end() != target.tree.as_bytes() {
+    if !index_names_target_tree(repo, stage, target).await? {
         return None;
     }
     touch(&[&entry, &target.shelf(), &target.repository]);
     Some(())
 }
 
-/// Hooks `git worktree add` runs during its checkout that [`publish`] cannot
-/// replay. githooks(5): reference-transaction runs for every reference
-/// update, possibly several times, and reads the updates on standard input;
-/// which updates a checkout makes is not documented.
+async fn index_names_target_tree(repo: &Path, stage: &Path, target: &Target) -> Option<bool> {
+    let written = private_git(repo, stage, &["write-tree"]).await?;
+    Some(written.trim_ascii_end() == target.tree.as_bytes())
+}
+
 const UNREPLAYABLE_HOOKS: [&str; 1] = ["reference-transaction"];
 
-/// Whether `git worktree add` of the target would run a hook reuse cannot
-/// replay. Hooks only run in trusted workspaces. A relative core.hooksPath is
-/// resolved in the worktree the hook runs in (git-config(1)), so for a new
-/// worktree its hooks are files of the target tree.
 async fn runs_unreplayable_hook(repo: &Path, target: &Target) -> Option<bool> {
     if !crate::workspace_trust::is_trusted(repo) {
         return Some(false);
@@ -952,14 +995,17 @@ async fn runs_unreplayable_hook(repo: &Path, target: &Target) -> Option<bool> {
     .await
     .ok()?;
     let folder = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim_end_matches('\n'));
-    // Git ignores hooks without the executable bit (githooks(5)).
-    Some(UNREPLAYABLE_HOOKS.iter().any(|hook| {
-        fs::metadata(folder.join(hook)).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
-    }))
+    Some(
+        UNREPLAYABLE_HOOKS
+            .iter()
+            .any(|hook| is_executable_file(&folder.join(hook))),
+    )
 }
 
-/// Run a hook in the published worktree as `git worktree add` would. Only
-/// trusted workspaces run hooks at all.
+fn is_executable_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
+}
+
 async fn run_hook(dest: &Path, hook: &str, args: &[&str]) -> Result<(), GitError> {
     let mut all = vec!["hook", "run", "--ignore-missing", hook, "--"];
     all.extend_from_slice(args);
@@ -974,10 +1020,6 @@ async fn run_hook(dest: &Path, hook: &str, args: &[&str]) -> Result<(), GitError
     }
 }
 
-/// Register the worktree in a private folder beside `dest`, swap the prepared
-/// files in, and move it to `dest`. Git only learns of `dest` once it is
-/// complete. On any failure the registration is removed and Git checks out
-/// `dest` itself.
 async fn publish(
     store: &Store,
     repo: &Path,
@@ -1001,7 +1043,6 @@ async fn publish(
         .ok_or_else(|| GitError::Failed("The worktree path is not valid text.".into()))?;
     register_checkout(repo, registered, new_branch, start, true).await?;
     let finish = async {
-        // The branch, config or umask may have changed since `prepare`.
         if describe(store, &registration, "HEAD").await.as_ref() != Some(target) {
             return Err(GitError::Failed(
                 "The checkout settings or starting commit changed.".into(),
@@ -1013,28 +1054,15 @@ async fn publish(
         )
         .await
         .ok_or_else(|| GitError::Failed("The Git index path is unavailable.".into()))?;
-        // Swap whole folders so every file keeps the inode and ctime the
-        // prepared index records. Both paths are private to this operation.
         let files = stage.join("files");
         fs::copy(registration.join(".git"), files.join(".git"))?;
-        let from =
-            std::ffi::CString::new(files.as_os_str().as_bytes()).map_err(io::Error::other)?;
-        let to = std::ffi::CString::new(registration.as_os_str().as_bytes())
-            .map_err(io::Error::other)?;
-        // SAFETY: both NUL-terminated paths outlive the call.
-        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        // The Git directory can be on another volume than the worktree.
+        swap_folders(&files, &registration)?;
         fs::copy(stage.join("index"), index)?;
         if dest.symlink_metadata().is_ok() {
             return Err(GitError::Failed(
                 "The worktree folder already exists.".to_owned(),
             ));
         }
-        // Name the parent: Git moves into an existing folder by appending the
-        // source name, so a folder created at `dest` meanwhile makes the move
-        // fail instead of nesting.
         let moved = git(
             repo,
             &[
@@ -1058,7 +1086,6 @@ async fn publish(
         if !removed.success() || dest.symlink_metadata().is_ok() {
             return Err(error);
         }
-        // The registration created the branch, so check it out by name.
         tracing::debug!(%error, "Checking out the worktree with Git");
         return register_checkout(
             repo,
@@ -1075,8 +1102,6 @@ async fn publish(
     let head = text(dest, &["rev-parse", "HEAD"])
         .await
         .ok_or_else(|| GitError::Failed("Git HEAD is unavailable.".into()))?;
-    // A failing post-index-change does not fail `git worktree add`; a
-    // failing post-checkout does, and the worktree stays.
     if let Err(error) = run_hook(dest, "post-index-change", &["1", "0"]).await {
         tracing::debug!(%error, "post-index-change failed");
     }
@@ -1086,6 +1111,16 @@ async fn publish(
         &[&"0".repeat(head.len()), &head, "1"],
     )
     .await
+}
+
+fn swap_folders(from: &Path, to: &Path) -> io::Result<()> {
+    let from = std::ffi::CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let to = std::ffi::CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    // SAFETY: both NUL-terminated paths outlive the call.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 async fn use_copy(
@@ -1139,8 +1174,6 @@ async fn use_copy(
     Ok(true)
 }
 
-/// Create the worktree at `dest` from a stored copy. `Ok(false)` means no
-/// copy could serve it and nothing was created.
 pub(super) async fn try_checkout(
     repo: &Path,
     dest: &Path,

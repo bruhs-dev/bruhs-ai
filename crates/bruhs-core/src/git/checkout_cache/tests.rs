@@ -1,5 +1,3 @@
-//! Every reuse test compares against what Git writes itself: a reused
-//! worktree must equal `git worktree add`, or the cache must step aside.
 use super::*;
 use crate::git::tests::Repo;
 use std::collections::BTreeMap;
@@ -12,8 +10,6 @@ fn test_store(dir: &Path) -> Store {
     }
 }
 
-/// Kind, permission bits and contents (or link target) of every path under
-/// a worktree, its `.git` file excepted.
 type Snapshot = BTreeMap<Vec<u8>, (char, u32, Vec<u8>)>;
 
 fn snapshot(root: &Path) -> Snapshot {
@@ -50,16 +46,18 @@ fn snapshot(root: &Path) -> Snapshot {
     found
 }
 
-/// What `git worktree add -b <branch> <dest> <start>` writes, through the
-/// same Git runner Bruhs uses.
-async fn stock(project: &Path, dest: &Path, branch: &str, start: &str) -> Snapshot {
+async fn stock_git_worktree_add(
+    project: &Path,
+    dest: &Path,
+    branch: &str,
+    start: &str,
+) -> Snapshot {
     register_checkout(project, dest.to_str().unwrap(), Some(branch), start, false)
         .await
         .unwrap();
     snapshot(dest)
 }
 
-/// Store a copy of the project's current HEAD.
 async fn store_head(project: &Path, store: &Store) -> bool {
     let epoch = store.epoch().unwrap();
     store_copy(store.clone(), epoch, project.to_owned())
@@ -67,8 +65,6 @@ async fn store_head(project: &Path, store: &Store) -> bool {
         .is_some()
 }
 
-/// Create `dest` from a copy, or with Git when no copy serves it. Returns
-/// whether a copy was used.
 async fn reuse_or_git(
     store: &Store,
     project: &Path,
@@ -88,9 +84,7 @@ async fn reuse_or_git(
     used
 }
 
-async fn trusts_every_file(dest: &Path) -> bool {
-    // diff-files compares stat data and reads no contents: it only passes
-    // when the index already describes the cloned files.
+async fn index_stat_data_matches_every_file(dest: &Path) -> bool {
     GitCommand::new(dest, &["diff-files", "--quiet"])
         .run()
         .await
@@ -109,10 +103,7 @@ fn commit_path(repo: &Repo, path: &str, blob: &str) {
     ]);
 }
 
-/// Run the named test alone in a child process with its own home folder,
-/// for state that is global to a process (trust, the umask). Returns true
-/// inside that child.
-fn isolated(name: &str) -> bool {
+fn running_alone_in_child_process_with_own_home(name: &str) -> bool {
     if std::env::var_os("BRUHS_WORKTREE_REUSE_CHILD").is_some() {
         return true;
     }
@@ -205,8 +196,8 @@ fn checkout_cache_deletes_earlier_copies_without_following_links() {
         "an earlier release may still be deleting it"
     );
     assert!(cache.join("unrelated/file").is_file());
-    // A symlink in place of the folder is removed, not followed.
-    symlink(&precious, cache.join(EARLIER_COPIES)).unwrap();
+    let symlink_in_place_of_earlier_copies = cache.join(EARLIER_COPIES);
+    symlink(&precious, &symlink_in_place_of_earlier_copies).unwrap();
     forget_earlier_copies(&cache).unwrap();
     assert!(cache.join(EARLIER_COPIES).symlink_metadata().is_err());
     assert!(precious.join("file").is_file());
@@ -257,11 +248,11 @@ async fn checkout_cache_reuse_writes_what_git_writes() {
     let dir = bruhs_os::temp::tempdir().unwrap();
     let store = test_store(dir.path());
     assert!(store_head(project, &store).await);
-    let want = stock(project, &dir.path().join("stock"), "stock", "main").await;
+    let want = stock_git_worktree_add(project, &dir.path().join("stock"), "stock", "main").await;
     let dest = dir.path().join("reused");
     assert!(reuse_or_git(&store, project, &dest, "reused", "main").await);
     assert_eq!(snapshot(&dest), want);
-    assert!(trusts_every_file(&dest).await);
+    assert!(index_stat_data_matches_every_file(&dest).await);
     assert_eq!(
         text(&dest, &["branch", "--show-current"]).await.as_deref(),
         Some("reused")
@@ -270,8 +261,8 @@ async fn checkout_cache_reuse_writes_what_git_writes() {
         text(&dest, &["status", "--porcelain"]).await.as_deref(),
         Some("")
     );
-    // Edits stay in the worktree they were made in.
-    fs::write(dest.join("README.md"), "only here").unwrap();
+    let edit_kept_in_first_worktree = "only here";
+    fs::write(dest.join("README.md"), edit_kept_in_first_worktree).unwrap();
     let second = dir.path().join("second");
     assert!(reuse_or_git(&store, project, &second, "second", "main").await);
     assert_eq!(
@@ -296,13 +287,13 @@ async fn checkout_cache_updates_a_near_copy_to_the_target_tree() {
     repo.git(&["add", "."]);
     repo.git(&["commit", "-qm", "advance"]);
     repo.git(&["branch", "existing"]);
-    let want = stock(project, &dir.path().join("stock"), "stock", "main").await;
+    let want = stock_git_worktree_add(project, &dir.path().join("stock"), "stock", "main").await;
     let dest = dir.path().join("reused");
     assert!(use_copy(&store, project, &dest, None, "existing")
         .await
         .unwrap());
     assert_eq!(snapshot(&dest), want);
-    assert!(trusts_every_file(&dest).await);
+    assert!(index_stat_data_matches_every_file(&dest).await);
     assert_eq!(
         text(&dest, &["rev-parse", "HEAD"]).await,
         text(project, &["rev-parse", "main"]).await
@@ -324,13 +315,11 @@ async fn checkout_cache_private_build_leaves_submodules_unpopulated() {
         "sub",
     ]);
     repo.git(&["commit", "-qm", "submodule"]);
-    // git-config(1): read-tree follows submodule.recurse; worktree add does
-    // not populate submodules.
     repo.git(&["config", "submodule.recurse", "true"]);
     let dir = bruhs_os::temp::tempdir().unwrap();
     let store = test_store(dir.path());
     assert!(store_head(project, &store).await);
-    let want = stock(project, &dir.path().join("stock"), "stock", "main").await;
+    let want = stock_git_worktree_add(project, &dir.path().join("stock"), "stock", "main").await;
     assert!(fs::read_dir(dir.path().join("stock/sub"))
         .unwrap()
         .next()
@@ -350,7 +339,7 @@ async fn checkout_cache_refuses_names_apfs_would_merge() {
     let dir = bruhs_os::temp::tempdir().unwrap();
     let store = test_store(dir.path());
     assert!(!store_head(project, &store).await, "nothing stored");
-    let want = stock(project, &dir.path().join("stock"), "stock", "main").await;
+    let want = stock_git_worktree_add(project, &dir.path().join("stock"), "stock", "main").await;
     let dest = dir.path().join("reused");
     assert!(!reuse_or_git(&store, project, &dest, "reused", "main").await);
     assert_eq!(snapshot(&dest), want);
@@ -381,7 +370,8 @@ async fn checkout_cache_lets_git_write_a_spelling_change() {
         ]);
         commit_path(&repo, after, blob.trim());
         repo.git(&["commit", "-qm", "after"]);
-        let want = stock(project, &dir.path().join("stock"), "stock", "main").await;
+        let want =
+            stock_git_worktree_add(project, &dir.path().join("stock"), "stock", "main").await;
         assert!(want.contains_key(after.as_bytes()), "{after:?}");
         let dest = dir.path().join("reused");
         assert!(
@@ -406,7 +396,7 @@ async fn checkout_cache_never_bases_an_update_on_changed_attributes() {
     fs::write(project.join(".gitattributes"), "*.txt eol=crlf\n").unwrap();
     repo.git(&["add", ".gitattributes"]);
     repo.git(&["commit", "-qm", "crlf"]);
-    let want = stock(project, &dir.path().join("stock"), "stock", "main").await;
+    let want = stock_git_worktree_add(project, &dir.path().join("stock"), "stock", "main").await;
     assert_eq!(want[b"notes.txt".as_slice()].2, b"a\r\nb\r\n");
     let dest = dir.path().join("reused");
     assert!(!reuse_or_git(&store, project, &dest, "reused", "main").await);
@@ -415,7 +405,6 @@ async fn checkout_cache_never_bases_an_update_on_changed_attributes() {
 
 #[tokio::test]
 async fn checkout_cache_serves_filters_only_when_no_program_runs() {
-    // (driver config, reused)
     for (config, reused) in [
         (&[("filter.lint.clean", "cat")][..], true),
         (&[][..], true),
@@ -539,7 +528,6 @@ async fn checkout_cache_untrusted_reuse_runs_no_hooks() {
     assert!(!marker.exists());
 }
 
-/// Every hook githooks(5) lists, each logging its name, folder and arguments.
 const ALL_HOOKS: [&str; 28] = [
     "applypatch-msg",
     "pre-applypatch",
@@ -573,7 +561,9 @@ const ALL_HOOKS: [&str; 28] = [
 
 #[tokio::test]
 async fn checkout_cache_runs_hooks_like_git_worktree_add() {
-    if !isolated("git::checkout_cache::tests::checkout_cache_runs_hooks_like_git_worktree_add") {
+    if !running_alone_in_child_process_with_own_home(
+        "git::checkout_cache::tests::checkout_cache_runs_hooks_like_git_worktree_add",
+    ) {
         return;
     }
     let repo = Repo::new();
@@ -594,22 +584,20 @@ async fn checkout_cache_runs_hooks_like_git_worktree_add() {
     assert!(store_head(project, &store).await);
     assert!(!log.exists(), "building a copy runs no hooks");
     let dest = dir.path().join("first");
-    // reference-transaction runs during the checkout with updates reuse
-    // cannot replay, so Git checks out.
-    assert!(!use_copy(&store, project, &dest, Some("same"), "main")
-        .await
-        .unwrap());
+    let reused_despite_reference_transaction_hook =
+        use_copy(&store, project, &dest, Some("same"), "main")
+            .await
+            .unwrap();
+    assert!(!reused_despite_reference_transaction_hook);
     assert!(!dest.exists() && !log.exists());
-    stock(project, &dest, "same", "main").await;
+    stock_git_worktree_add(project, &dest, "same", "main").await;
     let want = fs::read_to_string(&log).unwrap();
     assert!(want.contains("post-index-change first 1 0"), "{want}");
-    // Without it, the hooks that run and their order and arguments match a
-    // stock checkout into the same folder name on the same new branch.
     fs::remove_file(hooks.join("reference-transaction")).unwrap();
     repo.git(&["worktree", "remove", "--force", dest.to_str().unwrap()]);
     repo.git(&["branch", "-D", "same"]);
     fs::remove_file(&log).unwrap();
-    stock(project, &dest, "same", "main").await;
+    stock_git_worktree_add(project, &dest, "same", "main").await;
     let want = fs::read_to_string(&log).unwrap();
     repo.git(&["worktree", "remove", "--force", dest.to_str().unwrap()]);
     repo.git(&["branch", "-D", "same"]);
@@ -622,7 +610,7 @@ async fn checkout_cache_runs_hooks_like_git_worktree_add() {
 
 #[tokio::test]
 async fn checkout_cache_hook_failures_end_like_git_worktree_add() {
-    if !isolated(
+    if !running_alone_in_child_process_with_own_home(
         "git::checkout_cache::tests::checkout_cache_hook_failures_end_like_git_worktree_add",
     ) {
         return;
@@ -634,12 +622,11 @@ async fn checkout_cache_hook_failures_end_like_git_worktree_add() {
     let store = test_store(dir.path());
     assert!(store_head(project, &store).await);
     let hooks = project.join(".git/hooks");
-    let fail = |name: &str, code: u8| {
+    let install_failing_hook = |name: &str, code: u8| {
         fs::write(hooks.join(name), format!("#!/bin/sh\nexit {code}\n")).unwrap();
         fs::set_permissions(hooks.join(name), fs::Permissions::from_mode(0o755)).unwrap();
     };
-    // A failing post-index-change does not fail the checkout.
-    fail("post-index-change", 3);
+    install_failing_hook("post-index-change", 3);
     let stock_dest = dir.path().join("stock-index");
     register_checkout(
         project,
@@ -656,9 +643,8 @@ async fn checkout_cache_hook_failures_end_like_git_worktree_add() {
             .await
             .unwrap()
     );
-    // A failing post-checkout fails it, and the worktree stays.
     fs::remove_file(hooks.join("post-index-change")).unwrap();
-    fail("post-checkout", 4);
+    install_failing_hook("post-checkout", 4);
     let stock_dest = dir.path().join("stock-checkout");
     assert!(register_checkout(
         project,
@@ -681,7 +667,7 @@ async fn checkout_cache_hook_failures_end_like_git_worktree_add() {
 
 #[tokio::test]
 async fn checkout_cache_reads_relative_hook_folders_from_the_target_tree() {
-    if !isolated(
+    if !running_alone_in_child_process_with_own_home(
         "git::checkout_cache::tests::checkout_cache_reads_relative_hook_folders_from_the_target_tree",
     ) {
         return;
@@ -734,7 +720,9 @@ async fn checkout_cache_reads_relative_hook_folders_from_the_target_tree() {
 
 #[tokio::test]
 async fn checkout_cache_follows_the_umask() {
-    if !isolated("git::checkout_cache::tests::checkout_cache_follows_the_umask") {
+    if !running_alone_in_child_process_with_own_home(
+        "git::checkout_cache::tests::checkout_cache_follows_the_umask",
+    ) {
         return;
     }
     let repo = Repo::new();
@@ -745,12 +733,11 @@ async fn checkout_cache_follows_the_umask() {
     // SAFETY: umask(2) takes a plain mode and cannot fail. This process runs
     // only this test.
     unsafe { libc::umask(0o077) };
-    let want = stock(project, &dir.path().join("stock"), "stock", "main").await;
+    let want = stock_git_worktree_add(project, &dir.path().join("stock"), "stock", "main").await;
     assert_eq!(want[b"README.md".as_slice()].1, 0o600);
     let dest = dir.path().join("reused");
     reuse_or_git(&store, project, &dest, "reused", "main").await;
     assert_eq!(snapshot(&dest), want);
-    // A copy stored under this umask serves it.
     assert!(store_head(&dest, &store).await);
     let again = dir.path().join("again");
     assert!(reuse_or_git(&store, project, &again, "again", "main").await);
@@ -759,7 +746,7 @@ async fn checkout_cache_follows_the_umask() {
 
 #[tokio::test]
 async fn checkout_cache_serves_the_next_worktree_after_a_checkout() {
-    if !isolated(
+    if !running_alone_in_child_process_with_own_home(
         "git::checkout_cache::tests::checkout_cache_serves_the_next_worktree_after_a_checkout",
     ) {
         return;
@@ -787,7 +774,7 @@ async fn checkout_cache_serves_the_next_worktree_after_a_checkout() {
         .await
         .unwrap());
     assert_eq!(snapshot(&second), snapshot(&first));
-    assert!(trusts_every_file(&second).await);
+    assert!(index_stat_data_matches_every_file(&second).await);
     set_enabled(false).await.unwrap();
     assert!(!enabled() && !store.copies.exists());
     assert!(second.join("README.md").is_file());

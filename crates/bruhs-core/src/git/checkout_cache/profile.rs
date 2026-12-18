@@ -1,90 +1,56 @@
-//! The checkout profile: everything outside the tree that decides which bytes,
-//! names and permissions `git worktree add` writes, reduced to one digest.
-//! The module documentation of `checkout_cache` lists each input and the
-//! manual page it comes from.
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use unicode_normalization::UnicodeNormalization;
 
-/// Contents of one attributes file outside the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum AttributesFile {
     Missing,
     Present(Vec<u8>),
 }
 
-/// What the profile digest is computed from. Built by `describe` from Git and
-/// the process, and directly by tests.
 #[derive(Debug, Clone)]
 pub(super) struct Inputs {
-    /// `git version` output: built-in conversions such as `text=auto`
-    /// detection belong to the Git build.
     pub git_version: Vec<u8>,
-    /// Permission bits the process umask removes from new files.
     pub creation_mask: u32,
-    /// Raw `git config --null --list` output in effective order.
     pub config: Vec<u8>,
-    /// `$GIT_DIR/info/attributes`, then the global and system files.
     pub attributes: Vec<(PathBuf, AttributesFile)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Profile {
     pub digest: String,
-    /// Filter drivers whose checkout output comes from a program, or that
-    /// make a missing program an error. A tree path naming one of these
-    /// is never served from the cache.
     pub active_filters: BTreeSet<Vec<u8>>,
 }
 
-/// Config keys that change what a checkout writes, as Git prints them (section
-/// and variable lowercase). Families are matched in [`shapes_checkout`].
 const CHECKOUT_KEYS: &[&str] = &[
-    // gitattributes(5) "eol": line endings when `eol` is unspecified.
     "core.autocrlf",
     "core.eol",
-    // git-config(1): checks conversions that modify work tree files.
     "core.safecrlf",
-    // git-config(1): symlinks become plain files when false.
     "core.symlinks",
-    // git-config(1): whether the executable bit is honored.
     "core.filemode",
-    // git-config(1): path spelling workarounds and refused paths.
     "core.ignorecase",
     "core.precomposeunicode",
     "core.protecthfs",
     "core.protectntfs",
-    // git-config(1): modes of files Git creates.
     "core.sharedrepository",
-    // gitattributes(5): location of the global attributes file.
     "core.attributesfile",
-    // git-sparse-checkout(1), git-worktree(1): refused when set, kept in the
-    // digest so a change is never missed.
     "core.sparsecheckout",
     "core.sparsecheckoutcone",
     "core.worktree",
     "attr.tree",
-    // git-config(1): repository format version that `extensions.*` needs.
     "core.repositoryformatversion",
 ];
 
 fn shapes_checkout(key: &[u8]) -> bool {
     let Ok(key) = std::str::from_utf8(key) else {
-        // Section and variable names are ASCII. Only a subsection, as in a
-        // filter driver name, can hold other bytes.
         return filter_variable(key).is_some();
     };
     CHECKOUT_KEYS.contains(&key)
-        // git-config(1) "extensions.*": the object format and per worktree
-        // config change the index and which config a new worktree reads.
         || key.starts_with("extensions.")
         || filter_variable(key.as_bytes()).is_some()
 }
 
-/// The driver and variable of `filter.<driver>.smudge`, `.process` or
-/// `.required`. The clean command only runs on check in (gitattributes(5)
-/// "filter"), so it does not shape a checkout.
 fn filter_variable(key: &[u8]) -> Option<(&[u8], &[u8])> {
     let rest = key.strip_prefix(b"filter.")?;
     let dot = rest.iter().rposition(|&b| b == b'.')?;
@@ -93,8 +59,6 @@ fn filter_variable(key: &[u8]) -> Option<(&[u8], &[u8])> {
         .then_some((driver, variable))
 }
 
-/// Boolean spellings from git-config(1) "Values": case insensitive, and a
-/// variable without `= value` is true. Anything else is unknown.
 pub(super) fn git_bool(value: Option<&[u8]>) -> Option<bool> {
     let Some(value) = value else {
         return Some(true);
@@ -107,9 +71,7 @@ pub(super) fn git_bool(value: Option<&[u8]>) -> Option<bool> {
     }
 }
 
-/// Entries of `git config --null --list`: `key\nvalue\0`, or `key\0` for a
-/// variable defined without a value (git-config(1) `--null`).
-fn entries(list: &[u8]) -> impl Iterator<Item = (&[u8], Option<&[u8]>)> {
+fn config_null_list_entries(list: &[u8]) -> impl Iterator<Item = (&[u8], Option<&[u8]>)> {
     list.split(|&b| b == 0)
         .filter(|entry| !entry.is_empty())
         .map(|entry| match entry.iter().position(|&b| b == b'\n') {
@@ -123,32 +85,22 @@ fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update(bytes);
 }
 
-/// The profile of a checkout environment, or `None` when Git would write
-/// something the cache cannot reproduce.
 pub(super) fn profile(inputs: &Inputs) -> Option<Profile> {
     let mut chosen = Vec::new();
     let mut last: BTreeMap<&[u8], Option<&[u8]>> = BTreeMap::new();
-    for (key, value) in entries(&inputs.config) {
+    for (key, value) in config_null_list_entries(&inputs.config) {
         if shapes_checkout(key) {
             chosen.push((key, value));
             last.insert(key, value);
         }
     }
     let effective = |key: &str| last.get(key.as_bytes()).copied();
-    // git-sparse-checkout(1): skip-worktree entries are left out of the work
-    // tree, and git-worktree(1) lets new worktrees share that setting.
     if effective("core.sparsecheckout").is_some_and(|v| git_bool(v) != Some(false)) {
         return None;
     }
-    // git-worktree(1): core.worktree should never be shared. When it is, the
-    // files would not land in the new worktree at all.
-    // git-config(1) attr.tree: attributes come from a tree that
-    // `check-attr --source` cannot model.
     if effective("core.worktree").is_some() || effective("attr.tree").is_some() {
         return None;
     }
-    // gitformat-index(5): object names and the checksum are SHA-1 sized only
-    // in SHA-1 repositories. The index rewriter handles those.
     if effective("extensions.objectformat")
         .is_some_and(|v| !v.is_some_and(|v| v.eq_ignore_ascii_case(b"sha1")))
     {
@@ -161,10 +113,7 @@ pub(super) fn profile(inputs: &Inputs) -> Option<Profile> {
         };
         let state = drivers.entry(driver).or_default();
         match variable {
-            // gitattributes(5): an empty or missing command passes content
-            // through, and so does a missing driver.
             b"smudge" | b"process" => state.0 |= value.is_some_and(|v| !v.is_empty()),
-            // A required driver without a program is an error in Git.
             _ => state.1 |= git_bool(*value) != Some(false),
         }
     }
@@ -209,11 +158,6 @@ pub(super) fn profile(inputs: &Inputs) -> Option<Profile> {
     })
 }
 
-/// A spelling key at least as coarse as APFS name matching. APFS volumes
-/// compare names without regard to Unicode normalization, and the default
-/// variant also without regard to case. Compatibility decomposition and a
-/// round trip through upper case fold more than APFS does (`ß` and `ss`, the
-/// Kelvin sign and `k`), which only costs a cache miss.
 pub(super) fn fold(path: &str) -> String {
     let decomposed: String = path.nfkd().collect();
     decomposed
@@ -223,8 +167,6 @@ pub(super) fn fold(path: &str) -> String {
         .collect::<String>()
 }
 
-/// Whether a changed path is an attributes file: its last component folds
-/// to `.gitattributes`, since APFS opens it under any spelling.
 pub(super) fn is_attributes_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     fold(name) == ".gitattributes"
