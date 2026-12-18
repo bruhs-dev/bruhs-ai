@@ -2,8 +2,10 @@
 //! and bruhs-desktop (in process); the pure rules are in
 //! [`bruhs_models::updates`].
 //!
-//! - A provider check runs `<cli> --version`, reads which installer owns the
-//!   binary, and (when checks are on) asks that installer's source for the
+//! - A provider check runs `<cli> --version`, finds which installer owns the
+//!   binary (asking the installers on `PATH` which directories are theirs,
+//!   and mise which tool is behind a shim, before falling back to
+//!   documented layouts), and (when checks are on) asks that installer's source for the
 //!   latest version: Claude's release channel for its native installer,
 //!   Homebrew, mise or pnpm for theirs, otherwise the `npm` on `PATH` (its
 //!   registry and proxy settings apply), and the public registry only when
@@ -26,10 +28,12 @@ use std::time::Duration;
 use bruhs_models::agent::AgentProvider;
 use bruhs_models::time::EpochMs;
 use bruhs_models::updates::{
-    app_update_command, binary_name, detect_install, last_output_line, manual_hint, npm_package,
-    parse_ls_remote_head, provider_cli_label, update_command, AppUpdate, AppUpdateState,
-    CommandContext, Install, InstallManager, ProviderRun, ProviderUpdate, ProviderUpdateState,
-    RunOutcome, RunPhase, UpdatesReport, Version, RUN_OUTPUT_LIMIT, UPDATE_TIMEOUT_MS,
+    already_current_message, app_update_command, binary_name, classify_install,
+    installer_failed_message, installer_timed_out_message, last_output_line, manual_hint,
+    npm_package, output_tail, parse_ls_remote_head, provider_cli_label, unchanged_message,
+    update_command, updated_message, AppUpdate, AppUpdateState, CommandContext, Install,
+    InstallManager, InstallProbe, OwnedDir, ProviderRun, ProviderUpdate, ProviderUpdateState,
+    Reach, RunOutcome, RunPhase, UpdatesReport, Version, RUN_OUTPUT_BYTES, UPDATE_TIMEOUT_MS,
 };
 use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex;
@@ -216,16 +220,39 @@ async fn check_provider_on(
     let Some(on_path) = find_on_path(binary_name(provider), path) else {
         return update.settle();
     };
-    let resolved = std::fs::canonicalize(&on_path).unwrap_or_else(|_| on_path.clone());
+    let mut resolved = std::fs::canonicalize(&on_path).unwrap_or_else(|_| on_path.clone());
+    // A mise shim is a link to mise itself; mise says what it would run.
+    let mut mise_tool = None;
+    if resolved.file_name().is_some_and(|name| name == "mise") {
+        if let Some((tool, real)) = mise_which(binary_name(provider), path).await {
+            resolved = std::fs::canonicalize(&real).unwrap_or(real);
+            mise_tool = Some(tool);
+        }
+    }
     let resolved_text = resolved.to_string_lossy().into_owned();
-    let mut install = detect_install(provider, &on_path.to_string_lossy(), &resolved_text);
+    let on_path_text = on_path.to_string_lossy().into_owned();
+    let owned = owned_dirs(path).await;
+    let mut install = classify_install(
+        provider,
+        &InstallProbe {
+            on_path: &on_path_text,
+            resolved: &resolved_text,
+            mise_tool: mise_tool.as_deref(),
+            owned: &owned,
+        },
+    );
     if install.manager == InstallManager::Mise {
-        install.tracks_latest = mise_tracks_latest(&install.package, path).await;
+        install.mise_request = mise_request(&install.package, path).await;
     }
     update.binary_path = Some(resolved_text.clone());
 
     let mut errors = Vec::new();
-    match query(&on_path, &["--version"], None, &[]).await {
+    let version_from = if mise_tool.is_some() {
+        &resolved
+    } else {
+        &on_path
+    };
+    match query(version_from, &["--version"], None, &[]).await {
         Ok(ran) => match Version::find(&ran.stdout).or_else(|| Version::find(&ran.stderr)) {
             Some(version) => update.installed = Some(version.to_string()),
             None => errors.push(format!(
@@ -236,29 +263,23 @@ async fn check_provider_on(
         },
         Err(error) => errors.push(format!("{error}.")),
     }
-    let mut pnpm_version = None;
     if online {
         match latest_version(provider, &install, path).await {
             Ok(version) => update.latest = Some(version),
             Err(error) => errors.push(error),
         }
-        if install.manager == InstallManager::Pnpm {
-            if let Some(pnpm) = find_on_path("pnpm", path) {
-                pnpm_version = query(&pnpm, &["--version"], None, &[])
-                    .await
-                    .ok()
-                    .map(|ran| ran.stdout.trim().to_string());
-            }
-        }
     }
+    let pnpm_allow_build =
+        install.manager == InstallManager::Pnpm && pnpm_add_allows_build(path).await;
     let context = CommandContext {
-        resolved: &resolved_text,
+        on_path: &on_path_text,
         latest: update.latest.as_deref(),
-        pnpm_version: pnpm_version.as_deref(),
+        pnpm_allow_build,
     };
     update.update_command = update_command(&install, &context);
     if update.update_command.is_none() {
         update.manual_hint = Some(manual_hint(
+            provider,
             &install,
             update.latest.as_deref(),
             &resolved_text,
@@ -271,24 +292,124 @@ async fn check_provider_on(
     update.settle()
 }
 
-/// Whether mise's active `tool` was requested as `latest`, which is the
-/// only case `mise upgrade` moves.
-async fn mise_tracks_latest(tool: &str, path: Option<&OsString>) -> bool {
-    let Some(mise) = find_on_path("mise", path) else {
+/// The tool behind a mise shim and the file it runs: `mise which
+/// --plugin <bin>` and `mise which <bin>`
+/// (<https://mise.jdx.dev/cli/which.html>).
+async fn mise_which(bin: &str, path: Option<&OsString>) -> Option<(String, PathBuf)> {
+    let mise = find_on_path("mise", path)?;
+    let plugin_args = ["which", "--plugin", bin];
+    let which_args = ["which", bin];
+    let (tool, real) = tokio::join!(
+        query(&mise, &plugin_args, None, &[]),
+        query(&mise, &which_args, None, &[]),
+    );
+    let answer = |ran: Result<Ran, RunError>| {
+        ran.ok()
+            .filter(|ran| ran.ok)
+            .map(|ran| first_line(&ran.stdout).to_string())
+            .filter(|line| !line.is_empty())
+    };
+    Some((answer(tool)?, PathBuf::from(answer(real)?)))
+}
+
+/// The version mise's config asks for `tool` (`latest`, `0.179`), from the
+/// active row of `mise ls --json <tool>`.
+async fn mise_request(tool: &str, path: Option<&OsString>) -> Option<String> {
+    let mise = find_on_path("mise", path)?;
+    let ran = query(&mise, &["ls", "--json", tool], None, &[])
+        .await
+        .ok()?;
+    let rows: serde_json::Value = serde_json::from_str(&ran.stdout).ok()?;
+    rows.as_array()?
+        .iter()
+        .find(|row| row["active"].as_bool() == Some(true))
+        .and_then(|row| row["requested_version"].as_str())
+        .map(String::from)
+}
+
+/// Whether this pnpm's `add` takes `--allow-build`. pnpm documents no
+/// release for it on `add`, so Bruhs reads pnpm's own help.
+async fn pnpm_add_allows_build(path: Option<&OsString>) -> bool {
+    let Some(pnpm) = find_on_path("pnpm", path) else {
         return false;
     };
-    let Ok(ran) = query(&mise, &["ls", "--json", tool], None, &[]).await else {
-        return false;
+    query(&pnpm, &["add", "--help"], None, &[])
+        .await
+        .is_ok_and(|ran| ran.stdout.contains("--allow-build"))
+}
+
+/// The global directories the installers on `PATH` name as their own:
+/// - `npm prefix -g`: packages in `{prefix}/lib/node_modules`, or
+///   `{prefix}/node_modules` with `.cmd` bins in `{prefix}` on Windows
+///   (<https://docs.npmjs.com/cli/v11/configuring-npm/folders>);
+/// - `pnpm root -g` and `pnpm bin -g` (<https://pnpm.io/cli/root>);
+/// - `yarn global dir` (<https://classic.yarnpkg.com/en/docs/cli/global>);
+/// - `brew --prefix`, with `Cellar` and `Caskroom` inside it
+///   (<https://docs.brew.sh/Manpage>).
+///
+/// Each answers in well under a second; they run together. Installers that
+/// are missing or fail are left to the documented layouts.
+async fn owned_dirs(path: Option<&OsString>) -> Vec<OwnedDir> {
+    let ask = |program: &'static str, args: &'static [&'static str]| async move {
+        let program = find_on_path(program, path)?;
+        let ran = query(&program, args, None, &[("NO_UPDATE_NOTIFIER", "1")])
+            .await
+            .ok()
+            .filter(|ran| ran.ok)?;
+        let line = first_line(&ran.stdout);
+        let dir = PathBuf::from(line);
+        (!line.is_empty() && dir.is_absolute()).then_some(dir)
     };
-    let Ok(rows) = serde_json::from_str::<serde_json::Value>(&ran.stdout) else {
-        return false;
+    let (npm, pnpm_root, pnpm_bin, yarn, brew) = tokio::join!(
+        ask("npm", &["prefix", "-g"]),
+        ask("pnpm", &["root", "-g"]),
+        ask("pnpm", &["bin", "-g"]),
+        ask("yarn", &["global", "dir"]),
+        ask("brew", &["--prefix"]),
+    );
+    let mut owned = Vec::new();
+    let mut claim = |manager, dir: PathBuf, reach| {
+        let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+        owned.push(OwnedDir {
+            manager,
+            dir: dir.to_string_lossy().into_owned(),
+            reach,
+        });
     };
-    rows.as_array().is_some_and(|rows| {
-        rows.iter().any(|row| {
-            row["active"].as_bool() == Some(true)
-                && row["requested_version"].as_str() == Some("latest")
-        })
-    })
+    if let Some(prefix) = npm {
+        if cfg!(windows) {
+            claim(
+                InstallManager::Npm,
+                prefix.join("node_modules"),
+                Reach::Tree,
+            );
+            claim(InstallManager::Npm, prefix, Reach::Bin);
+        } else {
+            claim(
+                InstallManager::Npm,
+                prefix.join("lib").join("node_modules"),
+                Reach::Tree,
+            );
+        }
+    }
+    if let Some(root) = pnpm_root {
+        claim(InstallManager::Pnpm, root, Reach::Tree);
+    }
+    if let Some(bin) = pnpm_bin {
+        claim(InstallManager::Pnpm, bin, Reach::Bin);
+    }
+    if let Some(dir) = yarn {
+        claim(InstallManager::Yarn, dir, Reach::Tree);
+    }
+    if let Some(prefix) = brew {
+        claim(InstallManager::Homebrew, prefix.join("Cellar"), Reach::Tree);
+        claim(
+            InstallManager::HomebrewCask,
+            prefix.join("Caskroom"),
+            Reach::Tree,
+        );
+    }
+    owned
 }
 
 /// The newest version `install`'s owner would install.
@@ -654,9 +775,9 @@ pub struct UpdateChecker {
 /// Why an update did not start.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StartError {
-    #[error("An update is already running for this provider.")]
+    #[error("This CLI is already updating.")]
     AlreadyRunning,
-    #[error("This runtime updates through its own installer.")]
+    #[error("Bruhs doesn't update this CLI. Use the installer it came with.")]
     UnmanagedProvider,
 }
 
@@ -776,7 +897,7 @@ impl UpdateChecker {
             let run = ProviderRun {
                 id: self.inner.next_run.fetch_add(1, Ordering::Relaxed),
                 provider,
-                phase: RunPhase::Checking,
+                phase: RunPhase::Preparing,
                 started_at: EpochMs::now(),
                 finished_at: None,
                 command: None,
@@ -810,7 +931,11 @@ impl UpdateChecker {
         let watcher = self.clone();
         tokio::spawn(async move {
             if drive.await.is_err() {
-                watcher.finish(id, RunOutcome::Failed, "The update stopped unexpectedly.");
+                watcher.finish(
+                    id,
+                    RunOutcome::Failed,
+                    "Bruhs lost track of this update. Check the version, then update again.",
+                );
             }
         });
         Ok(run)
@@ -830,7 +955,7 @@ impl UpdateChecker {
     fn finish(&self, id: u64, outcome: RunOutcome, message: impl Into<String>) {
         let message = message.into();
         self.edit(id, |run| {
-            run.phase = RunPhase::Done;
+            run.phase = RunPhase::Finished;
             run.outcome = Some(outcome);
             run.message = Some(message);
             run.finished_at = Some(EpochMs::now());
@@ -840,7 +965,10 @@ impl UpdateChecker {
     /// Why `update` needs no installer run, if it does not.
     fn nothing_to_run(update: &ProviderUpdate) -> Option<(RunOutcome, String)> {
         if update.state == ProviderUpdateState::UpToDate {
-            return Some((RunOutcome::AlreadyCurrent, "Already up to date.".into()));
+            return Some((
+                RunOutcome::AlreadyCurrent,
+                already_current_message(update.provider, update.installed.as_deref()),
+            ));
         }
         if update.update_command.is_none() || update.install.is_none() {
             let why = update
@@ -899,7 +1027,7 @@ impl UpdateChecker {
             Ok(guard) => guard,
             Err(_) => {
                 waited = true;
-                self.edit(id, |run| run.phase = RunPhase::Queued);
+                self.edit(id, |run| run.phase = RunPhase::Waiting);
                 queue.lock().await
             }
         };
@@ -916,7 +1044,7 @@ impl UpdateChecker {
 
         // 3. Whoever held the lock may have updated it already: check again.
         let before = if waited {
-            self.edit(id, |run| run.phase = RunPhase::Checking);
+            self.edit(id, |run| run.phase = RunPhase::Preparing);
             let again = check_provider_on(provider, path, true).await;
             self.edit(id, |run| {
                 run.from_version.clone_from(&again.installed);
@@ -939,7 +1067,7 @@ impl UpdateChecker {
         };
 
         // 4. Run it.
-        self.edit(id, |run| run.phase = RunPhase::Running);
+        self.edit(id, |run| run.phase = RunPhase::Installing);
         let Some((program, args)) = argv.split_first() else {
             self.finish(id, RunOutcome::Failed, "The update command is empty.");
             return;
@@ -971,20 +1099,22 @@ impl UpdateChecker {
         }
 
         // 5. Verify.
-        self.edit(id, |run| run.phase = RunPhase::Verifying);
+        self.edit(id, |run| run.phase = RunPhase::Confirming);
         let after = check_provider_on(provider, path, true).await;
         self.remember(&after).await;
         let moved = after.installed != before.installed;
         if !after.is_outdated() && (moved || after.state == ProviderUpdateState::UpToDate) {
             self.edit(id, |run| run.to_version.clone_from(&after.installed));
-            self.finish(id, RunOutcome::Updated, "Provider updated.");
+            let reached = after.installed.as_deref().unwrap_or("the newest version");
+            self.finish(id, RunOutcome::Updated, updated_message(provider, reached));
         } else {
-            let label = provider_cli_label(provider);
-            let message = if moved {
-                format!("{label} updated, but a newer version is still available.")
-            } else {
-                format!("The update finished, but {label} is still the same version.")
-            };
+            let message = unchanged_message(
+                provider,
+                install.manager,
+                before.installed.as_deref(),
+                after.installed.as_deref(),
+                after.latest.as_deref().or(before.latest.as_deref()),
+            );
             self.finish(id, RunOutcome::Unchanged, message);
         }
     }
@@ -1005,7 +1135,7 @@ impl UpdateChecker {
         match InstallerLock::try_take(&dir, &path) {
             Ok(Some(lock)) => Ok((Some(lock), false)),
             Ok(None) => {
-                self.edit(id, |run| run.phase = RunPhase::Queued);
+                self.edit(id, |run| run.phase = RunPhase::Waiting);
                 let waited = tokio::task::spawn_blocking(move || InstallerLock::take(&path)).await;
                 match waited {
                     Ok(Ok(lock)) => Ok((Some(lock), true)),
@@ -1067,8 +1197,8 @@ impl UpdateChecker {
             }
             all.push_str(&String::from_utf8_lossy(chunk));
             chunk.clear();
-            if all.len() > RUN_OUTPUT_LIMIT * 2 {
-                let mut cut = all.len() - RUN_OUTPUT_LIMIT;
+            if all.len() > RUN_OUTPUT_BYTES * 2 {
+                let mut cut = all.len() - RUN_OUTPUT_BYTES;
                 while !all.is_char_boundary(cut) {
                     cut += 1;
                 }
@@ -1092,22 +1222,17 @@ impl UpdateChecker {
         let _ = reader.read_to_end(&mut chunk).await;
         follow(&mut all, &mut chunk);
         let last = last_output_line(&all).unwrap_or_default();
-        let tail = tail(&all, RUN_OUTPUT_LIMIT);
+        let tail = output_tail(&all);
         self.edit(id, |run| run.output = tail);
         match status {
             None => {
                 kill_group(group);
                 let _ = child.kill().await;
-                Err("Update timed out after 30 minutes.".into())
+                Err(installer_timed_out_message())
             }
             Some(Err(error)) => Err(format!("The installer could not be waited on: {error}")),
             Some(Ok(status)) if status.success() => Ok(()),
-            Some(Ok(status)) => Err(match status.code() {
-                Some(code) => format!("Update command exited with code {code}: {last}"),
-                None => format!("Update command was stopped: {last}"),
-            }
-            .trim_end_matches(": ")
-            .to_string()),
+            Some(Ok(status)) => Err(installer_failed_message(status.code(), &last)),
         }
     }
 }
@@ -1127,18 +1252,6 @@ fn kill_group(group: Option<i32>) {
 
 #[cfg(not(unix))]
 fn kill_group(_group: Option<i32>) {}
-
-fn tail(text: &str, limit: usize) -> String {
-    let trimmed = text.trim();
-    if trimmed.len() <= limit {
-        return trimmed.to_string();
-    }
-    let mut start = trimmed.len() - limit;
-    while !trimmed.is_char_boundary(start) {
-        start += 1;
-    }
-    format!("…{}", &trimmed[start..])
-}
 
 /// An exclusive `flock` on a per-installer file, released when dropped (or
 /// when the process dies).

@@ -20,14 +20,39 @@ pub const FAILED_CHECK_TTL_MS: i64 = 60 * 1000;
 pub const POLL_INTERVAL_MS: u32 = 5 * 60 * 1000;
 /// How often a client asks while an update runs.
 pub const RUN_POLL_INTERVAL_MS: u32 = 1000;
-/// An installer may run this long before it is stopped.
-pub const UPDATE_TIMEOUT_MS: u64 = 30 * 60 * 1000;
-/// Bytes of installer output kept with a run.
-pub const RUN_OUTPUT_LIMIT: usize = 10_000;
-/// Characters of the installer's latest line shown while it runs.
-pub const LAST_LINE_LIMIT: usize = 200;
-/// How long a successful run stays in the sidebar.
-pub const SUCCESS_VISIBLE_MS: i64 = 3_000;
+/// The largest download an update makes, rounded up: Claude Code's native
+/// binary for macOS arm64 was 332,306,800 bytes and its npm platform
+/// package 157,098,622 bytes; the Codex cask archive was 170,613,867 bytes
+/// (all read 2026-12-17).
+const LARGEST_INSTALLER_DOWNLOAD_BYTES: u64 = 340_000_000;
+/// The slowest connection Bruhs plans an update for: 2.5 Mbit/s.
+const SLOWEST_PLANNED_BYTES_PER_SEC: u64 = 312_500;
+/// Work besides the download: Homebrew's own `brew update` before an
+/// upgrade, npm or pnpm resolving and linking, a native installer swapping
+/// its launcher.
+const INSTALLER_SETUP_SECS: u64 = 120;
+/// How long an installer may run before Bruhs stops it: the largest
+/// download at the slowest planned speed, plus setup (20 minutes 8 seconds).
+/// Long enough not to cut a slow but working download, short enough that a
+/// hung installer does not hold the installer queue for the rest of the day.
+pub const UPDATE_TIMEOUT_MS: u64 =
+    (LARGEST_INSTALLER_DOWNLOAD_BYTES / SLOWEST_PLANNED_BYTES_PER_SEC + INSTALLER_SETUP_SECS)
+        * 1000;
+/// Lines of installer output kept with a run. A failure box on the settings
+/// card scrolls 160 px (about nine lines); the end of npm's and Homebrew's
+/// error reports, with the lines that led to them, fits in 40.
+pub const RUN_OUTPUT_LINES: usize = 40;
+/// Bytes of installer output kept with a run, for output with very long
+/// lines (progress bars that never print a newline).
+pub const RUN_OUTPUT_BYTES: usize = 8 * 1024;
+/// Characters of the installer's newest line kept while it runs: the
+/// progress row is one line in a settings card about 90 monospace characters
+/// wide, and the sidebar tooltip repeats it after the CLI's name.
+pub const LAST_LINE_CHARS: usize = 120;
+/// How long a successful run stays in the sidebar: its pill reads in about
+/// two seconds once noticed, and it appears while the person is looking
+/// elsewhere.
+pub const SUCCESS_VISIBLE_MS: i64 = 5_000;
 
 /// How provider updates affect new and running sessions.
 pub const PROVIDER_UPDATE_SESSION_NOTE: &str =
@@ -160,137 +185,119 @@ pub fn is_newer(latest: &str, installed: &str) -> bool {
 // Compatibility
 // ---------------------------------------------------------------------------
 
-/// How well a CLI version works with this Bruhs build.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+/// How Bruhs fares when it drives a CLI version. The tiers follow the ways
+/// driving a CLI goes wrong: every Bruhs feature works; chats start but a
+/// feature that needs a newer flag or event is missing; or chats do not
+/// start, because the CLI rejects what Bruhs passes it. Ordered from worst
+/// to best, so an update can be checked never to go down.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Compat {
-    Supported,
-    Limited,
-    Unsupported,
-    Broken,
+    /// Bruhs can't start chats with it.
+    // Earlier builds split this into two names.
+    #[serde(alias = "unsupported", alias = "broken")]
+    Blocked,
+    /// Chats run; some Bruhs features are off.
+    #[serde(alias = "limited")]
+    Partial,
+    /// Everything Bruhs does works.
+    #[serde(alias = "supported")]
+    Ready,
 }
 
 impl Compat {
-    /// Whether the card warns about this version.
+    /// Whether the settings card shows a note for this version.
     pub fn warns(self) -> bool {
-        self != Self::Supported
+        self != Self::Ready
     }
 
-    /// Whether this version may be offered as an update.
-    pub fn installable(self) -> bool {
-        matches!(self, Self::Supported | Self::Limited)
-    }
-
-    /// The card's warning title.
+    /// The note's heading.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Supported => "Supported",
-            Self::Limited => "Limited support",
-            Self::Unsupported => "Unsupported version",
-            Self::Broken => "Known broken version",
+            Self::Ready => "Works with Bruhs",
+            Self::Partial => "Some Bruhs features are off",
+            Self::Blocked => "Bruhs can't run chats on this version",
         }
     }
 }
 
-/// `[from, until)`; `None` is open.
-struct CompatRange {
-    from: Option<&'static str>,
-    until: Option<&'static str>,
-    compat: Compat,
+/// The versions Bruhs needs from a CLI it drives (stream-json Claude Code,
+/// `codex exec --json`). A version at or above `ready` gets every feature;
+/// from `chats` up to `ready` chats run with gaps; below `chats` they do not
+/// start.
+struct Needs {
+    ready: &'static str,
+    chats: &'static str,
 }
 
-struct CompatPolicy {
-    recommended: &'static str,
-    ranges: &'static [CompatRange],
-}
-
-/// The CLI versions whose interfaces bruhs drives (stream-json Claude Code
-/// and `codex exec --json`).
-fn policy(provider: AgentProvider) -> &'static CompatPolicy {
-    const CLAUDE: CompatPolicy = CompatPolicy {
-        recommended: ">=2.1.301",
-        ranges: &[
-            CompatRange {
-                from: Some("2.1.280"),
-                until: None,
-                compat: Compat::Supported,
-            },
-            CompatRange {
-                from: Some("2.1.111"),
-                until: Some("2.1.280"),
-                compat: Compat::Limited,
-            },
-            CompatRange {
-                from: None,
-                until: Some("2.1.111"),
-                compat: Compat::Unsupported,
-            },
-        ],
-    };
-    const CODEX: CompatPolicy = CompatPolicy {
-        recommended: ">=0.159.0",
-        ranges: &[
-            CompatRange {
-                from: Some("0.156.0"),
-                until: None,
-                compat: Compat::Supported,
-            },
-            CompatRange {
-                from: Some("0.149.0"),
-                until: Some("0.156.0"),
-                compat: Compat::Unsupported,
-            },
-            CompatRange {
-                from: None,
-                until: Some("0.149.0"),
-                compat: Compat::Broken,
-            },
-        ],
-    };
+fn needs(provider: AgentProvider) -> Option<Needs> {
     match provider {
-        AgentProvider::Claude => &CLAUDE,
-        AgentProvider::Codex => &CODEX,
+        AgentProvider::Claude => Some(Needs {
+            ready: "2.1.280",
+            chats: "2.1.111",
+        }),
+        AgentProvider::Codex => Some(Needs {
+            ready: "0.156.0",
+            chats: "0.156.0",
+        }),
         AgentProvider::Cursor
         | AgentProvider::Antigravity
         | AgentProvider::Grok
         | AgentProvider::OpenCode
-        | AgentProvider::Acp => &CompatPolicy {
-            recommended: "Managed externally",
-            ranges: &[],
-        },
+        | AgentProvider::Acp => None,
     }
 }
 
-/// Where `version` falls in `provider`'s ranges; `None` when it does not
-/// parse.
+/// How Bruhs fares with `version` of `provider`'s CLI; `None` for a CLI
+/// Bruhs does not check or text with no version in it.
 pub fn compat(provider: AgentProvider, version: &str) -> Option<Compat> {
+    let needs = needs(provider)?;
     let version = Version::find(version)?;
-    let at_least =
-        |bound: Option<&str>| bound.and_then(Version::parse).is_none_or(|b| version >= b);
-    let below = |bound: Option<&str>| bound.and_then(Version::parse).is_none_or(|b| version < b);
-    policy(provider)
-        .ranges
-        .iter()
-        .find(|range| at_least(range.from) && below(range.until))
-        .map(|range| range.compat)
+    let at_least = |floor: &str| Version::parse(floor).is_none_or(|floor| version >= floor);
+    Some(if at_least(needs.ready) {
+        Compat::Ready
+    } else if at_least(needs.chats) {
+        Compat::Partial
+    } else {
+        Compat::Blocked
+    })
 }
 
-/// The version range bruhs recommends (`>=2.1.301`).
-pub fn recommended_range(provider: AgentProvider) -> &'static str {
-    policy(provider).recommended
-}
-
-/// The card's warning message for an installed version.
-pub fn compat_message(provider: AgentProvider, compat: Compat) -> String {
-    let what = match compat {
-        Compat::Supported => return String::new(),
-        Compat::Limited => "has limited compatibility with",
-        Compat::Unsupported => "is not supported by",
-        Compat::Broken => "is known to be broken with",
+/// What a tier means for `installed`, and the version that fixes it. Empty
+/// when nothing is wrong.
+pub fn compat_message(provider: AgentProvider, compat: Compat, installed: &str) -> String {
+    let Some(needs) = needs(provider) else {
+        return String::new();
     };
+    let label = provider_cli_label(provider);
+    match compat {
+        Compat::Ready => String::new(),
+        Compat::Partial => format!(
+            "Chats run on {label} {installed}, but some Bruhs features need {} or newer.",
+            needs.ready
+        ),
+        Compat::Blocked => format!(
+            "Bruhs needs {label} {} or newer to start chats; {installed} is installed.",
+            needs.chats
+        ),
+    }
+}
+
+/// Whether moving from `installed` to `latest` would leave Bruhs less able
+/// to drive the CLI. Bruhs only runs an update that keeps or improves what
+/// works: a newer version that is still short of ready is offered (it is no
+/// worse, and the next one may fix it), but one that would turn working
+/// chats into failing ones waits for a Bruhs build that can drive it.
+/// Unknown on either side holds nothing back.
+pub fn holds_back(installed: Option<Compat>, latest: Option<Compat>) -> bool {
+    matches!((installed, latest), (Some(now), Some(next)) if next < now)
+}
+
+/// What the card says when [`holds_back`] stops an update.
+pub fn held_hint(provider: AgentProvider, latest: &str) -> String {
     format!(
-        "This provider version {what} this bruhs release. Use {}.",
-        recommended_range(provider)
+        "{} {latest} is out, but this Bruhs build can't run chats on it. Update Bruhs first.",
+        provider_cli_label(provider)
     )
 }
 
@@ -298,13 +305,15 @@ pub fn compat_message(provider: AgentProvider, compat: Compat) -> String {
 // Who installed the CLI
 // ---------------------------------------------------------------------------
 
-/// The tool that owns a CLI install, read from where its binary lives.
+/// The tool that owns a CLI install: the one whose files Bruhs would
+/// replace.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallManager {
     Mise,
-    /// The CLI's own installer: Claude's `~/.local/share/claude`, Codex's
-    /// standalone `packages/standalone`.
+    /// The CLI vendor's own installer: Claude Code's install script, which
+    /// keeps versions in `~/.local/share/claude/versions`, or Codex's,
+    /// which keeps them in `$CODEX_HOME/packages/standalone`.
     Native,
     VitePlus,
     Bun,
@@ -362,183 +371,386 @@ impl InstallManager {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Install {
     pub manager: InstallManager,
-    /// Homebrew formula/cask, mise tool, or the npm package.
+    /// Homebrew formula or cask, mise tool, or the npm package.
     pub package: String,
-    /// npm `--prefix`, the Homebrew prefix, or Codex's standalone home.
+    /// npm `--prefix`, the Homebrew prefix, or Codex's `CODEX_HOME`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
-    /// mise only: the config requests `latest`, so `mise upgrade` moves it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub tracks_latest: bool,
+    /// mise only: the version the mise config asks for (`latest`, `0.179`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mise_request: Option<String>,
 }
 
-/// Classify a CLI from where it was found on `PATH` (`on_path`, not
-/// resolved) and where that resolves (`resolved`, symlinks followed). Shims
-/// (mise, Volta, Vite+) are read from `on_path`, because they resolve to the
-/// shim tool's own binary. The first match wins.
+/// How an installer's directory holds a CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// The resolved file is anywhere inside it (a global `node_modules`, a
+    /// Cellar).
+    Tree,
+    /// The PATH entry sits directly in it. pnpm writes global bins as small
+    /// scripts in its home, and npm on Windows as `.cmd` files in its
+    /// prefix, so the resolved file is the script itself.
+    Bin,
+}
+
+/// A directory an installer said is its own, when Bruhs asked it (`npm
+/// prefix -g`, `pnpm root -g`, `brew --prefix`, `yarn global dir`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedDir {
+    pub manager: InstallManager,
+    pub dir: String,
+    pub reach: Reach,
+}
+
+/// What Bruhs knows about one CLI on `PATH`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InstallProbe<'a> {
+    /// The entry found on `PATH`, not resolved.
+    pub on_path: &'a str,
+    /// The file it runs, symlinks followed (for a mise shim: what `mise
+    /// which` named).
+    pub resolved: &'a str,
+    /// For a mise shim, the tool `mise which --plugin` named.
+    pub mise_tool: Option<&'a str>,
+    /// Directories installers claimed.
+    pub owned: &'a [OwnedDir],
+}
+
+/// Normalize a path for comparison: forward slashes, no trailing slash.
+fn slashed(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    match path.trim_end_matches('/') {
+        "" => "/".into(),
+        trimmed => trimmed.to_string(),
+    }
+}
+
+/// `path` lies inside `dir` (whole components only).
+fn inside(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+}
+
+/// `path` sits directly in `dir`.
+fn directly_in(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
+/// Classify a CLI without asking any installer: documented layouts only.
 pub fn detect_install(provider: AgentProvider, on_path: &str, resolved: &str) -> Install {
-    let on_path = on_path.replace('\\', "/");
-    let resolved = resolved.replace('\\', "/");
-    let lower_on = on_path.to_lowercase();
-    let lower = resolved.to_lowercase();
-    let either = |needle: &str| lower_on.contains(needle) || lower.contains(needle);
+    classify_install(
+        provider,
+        &InstallProbe {
+            on_path,
+            resolved,
+            ..InstallProbe::default()
+        },
+    )
+}
+
+/// The tool that owns a CLI, first rule that applies:
+///
+/// 1. mise named the tool behind a shim. A tool of its own is mise's; the
+///    `node` tool means a package npm put into mise's Node, which the
+///    next rules give to npm.
+/// 2. An installer claimed the path when asked. The deepest claim wins: an
+///    installer that keeps packages inside another one's tree (npm's
+///    `lib/node_modules` inside Homebrew's prefix) is the one that wrote
+///    those files.
+/// 3. Documented layouts, for installers Bruhs could not ask (see
+///    [`layout_owner`]).
+/// 4. Unknown: Bruhs shows how to update by hand.
+pub fn classify_install(provider: AgentProvider, probe: &InstallProbe<'_>) -> Install {
     let tool = binary_name(provider);
-    let Some(npm) = npm_package(provider) else {
-        return Install {
-            manager: InstallManager::Unknown,
-            package: tool.into(),
-            prefix: None,
-            tracks_latest: false,
-        };
+    let Some(package) = npm_package(provider) else {
+        return install(InstallManager::Unknown, tool, None);
     };
-    let install = |manager, package: &str, prefix: Option<String>| Install {
+    let resolved = slashed(probe.resolved);
+    // Once mise has named the tool behind a shim, the shim says nothing
+    // more: the file it runs decides.
+    let on_path = match probe.mise_tool {
+        Some(_) => resolved.clone(),
+        None => slashed(probe.on_path),
+    };
+    if let Some(mise_tool) = probe.mise_tool.filter(|t| !t.is_empty() && *t != "node") {
+        return install(InstallManager::Mise, mise_tool, None);
+    }
+    let claimed = probe
+        .owned
+        .iter()
+        .map(|owned| (owned, slashed(&owned.dir)))
+        .filter(|(owned, dir)| match owned.reach {
+            Reach::Tree => inside(&resolved, dir),
+            Reach::Bin => directly_in(&on_path, dir),
+        })
+        .max_by_key(|(_, dir)| dir.len());
+    if let Some((owned, dir)) = claimed {
+        return claimed_install(owned.manager, &dir, &resolved, package);
+    }
+    layout_owner(provider, &on_path, &resolved, package)
+        .unwrap_or_else(|| install(InstallManager::Unknown, package, None))
+}
+
+fn install(manager: InstallManager, package: &str, prefix: Option<String>) -> Install {
+    Install {
         manager,
         package: package.to_string(),
         prefix,
-        tracks_latest: false,
-    };
+        mise_request: None,
+    }
+}
 
-    let mise_install = lower.contains("/mise/installs/") && !lower.contains("/mise/installs/node/");
-    if either("/mise/shims/") || either("/mise/command-wrappers/") || mise_install {
-        return install(InstallManager::Mise, tool, None);
-    }
-    let in_node_modules = lower.contains("/node_modules/");
-    match provider {
-        AgentProvider::Claude
-            if !in_node_modules
-                && (lower.contains("/.local/share/claude/")
-                    || lower_on.ends_with("/.local/bin/claude")) =>
-        {
-            return install(InstallManager::Native, npm, None);
+/// The install an installer's claim describes.
+fn claimed_install(manager: InstallManager, dir: &str, resolved: &str, package: &str) -> Install {
+    match manager {
+        // `brew --prefix` + `/Cellar` or `/Caskroom`: the next component is
+        // the formula or cask, the parent the prefix.
+        InstallManager::Homebrew | InstallManager::HomebrewCask => {
+            let name = resolved
+                .strip_prefix(dir)
+                .and_then(|rest| rest.trim_start_matches('/').split('/').next())
+                .unwrap_or(package);
+            let prefix = dir.rsplit_once('/').map(|(prefix, _)| prefix.to_string());
+            install(manager, name, prefix)
         }
-        AgentProvider::Codex => {
-            if let Some((home, _)) = resolved.split_once("/packages/standalone/") {
-                return install(InstallManager::Native, npm, Some(home.to_string()));
-            }
+        // `{prefix}/lib/node_modules` (Unix) or `{prefix}/node_modules`
+        // (Windows), or the prefix itself for a Windows bin.
+        InstallManager::Npm => {
+            let prefix = dir
+                .strip_suffix("/lib/node_modules")
+                .or_else(|| dir.strip_suffix("/node_modules"))
+                .unwrap_or(dir);
+            install(manager, package, Some(prefix.to_string()))
         }
-        AgentProvider::Claude
-        | AgentProvider::Cursor
-        | AgentProvider::Antigravity
-        | AgentProvider::Grok
-        | AgentProvider::OpenCode
-        | AgentProvider::Acp => {}
+        _ => install(manager, package, None),
     }
-    if either("/.vite-plus/bin/") || either("/.local/share/vite-plus/bin/") {
-        return install(InstallManager::VitePlus, npm, None);
+}
+
+/// Owners read from documented install layouts, for installers that were
+/// not on `PATH` or did not answer. Shims come first, because a shim
+/// resolves to the shim tool rather than the CLI; then the vendors' own
+/// installers; then package managers' global directories.
+///
+/// - mise: shims in `<data>/shims`, tools in `<data>/installs/<tool>/<version>`
+///   (<https://mise.jdx.dev/directories.html>). `installs/node/...` is a
+///   Node that npm installs global packages into, so it is left to npm.
+/// - Volta: shims in `$VOLTA_HOME/bin`, `~/.volta` by default
+///   (<https://docs.volta.sh/advanced/installers>).
+/// - Claude Code: launcher `~/.local/bin/claude` linked into
+///   `~/.local/share/claude/versions/` (<https://code.claude.com/docs/en/setup>).
+/// - Codex: `$CODEX_HOME/packages/standalone/` (`~/.codex` by default),
+///   from the installer at <https://chatgpt.com/codex/install.sh>.
+/// - Vite+: global packages in `<data>/packages`, bins in `<data>/bin`, data
+///   in `~/.local/share/vite-plus` or an older `~/.vite-plus`
+///   (<https://viteplus.dev/guide/global-cli>).
+/// - Bun: `globalDir` `~/.bun/install/global`, bins `~/.bun/bin`
+///   (<https://bun.sh/docs/cli/add>).
+/// - pnpm: global packages under `$PNPM_HOME/global`, bin scripts directly
+///   in `$PNPM_HOME`; `~/Library/pnpm` on macOS (seen on this platform).
+/// - Yarn 1: `~/.config/yarn/global`, bins `~/.yarn/bin`
+///   (<https://classic.yarnpkg.com/en/docs/cli/global>).
+/// - npm: `{prefix}/lib/node_modules/<package>`
+///   (<https://docs.npmjs.com/cli/v11/configuring-npm/folders>).
+/// - Homebrew: `<prefix>/Caskroom/<cask>` and `<prefix>/Cellar/<formula>`
+///   (<https://docs.brew.sh/Manpage>).
+fn layout_owner(
+    provider: AgentProvider,
+    on_path: &str,
+    resolved: &str,
+    package: &str,
+) -> Option<Install> {
+    let tool = binary_name(provider);
+    let found = |path: &str, marker: &str| path.to_lowercase().contains(marker);
+    let either = |marker: &str| found(on_path, marker) || found(resolved, marker);
+
+    if found(on_path, "/mise/shims/") {
+        return Some(install(InstallManager::Mise, tool, None));
     }
-    if either("/.bun/bin/") || either("/.bun/install/global/") {
-        return install(InstallManager::Bun, npm, None);
+    if found(on_path, "/.volta/bin/") {
+        return Some(install(InstallManager::Volta, package, None));
     }
-    if either("/.local/share/pnpm/") || either("/library/pnpm/") || either("/pnpm/global/") {
-        return install(InstallManager::Pnpm, npm, None);
+    if provider == AgentProvider::Claude && found(resolved, "/.local/share/claude/versions/") {
+        return Some(install(InstallManager::Native, package, None));
     }
-    if either("/yarn/global/node_modules/")
-        || either("/yarn/data/global/node_modules/")
-        || either("/.yarn/bin/")
-    {
-        return install(InstallManager::Yarn, npm, None);
+    if provider == AgentProvider::Codex {
+        if let Some((home, _)) = resolved.split_once("/packages/standalone/") {
+            return Some(install(InstallManager::Native, package, Some(home.into())));
+        }
     }
-    if either("/.volta/bin/")
-        || either("/.volta/tools/image/packages/")
-        || lower.ends_with("/volta-shim")
-    {
-        return install(InstallManager::Volta, npm, None);
+    if let Some((_, rest)) = resolved.split_once("/mise/installs/") {
+        let mise_tool = rest.split('/').next().unwrap_or_default();
+        if !mise_tool.is_empty() && mise_tool != "node" {
+            return Some(install(InstallManager::Mise, mise_tool, None));
+        }
     }
-    let modules = format!("/lib/node_modules/{npm}/");
-    if let Some(at) = resolved.find(&modules) {
-        return install(InstallManager::Npm, npm, Some(resolved[..at].to_string()));
+    // pnpm writes global bins as scripts straight into its home.
+    let parent = on_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    if parent.to_lowercase().ends_with("/library/pnpm") {
+        return Some(install(InstallManager::Pnpm, package, None));
     }
-    for (marker, manager) in [
+    let package_managers = [
+        ("vite-plus/bin/", InstallManager::VitePlus),
+        ("vite-plus/packages/", InstallManager::VitePlus),
+        ("/.bun/install/global/", InstallManager::Bun),
+        ("/.bun/bin/", InstallManager::Bun),
+        ("/pnpm/global/", InstallManager::Pnpm),
+        ("/yarn/global/", InstallManager::Yarn),
+        ("/.yarn/bin/", InstallManager::Yarn),
+    ];
+    if let Some((_, manager)) = package_managers.iter().find(|(marker, _)| either(marker)) {
+        return Some(install(*manager, package, None));
+    }
+    if let Some((prefix, _)) = resolved.split_once(&format!("/lib/node_modules/{package}/")) {
+        return Some(install(InstallManager::Npm, package, Some(prefix.into())));
+    }
+    [
         ("/Caskroom/", InstallManager::HomebrewCask),
         ("/Cellar/", InstallManager::Homebrew),
-    ] {
-        if let Some((prefix, rest)) = resolved.split_once(marker) {
-            if let Some(name) = rest.split('/').next().filter(|name| !name.is_empty()) {
-                return install(manager, name, Some(prefix.to_string()));
-            }
-        }
-    }
-    // Claude's own installer can live anywhere. Codex needs its command
-    // path, and anything under node_modules belongs to a package manager
-    // that was not recognized: both are updated by hand.
-    if provider == AgentProvider::Claude && !in_node_modules {
-        return install(InstallManager::Native, npm, None);
-    }
-    install(InstallManager::Unknown, npm, None)
+    ]
+    .into_iter()
+    .find_map(|(marker, manager)| {
+        let (prefix, rest) = resolved.split_once(marker)?;
+        let name = rest.split('/').next().filter(|name| !name.is_empty())?;
+        Some(install(manager, name, Some(prefix.into())))
+    })
+}
+
+/// Whether the npm package runs an install script. Claude Code's runs
+/// `node install.cjs` on `postinstall`; Codex's has none (`npm view <pkg>
+/// scripts`, 2026-12-17). Package managers that hold back dependency
+/// scripts must be told to run it.
+fn has_install_script(package: &str) -> bool {
+    package == "@anthropic-ai/claude-code"
 }
 
 /// What the update command needs beyond the install.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandContext<'a> {
-    /// The resolved binary (native installs run `<binary> update`).
-    pub resolved: &'a str,
-    /// The latest version, when known (pnpm names it exactly).
+    /// The CLI as found on `PATH` (the vendor installers' launcher).
+    pub on_path: &'a str,
+    /// The version the card offers, when known.
     pub latest: Option<&'a str>,
-    /// `pnpm --version`; 10.4.0 and later get `--allow-build`.
-    pub pnpm_version: Option<&'a str>,
+    /// Whether `pnpm add --help` lists `--allow-build`.
+    pub pnpm_allow_build: bool,
 }
 
-/// The arguments for updating `install` in place. Returns `None` for manual updates.
+/// The arguments that update `install` in place, or `None` when Bruhs
+/// can't run the update.
+///
+/// Registry installs name the exact version the card showed, so the
+/// installer either installs that version or says why it won't (a pnpm
+/// `minimumReleaseAge`, an npm `min-release-age`), instead of quietly
+/// settling on an older one. Installers that keep a version range of their
+/// own (mise, Vite+) are asked to move within it.
 pub fn update_command(install: &Install, context: &CommandContext<'_>) -> Option<Vec<String>> {
     let pkg = install.package.as_str();
-    let at_latest = format!("{pkg}@latest");
-    let owned = |argv: &[&str]| argv.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
-    let argv = match install.manager {
-        InstallManager::Mise if install.tracks_latest => owned(&["mise", "upgrade", pkg]),
-        InstallManager::Mise | InstallManager::Unknown => return None,
-        InstallManager::Native => owned(&[context.resolved, "update"]),
-        InstallManager::VitePlus => owned(&["vp", "i", "-g", pkg]),
-        InstallManager::Bun => owned(&["bun", "i", "-g", &at_latest]),
-        InstallManager::Pnpm => {
-            // pnpm 11 holds back fresh releases (minimumReleaseAge) unless
-            // the version is named exactly.
-            let target = context
-                .latest
-                .and_then(Version::find)
-                .map_or_else(|| at_latest.clone(), |v| format!("{pkg}@{v}"));
-            let allow_build = context
-                .pnpm_version
-                .and_then(Version::find)
-                .zip(Version::parse("10.4.0"))
-                .is_some_and(|(have, need)| have >= need);
-            let mut argv = owned(&["pnpm", "add", "-g"]);
-            if allow_build {
-                argv.push(format!("--allow-build={pkg}"));
-            }
-            argv.push(target);
-            argv
-        }
-        InstallManager::Yarn => owned(&["yarn", "global", "add", &at_latest]),
-        InstallManager::Volta => owned(&["volta", "install", &at_latest]),
-        InstallManager::Npm => {
-            let mut argv = owned(&["npm", "install", "-g"]);
-            if let Some(prefix) = &install.prefix {
-                argv.extend(["--prefix".to_string(), prefix.clone()]);
-            }
-            argv.push(format!("--allow-scripts={pkg}"));
-            argv.push(at_latest);
-            argv
-        }
-        InstallManager::HomebrewCask => owned(&["brew", "upgrade", "--cask", pkg]),
-        InstallManager::Homebrew => owned(&["brew", "upgrade", pkg]),
+    let version = context
+        .latest
+        .and_then(Version::find)
+        .map(|v| v.to_string());
+    let target = format!("{pkg}@{}", version.as_deref().unwrap_or("latest"));
+    let argv = |args: &[&str]| {
+        args.iter()
+            .map(|arg| (*arg).to_string())
+            .collect::<Vec<_>>()
     };
-    Some(argv)
+    Some(match install.manager {
+        InstallManager::Unknown => return None,
+        // `mise upgrade <tool>` installs the newest version inside the
+        // range the config asks for; moving past it is `--bump`, which
+        // edits the config, so Bruhs leaves that to the person
+        // (https://mise.jdx.dev/cli/upgrade.html).
+        InstallManager::Mise => {
+            let request = install.mise_request.as_deref()?;
+            let latest = version.as_deref()?;
+            let covered = request == "latest"
+                || latest == request
+                || latest.starts_with(&format!("{request}."));
+            if !covered {
+                return None;
+            }
+            argv(&["mise", "upgrade", pkg])
+        }
+        // `claude update` (https://code.claude.com/docs/en/setup) and
+        // `codex update` ("Update Codex to the latest version", `codex
+        // --help`), through the launcher on PATH.
+        InstallManager::Native => argv(&[context.on_path, "update"]),
+        // Vite+ "updates preserve the version specification recorded at
+        // installation" (https://viteplus.dev/guide/package-management/global-packages).
+        InstallManager::VitePlus => argv(&["vp", "update", "-g", pkg]),
+        // https://bun.sh/docs/cli/add. Bun holds back lifecycle scripts of
+        // packages outside its trusted list and documents no way to trust
+        // one for a global install.
+        InstallManager::Bun => argv(&["bun", "add", "-g", &target]),
+        // pnpm 10 stopped running dependencies' lifecycle scripts by
+        // default (https://github.com/pnpm/pnpm/releases/tag/v10.0.0);
+        // `--allow-build` names a package that may run them
+        // (https://pnpm.io/cli/add). pnpm before 10 runs them anyway, and
+        // one without the option rejects it, so Bruhs passes it only when
+        // `pnpm add --help` lists it. pnpm 11 also waits a day before
+        // installing a new release by default (`minimumReleaseAge` 1440,
+        // https://pnpm.io/blog/releases/11.0); the exact version makes pnpm
+        // say so rather than pick an older one.
+        InstallManager::Pnpm => {
+            let mut args = argv(&["pnpm", "add", "-g"]);
+            if context.pnpm_allow_build && has_install_script(pkg) {
+                args.push(format!("--allow-build={pkg}"));
+            }
+            args.push(target);
+            args
+        }
+        // Yarn 1 only: Yarn 2 removed `yarn global`
+        // (https://classic.yarnpkg.com/en/docs/cli/global,
+        // https://yarnpkg.com/migration/guide).
+        InstallManager::Yarn => argv(&["yarn", "global", "add", &target]),
+        // `volta install your-package@^14.4.3` (https://docs.volta.sh/reference/install).
+        InstallManager::Volta => argv(&["volta", "install", &target]),
+        // `--prefix` keeps the update in the Node that holds this copy even
+        // when another Node is first on PATH. npm 11 runs install scripts
+        // but warns about unreviewed ones and plans to block them; for
+        // `npm install -g` it documents `--allow-scripts`
+        // (https://docs.npmjs.com/cli/v11/commands/npm-approve-scripts).
+        InstallManager::Npm => {
+            let mut args = argv(&["npm", "install", "-g"]);
+            if let Some(prefix) = &install.prefix {
+                args.extend(["--prefix".to_string(), prefix.clone()]);
+            }
+            if has_install_script(pkg) {
+                args.push(format!("--allow-scripts={pkg}"));
+            }
+            args.push(target);
+            args
+        }
+        InstallManager::HomebrewCask => argv(&["brew", "upgrade", "--cask", pkg]),
+        InstallManager::Homebrew => argv(&["brew", "upgrade", pkg]),
+    })
 }
 
-/// What a manual-only card says ("Version X is out. bruhs runs `<path>`;
-/// update it with the app or tool that installed it.").
-pub fn manual_hint(install: &Install, latest: Option<&str>, resolved: &str) -> String {
-    let out = latest.map_or_else(
-        || "A newer version may be out.".to_string(),
-        |v| format!("Version {v} is out."),
-    );
-    match install.manager {
-        InstallManager::Mise => format!(
-            "{out} bruhs runs {resolved} through mise, which pins its version. Run `mise upgrade {}` or change the version your mise config requests.",
+/// What the card says when Bruhs can't run the update itself.
+pub fn manual_hint(
+    provider: AgentProvider,
+    install: &Install,
+    latest: Option<&str>,
+    path: &str,
+) -> String {
+    let out = latest.map(|v| format!("{} {v} is out", provider_cli_label(provider)));
+    match (install.manager, install.mise_request.as_deref()) {
+        (InstallManager::Mise, Some(request)) => format!(
+            "{}, but your mise config asks for {tool} {request}. Run `mise upgrade --bump {tool}` to move the request to the newest version.",
+            out.unwrap_or_else(|| "A newer version may be out".into()),
+            tool = install.package
+        ),
+        (InstallManager::Mise, None) => format!(
+            "{}mise chooses which {} runs here. Run `mise upgrade {}` in a terminal.",
+            out.map(|out| format!("{out}. ")).unwrap_or_default(),
+            binary_name(provider),
             install.package
         ),
         _ => format!(
-            "{out} bruhs runs {resolved}; update it with the app or tool that installed it."
+            "{}Bruhs doesn't know which installer put {path} there, so update it the way you installed it.",
+            out.map(|out| format!("{out}. ")).unwrap_or_default()
         ),
     }
 }
@@ -557,15 +769,32 @@ pub fn display_command(argv: &[String]) -> String {
         .join(" ")
 }
 
-/// The last non-empty line of installer output, without terminal control
-/// codes, cut to [`LAST_LINE_LIMIT`] characters.
+/// The installer's newest non-empty line without terminal control codes,
+/// cut to [`LAST_LINE_CHARS`].
 pub fn last_output_line(output: &str) -> Option<String> {
     let line = output
         .split(['\n', '\r'])
         .map(strip_ansi)
         .map(|line| line.trim().to_string())
         .rfind(|line| !line.is_empty())?;
-    Some(line.chars().take(LAST_LINE_LIMIT).collect())
+    Some(line.chars().take(LAST_LINE_CHARS).collect())
+}
+
+/// The end of installer output kept with a run: the last
+/// [`RUN_OUTPUT_LINES`] lines, then at most [`RUN_OUTPUT_BYTES`].
+pub fn output_tail(output: &str) -> String {
+    let trimmed = output.trim();
+    let mut start = trimmed
+        .rmatch_indices('\n')
+        .nth(RUN_OUTPUT_LINES - 1)
+        .map_or(0, |(at, _)| at + 1);
+    if trimmed.len() - start > RUN_OUTPUT_BYTES {
+        start = trimmed.len() - RUN_OUTPUT_BYTES;
+        while !trimmed.is_char_boundary(start) {
+            start += 1;
+        }
+    }
+    trimmed[start..].to_string()
 }
 
 fn strip_ansi(text: &str) -> String {
@@ -635,25 +864,18 @@ pub struct ProviderUpdate {
 }
 
 impl ProviderUpdate {
-    /// Fill in the state and compatibility from the two versions. A latest
-    /// version that is itself unsupported or broken is not offered.
+    /// Fill in the state and compatibility from the two versions. An
+    /// update [`holds_back`] stops keeps its state but loses its command.
     pub fn settle(mut self) -> Self {
         self.compat = self
             .installed
             .as_deref()
             .and_then(|v| compat(self.provider, v));
-        let latest_installable = self
-            .latest
-            .as_deref()
-            .and_then(|v| compat(self.provider, v))
-            .is_none_or(Compat::installable);
         self.state = match (&self.installed, &self.latest) {
             _ if self.binary_path.is_none() && self.installed.is_none() => {
                 ProviderUpdateState::NotInstalled
             }
-            (Some(installed), Some(latest))
-                if is_newer(latest, installed) && latest_installable =>
-            {
+            (Some(installed), Some(latest)) if is_newer(latest, installed) => {
                 ProviderUpdateState::Outdated
             }
             (Some(installed), Some(latest))
@@ -663,7 +885,25 @@ impl ProviderUpdate {
             }
             _ => ProviderUpdateState::Unknown,
         };
+        if self.is_outdated() && self.held_back() {
+            self.update_command = None;
+            self.manual_hint = self
+                .latest
+                .as_deref()
+                .map(|latest| held_hint(self.provider, latest));
+        }
         self
+    }
+
+    /// Whether the newer version would leave Bruhs less able to drive the
+    /// CLI than the installed one.
+    pub fn held_back(&self) -> bool {
+        let tier = |version: &Option<String>| {
+            version
+                .as_deref()
+                .and_then(|version| compat(self.provider, version))
+        };
+        holds_back(tier(&self.installed), tier(&self.latest))
     }
 
     pub fn is_outdated(&self) -> bool {
@@ -680,26 +920,15 @@ impl ProviderUpdate {
         self.update_command.as_deref().map(display_command)
     }
 
-    /// The compatibility warning (title, message), when the installed
-    /// version needs one. A Homebrew install whose latest is no better
-    /// may be using stale package metadata.
+    /// The settings card's note (title, message) when the installed
+    /// version keeps Bruhs from working fully.
     pub fn compat_warning(&self) -> Option<(&'static str, String)> {
         let compat = self.compat.filter(|c| c.warns())?;
-        let mut message = compat_message(self.provider, compat);
-        let latest_bad = self
-            .latest
-            .as_deref()
-            .and_then(|v| self::compat(self.provider, v))
-            .is_some_and(|c| !c.installable());
-        if let Some(install) = self.install.as_ref().filter(|i| i.manager.uses_homebrew()) {
-            if latest_bad {
-                message.push_str(&format!(
-                    " Homebrew's local package metadata may be stale. Run `brew update && brew upgrade {}`, then check again.",
-                    install.package
-                ));
-            }
-        }
-        Some((compat.title(), message))
+        let installed = self.installed.as_deref()?;
+        Some((
+            compat.title(),
+            compat_message(self.provider, compat, installed),
+        ))
     }
 
     /// One status line: `0.166.0 → 0.167.0 via Homebrew`.
@@ -738,16 +967,38 @@ impl ProviderUpdate {
 // Provider update runs
 // ---------------------------------------------------------------------------
 
-/// The current phase of a provider update.
+/// Where a provider update is, from the click to the version check after
+/// the installer exits.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RunPhase {
-    Checking,
-    /// Behind another update through the same installer.
-    Queued,
-    Running,
-    Verifying,
-    Done,
+    /// Reading which installer owns the CLI and the newest version.
+    #[serde(alias = "checking")]
+    Preparing,
+    /// Another update through the same installer has it.
+    #[serde(alias = "queued")]
+    Waiting,
+    /// The installer runs.
+    #[serde(alias = "running")]
+    Installing,
+    /// Reading the version the installer left.
+    #[serde(alias = "verifying")]
+    Confirming,
+    #[serde(alias = "done")]
+    Finished,
+}
+
+impl RunPhase {
+    /// The phase in a word, after the CLI's name in the sidebar.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Preparing => "preparing",
+            Self::Waiting => "waiting",
+            Self::Installing => "installing",
+            Self::Confirming => "confirming",
+            Self::Finished => "finished",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -773,7 +1024,7 @@ pub struct ProviderRun {
     /// The command line, once known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    /// The installer's latest line while it runs.
+    /// The installer's newest line while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_line: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -783,48 +1034,47 @@ pub struct ProviderRun {
     pub to_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<RunOutcome>,
-    /// The outcome in words (`Update command exited with code 1: …`).
+    /// The result in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// The tail of the installer's output.
+    /// The end of the installer's output ([`output_tail`]).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub output: String,
 }
 
 impl ProviderRun {
     pub fn is_active(&self) -> bool {
-        self.phase != RunPhase::Done
+        self.phase != RunPhase::Finished
     }
 
-    /// The step in words, as the settings card shows it.
+    /// The step in words, under the CLI on the settings card. While the
+    /// installer runs, its own newest line says more than Bruhs can.
     pub fn phase_line(&self) -> String {
         match self.phase {
-            RunPhase::Queued => "Waiting for another provider update to finish.".into(),
-            RunPhase::Checking => "Checking for the latest version".into(),
-            RunPhase::Running => match (&self.last_line, &self.command) {
+            RunPhase::Preparing => "Finding the installer and the newest version".into(),
+            RunPhase::Waiting => "Waiting for another update through the same installer".into(),
+            RunPhase::Installing => match (&self.last_line, &self.command) {
                 (Some(line), _) => line.clone(),
-                (None, Some(command)) => format!("Running {command}"),
-                (None, None) => "Running the update".into(),
+                (None, Some(command)) => format!("Installer started: {command}"),
+                (None, None) => "Installing".into(),
             },
-            RunPhase::Verifying => "Verifying the installed version".into(),
-            RunPhase::Done => self.message.clone().unwrap_or_default(),
+            RunPhase::Confirming => "Reading the installed version".into(),
+            RunPhase::Finished => self.message.clone().unwrap_or_default(),
         }
     }
 
-    /// The sidebar pill's text for this run.
+    /// The sidebar pill: the CLI's name and where its update stands.
     pub fn pill_label(&self) -> String {
         let label = provider_cli_label(self.provider);
-        let version = self
-            .to_version
-            .as_deref()
-            .map(|v| format!(" v{v}"))
-            .unwrap_or_default();
         match self.outcome {
-            Some(RunOutcome::Updated) => format!("{label} updated:{version}"),
-            Some(RunOutcome::AlreadyCurrent) => format!("{label} is up to date"),
-            Some(RunOutcome::Unchanged) => format!("{label} still needs an update"),
-            Some(RunOutcome::Failed) => format!("{label}{version} update failed"),
-            None => format!("Updating {label}"),
+            Some(RunOutcome::Updated) => match self.to_version.as_deref() {
+                Some(version) => format!("{label} is now {version}"),
+                None => format!("{label} updated"),
+            },
+            Some(RunOutcome::AlreadyCurrent) => format!("{label} was already current"),
+            Some(RunOutcome::Unchanged) => format!("{label} didn't change"),
+            Some(RunOutcome::Failed) => format!("Couldn't update {label}"),
+            None => format!("{label}: {}", self.phase.word()),
         }
     }
 
@@ -837,14 +1087,85 @@ impl ProviderRun {
     }
 }
 
-/// The sidebar pill names one active update or counts several.
+/// The sidebar pill while updates run: one names its CLI and step, more
+/// are counted.
 pub fn running_label(runs: &[ProviderRun]) -> Option<String> {
     let active: Vec<_> = runs.iter().filter(|r| r.is_active()).collect();
     match active.as_slice() {
         [] => None,
-        [one] => Some(format!("Updating {}", provider_cli_label(one.provider))),
-        many => Some(format!("Updating {} providers", many.len())),
+        [one] => Some(one.pill_label()),
+        many => Some(format!("{} CLI updates running", many.len())),
     }
+}
+
+/// A run that reached its version.
+pub fn updated_message(provider: AgentProvider, version: &str) -> String {
+    format!("{} is now {version}.", provider_cli_label(provider))
+}
+
+/// A run that found nothing to install.
+pub fn already_current_message(provider: AgentProvider, installed: Option<&str>) -> String {
+    let label = provider_cli_label(provider);
+    match installed {
+        Some(version) => format!("{label} {version} is already the newest version."),
+        None => format!("{label} is already the newest version."),
+    }
+}
+
+/// An installer that exited cleanly without reaching the newest version.
+///
+/// Homebrew installs from its local package list, refreshed by `brew
+/// update`, which `brew upgrade` runs itself only when the last refresh is
+/// older than `HOMEBREW_AUTO_UPDATE_SECS` (a day by default) and never with
+/// `HOMEBREW_NO_AUTO_UPDATE` (<https://docs.brew.sh/Manpage>,
+/// <https://docs.brew.sh/FAQ>). An upgrade that leaves the version where it
+/// was is the case where a refresh can help, so only then does Bruhs
+/// suggest one.
+pub fn unchanged_message(
+    provider: AgentProvider,
+    manager: InstallManager,
+    before: Option<&str>,
+    after: Option<&str>,
+    latest: Option<&str>,
+) -> String {
+    let label = provider_cli_label(provider);
+    let current = after.unwrap_or("the same version");
+    if after.is_some() && after != before {
+        return format!(
+            "{label} moved to {current}, but {} is still newer.",
+            latest.unwrap_or("a newer version")
+        );
+    }
+    let message = format!("The installer finished, but {label} is still {current}.");
+    if manager.uses_homebrew() {
+        format!(
+            "{message} Homebrew may be using a package list from up to a day ago: run `brew update`, then update again."
+        )
+    } else {
+        message
+    }
+}
+
+/// An installer that exited with an error. `code` is `None` when a signal
+/// stopped it; `last` is its newest line.
+pub fn installer_failed_message(code: Option<i32>, last: &str) -> String {
+    let what = match code {
+        Some(code) => format!("The installer failed with exit code {code}"),
+        None => "The installer was stopped by a signal".into(),
+    };
+    if last.is_empty() {
+        format!("{what}.")
+    } else {
+        format!("{what}: {last}")
+    }
+}
+
+/// An installer Bruhs stopped at [`UPDATE_TIMEOUT_MS`].
+pub fn installer_timed_out_message() -> String {
+    format!(
+        "Bruhs stopped the installer after {} minutes without an answer. Check your connection, then update again.",
+        UPDATE_TIMEOUT_MS / 60_000
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1133,6 +1454,8 @@ impl UpdatesReport {
             .filter_map(|p| {
                 if self.is_running(p.provider) {
                     Some((p.provider, "already updating"))
+                } else if p.held_back() {
+                    Some((p.provider, "needs a newer Bruhs"))
                 } else if p.update_command.is_none() {
                     Some((p.provider, "needs a manual update"))
                 } else {
@@ -1242,8 +1565,31 @@ pub struct LinkedProviderUpdate {
 pub struct LinkedProviderRun {
     pub id: u64,
     pub provider: AgentProvider,
+    #[serde(with = "linked_phase")]
     pub phase: RunPhase,
     pub outcome: Option<RunOutcome>,
+}
+
+/// The run phase on the paired-desktop API. A desktop on an earlier build
+/// parses only the values that build wrote, so the host keeps writing
+/// those; reading accepts both those and the current names.
+mod linked_phase {
+    use super::RunPhase;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(phase: &RunPhase, out: S) -> Result<S::Ok, S::Error> {
+        out.serialize_str(match phase {
+            RunPhase::Preparing => "checking",
+            RunPhase::Waiting => "queued",
+            RunPhase::Installing => "running",
+            RunPhase::Confirming => "verifying",
+            RunPhase::Finished => "done",
+        })
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<RunPhase, D::Error> {
+        RunPhase::deserialize(input)
+    }
 }
 
 impl From<&ProviderRun> for LinkedProviderRun {

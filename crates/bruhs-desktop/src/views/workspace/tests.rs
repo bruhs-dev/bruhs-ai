@@ -8074,7 +8074,8 @@ fn update_report(
             update_command: update_command(
                 &install,
                 &CommandContext {
-                    resolved: path,
+                    on_path: path,
+                    latest: Some(latest),
                     ..CommandContext::default()
                 },
             ),
@@ -8138,7 +8139,8 @@ fn update_run(
         from_version: Some("0.166.0".into()),
         to_version: Some("0.167.0".into()),
         outcome,
-        message: outcome.map(|_| "Update command exited with code 1: offline".into()),
+        message: outcome
+            .map(|_| bruhs_models::updates::installer_failed_message(Some(1), "Error: offline")),
         output: "==> Upgrading codex\nError: offline".into(),
     }
 }
@@ -8389,7 +8391,7 @@ fn desktop_update_pills_dialog_and_settings_should_match_web(cx: &mut gpui::Test
         update_report(
             ("0.166.0", "0.167.0"),
             AppUpdateState::UpToDate,
-            vec![update_run(7, RunPhase::Running, None)],
+            vec![update_run(7, RunPhase::Installing, None)],
         ),
     );
     assert_rendered_bounds(cx, "desktop-settings-update-progress");
@@ -8422,7 +8424,7 @@ fn desktop_update_pills_dialog_and_settings_should_match_web(cx: &mut gpui::Test
         update_report(
             ("0.166.0", "0.167.0"),
             AppUpdateState::UpToDate,
-            vec![update_run(7, RunPhase::Done, Some(RunOutcome::Failed))],
+            vec![update_run(7, RunPhase::Finished, Some(RunOutcome::Failed))],
         ),
     );
     assert_rendered_bounds(cx, "desktop-sidebar-update-dismiss");
@@ -8442,7 +8444,7 @@ fn desktop_update_pills_dialog_and_settings_should_match_web(cx: &mut gpui::Test
         update_report(
             ("0.167.0", "0.167.0"),
             AppUpdateState::RebuildNeeded,
-            vec![update_run(7, RunPhase::Done, Some(RunOutcome::Failed))],
+            vec![update_run(7, RunPhase::Finished, Some(RunOutcome::Failed))],
         ),
     );
     click_debug_selector(cx, "desktop-sidebar-update");

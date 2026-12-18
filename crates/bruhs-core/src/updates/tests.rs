@@ -149,7 +149,10 @@ fn fake_claude(bin: &Path, install_body: &str) {
     script(
         bin,
         "npm",
-        &format!("case \"$1\" in view) echo 2.1.320 ;; install) {install_body} ;; esac"),
+        &format!(
+            "case \"$1\" in view) echo 2.1.320 ;; prefix) cd '{}' && pwd -P ;; install) {install_body} ;; esac",
+            bin.join("../prefix").display()
+        ),
     );
 }
 
@@ -220,13 +223,13 @@ async fn an_outdated_cli_is_updated_and_verified() {
     );
     let done = wait(&checker, run.id).await;
     assert_eq!(done.outcome, Some(RunOutcome::Updated), "{done:?}");
-    assert_eq!(done.message.as_deref(), Some("Provider updated."));
+    assert_eq!(done.message.as_deref(), Some("Claude Code is now 2.1.320."));
     assert_eq!(done.from_version.as_deref(), Some("2.1.319"));
     assert_eq!(done.to_version.as_deref(), Some("2.1.320"));
     let command = done.command.unwrap();
     assert!(command.starts_with("npm install -g --prefix "), "{command}");
     assert!(command
-        .ends_with(" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest"));
+        .ends_with(" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.320"));
     assert_eq!(done.last_line.as_deref(), Some("Updated to 2.1.320"));
     assert!(done.output.contains("Checking…"));
     // The cached report already has the new version.
@@ -254,14 +257,18 @@ async fn failed_and_unchanged_runs_say_why() {
     assert_eq!(failed.outcome, Some(RunOutcome::Failed));
     assert_eq!(
         failed.message.as_deref(),
-        Some("Update command exited with code 3: error: could not reach the update server")
+        Some("The installer failed with exit code 3: error: could not reach the update server")
     );
 
     fake_claude(&bin, "echo done");
     let run = checker.start_update(AgentProvider::Claude).unwrap();
     let unchanged = wait(&checker, run.id).await;
     assert_eq!(unchanged.outcome, Some(RunOutcome::Unchanged));
-    assert_eq!(unchanged.pill_label(), "Claude Code still needs an update");
+    assert_eq!(unchanged.pill_label(), "Claude Code didn't change");
+    assert_eq!(
+        unchanged.message.as_deref(),
+        Some("The installer finished, but Claude Code is still 2.1.319.")
+    );
 }
 
 #[tokio::test]
@@ -279,6 +286,10 @@ async fn up_to_date_and_manual_installs_do_not_run_anything() {
     let run = checker.start_update(AgentProvider::Claude).unwrap();
     let current = wait(&checker, run.id).await;
     assert_eq!(current.outcome, Some(RunOutcome::AlreadyCurrent));
+    assert_eq!(
+        current.message.as_deref(),
+        Some("Claude Code 2.1.320 is already the newest version.")
+    );
     let run = checker.start_update(AgentProvider::Codex).unwrap();
     let manual = wait(&checker, run.id).await;
     assert_eq!(manual.outcome, Some(RunOutcome::Failed));
@@ -287,7 +298,7 @@ async fn up_to_date_and_manual_installs_do_not_run_anything() {
             .message
             .as_deref()
             .unwrap()
-            .contains("update it with the app or tool that installed it"),
+            .contains("so update it the way you installed it"),
         "{manual:?}"
     );
     assert!(!marker.exists());
@@ -385,15 +396,6 @@ async fn a_lingering_helper_does_not_hold_the_run() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
-#[test]
-fn tail_keeps_the_end() {
-    let long = "é".repeat(RUN_OUTPUT_LIMIT);
-    let tail = tail(&long, RUN_OUTPUT_LIMIT);
-    assert!(tail.starts_with('…'));
-    assert!(tail.len() <= RUN_OUTPUT_LIMIT + '…'.len_utf8());
-    assert_eq!(super::tail("  ok \n", 10), "ok");
-}
-
 #[tokio::test]
 async fn external_runtime_updates_are_manual_and_never_start_an_installer() {
     let checker = UpdateChecker::with_env(BuildInfo::default(), None, None);
@@ -413,4 +415,96 @@ async fn external_runtime_updates_are_manual_and_never_start_an_installer() {
         assert!(status.manual_hint.is_some());
     }
     assert!(checker.runs().is_empty());
+    assert_eq!(
+        StartError::AlreadyRunning.to_string(),
+        "This CLI is already updating."
+    );
+    assert_eq!(
+        StartError::UnmanagedProvider.to_string(),
+        "Bruhs doesn't update this CLI. Use the installer it came with."
+    );
+}
+
+/// An installer on PATH that claims the CLI's files owns it, even where no
+/// documented layout would say so, and is asked whether it takes the option
+/// that lets Claude Code's install script run.
+#[tokio::test]
+async fn an_installer_that_claims_the_cli_owns_it() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let root = dir.path().join("tools/modules");
+    let package = root.join("@anthropic-ai/claude-code");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&package).unwrap();
+    script(&package, "cli.js", "echo '2.1.319 (Claude Code)'");
+    std::os::unix::fs::symlink(package.join("cli.js"), bin.join("claude")).unwrap();
+    script(
+        &bin,
+        "pnpm",
+        &format!(
+            "case \"$1 $2\" in 'root -g') echo '{}' ;; 'add --help') echo '      --allow-build   A list of package names' ;; 'view @anthropic-ai/claude-code') echo 2.1.320 ;; '--version ') echo 10.12.4 ;; esac",
+            root.display()
+        ),
+    );
+    let claude = check_provider_on(AgentProvider::Claude, Some(&OsString::from(&bin)), true).await;
+    let install = claude.install.as_ref().unwrap();
+    assert_eq!(install.manager, InstallManager::Pnpm, "{claude:?}");
+    assert_eq!(claude.state, ProviderUpdateState::Outdated, "{claude:?}");
+    assert_eq!(
+        claude.command_line().as_deref(),
+        Some(
+            "pnpm add -g --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.320"
+        )
+    );
+}
+
+/// mise names the tool behind its shim and the version its config asks
+/// for; `mise upgrade` is offered only inside that request.
+#[tokio::test]
+async fn mise_names_the_tool_behind_a_shim() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let bin = base.join("bin");
+    let shims = base.join("mise/shims");
+    let real = base.join("mise/installs/claude/2.1.319/bin");
+    for d in [&bin, &shims, &real] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    script(&real, "claude", "echo '2.1.319 (Claude Code)'");
+    // A shim resolves to mise itself.
+    std::os::unix::fs::symlink(bin.join("mise"), shims.join("claude")).unwrap();
+    let request = base.join("request");
+    std::fs::write(&request, "latest").unwrap();
+    script(
+        &bin,
+        "mise",
+        &format!(
+            "case \"$1 $2\" in 'which --plugin') echo claude ;; 'which claude') echo '{real}/claude' ;; 'ls --json') echo \"[{{\\\"active\\\":true,\\\"requested_version\\\":\\\"$(cat '{request}')\\\"}}]\" ;; 'latest claude') echo 2.1.320 ;; *) echo mise ;; esac",
+            real = real.display(),
+            request = request.display()
+        ),
+    );
+    let path = std::env::join_paths([&shims, &bin]).unwrap();
+    let claude = check_provider_on(AgentProvider::Claude, Some(&path), true).await;
+    let install = claude.install.as_ref().unwrap();
+    assert_eq!(install.manager, InstallManager::Mise, "{claude:?}");
+    assert_eq!(install.package, "claude");
+    assert_eq!(install.mise_request.as_deref(), Some("latest"));
+    assert_eq!(claude.installed.as_deref(), Some("2.1.319"));
+    assert_eq!(
+        claude.command_line().as_deref(),
+        Some("mise upgrade claude")
+    );
+
+    std::fs::write(&request, "2.0").unwrap();
+    let pinned = check_provider_on(AgentProvider::Claude, Some(&path), true).await;
+    assert_eq!(pinned.update_command, None);
+    assert!(
+        pinned
+            .manual_hint
+            .as_deref()
+            .unwrap()
+            .contains("Run `mise upgrade --bump claude`"),
+        "{pinned:?}"
+    );
 }

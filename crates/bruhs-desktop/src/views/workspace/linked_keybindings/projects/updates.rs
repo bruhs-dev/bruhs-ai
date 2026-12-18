@@ -78,7 +78,7 @@ impl ProjectHost {
             if run.id != id || run.provider != plan.provider {
                 return Err("The host returned a different update run.".into());
             }
-            if run.phase == RunPhase::Done {
+            if run.phase == RunPhase::Finished {
                 return match run.outcome {
                     Some(RunOutcome::Updated | RunOutcome::AlreadyCurrent) => Ok(()),
                     Some(RunOutcome::Unchanged) => {
@@ -326,7 +326,7 @@ impl Workspace {
             if let Some(Ok(providers)) = report {
                 for row in providers.iter().filter(|r| r.installed.is_some()) {
                     let busy = links.updates.active.contains(&(id, row.provider))
-                        || row.run.as_ref().is_some_and(|r| r.phase != RunPhase::Done);
+                        || row.run.as_ref().is_some_and(|r| r.phase != RunPhase::Finished);
                     let detail = if busy {
                         "Updating…".into()
                     } else {

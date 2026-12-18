@@ -722,7 +722,7 @@ mod tests {
         ProviderRun {
             id: 42,
             provider: AgentProvider::Codex,
-            phase: RunPhase::Done,
+            phase: RunPhase::Finished,
             started_at: EpochMs::now(),
             finished_at: Some(EpochMs::now()),
             command: None,
@@ -776,10 +776,10 @@ mod tests {
         assert_eq!(r.completed(), 0);
         r.provider_started(AgentProvider::Codex, Ok(provider.id));
         r.registry_finished("another", None);
-        provider.phase = RunPhase::Running;
+        provider.phase = RunPhase::Installing;
         assert!(r.tick(&ready(), std::slice::from_ref(&provider)).is_none());
         assert_eq!(r.completed(), 0);
-        provider.phase = RunPhase::Done;
+        provider.phase = RunPhase::Finished;
         assert!(r.tick(&ready(), &[provider]).is_none());
         assert_eq!(r.completed(), 1);
         r.registry_finished("fixture", Some("offline"));
