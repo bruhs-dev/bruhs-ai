@@ -8381,7 +8381,7 @@ fn desktop_update_pills_dialog_and_settings_should_match_web(cx: &mut gpui::Test
     // A known-broken Codex warns on its card.
     seed(
         cx,
-        update_report(("0.140.0", "0.140.0"), AppUpdateState::UpToDate, vec![]),
+        update_report(("0.43.0", "0.43.0"), AppUpdateState::UpToDate, vec![]),
     );
     assert_rendered_bounds(cx, "desktop-settings-update-compat");
 
