@@ -1,6 +1,7 @@
 mod about;
 pub(crate) mod diagnostics;
 mod licenses;
+mod notifications;
 mod restore;
 pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
@@ -42,6 +43,7 @@ const LINK_ICON_GAP: u16 = 5;
 const KBD: u16 = 18;
 const ABOUT: u64 = 8;
 const LICENSES: u64 = 9;
+const NOTIFICATIONS: u64 = 10;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -94,6 +96,7 @@ pub(crate) enum Edit {
     Restore,
     ConfirmRestore,
     CancelRestore,
+    Notifications(notifications::Change),
 }
 
 fn edit(change: Edit) -> Action {
@@ -109,6 +112,7 @@ pub(super) struct Settings {
     diagnostics: bool,
     sharing: Option<sharing::Page>,
     restoring: bool,
+    notifications: Option<notifications::Page>,
 }
 
 impl AboutPage {
@@ -174,6 +178,7 @@ impl Settings {
         }
         let inbox = settings_search::inbox_keywords();
         let choices = [
+            notifications::search_entry(),
             (
                 ABOUT,
                 "About",
@@ -328,6 +333,13 @@ impl Settings {
                 }
             };
             content.push(link(
+                notifications::LINK,
+                notifications::TITLE,
+                icons::BELL,
+                NOTIFICATIONS,
+                self.notifications.is_some() && !inbox,
+            ));
+            content.push(link(
                 "settings-appearance",
                 "Appearance",
                 icons::PALETTE,
@@ -337,7 +349,8 @@ impl Settings {
                     && !keyboard
                     && !self.diagnostics
                     && self.sharing.is_none()
-                    && self.about.is_none(),
+                    && self.about.is_none()
+                    && self.notifications.is_none(),
             ));
             content.push(link(
                 keyboard::LINK,
@@ -471,6 +484,11 @@ impl Dock {
     pub(crate) fn settings_find(&self, requested: bool) -> Option<Action> {
         (requested
             && !self.settings.restoring
+            && !self
+                .settings
+                .notifications
+                .as_ref()
+                .is_some_and(|page| page.restoring)
             && matches!(
                 self.overlay,
                 Overlay::Settings(_)
@@ -501,6 +519,9 @@ impl Sidebar {
             Overlay::Inbox(key) => (key, true),
             _ => return,
         };
+        if let Edit::Notifications(event) = change {
+            return self.notifications_edit(event, cx);
+        }
         let phone = &self.dock.phone;
         let settings = &mut self.dock.settings;
         if settings.restoring {
@@ -549,7 +570,7 @@ impl Sidebar {
                     cx.focus(restore::CANCEL);
                 }
             }
-            Edit::CancelRestore | Edit::ConfirmRestore => {}
+            Edit::CancelRestore | Edit::ConfirmRestore | Edit::Notifications(_) => {}
             Edit::Sharing(event) => {
                 if let Some(page) = &mut settings.sharing {
                     if phone.available && matches!(self.dock.overlay, Overlay::Settings(_)) {
@@ -631,6 +652,17 @@ impl Sidebar {
                         self.dock.overlay = Overlay::Settings(origin);
                         cx.focus(sharing::LINK);
                     }
+                    NOTIFICATIONS => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        *settings = Settings {
+                            notifications: Some(notifications::Page::default()),
+                            ..Default::default()
+                        };
+                        self.dock.overlay = Overlay::Settings(origin);
+                        cx.focus(notifications::LINK);
+                    }
                     DIAGNOSTICS => {
                         if inbox {
                             self.dock.inbox.back(cx);
@@ -672,6 +704,7 @@ impl Sidebar {
                     INBOX => {
                         settings.diagnostics = false;
                         settings.sharing = None;
+                        settings.notifications = None;
                         if inbox {
                             *settings = Settings::default();
                         } else {
@@ -741,6 +774,10 @@ impl Sidebar {
         if settings.restoring {
             return restore::prompt(bounds);
         }
+        let alerts = settings.notifications.as_ref().filter(|_| !inbox);
+        if alerts.is_some_and(|page| page.restoring) {
+            return notifications::prompt(bounds, &self.device_changes());
+        }
         let archived = self.dock.archived();
         let keyboard = self.dock.keyboard.as_ref();
         let phone = &self.dock.phone;
@@ -750,6 +787,8 @@ impl Sidebar {
         let browsing = about.is_some_and(|(page, _)| page.browser.is_some());
         let close = if let Some(back) = keyboard.and_then(keyboard::Keyboard::cancel) {
             back
+        } else if alerts.is_some_and(|page| page.choosing) {
+            edit(Edit::Notifications(notifications::Change::Close))
         } else if sharing.is_some_and(|page| page.confirming(phone)) {
             edit(Edit::Sharing(sharing::Change::Keep))
         } else if archived && self.archive_prompt() {
@@ -776,6 +815,8 @@ impl Sidebar {
                 "About"
             } else if settings.diagnostics {
                 "Diagnostics"
+            } else if alerts.is_some() {
+                notifications::TITLE
             } else {
                 "Appearance"
             };
@@ -822,6 +863,7 @@ impl Sidebar {
                             ..Default::default()
                         }),
                 ),
+                alerts.map_or_else(|| spacer().width(0), |_| self.restore_device_button()),
                 button("settings-close", "Close", close.clone())
                     .height(28)
                     .width(68)
@@ -869,6 +911,8 @@ impl Sidebar {
                 }
             } else if settings.diagnostics {
                 self.dock.diagnostics.view()
+            } else if let Some(page) = alerts {
+                self.notifications_page(page)
             } else {
                 self.appearance_settings()
             };
@@ -1018,8 +1062,8 @@ mod tests {
             assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
             assert!(ui.node("width-wide").is_none());
             assert!(ui.input("settings-diagnostics", Input::Home));
-            assert_eq!(ui.take_focus(), Some("settings-appearance"));
-            assert!(ui.input("settings-appearance", Input::End));
+            assert_eq!(ui.take_focus(), Some(notifications::LINK));
+            assert!(ui.input(notifications::LINK, Input::End));
             assert_eq!(ui.take_focus(), Some(archive::LINK));
             assert!(ui.dismiss_dialog());
             assert_eq!(ui.take_focus(), Some("draft"));
@@ -1178,5 +1222,7 @@ mod tests {
 
 #[cfg(test)]
 mod about_tests;
+#[cfg(test)]
+mod notifications_tests;
 #[cfg(test)]
 mod restore_tests;

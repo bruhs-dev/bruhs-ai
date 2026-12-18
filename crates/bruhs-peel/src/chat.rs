@@ -290,6 +290,12 @@ pub fn desktop_with_files(
     sidebar.dock.keymap = services.keymap;
     sidebar.dock.diagnostics.read = services.diagnostics;
     sidebar.dock.inbox.service = services.inbox;
+    if let Some(prefs) = services
+        .thread_notifications
+        .filter(|_| !sidebar.alerts.saved)
+    {
+        sidebar.alerts.prefs = prefs;
+    }
     if let Some(rules) = services
         .shortcuts
         .filter(|_| sidebar.keybindings.saved().is_none())
@@ -857,8 +863,12 @@ impl Sidebar {
         let thread = self.threads.get_mut(&id).expect("running thread");
         let mut changed = None;
         let review = matches!(event, Event::Permission(_) | Event::PermissionCancelled(_));
+        let mut attention = None;
         match event {
-            Event::Permission(request) => state.request(key, request, cx),
+            Event::Permission(request) => {
+                attention = state.attention(&request);
+                state.request(key, request, cx);
+            }
             Event::PermissionCancelled(id) => state.withdraw(key, &id, cx),
             Event::Session(session) => {
                 if session.is_some() {
@@ -876,9 +886,15 @@ impl Sidebar {
                 } else {
                     None
                 };
+                let reason = if error.is_some() {
+                    crate::alerts::Reason::Failed
+                } else {
+                    crate::alerts::Reason::Completed
+                };
                 thread.reply.finish(false, error);
                 live.drain(&id, thread, cx);
                 self.refresh_shelves();
+                self.thread_attention(&id, reason, cx);
                 return;
             }
             other => changed = thread.reply.apply(other),
@@ -889,6 +905,9 @@ impl Sidebar {
         }
         if review {
             self.refresh_shelves();
+        }
+        if let Some(reason) = attention {
+            self.thread_attention(&id, reason, cx);
         }
     }
 }

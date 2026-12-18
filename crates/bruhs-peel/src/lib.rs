@@ -11,6 +11,7 @@ pub use snapshot::open_snapshot;
 #[cfg(feature = "test-support")]
 pub use workspace_copy::open_planning_fixture;
 pub use workspace_copy::open_workspace_copy;
+mod alerts;
 mod appearance;
 #[cfg(feature = "test-support")]
 pub use appearance::fixture::reference_controls;
@@ -63,6 +64,7 @@ struct Thread {
 
 struct Sidebar {
     title_inset: u16,
+    alerts: alerts::State,
     appearance: appearance::Desktop,
     dock: dock::Dock,
     terminal: terminal::Drawer,
@@ -103,6 +105,7 @@ struct Sidebar {
 #[derive(Clone)]
 enum Action {
     Phone(phone::Command),
+    Alert(alerts::Event),
     Dock(dock::Event),
     Terminal(terminal::Event),
     Panel(panel::Event),
@@ -271,6 +274,7 @@ impl Sidebar {
             }
         }
         Self {
+            alerts: Default::default(),
             appearance: Default::default(),
             dock: Default::default(),
             live: None,
@@ -415,6 +419,7 @@ impl Sidebar {
         if previous != self.current {
             self.refresh();
         }
+        self.alerts.opened(&self.current);
         self.panel_project_changed(cx);
         self.compact_detail = true;
         cx.select_in_place("threads", key);
@@ -934,6 +939,10 @@ impl App for Sidebar {
         }
     }
 
+    fn activation_changed(&mut self, active: bool, _: &mut Context<Action>) {
+        self.alerts.set_active(active);
+    }
+
     fn cancel(&self, focus: Key) -> Option<Action> {
         if self.dock.open() {
             return None;
@@ -1428,6 +1437,10 @@ impl App for Sidebar {
                     body
                 }
             };
+        let body = match self.alerts.view() {
+            Some(notice) => column([notice, body]).gap(8),
+            None => body,
+        };
         let leading = if self.visible && !compact {
             0
         } else {
@@ -1730,6 +1743,7 @@ impl Sidebar {
         self.record_change(&action, cx);
         match action {
             Action::Phone(command) => return self.control_phone(command, cx),
+            Action::Alert(event) => return self.alert_event(event, cx),
             Action::Dock(event) => return self.workspace_action(event, cx),
             Action::Terminal(event) => return self.terminal_event(event, cx),
             Action::Panel(event) => return self.panel_event(event, cx),

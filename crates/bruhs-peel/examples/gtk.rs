@@ -403,7 +403,7 @@ mod linux {
                             gdk::keys::constants::Home,
                             gdk::ModifierType::empty(),
                         );
-                        assert!(appearance.is_focus());
+                        assert!(get::<gtk::Button>(&root, "settings-notifications").is_focus());
                         assert!(find(&root, "width-wide").is_some());
                         shortcut(&root, gdk::keys::constants::f);
                         let field = get::<gtk::Entry>(&root, "settings-search");

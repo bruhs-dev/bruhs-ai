@@ -794,6 +794,8 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     let (tx, rx) = mpsc::channel();
     let mut session = Session::new(model, width.into(), height.into());
     session.set_clipboard_reader(move || document::paste(window));
+    session.set_alert_sink(|_| crate::Delivery::Unsupported);
+    session.set_announcer(|_| {});
     session.set_clipboard_writer(move |text| copy_text(window, text));
     let host = Rc::new(RefCell::new(Host {
         window,

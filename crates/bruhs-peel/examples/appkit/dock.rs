@@ -192,7 +192,9 @@ fn check(folder: Option<&std::path::Path>) {
     send_key(&window, "\u{f701}", 125, Mod::Function);
     assert!(window.firstResponder().as_deref() == Some(&*inbox));
     send_key(&window, "\u{f729}", 115, Mod::Function);
-    assert!(window.firstResponder().as_deref() == Some(&*appearance));
+    let notifications = control(&window, "settings-notifications");
+    assert!(window.firstResponder().as_deref() == Some(&*notifications));
+    check_notifications(&window);
     send_key(&window, "\u{f72b}", 119, Mod::Function);
     assert!(window.firstResponder().as_deref() == Some(&*control(&window, "settings-archived")));
     press(&window, "settings-archived");
@@ -1431,4 +1433,64 @@ fn inbox_step(step: usize) {
             inbox_step(step + 1);
         })
         .expect("schedule inbox");
+}
+
+fn check_notifications(window: &objc2_app_kit::NSWindow) {
+    use objc2_app_kit::{NSAccessibility, NSButton, NSTableView};
+    let label = |key: &str| {
+        let view = control(window, key);
+        let name = if view.downcast_ref::<NSButton>().is_some() {
+            view.accessibilityLabel()
+        } else {
+            super::mac::drawn_button(&view).accessibilityLabel()
+        };
+        name.expect("notification control label").to_string()
+    };
+    let focused = |key: &str| window.firstResponder().as_deref() == Some(&*control(window, key));
+    let mode = "settings-thread-notifications";
+    let modes = "settings-thread-notification-modes";
+    let in_app = "settings-in-app-notifications";
+    press(window, "settings-notifications");
+    assert_eq!(label(mode), "Desktop alerts, Off");
+    assert_eq!(label(in_app), "In-app alerts, off");
+    press(window, mode);
+    let list = control(window, modes)
+        .downcast::<NSTableView>()
+        .expect("desktop alert modes");
+    assert_eq!(list.numberOfRows(), 4);
+    assert_eq!(list.selectedRow(), 0);
+    assert!(focused(modes));
+    for _ in 0..3 {
+        send_key(window, "\u{f701}", 125, Mod::Function);
+    }
+    enter(window);
+    assert!(find_control(window, modes).is_none());
+    assert_eq!(label(mode), "Desktop alerts, Notifications and sound");
+    assert!(focused(mode));
+    press(window, mode);
+    assert!(focused(modes));
+    send_key(window, "\u{1b}", 53, Mod::empty());
+    assert!(find_control(window, modes).is_none());
+    assert!(find_control(window, "settings-close").is_some());
+    assert!(focused(mode));
+    send_key(window, "\t", 48, Mod::empty());
+    assert!(focused(in_app), "Tab must reach the In-app alerts switch");
+    press(window, in_app);
+    assert_eq!(label(in_app), "In-app alerts, on");
+    assert!(focused(in_app));
+    press(window, "settings-restore-device");
+    assert!(focused("settings-restore-device-cancel"));
+    press(window, "settings-restore-device-confirm");
+    assert_eq!(label(mode), "Desktop alerts, Off");
+    assert_eq!(label(in_app), "In-app alerts, off");
+    let responder = window.firstResponder();
+    assert!(
+        focused("settings-notifications"),
+        "restore focus went to {:?}",
+        responder
+            .as_deref()
+            .and_then(|r| r.downcast_ref::<objc2_app_kit::NSView>())
+            .and_then(NSAccessibility::accessibilityIdentifier)
+    );
+    println!("AppKit notification modes, switch, Tab and restore passed");
 }

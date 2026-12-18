@@ -48,6 +48,7 @@ enum Event {
     DrawnPress(Key),
     Drawing(Key, crate::DrawEvent),
     Resize,
+    Active(bool),
     Local,
     Dismiss,
     Ready(Box<dyn Any>),
@@ -546,8 +547,12 @@ define_class!(
     }
     // SAFETY: The window delegate has no extra invariants.
     unsafe impl NSWindowDelegate for Target {
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn become_key(&self,_:&NSNotification) {send(Event::Active(true));}
+
         #[unsafe(method(windowDidResignKey:))]
         fn resign_key(&self,_:&NSNotification) {
+            send(Event::Active(false));
             send(Event::CancelRange);
             send(Event::Row(crate::RowPointer::Cancel));
             send(Event::Release(ShortcutRelease::Deactivated));
@@ -1858,6 +1863,10 @@ impl<M: App> Host<M> {
                 );
                 true
             }
+            Event::Active(active) => {
+                self.ui.set_active(active);
+                true
+            }
             Event::Local => true,
             Event::Dismiss => self.ui.dismiss_dialog(),
             Event::Ready(result) => result.downcast::<Completion<M::Action>>().is_ok_and(|v| {
@@ -2221,6 +2230,31 @@ fn menu(app: &NSApplication, mtm: MainThreadMarker) {
     app.setMainMenu(Some(&bar));
 }
 
+fn announce(text: &str) {
+    use objc2_app_kit::{
+        NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
+        NSAccessibilityPostNotificationWithUserInfo,
+    };
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let text = NSString::from_str(text);
+    // SAFETY: AppKit owns the announcement constants for the process lifetime,
+    // and the dictionary maps the announcement key to a string as documented.
+    unsafe {
+        let info = objc2_foundation::NSDictionary::from_slices(
+            &[NSAccessibilityAnnouncementKey],
+            &[text.as_ref()],
+        );
+        NSAccessibilityPostNotificationWithUserInfo(
+            &app,
+            NSAccessibilityAnnouncementRequestedNotification,
+            Some(&info),
+        );
+    }
+}
+
 pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io::Result<()> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| io::Error::other("run must be called on the main thread"))?;
@@ -2293,6 +2327,8 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
             .map(|s| s.to_string())
     });
     ui.set_clipboard_writer(|value| copy_text(&NSPasteboard::generalPasteboard(), value));
+    ui.set_alert_sink(crate::apple_alert::post);
+    ui.set_announcer(announce);
     let mut host = Host {
         scrollbars,
         preview: None,

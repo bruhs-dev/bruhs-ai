@@ -57,6 +57,8 @@ struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chat_width: Option<crate::details::ChatWidth>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_notifications: Option<crate::alerts::Preferences>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     peel_shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task_view_mode: Option<bruhs_models::TaskViewMode>,
@@ -206,6 +208,7 @@ impl Workspace {
             peel_shortcuts: sidebar.keybindings.saved(),
             chat_width: (sidebar.layout.width != crate::details::ChatWidth::default())
                 .then_some(sidebar.layout.width),
+            thread_notifications: sidebar.alerts.saved.then_some(sidebar.alerts.prefs),
             task_view_mode: (sidebar.dock.board.mode() == bruhs_models::TaskViewMode::Board)
                 .then_some(bruhs_models::TaskViewMode::Board),
             calendar_rail_hidden: sidebar.dock.agenda.rail_hidden,
@@ -361,6 +364,9 @@ impl Workspace {
         sidebar.panel.viewed = self.diff_viewed;
         sidebar.panel.collapsed = self.diff_collapsed;
         sidebar.layout.width = self.chat_width.unwrap_or_default();
+        if let Some(prefs) = self.thread_notifications {
+            sidebar.set_alert_preferences(prefs);
+        }
         if let Some(saved) = self.peel_shortcuts {
             let rules =
                 bruhs_models::logic::keybindings::rules_from_saved(Arc::unwrap_or_clone(saved), 1);
@@ -1188,6 +1194,35 @@ mod tests {
             matches!(&ui.node("draft").unwrap().control,Control::Editor{value,..} if value=="still here")
         );
         assert!(ui.take_requests().is_empty());
+    }
+
+    #[test]
+    fn thread_notification_preferences_survive_a_restart_and_old_checkpoints_load() {
+        use crate::alerts::{Mode, Preferences};
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let mut ui = window(dir.path()).unwrap();
+        assert!(!ui.model().alerts.saved);
+        assert!(ui.input("settings", Input::Activate));
+        assert!(ui.input("settings-notifications", Input::Activate));
+        assert!(ui.input("settings-thread-notifications", Input::Activate));
+        assert!(ui.input("settings-thread-notification-modes", Input::Open(3)));
+        assert!(ui.input("settings-in-app-notifications", Input::Activate));
+        assert!(ui.input("settings-close", Input::Activate));
+        let expected = Preferences {
+            mode: Mode::NotificationsAndSound,
+            in_app: true,
+        };
+        assert_eq!(ui.model().alerts.prefs, expected);
+        drop(ui);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(saved_file(dir.path())).unwrap()).unwrap();
+        assert_eq!(
+            saved["thread_notifications"],
+            serde_json::json!({"mode": "notifications-and-sound", "in_app": true})
+        );
+        let ui = window(dir.path()).unwrap();
+        assert_eq!(ui.model().alerts.prefs, expected);
+        assert!(ui.model().alerts.saved);
     }
 
     #[test]

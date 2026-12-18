@@ -39,6 +39,8 @@ pub use list::*;
 pub use runtime::*;
 pub use view::*;
 
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "native"))]
+mod apple_alert;
 #[cfg(all(target_os = "macos", feature = "native"))]
 mod macos;
 

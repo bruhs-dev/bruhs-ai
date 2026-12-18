@@ -623,6 +623,8 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     });
     window.connect_destroy(|_| gtk::main_quit());
     let mut session = Session::new(model, width.into(), height.into());
+    session.set_alert_sink(|_| crate::Delivery::Unsupported);
+    session.set_announcer(|_| {});
     session.set_clipboard_reader(|| {
         gtk::Clipboard::default(&gdk::Display::default()?)?
             .wait_for_text()

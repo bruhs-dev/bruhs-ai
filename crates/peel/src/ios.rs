@@ -388,6 +388,17 @@ pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Res
         crate::copy_text(text);
         true
     });
+    ui.set_alert_sink(crate::apple_alert::post);
+    ui.set_announcer(|text| {
+        let text = objc2_foundation::NSString::from_str(text);
+        // SAFETY: UIKit owns the announcement constant, and the argument is a string as documented.
+        unsafe {
+            objc2_ui_kit::UIAccessibilityPostNotification(
+                objc2_ui_kit::UIAccessibilityAnnouncementNotification,
+                Some(&text),
+            );
+        }
+    });
     let host = RefCell::new(Host {
         ui,
         mounted: HashMap::new(),

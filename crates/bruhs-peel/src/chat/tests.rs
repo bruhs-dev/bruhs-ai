@@ -1,3 +1,4 @@
+mod alerts;
 mod dictation;
 mod languages;
 mod mentions;

@@ -131,6 +131,7 @@ pub struct DesktopServices {
     pub(super) dictation: Option<Dictation>,
     pub(super) shortcuts: Option<Vec<bruhs_models::logic::keybindings::Keybinding>>,
     pub(super) keymap: Option<std::sync::Arc<dyn super::KeymapFile>>,
+    pub(super) thread_notifications: Option<crate::alerts::Preferences>,
 }
 
 impl DesktopServices {
@@ -178,6 +179,7 @@ impl DesktopServices {
             appearance: Default::default(),
             shortcuts: None,
             keymap: None,
+            thread_notifications: None,
             usage: None,
             boards: None,
             about: None,
@@ -274,6 +276,14 @@ impl DesktopServices {
         self
     }
 
+    /// Start with the desktop workspace's `thread_notifications` until this
+    /// client saves its own.
+    #[must_use]
+    pub fn with_thread_notifications(mut self, saved: Option<&serde_json::Value>) -> Self {
+        self.thread_notifications = saved.map(crate::alerts::Preferences::from_saved);
+        self
+    }
+
     #[must_use]
     pub fn with_shortcuts(
         mut self,
@@ -292,6 +302,7 @@ impl From<FileStore> for DesktopServices {
             appearance: Default::default(),
             shortcuts: None,
             keymap: None,
+            thread_notifications: None,
             usage: None,
             boards: None,
             about: None,

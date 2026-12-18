@@ -49,6 +49,8 @@ struct Workspace {
     google_events: Vec<bruhs_models::CalendarEvent>,
     chat_width: Option<super::details::ChatWidth>,
     #[serde(default)]
+    thread_notifications: Option<serde_json::Value>,
+    #[serde(default)]
     hidden_inline_thread_details: std::collections::BTreeSet<String>,
     current_model: Option<String>,
     active_thread_id: Option<String>,
@@ -782,6 +784,7 @@ pub(super) fn decode_with_metadata(
         meeting_folders,
         google_events,
         chat_width,
+        thread_notifications,
         hidden_inline_thread_details,
         current_model,
         active_thread_id,
@@ -943,6 +946,9 @@ pub(super) fn decode_with_metadata(
     }
     sidebar.dock.agenda.load_provider(google_events);
     sidebar.layout.width = chat_width.unwrap_or_default();
+    if let Some(saved) = &thread_notifications {
+        sidebar.alerts.prefs = crate::alerts::Preferences::from_saved(saved);
+    }
     sidebar.layout.hidden = hidden_inline_thread_details
         .into_iter()
         .filter(|id| sidebar.threads.contains_key(id))

@@ -112,6 +112,16 @@ pub(crate) enum Command {
 }
 
 impl Conversation {
+    pub(super) fn attention(&self, request: &Permission) -> Option<crate::alerts::Reason> {
+        if self.reviews.iter().any(|review| review.id == request.id) {
+            return None;
+        }
+        Some(match request.prompt {
+            Prompt::Question(_) => crate::alerts::Reason::Input,
+            Prompt::Tool { .. } => crate::alerts::Reason::Approval,
+        })
+    }
+
     pub(super) fn request(&mut self, key: u64, request: Permission, cx: &mut Context<Action>) {
         self.withdraw(key, &request.id, cx);
         let content = match request.prompt {

@@ -10,10 +10,13 @@ mod drag;
 mod range;
 pub use drag::{RowPointer, RowPreview};
 pub use range::ViewportPointer;
+#[path = "runtime_alert.rs"]
+mod alert;
 #[path = "runtime_local.rs"]
 mod local;
 #[path = "runtime_shortcut.rs"]
 mod shortcut;
+pub use alert::{Alert, Delivery};
 pub use shortcut::{ShortcutFocus, ShortcutPress, ShortcutRelease};
 
 /// A desktop shortcut with the primary modifier, Alt, or both.
@@ -453,6 +456,7 @@ pub struct Context<A> {
     focus: Option<Key>,
     placement: Option<Placement>,
     selections: HashMap<Key, (u64, bool)>,
+    alerts: alert::Alerts,
 }
 
 enum Placement {
@@ -881,6 +885,7 @@ impl<M: App> Session<M> {
                 focus: None,
                 placement: None,
                 selections: HashMap::new(),
+                alerts: alert::Alerts::default(),
             },
         };
         ui.model.start(&mut ui.context);
