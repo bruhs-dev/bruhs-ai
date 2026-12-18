@@ -56,6 +56,9 @@ pub struct Paragraph {
     pub inset: u16,
     pub first_line_inset: Option<u16>,
     pub end_inset: u16,
+    /// Percent of the text width added to the inset of a right-aligned
+    /// backdrop, so a bubble keeps its share of any column on Apple hosts.
+    pub inset_percent: u8,
     pub line_height: u16,
     pub before: u16,
     pub after: u16,
@@ -87,6 +90,88 @@ pub struct TextRun {
     pub utf16: Range<usize>,
     pub style: TextStyle,
     pub paragraph: Option<Paragraph>,
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn hug_inset(width: f64, p: Paragraph, natural: f64) -> f64 {
+    let room = width - f64::from(p.end_inset) - natural;
+    room.max(least_inset(width, p))
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn least_inset(width: f64, p: Paragraph) -> f64 {
+    f64::from(p.inset) + width * f64::from(p.inset_percent) / 100.
+}
+
+#[cfg(test)]
+#[test]
+fn a_right_aligned_run_that_fits_sits_flush_right_with_left_aligned_lines() {
+    let p = |inset, inset_percent| Paragraph {
+        inset,
+        end_inset: 12,
+        inset_percent,
+        ..Paragraph::default()
+    };
+    assert_eq!(hug_inset(600., p(90, 0), 120.), 468.);
+    assert_eq!(hug_inset(600., p(90, 0), 498.), 90.);
+    assert_eq!(hug_inset(600., p(90, 0), 560.), 90.);
+    assert_eq!(hug_inset(600., p(12, 15), 560.), 102.);
+    assert_eq!(hug_inset(400., p(12, 15), 120.), 268.);
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn decorated_spans(runs: &[TextRun]) -> Vec<(Range<usize>, Paragraph)> {
+    let mut spans: Vec<(Range<usize>, Paragraph)> = Vec::new();
+    for run in runs {
+        let Some(p) = run.paragraph.filter(|p| p.decoration.is_some()) else {
+            continue;
+        };
+        match spans.last_mut() {
+            Some((range, last)) if range.end == run.utf16.start && *last == p => {
+                range.end = run.utf16.end;
+            }
+            _ => spans.push((run.utf16.clone(), p)),
+        }
+    }
+    spans
+}
+
+#[cfg(test)]
+#[test]
+fn decorated_spans_merge_touching_runs_of_one_paragraph() {
+    let panel = Paragraph {
+        decoration: Some(TextDecoration::Background {
+            color: crate::Rgb(1, 2, 3),
+            radius: 8,
+            padding_x: 12,
+            padding_y: 8,
+            border: None,
+        }),
+        ..Paragraph::default()
+    };
+    let bubble = Paragraph {
+        right_aligned: true,
+        ..panel
+    };
+    let run = |utf16: Range<usize>, paragraph| TextRun {
+        bytes: utf16.clone(),
+        utf16,
+        style: TextStyle::default(),
+        paragraph,
+    };
+    let runs = [
+        run(0..4, Some(panel)),
+        run(4..9, Some(panel)),
+        run(9..12, None),
+        run(12..15, Some(panel)),
+        run(15..20, Some(bubble)),
+        run(20..22, Some(Paragraph::default())),
+    ];
+    let spans: Vec<_> = decorated_spans(&runs)
+        .into_iter()
+        .map(|(range, p)| (range, p.right_aligned))
+        .collect();
+    assert_eq!(spans, [(0..9, false), (12..15, false), (15..20, true)]);
 }
 
 /// Stable across revisions of one document. A different identity resets

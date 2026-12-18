@@ -45,7 +45,8 @@ pub fn font(style: TextStyle) -> Retained<UIFont> {
 
 use crate::{TextSnapshot, Theme};
 use objc2_core_foundation::CGPoint;
-use objc2_foundation::NSRange;
+use objc2_foundation::{NSMutableAttributedString, NSMutableCopying, NSRange};
+use objc2_ui_kit::{NSAttributedStringNSStringDrawing, NSParagraphStyle};
 use objc2_ui_kit::{UITextPosition, UITextView};
 
 fn position(view: &UITextView, units: usize) -> Option<Retained<UITextPosition>> {
@@ -114,6 +115,35 @@ impl Reading {
     }
 }
 
+fn hug(storage: &NSTextStorage, range: NSRange, width: f64, p: crate::Paragraph) {
+    if range.length == 0 {
+        return;
+    }
+    let plain: Retained<NSMutableAttributedString> =
+        storage.attributedSubstringFromRange(range).mutableCopy();
+    let all = NSRange::new(0, plain.length());
+    // SAFETY: The range covers the copy just made; the key is UIKit's own.
+    unsafe { plain.removeAttribute_range(NSParagraphStyleAttributeName, all) };
+    let natural = plain.size().width.ceil();
+    let head = crate::text::hug_inset(width, p, natural);
+    // SAFETY: Read the paragraph style attribute at an index inside the storage.
+    let current = unsafe {
+        storage.attribute_atIndex_effectiveRange(
+            NSParagraphStyleAttributeName,
+            range.location,
+            std::ptr::null_mut(),
+        )
+    }
+    .and_then(|value| value.downcast::<NSParagraphStyle>().ok());
+    let Some(current) = current else { return };
+    let next: Retained<NSMutableParagraphStyle> = current.mutableCopy();
+    next.setAlignment(NSTextAlignment::Left);
+    next.setHeadIndent(head);
+    next.setFirstLineHeadIndent(head);
+    // SAFETY: The attribute has its declared paragraph style type.
+    unsafe { storage.addAttribute_value_range(NSParagraphStyleAttributeName, &next, range) };
+}
+
 pub fn document(
     view: &UITextView,
     next: &TextSnapshot,
@@ -153,23 +183,11 @@ pub fn document(
         super::apple_text::update(&storage, next, delta, theme);
         delta.map_or(0, |d| d.0)
     };
-    for run in next.suffix_runs(start).iter() {
-        let Some(mut p) = run
-            .paragraph
-            .filter(|p| p.right_aligned && p.decoration.is_some())
-        else {
-            continue;
-        };
-        let y = |offset| position(view, offset).map(|pos| view.caretRectForPosition(&pos).origin.y);
-        if y(run.utf16.start) != y(run.utf16.end) {
-            p.right_aligned = false;
-            super::apple_text::apply_paragraph(
-                &storage,
-                NSRange::new(run.utf16.start, run.utf16.len()),
-                p,
-                run.style,
-            );
-        }
+    let container = view.textContainer();
+    let width = container.size().width - 2. * container.lineFragmentPadding();
+    let spans = crate::text::decorated_spans(&next.suffix_runs(start));
+    for (range, p) in spans.into_iter().filter(|(_, p)| p.right_aligned) {
+        hug(&storage, NSRange::new(range.start, range.len()), width, p);
     }
     if preserve || delta.is_some() {
         view.setSelectedTextRange(selection.as_deref());

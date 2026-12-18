@@ -59,7 +59,7 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
 objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "CALayer", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-ui-kit = { version = "0.3", optional = true, default-features = false, features = [
     "objc2-core-graphics",
-    "std", "objc2-core-foundation", "objc2-core-text", "objc2-quartz-core", "UIImage", "UIImageView", "NSText", "NSParagraphStyle", "UIContentConfiguration", "UIListContentConfiguration", "UIListContentTextProperties", "NSIndexPath_UIKitAdditions", "NSAttributedString",
+    "std", "objc2-core-foundation", "objc2-core-text", "objc2-quartz-core", "UIImage", "UIImageView", "NSText", "NSParagraphStyle", "NSStringDrawing", "UIContentConfiguration", "UIListContentConfiguration", "UIListContentTextProperties", "NSIndexPath_UIKitAdditions", "NSAttributedString",
     "UIPanGestureRecognizer", "UIGestureRecognizer", "UIApplication", "UIAccessibility", "UIAccessibilityIdentification", "UIButton",
     "UIColor", "UIControl", "UIFont", "UIFontDescriptor", "UIGeometry",
     "NSLayoutAnchor", "NSLayoutConstraint", "UIKeyboardLayoutGuide", "UITrackingLayoutGuide", "UIInterface", "UILabel", "UILayoutGuide", "UIResponder", "UIScene",

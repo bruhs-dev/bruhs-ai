@@ -6,7 +6,9 @@ use objc2_app_kit::{
     NSParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment, NSTextContainer,
     NSTextStorage, NSTextView,
 };
-use objc2_foundation::{NSMutableCopying, NSPoint, NSRange, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSMutableAttributedString, NSMutableCopying, NSPoint, NSRange, NSRect, NSSize, NSString,
+};
 
 const KEY: &str = "PeelDecoration";
 const WINDOW: usize = 1 << 16;
@@ -28,6 +30,7 @@ enum Shape {
         border: Option<Rgb>,
         inset: f64,
         end_inset: f64,
+        percent: f64,
         right: bool,
     },
     Rule {
@@ -45,11 +48,12 @@ fn encode(layout: &Paragraph) -> Option<String> {
             padding_y,
             border,
         } => format!(
-            "b,{},{radius},{padding_x},{padding_y},{},{},{},{}",
+            "b,{},{radius},{padding_x},{padding_y},{},{},{},{},{}",
             hex(color),
             border.map_or(-1, |c| i64::from(hex(c))),
             layout.inset,
             layout.end_inset,
+            layout.inset_percent,
             u8::from(layout.right_aligned),
         ),
         TextDecoration::Rule { color, gap } => format!("r,{},{gap}", hex(color)),
@@ -73,6 +77,7 @@ fn decode(value: &str) -> Option<Shape> {
             let border = rgb(number()?);
             let inset = float(number()?);
             let end_inset = float(number()?);
+            let percent = float(number()?);
             let right = number()? == 1;
             Some(Shape::Fill {
                 color,
@@ -81,6 +86,7 @@ fn decode(value: &str) -> Option<Shape> {
                 border,
                 inset,
                 end_inset,
+                percent,
                 right,
             })
         }
@@ -133,6 +139,7 @@ fn content(storage: &NSTextStorage, range: NSRange) -> NSRange {
 }
 
 struct Geometry<'a> {
+    storage: &'a NSTextStorage,
     layout: &'a NSLayoutManager,
     container: &'a NSTextContainer,
     origin: NSPoint,
@@ -180,11 +187,13 @@ impl Geometry<'_> {
                 padding: (px, py),
                 inset,
                 end_inset,
+                percent,
                 right,
                 ..
             } => {
-                let left = if right && first.origin.y == last.origin.y {
-                    bounds.origin.x - px
+                let inset = inset + (width - 2. * padding) * percent / 100.;
+                let left = if right {
+                    padding + head_indent(self.storage, chars.location).max(inset) - px
                 } else {
                     padding + inset - px
                 };
@@ -209,6 +218,22 @@ impl Geometry<'_> {
             )
         })
     }
+}
+
+fn style_at(storage: &NSTextStorage, at: usize) -> Option<Retained<NSParagraphStyle>> {
+    // SAFETY: Read the paragraph style attribute at an index inside the storage.
+    unsafe {
+        storage.attribute_atIndex_effectiveRange(
+            NSParagraphStyleAttributeName,
+            at,
+            std::ptr::null_mut(),
+        )
+    }
+    .and_then(|value| value.downcast::<NSParagraphStyle>().ok())
+}
+
+fn head_indent(storage: &NSTextStorage, at: usize) -> f64 {
+    style_at(storage, at).map_or(0., |style| style.firstLineHeadIndent())
 }
 
 fn intersects(a: NSRect, b: NSRect) -> bool {
@@ -247,6 +272,7 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
     let end = (visible.location + visible.length + WINDOW).min(length);
     let start_line = visible.location.saturating_sub(1).max(start);
     let geometry = Geometry {
+        storage: &storage,
         layout: &layout,
         container: &container,
         origin,
@@ -288,6 +314,15 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
     }
 }
 
+fn natural(storage: &NSTextStorage, text: NSRange) -> f64 {
+    let plain: Retained<NSMutableAttributedString> =
+        storage.attributedSubstringFromRange(text).mutableCopy();
+    let all = NSRange::new(0, plain.length());
+    // SAFETY: The range covers the copy just made; the key is AppKit's own.
+    unsafe { plain.removeAttribute_range(NSParagraphStyleAttributeName, all) };
+    plain.size().width.ceil()
+}
+
 pub(super) fn fit(view: &NSTextView, from: usize) -> bool {
     // SAFETY: The attached view owns its text system on the main thread.
     let (Some(container), Some(storage)) = (unsafe { (view.textContainer(), view.textStorage()) })
@@ -305,6 +340,7 @@ pub(super) fn fit(view: &NSTextView, from: usize) -> bool {
             right: true,
             inset,
             end_inset,
+            percent,
             ..
         } = shape
         else {
@@ -314,27 +350,21 @@ pub(super) fn fit(view: &NSTextView, from: usize) -> bool {
         if text.length == 0 {
             continue;
         }
-        let natural = storage.attributedSubstringFromRange(text).size().width;
-        let alignment = if natural <= width - inset - end_inset {
-            NSTextAlignment::Right
-        } else {
-            NSTextAlignment::Left
+        let room = width - end_inset - natural(&storage, text);
+        let head = room.max(inset + width * percent / 100.);
+        let Some(current) = style_at(&storage, text.location) else {
+            continue;
         };
-        // SAFETY: Read the paragraph style attribute at an index inside the storage.
-        let current = unsafe {
-            storage.attribute_atIndex_effectiveRange(
-                NSParagraphStyleAttributeName,
-                text.location,
-                std::ptr::null_mut(),
-            )
-        }
-        .and_then(|value| value.downcast::<NSParagraphStyle>().ok());
-        let Some(current) = current else { continue };
-        if current.alignment() == alignment {
+        if current.alignment() == NSTextAlignment::Left
+            && current.headIndent() == head
+            && current.firstLineHeadIndent() == head
+        {
             continue;
         }
         let next: Retained<NSMutableParagraphStyle> = current.mutableCopy();
-        next.setAlignment(alignment);
+        next.setAlignment(NSTextAlignment::Left);
+        next.setHeadIndent(head);
+        next.setFirstLineHeadIndent(head);
         if !changed {
             storage.beginEditing();
             changed = true;
@@ -358,6 +388,7 @@ mod tests {
             right_aligned: true,
             inset: 40,
             end_inset: 12,
+            inset_percent: 15,
             decoration: Some(TextDecoration::Background {
                 color: Rgb(47, 41, 34),
                 radius: 14,
@@ -376,6 +407,7 @@ mod tests {
                 border: Some(Rgb(1, 2, 3)),
                 inset: 40.,
                 end_inset: 12.,
+                percent: 15.,
                 right: true,
             })
         );

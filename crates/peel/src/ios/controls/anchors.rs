@@ -101,13 +101,13 @@ impl Anchors {
         if layout_changed {
             let mut fills = self.fills.borrow_mut();
             let mut used = 0;
-            for run in text.suffix_runs(0).iter() {
-                let Some(p) = run.paragraph else { continue };
+            let spans = crate::text::decorated_spans(&text.suffix_runs(0));
+            for (range, p) in spans {
                 let Some(decoration) = p.decoration else {
                     continue;
                 };
-                let (Some(first), Some(last)) = (caret(run.utf16.start), caret(run.utf16.end))
-                else {
+                let end = text_end(&view.textStorage().string(), range.clone());
+                let (Some(first), Some(last)) = (caret(range.start), caret(end)) else {
                     continue;
                 };
                 let (frame, color, radius, border) = match decoration {
@@ -131,17 +131,20 @@ impl Anchors {
                         padding_y,
                         border,
                     } => {
-                        let x = if p.right_aligned && first.origin.y == last.origin.y {
-                            (first.origin.x - f64::from(padding_x)).max(5.)
+                        let start = 5. + crate::text::least_inset(width - 10., p);
+                        let x = if p.right_aligned {
+                            first.origin.x.max(start)
                         } else {
-                            (5. + f64::from(p.inset) - f64::from(padding_x)).max(5.)
-                        };
+                            start
+                        } - f64::from(padding_x);
+                        let right =
+                            (width - 5. - f64::from(p.end_inset) + f64::from(padding_x)).min(width);
                         let y = first.origin.y - f64::from(padding_y);
                         let h = last.origin.y + last.size.height + f64::from(padding_y) - y;
                         (
                             CGRect::new(
-                                CGPoint::new(x, y),
-                                CGSize::new((width - x - 5.).max(0.), h),
+                                CGPoint::new(x.max(0.), y),
+                                CGSize::new((right - x.max(0.)).max(0.), h),
                             ),
                             color,
                             radius,
@@ -196,4 +199,12 @@ impl Anchors {
             button.setFrame(frame);
         }
     }
+}
+
+fn text_end(source: &NSString, range: std::ops::Range<usize>) -> usize {
+    let mut end = range.end.min(source.length());
+    while end > range.start && source.characterAtIndex(end - 1) == u16::from(b'\n') {
+        end -= 1;
+    }
+    end
 }

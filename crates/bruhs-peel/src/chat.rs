@@ -498,6 +498,17 @@ impl Live {
             .is_some_and(|c| c.running.is_some())
     }
 
+    pub fn alert(&self, thread: &Thread) -> bool {
+        self.failed_save()
+            || self.missing_project(thread)
+            || self.command_notice(thread).is_some()
+            || invalid(thread).is_some()
+            || self
+                .conversations
+                .get(&thread.key)
+                .is_some_and(|c| c.missing_retry_file)
+    }
+
     pub fn notice(&self, thread: &Thread) -> View<Action> {
         if self.failed_save() {
             return button("retry-save", "Chat save failed, retry", Action::RetrySave);

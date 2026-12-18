@@ -624,7 +624,7 @@ const ACTIVITY_NEST: u16 = 9;
 const ROW_HEIGHT: u16 = 24;
 const FOLD_AFTER: u16 = 12;
 const BUBBLE_PADDING_X: u16 = 12;
-const USER_INSET: u16 = (super::tokens::TRANSCRIPT_MAX_WIDTH - 32) * 3 / 20 + BUBBLE_PADDING_X;
+const USER_SHARE: u8 = 15;
 
 fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
     (
@@ -634,8 +634,9 @@ fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
         },
         Paragraph {
             right_aligned: true,
-            inset: USER_INSET,
+            inset: BUBBLE_PADDING_X,
             end_inset: BUBBLE_PADDING_X,
+            inset_percent: USER_SHARE,
             line_height: 20,
             decoration: Some(TextDecoration::Background {
                 color: Rgb::from_hex(prose.palette.surface[2]),
@@ -676,9 +677,9 @@ fn tool_panel(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
     )
 }
 
-fn message_gap(before: Role, after: Role, folded: bool) -> u16 {
+fn message_gap(before: Role, after: Role, activity: bool) -> u16 {
     match (before, after) {
-        (Role::User, Role::Assistant) if folded => 50,
+        (Role::User, Role::Assistant) if activity => 50,
         (Role::User, _) => 54,
         (_, Role::User) => 60,
         _ => 32,

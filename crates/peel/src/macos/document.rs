@@ -184,6 +184,7 @@ impl Document {
         for (press, action) in presses.iter().zip(actions) {
             press.setTag(isize::from_ne_bytes(action.id().to_ne_bytes()));
             press.setAccessibilityLabel(Some(&NSString::from_str(&action.name)));
+            press.setAccessibilityElement(false);
         }
         // SAFETY: The attached view owns its text system on the main thread.
         let (Some(layout), Some(container)) =
@@ -206,7 +207,14 @@ impl Document {
                     std::ptr::null_mut(),
                 )
             };
-            let bounds = layout.boundingRectForGlyphRange_inTextContainer(glyphs, &container);
+            let mut line = NSRange::new(0, 0);
+            // SAFETY: The glyph index is inside the laid-out range and the out range outlives the call.
+            unsafe {
+                layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyphs.location, &mut line);
+            }
+            let end = (glyphs.location + glyphs.length).min(line.location + line.length);
+            let first = NSRange::new(glyphs.location, end.saturating_sub(glyphs.location).max(1));
+            let bounds = layout.boundingRectForGlyphRange_inTextContainer(first, &container);
             press.setHidden(false);
             press.setFrame(NSRect::new(
                 NSPoint::new(origin.x + bounds.origin.x, origin.y + bounds.origin.y),

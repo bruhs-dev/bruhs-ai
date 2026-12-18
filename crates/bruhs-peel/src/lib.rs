@@ -33,11 +33,11 @@ use bruhs_models::{
     EpochMs,
 };
 use bruhs_ui::{icons, text::document::parse_markdown, tokens};
+use peel::*;
+use std::collections::HashMap;
 
 const TRANSCRIPT_SIDE_PADDING: u16 = 11;
 const TRANSCRIPT_TOP_PADDING: u16 = 11;
-use peel::*;
-use std::collections::HashMap;
 
 const NOW: i64 = 4_000_000_000_000;
 
@@ -1299,8 +1299,9 @@ impl App for Sidebar {
             .as_ref()
             .is_some_and(|live| live.needs_answer(current.key));
         let offline = self.live.is_none() && self.workspace_copy.is_none();
+        let card = self.live.as_ref().is_none_or(|live| live.alert(current));
         let banner = |notice: View<Action>, compact_notice: bool| {
-            if compact_notice {
+            if compact_notice || !card {
                 notice.height(20)
             } else if offline {
                 notice_card(
@@ -1314,6 +1315,8 @@ impl App for Sidebar {
                     }),
                     Some("Messages can’t be sent here. Drafts last until you quit."),
                 )
+            } else if self.live.is_none() {
+                notice_card(icons::PLUG, notice, None)
             } else {
                 notice_card(icons::INFO, notice, None)
             }
