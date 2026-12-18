@@ -432,7 +432,7 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
   appendReviewDecision(article, section.decision);
   for (const snippet of section.snippets) {
    const figure = text('figure', '', 'guide-snippet');
-   const side = snippet.side === 'old' ? 'Before' : 'After';
+   const side = snippet.side === 'old' ? 'before' : 'after';
    const range = snippet.start === snippet.end ? snippet.start : snippet.start + '–' + snippet.end;
    const code = text('pre','');
    snippet.code.split('\n').forEach((line,index) => {
@@ -443,7 +443,7 @@ function showReviewGuide(output, overview, scope, revision, pullUrl) {
    });
    const location = text('figcaption','','break');
    const path = snippet.side === 'old' ? snippet.source_path || snippet.path : snippet.path;
-   location.append(fileLink(path,snippet.side,path + ':' + range,snippet.start,snippet.end), ' · ' + side);
+   location.append(fileLink(path,snippet.side,path + ':' + range,snippet.start,snippet.end), ' (' + side + ')');
    figure.append(location,code,text('p',snippet.why,'muted break'));
    article.append(figure);
   }

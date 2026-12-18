@@ -1220,7 +1220,9 @@ pub(super) fn shortcut_caps<E: StatefulInteractiveElement + ParentElement + Styl
     action: &str,
 ) -> E {
     if raw.is_empty() {
-        return button.aria_label("Set shortcut").child("Set shortcut");
+        return button
+            .aria_label(format!("Set shortcut for {action}"))
+            .child("Set shortcut");
     }
     let mac = cfg!(target_os = "macos");
     let Some(chord) = bruhs_models::logic::keybindings::parse_chord(raw, mac) else {
