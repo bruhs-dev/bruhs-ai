@@ -31,12 +31,9 @@ impl Sidebar {
         text.foreground = Some(appearance::composer().action);
         let provider = AgentProvider::for_model(&selection.id);
         let original = cfg!(target_os = "macos") && provider == AgentProvider::Claude;
-        let mark: Option<&'static [u8]> = match provider {
-            AgentProvider::Claude => Some(appearance::claude_mark_in_link_color()),
-            AgentProvider::Codex => Some(include_bytes!(
-                "../../../bruhs-desktop/assets/logos/openai.svg"
-            )),
-            _ => None,
+        let mark = match provider {
+            AgentProvider::Claude => appearance::claude_mark_in_link_color(),
+            _ => provider_mark(provider).bytes,
         };
         let caption = if width == 78 && !compact_chips {
             "Model"
@@ -60,13 +57,13 @@ impl Sidebar {
                 92
             }
         });
-        let icon_only = cfg!(target_os = "macos") && budget < 78. && mark.is_some();
+        let icon_only = cfg!(target_os = "macos") && budget < 78.;
         let model = button("model", caption, open(false))
             .width(if icon_only { height } else { width })
             .height(height)
             .control_style(ControlStyle {
                 text,
-                svg: mark,
+                svg: Some(mark),
                 preserve_svg_color: original,
                 icon_only,
                 accessibility_label: Some(format!("Change model, {title}")),
@@ -119,9 +116,21 @@ impl Models {
             })
             .wrap_navigation()
         };
-        let list = match (&picker.error, &picker.catalog) {
-            (Some(error), Some(_)) => column([label("model-error", error).height(24), list]),
-            _ => list,
+        let notices: Vec<_> = picker
+            .catalog
+            .as_ref()
+            .and(picker.error.clone())
+            .into_iter()
+            .chain(picker.runtimes.notices())
+            .collect();
+        let list = if notices.is_empty() {
+            list
+        } else {
+            let lines = u16::try_from(notices.len()).unwrap_or(u16::MAX);
+            column([
+                label("model-error", notices.join("\n")).height(lines.saturating_mul(24)),
+                list,
+            ])
         };
         let content = if picker.options.items().is_empty() {
             list

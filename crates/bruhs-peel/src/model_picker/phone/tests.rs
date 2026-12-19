@@ -41,7 +41,7 @@ fn catalog() -> WriterCatalog {
 }
 
 #[test]
-fn phone_models_bound_labels_and_response_and_never_offer_custom_or_cross_provider_ids() {
+fn phone_models_bound_labels_and_response_and_never_offer_custom_or_mismatched_ids() {
     let mut model = sidebar();
     let id = model.current.clone();
     let mut catalog = catalog();
@@ -65,13 +65,12 @@ fn phone_models_bound_labels_and_response_and_never_offer_custom_or_cross_provid
     let choices = model.phone_models(&id, &catalog).unwrap();
     assert_eq!(
         choices.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-        [CURRENT, NEXT]
+        [CURRENT, NEXT, "claude/other"]
     );
     assert!(choices[1].label.starts_with("Next\\n"));
     assert!(!choices[1].label.contains('\u{202e}'));
     assert!(choices[1].label.len() <= 128);
     for invalid in [
-        "claude/other",
         "claude/mismatch",
         "codex/wrong",
         "codex/custom",

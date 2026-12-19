@@ -1151,6 +1151,24 @@ fn live_peel_recovery_rejects_a_different_provider_or_untrusted_workspace() {
 }
 
 #[test]
+fn threads_on_other_runtimes_survive_restart() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = window(dir.path()).unwrap();
+    assert!(ui.input("draft", Input::Edit("ready".into())));
+    drop(ui);
+    let file = saved_file(dir.path());
+    let original: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for model in ["claude/other", "cursor/gpt-5", "acp/kiro/auto"] {
+        let mut changed = original.clone();
+        *changed.pointer_mut("/threads/0/model_id").unwrap() = serde_json::json!(model);
+        fs::write(&file, serde_json::to_vec(&changed).unwrap()).unwrap();
+        let ui = window(dir.path()).unwrap();
+        let sidebar = ui.model();
+        assert_eq!(sidebar.threads[&sidebar.current].model.id, model);
+    }
+}
+
+#[test]
 fn provider_health_interval_survives_restart_and_old_checkpoints_load() {
     use crate::chat::{RuntimeCheck, RuntimeHost};
     use crate::dock::settings::providers::{Change, DEFAULT_INTERVAL};

@@ -147,8 +147,16 @@ impl Workspace<'_> {
     ) -> Option<impl FnOnce() -> std::io::Result<Choices> + Send + 'static> {
         let path = self.project(&thread)?.to_owned();
         let load = self.sidebar.models.load.clone()?;
+        let runtimes = self.sidebar.models.runtimes.clone();
         Some(move || {
-            let catalog = load(std::path::Path::new(&path))?;
+            let mut catalog = load(std::path::Path::new(&path))?;
+            if let Some(host) = runtimes {
+                crate::model_picker::extend_catalog(
+                    &*host,
+                    std::path::Path::new(&path),
+                    &mut catalog,
+                )?;
+            }
             Ok(Choices {
                 thread,
                 path,

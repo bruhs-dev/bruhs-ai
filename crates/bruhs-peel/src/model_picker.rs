@@ -22,8 +22,11 @@ use std::{
 
 mod access;
 mod phone;
+mod runtime;
 mod view;
 pub(crate) use access::{Access, Choice};
+pub(crate) use runtime::extend_catalog;
+pub use runtime::RuntimeModelHost;
 
 const LIST: &str = "model-catalog";
 static SAVED: LazyLock<WriterCatalog> = LazyLock::new(WriterCatalog::saved_model_metadata);
@@ -104,6 +107,7 @@ pub(super) struct Models {
     pub initial: Selection,
     pub favorites: BTreeSet<String>,
     pub load: Option<Load>,
+    pub runtimes: Option<runtime::Host>,
     picker: Option<Picker>,
 }
 
@@ -111,6 +115,11 @@ pub(super) struct Models {
 pub(super) enum Event {
     Open(bool),
     Listed(Result<Arc<WriterCatalog>, Arc<io::Error>>),
+    Available(runtime::Availability),
+    Runtime(
+        AgentProvider,
+        Arc<bruhs_models::runtime_models::RuntimeModels>,
+    ),
     Query(String),
     Pick(u64),
     Set(u64),
@@ -164,6 +173,8 @@ struct Picker {
     access: Vec<Choice>,
     favorite: bool,
     current: String,
+    runtimes: runtime::Runtimes,
+    ids: std::collections::HashMap<String, u64>,
 }
 
 fn row_id() -> u64 {
@@ -173,13 +184,17 @@ fn row_id() -> u64 {
 }
 
 impl Picker {
+    fn row(&mut self, key: String) -> u64 {
+        *self.ids.entry(key).or_insert_with(row_id)
+    }
+
     fn refresh(
         &mut self,
         selection: &Selection,
         favorites: &BTreeSet<String>,
-        provider: Option<AgentProvider>,
-        hidden: &std::collections::HashSet<AgentProvider>,
+        fallback: &std::collections::HashSet<AgentProvider>,
         access: Option<Access>,
+        keep: bool,
         cx: &mut Context<Action>,
     ) {
         let Some(catalog) = &self.catalog else { return };
@@ -189,22 +204,19 @@ impl Picker {
             .map_or(&selection.id, |m| &m.id);
         self.current = selection.label();
         self.favorite = favorite(current);
+        let enabled = |id: &str| self.runtimes.enabled(id, fallback);
         let mut models: Vec<_> = catalog
             .models
             .iter()
-            .filter(|m| {
-                provider.is_none_or(|p| m.provider == p && AgentProvider::for_model(&m.id) == p)
-                    && !hidden.contains(&m.provider)
-            })
             .map(|m| ModelChoice {
                 id: m.id.clone(),
                 label: m.label.clone(),
                 provider: m.provider,
             })
+            .chain(self.runtimes.external())
+            .filter(|m| enabled(&m.id))
             .collect();
-        let custom = custom_model_match(&self.query, current, &models)
-            .filter(|id| provider.is_none_or(|p| AgentProvider::for_model(id) == p))
-            .filter(|id| !hidden.contains(&AgentProvider::for_model(id)));
+        let custom = custom_model_match(&self.query, current, &models).filter(|id| enabled(id));
         let mut disclosure = false;
         if self.query.trim().is_empty() {
             let legacy: std::collections::HashSet<_> = catalog
@@ -231,9 +243,10 @@ impl Picker {
         }
         let mut rows = Vec::new();
         self.targets.clear();
+        let current = current.clone();
         for m in models {
-            let id = row_id();
-            let active = m.id == *current;
+            let id = self.row(m.id.clone());
+            let active = m.id == current;
             let mut item = Item::new(id, m.label).detail(provider_label(m.provider));
             if active || favorite(&m.id) {
                 item = item.trailing(match (active, favorite(&m.id)) {
@@ -242,7 +255,7 @@ impl Picker {
                     _ => "★",
                 });
             }
-            if active && self.query.trim().is_empty() {
+            if active && self.query.trim().is_empty() && !keep {
                 cx.select("models", id);
             }
             rows.push(item);
@@ -250,7 +263,7 @@ impl Picker {
         }
         if disclosure {
             rows.push(Item::new(
-                row_id(),
+                self.row(" older".into()),
                 if self.expanded {
                     "Hide older models"
                 } else {
@@ -266,7 +279,7 @@ impl Picker {
         if let Some(model) = selection.spec() {
             for (s, spec) in model.options.iter().enumerate() {
                 for (c, choice) in spec.choices.iter().enumerate() {
-                    let id = row_id();
+                    let id = self.row(format!(" option {s} {c}"));
                     let mut item = Item::new(id, choice.label.as_str()).detail(spec.label());
                     if choice.value == selection.value(spec) {
                         item = item.trailing("✓");
@@ -282,7 +295,7 @@ impl Picker {
             .into_iter()
             .flat_map(|access| Choice::all().map(move |choice| (choice, access.selected(choice))))
         {
-            let id = row_id();
+            let id = self.row(format!(" access {}", self.access.len()));
             let detail = match choice.0 {
                 Choice::Mode(mode) => {
                     mode.description(Some(AgentProvider::for_model(&selection.id)))
@@ -297,7 +310,10 @@ impl Picker {
             rows.push(item);
             self.access.push(choice.0);
         }
-        if let Some(id) = selected {
+        if keep {
+            cx.keep_selection("models");
+            cx.keep_selection("model-options");
+        } else if let Some(id) = selected {
             cx.select("model-options", id);
         }
         self.options = Rows::new(rows).expect("unique option rows");
@@ -336,6 +352,7 @@ impl Sidebar {
         let selection = &mut thread.model;
         if matches!(event, Event::Close) {
             cx.cancel(LIST);
+            runtime::cancel(cx);
             models.picker = None;
             cx.focus("draft");
             return;
@@ -355,6 +372,7 @@ impl Sidebar {
                 ..Picker::default()
             });
             cx.focus("model-query");
+            runtime::start(models.runtimes.as_ref(), thread.reply.project_path(), cx);
             if let Some(load) = models.load.clone() {
                 let path = thread.reply.project_path().to_owned();
                 cx.latest(LIST, move || {
@@ -372,9 +390,24 @@ impl Sidebar {
         };
         let mut focus_options = false;
         let editing = matches!(event, Event::Query(_));
+        let keep = matches!(event, Event::Available(_) | Event::Runtime(..));
+        if !keep {
+            picker.ids.clear();
+        }
         let mut chosen = None;
         match event {
             Event::Open(_) | Event::Close => unreachable!(),
+            Event::Available(availability) => picker.runtimes.available(
+                availability,
+                models.runtimes.as_ref(),
+                thread.reply.project_path(),
+                cx,
+            ),
+            Event::Runtime(provider, listing) => {
+                if !picker.runtimes.listed(provider, &listing) {
+                    return;
+                }
+            }
             Event::Listed(Err(error)) => {
                 picker.error = Some(error.to_string());
                 if error.kind() != io::ErrorKind::Other {
@@ -462,19 +495,18 @@ impl Sidebar {
                 }
             }
         }
-        let provider = self
-            .live
-            .as_ref()
-            .map(|_| AgentProvider::for_model(&models.initial.id));
-        let hidden = if models.load.is_some() {
+        let fallback = if models.load.is_some() {
             &std::collections::HashSet::new()
         } else {
             &self.dock.runtimes.disabled
         };
         let access = self.live.as_ref().map(|live| live.access);
-        picker.refresh(selection, &models.favorites, provider, hidden, access, cx);
+        picker.refresh(selection, &models.favorites, fallback, access, keep, cx);
         if let Some(i) = chosen {
             cx.select("model-options", picker.options.items()[i].id);
+        }
+        if keep {
+            return;
         }
         if focus_options && !picker.options.items().is_empty() {
             cx.focus("model-options");

@@ -7,6 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "picker_tests.rs"]
+mod picker;
+
 const FIXTURE: &str = include_str!("../../../../bench/workbench/fixture_codex.py");
 fn recording_fixture() -> String {
     FIXTURE.replace(
@@ -133,6 +136,7 @@ fn peel_provider_lifecycle() {
     }
     let home = env::current_dir().unwrap();
     assert_eq!(env::var_os("HOME").unwrap(), home.as_os_str());
+    picker::hold_claude();
     assert_eq!(env::var_os("PATH").unwrap(), home.join("bin").as_os_str());
     let exe = bruhs_os::which("codex").unwrap();
     assert_eq!(exe, home.join("bin/codex"));
@@ -879,6 +883,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"session_id":"synthe
 
 fn claude(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     use bruhs_core::agent_extensions::availability::ProviderAvailability;
+    picker::release_claude();
     let project = Path::new("project")
         .canonicalize()
         .expect("fixture project");
@@ -985,16 +990,7 @@ fn claude(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
         .control
         .name()
         .contains("Default permissions"));
-    assert!(ui.input("model", Input::Activate));
-    let request = ui.take_requests().pop().expect("catalog request");
-    assert!(ui.complete(request.run().expect("catalog response")));
-    assert!(ui.input("model-query", Input::Edit("codex/wrong".into())));
-    assert!(!ui.input("model-query", Input::Activate));
-    assert!(ui.input("model-query", Input::Edit("copper".into())));
-    assert!(ui.input("model-query", Input::Activate));
-    assert!(ui.input("model-options", Input::Down));
-    assert!(ui.input("model-options", Input::Activate));
-    assert!(ui.dismiss_dialog());
+    picker::choose_copper(&mut ui);
     for n in 1..=2 {
         submit(&mut ui, "claude");
         let answer = wait_for(&mut ui, |title, _| title == "Send");

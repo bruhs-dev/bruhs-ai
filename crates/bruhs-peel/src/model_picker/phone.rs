@@ -6,15 +6,12 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
-fn offered(
-    catalog: &WriterCatalog,
-    provider: AgentProvider,
-) -> impl Iterator<Item = (&WriterCliModel, ModelChoice)> {
+fn offered(catalog: &WriterCatalog) -> impl Iterator<Item = (&WriterCliModel, ModelChoice)> {
     let mut seen = HashSet::new();
     let mut remaining = 31usize * 1024;
     catalog.models.iter().filter_map(move |entry| {
-        if entry.provider != provider
-            || AgentProvider::for_model(&entry.id) != provider
+        let provider = entry.provider;
+        if AgentProvider::for_model(&entry.id) != provider
             || entry.id.parse::<ModelId>().is_err()
             || !seen.insert(entry.id.as_str())
         {
@@ -41,12 +38,7 @@ impl Sidebar {
         if !self.phone_visible(id) {
             return None;
         }
-        let provider = AgentProvider::for_model(&self.models.initial.id);
-        Some(
-            offered(catalog, provider)
-                .map(|(_, choice)| choice)
-                .collect(),
-        )
+        Some(offered(catalog).map(|(_, choice)| choice).collect())
     }
 
     pub(crate) fn phone_selection(
@@ -55,11 +47,9 @@ impl Sidebar {
         provider: Option<&str>,
         id: &str,
     ) -> Option<Selection> {
-        let active = AgentProvider::for_model(&self.models.initial.id);
-        if provider.is_some_and(|name| name != active.as_str()) {
-            return None;
-        }
-        let (entry, _) = offered(catalog, active).find(|(entry, _)| entry.id == id)?;
+        let (entry, _) = offered(catalog).find(|(entry, _)| {
+            entry.id == id && provider.is_none_or(|name| name == entry.provider.as_str())
+        })?;
         let mut selection = Selection::new(entry.id.clone());
         selection.metadata = Some(Arc::new(entry.clone()));
         Some(selection)

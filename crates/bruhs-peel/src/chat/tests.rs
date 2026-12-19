@@ -834,9 +834,8 @@ fn sidebar_model_catalog_is_cancellable_scoped_and_handles_legacy_disclosure() {
             .collect::<Vec<_>>()
     };
     let rows = choices(&ui);
-    assert!(!rows
-        .iter()
-        .any(|(_, l)| l == "GPT-5.4" || l.contains("Claude")));
+    assert!(!rows.iter().any(|(_, l)| l == "GPT-5.4"));
+    assert!(rows.iter().any(|(_, l)| l.contains("Claude")));
     assert_eq!(
         rows.iter().filter(|(_, l)| l.contains("GPT-5.5")).count(),
         1
@@ -858,7 +857,7 @@ fn sidebar_model_catalog_is_cancellable_scoped_and_handles_legacy_disclosure() {
     assert_eq!(ui.take_focus(), Some("model-options"));
     assert!(ui.input("favorite-model", Input::Activate));
     assert!(ui.input("model-query", Input::Edit("claude/other".into())));
-    assert!(!ui.input("model-query", Input::Activate));
+    assert!(ui.input("model-query", Input::Activate));
     assert!(ui.input("model-query", Input::Edit("codex/local-one".into())));
     assert!(ui.input("model-query", Input::Activate));
     assert!(ui.dismiss_dialog());
@@ -876,7 +875,7 @@ fn sidebar_model_catalog_is_cancellable_scoped_and_handles_legacy_disclosure() {
 }
 
 #[test]
-fn sidebar_model_discovery_failure_allows_manual_codex_only_when_enabled() {
+fn sidebar_model_discovery_failure_allows_manual_models_only_when_enabled() {
     let dir = bruhs_os::temp::tempdir().unwrap();
     for (error, enabled) in [
         (std::io::ErrorKind::Other, true),
@@ -895,7 +894,7 @@ fn sidebar_model_discovery_failure_allows_manual_codex_only_when_enabled() {
         assert!(ui.complete(result));
         assert!(ui.node("model-error").is_some());
         assert!(ui.input("model-query", Input::Edit("claude/custom".into())));
-        assert!(!ui.input("model-query", Input::Activate));
+        assert_eq!(ui.input("model-query", Input::Activate), enabled);
         assert!(ui.input("model-query", Input::Edit("codex/manual".into())));
         assert_eq!(ui.input("model-query", Input::Activate), enabled);
         assert!(ui.dismiss_dialog());

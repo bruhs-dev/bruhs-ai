@@ -12,6 +12,7 @@ pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeState};
 pub use crate::dock::settings::{About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
+pub use crate::model_picker::RuntimeModelHost;
 pub use crate::titles::{TitleHost, TitleRequest, TitleTurn};
 pub(crate) use composer::{limit_hint, Command as ComposerCommand, LIMIT_HINT_HEIGHT};
 pub(crate) use dictation::Command as DictationCommand;
@@ -313,6 +314,7 @@ pub fn desktop_with_files(
     sidebar.dock.keymap = services.keymap;
     sidebar.dock.diagnostics.read = services.diagnostics;
     sidebar.dock.runtimes.host = services.runtimes;
+    sidebar.models.runtimes = services.runtime_models;
     sidebar.dock.board.handoff.host = services.workbench;
     sidebar.dock.code.host = services.code;
     sidebar.dock.code.import(services.code_preferences);

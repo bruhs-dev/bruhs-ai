@@ -46,6 +46,8 @@ pub mod paths;
 mod phone;
 #[path = "peel/providers.rs"]
 mod providers;
+#[path = "peel/runtime_models.rs"]
+mod runtime_models;
 #[expect(
     dead_code,
     reason = "Only the Calendar transport is used in the Peel binary"
@@ -392,11 +394,7 @@ fn desktop_with_preferences(
         Some(&data_dir),
         root,
         model.as_str().into(),
-        move |path| {
-            metadata.block_on(bruhs_core::agent::writer_catalog_for_provider(
-                path, provider,
-            ))
-        },
+        move |path| Ok(metadata.block_on(bruhs_core::agent::writer_catalog_for_project(path))),
         Some(account),
         services
             .with_phone_host(phone::factory(runtime.clone()))
@@ -433,6 +431,7 @@ fn desktop_with_preferences(
             ))
             .with_terminal(shells)
             .with_runtimes(providers::Host(runtime.clone()))
+            .with_runtime_models(runtime_models::Host(runtime.clone()))
             .with_workbench(workbench::Host(runtime.clone()))
             .with_code(code::Host::new(runtime.clone(), background))
             .with_code_preferences(code_preferences)
