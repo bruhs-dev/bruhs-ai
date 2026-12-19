@@ -74,8 +74,8 @@ fn external_steps_follow_the_gpui_setup_banner() {
         ..AuthStatus::default()
     };
     assert_eq!(
-        external_step(AgentProvider::Grok, &missing, false),
-        Status::Needs(CliSetupStep::Install).into()
+        external_step(AgentProvider::Grok, &missing, false).status,
+        Status::Needs(CliSetupStep::Install)
     );
     let terminal = AuthStatus {
         terminal_setup: Some(r#""$HOME/.local/bin/agy""#.into()),
@@ -86,6 +86,7 @@ fn external_steps_follow_the_gpui_setup_banner() {
         Checked {
             status: Status::Needs(CliSetupStep::TerminalSetup),
             command: Some(r#""$HOME/.local/bin/agy""#.into()),
+            error: None,
         }
     );
     let configure = AuthStatus {
@@ -100,7 +101,12 @@ fn external_steps_follow_the_gpui_setup_banner() {
     let failed = AuthStatus::unknown("timed out");
     assert_eq!(
         external_step(AgentProvider::OpenCode, &failed, false),
-        Status::Needs(CliSetupStep::CheckFailed).into()
+        Checked {
+            status: Status::Needs(CliSetupStep::CheckFailed),
+            command: None,
+            error: Some("timed out".into()),
+        },
+        "the banner shows why the check failed"
     );
     assert_eq!(
         external_step(AgentProvider::OpenCode, &AuthStatus::default(), true),
@@ -122,19 +128,20 @@ fn cursor_setup_is_checked_with_its_own_cli_and_folder() {
                 project: home.join("project"),
             };
             assert_eq!(
-                run(&target, Op::Initial),
-                Status::Needs(CliSetupStep::Install).into(),
+                run(&target, Op::Initial).status,
+                Status::Needs(CliSetupStep::Install),
                 "no cursor-agent on PATH"
             );
             let cli = home.join("bin/cursor-agent");
             fs::write(&cli, CURSOR).expect("fake cursor-agent");
             fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).expect("executable");
+            let checked = run(&target, Op::Recheck);
             assert_eq!(
-                run(&target, Op::Recheck),
-                Checked {
-                    status: Status::Needs(CliSetupStep::TerminalSetup),
-                    command: Some("cursor-agent login".into()),
-                }
+                (checked.status, checked.command),
+                (
+                    Status::Needs(CliSetupStep::TerminalSetup),
+                    Some("cursor-agent login".into()),
+                )
             );
             fs::write(home.join("cursor-signed-in"), "").expect("sign in");
             assert_eq!(run(&target, Op::Recheck), Status::Ready.into());
@@ -144,6 +151,42 @@ fn cursor_setup_is_checked_with_its_own_cli_and_folder() {
             )
             .expect("disable Cursor");
             assert_eq!(run(&target, Op::Recheck), Status::Disabled.into());
+        },
+    );
+}
+
+#[test]
+fn setup_terminals_use_the_desktops_install_and_sign_in_commands() {
+    use bruhs_peel::chat::SetupHost;
+    in_isolated_home(
+        concat!(
+            module_path!(),
+            "::setup_terminals_use_the_desktops_install_and_sign_in_commands"
+        ),
+        |_| {
+            for provider in [
+                AgentProvider::Grok,
+                AgentProvider::OpenCode,
+                AgentProvider::Codex,
+            ] {
+                assert_eq!(
+                    Setup.terminal_command(provider, false),
+                    bruhs_core::agent::health::setup_terminal_command(provider, false),
+                );
+            }
+            assert_eq!(
+                Setup
+                    .terminal_command(AgentProvider::Grok, false)
+                    .as_deref(),
+                Some("npm install -g @xai-official/grok")
+            );
+            assert_eq!(
+                Setup
+                    .terminal_command(AgentProvider::Cursor, true)
+                    .as_deref(),
+                Some("cursor-agent login"),
+                "no Cursor CLI in the default install folder"
+            );
         },
     );
 }

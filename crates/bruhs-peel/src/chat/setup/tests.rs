@@ -21,6 +21,7 @@ fn by_runtime(target: &Target) -> Checked {
         AgentProvider::Cursor => Checked {
             status: Status::Needs(CliSetupStep::TerminalSetup),
             command: Some(r#""$HOME/.local/bin/cursor-agent" login"#.into()),
+            error: None,
         },
         AgentProvider::Grok => Status::Needs(CliSetupStep::Install).into(),
         _ if target.project.ends_with("second") => Status::Needs(CliSetupStep::SignIn).into(),
@@ -223,3 +224,5 @@ fn a_prompt_queued_before_the_check_sends_once_the_runtime_is_ready() {
     ui.poll_local(|| {});
     assert_eq!(sent.borrow().as_slice(), ["hello"]);
 }
+
+mod actions;

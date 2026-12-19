@@ -81,10 +81,12 @@ pub(super) fn launcher(
     manager: TerminalManager,
 ) -> impl Fn(Location) -> Box<dyn Shell> {
     move |location| {
-        let title = bruhs_models::logic::terminal::terminal_title(
-            location.cwd.as_deref(),
-            location.project.as_deref(),
-        );
+        let title = location.title.clone().unwrap_or_else(|| {
+            bruhs_models::logic::terminal::terminal_title(
+                location.cwd.as_deref(),
+                location.project.as_deref(),
+            )
+        });
         let manager = manager.clone();
         let launch = runtime.spawn_blocking(move || {
             let cwd = location.cwd.map(std::path::PathBuf::from);
@@ -95,15 +97,18 @@ pub(super) fn launcher(
                     );
                 }
             }
-            let info = manager
-                .create(TerminalSpec {
-                    cwd,
-                    project_name: location.project,
-                    cols: Some(location.cols),
-                    rows: Some(location.rows),
-                    ..Default::default()
-                })
-                .map_err(|e| e.to_string())?;
+            let spec = TerminalSpec {
+                cwd,
+                project_name: location.project,
+                title: location.title,
+                cols: Some(location.cols),
+                rows: Some(location.rows),
+            };
+            let info = match location.prefill {
+                Some(command) => manager.create_prefilled(spec, &command),
+                None => manager.create(spec),
+            }
+            .map_err(|e| e.to_string())?;
             Ok(Owner {
                 manager,
                 id: info.id,

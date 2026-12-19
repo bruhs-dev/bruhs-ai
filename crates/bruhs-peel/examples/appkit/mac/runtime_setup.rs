@@ -10,6 +10,7 @@ pub fn runtime_setup(folder: std::path::PathBuf) -> std::io::Result<()> {
         std::future::ready(AccountCheck {
             status: AccountStatus::Needs(CliSetupStep::TerminalSetup),
             command: Some(r#""$HOME/.local/bin/cursor-agent" login"#.into()),
+            error: None,
         })
     });
     let model = desktop_with_setup(

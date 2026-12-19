@@ -350,6 +350,7 @@ fn desktop_with_preferences(
     services = services.with_task_threads(task_threads::Host {
         runtime: runtime.clone(),
     });
+    services = services.with_setup(account::Setup);
     services = services.with_quota(quota::Host {
         runtime: runtime.clone(),
         state: paths::desktop_state_file(),

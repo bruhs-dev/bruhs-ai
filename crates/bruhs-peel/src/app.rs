@@ -475,7 +475,7 @@ impl App for Sidebar {
             .as_ref()
             .filter(|live| !live.missing_project(current) && !live.failed_save())
             .and_then(|live| live.account.as_ref())
-            .and_then(|account| account.banner(current, content_width));
+            .and_then(|account| account.banner(current, content_width, &self.setup_offer(current)));
         let trust = self.trust_banner(content_width);
         let answering = self
             .live

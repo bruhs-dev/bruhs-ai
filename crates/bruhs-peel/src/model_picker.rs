@@ -354,6 +354,19 @@ impl Models {
 }
 
 impl Sidebar {
+    pub(crate) fn switch_thread_model(&mut self, model: String, cx: &mut Context<Action>) {
+        let thread = self.threads.get_mut(&self.current).expect("current thread");
+        if favorite_key(&thread.model.id) == favorite_key(&model) {
+            return;
+        }
+        if let Some(writer) = &mut self.workspace_copy {
+            writer.switch_model(thread.key, &self.current, &model, cx);
+        }
+        thread.model = Selection::new(model);
+        thread.model.metadata = SAVED.model(&thread.model.id).cloned().map(Arc::new);
+        cx.emit(crate::chat::account_model_changed());
+    }
+
     pub(super) fn model_event(&mut self, event: Event, cx: &mut Context<Action>) {
         let access_row = match event {
             Event::Set(id) => self.models.picker.as_ref().and_then(|p| p.access_row(id)),

@@ -195,6 +195,10 @@ impl Runtimes {
         !self.disabled.contains(&provider)
     }
 
+    pub(crate) fn ready(&self, provider: AgentProvider) -> bool {
+        self.state(provider) == Some(RuntimeState::Ready)
+    }
+
     fn state(&self, provider: AgentProvider) -> Option<RuntimeState> {
         if !self.enabled(provider) {
             return Some(RuntimeState::Disabled);
@@ -579,6 +583,10 @@ impl Sidebar {
         self.dock.overlay = Overlay::Settings(origin);
         self.dock.runtimes.check(cx);
         cx.focus(LINK);
+    }
+
+    pub(crate) fn open_runtime_settings(&mut self, cx: &mut Context<Action>) {
+        self.open_providers("setup-configure", cx);
     }
 
     pub(crate) fn start_runtime_checks(&mut self, cx: &mut Context<Action>) {

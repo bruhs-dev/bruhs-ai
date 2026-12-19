@@ -61,8 +61,8 @@ pub(crate) use working::work;
 pub(crate) mod slash;
 pub(crate) use setup::{account_model_changed, Event as SetupEvent};
 pub use setup::{
-    Account, Checked as AccountCheck, Operation as AccountOperation, Status as AccountStatus,
-    Target as AccountTarget,
+    Account, Checked as AccountCheck, Operation as AccountOperation, SetupHost,
+    Status as AccountStatus, Target as AccountTarget,
 };
 #[cfg(test)]
 mod tests;
@@ -332,6 +332,9 @@ pub fn desktop_with_files(
     live.dictation = services.dictation;
     live.quota.host = services.quota;
     live.places.host = services.worktrees;
+    if let Some(account) = live.account.as_mut() {
+        account.host = services.setup;
+    }
     if let Some(dir) = data_dir {
         sidebar = match &services.live_store {
             Some(path) => recovery::open_store(sidebar, dir, path)?,

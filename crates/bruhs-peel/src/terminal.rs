@@ -22,6 +22,10 @@ pub struct Location {
     pub project: Option<String>,
     pub cols: u16,
     pub rows: u16,
+    /// The tab's title in place of the folder's.
+    pub title: Option<String>,
+    /// One line typed at the prompt and left for the user to run.
+    pub prefill: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,6 +98,7 @@ pub(super) enum Event {
     Input(DocumentKey),
     Scroll(i32),
     Update(u64, Result<Status, String>),
+    Prefilled { title: String, command: String },
 }
 
 #[derive(Default)]
@@ -170,7 +175,7 @@ impl Drawer {
             }
             Event::Hide => return,
             Event::Toggle | Event::Show if !self.tabs.is_empty() => {}
-            Event::New | Event::Repeat | Event::Toggle | Event::Show => {
+            Event::New | Event::Repeat | Event::Toggle | Event::Show | Event::Prefilled { .. } => {
                 let mut location = if matches!(event, Event::Repeat) {
                     self.tabs
                         .get(self.active)
@@ -427,7 +432,18 @@ impl Sidebar {
                 return;
             }
         }
+        let prefilled = match &event {
+            Event::Prefilled { title, command } => Some(Location {
+                title: Some(title.clone()),
+                prefill: Some(command.clone()),
+                ..Location::default()
+            }),
+            _ => None,
+        };
         let location = || {
+            if let Some(location) = prefilled {
+                return location;
+            }
             self.threads[&self.current]
                 .project
                 .map(|index| {

@@ -20,6 +20,7 @@ fn external_step(provider: AgentProvider, status: &AuthStatus, login: bool) -> C
                 .terminal_setup
                 .clone()
                 .filter(|_| step == CliSetupStep::TerminalSetup),
+            error: status.error.clone(),
         },
     }
 }
@@ -66,10 +67,21 @@ async fn check_account(target: AccountTarget, operation: Op) -> Checked {
         _ => auth::fetch_auth_status_with(auth::CLAUDE_PROGRAM).await,
     };
     match status {
-        DesktopAuthStatus::SignedIn(_) => Status::Ready,
-        DesktopAuthStatus::SignedOut(info) => Status::Needs(info.step()),
+        DesktopAuthStatus::SignedIn(_) => Status::Ready.into(),
+        DesktopAuthStatus::SignedOut(info) => Checked {
+            status: Status::Needs(info.step()),
+            command: None,
+            error: info.error,
+        },
     }
-    .into()
+}
+
+pub(super) struct Setup;
+
+impl chat::SetupHost for Setup {
+    fn terminal_command(&self, provider: AgentProvider, sign_in: bool) -> Option<String> {
+        bruhs_core::agent::health::setup_terminal_command(provider, sign_in)
+    }
 }
 
 pub(super) fn account(runtime: Handle) -> chat::Account {
