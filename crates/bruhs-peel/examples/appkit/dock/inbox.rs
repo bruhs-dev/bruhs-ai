@@ -1,0 +1,218 @@
+use super::*;
+
+pub fn inbox() -> std::io::Result<()> {
+    let model = crate::chat::inbox()?;
+    inbox_step(0);
+    peel::run("Peel checks", 1280, 900, model)
+}
+
+fn inbox_step(step: usize) {
+    let delay = DispatchTime::try_from(std::time::Duration::from_millis(150)).expect("Inbox delay");
+    DispatchQueue::main()
+        .after(delay, move || {
+            let ok = std::panic::catch_unwind(|| {
+                let window = test_window();
+                match step {
+                    0 => {
+                        assert!(crate::mac::shortcut(&window, ",", 43, false));
+                        press(&window, "settings-inbox");
+                    }
+                    1 => {
+                        let rows = |key| {
+                            let table = control(&window, key)
+                                .downcast::<objc2_app_kit::NSTableView>()
+                                .expect("list");
+                            assert!(table.frame().size.height >= 30., "{key} clipped");
+                            table
+                        };
+                        let warning = control(&window, "inbox-error")
+                            .downcast::<NSTextField>()
+                            .expect("calendar warning");
+                        assert!(warning.stringValue().to_string().contains("out of date"));
+                        assert!(warning.frame().size.height >= warning.fittingSize().height);
+                        let overview = rows("inbox-overview");
+                        assert_eq!(overview.numberOfRows(), 10);
+                        let check = |row| overview.viewAtColumn_row_makeIfNecessary(0, row, true)
+                            .expect("visible account row").subviews().iter()
+                            .find_map(|v| v.downcast::<objc2_app_kit::NSButton>().ok())
+                            .expect("account checkbox");
+                        let status = overview.viewAtColumn_row_makeIfNecessary(0, 8, true)
+                            .expect("visible calendar row").subviews().objectAtIndex(2)
+                            .downcast::<NSTextField>().expect("calendar status field");
+                        let visible = overview.visibleRect();
+                        let last = overview.rectOfRow(9);
+                        assert!(
+                            visible.origin.y + visible.size.height >= last.origin.y + last.size.height
+                                && status.frame().size.width >= status.intrinsicContentSize().width,
+                            "clipped overview: {visible:?} {last:?} {:?} {:?}",
+                            status.frame(), status.intrinsicContentSize()
+                        );
+                        let mail = check(1);
+                        let calendar = check(8);
+                        let name = |button: &objc2_app_kit::NSButton| {
+                            objc2_app_kit::NSAccessibility::accessibilityLabel(button)
+                                .expect("account checkbox accessibility label").to_string()
+                        };
+                        assert_eq!(name(&mail), "Mail: a@example.test");
+                        assert_eq!(name(&calendar), "Calendar: b@example.test");
+                        assert_eq!(name(&check(9)), "b: b@example.test");
+                        assert_eq!(calendar.frame().size.width, 36.);
+                        assert_eq!(calendar.state(), objc2_app_kit::NSControlStateValueOn);
+                        assert!(calendar.frame().origin.x > overview.bounds().size.width / 2.);
+                        assert!(check(9).frame().origin.x < 100.);
+                        assert!(window.makeFirstResponder(Some(&overview)));
+                        overview.selectRowIndexes_byExtendingSelection(&objc2_foundation::NSIndexSet::indexSetWithIndex(2), false);
+                        enter(&window);
+                        let expanded = rows("inbox-overview");
+                        assert_eq!(expanded.numberOfRows(), 12);
+                        assert_eq!(expanded.selectedRow(), 2);
+                        assert_eq!(name(&check(3)), "ash: a@example.test");
+                        assert!(window.firstResponder().as_deref() == Some(&*expanded));
+                        enter(&window);
+                        let overview = rows("inbox-overview");
+                        assert_eq!(overview.numberOfRows(), 10);
+                        assert_eq!(overview.selectedRow(), 2);
+                        overview.selectRowIndexes_byExtendingSelection(&objc2_foundation::NSIndexSet::indexSetWithIndex(0), false);
+                        send_key(&window, "\u{f729}", 115, Mod::Function);
+                        enter(&window);
+                        println!("AppKit grouped accounts, native switches and accessibility labels passed");
+                        let accounts = rows("inbox-accounts");
+                        assert_eq!(accounts.numberOfRows(), 2);
+                        let visible = accounts.visibleRect();
+                        let second = accounts.rectOfRow(1);
+                        assert!(
+                            visible.origin.y <= accounts.rectOfRow(0).origin.y
+                                && visible.origin.y + visible.size.height
+                                    >= second.origin.y + second.size.height,
+                            "account rows clipped with sync warning: {visible:?}, {second:?}"
+                        );
+                        let calendars = rows("inbox-calendars");
+                        assert_eq!(calendars.numberOfRows(), 1);
+                        let height = calendars.rowHeight();
+                        assert!(window.makeFirstResponder(Some(&accounts)));
+                        send_key(&window, "\u{f701}", 125, Mod::Function);
+                        enter(&window);
+                        let address = control(&window, "inbox-address")
+                            .downcast::<NSTextField>()
+                            .expect("address");
+                        assert_eq!(address.stringValue().to_string(), "b@example.test");
+                        press(&window, "inbox-access");
+                        let list = control(&window, "inbox-bruhs")
+                            .downcast::<objc2_app_kit::NSTableView>()
+                            .expect("mailbox access control");
+                        assert_eq!(list.numberOfRows(), 2);
+                        assert_eq!(list.rowHeight(), height, "inconsistent checkbox rows");
+                        assert!(window.firstResponder().as_deref() == Some(&*list));
+                        send_key(&window, " ", 49, Mod::empty());
+                    }
+                    2 => {
+                        let list = control(&window, "inbox-bruhs")
+                            .downcast::<objc2_app_kit::NSTableView>()
+                            .expect("mailbox access control");
+                        assert!(window.firstResponder().as_deref() == Some(&*list));
+                        assert_eq!(list.selectedRow(), 1);
+                        let checkbox = list
+                            .viewAtColumn_row_makeIfNecessary(0, 1, true)
+                            .expect("agent row")
+                            .subviews()
+                            .iter()
+                            .find_map(|v| v.downcast::<objc2_app_kit::NSButton>().ok())
+                            .expect("access checkbox");
+                        assert_eq!(checkbox.state(), objc2_app_kit::NSControlStateValueOn);
+                        assert_eq!(
+                            objc2_app_kit::NSAccessibility::accessibilityLabel(&*checkbox)
+                                .expect("access label")
+                                .to_string(),
+                            "ash"
+                        );
+                        press(&window, "settings-close");
+                        let summary = control(&window, "inbox-access")
+                            .downcast::<objc2_app_kit::NSButton>()
+                            .expect("mailbox access control");
+                        assert!(window.firstResponder().as_deref() == Some(&*summary));
+                        assert_eq!(summary.title().to_string(), "Bruhs with access: ash");
+                        press(&window, "inbox-calendar");
+                    }
+                    _ => {
+                        assert!(find_control(&window, "inbox-calendars").is_none());
+                        let button = control(&window, "inbox-calendar")
+                            .downcast::<objc2_app_kit::NSButton>()
+                            .expect("resume");
+                        assert_eq!(button.title().to_string(), "Resume Calendar");
+                        press(&window, "inbox-disconnect");
+                        let keep = control(&window, "inbox-keep");
+                        assert!(window.firstResponder().as_deref() == Some(&*keep));
+                        press(&window, "inbox-keep");
+                        press(&window, "settings-close");
+                        println!("AppKit Inbox, mailbox grant, focus, pause and Keep passed");
+                    }
+                }
+            })
+            .is_ok();
+            if !ok || step == 3 {
+                std::process::exit(i32::from(!ok));
+            }
+            inbox_step(step + 1);
+        })
+        .expect("schedule inbox");
+}
+
+pub(super) fn check_notifications(window: &objc2_app_kit::NSWindow) {
+    use objc2_app_kit::{NSAccessibility, NSButton, NSTableView};
+    let label = |key: &str| {
+        let view = control(window, key);
+        let name = if view.downcast_ref::<NSButton>().is_some() {
+            view.accessibilityLabel()
+        } else {
+            crate::mac::drawn_button(&view).accessibilityLabel()
+        };
+        name.expect("notification control label").to_string()
+    };
+    let focused = |key: &str| window.firstResponder().as_deref() == Some(&*control(window, key));
+    let mode = "settings-thread-notifications";
+    let modes = "settings-thread-notification-modes";
+    let in_app = "settings-in-app-notifications";
+    press(window, "settings-notifications");
+    assert_eq!(label(mode), "Desktop alerts, Off");
+    assert_eq!(label(in_app), "In-app alerts, off");
+    press(window, mode);
+    let list = control(window, modes)
+        .downcast::<NSTableView>()
+        .expect("desktop alert modes");
+    assert_eq!(list.numberOfRows(), 4);
+    assert_eq!(list.selectedRow(), 0);
+    assert!(focused(modes));
+    for _ in 0..3 {
+        send_key(window, "\u{f701}", 125, Mod::Function);
+    }
+    enter(window);
+    assert!(find_control(window, modes).is_none());
+    assert_eq!(label(mode), "Desktop alerts, Notifications and sound");
+    assert!(focused(mode));
+    press(window, mode);
+    assert!(focused(modes));
+    send_key(window, "\u{1b}", 53, Mod::empty());
+    assert!(find_control(window, modes).is_none());
+    assert!(find_control(window, "settings-close").is_some());
+    assert!(focused(mode));
+    send_key(window, "\t", 48, Mod::empty());
+    assert!(focused(in_app), "Tab must reach the In-app alerts switch");
+    press(window, in_app);
+    assert_eq!(label(in_app), "In-app alerts, on");
+    assert!(focused(in_app));
+    press(window, "settings-restore-device");
+    assert!(focused("settings-restore-device-cancel"));
+    press(window, "settings-restore-device-confirm");
+    assert_eq!(label(mode), "Desktop alerts, Off");
+    assert_eq!(label(in_app), "In-app alerts, off");
+    let responder = window.firstResponder();
+    assert!(
+        focused("settings-notifications"),
+        "restore focus went to {:?}",
+        responder
+            .as_deref()
+            .and_then(|r| r.downcast_ref::<objc2_app_kit::NSView>())
+            .and_then(NSAccessibility::accessibilityIdentifier)
+    );
+    println!("AppKit notification modes, switch, Tab and restore passed");
+}

@@ -1,0 +1,162 @@
+use super::*;
+
+pub fn timed_wake() -> std::io::Result<()> {
+    use dispatch2::{DispatchQueue, DispatchTime};
+    use std::time::Duration;
+
+    let dir = bruhs_os::temp::tempdir()?;
+    let path = dir.path().join("fixture.json");
+    let until = bruhs_models::EpochMs::now().as_millis() + 2000;
+    let data = serde_json::json!({"idle_settle_days":0, "threads":[
+        {"id":"active", "title":"Current", "project_name":"", "messages":[]},
+        {"id":"other", "title":"Wake", "project_name":"", "messages":[],
+         "pinned":true, "snoozed_until_ms":until}
+    ]});
+    std::fs::write(&path, serde_json::to_vec(&data)?)?;
+    let model = bruhs_peel::open_snapshot(&path)?;
+    drop(dir);
+    let check = |after: bool| {
+        let window = test_window();
+        let rows = control(&window, "threads")
+            .downcast::<NSTableView>()
+            .expect("list");
+        let editor = draft(&window);
+        if !after {
+            assert!(window.makeFirstResponder(Some(&editor)));
+            // SAFETY: The main thread owns this new empty fixture editor.
+            unsafe {
+                editor
+                    .insertText_replacementRange(&NSString::from_str("keep 🍊"), NSRange::new(0, 0))
+            };
+            let text: &NSText = &editor;
+            text.setSelectedRange(NSRange::new(5, 2));
+        }
+        assert_eq!(rows.numberOfRows(), if after { 2 } else { 1 });
+        assert_eq!(rows.selectedRow(), isize::from(after));
+        assert!(window.firstResponder().as_deref() == Some(&*editor));
+        let text: &NSText = &editor;
+        assert_eq!(text.selectedRange(), NSRange::new(5, 2));
+        assert_eq!(text.string().to_string(), "keep 🍊");
+    };
+    DispatchQueue::main().exec_async(move || {
+        if std::panic::catch_unwind(||check(false)).is_err(){std::process::exit(1);}
+        DispatchQueue::main().after(DispatchTime::try_from(Duration::from_secs(3)).expect("delay"),move || {
+            if std::panic::catch_unwind(||check(true)).is_err(){std::process::exit(1);}
+            println!("AppKit saved snooze woke without input and retained selected thread, draft, selection and focus");
+            std::process::exit(0);
+        }).expect("check after wake");
+    });
+    peel::run("Peel checks", 1280, 740, model)
+}
+
+pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
+    use bruhs_peel::chat::{desktop, Event, Turn};
+    struct Pending;
+    impl Turn for Pending {
+        fn poll_event(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<Event> {
+            std::task::Poll::Pending
+        }
+    }
+    let model = desktop("Fixture".into(), "codex/fixture".into(), |request| {
+        assert_eq!(request.prompt, "running");
+        Box::new(Pending)
+    });
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        if std::panic::catch_unwind(|| {
+            let window = test_window();
+            let type_text = |text: &str| {
+                let view = focus_draft(&window);
+                // SAFETY: The entire mounted draft is a valid replacement range.
+                unsafe {
+                    view.insertText_replacementRange(
+                        &NSString::from_str(text),
+                        NSRange::new(0, view.string().length()),
+                    )
+                };
+            };
+            for prompt in ["running", "queued 🍊"] {
+                type_text(prompt);
+                if prompt == "running" {
+                    check_send(&window, true);
+                } else {
+                    let button = control(&window, "send")
+                        .downcast::<NSButton>()
+                        .expect("queue button");
+                    assert_eq!(button.title().to_string(), "Queue");
+                    assert!(button.image().is_none());
+                    assert_eq!(
+                        NSAccessibility::accessibilityLabel(&*button)
+                            .expect("queue label")
+                            .to_string(),
+                        "Queue message (Enter). Sends when this turn ends"
+                    );
+                    let stop = control(&window, "stop")
+                        .downcast::<NSButton>()
+                        .expect("separate stop");
+                    assert_eq!(stop.image().expect("stop icon").size().width, 12.);
+                    assert_eq!(
+                        NSAccessibility::accessibilityLabel(&*stop)
+                            .expect("stop label")
+                            .to_string(),
+                        "Stop generation"
+                    );
+                    let rect = |view: &NSView| view.convertRect_toView(view.bounds(), None);
+                    assert!(
+                        rect(&stop).origin.x + rect(&stop).size.width <= rect(&button).origin.x,
+                        "stop overlaps queue"
+                    );
+                    if let Some(dir) = &folder {
+                        std::fs::create_dir_all(dir).expect("capture folder");
+                        save_view(
+                            &window.contentView().expect("content"),
+                            &dir.join("composer-stop.png"),
+                        );
+                    }
+                }
+                enter(&window);
+                assert_eq!(draft(&window).string().length(), 0);
+            }
+            type_text("prior draft");
+            let open = || {
+                let list = control(&window, "queued")
+                    .downcast::<NSTableView>()
+                    .expect("queue");
+                assert_eq!(list.numberOfRows(), 1);
+                assert!(window.makeFirstResponder(Some(&list)));
+                enter(&window);
+                assert!(window.firstResponder().as_deref() == Some(&*draft(&window)));
+            };
+            open();
+            assert_eq!(draft(&window).string().to_string(), "queued 🍊");
+            let save = control(&window, "queue-save")
+                .downcast::<NSButton>()
+                .expect("banner save");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*save)
+                    .expect("save label")
+                    .to_string(),
+                "Save queued message"
+            );
+            if let Some(dir) = &folder {
+                save_view(
+                    &window.contentView().expect("content"),
+                    &dir.join("composer-edit.png"),
+                );
+            }
+            type_text("edited 🍊");
+            enter(&window);
+            assert_eq!(draft(&window).string().to_string(), "prior draft");
+            open();
+            assert_eq!(draft(&window).string().to_string(), "edited 🍊");
+            press(&window, "queue-remove");
+            assert_eq!(draft(&window).string().to_string(), "prior draft");
+        })
+        .is_err()
+        {
+            std::process::exit(1);
+        }
+        println!("AppKit queue, Return, edit, remove and draft recovery passed");
+        std::process::exit(0);
+    });
+    peel::run("Peel checks", 1280, 740, model)
+}
