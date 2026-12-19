@@ -347,4 +347,5 @@ const fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
 }
 
 #[cfg(test)]
+#[path = "resample/tests.rs"]
 mod tests;

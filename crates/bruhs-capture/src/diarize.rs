@@ -120,4 +120,5 @@ pub fn assign_speakers(
 }
 
 #[cfg(test)]
+#[path = "diarize/tests.rs"]
 mod tests;

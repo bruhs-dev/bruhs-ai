@@ -1400,4 +1400,5 @@ fn summary_model() -> Option<bruhs_models::agent::ModelId> {
 mod rich_response_tests;
 
 #[cfg(test)]
+#[path = "server_client/tests.rs"]
 mod tests;

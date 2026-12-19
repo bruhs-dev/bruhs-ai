@@ -184,4 +184,5 @@ fn centiseconds_to_ms(centiseconds: i64) -> u32 {
 }
 
 #[cfg(test)]
+#[path = "whisper/tests.rs"]
 mod tests;

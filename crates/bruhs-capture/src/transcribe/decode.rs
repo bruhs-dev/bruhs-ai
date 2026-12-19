@@ -123,4 +123,5 @@ pub fn decode_wav_to_whisper_input(path: &Path) -> Result<Vec<f32>, DecodeError>
 }
 
 #[cfg(test)]
+#[path = "decode/tests.rs"]
 mod tests;
