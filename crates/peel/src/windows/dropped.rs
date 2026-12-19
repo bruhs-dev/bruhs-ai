@@ -39,9 +39,12 @@ pub(super) fn dropped(window: HWND, drop: HDROP) -> (f64, f64, Vec<PathBuf>) {
 }
 
 pub(super) fn pasted(window: HWND) -> crate::Transfer {
-    use windows_sys::Win32::System::{DataExchange::*, Ole::CF_HDROP};
+    use windows_sys::Win32::System::{
+        DataExchange::*,
+        Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
+    };
     // SAFETY: Read only on an explicit paste. The clipboard owns the drop
-    // handle, which is read before the clipboard closes.
+    // handle and image memory, which are read before the clipboard closes.
     unsafe {
         if OpenClipboard(window) == 0 {
             return crate::Transfer::default();
@@ -52,7 +55,42 @@ pub(super) fn pasted(window: HWND) -> crate::Transfer {
         } else {
             paths(handle)
         };
+        let image =
+            if files.is_empty() && IsClipboardFormatAvailable(u32::from(CF_UNICODETEXT)) == 0 {
+                let png = RegisterClipboardFormatW(windows_sys::core::w!("PNG"));
+                global_bytes(GetClipboardData(png))
+                    .filter(|bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+                    .or_else(|| {
+                        global_bytes(GetClipboardData(u32::from(CF_DIB)))
+                            .and_then(|dib| crate::dib::png(&dib))
+                    })
+                    .map(|bytes| crate::PastedImage {
+                        bytes,
+                        format: crate::ImageFormat::Png,
+                    })
+            } else {
+                None
+            };
         CloseClipboard();
-        crate::Transfer { files, image: None }
+        crate::Transfer { files, image }
+    }
+}
+
+fn global_bytes(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    if handle.is_null() {
+        return None;
+    }
+    // SAFETY: The open clipboard owns this global memory. The read is bounded
+    // by its size and copied before unlocking it.
+    unsafe {
+        let len = GlobalSize(handle);
+        let data = GlobalLock(handle).cast::<u8>();
+        if data.is_null() || len == 0 {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(data, len).to_vec();
+        GlobalUnlock(handle);
+        Some(bytes)
     }
 }

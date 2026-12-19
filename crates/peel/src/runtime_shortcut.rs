@@ -134,6 +134,28 @@ impl<M: App> Session<M> {
         true
     }
 
+    /// The Edit menu and context menu Paste command, routed as the primary+V
+    /// chord the model already handles. Returns false to let the host paste.
+    pub fn paste_command(
+        &mut self,
+        focus: Option<Key>,
+        read: impl Fn(Key) -> Option<(String, Range<usize>)>,
+    ) -> bool {
+        let chord = Shortcut::character('v', false, false);
+        let selection = |key| self.editor_range(key, &read);
+        match self.resolve_shortcut(chord, focus, &selection) {
+            Some(ShortcutPress::Action(action)) => self.dispatch(action),
+            Some(ShortcutPress::Hold { action, release }) if self.pressed.is_none() => {
+                self.dispatch(action);
+                if let Some(action) = release(Duration::ZERO) {
+                    self.dispatch(action);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// A release never consumes native input. Return whether the host must sync.
     pub fn release_shortcut(&mut self, event: ShortcutRelease) -> bool {
         let Some(held) = &self.pressed else {

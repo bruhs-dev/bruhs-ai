@@ -24,6 +24,7 @@ enum Event {
     OpenUrl(String),
     Alert(String),
     Disconnect,
+    Focus,
 }
 type Handler = Rc<dyn Fn(Event) -> bool>;
 thread_local! {
@@ -238,6 +239,15 @@ impl<M: App> Host<M> {
             }
             Event::Input(key, input) => {
                 if !self.ui.input(key, input) {
+                    return false;
+                }
+            }
+            Event::Focus => {
+                let focus = self
+                    .mounted
+                    .iter()
+                    .find_map(|(&key, control)| control.view().isFirstResponder().then_some(key));
+                if !self.ui.set_focus(focus) {
                     return false;
                 }
             }

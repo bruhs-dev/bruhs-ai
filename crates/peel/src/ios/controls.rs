@@ -51,6 +51,12 @@ struct State {
     secure: Cell<Option<u64>>,
 }
 
+fn focus_changed() {
+    dispatch2::DispatchQueue::main().exec_async(|| {
+        send(Event::Focus);
+    });
+}
+
 define_class!(
     // SAFETY: Each mounted control retains one delegate on the main thread.
     #[unsafe(super=NSObject)]
@@ -88,12 +94,32 @@ define_class!(
         fn edit(&self, editor: &UITextView) {
             send(Event::Input(self.ivars().key, Input::Edit(editor.text().to_string())));
         }
+
+        #[unsafe(method(textViewDidBeginEditing:))]
+        fn began(&self, _: &UITextView) {
+            focus_changed();
+        }
+
+        #[unsafe(method(textViewDidEndEditing:))]
+        fn ended(&self, _: &UITextView) {
+            focus_changed();
+        }
     }
     // SAFETY: UITextField calls this on the main thread before committing Return.
     unsafe impl UITextFieldDelegate for Target {
         #[unsafe(method(textFieldShouldReturn:))]
         fn activate(&self, field:&UITextField)->bool {
             field.markedTextRange().is_some() || !send(Event::Input(self.ivars().key,Input::Activate))
+        }
+
+        #[unsafe(method(textFieldDidBeginEditing:))]
+        fn field_began(&self, _: &UITextField) {
+            focus_changed();
+        }
+
+        #[unsafe(method(textFieldDidEndEditing:))]
+        fn field_ended(&self, _: &UITextField) {
+            focus_changed();
         }
     }
     // SAFETY: The data source owns a snapshot for the full reload and draw.

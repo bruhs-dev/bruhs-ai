@@ -11,7 +11,7 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibility, NSAutoresizingMaskOptions, NSColor, NSEvent, NSEventModifierFlags,
-    NSLineBreakMode, NSText, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
+    NSLineBreakMode, NSMenu, NSText, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
     NSTextViewDelegate, NSView,
 };
 use objc2_app_kit::{NSTextStorage, NSTextStorageDidProcessEditingNotification};
@@ -111,6 +111,18 @@ define_class!(
         #[unsafe(method_id(undoManagerForTextView:))]
         fn undo_manager(&self, _: &NSTextView) -> Option<Retained<NSUndoManager>> {
             Some(self.ivars().undo.clone())
+        }
+
+        #[unsafe(method_id(textView:menu:forEvent:atIndex:))]
+        fn context_menu(
+            &self,
+            _: &NSTextView,
+            menu: &NSMenu,
+            _: &NSEvent,
+            _: usize,
+        ) -> Option<Retained<NSMenu>> {
+            super::paste::retarget(menu);
+            Some(objc2::Message::retain(menu))
         }
 
         #[unsafe(method(textView:doCommandBySelector:))]

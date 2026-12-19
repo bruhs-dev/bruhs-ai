@@ -54,6 +54,8 @@ mod reference;
 mod rename;
 #[path = "appkit/picker.rs"]
 mod picker;
+#[path = "appkit/branch.rs"]
+mod branch;
 #[cfg(target_os = "macos")]
 #[path = "appkit/role.rs"]
 mod role;
@@ -206,6 +208,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--secret" {
             return secret::run(args.next().expect("capture directory").into());
+        }
+        if option == "--branch" {
+            return branch::run(args.next().expect("capture directory").into());
         }
         if option == "--role" {
             return role::run(args.next().expect("capture directory").into());

@@ -32,6 +32,22 @@ fn chunk(out: &mut impl Write, kind: &[u8; 4], bytes: &[u8]) -> io::Result<()> {
 }
 
 impl Frame {
+    #[cfg(any(test, all(feature = "native", target_os = "windows")))]
+    pub(crate) fn from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Self> {
+        let count = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?;
+        if count == 0 || rgba.len() != count.checked_mul(4)? {
+            return None;
+        }
+        let pixels = rgba.as_chunks::<4>().0.to_vec();
+        Some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
     /// Write a deterministic RGBA PNG with stored DEFLATE blocks. The
     /// temporary buffer is bounded independently of the frame size.
     pub fn write_png(&self, mut out: impl Write) -> io::Result<()> {

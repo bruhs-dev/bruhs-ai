@@ -46,6 +46,7 @@ enum Event<'a> {
     TextAction(HWND, usize, &'a mut Option<(Key, u64)>),
     RowInput(Key, crate::Input),
     Shortcut(HWND, Shortcut, u16, bool),
+    Paste(HWND),
     Release(ShortcutRelease),
     Wheel(HWND, POINT, i16),
     Character(HWND, char),
@@ -390,13 +391,16 @@ impl<M: App> Host<M> {
                     return None;
                 }
             }
-            Event::Character(hwnd, _) | Event::Shortcut(hwnd, ..) => {
+            Event::Character(hwnd, _) | Event::Shortcut(hwnd, ..) | Event::Paste(hwnd) => {
                 let focus = self
                     .controls
                     .iter()
                     .find_map(|(&key, c)| (c.hwnd == hwnd).then_some(key));
                 let handled = match event {
                     Event::Character(_, ch) => self.session.character(ch, focus),
+                    Event::Paste(_) => self.session.paste_command(focus, |editor| {
+                        self.controls.get(editor)?.editor_selection()
+                    }),
                     Event::Shortcut(_, shortcut, code, repeat) => {
                         self.session
                             .press_shortcut(shortcut, focus, code, repeat, |editor| {

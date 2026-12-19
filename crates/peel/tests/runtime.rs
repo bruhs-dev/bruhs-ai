@@ -6,6 +6,7 @@ mod runtime {
     mod local;
     mod moves;
     mod reveal;
+    mod paste;
     mod rows;
     mod viewport;
 }

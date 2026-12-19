@@ -6,8 +6,8 @@ use std::path::PathBuf;
 /// An image is returned only when there are no files and the clipboard has
 /// no text, so text copied with a rendering of itself (as office apps copy)
 /// still pastes as text. Hosts install the reader with
-/// [`crate::Session::set_transfer_reader`]: AppKit reads files and images,
-/// Win32 reads files, and GTK and iOS return an empty transfer.
+/// [`crate::Session::set_transfer_reader`]: AppKit, Win32 and GTK read files
+/// and images, and iOS returns an empty transfer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Transfer {
     pub files: Vec<PathBuf>,

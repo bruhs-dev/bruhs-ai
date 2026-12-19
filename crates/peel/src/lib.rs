@@ -26,6 +26,8 @@ mod style;
 pub use style::*;
 mod text;
 pub use text::*;
+#[cfg(any(test, all(feature = "native", target_os = "windows")))]
+mod dib;
 mod transfer;
 pub use transfer::{ImageFormat, PastedImage, Transfer};
 mod drawing;

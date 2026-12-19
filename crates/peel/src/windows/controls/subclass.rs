@@ -271,6 +271,11 @@ pub(super) unsafe extern "system" fn subclass(
                     return r;
                 }
             }
+            (EDITOR, WM_PASTE) => {
+                if send(Event::Paste(hwnd)).is_some() {
+                    return 0;
+                }
+            }
             (SEARCH | EDITOR, WM_IME_STARTCOMPOSITION) => {
                 SetWindowSubclass(hwnd, Some(subclass), id, state | IME);
             }

@@ -19,6 +19,7 @@ mod metal;
 mod mounted;
 mod move_mark;
 mod pointer;
+mod paste;
 mod reveal;
 mod reveal_field;
 mod rows;
@@ -35,7 +36,7 @@ use mounted::{Mounted, Widget};
 use objc2::{
     define_class, msg_send,
     rc::Retained,
-    runtime::{ProtocolObject, Sel},
+    runtime::{AnyObject, ProtocolObject, Sel},
     sel, DefinedClass, MainThreadOnly,
 };
 use objc2_app_kit::*;
@@ -54,6 +55,7 @@ enum Event {
     Wheel(Retained<NSEvent>),
     DocumentKey(Retained<NSEvent>),
     Shortcut(Shortcut, u16, bool),
+    Paste,
     Release(ShortcutRelease),
     Character(char),
     DialogButton(DialogKey),
@@ -266,6 +268,19 @@ define_class!(
                 dispatch2::DispatchQueue::main().exec_async(|| { send(Event::Focus); });
             }
             made
+        }
+
+        #[unsafe(method(peelPaste:))]
+        fn paste(&self, sender: Option<&AnyObject>) {
+            if !(self.isKeyWindow() && send(Event::Paste)) {
+                paste::forward(sender);
+            }
+        }
+
+        #[unsafe(method(validateMenuItem:))]
+        fn validate(&self, item: &NSMenuItem) -> bool {
+            // SAFETY: Forward the same menu item to NSWindow's validation.
+            paste::is_paste(item).then(paste::enabled).unwrap_or_else(|| unsafe { msg_send![super(self), validateMenuItem: item] })
         }
 
         #[unsafe(method(sendEvent:))]
@@ -798,7 +813,7 @@ fn menu(app: &NSApplication, mtm: MainThreadMarker) {
             ("Redo", sel!(redo:), "Z"),
             ("Cut", sel!(cut:), "x"),
             ("Copy", sel!(copy:), "c"),
-            ("Paste", sel!(paste:), "v"),
+            ("Paste", sel!(peelPaste:), "v"),
             ("Select All", sel!(selectAll:), "a"),
         ] {
             actions.addItemWithTitle_action_keyEquivalent(

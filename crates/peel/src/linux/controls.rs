@@ -132,6 +132,11 @@ impl Editor {
                 send(Event::Input(key, Input::Edit(contents(buffer))));
             }
         });
+        view.connect_paste_clipboard(|view| {
+            if send(Event::EditorPaste) {
+                view.stop_signal_emission_by_name("paste-clipboard");
+            }
+        });
         view.connect_key_press_event(move |view, event| {
             let Some(handler) = handler.get() else {
                 return glib::Propagation::Proceed;

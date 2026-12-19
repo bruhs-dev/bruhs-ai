@@ -3,6 +3,7 @@ mod controls;
 mod drawing;
 mod pointer;
 mod style;
+mod transfer;
 use crate::{App, Completion, Input, Key, Session, Shortcut, ShortcutKey, ShortcutRelease};
 use controls::Mounted;
 use gtk::{gdk, glib, prelude::*};
@@ -25,6 +26,7 @@ enum Event {
     Move(Input),
     Document(gdk::EventKey),
     Paste(Key, crate::TextSnapshot, String),
+    EditorPaste,
     Resize(i32, i32),
     Input(Key, Input),
     Local,
@@ -350,7 +352,7 @@ impl<M: App> Host<M> {
                     return true;
                 }
             }
-            Event::Character(_) | Event::Shortcut(..) => {
+            Event::Character(_) | Event::Shortcut(..) | Event::EditorPaste => {
                 let focused = self.mounted.iter().find(|(_, m)| m.responder().is_focus());
                 if focused.is_some_and(|(_, m)| m.composing()) {
                     return false;
@@ -358,6 +360,9 @@ impl<M: App> Host<M> {
                 let focus = focused.map(|(&key, _)| key);
                 let handled = match event {
                     Event::Character(ch) => self.session.character(ch, focus),
+                    Event::EditorPaste => self.session.paste_command(focus, |editor| {
+                        self.mounted.get(editor)?.editor_selection()
+                    }),
                     Event::Shortcut(shortcut, code, repeat) => {
                         self.session
                             .press_shortcut(shortcut, focus, code, repeat, |editor| {
@@ -706,6 +711,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         send(Event::Alert(target));
     });
     session.set_announcer(|_| {});
+    session.set_transfer_reader(transfer::read);
     session.set_clipboard_reader(|| {
         gtk::Clipboard::default(&gdk::Display::default()?)?
             .wait_for_text()

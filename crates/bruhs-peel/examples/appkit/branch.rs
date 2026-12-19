@@ -1,0 +1,187 @@
+use super::mac::{control, draft, find_control, press, save_window, schedule_driver, test_window};
+use bruhs_peel::chat::{
+    desktop_with_files, ComposerHints, DesktopServices, FileStore, GitHost, GitSummary,
+    PullRequest, PullRequests, Skill,
+};
+use objc2::{rc::Retained, sel};
+use objc2_app_kit::{NSAccessibility, NSApplication, NSTextInputClient, NSTextView, NSWindow};
+use objc2_foundation::{MainThreadMarker, NSRange, NSString};
+use std::path::{Path, PathBuf};
+
+struct Fake;
+
+impl GitHost for Fake {
+    fn summary(&self, _: &Path) -> GitSummary {
+        GitSummary {
+            current: Some("main".into()),
+            branches: vec!["main".into(), "release/1.2".into(), "peel/composer".into()],
+            dirty: 3,
+        }
+    }
+
+    fn switch_branch(&self, _: &Path, branch: &str) -> Result<(), String> {
+        Err(format!("the probe keeps {branch} unchecked"))
+    }
+}
+
+impl ComposerHints for Fake {
+    fn pull_requests(&self, _: &Path, _: &str) -> PullRequests {
+        PullRequests {
+            pulls: vec![
+                PullRequest {
+                    number: 128,
+                    title: "Composer branch chip".into(),
+                    url: "https://example.test/pull/128".into(),
+                    state: "open".into(),
+                },
+                PullRequest {
+                    number: 97,
+                    title: "Queued row controls".into(),
+                    url: "https://example.test/pull/97".into(),
+                    state: "merged".into(),
+                },
+            ],
+            error: None,
+        }
+    }
+
+    fn skills(&self, _: &str, _: Option<&Path>, _: &str) -> Vec<Skill> {
+        Vec::new()
+    }
+}
+
+fn after(step: usize, run: impl FnOnce(usize) + Send + 'static) {
+    use dispatch2::{DispatchQueue, DispatchTime};
+    let next = DispatchTime::try_from(std::time::Duration::from_millis(16)).expect("frame time");
+    DispatchQueue::main()
+        .after(next, move || run(step + 1))
+        .expect("schedule branch step");
+}
+
+fn label(window: &NSWindow, key: &str) -> String {
+    NSAccessibility::accessibilityLabel(&*control(window, key))
+        .map(|label| label.to_string())
+        .unwrap_or_default()
+}
+
+fn paste_enabled(window: &NSWindow) -> bool {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let menu = NSApplication::sharedApplication(mtm)
+        .mainMenu()
+        .expect("main menu");
+    menu.update();
+    let edit = menu
+        .itemAtIndex(1)
+        .and_then(|item| item.submenu())
+        .expect("edit menu");
+    edit.update();
+    let paste = edit
+        .itemArray()
+        .iter()
+        .find(|item| item.title().to_string() == "Paste")
+        .expect("paste item");
+    assert_eq!(paste.action(), Some(sel!(peelPaste:)));
+    assert!(window.isKeyWindow());
+    paste.isEnabled()
+}
+
+fn chip(step: usize, directory: PathBuf) {
+    if step < 30 {
+        return after(step, move |step| chip(step, directory));
+    }
+    let window = test_window();
+    assert_eq!(
+        label(&window, "composer-branch"),
+        "Switch branch (⌘⇧G), main"
+    );
+    assert!(
+        find_control(&window, "composer-dirty").is_some(),
+        "dirty files show"
+    );
+    let editor: Retained<NSTextView> = draft(&window);
+    assert!(window.makeFirstResponder(Some(&editor)));
+    assert!(paste_enabled(&window), "Edit > Paste reaches the draft");
+    assert!(window.makeFirstResponder(None));
+    assert!(
+        !paste_enabled(&window),
+        "Edit > Paste needs an editable target"
+    );
+    save_window(&window, &directory.join("composer-branch.png"));
+    press(&window, "composer-branch");
+    after(0, move |step| menu(step, directory));
+}
+
+fn menu(step: usize, directory: PathBuf) {
+    if step < 20 {
+        return after(step, move |step| menu(step, directory));
+    }
+    let window = test_window();
+    assert!(
+        find_control(&window, "branch-menu").is_some(),
+        "the switcher opens"
+    );
+    save_window(&window, &directory.join("composer-branch-menu.png"));
+    press(&window, "composer-branch");
+    let editor: Retained<NSTextView> = draft(&window);
+    assert!(window.makeFirstResponder(Some(&editor)));
+    // SAFETY: The editor is a live NSTextView on the main thread and (0, 0) is a valid range in its empty storage.
+    unsafe {
+        editor.insertText_replacementRange(&NSString::from_str("#"), NSRange::new(0, 0));
+    }
+    after(0, move |step| pulls(step, directory));
+}
+
+fn pulls(step: usize, directory: PathBuf) {
+    if step < 30 {
+        return after(step, move |step| pulls(step, directory));
+    }
+    let window = test_window();
+    assert!(
+        find_control(&window, "branch-menu").is_none(),
+        "the switcher closed"
+    );
+    assert!(
+        find_control(&window, "draft-hints").is_some(),
+        "# opens pull requests"
+    );
+    save_window(&window, &directory.join("composer-pulls.png"));
+    println!("AppKit branch chip, switcher, Edit paste routing and # pull requests passed");
+    std::process::exit(0);
+}
+
+/// Open a project thread with a fake checkout and capture the branch chip,
+/// the branch switcher and the # pull request menu in `directory`.
+pub fn run(directory: PathBuf) -> std::io::Result<()> {
+    let root = bruhs_os::temp::tempdir()?;
+    let project = root.path().join("Orchard");
+    std::fs::create_dir(&project)?;
+    let project = std::fs::canonicalize(&project)?;
+    let data = root.path().join("data");
+    std::fs::create_dir(&data)?;
+    let store = root.path().join("desktop-state.json");
+    let state = serde_json::json!({
+        "active_thread_id": "branch",
+        "threads": [{
+            "id": "branch", "title": "Composer chips", "project_name": "Orchard",
+            "project_path": project, "model_id": "claude-sonnet-4-6",
+            "updated_at_ms": 1, "messages": []
+        }]
+    });
+    std::fs::write(&store, serde_json::to_vec(&state)?)?;
+    let model = desktop_with_files(
+        Some(&data),
+        Some(&project),
+        "claude-sonnet-4-6".into(),
+        |_| panic!("unexpected catalog request"),
+        None,
+        DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false))
+            .with_live_store(store)
+            .with_git(Fake)
+            .with_composer_hints(Fake),
+        |_| panic!("unexpected submission"),
+    )?;
+    schedule_driver(true, move || chip(0, directory));
+    let status = peel::run("Peel checks", 1280, 900, model);
+    drop(root);
+    status
+}

@@ -309,7 +309,7 @@ impl<M: App> Host<M> {
             }
             Event::DialogButton(key) => return self.dialog_button(key),
             Event::Release(key) => self.ui.release_shortcut(key),
-            Event::DocumentKey(_) | Event::Character(_) | Event::Shortcut(..) => {
+            Event::DocumentKey(_) | Event::Character(_) | Event::Shortcut(..) | Event::Paste => {
                 let first = self.window.firstResponder();
                 if first
                     .as_deref()
@@ -338,6 +338,12 @@ impl<M: App> Host<M> {
                             .is_some_and(|input| self.ui.input(key, Input::DocumentKey(input)))
                     }
                     Event::Character(ch) => self.ui.character(ch, focus),
+                    Event::Paste => self.ui.paste_command(focus, |editor| {
+                        let Widget::Editor(e) = &self.mounted.get(editor)?.widget else {
+                            return None;
+                        };
+                        Some(editor::selection(&e.view))
+                    }),
                     Event::Shortcut(shortcut, code, repeat) => {
                         self.ui
                             .press_shortcut(shortcut, focus, code, repeat, |editor| {
