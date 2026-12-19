@@ -238,6 +238,7 @@ impl Buttons {
         node: &Node<A>,
         theme: Theme,
         parent: &NSView,
+        placed: NSRect,
         mounted: &mut HashMap<Key, Mounted>,
     ) -> bool {
         if !crate::reference::button_candidate(node) {
@@ -250,10 +251,20 @@ impl Buttons {
         let Ok(b) = crate::reference::snap(node.bounds, scale) else {
             return false;
         };
-        let frame = NSRect::new(
-            NSPoint::new(b.x, parent.bounds().size.height - b.y - b.height),
-            NSSize::new(b.width, b.height),
-        );
+        let frame = if parent.isFlipped() {
+            NSRect::new(
+                NSPoint::new(
+                    placed.origin.x + b.x - node.bounds.x,
+                    placed.origin.y + b.y - node.bounds.y,
+                ),
+                NSSize::new(b.width, b.height),
+            )
+        } else {
+            NSRect::new(
+                NSPoint::new(b.x, parent.bounds().size.height - b.y - b.height),
+                NSSize::new(b.width, b.height),
+            )
+        };
         if let Some(Mounted {
             widget: Widget::Drawn(view),
             presentation,
@@ -272,6 +283,10 @@ impl Buttons {
                 view.setNeedsDisplay(true);
             }
             view.update(node, frame);
+            // SAFETY: The surface is read on the main thread and objc2 retains the superview.
+            if unsafe { view.superview() }.as_deref() != Some(parent) {
+                parent.addSubview(view);
+            }
             return true;
         }
         let Some(images) = self.images(node, &theme, scale) else {

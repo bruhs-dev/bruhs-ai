@@ -532,6 +532,7 @@ pub struct View<A> {
     drop_list: Option<Key>,
     radius: u16,
     square: SquareEdges,
+    header: Option<Box<View<A>>>,
 }
 
 enum Kind<A> {
@@ -547,6 +548,7 @@ enum Kind<A> {
 pub(crate) struct Placement {
     pub scroll: Option<Key>,
     pub background: Option<crate::Rgb>,
+    pub header_of: Option<Key>,
 }
 
 pub(crate) struct WheelTarget<A> {
@@ -618,6 +620,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         drop_list: None,
         radius: 0,
         square: SquareEdges::default(),
+        header: None,
     }
 }
 
@@ -885,6 +888,24 @@ impl<A> View<A> {
             .iter()
             .all(|a| !a.utf16.is_empty() && a.utf16.end <= text.utf16_len()));
         *actions = value;
+        self
+    }
+
+    /// Show `header` above the first row, scrolling with the rows where the
+    /// host supports it (AppKit mounts its controls in the list). Other
+    /// hosts keep it at the top of the list while the rows scroll beneath.
+    /// The list reserves `height` points above its first row, and the header
+    /// precedes the list in keyboard order. Fills inside the header are not
+    /// drawn on AppKit, so use controls that draw their own surfaces.
+    ///
+    /// # Panics
+    /// Unless this is a list with variable cells.
+    pub fn scroll_header(mut self, header: View<A>, height: u16) -> Self {
+        let Kind::Leaf(_, Control::List { rows, .. }) = &mut self.kind else {
+            panic!("scroll_header requires a list")
+        };
+        *rows = rows.clone().with_leading(height);
+        self.header = Some(Box::new(header.height(height)));
         self
     }
 
@@ -1578,6 +1599,20 @@ impl<A> View<A> {
         } = self.kind
         else {
             if let Kind::Leaf(key, control) = self.kind {
+                if let Some(header) = self.header {
+                    let height = header.height.unwrap_or_default().min(area.height);
+                    header.place(
+                        Rect { height, ..area },
+                        backgrounds,
+                        areas.as_deref_mut(),
+                        Placement {
+                            header_of: Some(key),
+                            ..parent
+                        },
+                        targets,
+                        emit,
+                    );
+                }
                 let hit = if matches!(control, Control::Divider { .. }) {
                     Rect {
                         x: area.x - 4.,

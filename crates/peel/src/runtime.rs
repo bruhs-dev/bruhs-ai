@@ -277,6 +277,9 @@ pub enum Input {
 
 pub struct Node<A> {
     pub scroll: Option<Key>,
+    /// The list whose scrolling header holds this control, laid out in
+    /// window points over the list's leading band.
+    pub header_of: Option<Key>,
     pub key: Key,
     pub bounds: Rect,
     pub control: Control<A>,
@@ -1089,6 +1092,7 @@ impl<M: App> Session<M> {
             &mut viewports,
             &mut |key, mut control, bounds, parent| {
                 let scroll = parent.scroll;
+                let header_of = parent.header_of;
                 self.input_styles.apply(&mut control, parent.background, &self.model);
                 if let Control::List { rows, transfer, .. } = &mut control {
                     rows.inherit_checks(transfer.is_some(), || *checks.get_or_insert_with(|| {
@@ -1162,6 +1166,7 @@ impl<M: App> Session<M> {
                 next.push(Node {
                     presentation_revision,
                     scroll,
+                    header_of,
                     key,
                     control,
                     bounds,

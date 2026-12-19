@@ -264,6 +264,8 @@ pub struct Rows {
     data: Arc<Data>,
     cells: Option<Arc<Cells>>,
     pub(crate) check_style: Option<CheckStyle>,
+    leading: u16,
+    menu_mark: Option<(u16, u16)>,
 }
 
 type Layout = dyn Fn(&Item, crate::Theme) -> crate::View<()> + Send + Sync;
@@ -371,6 +373,8 @@ impl Rows {
             }),
             cells: None,
             check_style: None,
+            leading: 0,
+            menu_mark: None,
         })
     }
 
@@ -467,6 +471,37 @@ impl Rows {
             }),
         }));
         self
+    }
+
+    /// Reserve `height` points above the first row for a header drawn
+    /// outside the cells, such as [`crate::View::scroll_header`]. The band
+    /// joins the first row's header band, so selection and cards start
+    /// below it.
+    ///
+    /// # Panics
+    /// Without variable cells set earlier.
+    pub fn with_leading(mut self, height: u16) -> Self {
+        assert!(
+            self.has_variable_cells(),
+            "with_leading needs variable cells"
+        );
+        self.leading = height;
+        self
+    }
+
+    /// Open a row's context menu from a mark its cell draws: a click within
+    /// `width` points that end `trailing` points before the row's trailing
+    /// edge (the card's edge with cards), below any header band. AppKit
+    /// pops the menu up under the mark. Elsewhere the menu stays reachable
+    /// through the platform's context menu gesture.
+    pub fn with_menu_mark(mut self, trailing: u16, width: u16) -> Self {
+        self.menu_mark = Some((trailing, width));
+        self
+    }
+
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    pub(crate) fn menu_mark(&self) -> Option<(u16, u16)> {
+        self.menu_mark
     }
 
     /// Draw each section as a card behind its cells, below the header bands.
@@ -610,13 +645,15 @@ impl Rows {
 
     /// Height of the section band at the top of a row; zero without one.
     pub fn header_height_at(&self, index: usize) -> u16 {
-        let Some(header) = self.cells.as_ref().and_then(|c| c.header) else {
-            return 0;
-        };
         let Some(item) = self.items().get(index) else {
             return 0;
         };
-        header(item).min(self.cell_height_at(index).unwrap_or(0).saturating_sub(1))
+        let leading = if index == 0 { self.leading } else { 0 };
+        let header = self.cells.as_ref().and_then(|c| c.header);
+        header
+            .map_or(0, |header| header(item))
+            .saturating_add(leading)
+            .min(self.cell_height_at(index).unwrap_or(0).saturating_sub(1))
     }
 
     pub fn cell_height_at(&self, index: usize) -> Option<u16> {
@@ -625,14 +662,15 @@ impl Rows {
         let Some(heights) = &cells.measure else {
             return Some(cells.height);
         };
+        let leading = if index == 0 { self.leading } else { 0 };
         let slot = &heights.values[index];
         let cached = slot.load(Ordering::Relaxed);
         if cached != 0 {
-            return Some(cached);
+            return Some(cached.saturating_add(leading));
         }
         let height = (heights.measure)(item).max(1);
         slot.store(height, Ordering::Relaxed);
-        Some(height)
+        Some(height.saturating_add(leading))
     }
 
     pub fn cell_height(&self) -> Option<u16> {
@@ -641,7 +679,12 @@ impl Rows {
 
     pub fn cell(&self, index: usize, theme: crate::Theme) -> Option<crate::View<()>> {
         let cells = self.cells.as_ref()?;
-        Some((cells.layout)(self.items().get(index)?, theme))
+        let layout = (cells.layout)(self.items().get(index)?, theme);
+        Some(if index == 0 && self.leading > 0 {
+            crate::column([crate::spacer().height(self.leading), layout]).gap(0)
+        } else {
+            layout
+        })
     }
 
     /// Buttons configured for this snapshot, in leading to trailing order.
@@ -659,7 +702,6 @@ impl Rows {
         self.cells.as_ref().is_some_and(|c| c.plain)
     }
 
-    #[cfg(all(feature = "native", target_os = "macos"))]
     pub(crate) fn has_variable_cells(&self) -> bool {
         self.cells.as_ref().is_some_and(|c| c.measure.is_some())
     }
@@ -679,6 +721,8 @@ impl Rows {
     pub fn same_snapshot(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             && self.check_style == other.check_style
+            && self.leading == other.leading
+            && self.menu_mark == other.menu_mark
             && match (&self.cells, &other.cells) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -731,6 +775,8 @@ impl Rows {
         let mut rows =
             Self::with_buttons(items, self.data.buttons.clone()).expect("ids are unchanged");
         rows.check_style = self.check_style;
+        rows.leading = self.leading;
+        rows.menu_mark = self.menu_mark;
         rows.cells = self.cells.as_ref().map(|cells| match &cells.measure {
             Some(heights) => Arc::new(Cells {
                 height: cells.height,
@@ -764,6 +810,8 @@ impl Rows {
         )
         .expect("subset of unique rows");
         rows.check_style = self.check_style;
+        rows.leading = self.leading;
+        rows.menu_mark = self.menu_mark;
         rows.cells = self.cells.as_ref().map(|cells| {
             if let Some(heights) = &cells.measure {
                 Arc::new(Cells {
@@ -1246,4 +1294,43 @@ fn full_width_cells_survive_edits_and_later_templates() {
     });
     assert!(selected.full_width_cells());
     assert_eq!(selected.cell_height(), Some(30));
+}
+
+#[test]
+fn list_leading_band_stays_above_whichever_row_comes_first() {
+    let rows = Rows::new((1..=3).map(|id| Item::new(id, format!("Row {id}"))))
+        .expect("unique rows")
+        .with_variable_cells(
+            20,
+            |_| 20,
+            |item, _| crate::label("cell", item.label.as_ref()),
+        )
+        .with_headers(|item| if item.id == 2 { 6 } else { 0 })
+        .with_cards(CardStyle {
+            fill: crate::Rgb(0, 0, 0),
+            ring: crate::Rgb(0, 0, 0),
+            divider: crate::Rgb(0, 0, 0),
+            radius: 4,
+            max_width: 0,
+            margin: 0,
+        })
+        .with_leading(30)
+        .with_menu_mark(8, 16);
+    assert_eq!(rows.cell_height_at(0), Some(50));
+    assert_eq!(rows.header_height_at(0), 30);
+    assert_eq!(rows.cell_height_at(1), Some(20));
+    assert_eq!(rows.header_height_at(1), 6);
+    assert!(rows.card_at(0).is_some_and(|card| card.first));
+    let mut search = rows
+        .clone()
+        .searchable(str::to_lowercase, |item| item.label.to_string());
+    search.set_query("row 2");
+    let filtered = search.rows();
+    assert_eq!(filtered.items().len(), 1);
+    assert_eq!(filtered.cell_height_at(0), Some(50));
+    assert_eq!(filtered.header_height_at(0), 36);
+    let mapped = filtered.map_items(Item::clone);
+    assert_eq!(mapped.header_height_at(0), 36);
+    assert_eq!(mapped.menu_mark, Some((8, 16)));
+    assert!(!mapped.same_snapshot(&rows));
 }

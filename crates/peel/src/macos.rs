@@ -348,12 +348,32 @@ define_class!(
     struct ListView;
 
     impl ListView {
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            // SAFETY: AppKit calls this on the main thread and objc2 retains the superview.
+            let parent = unsafe { self.superview() };
+            let local = self.convertPoint_fromView(point, parent.as_deref());
+            let header = self.subviews().to_vec().into_iter().rev().find_map(|view| {
+                (view.downcast_ref::<NSTableRowView>().is_none() && !view.isHidden())
+                    .then(|| view.hitTest(local))
+                    .flatten()
+            });
+            // SAFETY: Other points keep NSTableView's own hit testing.
+            header.or_else(|| unsafe { msg_send![super(self), hitTest: point] })
+        }
+
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Option
                 | NSEventModifierFlags::Control | NSEventModifierFlags::Shift;
             let press = &self.ivars().ivars().press;
             press.take();
+            if let Some((index, at)) = self.menu_mark_hit(event) {
+                if let Some(menu) = self.ivars().menu_at(index) {
+                    menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(self));
+                    return;
+                }
+            }
             if !event.modifierFlags().intersects(modifiers) {
                 if let Some(input) = self.row_hit(event) {
                     if let Some(window) = self.window() {
@@ -466,6 +486,28 @@ impl ListView {
         let root = self.window()?.contentView()?;
         let p = root.convertPoint_fromView(event.locationInWindow(), None);
         Some((p.x, root.bounds().size.height - p.y))
+    }
+
+    fn menu_mark_hit(&self, event: &NSEvent) -> Option<(isize, NSPoint)> {
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        let index = self.rowAtPoint(point);
+        let rows = self.ivars().ivars().rows.borrow();
+        let (trailing, width) = rows.menu_mark()?;
+        let position = usize::try_from(index).ok()?;
+        rows.items().get(position)?.commands.as_ref()?;
+        let rect = self.rectOfRow(index);
+        let column = self.tableColumns().objectAtIndex(0).width();
+        let (left, span) = rows
+            .card_style()
+            .map_or((0., column - rows::SCROLLER_INSET), |card| {
+                card.span(column)
+            });
+        let end = left + span - f64::from(trailing);
+        let start = end - f64::from(width);
+        let top = rect.origin.y + f64::from(rows.header_height_at(position));
+        let bottom = rect.origin.y + rect.size.height;
+        (point.x >= start && point.x < end && point.y >= top && point.y < bottom)
+            .then_some((index, NSPoint::new(start, bottom)))
     }
 
     fn row_hit(&self, event: &NSEvent) -> Option<Input> {
@@ -2073,13 +2115,28 @@ impl<M: App> Host<M> {
                 editor.replace(change, value);
             }
         }
-        for node in self.ui.nodes() {
+        let nodes = self.ui.nodes();
+        let (headers, rest): (Vec<_>, Vec<_>) = nodes.iter().partition(|n| n.header_of.is_some());
+        for node in rest.into_iter().chain(headers) {
             let row = match &node.control {
                 Control::Field {
                     row_title: Some((key, id)),
                     ..
                 } => self.mounted.get(key).and_then(|m| m.title_frame(*id)),
-                _ => None,
+                _ => node.header_of.and_then(|list| {
+                    let Widget::List(_, table) = &self.mounted.get(list)?.widget else {
+                        return None;
+                    };
+                    let origin = self.ui.node(list)?.bounds;
+                    let b = node.bounds;
+                    Some((
+                        table.clone(),
+                        NSRect::new(
+                            NSPoint::new(b.x - origin.x, b.y - origin.y),
+                            NSSize::new(b.width, b.height),
+                        ),
+                    ))
+                }),
             };
             let (parent, frame): (&NSView, NSRect) = if let Some((table, frame)) = &row {
                 (table, *frame)
@@ -2093,14 +2150,24 @@ impl<M: App> Host<M> {
                     ),
                 )
             };
+            let moved = |view: &NSView| {
+                // SAFETY: Mounted views are read on the main thread and objc2 retains the superview.
+                let current = unsafe { view.superview() };
+                (node.header_of.is_some()
+                    || current
+                        .as_ref()
+                        .is_some_and(|s| s.downcast_ref::<NSTableView>().is_some()))
+                    && current.as_deref() != Some(parent)
+            };
             #[cfg(feature = "reference-appkit")]
             let mut restore = false;
             #[cfg(feature = "reference-appkit")]
             if node.control.role() == Role::Button {
                 if self.covered.is_none()
                     && self.drawn.as_mut().is_some_and(|drawn| {
-                        self.theme
-                            .is_some_and(|theme| drawn.sync(node, theme, parent, &mut self.mounted))
+                        self.theme.is_some_and(|theme| {
+                            drawn.sync(node, theme, parent, frame, &mut self.mounted)
+                        })
                     })
                 {
                     continue;
@@ -2121,6 +2188,9 @@ impl<M: App> Host<M> {
                 parent.addSubview(mounted.view());
                 mounted
             });
+            if moved(control.view()) {
+                parent.addSubview(control.view());
+            }
             control.sync(
                 node,
                 frame,
