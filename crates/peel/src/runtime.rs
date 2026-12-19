@@ -482,7 +482,8 @@ enum Placement {
 impl<A> Context<A> {
     /// Bounds of the button that started this update, in window points.
     /// Scrolling hosts own the offset inside scroll areas, so those
-    /// buttons have no window anchor until a host supplies the offset.
+    /// buttons have no window anchor until the host reports it with
+    /// `Session::set_scroll_offset`.
     pub fn button_anchor(&self) -> Option<Rect> {
         self.button_anchor
     }
@@ -749,6 +750,7 @@ pub struct Session<M: App> {
     positions: HashMap<Key, usize>,
     backgrounds: Vec<crate::Background>,
     scrolls: Option<Vec<crate::ScrollArea>>,
+    scroll_offsets: HashMap<Key, f64>,
     bounds: Rect,
     context: Context<M::Action>,
     revision: u64,
@@ -849,6 +851,40 @@ impl<M: App> Session<M> {
         self.scrolls.as_deref().unwrap_or_default()
     }
 
+    /// Record a host's native scroll position for an area, in points from
+    /// the top of its content. Buttons inside a reported area then carry
+    /// window anchors. Unknown keys are ignored.
+    pub fn set_scroll_offset(&mut self, key: &str, offset: f64) {
+        let Some(area) = self.scroll_areas().iter().find(|area| area.key == key) else {
+            return;
+        };
+        let limit = (area.content_height - area.viewport.height).max(0.);
+        let offset = if offset.is_finite() {
+            offset.clamp(0., limit)
+        } else {
+            0.
+        };
+        self.scroll_offsets.insert(area.key, offset);
+    }
+
+    /// The last scroll position a host reported for an area.
+    pub fn scroll_offset(&self, key: &str) -> Option<f64> {
+        self.scroll_offsets.get(key).copied()
+    }
+
+    fn window_rect(&self, scroll: Option<Key>, bounds: Rect) -> Option<Rect> {
+        let Some(key) = scroll else {
+            return Some(bounds);
+        };
+        let area = self.scroll_areas().iter().find(|area| area.key == key)?;
+        let offset = self.scroll_offset(key)?;
+        Some(Rect {
+            x: area.viewport.x + bounds.x,
+            y: area.viewport.y + bounds.y - offset,
+            ..bounds
+        })
+    }
+
     pub(crate) fn create(
         mut model: M,
         width: f64,
@@ -872,6 +908,7 @@ impl<M: App> Session<M> {
             wheel: None,
             viewports: Vec::new(),
             scrolls,
+            scroll_offsets: HashMap::new(),
             nodes: Vec::new(),
             spare_nodes: Vec::new(),
             input_styles: InputStyles::default(),
@@ -1183,6 +1220,14 @@ impl<M: App> Session<M> {
             },
         );
         self.input_styles.finish();
+        let areas = scrolls.as_deref().unwrap_or_default();
+        self.scroll_offsets.retain(|key, offset| {
+            let Some(area) = areas.iter().find(|area| area.key == *key) else {
+                return false;
+            };
+            *offset = offset.min((area.content_height - area.viewport.height).max(0.));
+            true
+        });
         self.scrolls = scrolls;
         self.viewports = viewports;
         self.backgrounds = backgrounds;
@@ -1505,7 +1550,7 @@ impl<M: App> Session<M> {
                     return false;
                 };
                 self.dispatch_button(
-                    node.scroll.is_none().then_some(node.bounds),
+                    self.window_rect(node.scroll, node.bounds),
                     (binding.action)(range),
                 );
             }
@@ -1587,7 +1632,7 @@ impl<M: App> Session<M> {
                 self.context.focus(target.key);
                 if target.key != node.key {
                     self.dispatch_button(
-                        target.scroll.is_none().then_some(target.bounds),
+                        self.window_rect(target.scroll, target.bounds),
                         action.clone(),
                     );
                 }
@@ -1746,7 +1791,7 @@ impl<M: App> Session<M> {
                 if radio.is_some() {
                     self.context.focus(node.key);
                 }
-                self.dispatch_button(node.scroll.is_none().then_some(node.bounds), action.clone());
+                self.dispatch_button(self.window_rect(node.scroll, node.bounds), action.clone());
                 return true;
             }
             (

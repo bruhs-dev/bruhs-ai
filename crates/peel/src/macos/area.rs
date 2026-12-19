@@ -1,0 +1,127 @@
+use super::{paint_fills, scrollbar};
+use crate::{Background, Key, ScrollArea, ScrollbarStyle};
+use objc2::{define_class, msg_send, rc::Retained, DefinedClass, MainThreadOnly};
+use objc2_app_kit::{NSAccessibility, NSResponder, NSScrollView, NSView, NSWindowOrderingMode};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use std::cell::RefCell;
+
+const FOCUS_RING: f64 = 4.;
+
+define_class!(
+    // SAFETY: AppKit draws and lays out this document on the main thread. The
+    // fills are only replaced between draws by the host on the same thread.
+    #[unsafe(super=NSView)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelScrollPage"]
+    #[ivars=RefCell<Vec<Background>>]
+    pub(super) struct Page;
+
+    impl Page {
+        #[unsafe(method(isFlipped))]
+        fn flipped(&self) -> bool { true }
+
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            paint_fills(&self.ivars().borrow(), None);
+        }
+    }
+);
+
+pub(super) struct Area {
+    scroll: Retained<NSScrollView>,
+    page: Retained<Page>,
+}
+
+impl Area {
+    pub(super) fn new(
+        mtm: MainThreadMarker,
+        key: Key,
+        parent: &NSView,
+        style: Option<ScrollbarStyle>,
+    ) -> Self {
+        let scroll = NSScrollView::new(mtm);
+        let page = Page::alloc(mtm).set_ivars(RefCell::default());
+        // SAFETY: NSView initializes the allocated main-thread subclass and its ivars.
+        let page: Retained<Page> =
+            unsafe { msg_send![super(page), initWithFrame: NSRect::default()] };
+        scroll.setDrawsBackground(false);
+        scroll.setHasVerticalScroller(true);
+        scroll.setHasHorizontalScroller(false);
+        scroll.setAutohidesScrollers(true);
+        scroll.setDocumentView(Some(&page));
+        scroll.setAccessibilityIdentifier(Some(&NSString::from_str(key)));
+        if let Some(style) = style {
+            scrollbar::install(&scroll, style, false);
+        }
+        parent.addSubview_positioned_relativeTo(&scroll, NSWindowOrderingMode::Below, None);
+        Self { scroll, page }
+    }
+
+    pub(super) fn page(&self) -> &NSView {
+        &self.page
+    }
+
+    pub(super) fn sync(&self, area: &ScrollArea, parent_height: f64) {
+        let b = area.viewport;
+        let frame = NSRect::new(
+            NSPoint::new(b.x, parent_height - b.y - b.height),
+            NSSize::new(b.width, b.height),
+        );
+        if self.scroll.frame() != frame {
+            self.scroll.setFrame(frame);
+        }
+        let size = NSSize::new(b.width, area.content_height);
+        if self.page.frame().size != size {
+            let offset = self.offset();
+            self.page.setFrameSize(size);
+            let limit = (area.content_height - b.height).max(0.);
+            self.page
+                .scrollPoint(NSPoint::new(0., offset.clamp(0., limit)));
+        }
+    }
+
+    pub(super) fn offset(&self) -> f64 {
+        self.page.visibleRect().origin.y
+    }
+
+    pub(super) fn set_fills<'a>(&self, fills: impl Iterator<Item = &'a Background>) -> bool {
+        let next: Vec<Background> = fills.copied().collect();
+        let changed = *self.page.ivars().borrow() != next;
+        if changed {
+            self.page.ivars().replace(next);
+            self.page.setNeedsDisplay(true);
+        }
+        changed
+    }
+
+    pub(super) fn set_hidden_from_accessibility(&self, hidden: bool) {
+        self.scroll.setAccessibilityHidden(hidden);
+    }
+}
+
+impl Drop for Area {
+    fn drop(&mut self) {
+        self.scroll.removeFromSuperview();
+    }
+}
+
+pub(super) fn reveal(responder: &NSResponder) {
+    let Some(mut view) = responder
+        .downcast_ref::<NSView>()
+        .map(objc2::Message::retain)
+    else {
+        return;
+    };
+    // SAFETY: Views are read on the main thread and objc2 retains each superview.
+    while let Some(parent) = unsafe { view.superview() } {
+        if parent.downcast_ref::<Page>().is_some() {
+            let b = view.bounds();
+            view.scrollRectToVisible(NSRect::new(
+                NSPoint::new(b.origin.x, b.origin.y - FOCUS_RING),
+                NSSize::new(b.size.width, b.size.height + 2. * FOCUS_RING),
+            ));
+            return;
+        }
+        view = parent;
+    }
+}

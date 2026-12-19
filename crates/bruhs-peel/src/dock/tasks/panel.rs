@@ -8,6 +8,8 @@ use std::cell::RefCell;
 pub(super) const WIDTH: u16 = 384;
 pub(super) const DOCKED_HEIGHT: f64 = 710.;
 pub(super) const INLINE_PLANNING_HEIGHT: f64 = 896.;
+pub(super) const SCROLLS: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+pub(super) const SCROLL: Key = "task-detail-scroll";
 
 const PAD: u16 = 16;
 const SECTION_GAP: u16 = 16;
@@ -481,7 +483,6 @@ impl Board {
                 .height(41),
             );
         }
-        body.push(spacer());
         let delete = appearance::destructive(
             "task-delete",
             "Delete task",
@@ -493,7 +494,8 @@ impl Board {
             line(tones.ring),
             column(body)
                 .gap(SECTION_GAP)
-                .padding_xy(PAD - TEXT_INSET, PAD),
+                .padding_xy(PAD - TEXT_INSET, PAD)
+                .scroll_y_fit(SCROLL),
             line(tones.ring),
             column([delete]).padding_xy(PAD, 12).height(52),
         ])

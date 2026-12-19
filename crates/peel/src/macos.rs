@@ -1,5 +1,6 @@
 #[path = "apple_text.rs"]
 mod apple_text;
+mod area;
 mod cells;
 mod chrome;
 mod decoration;
@@ -229,6 +230,16 @@ define_class!(
         fn is_main(&self) -> bool {
             // SAFETY: NSWindow implements isMainWindow with no arguments.
             ASSUME_KEY.load(std::sync::atomic::Ordering::Relaxed) || unsafe { msg_send![super(self), isMainWindow] }
+        }
+
+        #[unsafe(method(makeFirstResponder:))]
+        fn make_first_responder(&self, responder: Option<&NSResponder>) -> bool {
+            // SAFETY: Forward the same optional responder to NSWindow's implementation.
+            let made: bool = unsafe { msg_send![super(self), makeFirstResponder: responder] };
+            if let Some(responder) = responder.filter(|_| made) {
+                area::reveal(responder);
+            }
+            made
         }
 
         #[unsafe(method(sendEvent:))]
@@ -1827,6 +1838,7 @@ impl Mounted {
 struct Covered {
     content: Retained<Content>,
     controls: HashMap<Key, Mounted>,
+    areas: HashMap<Key, area::Area>,
     held: Option<(Key, rows::Held)>,
 }
 
@@ -1848,6 +1860,7 @@ struct Host<M: App> {
     window: Retained<NSWindow>,
     content: Retained<Content>,
     mounted: HashMap<Key, Mounted>,
+    areas: HashMap<Key, area::Area>,
     #[cfg(feature = "reference-appkit")]
     drawn: Option<drawn::Buttons>,
     ui: Session<M>,
@@ -1996,6 +2009,7 @@ impl<M: App> Host<M> {
     }
 
     fn event(&mut self, event: Event) -> bool {
+        self.report_scroll_offsets();
         let handled = match event {
             #[cfg(feature = "reference-appkit")]
             Event::DrawnPress(key) => {
@@ -2070,7 +2084,9 @@ impl<M: App> Host<M> {
                 ) {
                     true
                 } else if let Some(key) = self.mounted.iter().find_map(|(&key, m)| {
-                    (m.role == Role::Document && self.content.mouse_inRect(point, m.view().frame()))
+                    let view = m.view();
+                    let visible = view.convertRect_toView(view.visibleRect(), Some(&self.content));
+                    (m.role == Role::Document && self.content.mouse_inRect(point, visible))
                         .then_some(key)
                 }) {
                     self.ui.scroll_document(key, delta, precise)
@@ -2209,10 +2225,14 @@ impl<M: App> Host<M> {
                 for control in self.mounted.values() {
                     control.view().setAccessibilityHidden(true);
                 }
+                for area in self.areas.values() {
+                    area.set_hidden_from_accessibility(true);
+                }
                 self.content.addSubview(&layer);
                 self.covered = Some(Covered {
                     content: std::mem::replace(&mut self.content, layer),
                     controls: std::mem::take(&mut self.mounted),
+                    areas: std::mem::take(&mut self.areas),
                     held: None,
                 });
             }
@@ -2234,6 +2254,10 @@ impl<M: App> Host<M> {
             self.content.removeFromSuperview();
             self.content = previous.content;
             self.mounted = previous.controls;
+            self.areas = previous.areas;
+            for area in self.areas.values() {
+                area.set_hidden_from_accessibility(false);
+            }
             for control in self.mounted.values() {
                 #[cfg(feature = "webview")]
                 if let Widget::Web(page) = &control.widget {
@@ -2247,14 +2271,41 @@ impl<M: App> Host<M> {
     }
 
     fn sync_fills(&self) -> bool {
-        let fills_changed = self.content.ivars().fills.borrow().as_slice() != self.ui.backgrounds();
-        if fills_changed {
-            self.ui
-                .backgrounds()
-                .clone_into(&mut self.content.ivars().fills.borrow_mut());
-            self.content.setNeedsDisplay(true);
+        let fills = self.ui.backgrounds();
+        let mut changed = false;
+        for (key, area) in &self.areas {
+            changed |= area.set_fills(fills.iter().filter(|fill| fill.scroll == Some(*key)));
         }
-        fills_changed
+        let page: Vec<_> = fills
+            .iter()
+            .filter(|fill| fill.scroll.is_none())
+            .copied()
+            .collect();
+        if *self.content.ivars().fills.borrow() != page {
+            self.content.ivars().fills.replace(page);
+            self.content.setNeedsDisplay(true);
+            changed = true;
+        }
+        changed
+    }
+
+    fn sync_areas(&mut self) {
+        let areas = self.ui.scroll_areas();
+        self.areas
+            .retain(|key, _| areas.iter().any(|area| area.key == *key));
+        let height = self.content.bounds().size.height;
+        for area in areas {
+            let view = self.areas.entry(area.key).or_insert_with(|| {
+                area::Area::new(self.window.mtm(), area.key, &self.content, self.scrollbars)
+            });
+            view.sync(area, height);
+        }
+    }
+
+    fn report_scroll_offsets(&mut self) {
+        for (key, area) in &self.areas {
+            self.ui.set_scroll_offset(key, area.offset());
+        }
     }
 
     fn sync(&mut self, initial: bool) {
@@ -2267,6 +2318,7 @@ impl<M: App> Host<M> {
         self.row_opener = None;
         self.sync_preview();
         let mtm = self.window.mtm();
+        self.sync_areas();
         let fills_changed = self.sync_fills();
         self.ui.sync_suspended_editor(
             &mut self.suspended,
@@ -2350,6 +2402,12 @@ impl<M: App> Host<M> {
             };
             let (parent, frame): (&NSView, NSRect) = if let Some((table, frame)) = &row {
                 (table, *frame)
+            } else if let Some(area) = node.scroll.and_then(|key| self.areas.get(key)) {
+                let b = node.bounds;
+                (
+                    area.page(),
+                    NSRect::new(NSPoint::new(b.x, b.y), NSSize::new(b.width, b.height)),
+                )
             } else {
                 let b = node.bounds;
                 (
@@ -2363,11 +2421,7 @@ impl<M: App> Host<M> {
             let moved = |view: &NSView| {
                 // SAFETY: Mounted views are read on the main thread and objc2 retains the superview.
                 let current = unsafe { view.superview() };
-                (node.header_of.is_some()
-                    || current
-                        .as_ref()
-                        .is_some_and(|s| s.downcast_ref::<NSTableView>().is_some()))
-                    && current.as_deref() != Some(parent)
+                current.as_deref() != Some(parent)
             };
             #[cfg(feature = "reference-appkit")]
             let mut restore = false;
@@ -2662,7 +2716,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     };
     window.setContentView(Some(&content));
     content.setWantsLayer(true);
-    let mut ui = Session::create(model, size.width, size.height, None, bar);
+    let mut ui = Session::create(model, size.width, size.height, Some(Vec::new()), bar);
     ui.set_clipboard_reader(|| {
         // SAFETY: AppKit supplies this immutable pasteboard type constant.
         NSPasteboard::generalPasteboard()
@@ -2685,6 +2739,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         window: window.clone(),
         content,
         mounted: HashMap::new(),
+        areas: HashMap::new(),
         #[cfg(feature = "reference-appkit")]
         drawn: drawn::Buttons::requested(),
         ui,

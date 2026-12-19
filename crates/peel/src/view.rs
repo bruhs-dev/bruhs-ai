@@ -520,7 +520,7 @@ pub struct RowTransfer<A> {
 /// A layout tree. Rows and columns share remaining space between flexible children.
 pub struct View<A> {
     kind: Kind<A>,
-    scroll: Option<(Key, u16)>,
+    scroll: Option<(Key, f64)>,
     width: Option<f64>,
     height: Option<f64>,
     flex_basis: u16,
@@ -1487,11 +1487,49 @@ impl<A> View<A> {
     }
 
     /// Keep at least this much vertical content inside a shorter viewport.
-    /// UIKit and headless sessions with scroll areas retain the viewport
-    /// by key. Flat backends and nested areas use normal stack sizing.
+    /// AppKit, UIKit and headless sessions with scroll areas retain the
+    /// viewport by key. Flat backends and nested areas use normal stack
+    /// sizing.
     pub fn scroll_y(mut self, key: Key, content_height: u16) -> Self {
-        self.scroll = Some((key, content_height));
+        self.scroll = Some((key, content_height.into()));
         self
+    }
+
+    /// Scroll vertically like `scroll_y`, keeping this view's natural
+    /// height as the content height.
+    pub fn scroll_y_fit(mut self, key: Key) -> Self {
+        self.scroll = Some((key, self.natural_height()));
+        self
+    }
+
+    /// Height that lays out a column without scaling its children: vertical
+    /// padding, gaps and each child's fixed height, or for a flexible child
+    /// the larger of its flex basis and its own natural height. Rows and
+    /// leaves report their fixed height, or their vertical padding when it
+    /// is unset.
+    pub fn natural_height(&self) -> f64 {
+        if let Some(height) = self.height {
+            return height;
+        }
+        let padding = self.padding.1 * 2.;
+        let Kind::Stack {
+            horizontal: false,
+            children,
+        } = &self.kind
+        else {
+            return padding;
+        };
+        let gaps = u32::try_from(children.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        children
+            .iter()
+            .map(|child| {
+                child
+                    .height
+                    .unwrap_or_else(|| child.natural_height().max(f64::from(child.flex_basis)))
+            })
+            .sum::<f64>()
+            + self.gap * f64::from(gaps)
+            + padding
     }
 
     pub(crate) fn place(
@@ -1512,7 +1550,7 @@ impl<A> View<A> {
                 !areas.iter().any(|a| a.key == key),
                 "duplicate scroll area: {key}"
             );
-            let content_height = bounds.height.max(f64::from(height));
+            let content_height = bounds.height.max(height);
             areas.push(ScrollArea {
                 key,
                 viewport: bounds,

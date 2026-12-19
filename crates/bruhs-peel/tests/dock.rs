@@ -1752,3 +1752,62 @@ fn sidebar_name(ui: &Session<impl peel::App>, key: &str) -> String {
         .unwrap_or(control.name())
         .to_owned()
 }
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[test]
+fn docked_task_panel_scrolls_at_its_natural_height_in_short_windows() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let copy = dir.path().join("output");
+    let data = json!({
+      "threads":[{"id":"t","title":"Hello","project_name":"","messages":[]}],
+      "work_items":[{"id":"one","title":"Alpha","status":"todo","priority":"low","updated_at":"now"}]
+    });
+    fs::write(&source, data.to_string()).unwrap();
+    let mut ui = Session::with_scroll_areas(
+        bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),
+        1280.,
+        900.,
+    );
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-list", Input::Open(0)));
+    let area = |ui: &Session<_>| {
+        *ui.scroll_areas()
+            .iter()
+            .find(|area| area.key == "task-detail-scroll")
+            .expect("task panel scroll area")
+    };
+    let tall = area(&ui);
+    assert_eq!(tall.content_height, tall.viewport.height);
+    let natural = ui.node("task-dependencies").unwrap().bounds;
+    ui.resize(1280., 560.);
+    let short = area(&ui);
+    assert!(short.viewport.height < short.content_height - 100.);
+    assert!(short.content_height <= tall.viewport.height);
+    let dependencies = ui.node("task-dependencies").unwrap();
+    assert_eq!(dependencies.scroll, Some("task-detail-scroll"));
+    assert_eq!(
+        dependencies.bounds, natural,
+        "short windows keep field sizes"
+    );
+    assert!(dependencies.bounds.y + dependencies.bounds.height <= short.content_height);
+    let delete = ui.node("task-delete").unwrap();
+    assert_eq!(
+        delete.scroll, None,
+        "the footer stays outside the scroll area"
+    );
+    assert!(delete.bounds.y + delete.bounds.height <= 560.);
+    assert!(ui.node("task-planning").is_none(), "planning stays inline");
+    let trigger = ui.node("task-detail-due-picker").unwrap().bounds;
+    ui.set_scroll_offset("task-detail-scroll", 260.);
+    assert!(ui.input("task-detail-due-picker", Input::Activate));
+    let dialog = ui.dialog_bounds().expect("date picker");
+    let top = short.viewport.y + trigger.y - 260.;
+    let field_bottom = top + (trigger.height - 32.) / 2. + 32.;
+    assert_eq!(
+        dialog.y,
+        field_bottom + 4.,
+        "the picker opens below the scrolled field"
+    );
+}

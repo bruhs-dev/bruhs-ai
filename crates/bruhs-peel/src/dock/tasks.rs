@@ -747,8 +747,9 @@ impl Sidebar {
     pub(crate) fn prepare_tasks(&mut self, bounds: Rect) {
         let wide = self.task_pane_width(bounds) >= 820.;
         let board = &mut self.dock.board;
-        board.docked = wide && bounds.height >= panel::DOCKED_HEIGHT;
-        board.inline_planning = board.docked && bounds.height >= panel::INLINE_PLANNING_HEIGHT;
+        board.docked = wide && (panel::SCROLLS || bounds.height >= panel::DOCKED_HEIGHT);
+        board.inline_planning =
+            board.docked && (panel::SCROLLS || bounds.height >= panel::INLINE_PLANNING_HEIGHT);
     }
 
     pub(crate) fn tasks_view(&self, compact: bool, bounds: Rect) -> View<Action> {

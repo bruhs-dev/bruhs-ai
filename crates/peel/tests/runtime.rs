@@ -1456,6 +1456,85 @@ fn scroll_areas_keep_layout_local_and_leave_other_controls_in_the_window() {
 }
 
 #[test]
+fn scroll_area_buttons_anchor_at_the_reported_offset() {
+    #[derive(Default)]
+    struct Form(Vec<Option<Rect>>);
+    impl App for Form {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            let page = column([
+                label("heading", "Choose").height(60),
+                button("apply", "Apply", ()).height(30),
+            ])
+            .gap(10)
+            .padding_xy(0, 5)
+            .scroll_y_fit("form");
+            column([label("outside", "Title").height(24), page]).gap(0)
+        }
+        fn update(&mut self, (): (), cx: &mut Context<()>) {
+            self.0.push(cx.button_anchor());
+        }
+    }
+    let mut ui = Session::with_scroll_areas(Form::default(), 320., 84.);
+    let [area] = ui.scroll_areas() else { panic!() };
+    assert_eq!(area.content_height, 110.);
+    assert!(ui.input("apply", Input::Activate));
+    assert_eq!(ui.model().0, [None], "unreported offsets have no anchor");
+    ui.set_scroll_offset("form", 40.);
+    ui.set_scroll_offset("missing", 10.);
+    assert_eq!(ui.scroll_offset("form"), Some(40.));
+    assert_eq!(ui.scroll_offset("missing"), None);
+    assert!(ui.input("apply", Input::Activate));
+    let anchor = Rect {
+        x: 0.,
+        y: 24. + 75. - 40.,
+        width: 320.,
+        height: 30.,
+    };
+    assert_eq!(ui.model().0[1], Some(anchor));
+    ui.set_scroll_offset("form", 500.);
+    assert_eq!(
+        ui.scroll_offset("form"),
+        Some(50.),
+        "offsets stay inside the content"
+    );
+    ui.resize(320., 80.);
+    assert_eq!(
+        ui.scroll_offset("form"),
+        Some(50.),
+        "a kept area keeps its offset"
+    );
+    ui.resize(320., 400.);
+    assert_eq!(
+        ui.scroll_offset("form"),
+        Some(0.),
+        "taller viewports have no scroll range"
+    );
+}
+
+#[test]
+fn natural_height_sums_fixed_children_gaps_and_padding() {
+    let page: View<()> = column([
+        label("a", "A").height(20),
+        spacer().flex_basis(6),
+        row([label("b", "B").height(40)]).height(40),
+        spacer(),
+    ])
+    .gap(4)
+    .padding_xy(3, 8);
+    assert_eq!(page.natural_height(), 20. + 6. + 40. + 3. * 4. + 16.);
+    let nested: View<()> = column([
+        label("d", "D").height(10),
+        column([label("e", "E").height(30), label("f", "F").height(30)]).gap(5),
+    ])
+    .gap(2);
+    assert_eq!(nested.natural_height(), 10. + 2. + 65.);
+    assert_eq!(page.height(50).natural_height(), 50.);
+    let flat: View<()> = row([label("c", "C").height(12)]).padding_xy(0, 2);
+    assert_eq!(flat.natural_height(), 4.);
+}
+
+#[test]
 fn stack_wrapped_caption_uses_the_remaining_height_after_the_title() {
     struct Caption;
     impl App for Caption {

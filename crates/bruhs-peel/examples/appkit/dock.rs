@@ -717,6 +717,7 @@ fn check(folder: Option<&std::path::Path>) {
     assert_eq!(rows("board-done"), 1);
     assert_eq!(rows("board-todo"), 1);
     assert_eq!(task_totals(), ("All tasks, 1".into(), Some("1".into())));
+    super::task_scroll::check(&window, folder, true);
     press(&window, "task-delete");
     control(&window, "remove-confirm");
     press(&window, "remove-cancel");
