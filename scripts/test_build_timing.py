@@ -16,6 +16,14 @@ class BuildTimingTests(unittest.TestCase):
                     raise RuntimeError("cargo failed")
             self.assertEqual(path.read_bytes(), b"pub fn kept() {}\n")
 
+    def test_probe_removal_keeps_edits_made_during_the_build(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "lib.rs"
+            path.write_bytes(b"pub fn kept() {}\n")
+            with build_timing.probed(path, "8"):
+                path.write_bytes(b"pub fn edited() {}\n" + path.read_bytes())
+            self.assertEqual(path.read_bytes(), b"pub fn edited() {}\npub fn kept() {}\n")
+
     def test_summary_reports_median_and_relative_spread(self):
         summary = build_timing.summarize([{"seconds": s, "load": 1.0} for s in (10.0, 12.0, 11.0)])
         self.assertEqual((summary["median"], summary["min"], summary["max"]), (11.0, 10.0, 12.0))

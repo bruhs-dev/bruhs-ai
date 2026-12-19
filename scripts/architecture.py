@@ -138,7 +138,7 @@ def doctest_violations(metadata):
     for package in metadata["packages"]:
         if package["id"] not in metadata["workspace_members"]:
             continue
-        lib = next((t for t in package["targets"] if "lib" in t["kind"]), None)
+        lib = next((t for t in package.get("targets", []) if "lib" in t["kind"]), None)
         if lib is None or lib["doctest"]:
             continue
         source = Path(lib["src_path"]).parent
@@ -153,14 +153,13 @@ SIZE_ALLOWLIST = Path("scripts/file_size_allowlist.txt")
 
 
 def size_kind(path):
-    parts = Path(path).parts
-    stem = Path(path).stem
-    return "test" if "tests" in parts or stem == "tests" or stem.endswith(("_tests", "_test")) else "production"
+    names = [*Path(path).parent.parts, Path(path).stem]
+    return "test" if any(name == "tests" or name.endswith(("_tests", "_test", "proptests")) for name in names) else "production"
 
 
 def line_counts(root="."):
-    names = subprocess.check_output(["git", "ls-files", "-co", "--exclude-standard", "-z", "--", "crates/*.rs"],
-                                    cwd=root).split(b"\0")
+    names = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z", "--", "crates/*.rs"],
+                           cwd=root, capture_output=True, check=True).stdout.split(b"\0")
     counts = {}
     for name in filter(None, names):
         path = Path(root) / name.decode()

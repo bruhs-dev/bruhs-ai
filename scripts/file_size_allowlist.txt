@@ -34,9 +34,8 @@
 1506 crates/bruhs-core/src/secrets/storage/vault_tests.rs
 1330 crates/bruhs-core/src/updates.rs
 1872 crates/bruhs-desktop/src/peel/tests.rs
-1403 crates/bruhs-desktop/src/server_client.rs
+1404 crates/bruhs-desktop/src/server_client.rs
 2723 crates/bruhs-desktop/src/views/chat.rs
-1227 crates/bruhs-desktop/src/views/chat/behavior_tests/ui_audit.rs
 3171 crates/bruhs-desktop/src/views/chat/composer_ui.rs
 1552 crates/bruhs-desktop/src/views/chat/hints_ui.rs
 1248 crates/bruhs-desktop/src/views/chat/model_picker_ui.rs
@@ -83,7 +82,6 @@
 1004 crates/bruhs-desktop/src/views/workspace/move_in_ui.rs
 1196 crates/bruhs-desktop/src/views/workspace/palette_ui.rs
 2099 crates/bruhs-desktop/src/views/workspace/panels_ui.rs
-1116 crates/bruhs-desktop/src/views/workspace/performance_tests/inbox_costs.rs
 1042 crates/bruhs-desktop/src/views/workspace/project_actions.rs
 1850 crates/bruhs-desktop/src/views/workspace/project_picker_ui.rs
 1275 crates/bruhs-desktop/src/views/workspace/provider_editor.rs
@@ -100,6 +98,7 @@
 1274 crates/bruhs-mobile/src/companion/render.rs
 2419 crates/bruhs-mobile/src/reader/service/tests.rs
 1052 crates/bruhs-models/src/agent_extensions.rs
+1136 crates/bruhs-models/src/coordination/board.rs
 1418 crates/bruhs-models/src/crew/access.rs
 1404 crates/bruhs-models/src/css_color.rs
 1175 crates/bruhs-models/src/diagram/layout.rs

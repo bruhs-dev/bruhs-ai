@@ -5,7 +5,8 @@
 
 Each sample first builds the unchanged tree (untimed), then appends a new public
 function to the scenario's crate root, so rustc sees a real change, and times the
-scenario's commands in order. The file is restored byte for byte, even when Cargo fails or is interrupted.
+scenario's commands in order. The file is restored byte for byte, even when Cargo fails or the run is
+interrupted by Ctrl-C or SIGTERM; if someone else edited it meanwhile, only the probe is removed.
 Run on a quiet machine: the one-minute load average is recorded with every sample.
 """
 
@@ -14,6 +15,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import signal
 import statistics
 import subprocess
 import sys
@@ -42,7 +44,14 @@ def probed(path, serial):
         path.write_bytes(original + probe.encode())
         yield
     finally:
-        path.write_bytes(original)
+        current = path.read_bytes()
+        if current == original + probe.encode():
+            path.write_bytes(original)
+        elif probe.encode() in current:
+            print(f"{path} changed during the build; removing only the probe", file=sys.stderr)
+            path.write_bytes(current.replace(probe.encode(), b"", 1))
+        else:
+            print(f"{path} changed during the build and the probe is gone; left as is", file=sys.stderr)
         os.utime(path, ns=(stat.st_atime_ns, time.time_ns()))
 
 
@@ -104,4 +113,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     sys.exit(main())
