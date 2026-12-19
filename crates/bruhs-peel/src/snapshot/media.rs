@@ -193,6 +193,7 @@ impl History {
 
 impl Sidebar {
     pub(crate) fn reconcile_pictures(&mut self, cx: &mut Context<crate::Action>) {
+        self.discard_stale_attachment(cx);
         let Some(host) = self.layout.pictures.host.clone() else {
             return;
         };

@@ -66,7 +66,7 @@ impl FileStore {
         self.window.is_some()
     }
 
-    pub(super) fn accepts(&self, file: &UploadedFile) -> bool {
+    pub(crate) fn accepts(&self, file: &UploadedFile) -> bool {
         (self.valid)(&file.path) && upload_label(&file.name) == file.name
     }
 }

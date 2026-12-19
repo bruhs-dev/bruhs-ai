@@ -303,11 +303,11 @@ impl History {
                 let mut wrote = true;
                 if role == Role::Assistant {
                     buffer.set_paragraph(Some(column));
-                    for (i, file) in message.files.iter().enumerate() {
+                    for i in 0..message.files.len() {
                         if i > 0 {
                             buffer.push_styled("\n", note);
                         }
-                        buffer.push_styled(&file.name, note);
+                        self.append_file(&mut buffer, &mut actions, owner, index, i, note);
                     }
                     let mut started = !message.files.is_empty();
                     let answer = message.answer(self.visibility);
@@ -383,12 +383,12 @@ impl History {
                     buffer.push_styled(text, style);
                     body = before..buffer.snapshot().utf16_len();
                     let mut any = !text.is_empty();
-                    for file in &message.files {
+                    for i in 0..message.files.len() {
                         if any {
                             buffer.push_styled("\n", style);
                         }
                         any = true;
-                        buffer.push_styled(&file.name, note);
+                        self.append_file(&mut buffer, &mut actions, owner, index, i, note);
                     }
                 }
                 if let Some(change) = changes.next_if(|c| c.message == index) {
@@ -450,6 +450,57 @@ impl History {
             }
             snapshot
         })
+    }
+}
+
+impl History {
+    pub(crate) fn attachment(&self, message: usize, at: usize) -> Option<&UploadedFile> {
+        let message = self.messages.get(message)?;
+        if message.local_only || !matches!(message.role.as_str(), "user" | "assistant") {
+            return None;
+        }
+        message.files.get(at)
+    }
+
+    fn append_file(
+        &self,
+        buffer: &mut TextBuffer,
+        actions: &mut Vec<peel::TextAction<crate::Action>>,
+        owner: Option<u64>,
+        message: usize,
+        at: usize,
+        note: TextStyle,
+    ) {
+        let file = &self.messages[message].files[at];
+        let Some(thread) = owner.filter(|_| {
+            self.attachment(message, at).is_some()
+                && !file.name.is_empty()
+                && !file.name.chars().any(char::is_control)
+                && bruhs_models::logic::attachments::upload_label(&file.name) == file.name
+        }) else {
+            buffer.push_styled(&file.name, note);
+            return;
+        };
+        let start = buffer.snapshot().utf16_len();
+        buffer.push_styled(
+            &file.name,
+            TextStyle {
+                underline: true,
+                ..note
+            },
+        );
+        let link = crate::panel::Attachment {
+            thread,
+            root: self.project_path().to_owned(),
+            message,
+            at,
+            file: file.clone(),
+        };
+        actions.push(peel::TextAction::new(
+            start..buffer.snapshot().utf16_len(),
+            format!("Open {}", file.name),
+            crate::Action::Panel(crate::panel::Event::Attachment(Arc::new(link))),
+        ));
     }
 }
 

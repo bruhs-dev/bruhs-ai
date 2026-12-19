@@ -411,3 +411,160 @@ fn window_capture_fits_beside_saved_prompts_during_queue_and_resume() {
         }
     }
 }
+
+#[test]
+fn sent_and_question_files_open_in_the_desktop_file_viewer() {
+    fn upload(name: &str) -> String {
+        std::env::temp_dir()
+            .join("uploads")
+            .join(name)
+            .to_str()
+            .unwrap()
+            .into()
+    }
+
+    fn viewer() -> (Session<Sidebar>, Log) {
+        let store = FileStore::new(
+            |name, _| {
+                Ok(UploadedFile {
+                    name: name.into(),
+                    path: upload(&format!("copy-{name}")),
+                })
+            },
+            |path| std::path::Path::new(path).starts_with(std::env::temp_dir().join("uploads")),
+        );
+        let (mut model, log) = test_model(Some(store));
+        model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+        (Session::new(model, 1280., 740.), log)
+    }
+
+    fn file_action(ui: &Session<Sidebar>, name: &str) -> (u64, Action) {
+        let Control::Document { text, actions, .. } = &ui.node("reply").unwrap().control else {
+            panic!("expected transcript")
+        };
+        let action = actions
+            .iter()
+            .find(|a| a.name == format!("Open {name}"))
+            .expect("attachment name should open the file viewer");
+        let units: Vec<_> = text.text().encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16(&units[action.utf16.clone()]).unwrap(),
+            name
+        );
+        (action.id(), action.action.clone())
+    }
+
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "hello").unwrap();
+    let (mut ui, log) = viewer();
+    choose(&mut ui, vec![path]);
+    copy_next(&mut ui);
+    send(&mut ui, "🍊 Review this");
+    let turn = log.borrow()[0].clone();
+    turn.borrow_mut().send(Event::Text("Reading".into()));
+    ui.poll_local(|| {});
+    turn.borrow_mut().send(Event::Files(vec![UploadedFile {
+        name: "answer🍊.html".into(),
+        path: upload("answer.html"),
+    }]));
+    ui.poll_local(|| {});
+    assert!(!reply(&ui).text().contains("uploads"));
+    let (sent, _) = file_action(&ui, "notes.txt");
+    let (question, _) = file_action(&ui, "answer🍊.html");
+    assert!(ui.input("reply", Input::Open(sent)));
+    assert_eq!(ui.node("panel-path").unwrap().control.name(), "notes.txt");
+    let stale = work(&mut ui).pop().expect("pending file read");
+    assert!(ui.input("reply", Input::Open(question)));
+    assert!(stale.run().is_none());
+    assert!(ui.node("panel-loading").is_some());
+    assert_eq!(
+        ui.node("panel-path").unwrap().control.name(),
+        "answer🍊.html"
+    );
+    turn.borrow_mut().send(Event::Done);
+    ui.poll_local(|| {});
+    let (sent, _) = file_action(&ui, "notes.txt");
+    assert!(ui.input("reply", Input::Open(sent)));
+    assert!(ui.node("panel-loading").is_some());
+    assert_eq!(ui.node("panel-path").unwrap().control.name(), "notes.txt");
+    assert_eq!(log.borrow().len(), 1);
+    let (_, stale) = file_action(&ui, "notes.txt");
+    assert!(ui.input("draft", Input::Edit("/clear".into())));
+    assert!(ui.input("draft", Input::Activate));
+    assert!(ui.input("slash-confirm", Input::Activate));
+    ui.dispatch(stale);
+    assert!(ui.node("panel-path").is_none());
+    assert!(ui.node("panel-content").is_none());
+}
+
+#[test]
+fn attachment_actions_and_reads_do_not_follow_a_thread_switch() {
+    let (mut model, log) = test_model(Some(test_store()));
+    model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+    let mut ui = Session::new(model, 1280., 740.);
+    send(&mut ui, "Question");
+    log.borrow()[0]
+        .borrow_mut()
+        .send(Event::Files(vec![UploadedFile {
+            name: "answer.txt".into(),
+            path: "/uploads/answer.txt".into(),
+        }]));
+    ui.poll_local(|| {});
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("expected transcript")
+    };
+    let link = actions
+        .iter()
+        .find(|a| a.name == "Open answer.txt")
+        .expect("missing question file action");
+    let (id, action) = (link.id(), link.action.clone());
+    assert!(ui.input("reply", Input::Open(id)));
+    let stale = work(&mut ui).pop().expect("pending file read");
+    assert!(ui.input("new", Input::Activate));
+    assert!(stale.run().is_none());
+    ui.dispatch(action);
+    assert!(ui.node("panel-path").is_none());
+    assert!(ui.node("panel-content").is_none());
+    assert!(work(&mut ui).is_empty());
+}
+
+#[test]
+fn question_files_never_read_unapproved_paths() {
+    let (mut model, log) = test_model(Some(test_store()));
+    model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+    let mut ui = Session::new(model, 1280., 740.);
+    send(&mut ui, "Question");
+    for (i, path) in [
+        "https://example.org/a.txt",
+        "file:///private/a.txt",
+        "//host/a.txt",
+        "../a.txt",
+        "secret.txt",
+        "/outside/a.txt",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("file-{i}.txt");
+        log.borrow()[0]
+            .borrow_mut()
+            .send(Event::Files(vec![UploadedFile {
+                name: name.clone(),
+                path: path.into(),
+            }]));
+        ui.poll_local(|| {});
+        let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+            panic!("expected transcript")
+        };
+        let id = actions
+            .iter()
+            .find(|a| a.name == format!("Open {name}"))
+            .expect("missing question file action")
+            .id();
+        assert!(ui.input("reply", Input::Open(id)));
+        copy_next(&mut ui);
+        assert!(ui.node("panel-error").is_some(), "{path}");
+        assert!(ui.node("panel-content").is_none());
+    }
+}

@@ -69,3 +69,91 @@ pub(super) fn complete_folder_read(ui: &mut Session<impl App>) {
     let read = reads.pop().expect("folder read request");
     assert!(ui.complete(read.run().expect("folder read was cancelled")));
 }
+
+#[test]
+fn peel_question_uploads_preview_locally_and_revalidate_on_refresh() {
+    use super::{chat, panel, Event, Turn};
+    use std::{fs, task};
+
+    struct Recorded(std::vec::IntoIter<Event>);
+    impl Turn for Recorded {
+        fn poll_event(&mut self, _: &mut task::Context<'_>) -> task::Poll<Event> {
+            task::Poll::Ready(self.0.next().expect("fixture event"))
+        }
+    }
+
+    super::isolated_window(
+        "tests::reads::peel_question_uploads_preview_locally_and_revalidate_on_refresh",
+        |home, runtime, app| {
+            let html = "<script>throw 'never run'</script><h1>Answer</h1>";
+            let page = bruhs_core::write_upload("answer.html", html.as_bytes()).unwrap();
+            let image = bruhs_core::write_upload(
+                "chart.png",
+                include_bytes!("../../../assets/search-engines/bing.png"),
+            )
+            .unwrap();
+            let services = chat::DesktopServices::from(chat::FileStore::new(
+                bruhs_core::write_upload,
+                bruhs_core::is_upload_path,
+            ))
+            .with_panel(panel::Tools(runtime.handle().clone(), app));
+            let files = vec![page.clone(), image];
+            let model = chat::desktop_with_files(
+                None,
+                None,
+                "codex/fixture".into(),
+                |_| unreachable!(),
+                None,
+                services,
+                move |_| {
+                    Box::new(Recorded(
+                        vec![Event::Files(files.clone()), Event::Done].into_iter(),
+                    ))
+                },
+            )
+            .unwrap();
+            let mut ui = Session::new(model, 1280., 740.);
+            assert!(ui.input("draft", Input::Edit("Show the files".into())));
+            assert!(ui.input("send", Input::Activate));
+            for _ in 0..2 {
+                ui.poll_local(|| {});
+            }
+            let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+                panic!("expected transcript")
+            };
+            let link = |name: &str| {
+                actions
+                    .iter()
+                    .find(|a| a.name == name)
+                    .expect("question upload should have a file viewer action")
+                    .id()
+            };
+            let chart = link("Open chart.png");
+            let answer = link("Open answer.html");
+            assert!(ui.input("reply", Input::Open(chart)));
+            complete_folder_read(&mut ui);
+            assert!(ui.node("panel-image").is_some());
+            assert!(ui.input("reply", Input::Open(answer)));
+            complete_folder_read(&mut ui);
+            assert!(ui.node("panel-image").is_none());
+            let Control::Document { text, .. } = &ui.node("panel-content").unwrap().control else {
+                panic!("expected HTML source")
+            };
+            assert_eq!(text.text(), html);
+            assert!(ui
+                .node("panel-note")
+                .unwrap()
+                .control
+                .name()
+                .contains("Scripts"));
+            let outside = home.join("private.html");
+            fs::write(&outside, "private").unwrap();
+            fs::remove_file(&page.path).unwrap();
+            std::os::unix::fs::symlink(outside, &page.path).unwrap();
+            assert!(ui.input("panel-refresh", Input::Activate));
+            complete_folder_read(&mut ui);
+            assert!(ui.node("panel-error").is_some());
+            assert!(ui.node("panel-content").is_none());
+        },
+    );
+}

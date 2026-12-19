@@ -2,6 +2,7 @@
 //! active root, while the task registry and terminal tabs span projects.
 mod diff;
 mod editor;
+mod file;
 mod preferences;
 #[cfg(test)]
 mod preferences_tests;
@@ -11,6 +12,9 @@ mod preview_tests;
 mod review;
 mod view;
 use super::{appearance, terminal, Action, Sidebar};
+pub(crate) use file::Attachment;
+pub use file::Image;
+use file::OpenFile;
 use peel::{Context, Item, Rows, TextBuffer, TextSnapshot, TextStyle};
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -20,6 +24,7 @@ const WATCH: &str = "panel-tasks";
 pub enum Read {
     Folder(String),
     File(String),
+    Upload(String),
     Diff { hide_whitespace: bool },
 }
 #[derive(Clone)]
@@ -30,6 +35,7 @@ pub struct Entry {
 }
 pub enum Page {
     Folder(Vec<Entry>),
+    Image(Image),
     Source {
         body: String,
         note: String,
@@ -128,6 +134,7 @@ pub(super) enum Event {
     Editor(editor::Command),
     Up,
     Entry(u64),
+    Attachment(Arc<Attachment>),
     Loaded(Arc<Result<Page, String>>),
     Changed(Arc<Snapshot>),
     Expand(u64),
@@ -155,8 +162,8 @@ pub(super) struct Panel {
     tabs: Vec<Tool>,
     root: Option<usize>,
     directory: String,
-    file: Option<String>,
-    file_lines: Option<(u32, u32)>,
+    file: Option<OpenFile>,
+    image: Option<Image>,
     file_match: Option<std::ops::Range<usize>>,
     review: diff::Review,
     changes: review::Changes,
@@ -317,6 +324,7 @@ impl Panel {
         self.entries.clear();
         self.rows = Rows::default();
         self.document = None;
+        self.image = None;
         self.file_match = None;
         self.tasks = None;
         self.log = None;
@@ -354,9 +362,10 @@ impl Panel {
                     self.note = "This folder is empty.".into();
                 }
             }
+            Ok(Page::Image(image)) => self.image = Some(image.clone()),
             Ok(Page::Source { body, note }) => {
                 self.note = note.clone();
-                if let Some((first, last)) = self.file_lines {
+                if let Some((first, last)) = self.file.as_ref().and_then(OpenFile::lines) {
                     self.file_match = source_range(body, first, last);
                     if self.file_match.is_none() {
                         self.note =
@@ -571,13 +580,13 @@ impl Sidebar {
         cx: &mut Context<Action>,
     ) {
         self.panel_project_changed(cx);
-        self.panel.file = Some(path.into());
-        self.panel.file_lines = Some((first, last));
+        self.panel.file = Some(OpenFile::Project(path.into(), Some((first, last))));
         self.show_tool(Tool::File, cx);
     }
 
     pub(super) fn panel_project_changed(&mut self, cx: &mut Context<Action>) {
         self.refresh_placement(cx);
+        self.discard_stale_attachment(cx);
         let thread = &self.threads[&self.current];
         let root = thread.project;
         let p = &mut self.panel;
@@ -596,7 +605,6 @@ impl Sidebar {
         p.root = root;
         p.directory.clear();
         p.file = None;
-        p.file_lines = None;
         p.tabs.retain(|tool| *tool != Tool::File);
         if p.active == Tool::File {
             p.active = Tool::Files;
@@ -616,7 +624,13 @@ impl Sidebar {
             Tool::Preview => return p.preview.open(service, cx),
             Tool::Tasks => return p.listen(None, cx),
             Tool::Files => Read::Folder(p.directory.clone()),
-            Tool::File => Read::File(p.file.clone().expect("opened file")),
+            Tool::File => match p.file.as_ref().expect("opened file") {
+                OpenFile::Project(path, _) => Read::File(path.clone()),
+                OpenFile::Attachment(link) => {
+                    let link = link.clone();
+                    return self.read_attachment(link, service, cx);
+                }
+            },
             Tool::Diff => {
                 let reply = &self.threads[&self.current].reply;
                 let root = p.root.map(|i| diff_root(reply, &self.projects[i].path));
@@ -758,7 +772,6 @@ impl Sidebar {
                 }
                 if tool == Tool::File {
                     self.panel.file = None;
-                    self.panel.file_lines = None;
                 }
                 if self.panel.active == tool {
                     self.show_tool(self.panel.tabs.last().copied().unwrap_or_default(), cx);
@@ -800,6 +813,7 @@ impl Sidebar {
                     self.schedule_checkpoint(cx, false);
                 }
             }
+            Event::Attachment(link) => self.open_attachment(link, cx),
             Event::Loaded(result) => self.panel.loaded(&result),
             Event::Changed(tasks) => self.panel.changed(tasks, cx),
             Event::Reload => self.read_panel(cx),
@@ -826,8 +840,7 @@ impl Sidebar {
                     self.panel.directory = path.clone();
                     self.read_panel(cx);
                 } else {
-                    self.panel.file = Some(path.clone());
-                    self.panel.file_lines = None;
+                    self.panel.file = Some(OpenFile::Project(path.clone(), None));
                     self.show_tool(Tool::File, cx);
                 }
             }

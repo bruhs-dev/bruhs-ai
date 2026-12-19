@@ -653,3 +653,121 @@ fn the_diff_panel_reads_the_threads_worktree() {
 }
 
 mod scope;
+
+#[cfg(unix)]
+#[test]
+fn question_file_preview_verifies_the_worktree_and_rechecks_trust_on_refresh() {
+    use bruhs_models::workspace_trust::WorkspaceTrustStatus;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Viewer;
+
+    impl crate::panel::Backend for Viewer {
+        fn read(
+            &self,
+            root: &str,
+            request: crate::panel::Read,
+        ) -> Result<crate::panel::Page, String> {
+            let body = match request {
+                crate::panel::Read::File(path) => format!("{root}/{path}"),
+                _ => panic!("unexpected project read"),
+            };
+            Ok(crate::panel::Page::Source {
+                body,
+                note: String::new(),
+            })
+        }
+
+        fn tasks(
+            &self,
+            _: Option<u64>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::panel::Snapshot>>> {
+            unreachable!()
+        }
+
+        fn stop(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+
+        fn dismiss(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    struct Trust(Arc<AtomicBool>);
+    impl WorkspaceTrustHost for Trust {
+        fn inspect(&self, path: &Path) -> WorkspaceTrustStatus {
+            WorkspaceTrustStatus {
+                path: path.to_str().unwrap().into(),
+                trusted: self.0.load(Ordering::Relaxed),
+                ..Default::default()
+            }
+        }
+        fn trust(&self, _: &Path) -> Result<WorkspaceTrustStatus, String> {
+            unreachable!()
+        }
+        fn trusted(&self) -> Result<Vec<String>, String> {
+            unreachable!()
+        }
+        fn revoke(&self, _: &str) -> Result<Vec<String>, String> {
+            unreachable!()
+        }
+    }
+
+    let (mut model, log, calls) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
+    let trusted = Arc::new(AtomicBool::new(true));
+    model.trust.host = Some(Arc::new(Trust(trusted.clone())));
+    model.panel.service = Some(Arc::new(Viewer));
+    let mut ui = Session::new(model, 1280., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    send(&mut ui, "Read these");
+    run(&mut ui, "worktree-place");
+    log.borrow()[0].borrow_mut().send(Event::Files(vec![
+        UploadedFile {
+            name: "file.rs".into(),
+            path: "src/file.rs".into(),
+        },
+        UploadedFile {
+            name: "other.rs".into(),
+            path: format!("{ROOT}/src/other.rs"),
+        },
+    ]));
+    ui.poll_local(|| {});
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("expected transcript")
+    };
+    let link = |name: &str| {
+        actions
+            .iter()
+            .find(|a| a.name == name)
+            .expect("missing worktree file action")
+            .id()
+    };
+    let id = link("Open file.rs");
+    let other = link("Open other.rs");
+    assert!(ui.input("reply", Input::Open(id)));
+    run(&mut ui, "panel-read");
+    let Control::Document { text, .. } = &ui.node("panel-content").unwrap().control else {
+        panic!("expected source")
+    };
+    assert_eq!(text.text(), format!("{TREE}/src/file.rs"));
+    assert_eq!(
+        calls.lock().unwrap().reused,
+        [(PathBuf::from(ROOT), PathBuf::from(TREE))]
+    );
+    assert!(ui.input("reply", Input::Open(other)));
+    run(&mut ui, "panel-read");
+    assert!(ui.node("panel-error").is_some());
+    assert!(ui.input("reply", Input::Open(id)));
+    run(&mut ui, "panel-read");
+    trusted.store(false, Ordering::Relaxed);
+    assert!(ui.input("panel-refresh", Input::Activate));
+    run(&mut ui, "panel-read");
+    assert!(ui
+        .node("panel-error")
+        .unwrap()
+        .control
+        .name()
+        .contains("Trust"));
+    assert!(ui.node("panel-content").is_none());
+}

@@ -137,8 +137,8 @@ impl Panel {
             for &tool in self.visible_tabs() {
                 let title = if tool == Tool::File {
                     self.file
-                        .as_deref()
-                        .and_then(|s| s.rsplit('/').next())
+                        .as_ref()
+                        .and_then(|file| file.label().rsplit('/').next())
                         .unwrap_or("File")
                 } else {
                     tool.name()
@@ -587,7 +587,7 @@ impl Panel {
             }
             Tool::File => header.push(label(
                 "panel-path",
-                self.file.as_deref().unwrap_or_default(),
+                self.file.as_ref().map_or("", super::OpenFile::label),
             )),
             Tool::Diff => {
                 let mac = cfg!(target_os = "macos");
@@ -690,7 +690,9 @@ impl Panel {
             if !self.note.is_empty() && !totals {
                 body.push(label("panel-note", &self.note).height(32));
             }
-            if let Some(text) = &self.document {
+            if let Some(image) = &self.image {
+                body.push(image.view(self));
+            } else if let Some(text) = &self.document {
                 let document = document("panel-content", self.active.name(), text.clone());
                 if self.active == Tool::Diff {
                     let mut full = body

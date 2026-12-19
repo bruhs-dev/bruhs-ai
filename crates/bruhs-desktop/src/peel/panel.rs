@@ -1,5 +1,5 @@
 use super::{AppState, Arc, Handle, Path};
-use bruhs_peel::panel::{Backend, Entry, Page, Read, Snapshot, Task};
+use bruhs_peel::panel::{Backend, Entry, Image, Page, Read, Snapshot, Task};
 use std::{future::Future, pin::Pin};
 
 pub(super) struct Tools(pub Handle, pub Arc<AppState>);
@@ -29,6 +29,39 @@ fn project_file(root: &Path, path: &str) -> Result<std::path::PathBuf, String> {
         return Err("Invalid project file.".into());
     }
     Ok(actual)
+}
+
+fn preview(actual: &Path) -> Result<Page, String> {
+    use bruhs_models::logic::attachments::FileKind;
+    let path = actual
+        .to_str()
+        .filter(|path| path.trim() == *path)
+        .ok_or("Invalid file name.")?;
+    let file = bruhs_core::open_for_viewer(path, None).map_err(|e| e.message().to_owned())?;
+    if Path::new(&file.path) != actual {
+        return Err("The file moved. Open it again.".into());
+    }
+    if file.kind == FileKind::Image {
+        let bytes = file.bytes.ok_or("Image data is unavailable.")?;
+        let (image, _) = bruhs_models::whiteboard::AssetPayload::from_bytes(&bytes)
+            .map_err(|error| error.to_string())?;
+        return Ok(Page::Image(Image {
+            bytes: bytes.into(),
+            width: image.width,
+            height: image.height,
+        }));
+    }
+    let mut notes = Vec::new();
+    if file.kind == FileKind::Html {
+        notes.push("Scripts and neighboring files are not loaded.");
+    }
+    if file.truncated {
+        notes.push("This preview shows the first 256 KiB.");
+    }
+    Ok(Page::Source {
+        body: file.text.unwrap_or(file.path),
+        note: notes.join(" "),
+    })
 }
 
 async fn mention_files(root: &str, query: &str) -> Result<Vec<Entry>, String> {
@@ -90,9 +123,9 @@ impl Backend for Tools {
     }
 
     fn read(&self, root: &str, request: Read) -> Result<Page, String> {
-        let root = project_root(root)?;
         match request {
             Read::Folder(path) => {
+                let root = project_root(root)?;
                 let entries = self
                     .0
                     .block_on(bruhs_core::files::list_children(root, &path))
@@ -112,25 +145,21 @@ impl Backend for Tools {
                 ))
             }
             Read::File(path) => {
-                let actual = project_file(root, &path)?;
-                let file = bruhs_core::open_for_viewer(
-                    actual.to_str().ok_or("Invalid file name")?,
-                    Some(root),
-                )
-                .map_err(|e| e.message().to_owned())?;
-                let mut notes = Vec::new();
-                if matches!(file.kind, bruhs_models::logic::attachments::FileKind::Html) {
-                    notes.push("Scripts and neighboring files are not loaded.");
+                let actual = project_file(project_root(root)?, &path)?;
+                preview(&actual)
+            }
+            Read::Upload(path) => {
+                let actual = Path::new(&path);
+                if !actual.is_absolute()
+                    || !bruhs_core::is_upload_path(&path)
+                    || !actual.canonicalize().is_ok_and(|p| p == actual)
+                {
+                    return Err("This attachment is missing or outside Bruhs storage.".into());
                 }
-                if file.truncated {
-                    notes.push("This preview shows the first 256 KiB.");
-                }
-                Ok(Page::Source {
-                    body: file.text.unwrap_or(file.path),
-                    note: notes.join(" "),
-                })
+                preview(actual)
             }
             Read::Diff { hide_whitespace } => {
+                let root = project_root(root)?;
                 use bruhs_core::git;
                 self.0.block_on(async {
                     let status = git::status(root).await.map_err(|e| e.to_string())?;
