@@ -56,7 +56,8 @@ fn script(state: &str) -> Vec<Event> {
             )),
             Event::Failed("Claude AI usage limit reached".into()),
         ],
-        "meta" => finished(84_000),
+        "meta" | "fork" | "copy" => finished(84_000),
+        "context" => finished(160_000),
         "ring-normal" => finished(84_000),
         "ring-caution" => finished(160_000),
         "ring-warning" => finished(190_000),
@@ -67,6 +68,7 @@ fn script(state: &str) -> Vec<Event> {
 fn presses(state: &str) -> Vec<&'static str> {
     match state {
         "limited" => vec!["details-toggle", "detail-activity"],
+        "context" => vec!["context-ring"],
         _ => Vec::new(),
     }
 }
@@ -125,6 +127,60 @@ fn hover_reply(window: &objc2_app_kit::NSWindow, needle: &str) {
     }
 }
 
+fn hidden_at(reply: &NSTextView, at: usize) -> bool {
+    // SAFETY: The attached view owns its layout manager on the main thread.
+    let layout = unsafe { reply.layoutManager() }.expect("layout");
+    // SAFETY: AppKit exports this attribute name; the index is inside the text.
+    let color = unsafe {
+        layout.temporaryAttribute_atCharacterIndex_effectiveRange(
+            objc2_app_kit::NSForegroundColorAttributeName,
+            at,
+            std::ptr::null_mut(),
+        )
+    };
+    color.is_some()
+}
+
+fn copy_check(window: &objc2_app_kit::NSWindow) {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    let reply = control(window, "reply")
+        .downcast::<NSTextView>()
+        .expect("transcript");
+    let text = reply.string().to_string();
+    let meta = text[..text.find("Copy").expect("meta row")]
+        .encode_utf16()
+        .count();
+    assert!(hidden_at(&reply, meta), "the meta row starts hidden");
+    let board = NSPasteboard::generalPasteboard();
+    // SAFETY: AppKit exports this pasteboard type for the process lifetime.
+    let kind = unsafe { NSPasteboardTypeString };
+    let before = board.stringForType(kind);
+    assert!(window.makeFirstResponder(Some(&reply)));
+    reply.setSelectedRange(NSRange::new(meta, 0));
+    assert!(
+        !hidden_at(&reply, meta),
+        "keyboard focus reveals the meta row"
+    );
+    // SAFETY: A main-thread NSTextView answers selectAll: and copy: with an
+    // optional sender.
+    unsafe {
+        reply.selectAll(None);
+        let _: () = objc2::msg_send![&*reply, copy: Option::<&objc2::runtime::AnyObject>::None];
+    }
+    let copied = board.stringForType(kind).map(|s| s.to_string());
+    board.clearContents();
+    if let Some(before) = before {
+        board.setString_forType(&before, kind);
+    }
+    let copied = copied.expect("copied text");
+    assert!(copied.contains("Committed as"), "{copied:?}");
+    for word in ["Cite in composer", "Copy", "Fork", "claude/fixture"] {
+        assert!(!copied.contains(word), "{copied:?}");
+    }
+    assert!(window.makeFirstResponder(None));
+    assert!(hidden_at(&reply, meta), "the meta row hides again on blur");
+}
+
 /// Capture one live turn state, `turn-<state>.png`, in `directory`.
 pub fn run(directory: std::path::PathBuf, state: String) -> std::io::Result<()> {
     let events = script(&state);
@@ -177,6 +233,16 @@ fn settle(
         return settle(directory, state, pending, 0);
     }
     assert!(window.makeFirstResponder(None));
+    if state == "fork" {
+        super::mac::press_text(&window, "reply", "Fork from this response");
+        settle(directory, "forked".into(), pending, 0);
+        return;
+    }
+    if state == "copy" {
+        copy_check(&window);
+        println!("AppKit select-all copy leaves the meta row out and focus reveals it");
+        std::process::exit(0);
+    }
     if state == "meta" {
         save_window(&window, &directory.join("turn-meta-rest.png"));
         hover_reply(&window, "Committed");

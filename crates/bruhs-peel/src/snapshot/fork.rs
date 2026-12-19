@@ -101,6 +101,11 @@ impl History {
     }
 }
 
+fn caption_width(caption: &str) -> u16 {
+    let chars = u16::try_from(caption.chars().count()).unwrap_or(u16::MAX / 8);
+    chars.saturating_mul(31) / 4 + 2
+}
+
 impl Sidebar {
     pub(crate) fn fork_from_reply(&mut self, index: usize, cx: &mut Context<crate::Action>) {
         let parent = &self.threads[&self.current];
@@ -151,6 +156,7 @@ impl Sidebar {
             size: 12,
             ..appearance::small_label()
         };
+        let caption = format!("Forked from {title}");
         let mut items = vec![
             spacer().width(SOURCE_INSET),
             label("fork-source-icon", "")
@@ -162,11 +168,13 @@ impl Sidebar {
                 })
                 .width(SOURCE_ICON)
                 .height(SOURCE_ICON),
-            label("fork-source", format!("Forked from {title}"))
+            label("fork-source", caption.clone())
                 .control_style(ControlStyle {
                     text,
+                    line_height: Some(f64::from(SOURCE_HEIGHT)),
                     ..Default::default()
                 })
+                .width(caption_width(&caption))
                 .height(SOURCE_HEIGHT),
         ];
         if parent.is_some() {
@@ -185,7 +193,7 @@ impl Sidebar {
                     .width(bruhs_ui::controls::Controls::small_width(title, false)),
             );
         }
-        items.push(spacer().width(SOURCE_INSET));
+        items.push(spacer());
         Some(row(items).gap(8).center_items().height(SOURCE_HEIGHT))
     }
 }
