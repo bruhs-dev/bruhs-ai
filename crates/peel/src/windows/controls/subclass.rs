@@ -1,6 +1,9 @@
 use super::super::{gutter, pictures};
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) unsafe extern "system" fn subclass(
     hwnd: HWND,
     msg: u32,
@@ -122,6 +125,7 @@ pub(super) unsafe extern "system" fn subclass(
                 }
             }
             (LIST, WM_CHAR) if checkable && w == usize::from(VK_SPACE) => return 0,
+            (DOCUMENT, WM_COPY) if send(Event::Copy(hwnd)).is_some() => return 0,
             (DOCUMENT, WM_SETCURSOR) if u32::try_from(l & 0xffff) == Ok(HTCLIENT) => {
                 let mut point = POINT::default();
                 if GetCursorPos(&mut point) != 0
