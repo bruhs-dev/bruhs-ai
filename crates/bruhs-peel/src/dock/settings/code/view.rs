@@ -2,7 +2,7 @@ use super::*;
 use crate::dock::settings::notifications::switch_art;
 use crate::dock::settings::voice::{card, section, style, tinted, Style};
 use bruhs_ui::controls::{overlay, ButtonStyle, Controls};
-use peel::{input, Item, Rgb, Rows, TextStyle};
+use peel::{editor, input, Item, Rgb, Rows, TextStyle};
 
 pub(super) const AUTO_PULL: Key = "settings-auto-pull";
 pub(super) const CREDITS: Key = "settings-delivery-credits";
@@ -17,6 +17,15 @@ pub(super) const CHOOSE_FOLDER: Key = "settings-browse-worktree-location";
 pub(super) const START_FOLDER: Key = "settings-project-start-folder";
 pub(super) const ADD_PROJECT: Key = "settings-add-project";
 pub(super) const INSTRUCTIONS: Key = "settings-writer-instructions";
+pub(super) const RESET_STYLE: Key = "reset-writing-style";
+pub(super) const COPY_FOLDER: Key = "copy-worktree-location";
+pub(super) const PROJECT_LIST: Key = "settings-project-list";
+const INSTRUCTIONS_DOCUMENT: u64 = 1;
+const EDITOR_HEIGHT: u16 = 96;
+const EDITOR_INSET: u16 = 16;
+const PROJECT_ROW: u16 = 52;
+const ICON_BUTTON: u16 = 24;
+const TITLE_GAP: u16 = 4;
 const CONTENT: u16 = 672;
 const GAP: u16 = 32;
 const LINE: u16 = 20;
@@ -102,6 +111,7 @@ struct Setting<'a> {
     title: &'a str,
     description: &'a str,
     title_line: u16,
+    reset: Option<View<Action>>,
 }
 
 impl<'a> Setting<'a> {
@@ -111,11 +121,20 @@ impl<'a> Setting<'a> {
             title,
             description,
             title_line: LINE,
+            reset: None,
         }
     }
 
     fn scoped(mut self) -> Self {
         self.title_line = SCOPED_TITLE;
+        self
+    }
+
+    fn reset(mut self, button: Option<View<Action>>) -> Self {
+        if button.is_some() {
+            self.title_line = SCOPED_TITLE;
+        }
+        self.reset = button;
         self
     }
 
@@ -134,11 +153,23 @@ impl<'a> Setting<'a> {
                 0
             };
         let inner = text_height.max(height);
-        let mut left = vec![vcenter(
-            text(self.keys.0, self.title, s.title, 1),
-            LINE,
-            self.title_line,
-        )];
+        let title = text(self.keys.0, self.title, s.title, 1);
+        let title = match self.reset {
+            Some(reset) => row([
+                vcenter(
+                    title.width(text_width_of(self.title)),
+                    LINE,
+                    self.title_line,
+                ),
+                spacer().width(TITLE_GAP),
+                vcenter(reset.width(ICON_BUTTON), ICON_BUTTON, self.title_line),
+                spacer(),
+            ])
+            .gap(0)
+            .height(self.title_line),
+            None => vcenter(title, LINE, self.title_line),
+        };
+        let mut left = vec![title];
         if described > 0 {
             left.push(spacer().height(TEXT_GAP));
             left.push(text(self.keys.1, self.description, s.muted, described));
@@ -163,7 +194,29 @@ impl<'a> Setting<'a> {
     }
 }
 
+fn copied_ink() -> Rgb {
+    Rgb::from_hex(if appearance::theme().dark {
+        bruhs_ui::tokens::PANDAN_400_DARK
+    } else {
+        0x286924
+    })
+}
+
+fn text_width_of(value: &str) -> u16 {
+    8 * u16::try_from(value.chars().count()).unwrap_or(1) + 2
+}
+
 fn switch(key: Key, name: &str, on: bool, action: Action, s: &Style) -> View<Action> {
+    switch_with(key, name, (on, true), action, s)
+}
+
+fn switch_with(
+    key: Key,
+    name: &str,
+    (on, enabled): (bool, bool),
+    action: Action,
+    s: &Style,
+) -> View<Action> {
     let palette = appearance::prose().palette;
     let (track, ring, thumb) = if on {
         let accent = Rgb::from_hex(palette.accent[4]);
@@ -174,6 +227,12 @@ fn switch(key: Key, name: &str, on: bool, action: Action, s: &Style) -> View<Act
             overlay(s.fill, ink(), 24),
             Rgb::from_hex(palette.text[4]),
         )
+    };
+    let (track, ring, thumb) = if enabled {
+        (track, ring, thumb)
+    } else {
+        let dim = |color| overlay(s.fill, color, 60);
+        (dim(track), dim(ring), dim(thumb))
     };
     let state = if on { "on" } else { "off" };
     button(key, name, action)
@@ -186,6 +245,27 @@ fn switch(key: Key, name: &str, on: bool, action: Action, s: &Style) -> View<Act
             ..Default::default()
         })
         .width(SWITCH_WIDTH)
+        .enabled(enabled)
+}
+
+fn icon_button(
+    key: Key,
+    (name, icon): (&str, &'static str),
+    ink: Rgb,
+    action: Action,
+) -> View<Action> {
+    button(key, name, action)
+        .control_style(ControlStyle {
+            svg: Some(tinted(icon, ink)),
+            preserve_svg_color: true,
+            svg_size: Some(14),
+            icon_only: true,
+            radius: 6,
+            accessibility_label: Some(name.to_owned()),
+            ..Default::default()
+        })
+        .width(ICON_BUTTON)
+        .height(ICON_BUTTON)
 }
 
 fn ink() -> Rgb {
@@ -310,17 +390,19 @@ impl Sidebar {
             )
             .view(Some(add), (width, SMALL), s)]
         } else {
-            self.projects
-                .iter()
-                .map(|project| {
-                    Setting::new(
-                        ("settings-project", "settings-project-path"),
-                        &project.name,
-                        &project.path,
-                    )
-                    .view(None, (0, 0), s)
-                })
-                .collect()
+            let rows = Rows::new((0u64..).zip(&self.projects).map(|(id, project)| {
+                Item::new(id, project.name.as_str()).detail(project.path.as_str())
+            }))
+            .expect("one row per project");
+            let count = u16::try_from(self.projects.len()).unwrap_or(u16::MAX);
+            let height = PROJECT_ROW.saturating_mul(count);
+            vec![(
+                list_box(PROJECT_LIST, "Projects", rows, |_| change(Change::Project))
+                    .without_default_selection()
+                    .height(height)
+                    .padding_xy(0, 0),
+                height,
+            )]
         };
         let folder = field(
             START_FOLDER,
@@ -379,9 +461,10 @@ impl Sidebar {
             "Loading…"
         };
         let ready = state.value.as_ref().filter(|_| !state.saving);
-        let toggle = |key, name: &str, on: Option<bool>, action: Change| match on {
+        let loaded = state.value.as_ref();
+        let toggle = |key, name: &str, on: Option<(bool, bool)>, action: Change| match on {
             Some(on) => (
-                Some(switch(key, name, on, change(action), s)),
+                Some(switch_with(key, name, on, change(action), s)),
                 (SWITCH_WIDTH, SWITCH_WIDTH),
             ),
             None => {
@@ -389,20 +472,26 @@ impl Sidebar {
                 (Some(view), (width, LINE))
             }
         };
-        let chooser = |select: Select| match ready.and(code.selected(select)) {
-            Some(id) => {
-                let caption = Code::options(select)
-                    .get(usize::try_from(id).unwrap_or(usize::MAX))
-                    .copied()
-                    .unwrap_or_default();
-                (
-                    Some(self::select(select, caption, s)),
-                    (CONTROL_WIDTH, SELECT_HEIGHT),
-                )
-            }
-            None => {
-                let (view, width) = status(select_key(select), waiting, s);
-                (Some(view), (width, STATUS_LINE))
+        let chooser = |select: Select| {
+            let shown = match select {
+                Select::Merge => ready,
+                Select::Style => loaded,
+            };
+            match shown.and(code.selected(select)) {
+                Some(id) => {
+                    let caption = Code::options(select)
+                        .get(usize::try_from(id).unwrap_or(usize::MAX))
+                        .copied()
+                        .unwrap_or_default();
+                    (
+                        Some(self::select(select, caption, s)),
+                        (CONTROL_WIDTH, SELECT_HEIGHT),
+                    )
+                }
+                None => {
+                    let (view, width) = status(select_key(select), waiting, s);
+                    (Some(view), (width, STATUS_LINE))
+                }
             }
         };
         let options = |select: Select| {
@@ -431,7 +520,7 @@ impl Sidebar {
         let (control, size) = toggle(
             CREDITS,
             CREDITS_TITLE,
-            ready.map(|v| v.remove_agent_credits),
+            ready.map(|v| (v.remove_agent_credits, true)),
             Change::Credits,
         );
         let mut merging = vec![Setting::new(
@@ -452,7 +541,8 @@ impl Sidebar {
         if code.choosing == Some(Select::Merge) {
             merging.push(options(Select::Merge));
         }
-        if let Some(error) = &state.error {
+        if state.error.is_some() || state.retrying {
+            let error = state.error.as_deref().unwrap_or("Loading…");
             let retry = appearance::controls().small_button(
                 DELIVERY,
                 "Retry",
@@ -475,45 +565,68 @@ impl Sidebar {
             );
         }
         let (control, size) = chooser(Select::Style);
-        let mut writing = vec![Setting::new(
+        let reset = code.resettable_style().then(|| {
+            icon_button(
+                RESET_STYLE,
+                ("Reset writing style", icons::ROTATE_CCW),
+                s.icon,
+                change(Change::ResetStyle),
+            )
+        });
+        let (style_row, style_height) = Setting::new(
             ("settings-style-title", "settings-style-detail"),
             "Writing style",
             "",
         )
-        .view(control, size, s)];
+        .reset(reset)
+        .view(control, size, s);
+        let mut writing = vec![(style_row, style_height)];
         if code.choosing == Some(Select::Style) {
             writing.push(options(Select::Style));
         }
-        if ready.is_some_and(|v| v.writing_style == WritingStyle::Custom) {
-            let editor = field(
+        if loaded.is_some_and(|v| v.writing_style == WritingStyle::Custom) {
+            let field = editor(
                 INSTRUCTIONS,
-                (
-                    "Write commits like…",
-                    "Writing style for commit messages and pull requests",
-                ),
+                "Writing style for commit messages and pull requests",
+                INSTRUCTIONS_DOCUMENT,
                 code.instructions(),
                 |value| change(Change::Instructions(value)),
-                s,
             )
-            .on_blur(change(Change::CommitInstructions))
-            .on_submit(change(Change::CommitInstructions));
-            writing.push(
-                Setting::new(
-                    (
-                        "settings-instructions-title",
-                        "settings-instructions-detail",
-                    ),
-                    "Custom instructions",
-                    "Used for commit messages and pull request drafts.",
-                )
-                .view(Some(editor), (CONTROL_WIDTH, FIELD_HEIGHT), s),
-            );
+            .control_style(ControlStyle {
+                fill: Some(s.field),
+                border: Some(s.field_ring),
+                radius: 8,
+                text: s.text,
+                text_padding: Some((10, 8)),
+                accessibility_label: Some(
+                    "Writing style for commit messages and pull requests".to_owned(),
+                ),
+                ..Default::default()
+            })
+            .height(EDITOR_HEIGHT);
+            let last = writing.len() - 1;
+            let (above, height) = writing.remove(last);
+            writing.push((
+                column([
+                    above.height(height),
+                    row([
+                        spacer().width(EDITOR_INSET),
+                        field,
+                        spacer().width(EDITOR_INSET),
+                    ])
+                    .gap(0)
+                    .height(EDITOR_HEIGHT),
+                    spacer().height(ROW_PADDING),
+                ])
+                .gap(0),
+                height + EDITOR_HEIGHT + ROW_PADDING,
+            ));
         }
         const GUIDES_TITLE: &str = "Review guides";
         let (control, size) = toggle(
             GUIDES,
             GUIDES_TITLE,
-            ready.map(|v| v.review_guides_enabled),
+            loaded.map(|v| (v.review_guides_enabled, !state.saving)),
             Change::Guides,
         );
         writing.push(
@@ -530,7 +643,7 @@ impl Sidebar {
             let (control, size) = toggle(
                 TEMPLATES,
                 TEMPLATES_TITLE,
-                state.value.as_ref().map(|v| v.follow_templates),
+                loaded.map(|v| (v.follow_templates, !state.saving)),
                 Change::Templates,
             );
             writing.push(
@@ -584,7 +697,7 @@ impl Sidebar {
             ..Default::default()
         })
         .enabled(peel::FOLDER_PICKER && !folder.busy);
-        let control = column([row([spacer().width(SELECT_INSET), choose])
+        let browse = column([row([spacer().width(SELECT_INSET), choose])
             .gap(0)
             .background(s.fill)
             .corner_radius(7)])
@@ -593,6 +706,32 @@ impl Sidebar {
         .background(s.field_ring)
         .corner_radius(8)
         .height(SMALL);
+        let control = match &folder.path {
+            Some(_) => {
+                let (name, icon, ink) = match folder.copied {
+                    Some(true) => ("Copied worktree path", icons::CHECK, copied_ink()),
+                    _ => ("Copy worktree path", icons::COPY, s.icon),
+                };
+                row([
+                    browse,
+                    spacer().width(TITLE_GAP),
+                    vcenter(
+                        icon_button(COPY_FOLDER, (name, icon), ink, change(Change::CopyFolder)),
+                        ICON_BUTTON,
+                        SMALL,
+                    )
+                    .width(ICON_BUTTON),
+                ])
+                .gap(0)
+                .height(SMALL)
+            }
+            None => browse,
+        };
+        let detail = if folder.copied == Some(false) {
+            "Could not copy the worktree path."
+        } else {
+            folder.error.as_deref().unwrap_or_default()
+        };
         let creation = card(
             vec![Setting::new(
                 (
@@ -600,7 +739,7 @@ impl Sidebar {
                     "settings-worktree-folder-error",
                 ),
                 "Worktree folder",
-                folder.error.as_deref().unwrap_or_default(),
+                detail,
             )
             .view(Some(control), (FOLDER_WIDTH, SMALL), s)],
             s,

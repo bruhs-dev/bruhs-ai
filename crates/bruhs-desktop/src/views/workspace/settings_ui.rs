@@ -37,20 +37,7 @@ const LABEL_SM_PX: f32 = 12.0;
 const CODE_SM_PX: f32 = 12.0;
 const SEED_RADIUS_PX: f32 = 4.0;
 
-/// Convert raw HTTP transport errors into a concise offline notice for Settings rows.
-pub(super) fn friendly_server_error(error: &impl std::fmt::Display) -> String {
-    let raw = error.to_string();
-    let lower = raw.to_ascii_lowercase();
-    if lower.contains("error sending request")
-        || lower.contains("connection refused")
-        || lower.contains("failed to connect")
-        || lower.contains("could not connect")
-    {
-        "Local server unavailable.".to_owned()
-    } else {
-        raw
-    }
-}
+pub(super) use bruhs_desktop::server_errors::friendly as friendly_server_error;
 
 /// A Google account's Calendar line in Settings, Inbox: when it last
 /// synced. A sync error stands in for it.

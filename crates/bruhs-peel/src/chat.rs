@@ -301,6 +301,9 @@ pub fn desktop_with_files(
     sidebar.dock.board.handoff.host = services.workbench;
     sidebar.dock.code.host = services.code;
     sidebar.dock.code.import(services.code_preferences);
+    if let Some(projects) = services.project_auto_pull {
+        sidebar.dock.code.project_auto_pull = projects;
+    }
     sidebar.dock.inbox.service = services.inbox;
     if let Some(prefs) = services
         .thread_notifications

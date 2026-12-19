@@ -1,39 +1,34 @@
 use super::server_client::ServerClient;
 use bruhs_core::worktrees::locations;
+use bruhs_desktop::{power::Rules, server_errors::friendly};
 use bruhs_models::delivery::{DeliveryPreferences, SetDeliveryPreference};
 use bruhs_peel::chat::CodeHost;
 use std::path::{Path, PathBuf};
 use tokio::runtime::Handle;
 
-pub(super) struct Host(pub Handle);
+pub(super) struct Host {
+    runtime: Handle,
+    background: Rules,
+}
 
-fn friendly(error: &impl std::fmt::Display) -> String {
-    let raw = error.to_string();
-    let lower = raw.to_ascii_lowercase();
-    if [
-        "error sending request",
-        "connection refused",
-        "failed to connect",
-        "could not connect",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
-    {
-        "Local server unavailable.".to_owned()
-    } else {
-        raw
+impl Host {
+    pub(super) fn new(runtime: Handle, background: Rules) -> Self {
+        Self {
+            runtime,
+            background,
+        }
     }
 }
 
 impl CodeHost for Host {
     fn delivery(&self) -> Result<DeliveryPreferences, String> {
-        self.0
+        self.runtime
             .block_on(ServerClient::workbench_client().delivery_preferences(None))
             .map_err(|e| friendly(&e))
     }
 
     fn set_delivery(&self, change: SetDeliveryPreference) -> Result<DeliveryPreferences, String> {
-        self.0
+        self.runtime
             .block_on(ServerClient::workbench_client().set_delivery_preference(change))
             .map_err(|e| friendly(&e))
     }
@@ -46,18 +41,24 @@ impl CodeHost for Host {
         locations::choose_folder(folder).map_err(|e| e.to_string())
     }
 
-    fn refresh_checkout(&self, project: &Path) -> Result<bool, String> {
+    fn background_paused(&self) -> bool {
+        self.background.pauses_now()
+    }
+
+    fn fetch_checkout(&self, project: &Path) -> Result<bool, String> {
         if !project.join(".git").exists() || !bruhs_core::workspace_trust::is_trusted(project) {
             return Ok(false);
         }
-        self.0.block_on(async {
-            bruhs_core::git::fetch_project_remote(project)
-                .await
-                .map_err(|e| e.to_string())?;
-            bruhs_core::git::fast_forward_clean_default(project)
-                .await
-                .map_err(|e| e.to_string())
-        })
+        self.runtime
+            .block_on(bruhs_core::git::fetch_project_remote(project))
+            .map(|()| true)
+            .map_err(|e| e.to_string())
+    }
+
+    fn fast_forward_checkout(&self, project: &Path) -> Result<bool, String> {
+        self.runtime
+            .block_on(bruhs_core::git::fast_forward_clean_default(project))
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -78,7 +79,8 @@ mod tests {
     fn code_host_skips_folders_that_are_not_trusted_checkouts() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let folder = bruhs_os::temp::tempdir().unwrap();
-        let host = Host(runtime.handle().clone());
-        assert_eq!(host.refresh_checkout(folder.path()), Ok(false));
+        let host = Host::new(runtime.handle().clone(), Rules::default());
+        assert_eq!(host.fetch_checkout(folder.path()), Ok(false));
+        assert!(!host.background_paused(), "no rule, no pause");
     }
 }

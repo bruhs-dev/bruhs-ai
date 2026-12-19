@@ -93,6 +93,7 @@ struct Project {
     permissions: Option<String>,
     snooze_choices: Option<Vec<bruhs_ui::snooze::Choice>>,
     idle_settle_days: Option<u16>,
+    auto_pull: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1033,6 +1034,10 @@ pub(super) fn decode_with_metadata(
             let mode = PermissionMode::parse_lossy(project.permissions.as_deref()?);
             Some((path.clone(), mode))
         })
+        .collect();
+    sidebar.dock.code.project_auto_pull = project_defaults
+        .iter()
+        .filter_map(|(path, project)| Some((path.clone(), project.auto_pull?)))
         .collect();
     sidebar.snooze.projects = project_defaults
         .into_iter()

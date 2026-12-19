@@ -48,7 +48,15 @@ impl CodeHost for Fixture {
         Ok(folder.to_owned())
     }
 
-    fn refresh_checkout(&self, _: &Path) -> Result<bool, String> {
+    fn background_paused(&self) -> bool {
+        false
+    }
+
+    fn fetch_checkout(&self, _: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn fast_forward_checkout(&self, _: &Path) -> Result<bool, String> {
         Ok(false)
     }
 }

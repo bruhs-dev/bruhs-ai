@@ -1,6 +1,6 @@
 use super::view::{
-    ADD_PROJECT, ADVANCED, AUTO_PULL, CHOOSE_FOLDER, CREDITS, DELIVERY, GUIDES, INSTRUCTIONS,
-    MERGE, OPTIONS, START_FOLDER, STYLE, TEMPLATES,
+    ADD_PROJECT, ADVANCED, AUTO_PULL, CHOOSE_FOLDER, COPY_FOLDER, CREDITS, DELIVERY, GUIDES,
+    INSTRUCTIONS, MERGE, OPTIONS, PROJECT_LIST, RESET_STYLE, START_FOLDER, STYLE, TEMPLATES,
 };
 use super::*;
 use crate::chat::{RuntimeCheck, RuntimeHost};
@@ -17,7 +17,9 @@ struct Host {
     fail: Mutex<bool>,
     folder: Mutex<PathBuf>,
     chosen: Mutex<Vec<PathBuf>>,
-    refreshed: Mutex<Vec<PathBuf>>,
+    paused: Mutex<bool>,
+    fetched: Mutex<Vec<PathBuf>>,
+    forwarded: Mutex<Vec<PathBuf>>,
 }
 
 fn delivery() -> DeliveryPreferences {
@@ -83,7 +85,11 @@ impl CodeHost for Host {
             DeliveryPreferenceChange::MergeMethod(Some(method)) => prefs.merge_method = *method,
             DeliveryPreferenceChange::WritingStyle(Some(style)) => prefs.writing_style = *style,
             DeliveryPreferenceChange::WriterInstructions(Some(text)) => {
-                prefs.writer_instructions.clone_from(text);
+                prefs.writer_instructions = text.trim().to_owned();
+            }
+            DeliveryPreferenceChange::ResetWritingStyle => {
+                prefs.writing_style = WritingStyle::Repository;
+                prefs.writer_instructions.clear();
             }
             other => panic!("unexpected change {other:?}"),
         }
@@ -102,8 +108,17 @@ impl CodeHost for Host {
         Ok(folder.to_owned())
     }
 
-    fn refresh_checkout(&self, project: &Path) -> Result<bool, String> {
-        self.refreshed.lock().unwrap().push(project.to_owned());
+    fn background_paused(&self) -> bool {
+        *self.paused.lock().unwrap()
+    }
+
+    fn fetch_checkout(&self, project: &Path) -> Result<bool, String> {
+        self.fetched.lock().unwrap().push(project.to_owned());
+        Ok(true)
+    }
+
+    fn fast_forward_checkout(&self, project: &Path) -> Result<bool, String> {
+        self.forwarded.lock().unwrap().push(project.to_owned());
         Ok(true)
     }
 }
@@ -141,7 +156,7 @@ fn open(host: &Arc<Host>, link: Key) -> Session<Sidebar> {
     ui
 }
 
-fn run(ui: &mut Session<Sidebar>) -> Vec<Request<Action>> {
+fn run<M: App>(ui: &mut Session<M>) -> Vec<Request<M::Action>> {
     let mut timers = Vec::new();
     loop {
         let requests = ui.take_requests();
@@ -184,6 +199,35 @@ fn field(ui: &Session<Sidebar>, key: &str) -> String {
 
 fn label(ui: &Session<Sidebar>, key: &str) -> String {
     ui.node(key).unwrap().control.name().to_owned()
+}
+
+fn text(ui: &Session<Sidebar>, key: &str) -> String {
+    let Control::Editor { value, .. } = &ui.node(key).unwrap().control else {
+        panic!("{key} is an editor")
+    };
+    value.clone()
+}
+
+fn project(name: &str, path: &str) -> crate::projects::Project {
+    crate::projects::Project {
+        name: name.into(),
+        path: path.into(),
+    }
+}
+
+fn pulls<A>(timers: Vec<Request<A>>) -> Vec<Request<A>> {
+    timers
+        .into_iter()
+        .filter(|t| t.delay() == Some(PULL_INTERVAL))
+        .collect()
+}
+
+fn tick(ui: &mut Session<Sidebar>) -> Vec<Request<Action>> {
+    let timers = pulls(run(ui));
+    assert_eq!(timers.len(), 1, "one refresh is scheduled");
+    let done = timers.into_iter().next().unwrap().run().unwrap();
+    assert!(ui.complete(done));
+    pulls(run(ui))
 }
 
 #[test]
@@ -251,19 +295,46 @@ fn projects_page_starts_the_folder_browser_in_the_default_project_folder() {
 }
 
 #[test]
-fn projects_page_lists_known_projects_instead_of_the_empty_row() {
+fn projects_page_lists_every_known_project_as_its_own_row() {
     let mut model = Sidebar::fixture();
-    model.projects = vec![crate::projects::Project {
-        name: "bruhs".into(),
-        path: "/work/bruhs".into(),
-    }];
+    model.projects = vec![
+        project("bruhs", "/work/bruhs"),
+        project("peel", "/work/peel"),
+        project("site", "/work/site"),
+    ];
+    let shown = |ui: &Session<Sidebar>| {
+        assert!(ui.node("settings-projects-empty").is_none());
+        assert!(ui.node(ADD_PROJECT).is_none());
+        let Control::List { rows, name, .. } = &ui.node(PROJECT_LIST).unwrap().control else {
+            panic!("projects list")
+        };
+        assert_eq!(name, "Projects");
+        rows.items()
+            .iter()
+            .map(|item| format!("{} {}", item.label, item.detail.as_deref().unwrap_or("")))
+            .collect::<Vec<_>>()
+    };
+    let expected = ["bruhs /work/bruhs", "peel /work/peel", "site /work/site"];
     let mut ui = Session::new(model, 1280., 900.);
     settings(&mut ui);
     assert!(ui.input(PROJECTS_LINK, Input::Activate));
-    assert!(ui.node("settings-projects-empty").is_none());
-    assert!(ui.node(ADD_PROJECT).is_none());
-    assert_eq!(label(&ui, "settings-project"), "bruhs");
-    assert_eq!(label(&ui, "settings-project-path"), "/work/bruhs");
+    assert_eq!(shown(&ui), expected);
+    let list = ui.node(PROJECT_LIST).unwrap().bounds;
+    let folder = ui.node(START_FOLDER).unwrap().bounds;
+    assert!(
+        list.y + list.height <= folder.y,
+        "the rows sit above New projects"
+    );
+    assert!(ui.input(PROJECT_LIST, Input::Open(1)));
+    assert_eq!(label(&ui, "dock-title"), "Projects");
+    assert!(ui.input("settings-appearance", Input::Activate));
+    assert!(ui.input(
+        "settings-search",
+        Input::Edit("default project folder".into())
+    ));
+    assert!(ui.input("settings-search", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(PROJECTS_LINK));
+    assert_eq!(shown(&ui), expected);
 }
 
 #[test]
@@ -335,23 +406,8 @@ fn keep_checkout_up_to_date_refreshes_project_checkouts_every_five_minutes() {
     let host = Host::new();
     let mut model = Sidebar::fixture();
     model.dock.code.host = Some(host.clone() as Arc<dyn CodeHost>);
-    model.projects = vec![
-        crate::projects::Project {
-            name: "b".into(),
-            path: "/work/b".into(),
-        },
-        crate::projects::Project {
-            name: "a".into(),
-            path: "/work/a".into(),
-        },
-    ];
+    model.projects = vec![project("b", "/work/b"), project("a", "/work/a")];
     let mut ui = Session::new(model, 1280., 900.);
-    let pulls = |timers: Vec<Request<Action>>| -> Vec<Request<Action>> {
-        timers
-            .into_iter()
-            .filter(|t| t.delay() == Some(PULL_INTERVAL))
-            .collect()
-    };
     assert!(pulls(run(&mut ui)).is_empty(), "off by default");
     settings(&mut ui);
     assert!(ui.input(SOURCE_LINK, Input::Activate));
@@ -361,15 +417,10 @@ fn keep_checkout_up_to_date_refreshes_project_checkouts_every_five_minutes() {
     assert_eq!(ui.take_focus(), Some(AUTO_PULL));
     assert_eq!(spoken(&ui, AUTO_PULL), "Keep checkout up to date, on");
     assert!(ui.model().dock.code.saved);
-    let timers = pulls(run(&mut ui));
-    assert_eq!(timers.len(), 1);
-    let tick = timers.into_iter().next().unwrap().run().unwrap();
-    assert!(ui.complete(tick));
-    let next = pulls(run(&mut ui));
-    assert_eq!(
-        *host.refreshed.lock().unwrap(),
-        [PathBuf::from("/work/a"), PathBuf::from("/work/b")]
-    );
+    let next = tick(&mut ui);
+    let both = [PathBuf::from("/work/a"), PathBuf::from("/work/b")];
+    assert_eq!(*host.fetched.lock().unwrap(), both);
+    assert_eq!(*host.forwarded.lock().unwrap(), both);
     assert_eq!(next.len(), 1, "the next refresh is scheduled");
     assert!(ui.input(AUTO_PULL, Input::Activate));
     assert!(!ui.model().dock.code.prefs.auto_pull);
@@ -405,8 +456,16 @@ fn delivery_preferences_load_then_save_every_change_through_the_host() {
     assert_eq!(spoken(&ui, MERGE), "Preferred merge method, Squash");
     assert_eq!(spoken(&ui, STYLE), "Writing style, Match recent commits");
     assert_eq!(spoken(&ui, GUIDES), "Review guides, off");
+    assert!(ui.node(RESET_STYLE).is_none(), "nothing to reset");
     assert!(ui.input(CREDITS, Input::Activate));
     assert_eq!(label(&ui, CREDITS), "Saving…");
+    assert_eq!(label(&ui, MERGE), "Saving…");
+    assert_eq!(spoken(&ui, STYLE), "Writing style, Match recent commits");
+    assert_eq!(spoken(&ui, GUIDES), "Review guides, off");
+    assert!(
+        !enabled(&ui, GUIDES),
+        "a save in flight disables the switch"
+    );
     run(&mut ui);
     assert_eq!(
         spoken(&ui, CREDITS),
@@ -431,20 +490,43 @@ fn delivery_preferences_load_then_save_every_change_through_the_host() {
     assert!(ui.input(ADVANCED, Input::Activate));
     assert_eq!(spoken(&ui, ADVANCED), "Advanced writing settings, expanded");
     assert!(ui.input(TEMPLATES, Input::Activate));
+    assert!(!enabled(&ui, TEMPLATES) && !enabled(&ui, GUIDES));
     run(&mut ui);
+    assert!(enabled(&ui, TEMPLATES) && enabled(&ui, GUIDES));
     assert!(ui.node(INSTRUCTIONS).is_none());
     assert!(ui.input(STYLE, Input::Activate));
     assert!(ui.input(OPTIONS, Input::Open(2)));
     run(&mut ui);
-    assert_eq!(field(&ui, INSTRUCTIONS), "");
-    assert!(ui.input(INSTRUCTIONS, Input::Edit("Short subjects".into())));
+    assert_eq!(text(&ui, INSTRUCTIONS), "");
+    assert_eq!(
+        spoken(&ui, INSTRUCTIONS),
+        "Writing style for commit messages and pull requests"
+    );
+    let style = ui.node(STYLE).unwrap().bounds;
+    let editor = ui.node(INSTRUCTIONS).unwrap().bounds;
+    assert!(
+        editor.y >= style.y + style.height,
+        "the editor sits under Writing style"
+    );
+    assert!(editor.height >= 90.0, "room for four lines");
+    assert!(ui.input(
+        INSTRUCTIONS,
+        Input::Edit("Short subjects\n\nList checks run.".into())
+    ));
     let timers = run(&mut ui);
     assert_eq!(timers.len(), 1);
     assert_eq!(timers[0].delay(), Some(INSTRUCTIONS_DELAY));
     let done = timers.into_iter().next().unwrap().run().unwrap();
     assert!(ui.complete(done));
+    assert_eq!(
+        text(&ui, INSTRUCTIONS),
+        "Short subjects\n\nList checks run."
+    );
     run(&mut ui);
-    assert_eq!(field(&ui, INSTRUCTIONS), "Short subjects");
+    assert_eq!(
+        text(&ui, INSTRUCTIONS),
+        "Short subjects\n\nList checks run."
+    );
     assert_eq!(
         host.changes(),
         [
@@ -453,8 +535,17 @@ fn delivery_preferences_load_then_save_every_change_through_the_host() {
             "MergeMethod(Some(Rebase))",
             "FollowTemplates(Some(false))",
             "WritingStyle(Some(Custom))",
-            "WriterInstructions(Some(\"Short subjects\"))",
+            "WriterInstructions(Some(\"Short subjects\\n\\nList checks run.\"))",
         ]
+    );
+    assert_eq!(
+        host.prefs
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .writer_instructions,
+        "Short subjects\n\nList checks run."
     );
     assert_eq!(*host.reads.lock().unwrap(), 1);
 }
@@ -464,6 +555,7 @@ fn delivery_errors_say_unavailable_and_retry_reloads() {
     let host = Host::new();
     *host.fail.lock().unwrap() = true;
     let mut ui = open(&host, SOURCE_LINK);
+    assert_eq!(ui.take_focus(), Some(SOURCE_LINK));
     run(&mut ui);
     assert_eq!(label(&ui, CREDITS), "Unavailable");
     assert_eq!(label(&ui, "settings-delivery-host"), "Delivery host");
@@ -471,12 +563,39 @@ fn delivery_errors_say_unavailable_and_retry_reloads() {
         label(&ui, "settings-delivery-error"),
         "Local server unavailable."
     );
+    assert!(ui.input(DELIVERY, Input::Activate));
+    let focus = ui.take_focus();
+    assert!(focus.is_none(), "Retry keeps focus, not {focus:?}");
+    assert!(
+        ui.node(DELIVERY).is_some(),
+        "Retry stays while the load runs"
+    );
+    assert_eq!(label(&ui, "settings-delivery-error"), "Loading…");
+    run(&mut ui);
+    assert_eq!(*host.reads.lock().unwrap(), 2);
+    assert_eq!(
+        label(&ui, "settings-delivery-error"),
+        "Local server unavailable."
+    );
+    assert!(
+        ui.take_focus().is_none(),
+        "a failed retry leaves focus on Retry"
+    );
     *host.fail.lock().unwrap() = false;
     assert!(ui.input(DELIVERY, Input::Activate));
-    assert_eq!(ui.take_focus(), Some(SOURCE_LINK));
+    assert!(
+        ui.input(DELIVERY, Input::Activate),
+        "a second press waits for the load"
+    );
     assert_eq!(label(&ui, CREDITS), "Loading…");
     run(&mut ui);
+    assert_eq!(*host.reads.lock().unwrap(), 3);
     assert!(ui.node(DELIVERY).is_none());
+    assert_eq!(
+        ui.take_focus(),
+        Some(CREDITS),
+        "focus moves to the first row"
+    );
     assert_eq!(
         spoken(&ui, CREDITS),
         "Omit agent credits from merge messages, off"
@@ -497,9 +616,42 @@ fn worktree_folder_reads_from_the_host_and_changes_through_a_folder_chooser() {
         "Choose worktree folder, Loading…"
     );
     assert!(!enabled(&ui, CHOOSE_FOLDER));
+    assert!(ui.node(COPY_FOLDER).is_none(), "nothing to copy yet");
     run(&mut ui);
     assert_eq!(label(&ui, CHOOSE_FOLDER), "/data/worktrees");
     assert_eq!(enabled(&ui, CHOOSE_FOLDER), peel::FOLDER_PICKER);
+    assert_eq!(spoken(&ui, COPY_FOLDER), "Copy worktree path");
+    assert!(ui.input(COPY_FOLDER, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(COPY_FOLDER));
+    assert_eq!(
+        label(&ui, "settings-worktree-folder-error"),
+        "Could not copy the worktree path.",
+        "a headless session has no clipboard"
+    );
+    let copied = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = copied.clone();
+    ui.set_clipboard_writer(move |value| {
+        sink.borrow_mut().push(value.to_owned());
+        true
+    });
+    assert!(ui.input(COPY_FOLDER, Input::Activate));
+    assert_eq!(*copied.borrow(), ["/data/worktrees"]);
+    assert_eq!(spoken(&ui, COPY_FOLDER), "Copied worktree path");
+    assert!(ui.node("settings-worktree-folder-error").is_none());
+    let timers = run(&mut ui);
+    let clear = timers
+        .into_iter()
+        .find(|t| t.delay() == Some(COPIED_DELAY))
+        .expect("the check clears");
+    assert!(ui.complete(clear.run().unwrap()));
+    assert_eq!(spoken(&ui, COPY_FOLDER), "Copy worktree path");
+    let choose = ui.node(CHOOSE_FOLDER).unwrap().bounds;
+    let copy = ui.node(COPY_FOLDER).unwrap().bounds;
+    assert!(
+        copy.x >= choose.x + choose.width,
+        "Copy sits after the folder"
+    );
+    assert!((copy.y + copy.height / 2. - (choose.y + choose.height / 2.)).abs() < 1.5);
     if !peel::FOLDER_PICKER {
         return;
     }
@@ -558,4 +710,327 @@ fn workspace_files_carry_the_desktop_code_preferences_both_ways() {
         crate::snapshot::decode(&std::fs::read(&copy).unwrap(), crate::EpochMs::now()).unwrap();
     assert_eq!(reopened.dock.code.prefs.start_folder(), Some("/peel/src"));
     assert!(!reopened.dock.code.prefs.auto_pull);
+}
+
+fn pulling(projects: &[(&str, Option<bool>)], global: bool) -> (Arc<Host>, Session<Sidebar>) {
+    let host = Host::new();
+    let mut model = Sidebar::fixture();
+    model.dock.code.host = Some(host.clone() as Arc<dyn CodeHost>);
+    model.dock.code.prefs.auto_pull = global;
+    model.projects = projects
+        .iter()
+        .map(|(path, _)| project(path, path))
+        .collect();
+    model.dock.code.project_auto_pull = projects
+        .iter()
+        .filter_map(|(path, own)| Some(((*path).to_owned(), (*own)?)))
+        .collect();
+    (host, Session::new(model, 1280., 900.))
+}
+
+#[test]
+fn a_project_excluded_from_keep_checkout_up_to_date_is_never_fetched_or_moved() {
+    let (host, mut ui) = pulling(&[("/work/a", Some(false)), ("/work/b", None)], true);
+    tick(&mut ui);
+    assert_eq!(*host.fetched.lock().unwrap(), [PathBuf::from("/work/b")]);
+    assert_eq!(*host.forwarded.lock().unwrap(), [PathBuf::from("/work/b")]);
+    let (host, mut ui) = pulling(&[("/work/a", Some(false))], true);
+    assert_eq!(tick(&mut ui).len(), 1, "the global choice still schedules");
+    assert!(host.fetched.lock().unwrap().is_empty());
+    assert!(host.forwarded.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_project_included_in_keep_checkout_up_to_date_is_pulled_while_the_global_choice_is_off() {
+    let (host, mut ui) = pulling(&[("/work/a", Some(true)), ("/work/b", None)], false);
+    let next = tick(&mut ui);
+    assert_eq!(next.len(), 1);
+    assert_eq!(*host.fetched.lock().unwrap(), [PathBuf::from("/work/a")]);
+    assert_eq!(*host.forwarded.lock().unwrap(), [PathBuf::from("/work/a")]);
+    settings(&mut ui);
+    assert!(ui.input(SOURCE_LINK, Input::Activate));
+    assert_eq!(spoken(&ui, AUTO_PULL), "Keep checkout up to date, off");
+    assert!(ui.input(AUTO_PULL, Input::Activate));
+    assert!(ui.input(AUTO_PULL, Input::Activate));
+    assert_eq!(
+        pulls(run(&mut ui)).len(),
+        1,
+        "turning the global choice off keeps the project's own refresh"
+    );
+    let (_, mut ui) = pulling(&[("/work/a", Some(false))], false);
+    assert!(pulls(run(&mut ui)).is_empty(), "nothing to keep up to date");
+}
+
+#[test]
+fn keep_checkout_up_to_date_waits_while_background_work_is_paused() {
+    let (host, mut ui) = pulling(&[("/work/a", None)], true);
+    *host.paused.lock().unwrap() = true;
+    let next = tick(&mut ui);
+    assert!(host.fetched.lock().unwrap().is_empty());
+    assert!(host.forwarded.lock().unwrap().is_empty());
+    *host.paused.lock().unwrap() = false;
+    let done = next.into_iter().next().unwrap().run().unwrap();
+    assert!(ui.complete(done));
+    run(&mut ui);
+    assert_eq!(*host.forwarded.lock().unwrap(), [PathBuf::from("/work/a")]);
+}
+
+struct Pending;
+
+impl crate::chat::Turn for Pending {
+    fn poll_event(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<crate::chat::Event> {
+        std::task::Poll::Pending
+    }
+}
+
+#[test]
+fn a_checkout_whose_thread_starts_working_after_the_fetch_is_not_moved() {
+    let host = Host::new();
+    let mut model = crate::chat::build(
+        "Project".into(),
+        Some("/work/a".into()),
+        "codex/test".into(),
+        Box::new(|_| Box::new(Pending)),
+    );
+    model.dock.code.host = Some(host.clone() as Arc<dyn CodeHost>);
+    model.dock.code.prefs.auto_pull = true;
+    let mut ui = Session::new(model, 1280., 900.);
+    let timer = pulls(run(&mut ui)).into_iter().next().unwrap();
+    assert!(ui.complete(timer.run().unwrap()));
+    let fetch = ui
+        .take_requests()
+        .into_iter()
+        .find(|request| request.delay().is_none())
+        .expect("the refresh fetches");
+    let fetched = fetch.run().unwrap();
+    assert_eq!(*host.fetched.lock().unwrap(), [PathBuf::from("/work/a")]);
+    assert!(ui.input("draft", Input::Edit("Run".into())));
+    ui.dispatch(Action::Submit);
+    let key = ui.model().threads[&ui.model().current].key;
+    assert!(ui.model().live.as_ref().unwrap().working(key));
+    assert!(ui.complete(fetched));
+    run(&mut ui);
+    assert!(
+        host.forwarded.lock().unwrap().is_empty(),
+        "a busy checkout keeps its commit"
+    );
+}
+
+#[test]
+fn custom_instructions_survive_reopening_source_control_before_they_save() {
+    let host = Host::new();
+    host.prefs.lock().unwrap().as_mut().unwrap().writing_style = WritingStyle::Custom;
+    let mut ui = open(&host, SOURCE_LINK);
+    run(&mut ui);
+    assert!(ui.input(
+        INSTRUCTIONS,
+        Input::Edit("Lead with impact.\nList checks.".into())
+    ));
+    assert!(
+        ui.input(SOURCE_LINK, Input::Activate),
+        "reopen inside the delay"
+    );
+    let timers = run(&mut ui);
+    assert!(timers.iter().all(|t| t.delay() != Some(INSTRUCTIONS_DELAY)));
+    assert_eq!(
+        host.changes(),
+        ["WriterInstructions(Some(\"Lead with impact.\\nList checks.\"))"]
+    );
+    assert_eq!(text(&ui, INSTRUCTIONS), "Lead with impact.\nList checks.");
+    assert!(ui.input(INSTRUCTIONS, Input::Edit("  Short.  ".into())));
+    assert!(ui.input("settings-close", Input::Activate));
+    let timers = run(&mut ui);
+    let commit = timers
+        .into_iter()
+        .find(|t| t.delay() == Some(INSTRUCTIONS_DELAY))
+        .expect("the draft still saves after Settings closes");
+    assert!(ui.complete(commit.run().unwrap()));
+    run(&mut ui);
+    assert_eq!(
+        host.prefs
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .writer_instructions,
+        "Short."
+    );
+}
+
+#[test]
+fn a_failed_instructions_save_keeps_the_text() {
+    let host = Host::new();
+    host.prefs.lock().unwrap().as_mut().unwrap().writing_style = WritingStyle::Custom;
+    let mut ui = open(&host, SOURCE_LINK);
+    run(&mut ui);
+    *host.fail.lock().unwrap() = true;
+    assert!(ui.input(INSTRUCTIONS, Input::Edit("Keep me".into())));
+    let timers = run(&mut ui);
+    let commit = timers.into_iter().next().unwrap();
+    assert!(ui.complete(commit.run().unwrap()));
+    run(&mut ui);
+    assert!(ui.node(DELIVERY).is_some());
+    assert_eq!(text(&ui, INSTRUCTIONS), "Keep me");
+    *host.fail.lock().unwrap() = false;
+    assert!(ui.input(GUIDES, Input::Activate));
+    run(&mut ui);
+    assert_eq!(
+        host.changes(),
+        [
+            "ReviewGuidesEnabled(Some(true))",
+            "WriterInstructions(Some(\"Keep me\"))"
+        ]
+    );
+}
+
+#[test]
+fn reset_writing_style_returns_to_matching_recent_commits() {
+    let host = Host::new();
+    *host.prefs.lock().unwrap() = Some(DeliveryPreferences {
+        writing_style: WritingStyle::Custom,
+        writer_instructions: "Old".into(),
+        ..delivery()
+    });
+    let mut ui = open(&host, SOURCE_LINK);
+    assert!(ui.node(RESET_STYLE).is_none(), "nothing loaded yet");
+    run(&mut ui);
+    assert_eq!(spoken(&ui, RESET_STYLE), "Reset writing style");
+    let title = ui.node("settings-style-title").unwrap().bounds;
+    let reset = ui.node(RESET_STYLE).unwrap().bounds;
+    assert!(reset.x >= title.x + title.width && reset.x - (title.x + title.width) < 12.);
+    assert!(ui.input(RESET_STYLE, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(STYLE));
+    run(&mut ui);
+    assert_eq!(host.changes(), ["ResetWritingStyle"]);
+    assert!(ui.node(RESET_STYLE).is_none());
+    assert!(ui.node(INSTRUCTIONS).is_none());
+    assert_eq!(spoken(&ui, STYLE), "Writing style, Match recent commits");
+}
+
+#[test]
+fn loaded_source_control_rows_line_up_inside_their_cards() {
+    let host = Host::new();
+    let mut ui = open(&host, SOURCE_LINK);
+    run(&mut ui);
+    let b = |key: &str| ui.node(key).unwrap_or_else(|| panic!("{key}")).bounds;
+    let rows = [
+        ("settings-auto-pull-title", AUTO_PULL),
+        ("settings-credits-title", CREDITS),
+        ("settings-merge-title", MERGE),
+        ("settings-style-title", STYLE),
+        ("settings-guides-title", GUIDES),
+    ];
+    let left = b(rows[0].0).x;
+    let right = b(rows[0].1).x + b(rows[0].1).width;
+    let mut last = 0.;
+    for (title, control) in rows {
+        let (t, c) = (b(title), b(control));
+        assert!((t.x - left).abs() < 0.5, "{title} starts with the others");
+        assert!(
+            (c.x + c.width - right).abs() <= 2.,
+            "{control} ends at the card edge"
+        );
+        assert!(t.x + t.width <= c.x, "{title} stays left of {control}");
+        assert!(t.y > last, "{title} sits below the row above");
+        let bottom = ui
+            .node(&title.replace("-title", "-detail"))
+            .map_or(t.y + t.height, |d| d.bounds.y + d.bounds.height);
+        let middle = c.y + c.height / 2.;
+        assert!(
+            (middle - (t.y + bottom) / 2.).abs() <= 5.,
+            "{control} centers on its row"
+        );
+        last = t.y;
+    }
+    for (detail, title) in [
+        ("settings-auto-pull-detail", "settings-auto-pull-title"),
+        ("settings-credits-detail", "settings-credits-title"),
+        ("settings-merge-detail", "settings-merge-title"),
+        ("settings-guides-detail", "settings-guides-title"),
+    ] {
+        let (d, t) = (b(detail), b(title));
+        assert!(d.y >= t.y + t.height && (d.x - t.x).abs() < 0.5);
+    }
+    let merging = b("settings-merging");
+    let writing = b("settings-git-writing");
+    assert!(b(CREDITS).y > merging.y && b(MERGE).y < writing.y);
+    assert!(b(STYLE).y > writing.y && b(ADVANCED).y > b(GUIDES).y);
+    assert!(enabled(&ui, CREDITS) && enabled(&ui, GUIDES) && enabled(&ui, AUTO_PULL));
+}
+
+#[test]
+fn loaded_worktree_folder_row_shows_the_folder_and_copy() {
+    let host = Host::new();
+    let mut ui = open(&host, WORKTREES_LINK);
+    run(&mut ui);
+    let b = |key: &str| ui.node(key).unwrap_or_else(|| panic!("{key}")).bounds;
+    let title = b("settings-worktree-folder-title");
+    let choose = b(CHOOSE_FOLDER);
+    let copy = b(COPY_FOLDER);
+    assert!(b("settings-worktree-creation").y < title.y);
+    assert!(title.x + title.width <= choose.x);
+    assert!(copy.x >= choose.x + choose.width);
+    assert!((copy.width - 24.).abs() < 0.5 && (copy.height - 24.).abs() < 0.5);
+    for (key, node) in [("title", title), ("copy", copy)] {
+        let middle = node.y + node.height / 2.;
+        assert!(
+            (middle - (choose.y + choose.height / 2.)).abs() <= 2.,
+            "{key} centers on the folder button"
+        );
+    }
+    assert_eq!(
+        spoken(&ui, CHOOSE_FOLDER),
+        "Choose worktree folder, /data/worktrees"
+    );
+}
+
+#[test]
+fn workspace_files_carry_each_projects_keep_checkout_choice() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let source = dir.path().join("original");
+    std::fs::write(
+        &source,
+        r#"{"threads":[{"id":"t","title":"Thread","project_name":"","messages":[]}],"maintenance":{"auto_pull":true},
+        "project_defaults":{"/work/a":{"auto_pull":false},"/work/b":{"auto_pull":true},"/work/c":{}}}"#,
+    )
+    .unwrap();
+    let model = crate::workspace_copy::create_copy(&source, &dir.path().join("copy")).unwrap();
+    let code = &model.dock.code;
+    assert_eq!(
+        code.project_auto_pull,
+        HashMap::from([("/work/a".to_owned(), false), ("/work/b".to_owned(), true)])
+    );
+    assert!(!code.auto_pull_for("/work/a"));
+    assert!(code.auto_pull_for("/work/b") && code.auto_pull_for("/work/c"));
+}
+
+#[test]
+fn desktop_services_carry_each_projects_keep_checkout_choice() {
+    use crate::chat::{desktop_with_files, DesktopServices, FileStore};
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let launch = |projects: Vec<(String, bool)>| {
+        let files = FileStore::new(|_, _| panic!("unexpected upload"), |_| false);
+        let services = DesktopServices::from(files)
+            .with_code(Host::plain())
+            .with_code_preferences(CodePreferences::default())
+            .with_project_auto_pull(projects);
+        let app = desktop_with_files(
+            Some(dir.path()),
+            Some(dir.path()),
+            "codex/fixture".into(),
+            |_| panic!("unexpected catalog request"),
+            None,
+            services,
+            |_| panic!("unexpected turn"),
+        )
+        .unwrap();
+        let mut ui = Session::new(app, 1280., 900.);
+        pulls(run(&mut ui)).len()
+    };
+    assert_eq!(launch(Vec::new()), 0);
+    assert_eq!(launch(vec![("/work/a".into(), false)]), 0);
+    assert_eq!(launch(vec![("/work/a".into(), true)]), 1);
 }

@@ -612,6 +612,9 @@ impl Sidebar {
     }
 
     pub(super) fn edit_settings(&mut self, change: Edit, cx: &mut Context<Action>) {
+        if let Edit::Code(event) = change {
+            return self.code_edit(*event, cx);
+        }
         let (origin, inbox) = match self.dock.overlay {
             Overlay::Settings(key) | Overlay::Archived(key) | Overlay::Keyboard(key) => {
                 (key, false)
@@ -621,9 +624,6 @@ impl Sidebar {
         };
         if let Edit::Notifications(event) = change {
             return self.notifications_edit(event, cx);
-        }
-        if let Edit::Code(event) = change {
-            return self.code_edit(*event, cx);
         }
         let offered = Offered::of(&self.dock);
         let phone = &self.dock.phone;

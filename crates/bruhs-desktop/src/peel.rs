@@ -424,6 +424,8 @@ fn desktop_with_preferences(
         preferences.project_start_folder.as_deref(),
         preferences.maintenance.as_ref().map(|m| m.auto_pull),
     );
+    let project_auto_pull: Vec<_> = preferences.project_auto_pull().collect();
+    let background = preferences.background_rules();
     let preferences = std::sync::Arc::new(preferences);
     let mut services = chat::DesktopServices::new(
         store,
@@ -500,8 +502,9 @@ fn desktop_with_preferences(
             .with_terminal(shells)
             .with_runtimes(providers::Host(runtime.clone()))
             .with_workbench(workbench::Host(runtime.clone()))
-            .with_code(code::Host(runtime.clone()))
+            .with_code(code::Host::new(runtime.clone(), background))
             .with_code_preferences(code_preferences)
+            .with_project_auto_pull(project_auto_pull)
             .with_panel(panel::Tools(runtime.clone(), app.clone()))
             .with_usage_history(move |request| {
                 usage.block_on(bruhs_core::agent_extensions::dashboard::local(&request))

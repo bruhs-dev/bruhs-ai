@@ -123,6 +123,7 @@ pub struct DesktopServices {
     pub(crate) workbench: Option<std::sync::Arc<dyn super::WorkbenchHost>>,
     pub(crate) code: Option<std::sync::Arc<dyn super::CodeHost>>,
     pub(crate) code_preferences: Option<super::CodePreferences>,
+    pub(crate) project_auto_pull: Option<std::collections::HashMap<String, bool>>,
 }
 
 impl DesktopServices {
@@ -189,6 +190,7 @@ impl DesktopServices {
             workbench: None,
             code: None,
             code_preferences: None,
+            project_auto_pull: None,
         }
     }
 
@@ -333,6 +335,7 @@ impl From<FileStore> for DesktopServices {
             workbench: None,
             code: None,
             code_preferences: None,
+            project_auto_pull: None,
         }
     }
 }

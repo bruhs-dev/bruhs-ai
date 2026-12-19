@@ -4,7 +4,7 @@ use bruhs_models::delivery::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -20,8 +20,10 @@ const FOLDER: Key = "code-worktree-folder";
 const PULL: Key = "code-checkout-pull";
 const PULL_TIMER: Key = "code-checkout-pull-timer";
 const INSTRUCTIONS_TIMER: Key = "code-writer-instructions-timer";
+const COPIED_TIMER: Key = "code-worktree-copied-timer";
 const PULL_INTERVAL: Duration = Duration::from_secs(300);
 const INSTRUCTIONS_DELAY: Duration = Duration::from_millis(800);
+const COPIED_DELAY: Duration = Duration::from_millis(1_500);
 
 /// Desktop services behind Settings, Code: the delivery host's merge and
 /// writing preferences, the managed worktree folder and checkout refreshes.
@@ -35,9 +37,15 @@ pub trait CodeHost: Send + Sync {
     fn worktree_folder(&self) -> Result<PathBuf, String>;
     /// Make `folder` the worktree folder and return the folder now in use.
     fn choose_worktree_folder(&self, folder: &Path) -> Result<PathBuf, String>;
-    /// Fetch a trusted project's remote and fast-forward its clean default
-    /// checkout. Returns whether the checkout moved.
-    fn refresh_checkout(&self, project: &Path) -> Result<bool, String>;
+    /// Whether the desktop's background activity rules, such as pausing
+    /// while the screen is locked or on low power, hold scheduled Git work.
+    fn background_paused(&self) -> bool;
+    /// Fetch a trusted project's remote. Returns false without fetching
+    /// when the folder is not a trusted Git checkout.
+    fn fetch_checkout(&self, project: &Path) -> Result<bool, String>;
+    /// Fast-forward a fetched project's clean default checkout. Returns
+    /// whether the checkout moved.
+    fn fast_forward_checkout(&self, project: &Path) -> Result<bool, String>;
 }
 
 /// Code preferences that this client keeps: the folder the project chooser
@@ -81,6 +89,17 @@ impl crate::chat::DesktopServices {
     #[must_use]
     pub fn with_code_preferences(mut self, prefs: CodePreferences) -> Self {
         self.code_preferences = Some(prefs);
+        self
+    }
+
+    /// Projects whose own Keep checkout up to date choice replaces the
+    /// global one, keyed by project folder, such as the desktop profile's.
+    #[must_use]
+    pub fn with_project_auto_pull(
+        mut self,
+        projects: impl IntoIterator<Item = (String, bool)>,
+    ) -> Self {
+        self.project_auto_pull = Some(projects.into_iter().collect());
         self
     }
 }
@@ -180,12 +199,18 @@ pub(crate) enum Change {
     Advanced,
     Instructions(String),
     CommitInstructions,
+    ResetStyle,
     AutoPull,
     Pull,
-    Pulled,
+    Paused,
+    Fetched(PathBuf, Result<bool, String>),
+    Forwarded,
     Folder(Result<PathBuf, String>),
     ChooseFolder,
     Chosen(Result<Option<PathBuf>, String>),
+    CopyFolder,
+    ClearCopied,
+    Project,
 }
 
 pub(super) fn change(change: Change) -> Action {
@@ -200,6 +225,8 @@ struct Delivery {
     revision: u64,
     pending: VecDeque<SetDeliveryPreference>,
     draft: Option<String>,
+    submitted: Option<String>,
+    retrying: bool,
 }
 
 #[derive(Default)]
@@ -207,6 +234,7 @@ struct Folder {
     path: Option<PathBuf>,
     busy: bool,
     error: Option<String>,
+    copied: Option<bool>,
 }
 
 #[derive(Default)]
@@ -214,11 +242,13 @@ pub(crate) struct Code {
     pub(crate) host: Option<Arc<dyn CodeHost>>,
     pub(crate) prefs: CodePreferences,
     pub(crate) saved: bool,
+    pub(crate) project_auto_pull: HashMap<String, bool>,
     delivery: Delivery,
     folder: Folder,
     choosing: Option<Select>,
     advanced: bool,
     pulling: bool,
+    pull_queue: VecDeque<PathBuf>,
 }
 
 impl Code {
@@ -247,9 +277,24 @@ impl Code {
         self.choosing.is_some()
     }
 
+    fn auto_pull_for(&self, path: &str) -> bool {
+        self.project_auto_pull
+            .get(path)
+            .copied()
+            .unwrap_or(self.prefs.auto_pull)
+    }
+
+    fn automatic(&self) -> bool {
+        self.host.is_some()
+            && (self.prefs.auto_pull || self.project_auto_pull.values().any(|on| *on))
+    }
+
     pub(super) fn open(&mut self, page: Page, cx: &mut Context<Action>) {
         self.choosing = None;
         self.advanced = false;
+        self.delivery.retrying = false;
+        self.folder.copied = None;
+        self.commit_instructions(cx);
         match page {
             Page::Projects => {}
             Page::SourceControl => self.load(cx),
@@ -311,9 +356,20 @@ impl Code {
         state.saving = false;
         let current = state.revision == revision;
         match result {
-            Ok(value) if current => state.value = Some(value),
-            Ok(_) => {}
-            Err(error) => state.error = Some(error),
+            Ok(value) => {
+                if state.pending.is_empty() {
+                    state.submitted = None;
+                }
+                if current {
+                    state.value = Some(value);
+                }
+            }
+            Err(error) => {
+                state.error = Some(error);
+                if let Some(text) = state.submitted.take() {
+                    state.draft.get_or_insert(text);
+                }
+            }
         }
         if !state.pending.is_empty() {
             self.flush(cx);
@@ -377,30 +433,58 @@ impl Code {
     }
 
     fn instructions(&self) -> &str {
-        self.delivery.draft.as_deref().unwrap_or_else(|| {
-            self.delivery
-                .value
-                .as_ref()
-                .map_or("", |value| value.writer_instructions.as_str())
+        let state = &self.delivery;
+        state
+            .draft
+            .as_deref()
+            .or(state.submitted.as_deref())
+            .unwrap_or_else(|| {
+                state
+                    .value
+                    .as_ref()
+                    .map_or("", |value| value.writer_instructions.as_str())
+            })
+    }
+
+    fn resettable_style(&self) -> bool {
+        self.delivery.value.as_ref().is_some_and(|value| {
+            value.writing_style != WritingStyle::Repository || !value.writer_instructions.is_empty()
         })
     }
 
     fn commit_instructions(&mut self, cx: &mut Context<Action>) {
-        cx.cancel(INSTRUCTIONS_TIMER);
-        let Some(draft) = self.delivery.draft.take() else {
+        let state = &mut self.delivery;
+        let Some(value) = &state.value else {
             return;
         };
-        if self
-            .delivery
-            .value
-            .as_ref()
-            .is_some_and(|value| value.writer_instructions != draft)
-        {
-            self.queue(
-                DeliveryPreferenceChange::WriterInstructions(Some(draft)),
-                cx,
-            );
+        cx.cancel(INSTRUCTIONS_TIMER);
+        let Some(draft) = state.draft.take() else {
+            return;
+        };
+        let text = draft.trim().to_owned();
+        let saved = state
+            .submitted
+            .as_deref()
+            .unwrap_or(&value.writer_instructions);
+        if text != saved {
+            state.submitted = Some(text.clone());
+            self.queue(DeliveryPreferenceChange::WriterInstructions(Some(text)), cx);
         }
+    }
+
+    fn fetch_next(&mut self, first: bool, cx: &mut Context<Action>) {
+        let (Some(host), Some(path)) = (self.host.clone(), self.pull_queue.pop_front()) else {
+            self.pulling = false;
+            self.pull_queue.clear();
+            return;
+        };
+        cx.latest(PULL, move || {
+            if first && host.background_paused() {
+                return change(Change::Paused);
+            }
+            let fetched = host.fetch_checkout(&path);
+            change(Change::Fetched(path, fetched))
+        });
     }
 }
 
@@ -416,8 +500,10 @@ impl Sidebar {
     }
 
     pub(crate) fn start_checkout_refresh(&mut self, cx: &mut Context<Action>) {
-        if self.dock.code.host.is_some() && self.dock.code.prefs.auto_pull {
+        if self.dock.code.automatic() {
             cx.after(PULL_TIMER, PULL_INTERVAL, change(Change::Pull));
+        } else {
+            cx.cancel(PULL_TIMER);
         }
     }
 
@@ -429,81 +515,97 @@ impl Sidebar {
         self.schedule_checkpoint(cx, false);
     }
 
-    fn checkout_paths(&self) -> Vec<PathBuf> {
-        let live = self.live.as_ref();
-        let busy: Vec<&str> = self
-            .threads
-            .values()
-            .filter(|t| live.is_some_and(|l| l.working(t.key)))
-            .map(|t| t.reply.project_path())
-            .collect();
-        let mut paths: Vec<String> = self
+    fn settings_path<'a>(&'a self, thread: &'a crate::Thread) -> &'a str {
+        self.snooze
+            .settings_roots
+            .get(&thread.key)
+            .map_or_else(|| thread.reply.project_path(), String::as_str)
+    }
+
+    fn checkout_paths(&self) -> VecDeque<PathBuf> {
+        let code = &self.dock.code;
+        let mut paths: Vec<&str> = self
             .projects
             .iter()
-            .map(|p| p.path.clone())
+            .map(|p| p.path.as_str())
             .chain(
                 self.threads
                     .values()
                     .filter(|t| t.project.is_some())
-                    .map(|t| t.reply.project_path().to_owned()),
+                    .map(|t| self.settings_path(t)),
             )
-            .filter(|path| !path.is_empty() && !busy.contains(&path.as_str()))
+            .filter(|path| !path.is_empty() && code.auto_pull_for(path))
             .collect();
-        paths.sort();
+        paths.sort_unstable();
         paths.dedup();
         paths.into_iter().map(PathBuf::from).collect()
     }
 
-    pub(super) fn code_edit(&mut self, event: Change, cx: &mut Context<Action>) {
-        let page = self.dock.settings.code;
+    fn checkout_busy(&self, path: &Path) -> bool {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        self.threads.values().any(|t| {
+            live.working(t.key)
+                && [t.reply.project_path(), self.settings_path(t)]
+                    .iter()
+                    .any(|busy| Path::new(busy) == path)
+        })
+    }
+
+    fn pull_edit(&mut self, event: Change, cx: &mut Context<Action>) {
         match event {
-            Change::AddProject => {
-                if page != Some(Page::Projects) || !self.can_choose_project() {
-                    return;
-                }
-                self.dock.settings.leave_about(cx);
-                self.dock.overlay = Overlay::Closed;
-                self.dock.settings = Settings::default();
-                cx.emit(Action::Projects);
-                cx.emit(Action::Folder(crate::projects::Event::Browse));
-            }
-            Change::StartFolder(folder) => {
-                if self.dock.code.prefs.project_start_folder != folder {
-                    self.dock.code.prefs.project_start_folder = folder;
-                    self.save_code_preferences(cx);
-                }
-            }
             Change::AutoPull => {
                 let code = &mut self.dock.code;
                 code.prefs.auto_pull = !code.prefs.auto_pull;
-                if code.prefs.auto_pull {
-                    self.start_checkout_refresh(cx);
-                } else {
-                    cx.cancel(PULL_TIMER);
-                }
+                self.start_checkout_refresh(cx);
                 self.save_code_preferences(cx);
                 cx.focus(view::AUTO_PULL);
             }
             Change::Pull => {
-                let Some(host) = self.dock.code.host.clone() else {
-                    return;
-                };
-                if !self.dock.code.prefs.auto_pull {
+                if !self.dock.code.automatic() {
                     return;
                 }
                 if !self.dock.code.pulling {
                     let paths = self.checkout_paths();
-                    self.dock.code.pulling = true;
-                    cx.latest(PULL, move || {
-                        for path in paths {
-                            let _ = host.refresh_checkout(&path);
-                        }
-                        change(Change::Pulled)
-                    });
+                    let code = &mut self.dock.code;
+                    if !paths.is_empty() {
+                        code.pulling = true;
+                        code.pull_queue = paths;
+                        code.fetch_next(true, cx);
+                    }
                 }
                 self.start_checkout_refresh(cx);
             }
-            Change::Pulled => self.dock.code.pulling = false,
+            Change::Paused => {
+                let code = &mut self.dock.code;
+                code.pulling = false;
+                code.pull_queue.clear();
+            }
+            Change::Fetched(path, fetched) => {
+                let forward = matches!(fetched, Ok(true))
+                    && self
+                        .dock
+                        .code
+                        .auto_pull_for(path.to_str().unwrap_or_default())
+                    && !self.checkout_busy(&path);
+                let code = &mut self.dock.code;
+                match code.host.clone().filter(|_| forward) {
+                    Some(host) => cx.latest(PULL, move || {
+                        let _ = host.fast_forward_checkout(&path);
+                        change(Change::Forwarded)
+                    }),
+                    None => code.fetch_next(false, cx),
+                }
+            }
+            Change::Forwarded => self.dock.code.fetch_next(false, cx),
+            _ => {}
+        }
+    }
+
+    fn folder_edit(&mut self, event: Change, cx: &mut Context<Action>) {
+        let page = self.dock.settings.code;
+        match event {
             Change::Folder(result) => {
                 let folder = &mut self.dock.code.folder;
                 folder.busy = false;
@@ -536,6 +638,7 @@ impl Sidebar {
                     Ok(Some(path)) => {
                         if let Some(host) = code.host.clone() {
                             code.folder.busy = true;
+                            code.folder.copied = None;
                             cx.latest(FOLDER, move || {
                                 change(Change::Folder(host.choose_worktree_folder(&path)))
                             });
@@ -546,6 +649,53 @@ impl Sidebar {
                 }
                 cx.focus(view::CHOOSE_FOLDER);
             }
+            Change::CopyFolder => {
+                let folder = &mut self.dock.code.folder;
+                if page != Some(Page::Worktrees) {
+                    return;
+                }
+                let Some(path) = &folder.path else {
+                    return;
+                };
+                folder.copied = Some(cx.copy_text(&path.display().to_string()));
+                cx.after(COPIED_TIMER, COPIED_DELAY, change(Change::ClearCopied));
+                cx.focus(view::COPY_FOLDER);
+            }
+            Change::ClearCopied => self.dock.code.folder.copied = None,
+            _ => {}
+        }
+    }
+
+    pub(super) fn code_edit(&mut self, event: Change, cx: &mut Context<Action>) {
+        let page = self.dock.settings.code;
+        match event {
+            Change::AddProject => {
+                if page != Some(Page::Projects) || !self.can_choose_project() {
+                    return;
+                }
+                self.dock.settings.leave_about(cx);
+                self.dock.overlay = Overlay::Closed;
+                self.dock.settings = Settings::default();
+                cx.emit(Action::Projects);
+                cx.emit(Action::Folder(crate::projects::Event::Browse));
+            }
+            Change::StartFolder(folder) => {
+                if self.dock.code.prefs.project_start_folder != folder {
+                    self.dock.code.prefs.project_start_folder = folder;
+                    self.save_code_preferences(cx);
+                }
+            }
+            Change::Project => {}
+            event @ (Change::AutoPull
+            | Change::Pull
+            | Change::Paused
+            | Change::Fetched(..)
+            | Change::Forwarded) => self.pull_edit(event, cx),
+            event @ (Change::Folder(_)
+            | Change::ChooseFolder
+            | Change::Chosen(_)
+            | Change::CopyFolder
+            | Change::ClearCopied) => self.folder_edit(event, cx),
             event => self.delivery_edit(event, cx),
         }
     }
@@ -555,22 +705,37 @@ impl Sidebar {
         match event {
             Change::Loaded(revision, result) => {
                 let state = &mut code.delivery;
-                if state.revision == revision {
-                    match result {
-                        Ok(value) => state.value = Some(value),
-                        Err(error) => state.error = Some(error),
+                if state.revision != revision {
+                    return;
+                }
+                let retried = std::mem::take(&mut state.retrying);
+                match result {
+                    Ok(value) => {
+                        state.value = Some(value);
+                        if retried {
+                            cx.focus(view::CREDITS);
+                        }
+                        if state.draft.is_some() {
+                            code.commit_instructions(cx);
+                        }
                     }
+                    Err(error) => state.error = Some(error),
                 }
             }
             Change::Saved(revision, result) => code.saved_delivery(revision, result, cx),
             Change::Retry => {
+                let state = &code.delivery;
+                if state.retrying || state.error.is_none() {
+                    return;
+                }
                 code.load(cx);
-                cx.focus(SOURCE_LINK);
+                code.delivery.retrying = true;
             }
             Change::Credits => {
                 code.toggle(|v| {
                     DeliveryPreferenceChange::RemoveAgentCredits(Some(!v.remove_agent_credits))
                 });
+                code.commit_instructions(cx);
                 code.flush(cx);
                 cx.focus(view::CREDITS);
             }
@@ -578,6 +743,7 @@ impl Sidebar {
                 code.toggle(|v| {
                     DeliveryPreferenceChange::ReviewGuidesEnabled(Some(!v.review_guides_enabled))
                 });
+                code.commit_instructions(cx);
                 code.flush(cx);
                 cx.focus(view::GUIDES);
             }
@@ -585,11 +751,13 @@ impl Sidebar {
                 code.toggle(|v| {
                     DeliveryPreferenceChange::FollowTemplates(Some(!v.follow_templates))
                 });
+                code.commit_instructions(cx);
                 code.flush(cx);
                 cx.focus(view::TEMPLATES);
             }
             Change::Choose(select) => {
-                if code.delivery.value.is_none() || code.delivery.saving {
+                let state = &code.delivery;
+                if state.value.is_none() || (state.saving && select == Select::Merge) {
                     return;
                 }
                 if code.choosing == Some(select) {
@@ -652,6 +820,14 @@ impl Sidebar {
                 );
             }
             Change::CommitInstructions => code.commit_instructions(cx),
+            Change::ResetStyle => {
+                if !code.resettable_style() {
+                    return;
+                }
+                code.commit_instructions(cx);
+                code.queue(DeliveryPreferenceChange::ResetWritingStyle, cx);
+                cx.focus(view::STYLE);
+            }
             _ => {}
         }
     }

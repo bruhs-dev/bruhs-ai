@@ -1,7 +1,7 @@
 //! Read only the live launcher's capture settings. Never treat an imported
 //! workspace or a Peel recovery file as authorization to use a service.
 use crate::{
-    snapshots,
+    power, snapshots,
     voice_capture::{Destination, DictationPreferences},
 };
 use bruhs_models::{agent::AgentProvider, logic::prompt_suggestion::default_suggestion_model};
@@ -23,6 +23,8 @@ pub struct Preferences {
     pub project_start_folder: Option<String>,
     text_generation_model: Option<String>,
     project_defaults: BTreeMap<String, Project>,
+    #[serde(skip)]
+    new_install: bool,
 }
 
 #[derive(Deserialize)]
@@ -31,12 +33,21 @@ pub struct Maintenance {
     pub retention_days: u16,
     #[serde(default)]
     pub auto_pull: bool,
+    #[serde(default)]
+    activity: power::Rules,
 }
 
 #[derive(Deserialize)]
 struct Project {
     text_generation_model: Option<String>,
+    auto_pull: Option<bool>,
 }
+
+const NEW_INSTALL_RULES: power::Rules = power::Rules {
+    locked: true,
+    low: true,
+    battery: false,
+};
 
 impl Preferences {
     /// Read the desktop profile without writing it or importing its threads.
@@ -51,7 +62,12 @@ impl Preferences {
         bruhs_os::state_file::reject_non_file(path)?;
         let contents = match fs::read(path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    new_install: true,
+                    ..Self::default()
+                });
+            }
             Err(error) => return Err(error),
         };
         Ok(serde_json::from_slice(&contents)?)
@@ -66,6 +82,24 @@ impl Preferences {
             }),
             ..Default::default()
         }
+    }
+
+    /// When scheduled background work waits, as the desktop decides it:
+    /// a profile it never saved starts with the Balanced rules.
+    pub fn background_rules(&self) -> power::Rules {
+        match &self.maintenance {
+            Some(maintenance) => maintenance.activity,
+            None if self.new_install => NEW_INSTALL_RULES,
+            None => power::Rules::default(),
+        }
+    }
+
+    /// Projects whose own Keep checkout up to date choice replaces the
+    /// global one.
+    pub fn project_auto_pull(&self) -> impl Iterator<Item = (String, bool)> + '_ {
+        self.project_defaults
+            .iter()
+            .filter_map(|(path, project)| Some((path.clone(), project.auto_pull?)))
     }
 
     pub fn text_model(&self, project: Option<&str>, active: &str) -> String {
@@ -130,7 +164,50 @@ mod tests {
         let prefs: Preferences =
             serde_json::from_value(serde_json::json!({"maintenance": {}})).unwrap();
         assert!(prefs.project_start_folder.is_none());
+        assert_eq!(prefs.background_rules(), power::Rules::default());
         assert!(!prefs.maintenance.unwrap().auto_pull);
+    }
+
+    #[test]
+    fn capture_preferences_read_project_auto_pull_and_background_rules() {
+        let prefs: Preferences = serde_json::from_value(serde_json::json!({
+            "maintenance": {
+                "auto_pull": true,
+                "activity": {"profile": "custom", "locked": true, "battery": true, "idle_seconds": 60}
+            },
+            "project_defaults": {
+                "/work/excluded": {"auto_pull": false},
+                "/work/included": {"auto_pull": true},
+                "/work/inherits": {"model": "codex/fixture"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            prefs.project_auto_pull().collect::<Vec<_>>(),
+            [
+                ("/work/excluded".to_owned(), false),
+                ("/work/included".to_owned(), true)
+            ]
+        );
+        let rules = prefs.background_rules();
+        assert_eq!(
+            rules,
+            power::Rules {
+                locked: true,
+                low: false,
+                battery: true
+            }
+        );
+        let battery = power::Power {
+            battery: true,
+            ..Default::default()
+        };
+        assert!(rules.pauses(Some(battery)));
+        assert!(!rules.pauses(Some(power::Power::default())));
+        assert!(!power::Rules::default().pauses_now());
+        let root = bruhs_os::temp::tempdir().unwrap();
+        let missing = Preferences::read(&root.path().join("desktop-state.json")).unwrap();
+        assert_eq!(missing.background_rules(), NEW_INSTALL_RULES);
     }
 
     #[test]
