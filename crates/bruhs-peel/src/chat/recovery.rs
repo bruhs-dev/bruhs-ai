@@ -152,6 +152,8 @@ struct Chat {
     peel_edit: Option<super::queued::SavedEdit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_access: Option<bruhs_models::thread_link::ThreadAccess>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access: Option<crate::model_picker::Access>,
 }
 
 fn invalid() -> io::Error {
@@ -209,6 +211,7 @@ impl Workspace {
                     peel_edit: state.and_then(Conversation::saved_edit),
                     thread_access: (t.access != bruhs_models::thread_link::ThreadAccess::Off)
                         .then_some(t.access),
+                    access: t.access_override,
                 }
             })
             .collect();
@@ -441,6 +444,7 @@ impl Workspace {
             thread.access = t
                 .thread_access
                 .unwrap_or(bruhs_models::thread_link::ThreadAccess::Off);
+            thread.access_override = t.access.map(crate::model_picker::Access::sanitized);
             thread.files = super::Attachments::restore(t.peel_files, live.store.as_ref());
             thread.model = Selection::new(t.model_id);
             thread.model.options = t.model_options;

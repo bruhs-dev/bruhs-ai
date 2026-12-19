@@ -397,6 +397,7 @@ impl Sidebar {
             picker.ids.clear();
         }
         let mut chosen = None;
+        let mut spread = false;
         match event {
             Event::Open(_) | Event::Close => unreachable!(),
             Event::Available(availability) => picker.runtimes.available(
@@ -466,13 +467,14 @@ impl Sidebar {
                     .checked_sub(picker.choices.len())
                     .and_then(|row| picker.access.get(row).copied())
                 {
-                    if !self
+                    let Some(applied) = self
                         .live
                         .as_mut()
-                        .is_some_and(|live| live.access.apply(choice))
-                    {
+                        .and_then(|live| live.choose_access(&mut thread.access_override, choice))
+                    else {
                         return;
-                    }
+                    };
+                    spread = applied == access::Applied::EveryThread;
                     chosen = Some(i);
                     focus_options = true;
                 } else {
@@ -503,8 +505,14 @@ impl Sidebar {
         } else {
             &self.dock.runtimes.disabled
         };
-        let access = self.live.as_ref().map(|live| live.access);
+        let access = self
+            .live
+            .as_ref()
+            .map(|live| thread.access_override.unwrap_or(live.access));
         picker.refresh(selection, &models.favorites, fallback, access, keep, cx);
+        if spread {
+            access::follow_window(self.threads.values_mut());
+        }
         if let Some(i) = chosen {
             cx.select("model-options", picker.options.items()[i].id);
         }

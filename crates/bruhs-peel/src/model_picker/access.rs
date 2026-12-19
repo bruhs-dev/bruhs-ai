@@ -159,6 +159,46 @@ impl Access {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Applied {
+    ReturnMode,
+    EveryThread,
+}
+
+impl crate::chat::Live {
+    pub(crate) fn access_for(&self, thread: &crate::Thread) -> Access {
+        thread.access_override.unwrap_or(self.access)
+    }
+
+    pub(crate) fn choose_access(
+        &mut self,
+        own: &mut Option<Access>,
+        choice: Choice,
+    ) -> Option<Applied> {
+        let mut access = own.unwrap_or(self.access);
+        let mode = access.mode();
+        if !access.apply(choice) {
+            return None;
+        }
+        if access.mode() == mode {
+            match own {
+                Some(saved) => *saved = access,
+                None => self.access = access,
+            }
+            return Some(Applied::ReturnMode);
+        }
+        self.access = access;
+        *own = None;
+        Some(Applied::EveryThread)
+    }
+}
+
+pub(crate) fn follow_window<'a>(threads: impl IntoIterator<Item = &'a mut crate::Thread>) {
+    for thread in threads {
+        thread.access_override = None;
+    }
+}
+
 fn tones(dark: u32, light: u32, surface: u32, percent: u8) -> (peel::Rgb, peel::Rgb) {
     let ink = peel::Rgb::from_hex(if appearance::theme().dark {
         dark

@@ -28,7 +28,24 @@ struct Transcript {
     settled: bool,
     permission_mode: Option<String>,
     model_id: Option<String>,
+    #[serde(default)]
+    project_name: String,
+    #[serde(default)]
+    project_permission_override: bool,
     messages: Vec<StoredMessage>,
+}
+
+impl Transcript {
+    fn access(&self) -> Option<crate::model_picker::Access> {
+        (self.project_permission_override && !self.project_name.is_empty()).then(|| {
+            crate::model_picker::Access::from_mode(
+                self.permission_mode
+                    .as_deref()
+                    .map(bruhs_models::agent::PermissionMode::parse_lossy)
+                    .unwrap_or_default(),
+            )
+        })
+    }
 }
 
 fn invalid_source() -> io::Error {
@@ -97,6 +114,7 @@ pub(super) fn read(
         }
         workspace.threads.push(Chat {
             id,
+            access: thread.access(),
             title: thread.title,
             updated_at_ms: thread.updated_at_ms.as_millis(),
             pinned: thread.pinned,
@@ -383,5 +401,41 @@ mod tests {
                 "{active:?}"
             );
         }
+    }
+
+    #[test]
+    fn desktop_history_keeps_only_project_overrides_per_thread() {
+        use bruhs_models::agent::PermissionMode;
+        let data = bruhs_os::temp::tempdir().unwrap();
+        let path = data.path().join("workspace.json");
+        let bytes = serde_json::to_vec(&json!({
+            "active_thread_id": "window",
+            "permission_mode": "acceptEdits",
+            "threads":[
+                {"id":"window","title":"Window","permission_mode":"plan","messages":[]},
+                {"id":"scoped","title":"Scoped","project_name":"Example",
+                 "permission_mode":"bypassPermissions","project_permission_override":true,
+                 "messages":[]},
+                {"id":"general","title":"General","permission_mode":"plan",
+                 "project_permission_override":true,"messages":[]}
+            ]
+        }))
+        .unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let sidebar = window(data.path(), &path).unwrap();
+        let live = sidebar.live.as_ref().unwrap();
+        let modes: BTreeMap<_, _> = sidebar
+            .threads
+            .values()
+            .map(|t| (t.title.as_str(), live.access_for(t).mode()))
+            .collect();
+        assert_eq!(
+            modes,
+            BTreeMap::from([
+                ("General", PermissionMode::AcceptEdits),
+                ("Scoped", PermissionMode::BypassPermissions),
+                ("Window", PermissionMode::AcceptEdits),
+            ])
+        );
     }
 }

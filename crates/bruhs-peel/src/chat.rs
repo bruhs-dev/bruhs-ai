@@ -645,7 +645,7 @@ impl Live {
             String::new()
         };
         let mode = self
-            .access
+            .access_for(thread)
             .notice(AgentProvider::for_model(&thread.model.id));
         label(
             "notice",
@@ -700,7 +700,7 @@ impl Live {
             prompt: sent,
             retry_prompt,
             thread_access: thread.access,
-            permission_mode: self.access.mode(),
+            permission_mode: thread.access_override.unwrap_or(self.access).mode(),
         };
         conversation.desktop_history = false;
         conversation.missing_retry_file = false;

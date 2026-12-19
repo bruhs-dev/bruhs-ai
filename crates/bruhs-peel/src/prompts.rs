@@ -302,7 +302,11 @@ impl Sidebar {
                 72
             }
         });
-        let access = self.live.as_ref().and_then(|live| live.access.chip(height));
+        let thread = &self.threads[&self.current];
+        let access = self
+            .live
+            .as_ref()
+            .and_then(|live| live.access_for(thread).chip(height));
         let access_gap = 6;
         let reserved = left
             + access.as_ref().map_or(0, |(_, width)| width + access_gap)

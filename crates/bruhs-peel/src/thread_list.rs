@@ -101,6 +101,7 @@ impl Sidebar {
                 reply,
                 model: Default::default(),
                 access: bruhs_models::thread_link::ThreadAccess::Off,
+                access_override: None,
             };
             assert!(
                 threads.insert(info.id.to_owned(), thread).is_none(),
@@ -234,6 +235,7 @@ impl Sidebar {
             reply,
             model,
             access: bruhs_models::thread_link::ThreadAccess::Off,
+            access_override: None,
         };
         if let ThreadStart::SideChat(parent) = &start {
             self.layout.link(&mut thread, Some(parent.clone()));

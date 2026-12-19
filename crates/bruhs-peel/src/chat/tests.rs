@@ -1,3 +1,4 @@
+mod access;
 mod alerts;
 mod attachments;
 mod composer;

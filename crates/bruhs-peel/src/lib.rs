@@ -71,6 +71,7 @@ struct Thread {
     reply: snapshot::History,
     model: model_picker::Selection,
     access: bruhs_models::thread_link::ThreadAccess,
+    access_override: Option<model_picker::Access>,
 }
 
 struct Sidebar {
