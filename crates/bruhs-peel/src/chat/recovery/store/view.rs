@@ -10,6 +10,8 @@ pub(super) struct View {
     pub(super) threads: Vec<Thread>,
 }
 
+pub(super) const KIRO_CHOICES: &str = "kiro_choices";
+
 pub(super) struct Thread {
     pub(super) id: String,
     pub(super) fields: Map<String, Value>,
@@ -146,6 +148,14 @@ pub(super) fn thread(
     }
     put("model_id", to(&chat.model_id)?);
     put("model_options", to(&chat.model_options)?);
+    put(
+        KIRO_CHOICES,
+        if chat.kiro_choices.is_empty() {
+            json!({})
+        } else {
+            to(&chat.kiro_choices)?
+        },
+    );
     put("prompt_queue", to(&chat.prompt_queue)?);
     put("fresh_session", to(&chat.fresh_session)?);
     put("session_id", to(&chat.session_id)?);

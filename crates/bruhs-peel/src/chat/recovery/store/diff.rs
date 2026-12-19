@@ -97,6 +97,9 @@ fn changes(
 pub(super) fn created(thread: &Thread) -> Result<ObjectEdit, StoreError> {
     let mut edit = ObjectEdit::new();
     for (name, value) in &thread.fields {
+        if name == view::KIRO_CHOICES && value.as_object().is_some_and(Map::is_empty) {
+            continue;
+        }
         edit.set(name, store::raw(value)?);
     }
     let list = messages(&[], &thread.messages, 0)?.unwrap_or_else(|| ListEdit::new(0));
@@ -193,7 +196,9 @@ fn merge(
         }
         let current = present(saved.and_then(|saved| saved.get(name)));
         match (value, current) {
-            (Value::Object(inner), Some(current)) if opens(current, '{') => {
+            (Value::Object(inner), Some(current))
+                if opens(current, '{') && name != view::KIRO_CHOICES =>
+            {
                 let current = Object::of(current)?;
                 merge(
                     old.and_then(Value::as_object),

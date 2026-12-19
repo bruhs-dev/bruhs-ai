@@ -1,5 +1,6 @@
 use super::*;
 use crate::terminal::{Location, Shell, Status as ShellStatus};
+use bruhs_models::logic::cli_login::SwitchAlternative;
 use peel::{DocumentKey, TextSnapshot};
 use std::{
     collections::HashMap,
@@ -12,7 +13,16 @@ type Asked = Arc<Mutex<Vec<(AgentProvider, bool)>>>;
 
 struct Host(Asked);
 
+thread_local! {
+    static AGENTS: RefCell<Vec<SwitchAlternative>> = const { RefCell::new(Vec::new()) };
+}
+
 impl SetupHost for Host {
+    fn ready_agents(&self, project: &std::path::Path) -> Vec<SwitchAlternative> {
+        assert_eq!(project, std::path::Path::new("/first"));
+        AGENTS.with_borrow(Clone::clone)
+    }
+
     fn terminal_command(&self, provider: AgentProvider, sign_in: bool) -> Option<String> {
         self.0.lock().unwrap().push((provider, sign_in));
         Some(if sign_in {
@@ -149,6 +159,15 @@ fn install_types_the_command_in_a_new_terminal_and_watches_for_the_cli() {
         button(&w.ui, "setup-guide"),
         Some(("Install guide".into(), true)),
         "the guide stays beside the title"
+    );
+    let peel::Control::Button { style, .. } = &w.ui.node("setup-guide").unwrap().control else {
+        panic!("install guide")
+    };
+    let link = crate::appearance::icon(crate::icons::EXTERNAL_LINK, "").bytes;
+    assert_eq!(
+        style.as_ref().and_then(|s| s.accessory),
+        Some((link, 12)),
+        "the guide shows that it opens a web page"
     );
     assert!(w.ui.input("setup-terminal", Input::Activate));
     let watch = timer(&mut w.ui).expect("watch timer");
@@ -362,5 +381,41 @@ fn opening_the_install_guide_keeps_the_step() {
     assert!(
         w.ui.node("setup-terminal").is_some(),
         "still the Install step"
+    );
+}
+
+#[test]
+fn a_ready_acp_agent_is_offered_when_no_built_in_runtime_is_ready() {
+    AGENTS.with_borrow_mut(|agents| {
+        *agents = vec![
+            SwitchAlternative::new("acp/team/default", "Team"),
+            SwitchAlternative::new("acp/other/fast", "Other"),
+        ];
+    });
+    let mut w = window(
+        "acp/team/default",
+        AgentProvider::Acp,
+        needs(CliSetupStep::ConfigureAcp),
+        true,
+    );
+    assert_eq!(button(&w.ui, "setup-switch"), None);
+    assert_eq!(run(&mut w.ui, AGENTS_KEY), 1);
+    assert_eq!(
+        button(&w.ui, "setup-switch"),
+        Some(("Use Other".into(), true)),
+        "the thread's own agent is not offered"
+    );
+    assert!(w.ui.input("setup-switch", Input::Activate));
+    w.ui.poll_local(|| {});
+    let model = w.ui.model();
+    assert_eq!(model.threads[&model.current].model.id, "acp/other/fast");
+    let mut ready = window("grok/fast", AgentProvider::Grok, Status::Ready.into(), true);
+    assert!(
+        ready
+            .ui
+            .take_requests()
+            .iter()
+            .all(|r| r.key() != Some(AGENTS_KEY)),
+        "a ready runtime asks for no alternatives"
     );
 }

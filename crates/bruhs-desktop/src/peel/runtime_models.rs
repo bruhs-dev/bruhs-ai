@@ -1,8 +1,17 @@
 use bruhs_core::agent_extensions::availability::ProviderAvailability;
+use bruhs_core::agent_extensions::kiro::Catalog;
 use bruhs_desktop::acp_models;
-use bruhs_models::{agent::AgentProvider, runtime_models::RuntimeModels};
+use bruhs_models::{
+    agent::AgentProvider,
+    agent_extensions::{AcpDriver, KiroAgents},
+    runtime_models::RuntimeModels,
+};
 use bruhs_peel::chat::RuntimeModelHost;
-use std::{collections::HashSet, io, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    path::Path,
+};
 use tokio::runtime::Handle;
 
 pub(super) struct Host(pub Handle);
@@ -24,6 +33,26 @@ impl RuntimeModelHost for Host {
             .block_on(bruhs_core::agent::list_runtime_models_for_project(
                 provider, project,
             ))
+    }
+
+    fn kiro_agents(&self, instance: &str) -> Option<KiroAgents> {
+        let instance = bruhs_core::agent_extensions::load_config()
+            .ok()?
+            .acp
+            .into_iter()
+            .find(|a| a.id == instance && a.driver == Some(AcpDriver::Kiro))?;
+        Some(Catalog::load(&instance).agents)
+    }
+
+    fn accents(&self) -> HashMap<String, u32> {
+        acp_models::load()
+            .map(|instances| {
+                instances
+                    .into_iter()
+                    .filter_map(|instance| Some((instance.id, instance.accent?)))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 

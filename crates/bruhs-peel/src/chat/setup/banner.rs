@@ -12,6 +12,17 @@ const ALTERNATIVES: [AgentProvider; 6] = [
 ];
 const PAIRED_CONTROLS: f64 = 192.;
 
+fn acp_instance(model: &str) -> Option<&str> {
+    bruhs_models::agent_extensions::kiro_model(model).map(|(instance, _)| instance)
+}
+
+fn external_link() -> Option<(&'static [u8], u16)> {
+    Some((
+        crate::appearance::icon(crate::icons::EXTERNAL_LINK, "").bytes,
+        12,
+    ))
+}
+
 #[derive(Default)]
 pub(crate) struct Offer {
     pub(crate) terminal: bool,
@@ -77,6 +88,7 @@ impl Control {
             text,
             svg: refresh.then(|| crate::appearance::icon(crate::icons::REFRESH, "").bytes),
             svg_size: refresh.then_some(12),
+            accessory: (self.key == "setup-guide").then(external_link).flatten(),
             accessibility_label: Some(self.title),
             ..Default::default()
         });
@@ -373,7 +385,10 @@ impl Account {
                         wrap_label: true,
                         text: peel::TextStyle {
                             size: 12,
-                            foreground: Some(crate::appearance::fruit(0xf6dd8c, 0x5c3c04)),
+                            foreground: Some(crate::appearance::fruit(
+                                bruhs_ui::tokens::DURIAN_200_DARK,
+                                0x5c3c04,
+                            )),
                             ..theme.body
                         },
                         ..Default::default()
@@ -447,6 +462,7 @@ impl Account {
                 text,
                 guide.control_style(ControlStyle {
                     text: secondary,
+                    accessory: external_link(),
                     accessibility_label: Some("Install guide".into()),
                     ..Default::default()
                 }),
@@ -543,6 +559,15 @@ impl Sidebar {
                 candidate
                     .default_model()
                     .map(|model| SwitchAlternative::new(model, candidate.label()))
+            })
+            .or_else(|| {
+                let current = acp_instance(&thread.model.id);
+                account
+                    .agents
+                    .get(&Target::of(thread).project)?
+                    .iter()
+                    .find(|agent| acp_instance(&agent.model_id) != current)
+                    .cloned()
             });
         Offer {
             terminal: account.host.is_some() && self.terminal.available(),

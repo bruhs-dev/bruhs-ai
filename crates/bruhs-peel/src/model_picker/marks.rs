@@ -1,0 +1,299 @@
+use super::*;
+use peel::{spacer, Rgb, Theme};
+use std::{cell::RefCell, collections::HashMap};
+
+pub(super) type Accents = Arc<HashMap<String, u32>>;
+
+const RAIL_ROW: u16 = 38;
+const MODEL_ROW: u16 = 34;
+const CHIPS: [peel::Key; 8] = [
+    "model-variant-0",
+    "model-variant-1",
+    "model-variant-2",
+    "model-variant-3",
+    "model-variant-4",
+    "model-variant-5",
+    "model-variant-6",
+    "model-variant-7",
+];
+
+#[derive(Clone, Copy)]
+pub(super) struct Mark {
+    bytes: &'static [u8],
+    size: u16,
+}
+
+impl Mark {
+    pub(super) fn bytes(self) -> &'static [u8] {
+        self.bytes
+    }
+}
+
+pub(super) struct Look {
+    pub(super) mark: Mark,
+    pub(super) variants: Vec<(String, bool)>,
+    pub(super) effort: Option<&'static str>,
+    pub(super) current: bool,
+    pub(super) favorite: bool,
+}
+
+pub(super) fn acp_instance(id: &str) -> Option<&str> {
+    let rest = id.strip_prefix("acp/")?;
+    Some(rest.split_once('/').map_or(rest, |(instance, _)| instance))
+}
+
+fn ink(index: usize) -> Rgb {
+    Rgb::from_hex(appearance::prose().palette.text[index])
+}
+
+fn persimmon() -> Rgb {
+    Rgb::from_hex(appearance::prose().palette.accent[3])
+}
+
+fn leak(svg: String) -> &'static [u8] {
+    Box::leak(svg.into_bytes().into_boxed_slice())
+}
+
+fn hex(Rgb(r, g, b): Rgb) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+fn accent_dot(color: u32) -> &'static [u8] {
+    thread_local! {
+        static DOTS: RefCell<Vec<(u32, Rgb, &'static [u8])>> = const { RefCell::new(Vec::new()) };
+    }
+    let ring = ink(3);
+    DOTS.with_borrow_mut(|cache| {
+        if let Some(&(_, _, bytes)) = cache.iter().find(|(c, r, _)| *c == color && *r == ring) {
+            return bytes;
+        }
+        let fill = hex(Rgb::from_hex(color));
+        let bytes = leak(format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 12 12\"><circle cx=\"6\" cy=\"6\" r=\"5.5\" fill=\"{fill}\" stroke=\"{}\" stroke-opacity=\"0.65\"/></svg>",
+            hex(ring)
+        ));
+        cache.push((color, ring, bytes));
+        bytes
+    })
+}
+
+pub(super) fn tint(svg: &[u8], ink: Rgb) -> String {
+    let color = hex(ink);
+    let source = String::from_utf8_lossy(svg).replace("currentColor", &color);
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source.as_str();
+    while let Some(at) = rest.find("fill=\"") {
+        let (head, tail) = rest.split_at(at + 6);
+        out.push_str(head);
+        let end = tail.find('"').unwrap_or(tail.len());
+        let value = &tail[..end];
+        out.push_str(if value == "none" { value } else { &color });
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn tinted(provider: AgentProvider, ink: Rgb) -> &'static [u8] {
+    thread_local! {
+        static MARKS: RefCell<Vec<(AgentProvider, Rgb, &'static [u8])>> = const { RefCell::new(Vec::new()) };
+    }
+    MARKS.with_borrow_mut(|cache| {
+        if let Some(&(_, _, bytes)) = cache.iter().find(|(p, c, _)| *p == provider && *c == ink) {
+            return bytes;
+        }
+        let bytes = leak(tint(provider_mark(provider).bytes, ink));
+        cache.push((provider, ink, bytes));
+        bytes
+    })
+}
+
+pub(super) fn provider(provider: AgentProvider, accent: Option<u32>, size: u16) -> Mark {
+    static ANTIGRAVITY: &[u8] =
+        include_bytes!("../../../bruhs-desktop/assets/logos/antigravity-color.svg");
+    if let Some(color) = accent {
+        return Mark {
+            bytes: accent_dot(color),
+            size: 12,
+        };
+    }
+    let bytes = match provider {
+        AgentProvider::Antigravity => ANTIGRAVITY,
+        AgentProvider::Claude => appearance::claude_mark_in_link_color(),
+        other => tinted(other, ink(2)),
+    };
+    Mark { bytes, size }
+}
+
+fn favorites(selected: bool) -> Mark {
+    let bytes = if selected {
+        appearance::tinted_icon(
+            bruhs_ui::icons::STAR_FILLED,
+            appearance::fruit(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707),
+        )
+    } else {
+        appearance::tinted_icon(bruhs_ui::icons::STAR, ink(3))
+    };
+    Mark { bytes, size: 20 }
+}
+
+pub(super) fn tab(tab: &str, selected: bool, accents: &HashMap<String, u32>) -> Mark {
+    if tab == browse::FAVORITES {
+        return favorites(selected);
+    }
+    if let Some(instance) = acp_instance(tab) {
+        return provider(AgentProvider::Acp, accents.get(instance).copied(), 20);
+    }
+    let runtime = AgentProvider::ALL
+        .into_iter()
+        .find(|p| p.as_str() == tab)
+        .unwrap_or(AgentProvider::Acp);
+    provider(runtime, None, 20)
+}
+
+pub(super) fn model(id: &str, accents: &HashMap<String, u32>) -> Mark {
+    let accent = acp_instance(id).and_then(|instance| accents.get(instance).copied());
+    provider(AgentProvider::for_model(id), accent, 16)
+}
+
+fn image(key: peel::Key, mark: Mark, side: u16) -> View<()> {
+    label(key, "")
+        .control_style(ControlStyle {
+            svg: Some(mark.bytes),
+            svg_size: Some(mark.size),
+            preserve_svg_color: true,
+            ..Default::default()
+        })
+        .width(side)
+        .height(side)
+}
+
+pub(super) fn rail(rows: Rows, marks: HashMap<u64, Mark>) -> Rows {
+    let first = rows.items().first().map(|item| item.id);
+    let divided = rows.items().len() > 1;
+    rows.with_cells(RAIL_ROW, move |item, _| {
+        let bar = spacer().width(3).height(20);
+        let bar = if item.emphasized {
+            bar.background(persimmon()).corner_radius(2)
+        } else {
+            bar
+        };
+        let mut lines = vec![row([
+            spacer().width(12),
+            marks
+                .get(&item.id)
+                .map_or_else(|| spacer().width(20), |&mark| image("rail-mark", mark, 20)),
+            spacer().width(5),
+            bar,
+            spacer(),
+        ])
+        .center_items()
+        .height(RAIL_ROW - 1)];
+        if divided && Some(item.id) == first {
+            lines.push(
+                row([
+                    spacer().width(8),
+                    spacer()
+                        .width(28)
+                        .height(1)
+                        .background(appearance::shelf_rule()),
+                    spacer(),
+                ])
+                .height(1),
+            );
+        }
+        column(lines)
+    })
+    .with_full_width_cells()
+    .with_tooltips()
+}
+
+fn chip_width(text: &str) -> u16 {
+    let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
+    chars.saturating_mul(7).saturating_add(9)
+}
+
+fn chip(key: peel::Key, text: &str, fill: Rgb, ink: Rgb) -> View<()> {
+    let mut style = appearance::small_label();
+    style.size = 12;
+    style.foreground = Some(ink);
+    label(key, text.to_owned())
+        .control_style(ControlStyle {
+            text: style,
+            centered: true,
+            ..Default::default()
+        })
+        .width(chip_width(text))
+        .height(20)
+        .background(fill)
+        .corner_radius(3)
+}
+
+fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
+    let mut title = theme.body;
+    title.foreground = Some(ink(0));
+    let mut parts = Vec::new();
+    if let Some(look) = look {
+        parts.push(image("model-mark", look.mark, 16));
+        parts.push(spacer().width(8));
+    }
+    parts.push(
+        label("model-name", item.label.as_ref()).control_style(ControlStyle {
+            text: title,
+            ..Default::default()
+        }),
+    );
+    if let Some(look) = look {
+        for (key, (effort, selected)) in CHIPS.into_iter().zip(&look.variants) {
+            let fill = if *selected {
+                theme.selection
+            } else {
+                Rgb::from_hex(appearance::prose().palette.surface[1])
+            };
+            parts.push(spacer().width(4));
+            parts.push(chip(key, effort, fill, ink(0)));
+        }
+        if let Some(effort) = look.effort {
+            parts.push(spacer().width(8));
+            parts.push(chip(
+                "model-effort",
+                effort,
+                Rgb::from_hex(appearance::prose().palette.surface[2]),
+                ink(2),
+            ));
+        }
+        if look.current {
+            parts.push(spacer().width(8));
+            parts.push(image(
+                "model-current",
+                Mark {
+                    bytes: appearance::tinted_icon(bruhs_ui::icons::CHECK, persimmon()),
+                    size: 14,
+                },
+                14,
+            ));
+        }
+        if look.favorite {
+            parts.push(spacer().width(8));
+            parts.push(image(
+                "model-favorite",
+                Mark {
+                    size: 14,
+                    ..favorites(true)
+                },
+                14,
+            ));
+        }
+    }
+    row(parts).center_items().padding_xy(8, 0)
+}
+
+pub(super) fn models(rows: Rows, looks: HashMap<u64, Look>) -> Rows {
+    rows.with_cells(MODEL_ROW, move |item, theme| {
+        model_cell(looks.get(&item.id), item, theme)
+    })
+}
+
+#[cfg(test)]
+#[path = "marks_tests.rs"]
+mod tests;

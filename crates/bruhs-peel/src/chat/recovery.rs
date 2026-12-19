@@ -145,6 +145,11 @@ struct Chat {
     project_path: String,
     model_id: String,
     model_options: GenerationOptions,
+    #[serde(
+        default,
+        skip_serializing_if = "bruhs_models::agent_extensions::KiroChoices::is_empty"
+    )]
+    kiro_choices: bruhs_models::agent_extensions::KiroChoices,
     peel_model: Option<Arc<WriterCliModel>>,
     messages: Vec<Arc<StoredMessage>>,
     session_id: Option<String>,
@@ -210,6 +215,7 @@ impl Workspace {
                     project_path: t.reply.project_path().to_owned(),
                     model_id: t.model.id.clone(),
                     model_options: t.model.options.clone(),
+                    kiro_choices: t.model.kiro.clone(),
                     peel_model: t.model.metadata.clone(),
                     messages: t.reply.checkpoint(),
                     session_provider,
@@ -464,6 +470,7 @@ impl Workspace {
             thread.files = super::Attachments::restore(t.peel_files, live.store.as_ref());
             thread.model = Selection::new(t.model_id);
             thread.model.options = t.model_options;
+            thread.model.kiro = t.kiro_choices;
             thread.model.metadata = t.peel_model;
             thread.reply.set_fork(t.fork);
             let mut state = Conversation {

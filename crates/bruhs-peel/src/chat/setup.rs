@@ -16,6 +16,7 @@ const CHECK: peel::Key = "account-setup";
 const COPY: peel::Key = "setup-copy";
 const TERMINAL: peel::Key = "setup-terminal-command";
 const WATCH: peel::Key = "setup-install-watch";
+pub(super) const AGENTS_KEY: peel::Key = "setup-ready-agents";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
@@ -114,6 +115,10 @@ pub(crate) enum Event {
     Configure,
     Switch(String),
     Watch(u32),
+    Agents(
+        PathBuf,
+        Vec<bruhs_models::logic::cli_login::SwitchAlternative>,
+    ),
 }
 
 type Check = Pin<Box<dyn Future<Output = Checked>>>;
@@ -130,6 +135,7 @@ pub struct Account {
     pub(super) host: Option<Arc<dyn SetupHost>>,
     watching: Option<Key>,
     guide_failed: Option<Key>,
+    agents: HashMap<PathBuf, Vec<bruhs_models::logic::cli_login::SwitchAlternative>>,
 }
 
 impl Account {
@@ -153,6 +159,7 @@ impl Account {
             host: None,
             watching: None,
             guide_failed: None,
+            agents: HashMap::new(),
         }
     }
 
@@ -207,6 +214,9 @@ impl Account {
             return;
         }
         self.pending = Some(operation);
+        if operation == Operation::Recheck {
+            self.agents.remove(&key.project);
+        }
         if operation != Operation::Watch {
             self.unchanged = false;
         }
@@ -241,6 +251,23 @@ impl Account {
             self.unchanged = operation == Operation::Recheck && before == Some(checked.status);
         }
         self.known.insert(key, checked);
+    }
+
+    fn find_agents(&self, cx: &mut Context<Action>) {
+        let (Some(host), Some(key)) = (self.host.clone(), self.current.as_ref()) else {
+            return;
+        };
+        if matches!(self.status(key), None | Some(Status::Ready))
+            || self.pending.is_some()
+            || self.agents.contains_key(&key.project)
+        {
+            return;
+        }
+        let project = key.project.clone();
+        cx.latest(AGENTS_KEY, move || {
+            let ready = host.ready_agents(&project);
+            Action::Setup(Event::Agents(project, ready))
+        });
     }
 
     pub(crate) fn forget(&mut self, provider: AgentProvider) {
@@ -398,6 +425,7 @@ impl Sidebar {
             Event::Start(operation) => account.start(Target::of(thread), operation, cx),
             Event::Finished(checked) => {
                 account.finish(checked);
+                account.find_agents(cx);
                 if let Some(key) = account.watching.clone() {
                     if account.status(&key) != Some(Status::Needs(CliSetupStep::Install)) {
                         account.watching = None;
@@ -435,6 +463,9 @@ impl Sidebar {
                 }
             }
             Event::ClearCopy => account.copy_result = None,
+            Event::Agents(project, ready) => {
+                account.agents.insert(project, ready);
+            }
             Event::OpenTerminal => account.open_terminal(Target::of(thread), terminal, cx),
             Event::Watch(count) => account.watch(Target::of(thread), count, cx),
             Event::Terminal { .. } | Event::Configure | Event::Switch(_) => {}

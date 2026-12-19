@@ -1,0 +1,122 @@
+use super::mac::{control, press, save_window, schedule_driver, test_window};
+use bruhs_models::{
+    agent::AgentProvider,
+    delivery::writer_catalog::WriterCatalog,
+    runtime_models::{ModelChoice, RuntimeModels},
+};
+use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, RuntimeModelHost};
+use objc2_app_kit::{NSTableView, NSView};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    path::{Path, PathBuf},
+};
+
+struct Runtimes;
+
+fn choice(id: &str, label: &str, provider: AgentProvider) -> ModelChoice {
+    ModelChoice {
+        id: id.into(),
+        label: label.into(),
+        provider,
+    }
+}
+
+impl RuntimeModelHost for Runtimes {
+    fn disabled(&self, _: &Path) -> io::Result<HashSet<AgentProvider>> {
+        Ok(HashSet::new())
+    }
+
+    fn list(&self, provider: AgentProvider, _: &Path) -> RuntimeModels {
+        let models = match provider {
+            AgentProvider::Cursor => [("low", "Low"), ("medium", "Medium"), ("high", "High")]
+                .map(|(id, name)| {
+                    choice(
+                        &format!("cursor/gpt-5.5-{id}"),
+                        &format!("GPT-5.5 {name}"),
+                        provider,
+                    )
+                })
+                .into_iter()
+                .chain([choice("cursor/composer-2", "Composer 2", provider)])
+                .collect(),
+            AgentProvider::Acp => vec![choice("acp/kiro/auto", "Kiro: auto", provider)],
+            _ => Vec::new(),
+        };
+        RuntimeModels {
+            models,
+            error: None,
+        }
+    }
+
+    fn accents(&self) -> HashMap<String, u32> {
+        HashMap::from([("kiro".to_owned(), 0x4f_9d_69)])
+    }
+}
+
+fn after(step: usize, run: impl FnOnce(usize) + Send + 'static) {
+    use dispatch2::{DispatchQueue, DispatchTime};
+    let next = DispatchTime::try_from(std::time::Duration::from_millis(16)).expect("frame time");
+    DispatchQueue::main()
+        .after(next, move || run(step + 1))
+        .expect("schedule picker step");
+}
+
+fn open(step: usize, directory: PathBuf) {
+    if step < 30 {
+        return after(step, move |step| open(step, directory));
+    }
+    press(&test_window(), "model");
+    after(0, move |step| check(step, directory));
+}
+
+fn check(step: usize, directory: PathBuf) {
+    if step < 60 {
+        return after(step, move |step| check(step, directory));
+    }
+    let window = test_window();
+    let rail = control(&window, "model-providers")
+        .downcast::<NSTableView>()
+        .expect("provider rail");
+    assert_eq!(rail.rowHeight(), 38.);
+    let mut tips = Vec::new();
+    for row in 0..rail.numberOfRows() {
+        let cell: objc2::rc::Retained<NSView> = rail
+            .viewAtColumn_row_makeIfNecessary(0, row, true)
+            .expect("rail cell");
+        tips.push(cell.toolTip().map(|t| t.to_string()).unwrap_or_default());
+    }
+    assert!(tips.iter().any(|t| t == "Cursor"), "{tips:?}");
+    assert!(tips.iter().any(|t| t == "Kiro"), "{tips:?}");
+    let models = control(&window, "models")
+        .downcast::<NSTableView>()
+        .expect("model rows");
+    assert_eq!(models.rowHeight(), 34.);
+    assert!(window.makeFirstResponder(None));
+    save_window(&window, &directory.join("picker-cursor.png"));
+    println!("AppKit provider rail tooltips {tips:?}, model chips and accents captured");
+    std::process::exit(0);
+}
+
+/// Open the model picker on a Cursor thread beside a coloured Kiro
+/// instance and capture the provider rail and model rows in `directory`.
+pub fn run(directory: PathBuf) -> io::Result<()> {
+    let root = bruhs_os::temp::tempdir()?;
+    let project = root.path().join("Orchard");
+    std::fs::create_dir(&project)?;
+    let project = std::fs::canonicalize(&project)?;
+    let model = desktop_with_files(
+        None,
+        Some(&project),
+        "cursor/gpt-5.5-medium".into(),
+        |_| Ok(WriterCatalog::saved_model_metadata()),
+        None,
+        DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false))
+            .with_runtime_models(Runtimes),
+        |_| panic!("unexpected submission"),
+    )?;
+    schedule_driver(true, move || open(0, directory));
+    let status = peel::run("Peel checks", 1280, 900, model);
+    drop(root);
+    status
+}

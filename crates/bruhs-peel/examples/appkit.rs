@@ -52,6 +52,8 @@ mod reference;
 #[cfg(target_os = "macos")]
 #[path = "appkit/rename.rs"]
 mod rename;
+#[path = "appkit/picker.rs"]
+mod picker;
 #[cfg(target_os = "macos")]
 #[path = "appkit/role.rs"]
 mod role;
@@ -210,6 +212,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--rename" {
             return rename::run(args.next().expect("capture directory").into());
+        }
+        if option == "--picker" {
+            return picker::run(args.next().expect("capture directory").into());
         }
         if option == "--composer" {
             return composer::run(args.next().expect("capture directory").into());

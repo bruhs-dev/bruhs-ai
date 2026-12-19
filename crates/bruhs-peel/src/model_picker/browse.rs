@@ -3,61 +3,10 @@ use bruhs_models::runtime_models::{
     cursor_effort_groups, model_variant_label, order_cursor_efforts, third_party_model_maker,
 };
 
-pub(super) const FAVORITES: &str = "favorites";
+pub(super) use bruhs_models::runtime_models::{
+    model_route as route, ModelBrowser as Browser, FAVORITES_TAB as FAVORITES,
+};
 pub(super) const RAIL: peel::Key = "model-providers";
-
-fn route(id: &str) -> &str {
-    match id
-        .strip_prefix("acp/")
-        .and_then(|rest| rest.split_once('/'))
-    {
-        Some((instance, _)) => &id[.."acp/".len() + instance.len()],
-        None => AgentProvider::for_model(id).as_str(),
-    }
-}
-
-pub(super) struct Browser {
-    pub(super) tabs: Vec<String>,
-    pub(super) active: String,
-}
-
-impl Browser {
-    pub(super) fn new<'a>(
-        ids: impl Iterator<Item = &'a str>,
-        selected: Option<&str>,
-        current: &str,
-        favorites: &BTreeSet<String>,
-    ) -> Self {
-        let mut tabs = vec![FAVORITES.to_owned()];
-        let mut has_favorites = false;
-        for id in ids {
-            let tab = route(id);
-            if !tabs.iter().any(|name| name == tab) {
-                tabs.push(tab.to_owned());
-            }
-            has_favorites |= favorites.contains(&favorite_key(id));
-        }
-        let initial = if has_favorites {
-            FAVORITES
-        } else {
-            route(current)
-        };
-        let active = selected
-            .filter(|s| tabs.iter().any(|name| name == *s))
-            .or_else(|| tabs.iter().any(|name| name == initial).then_some(initial))
-            .unwrap_or_else(|| tabs.get(1).map_or(FAVORITES, String::as_str))
-            .to_owned();
-        Self { tabs, active }
-    }
-
-    pub(super) fn includes(&self, id: &str, favorites: &BTreeSet<String>) -> bool {
-        if self.active == FAVORITES {
-            favorites.contains(&favorite_key(id))
-        } else {
-            route(id) == self.active
-        }
-    }
-}
 
 pub(super) fn tab_label(tab: &str, models: &[ModelChoice]) -> String {
     if tab == FAVORITES {
@@ -88,6 +37,7 @@ pub(super) struct Row {
     pub(super) id: String,
     pub(super) label: String,
     pub(super) effort: Option<&'static str>,
+    pub(super) variants: Vec<(String, bool)>,
     pub(super) description: String,
 }
 
@@ -104,10 +54,20 @@ pub(super) fn grouped(models: Vec<ModelChoice>, current: &str) -> Vec<Row> {
             let model = &models[shown];
             let (label, effort) = model_variant_label(&model.id, &model.label);
             let consolidated = group.len() > 1;
+            let variants = group
+                .iter()
+                .filter(|_| consolidated)
+                .map(|&i| {
+                    let variant = &models[i];
+                    let (_, effort) = model_variant_label(&variant.id, &variant.label);
+                    (effort.unwrap_or_default().to_owned(), variant.id == current)
+                })
+                .collect();
             Row {
                 id: model.id.clone(),
                 label: label.to_owned(),
                 effort: effort.filter(|_| !consolidated),
+                variants,
                 description: description(model),
             }
         })
@@ -130,10 +90,4 @@ pub(super) fn effort_choices(models: &[ModelChoice], current: &str) -> Vec<(Stri
                 .collect()
         })
         .unwrap_or_default()
-}
-
-pub(super) fn adjacent(tabs: &[String], active: Option<&str>, forward: bool) -> Option<String> {
-    let index = tabs.iter().position(|tab| Some(tab.as_str()) == active)?;
-    let step = if forward { 1 } else { tabs.len() - 1 };
-    tabs.get((index + step) % tabs.len()).cloned()
 }

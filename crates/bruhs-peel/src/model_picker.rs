@@ -22,6 +22,8 @@ use std::{
 
 mod access;
 mod browse;
+pub(crate) mod kiro;
+mod marks;
 mod phone;
 mod runtime;
 mod view;
@@ -36,6 +38,7 @@ static SAVED: LazyLock<WriterCatalog> = LazyLock::new(WriterCatalog::saved_model
 pub(super) struct Selection {
     pub id: String,
     pub options: GenerationOptions,
+    pub(crate) kiro: bruhs_models::agent_extensions::KiroChoices,
     pub(super) metadata: Option<Arc<WriterCliModel>>,
 }
 
@@ -50,6 +53,7 @@ impl Selection {
         Self {
             id,
             options: GenerationOptions::default(),
+            kiro: Default::default(),
             metadata: None,
         }
     }
@@ -109,6 +113,7 @@ pub(super) struct Models {
     pub favorites: BTreeSet<String>,
     pub load: Option<Load>,
     pub runtimes: Option<runtime::Host>,
+    accents: marks::Accents,
     picker: Option<Picker>,
 }
 
@@ -120,6 +125,7 @@ pub(super) enum Event {
     Runtime(
         AgentProvider,
         Arc<bruhs_models::runtime_models::RuntimeModels>,
+        Option<marks::Accents>,
     ),
     Query(String),
     Pick(u64),
@@ -179,6 +185,8 @@ struct Picker {
     options: Rows,
     efforts: Vec<String>,
     choices: Vec<(usize, usize)>,
+    kiro: Vec<kiro::Row>,
+    kiro_agents: Option<Arc<bruhs_models::agent_extensions::KiroAgents>>,
     access: Vec<Choice>,
     favorite: bool,
     current: String,
@@ -199,7 +207,7 @@ impl Picker {
 
     fn access_row(&self, id: u64) -> Option<(usize, Choice)> {
         let i = self.options.position(id)?;
-        let row = i.checked_sub(self.efforts.len() + self.choices.len())?;
+        let row = i.checked_sub(self.efforts.len() + self.choices.len() + self.kiro.len())?;
         self.access.get(row).map(|&choice| (i, choice))
     }
 
@@ -283,11 +291,22 @@ impl Picker {
             });
         }
         let mut rows = Vec::new();
+        let mut looks = std::collections::HashMap::new();
         self.targets.clear();
         let current = current.clone();
         for m in browse::grouped(models, &current) {
             let id = self.row(m.id.clone());
             let active = m.id == current;
+            looks.insert(
+                id,
+                marks::Look {
+                    mark: marks::model(&m.id, &self.runtimes.accents),
+                    variants: m.variants,
+                    effort: m.effort,
+                    current: active,
+                    favorite: favorite(&m.id),
+                },
+            );
             let mut item = Item::new(id, m.label).detail(m.description);
             let marks = match (active, favorite(&m.id)) {
                 (true, true) => "★ ✓",
@@ -316,10 +335,12 @@ impl Picker {
         }
         self.tab_ids.clear();
         let mut tabs = Vec::new();
+        let mut tab_marks = std::collections::HashMap::new();
         if let Some(browser) = &browser {
             for tab in &browser.tabs {
                 let id = self.row(format!(" tab {tab}"));
                 let selected = *tab == browser.active;
+                tab_marks.insert(id, marks::tab(tab, selected, &self.runtimes.accents));
                 tabs.push(Item::new(id, browse::tab_label(tab, &listed)).emphasized(selected));
                 if selected && !keep {
                     cx.select(browse::RAIL, id);
@@ -327,9 +348,9 @@ impl Picker {
                 self.tab_ids.push(tab.clone());
             }
         }
-        self.tabs = Rows::new(tabs).expect("unique provider tabs");
+        self.tabs = marks::rail(Rows::new(tabs).expect("unique provider tabs"), tab_marks);
         self.active = browser.map(|b| b.active);
-        self.models = Rows::new(rows).expect("unique model rows");
+        self.models = marks::models(Rows::new(rows).expect("unique model rows"), looks);
         let mut rows = Vec::new();
         self.choices.clear();
         self.efforts.clear();
@@ -357,6 +378,22 @@ impl Picker {
                     self.choices.push((s, c));
                 }
             }
+        }
+        self.kiro.clear();
+        for (row, title, detail, chosen) in self
+            .kiro_agents
+            .clone()
+            .map(|agents| kiro::rows(selection, &agents))
+            .unwrap_or_default()
+        {
+            let id = self.row(format!(" kiro {}", self.kiro.len()));
+            let mut item = Item::new(id, title).detail(detail);
+            if chosen {
+                item = item.trailing("✓");
+                selected.get_or_insert(id);
+            }
+            rows.push(item);
+            self.kiro.push(row);
         }
         self.access.clear();
         for choice in access
@@ -429,7 +466,9 @@ impl Sidebar {
         if let Some(writer) = &mut self.workspace_copy {
             writer.switch_model(thread.key, &self.current, &model, cx);
         }
+        let kiro = std::mem::take(&mut thread.model.kiro);
         thread.model = Selection::new(model);
+        thread.model.kiro = kiro;
         thread.model.metadata = SAVED.model(&thread.model.id).cloned().map(Arc::new);
         cx.emit(crate::chat::account_model_changed());
     }
@@ -463,12 +502,17 @@ impl Sidebar {
                 return;
             }
             self.prompts.close();
+            if let Some(live) = &self.live {
+                live.kiro.forget();
+            }
             cx.cancel(LIST);
-            models.picker = Some(Picker {
+            let mut picker = Picker {
                 options_first,
                 opening: thread.model.id.clone(),
                 ..Picker::default()
-            });
+            };
+            picker.runtimes.accents = models.accents.clone();
+            models.picker = Some(picker);
             cx.focus("model-query");
             runtime::start(models.runtimes.as_ref(), thread.reply.project_path(), cx);
             if let Some(load) = models.load.clone() {
@@ -502,8 +546,12 @@ impl Sidebar {
                 thread.reply.project_path(),
                 cx,
             ),
-            Event::Runtime(provider, listing) => {
-                if !picker.runtimes.listed(provider, &listing) {
+            Event::Runtime(provider, listing, accents) => {
+                let recoloured = accents.is_some_and(|accents| {
+                    models.accents.clone_from(&accents);
+                    picker.runtimes.recolour(accents)
+                });
+                if !picker.runtimes.listed(provider, &listing) && !recoloured {
                     return;
                 }
             }
@@ -545,9 +593,9 @@ impl Sidebar {
                 picker.tab = picker.tab_ids.get(i).cloned();
             }
             Event::Cycle(forward) => {
-                let Some(next) =
-                    browse::adjacent(&picker.tab_ids, picker.active.as_deref(), forward)
-                else {
+                let Some(next) = picker.active.as_deref().and_then(|active| {
+                    bruhs_models::runtime_models::adjacent_tab(&picker.tab_ids, active, forward)
+                }) else {
                     return;
                 };
                 picker.tab = Some(next);
@@ -570,6 +618,15 @@ impl Sidebar {
                     focus_options = true;
                 } else if let Some(model) = picker.efforts.get(i) {
                     switch = Some(model.clone());
+                    chosen = Some(i);
+                    focus_options = true;
+                } else if let Some(row) = (i - picker.efforts.len())
+                    .checked_sub(picker.choices.len())
+                    .and_then(|k| picker.kiro.get(k))
+                {
+                    if !kiro::choose(selection, row) {
+                        return;
+                    }
                     chosen = Some(i);
                     focus_options = true;
                 } else {
@@ -618,6 +675,10 @@ impl Sidebar {
             .live
             .as_ref()
             .map(|live| thread.access_override.unwrap_or(live.access));
+        picker.kiro_agents = self
+            .live
+            .as_ref()
+            .and_then(|live| live.kiro.of(&selection.id));
         picker.refresh(selection, &models.favorites, fallback, access, keep, cx);
         if let Some(i) = chosen {
             cx.select("model-options", picker.options.items()[i].id);

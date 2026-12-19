@@ -164,29 +164,57 @@ fn setup_terminals_use_the_desktops_install_and_sign_in_commands() {
             "::setup_terminals_use_the_desktops_install_and_sign_in_commands"
         ),
         |_| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let setup = Setup(runtime.handle().clone());
             for provider in [
                 AgentProvider::Grok,
                 AgentProvider::OpenCode,
                 AgentProvider::Codex,
             ] {
                 assert_eq!(
-                    Setup.terminal_command(provider, false),
+                    setup.terminal_command(provider, false),
                     bruhs_core::agent::health::setup_terminal_command(provider, false),
                 );
             }
             assert_eq!(
-                Setup
+                setup
                     .terminal_command(AgentProvider::Grok, false)
                     .as_deref(),
                 Some("npm install -g @xai-official/grok")
             );
             assert_eq!(
-                Setup
+                setup
                     .terminal_command(AgentProvider::Cursor, true)
                     .as_deref(),
                 Some("cursor-agent login"),
                 "no Cursor CLI in the default install folder"
             );
         },
+    );
+}
+
+#[test]
+fn ready_acp_agents_offer_each_enabled_instances_first_model() {
+    use bruhs_core::agent::health::{ProviderHealth, Status as Health};
+    let agent = |id: &str, name: &str, status| {
+        let mut row = ProviderHealth::new(AgentProvider::Acp, status);
+        row.id = format!("acp/{id}");
+        row.name = name.into();
+        row
+    };
+    let health = [
+        ProviderHealth::new(AgentProvider::Cursor, Health::Ready),
+        agent("team", "Team", Health::Ready),
+        agent("down", "Down", Health::Failed),
+        agent("off", "Off", Health::Ready),
+    ];
+    let offered = ready_agents(&health, |id| {
+        (id != "off").then(|| format!("acp/{id}/default"))
+    });
+    assert_eq!(
+        offered,
+        [SwitchAlternative::new("acp/team/default", "Team")]
     );
 }

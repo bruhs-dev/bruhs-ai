@@ -65,6 +65,22 @@ fn peel_runtime_models_follow_each_folders_availability_and_acp_instances() {
         ids(&host.list(AgentProvider::Acp, &other)),
         ["acp/local/fast"]
     );
+    let mut kiro = bruhs_models::agent_extensions::AcpInstance::kiro(
+        "kiro".into(),
+        "Kiro".into(),
+        "/bin/echo",
+    );
+    kiro.enabled = false;
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(workbench.join("agents.json")).unwrap()).unwrap();
+    config["acp"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::to_value(&kiro).unwrap());
+    fs::write(workbench.join("agents.json"), config.to_string()).unwrap();
+    assert_eq!(host.kiro_agents("kiro"), Some(KiroAgents::default()));
+    assert_eq!(host.kiro_agents("local"), None);
+    assert_eq!(host.kiro_agents("missing"), None);
     let cursor = host.list(AgentProvider::Cursor, &project);
     assert!(cursor.models.is_empty());
     assert!(cursor.error.is_some_and(|e| e.contains("Cursor")));

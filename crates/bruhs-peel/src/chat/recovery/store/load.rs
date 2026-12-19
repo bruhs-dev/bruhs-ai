@@ -314,6 +314,7 @@ fn overlay(
         thread.files = Attachments::restore(blob.files, live.store.as_ref());
     }
     thread.model.metadata = blob.model;
+    thread.model.kiro = field(saved, "kiro_choices").unwrap_or_default();
     let edit = blob.edit.filter(|edit| {
         queued.contains(&edit.id) && valid_chips(&edit.prior_draft, &edit.prior_chips)
     });

@@ -106,6 +106,7 @@ pub(super) struct TurnRole {
     pub(super) effort: Option<String>,
     pub(super) autocompact: Option<String>,
     pub(super) options: GenerationOptions,
+    pub(super) kiro: bruhs_models::agent_extensions::KiroSelection,
 }
 
 pub(super) fn drafts_role_command(thread: &Thread) -> bool {
@@ -169,6 +170,7 @@ impl Live {
             .metadata
             .as_ref()
             .and_then(|model| model.options.iter().find(|o| o.kind == OptionKind::Effort));
+        let kiro = self.kiro.turn(&thread.model);
         let effort = role_effort
             .clone()
             .or_else(|| options.configured(OptionKind::Effort).map(str::to_owned))
@@ -179,6 +181,10 @@ impl Live {
                     .filter(|value| spec.is_some_and(|spec| spec.accepts(value)))
             })
             .filter(|value| value != "default");
+        let effort = match &kiro {
+            Some(kiro) => kiro.effort.clone(),
+            None => effort,
+        };
         if role_effort.is_some() {
             options.clear(OptionKind::Effort);
         }
@@ -193,6 +199,7 @@ impl Live {
                 .clone()
                 .filter(|_| AgentProvider::for_model(&thread.model.id) == AgentProvider::Claude),
             options,
+            kiro: kiro.unwrap_or_default(),
         }
     }
 

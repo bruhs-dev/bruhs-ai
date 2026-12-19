@@ -124,6 +124,8 @@ pub struct Request {
     pub instructions: Option<String>,
     /// Claude's `--autocompact` token count. Other runtimes get none.
     pub autocompact: Option<String>,
+    /// The thread's Kiro agent and effort; empty for other models.
+    pub kiro_selection: bruhs_models::agent_extensions::KiroSelection,
 }
 
 #[derive(Clone)]
@@ -229,6 +231,7 @@ pub(super) struct Live {
     pub(crate) follow_up_steer: bool,
     pub(crate) context: context_meter::Menu,
     pub(crate) export: export::Panel,
+    pub(crate) kiro: crate::model_picker::kiro::Agents,
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -342,6 +345,7 @@ pub fn desktop_with_files(
     }
     live.context.api_key = services.claude_api_key;
     live.export.host = services.export;
+    live.kiro.host.clone_from(&services.runtime_models);
     if let Some(dir) = data_dir {
         sidebar = match &services.live_store {
             Some(path) => recovery::open_store(sidebar, dir, path)?,
@@ -521,6 +525,7 @@ pub(crate) fn build(
         follow_up_steer: false,
         context: Default::default(),
         export: Default::default(),
+        kiro: Default::default(),
     });
     sidebar.compact_detail = true;
     sidebar
@@ -704,6 +709,7 @@ impl Live {
             effort: role.effort,
             instructions: role.instructions,
             autocompact: role.autocompact,
+            kiro_selection: role.kiro,
             fresh_session: route.fresh,
             project_scoped: thread.project.is_some(),
             project_path: self

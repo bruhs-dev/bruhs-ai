@@ -17,6 +17,15 @@ pub trait RuntimeModelHost: Send + Sync {
     /// The models `provider` reports for `project`. ACP reports the choices of
     /// its instances that `project` turns on.
     fn list(&self, provider: AgentProvider, project: &Path) -> RuntimeModels;
+    /// The agents ACP `instance` offers when it runs Kiro, from its saved
+    /// session template. Runs on the UI thread, so read only local files.
+    fn kiro_agents(&self, _instance: &str) -> Option<bruhs_models::agent_extensions::KiroAgents> {
+        None
+    }
+    /// The colour each ACP instance shows beside its name, by instance id.
+    fn accents(&self) -> std::collections::HashMap<String, u32> {
+        std::collections::HashMap::new()
+    }
 }
 
 pub(super) type Host = Arc<dyn RuntimeModelHost>;
@@ -85,9 +94,16 @@ pub(super) type Availability = Result<Arc<HashSet<AgentProvider>>, Arc<io::Error
 pub(super) struct Runtimes {
     availability: Option<Availability>,
     listings: Vec<Listing>,
+    pub(super) accents: super::marks::Accents,
 }
 
 impl Runtimes {
+    pub(super) fn recolour(&mut self, accents: super::marks::Accents) -> bool {
+        let changed = *self.accents != *accents;
+        self.accents = accents;
+        changed
+    }
+
     pub(super) fn available(
         &mut self,
         availability: Availability,
@@ -100,10 +116,10 @@ impl Runtimes {
                 let host = host.clone();
                 let path = path.to_owned();
                 cx.latest(key(provider), move || {
-                    Action::Model(Event::Runtime(
-                        provider,
-                        Arc::new(host.list(provider, Path::new(&path))),
-                    ))
+                    let listing = Arc::new(host.list(provider, Path::new(&path)));
+                    let accents =
+                        (provider == AgentProvider::Acp).then(|| Arc::new(host.accents()));
+                    Action::Model(Event::Runtime(provider, listing, accents))
                 });
             }
         }
@@ -164,6 +180,7 @@ pub(crate) fn extend_catalog(
             .map(|p| (p, host.list(p, project)))
             .collect(),
         availability: Some(Ok(Arc::new(disabled))),
+        accents: Arc::default(),
     };
     let none = HashSet::new();
     let external: Vec<_> = runtimes

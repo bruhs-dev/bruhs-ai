@@ -12,8 +12,13 @@ impl Sidebar {
         let budget = pane_width - f64::from(reserved + 22 + 26);
         let compact_chips =
             cfg!(target_os = "macos") && height == 32 && (146.0..210.).contains(&budget);
+        let kiro = self
+            .live
+            .as_ref()
+            .and_then(|live| live.kiro.shown_effort(selection));
         let effort = selection
             .effort()
+            .or(kiro)
             .filter(|label| budget >= 210. || (compact_chips && label.chars().count() <= 5));
         let width = if compact_chips && effort.is_some() {
             78
@@ -30,9 +35,13 @@ impl Sidebar {
         let mut text = appearance::theme().secondary;
         text.foreground = Some(appearance::composer().action);
         let provider = AgentProvider::for_model(&selection.id);
-        let original = cfg!(target_os = "macos") && provider == AgentProvider::Claude;
-        let mark = match provider {
-            AgentProvider::Claude => appearance::claude_mark_in_link_color(),
+        let accent = marks::acp_instance(&selection.id)
+            .and_then(|instance| self.models.accents.get(instance).copied());
+        let original =
+            (cfg!(target_os = "macos") && provider == AgentProvider::Claude) || accent.is_some();
+        let mark = match (accent, provider) {
+            (Some(color), _) => marks::provider(provider, Some(color), 16).bytes(),
+            (None, AgentProvider::Claude) => appearance::claude_mark_in_link_color(),
             _ => provider_mark(provider).bytes,
         };
         let caption = if width == 78 && !compact_chips {
@@ -64,6 +73,7 @@ impl Sidebar {
             .control_style(ControlStyle {
                 text,
                 svg: Some(mark),
+                svg_size: accent.map(|_| 12),
                 preserve_svg_color: original,
                 icon_only,
                 accessibility_label: Some(format!("Change model, {title}")),
@@ -88,7 +98,11 @@ impl Sidebar {
     }
 }
 
-const RAIL_WIDTH: u16 = 132;
+const RAIL_WIDTH: u16 = if cfg!(any(target_os = "macos", target_os = "ios")) {
+    45
+} else {
+    132
+};
 
 impl Models {
     pub(crate) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {

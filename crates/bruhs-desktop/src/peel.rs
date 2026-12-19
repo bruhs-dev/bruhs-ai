@@ -357,7 +357,7 @@ fn desktop_with_preferences(
     services = services.with_task_threads(task_threads::Host {
         runtime: runtime.clone(),
     });
-    services = services.with_setup(account::Setup);
+    services = services.with_setup(account::Setup(runtime.clone()));
     services = services.with_media(media::Host);
     services = services.with_claude_api_key(bruhs_core::claude_uses_api_key());
     services = services.with_quota(quota::Host {
@@ -482,6 +482,7 @@ fn agent_turn(request: Request) -> Result<AgentTurn, bruhs_models::ids::IdError>
         .instructions(request.instructions)
         .resume(request.session);
         turn.model_options = request.model_options;
+        turn.kiro_selection = request.kiro_selection;
         if request.fresh_session {
             turn.fresh()
         } else {
@@ -556,6 +557,7 @@ fn peel_turns_run_on_the_runtime_that_owns_each_request_model() {
         effort: None,
         instructions: None,
         autocompact: None,
+        kiro_selection: Default::default(),
     };
     for (model, provider) in [
         ("codex/fixture", AgentProvider::Codex),
@@ -579,7 +581,7 @@ fn peel_turns_run_on_the_runtime_that_owns_each_request_model() {
 }
 
 #[test]
-fn peel_turns_carry_role_instructions_effort_and_claude_autocompact() {
+fn peel_turns_carry_role_instructions_effort_kiro_choices_and_claude_autocompact() {
     let turn = agent_turn(Request {
         model: "claude/test".into(),
         project_path: Some("/project".into()),
@@ -588,9 +590,15 @@ fn peel_turns_carry_role_instructions_effort_and_claude_autocompact() {
         effort: Some("high".into()),
         instructions: Some("  Write plainly.  ".into()),
         autocompact: Some("150000".into()),
+        kiro_selection: bruhs_models::agent_extensions::KiroSelection {
+            agent: Some("planner".into()),
+            effort: Some("max".into()),
+        },
         ..Request::default()
     })
     .unwrap();
+    assert_eq!(turn.kiro_selection.agent.as_deref(), Some("planner"));
+    assert_eq!(turn.kiro_selection.effort.as_deref(), Some("max"));
     assert_eq!(turn.effort.as_deref(), Some("high"));
     assert_eq!(turn.instructions.as_deref(), Some("Write plainly."));
     assert_eq!(turn.autocompact.as_deref(), Some("150000"));
@@ -605,6 +613,7 @@ fn peel_turns_carry_role_instructions_effort_and_claude_autocompact() {
         (plain.effort, plain.instructions, plain.autocompact),
         (None, None, None)
     );
+    assert!(plain.kiro_selection.is_empty());
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

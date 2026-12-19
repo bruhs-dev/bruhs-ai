@@ -5,7 +5,7 @@ pub(super) fn take_work<M: App>(ui: &mut Session<M>) -> Vec<Request<M::Action>> 
     let (trust, rest): (Vec<_>, Vec<_>) = ui.take_requests().into_iter().partition(|read| {
         matches!(
             read.key(),
-            Some("workspace-trust" | "worktree-repo-defaults")
+            Some("workspace-trust" | "worktree-repo-defaults" | "setup-ready-agents")
         )
     });
     for read in trust {
