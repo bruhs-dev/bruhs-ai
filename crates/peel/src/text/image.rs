@@ -59,16 +59,16 @@ impl DocumentImage {
         let Ok(index) = usize::try_from(self.0) else {
             return;
         };
-        let mut images = registry();
-        let Some(slot) = images.get_mut(index) else {
-            return;
-        };
-        if let Some(entry) = slot.as_mut() {
+        let freed = registry().get_mut(index).and_then(|slot| {
+            let entry = slot.as_mut()?;
             entry.owners -= 1;
             if entry.owners == 0 {
-                *slot = None;
+                slot.take()
+            } else {
+                None
             }
-        }
+        });
+        drop(freed);
     }
 
     /// A stable number for hosts that key caches or attributes by image.

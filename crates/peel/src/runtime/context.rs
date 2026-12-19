@@ -51,7 +51,7 @@ impl<A> Context<A> {
     #[must_use]
     pub fn save_file(
         &mut self,
-        name: &'static str,
+        name: impl Into<String>,
         respond: impl FnOnce(FileSelection) -> A + Send + 'static,
     ) -> bool {
         if !cfg!(any(
@@ -63,7 +63,7 @@ impl<A> Context<A> {
             return false;
         }
         if let Some(prompt) = &mut self.file_prompt {
-            prompt.suggested_name = Some(name);
+            prompt.suggested_name = Some(name.into());
         }
         true
     }

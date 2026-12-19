@@ -4,12 +4,21 @@ use super::mac::{
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
 use objc2_app_kit::{NSEventModifierFlags, NSTextField, NSWindow};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static EXTERNAL: AtomicUsize = AtomicUsize::new(0);
 
 struct Host;
 
 impl bruhs_peel::MediaHost for Host {
     fn image(&self, src: &str, _: Option<&str>) -> Result<Vec<u8>, String> {
         assert_eq!(src, "chart.png");
+        Ok(include_bytes!("../../assets/camera@3x.png").to_vec())
+    }
+
+    fn external_image(&self, src: &str) -> Result<Vec<u8>, String> {
+        assert_eq!(src, "https://example.invalid/remote.png");
+        EXTERNAL.fetch_add(1, Ordering::SeqCst);
         Ok(include_bytes!("../../assets/camera@3x.png").to_vec())
     }
 }
@@ -34,6 +43,46 @@ fn image(step: usize, directory: PathBuf) {
         return after(step, move |step| image(step, directory));
     }
     let window = test_window();
+    assert_eq!(EXTERNAL.load(Ordering::SeqCst), 0);
+    super::mac::press_text(&window, "reply", "Source · Remote chart");
+    after(0, move |step| consent(step, 0, directory));
+}
+
+fn consent(step: usize, stage: u8, directory: PathBuf) {
+    use super::mac::press_text;
+    use objc2_app_kit::NSTextView;
+    let window = test_window();
+    let text = control(&window, "reply")
+        .downcast::<NSTextView>()
+        .expect("transcript")
+        .string()
+        .to_string();
+    let ready = match stage {
+        0 => {
+            text.contains("Preview\nhttps://example.invalid/remote.png")
+                && !text.contains("Load external media")
+        }
+        1 => text.contains("Load external media"),
+        _ => text.matches("Download").count() == 2 && !text.contains("Load external media"),
+    };
+    if !ready {
+        assert!(step < 180, "unexpected media stage {stage}: {text}");
+        return after(step, move |step| consent(step, stage, directory));
+    }
+    if stage < 2 {
+        assert_eq!(EXTERNAL.load(Ordering::SeqCst), 0);
+        press_text(
+            &window,
+            "reply",
+            if stage == 0 {
+                "Preview · Remote chart"
+            } else {
+                "Load external media · Remote chart"
+            },
+        );
+        return after(0, move |step| consent(step, stage + 1, directory));
+    }
+    assert_eq!(EXTERNAL.load(Ordering::SeqCst), 1);
     assert!(window.makeFirstResponder(None));
     save_window(&window, &directory.join("inline-image.png"));
     assert!(find_control(&window, "thread-find").is_none());
@@ -127,7 +176,7 @@ pub fn run(directory: PathBuf, attachments: bool) -> std::io::Result<()> {
             "project_path": project, "model_id": "claude-sonnet-4-6",
             "updated_at_ms": now, "messages": [
                 {"role": "user", "content": "Chart the cargo build times."},
-                {"role": "assistant", "content": "Here is the chart.\n\n![Build chart](chart.png)\n\nRun cargo build, then cargo test."}
+                {"role": "assistant", "content": "Here is the chart.\n\n![Build chart](chart.png)\n\nRun cargo build, then cargo test.\n\n![Remote chart](https://example.invalid/remote.png)"}
             ]
         }]
     });

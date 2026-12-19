@@ -357,7 +357,7 @@ pub type FileSelection = std::io::Result<Vec<std::path::PathBuf>>;
 pub const FOLDER_PICKER: bool = cfg!(any(target_os = "macos", target_os = "linux"));
 
 pub struct FilePrompt<A> {
-    pub suggested_name: Option<&'static str>,
+    pub suggested_name: Option<String>,
     pub title: &'static str,
     /// Choose one folder instead of files.
     pub folder: bool,

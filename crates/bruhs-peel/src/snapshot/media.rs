@@ -31,6 +31,19 @@ impl crate::chat::DesktopServices {
     }
 }
 
+const SAVE: peel::Key = "response-image-save";
+
+fn download_name(src: &str) -> String {
+    use bruhs_models::logic::attachments::{kind_for_name, safe_upload_filename, FileKind};
+    let path = src.split(['?', '#']).next().unwrap_or_default();
+    let name = safe_upload_filename(path);
+    if name.len() <= 160 && kind_for_name(&name) == FileKind::Image {
+        name
+    } else {
+        "image".into()
+    }
+}
+
 const BOX: u16 = 360;
 const GAP: u16 = 8;
 const LOADS: peel::Key = "response-media";
@@ -64,6 +77,7 @@ pub(super) struct Card {
     owner: Weak<super::StoredMessage>,
     source: Arc<Source>,
     show_source: bool,
+    save_error: Option<String>,
     picture: Picture,
 }
 
@@ -71,6 +85,9 @@ pub(super) struct Card {
 pub(crate) enum ImageAction {
     Load(Arc<Source>),
     Source(Arc<Source>),
+    Download(Arc<Source>),
+    Destination(Arc<Source>, Result<Vec<std::path::PathBuf>, String>),
+    Saved(Arc<Source>, Result<(), String>),
 }
 
 pub(super) type Gallery = BTreeMap<Position, Card>;
@@ -148,6 +165,7 @@ impl History {
                             project: self.project_path().to_owned(),
                         }),
                         show_source: false,
+                        save_error: None,
                         picture: if media_is_remote(&media.src) {
                             Picture::Blocked
                         } else {
@@ -218,6 +236,18 @@ impl Card {
             },
             ImageAction::Source(self.source.clone()),
         );
+        if matches!(self.picture, Picture::Shown(_)) {
+            buffer.push_styled("  ", note);
+            link(
+                buffer,
+                "Download",
+                ImageAction::Download(self.source.clone()),
+            );
+        }
+        if let Some(error) = &self.save_error {
+            buffer.push_styled("\n", note);
+            buffer.push_styled(error, note);
+        }
         buffer.push_styled("\n", note);
         if self.show_source {
             buffer.push_styled(&media.src, prose.body);
@@ -274,23 +304,77 @@ impl Sidebar {
         };
         let history = &mut thread.reply;
         history.prune_pictures();
-        let cards = history.pictures.get_mut();
+        let source = match &event {
+            ImageAction::Source(source)
+            | ImageAction::Load(source)
+            | ImageAction::Download(source)
+            | ImageAction::Destination(source, _)
+            | ImageAction::Saved(source, _) => source,
+        };
+        let Some(card) = active(history.pictures.get_mut(), source) else {
+            return;
+        };
         match event {
-            ImageAction::Source(source) => {
-                let Some(card) = active(cards, &source) else {
+            ImageAction::Download(source) => {
+                if !matches!(card.picture, Picture::Shown(_)) {
                     return;
-                };
-                card.show_source = !card.show_source;
+                }
+                let name = download_name(&source.src);
+                if cx.save_file(name, move |paths| {
+                    crate::Action::Image(ImageAction::Destination(
+                        source,
+                        paths.map_err(|e| e.to_string()),
+                    ))
+                }) {
+                    if card.save_error.take().is_none() {
+                        return;
+                    }
+                } else {
+                    card.save_error = Some("The save dialog is unavailable.".into());
+                }
             }
-            ImageAction::Load(source) => {
-                let Some(card) = active(cards, &source) else {
+            ImageAction::Destination(source, paths) => {
+                let Picture::Shown(image) = &card.picture else {
                     return;
                 };
+                let Some(bytes) = image.bytes() else { return };
+                card.save_error = Some(match paths {
+                    Ok(mut paths) => {
+                        let Some(path) = paths.pop() else { return };
+                        if cx.submit(SAVE, move || {
+                            let result = crate::workspace_copy::install(&path, &bytes, false)
+                                .map_err(|error| error.to_string());
+                            crate::Action::Image(ImageAction::Saved(source, result))
+                        }) {
+                            return;
+                        }
+                        "Another image is being saved.".into()
+                    }
+                    Err(error) => error,
+                });
+            }
+            ImageAction::Saved(_, result) => match result {
+                Ok(()) => {
+                    cx.announce("Image saved.");
+                    if card.save_error.take().is_none() {
+                        return;
+                    }
+                }
+                Err(error) => card.save_error = Some(format!("Could not save image: {error}")),
+            },
+            ImageAction::Source(_) => {
+                card.show_source = !card.show_source;
+                card.save_error = None;
+            }
+            ImageAction::Load(_) => {
                 if card.show_source || !matches!(card.picture, Picture::Blocked) {
                     return;
                 }
                 card.picture = Picture::Wanted;
             }
+        }
+        if let Some(error) = &card.save_error {
+            cx.announce(error);
         }
         history.invalidate();
         self.reconcile_pictures(cx);

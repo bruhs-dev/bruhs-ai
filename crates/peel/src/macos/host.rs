@@ -830,7 +830,7 @@ impl<M: App> Host<M> {
             self.open_row_menu(key, id);
         }
         if let Some(prompt) = self.ui.take_file_prompt() {
-            let (panel, open) = if let Some(name) = prompt.suggested_name {
+            let (panel, open) = if let Some(name) = prompt.suggested_name.as_deref() {
                 let panel = NSSavePanel::savePanel(self.window.mtm());
                 panel.setNameFieldStringValue(&NSString::from_str(name));
                 (panel, None)

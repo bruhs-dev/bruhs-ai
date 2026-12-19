@@ -538,7 +538,7 @@ impl<M: App> Host<M> {
                     Some(prompt.title),
                     Some("Cancel"),
                 );
-                if let Some(name) = prompt.suggested_name {
+                if let Some(name) = prompt.suggested_name.as_deref() {
                     dialog.set_current_name(name);
                     dialog.set_do_overwrite_confirmation(true);
                 } else {

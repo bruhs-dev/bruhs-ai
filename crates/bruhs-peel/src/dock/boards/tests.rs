@@ -366,7 +366,10 @@ fn file_dialog_roundtrip_creates_a_private_copy_only_after_confirmation() {
     let path = root.path().join("copy.bruhs-board.json");
     command(&mut ui, Op::ExportJson);
     let prompt = ui.take_file_prompt().unwrap();
-    assert_eq!(prompt.suggested_name, Some("whiteboard.bruhs-board.json"));
+    assert_eq!(
+        prompt.suggested_name.as_deref(),
+        Some("whiteboard.bruhs-board.json")
+    );
     assert!(ui.complete(prompt.finish(Ok(vec![path.clone()])).unwrap()));
     finish(&mut ui);
     assert!(path.is_file());

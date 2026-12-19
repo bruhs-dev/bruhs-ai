@@ -802,7 +802,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
             }
             let prompt = host.borrow_mut().session.take_file_prompt();
             if let Some(prompt) = prompt {
-                let paths = choose_files(window, prompt.title, prompt.suggested_name);
+                let paths = choose_files(window, prompt.title, prompt.suggested_name.as_deref());
                 if let Some(result) = prompt.finish(paths) {
                     host.borrow_mut().session.complete(result);
                     send(Event::Local);

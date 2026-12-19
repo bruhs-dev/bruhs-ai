@@ -340,3 +340,58 @@ fn approving_one_preview_does_not_approve_other_images_or_reopened_threads() {
         vec![("https://example.com/chart.png".into(), None)]
     );
 }
+
+#[test]
+fn image_download_uses_the_displayed_bytes_and_the_native_destination() {
+    let (mut ui, asked) = session(Ok(b"original chart".to_vec()));
+    assert_eq!(load(&mut ui), 1);
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let target = dir.path().join("selected.png");
+    for chosen in [vec![], vec![target.clone()]] {
+        let action = image_link(&ui, "Download · Sales chart");
+        assert!(ui.input("reply", Input::Open(action)));
+        let prompt = ui.take_file_prompt().unwrap();
+        assert_eq!(prompt.suggested_name.as_deref(), Some("chart.png"));
+        let cancelled = chosen.is_empty();
+        assert!(ui.complete(prompt.finish(Ok(chosen)).unwrap()));
+        let mut saves = 0;
+        for request in ui.take_requests() {
+            if request.key() == Some(SAVE) {
+                saves += 1;
+                assert!(ui.complete(request.run().unwrap()));
+            }
+        }
+        assert_eq!(saves, usize::from(!cancelled));
+        assert_eq!(target.exists(), !cancelled);
+    }
+    assert_eq!(std::fs::read(target).unwrap(), b"original chart");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert_eq!(
+        download_name("https://example.com/path/chart.png?token=unused#extra"),
+        "chart.png"
+    );
+    assert_eq!(
+        download_name("https://example.com/trick.png.command"),
+        "image"
+    );
+}
+
+#[test]
+fn a_late_save_dialog_cannot_write_another_threads_image() {
+    let (mut ui, _) = two_threads(Ok(b"one chart".to_vec()));
+    assert_eq!(load(&mut ui), 1);
+    let action = image_link(&ui, "Download · Sales chart");
+    assert!(ui.input("reply", Input::Open(action)));
+    let prompt = ui.take_file_prompt().unwrap();
+    assert!(ui.input("threads", Input::Open(1)));
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("stale.png");
+    if let Some(response) = prompt.finish(Ok(vec![path.clone()])) {
+        ui.complete(response);
+    }
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|r| r.key() != Some(SAVE)));
+    assert!(!path.exists());
+}

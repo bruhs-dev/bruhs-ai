@@ -36,7 +36,7 @@ fn name(ui: &Session<Sidebar>, key: &str) -> Option<String> {
 fn save(ui: &mut Session<Sidebar>, chosen: peel::FileSelection) {
     assert!(ui.input("export-save", Input::Activate));
     let prompt = ui.take_file_prompt().expect("save panel");
-    assert_eq!(prompt.suggested_name, Some("response.zip"));
+    assert_eq!(prompt.suggested_name.as_deref(), Some("response.zip"));
     assert!(ui.complete(prompt.finish(chosen).unwrap()));
     for request in ui.take_requests() {
         if request.key() == Some("export-save-work") {
