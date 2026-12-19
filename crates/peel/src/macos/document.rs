@@ -156,8 +156,8 @@ impl Document {
         }
     }
 
-    pub fn set_reveals(&self, reveals: &std::rc::Rc<[crate::HoverReveal]>) {
-        super::reveal::set(&self.view, reveals);
+    pub fn set_reveals(&self, reveals: &std::rc::Rc<[crate::HoverReveal]>, edited: Option<usize>) {
+        super::reveal::set(&self.view, reveals, edited);
     }
 
     fn line_y(&self, at: usize) -> Option<f64> {
@@ -263,7 +263,7 @@ impl Document {
         theme: Option<Theme>,
         style: Option<&ControlStyle>,
         frame: NSRect,
-    ) {
+    ) -> Option<usize> {
         self.view.setAccessibilityLabel(Some(name));
         let mut shown = self.shown.borrow_mut();
         let text: &NSText = &self.view;
@@ -295,7 +295,7 @@ impl Document {
             && (delta.is_none() || !links.iter().cloned().eq(anchors.clone()));
         if unchanged && !resize && !relink {
             self.reveal(next, style, false);
-            return;
+            return None;
         }
         let previous = shown.as_ref().filter(|prev| next.same_document(prev));
         let visible = self.scroll.documentVisibleRect();
@@ -352,6 +352,7 @@ impl Document {
         }
         let mut selected = selection;
         let mut restore = anchor;
+        let edited = (!unchanged).then(|| delta.map_or(0, |(_, units)| units));
         if !unchanged || height_changed || relink {
             if let Some(gutter) = self.gutter.take() {
                 gutter.removeFromSuperview();
@@ -473,5 +474,6 @@ impl Document {
         }
         self.reveal(next, style, !unchanged);
         *shown = Some(next.clone());
+        edited
     }
 }

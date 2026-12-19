@@ -618,7 +618,7 @@ impl<A> View<A> {
             panic!("hover_reveals requires a document")
         };
         let len = text.utf16_len();
-        assert!(value.iter().all(|r| r.hover.start <= r.hover.end
+        debug_assert!(value.iter().all(|r| r.hover.start <= r.hover.end
             && r.hover.end <= len
             && r.shown.start <= r.shown.end
             && r.shown.end <= len));

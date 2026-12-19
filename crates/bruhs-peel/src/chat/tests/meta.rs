@@ -89,7 +89,7 @@ fn a_settled_reply_ends_with_gpui_meta_hidden_until_its_turn_is_hovered() {
     let text = text.as_str();
     let meta = text.lines().last().expect("meta line");
     assert!(
-        meta.starts_with("Cite in composer  Copy  codex/test  42s  1.2k in, 56k out  "),
+        meta.starts_with("Cite in composer  Copy  codex/test 42s 1.2k in, 56k out "),
         "{meta:?}"
     );
     let names: Vec<_> = actions.iter().map(|(name, _)| name.as_str()).collect();
@@ -230,4 +230,28 @@ fn the_context_ring_reads_the_latest_reply_with_usage_and_keeps_its_window() {
         ui.node("context-ring").map(|n| n.control.name()),
         Some("Context window, 85%, 170k of 200k")
     );
+}
+
+#[test]
+fn copying_in_another_thread_clears_the_first_threads_copied_label() {
+    let (mut ui, log) = window();
+    ui.set_clipboard_writer(|_| true);
+    send(&mut ui, "First question");
+    finish(&mut ui, &log, 0, "First answer", usage(1, 2, None));
+    let first = ui.model().threads[&ui.model().current].key;
+    assert!(open(&mut ui, "Copy response"));
+    assert!(reply(&ui).text().contains("Cite in composer  Copied  "));
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    send(&mut ui, "Second question");
+    finish(&mut ui, &log, 1, "Second answer", usage(1, 2, None));
+    assert!(open(&mut ui, "Copy response"));
+    assert!(reply(&ui).text().contains("Cite in composer  Copied  "));
+    assert!(ui.input("threads", Input::Open(first)));
+    assert_eq!(ui.model().threads[&ui.model().current].key, first);
+    let text = reply(&ui).text();
+    assert!(text.contains("First answer"), "{text:?}");
+    assert!(text.contains("Cite in composer  Copy  "), "{text:?}");
+    assert!(!text.contains("Copied"), "{text:?}");
 }

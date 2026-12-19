@@ -20,7 +20,21 @@ fn address(view: &NSTextView) -> usize {
     std::ptr::from_ref(view).addr()
 }
 
-pub(super) fn set(view: &NSTextView, reveals: &Rc<[HoverReveal]>) {
+fn repaint_from(
+    before: Option<(&Rc<[HoverReveal]>, Option<usize>)>,
+    reveals: &Rc<[HoverReveal]>,
+    active: Option<usize>,
+    edited: Option<usize>,
+) -> Option<usize> {
+    match before {
+        Some((old, was)) if was == active && (Rc::ptr_eq(old, reveals) || **old == **reveals) => {
+            edited
+        }
+        _ => Some(0),
+    }
+}
+
+pub(super) fn set(view: &NSTextView, reveals: &Rc<[HoverReveal]>, edited: Option<usize>) {
     let key = address(view);
     let known = STATES.with_borrow(|states| states.iter().any(|s| s.view == key));
     if reveals.is_empty() && !known {
@@ -30,19 +44,29 @@ pub(super) fn set(view: &NSTextView, reveals: &Rc<[HoverReveal]>) {
         track(view);
     }
     let active = hovered_reveal(reveals, pointer(view).and_then(|at| char_at(view, at)));
-    STATES.with_borrow_mut(|states| {
+    let from = STATES.with_borrow_mut(|states| {
         if let Some(state) = states.iter_mut().find(|s| s.view == key) {
+            let from = repaint_from(
+                Some((&state.reveals, state.active)),
+                reveals,
+                active,
+                edited,
+            );
             state.reveals = reveals.clone();
             state.active = active;
+            from
         } else {
             states.push(State {
                 view: key,
                 reveals: reveals.clone(),
                 active,
             });
+            Some(0)
         }
     });
-    paint(view, reveals, active);
+    if let Some(from) = from {
+        paint(view, reveals, active, from);
+    }
 }
 
 pub(super) fn moved(view: &NSTextView, at: Option<NSPoint>) {
@@ -63,7 +87,7 @@ pub(super) fn moved(view: &NSTextView, at: Option<NSPoint>) {
             .is_some_and(|s| std::mem::replace(&mut s.active, active) != active)
     });
     if changed {
-        paint(view, &reveals, active);
+        paint(view, &reveals, active, 0);
     }
 }
 
@@ -122,18 +146,21 @@ fn char_at(view: &NSTextView, at: NSPoint) -> Option<usize> {
     within.then(|| layout.characterIndexForGlyphAtIndex(glyph))
 }
 
-fn paint(view: &NSTextView, reveals: &[HoverReveal], active: Option<usize>) {
+fn paint(view: &NSTextView, reveals: &[HoverReveal], active: Option<usize>, from: usize) {
     // SAFETY: The attached view owns its layout manager on the main thread.
     let Some(layout) = (unsafe { view.layoutManager() }) else {
         return;
     };
     let length = view.string().length();
+    if from >= length {
+        return;
+    }
     // SAFETY: AppKit exports this attribute name for the process lifetime.
     let key = unsafe { objc2_app_kit::NSForegroundColorAttributeName };
-    layout.removeTemporaryAttribute_forCharacterRange(key, NSRange::new(0, length));
+    layout.removeTemporaryAttribute_forCharacterRange(key, NSRange::new(from, length - from));
     let clear: Retained<NSColor> = NSColor::clearColor();
     for (index, reveal) in reveals.iter().enumerate() {
-        let range = &reveal.shown;
+        let range = reveal.shown.start.max(from)..reveal.shown.end;
         if Some(index) == active || range.is_empty() || range.end > length {
             continue;
         }
@@ -146,5 +173,51 @@ fn paint(view: &NSTextView, reveals: &[HoverReveal], active: Option<usize>) {
                 NSRange::new(range.start, range.len()),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reveals(shown: &[(usize, usize)]) -> Rc<[HoverReveal]> {
+        shown
+            .iter()
+            .map(|&(start, end)| HoverReveal {
+                hover: 0..end,
+                shown: start..end,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_unchanged_sync_skips_the_repaint_and_an_append_repaints_only_its_tail() {
+        let old = reveals(&[(7, 16)]);
+        let same = reveals(&[(7, 16)]);
+        assert_eq!(repaint_from(Some((&old, None)), &old, None, None), None);
+        assert_eq!(repaint_from(Some((&old, None)), &same, None, None), None);
+        assert_eq!(
+            repaint_from(Some((&old, None)), &same, None, Some(17)),
+            Some(17)
+        );
+        assert_eq!(
+            repaint_from(Some((&old, None)), &same, None, Some(0)),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn new_reveals_a_new_hover_or_a_first_sync_repaint_the_whole_text() {
+        let old = reveals(&[(7, 16)]);
+        assert_eq!(repaint_from(None, &old, None, None), Some(0));
+        assert_eq!(
+            repaint_from(Some((&old, None)), &old, Some(0), None),
+            Some(0)
+        );
+        let more = reveals(&[(7, 16), (25, 30)]);
+        assert_eq!(
+            repaint_from(Some((&old, None)), &more, None, Some(17)),
+            Some(0)
+        );
     }
 }

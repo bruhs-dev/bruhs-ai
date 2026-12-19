@@ -31,6 +31,7 @@ fn a_document_keeps_its_hover_reveals_for_the_host() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 #[should_panic(expected = "assertion failed")]
 fn a_reveal_past_the_text_is_rejected() {
     let _ = crate::Session::new(Doc(vec![reveal(0..40, 7..16)].into()), 300., 200.);

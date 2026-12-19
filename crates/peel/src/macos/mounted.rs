@@ -374,7 +374,7 @@ impl Mounted {
             },
         ) = (&self.widget, &node.control)
         {
-            d.sync(
+            let edited = d.sync(
                 &NSString::from_str(node.control.name()),
                 text,
                 actions,
@@ -382,7 +382,7 @@ impl Mounted {
                 style.as_deref(),
                 frame,
             );
-            d.set_reveals(reveals);
+            d.set_reveals(reveals, edited);
             return;
         }
         #[cfg(feature = "webview")]

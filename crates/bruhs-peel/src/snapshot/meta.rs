@@ -88,9 +88,9 @@ impl History {
         }));
         let start = buffer.snapshot().utf16_len();
         let mut first = true;
-        let mut item = |buffer: &mut TextBuffer, text: &str, style: TextStyle| {
+        let mut item = |buffer: &mut TextBuffer, text: &str, style: TextStyle, gap: &str| {
             if !first {
-                buffer.push_styled("  ", muted);
+                buffer.push_styled(gap, muted);
             }
             first = false;
             let at = buffer.snapshot().utf16_len();
@@ -102,7 +102,7 @@ impl History {
                 foreground: Some(Rgb::from_hex(prose.palette.accent[3])),
                 ..muted
             };
-            let range = item(buffer, "Cite in composer", cite);
+            let range = item(buffer, "Cite in composer", cite, "  ");
             actions.push(TextAction::new(
                 range,
                 "Cite in composer",
@@ -123,15 +123,15 @@ impl History {
             } else {
                 ("Copy", muted)
             };
-            let range = item(buffer, title, style);
+            let range = item(buffer, title, style, "  ");
             actions.push(TextAction::new(
                 range,
                 if copied { "Copied" } else { "Copy response" },
                 crate::Action::Meta(MetaEvent::Copy(index)),
             ));
         }
-        for detail in meta_details(message) {
-            item(buffer, &detail, muted);
+        for (at, detail) in meta_details(message).iter().enumerate() {
+            item(buffer, detail, muted, if at == 0 { "  " } else { " " });
         }
         let end = buffer.snapshot().utf16_len();
         HoverReveal {
@@ -248,11 +248,14 @@ impl Sidebar {
                     .quotable(index)
                     .is_some_and(|text| cx.copy_text(text));
                 if copied {
-                    thread.reply.show_copied(Some(index));
+                    let key = thread.key;
+                    for other in self.threads.values_mut() {
+                        other.reply.show_copied((other.key == key).then_some(index));
+                    }
                     cx.after(
                         "copy-response",
                         COPIED_VISIBLE,
-                        crate::Action::Meta(MetaEvent::Copied(thread.key, index)),
+                        crate::Action::Meta(MetaEvent::Copied(key, index)),
                     );
                 }
             }
