@@ -107,7 +107,11 @@ fn check(directory: &std::path::Path, threads_listed: isize) {
         false,
     );
     send_key(&window, "\u{f701}", 125, NSEventModifierFlags::Function);
-    assert_eq!(table.selectedRow(), snoozed, "arrows land on a header");
+    assert_eq!(table.selectedRow(), snoozed + 1, "arrows skip headers");
+    send_key(&window, "\u{f700}", 126, NSEventModifierFlags::Function);
+    assert_eq!(table.selectedRow(), snoozed - 1, "arrows skip headers");
+    send_key(&window, "\t", 48, NSEventModifierFlags::empty());
+    assert_eq!(table.selectedRow(), snoozed, "Tab reaches the next header");
     send_key(&window, "\r", 36, NSEventModifierFlags::empty());
     assert!(!expanded(&table, "Snoozed"), "Return closes the shelf");
     let (snoozed, _) = header(&table, "Snoozed").expect("Snoozed header");
@@ -121,7 +125,7 @@ fn check(directory: &std::path::Path, threads_listed: isize) {
         NSAccessibility::accessibilityLabel(&*table).as_deref(),
         Some(&*table_name)
     );
-    println!("AppKit shelf headers fold, hover, take keyboard focus and expose expanded buttons");
+    println!("AppKit shelf headers fold, hover, take Tab focus, are skipped by arrows and expose expanded buttons");
 }
 
 pub fn run(directory: std::path::PathBuf, workspace: &std::path::Path) -> std::io::Result<()> {
