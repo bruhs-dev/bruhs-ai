@@ -45,29 +45,6 @@ fn decorated(image: DocumentImage) -> TextBuffer {
 }
 
 #[test]
-fn preflight_rejects_external_sources_truncated_headers_and_excessive_pixel_counts() {
-    assert_eq!(dimensions(b"https://invalid.example/test.jpg"), None);
-    assert_eq!(
-        dimensions(br#"<svg><image href="file:///C:/image.png"/></svg>"#),
-        None
-    );
-    let mut bytes = png();
-    assert_eq!(dimensions(&bytes), Some((8, 4)));
-    assert_eq!(dimensions(&bytes[..23]), None);
-    for (w, h) in [(0u32, 5u32), (8193, 1), (8192, 2049), (u32::MAX, u32::MAX)] {
-        bytes[16..20].copy_from_slice(&w.to_be_bytes());
-        bytes[20..24].copy_from_slice(&h.to_be_bytes());
-        assert_eq!(dimensions(&bytes), None);
-    }
-    let jpeg = [
-        0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc2, 0, 7, 8, 1, 2, 3, 4,
-    ];
-    assert_eq!(dimensions(&jpeg), Some((772, 258)));
-    assert_eq!(dimensions(&jpeg[..16]), None);
-    assert_eq!(dimensions(&[0xff, 0xd8, 0xff, 0xe0, 0, 1]), None);
-}
-
-#[test]
 fn a_split_caption_and_its_styled_line_break_have_one_utf16_anchor() {
     let image = DocumentImage::new(Arc::from(&b"split picture"[..])).unwrap();
     let mut text = decorated(image);

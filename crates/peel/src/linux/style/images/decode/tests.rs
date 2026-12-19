@@ -8,35 +8,11 @@ fn encoded(kind: &str, width: i32, height: i32) -> Vec<u8> {
 }
 
 #[test]
-fn raster_headers_reject_external_sources_and_oversized_or_incomplete_data() {
-    for bad in [
-        &b"https://example.org/a.png"[..],
-        b"/tmp/example.jpg",
-        br#"<svg><image href="file:///foo.png"/></svg>"#,
-        b"\xff\xd8\xff\xe0\0\x01",
-        b"\xff\xd8\xff\xe0\0\xff\xff\xc0",
-        b"\xff\xd8\xff\xc0\0\x07\x08\xff\xff\x01\x00",
-    ] {
-        assert_eq!(format(bad), None);
-    }
-    let mut png = encoded("png", 2, 2);
-    for (width, height) in [
-        (0, 1),
-        (MAX_SIDE + 1, 1),
-        (MAX_SIDE, MAX_SIDE),
-        (u32::MAX, u32::MAX),
-    ] {
-        png[16..20].copy_from_slice(&width.to_be_bytes());
-        png[20..24].copy_from_slice(&height.to_be_bytes());
-        assert_eq!(format(&png), None);
-    }
+fn native_jpeg_decode_rejects_truncation() {
     let jpeg = encoded("jpeg", 3, 2);
     assert_eq!(format(&jpeg), Some("jpeg"));
     assert_eq!(decode(&jpeg).unwrap().width(), 3);
     assert!(decode(&jpeg[..5]).is_none());
-    let mut oversized = encoded("png", 2, 2);
-    oversized.resize(MAX_BYTES + 1, 0);
-    assert_eq!(format(&oversized), None);
 }
 
 #[test]

@@ -14,7 +14,6 @@ use windows_sys::Win32::{
 };
 
 const MAX_PICTURES: usize = 32;
-const MAX_BYTES: usize = 32 * 1024 * 1024;
 const CACHE_BYTES: usize = 96 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -107,53 +106,12 @@ impl Picture {
             *budget = budget.checked_sub(cached.cost)?;
             return Some(cached.clone());
         }
-        let size = dimensions(&bytes)?;
+        let (_, size) = crate::text::raster::header(&bytes)?;
         let cost = bytes.len() + usize::try_from(size.0 * size.1).ok()? * 4;
         *budget = budget.checked_sub(cost)?;
         let bitmap = Bitmap::decode(&bytes)?;
         (bitmap.dimensions()? == size).then(|| Rc::new(Self { bitmap, size, cost }))
     }
-}
-
-fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() > MAX_BYTES {
-        return None;
-    }
-    let (w, h) = if let Some(header) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
-        (
-            u32::from_be_bytes(header.get(..4)?.try_into().ok()?),
-            u32::from_be_bytes(header.get(4..8)?.try_into().ok()?),
-        )
-    } else {
-        jpeg_dimensions(bytes)?
-    };
-    ((1..=8192).contains(&w) && (1..=8192).contains(&h) && w * h <= 16 * 1024 * 1024)
-        .then_some((w, h))
-}
-
-fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    let mut rest = bytes.strip_prefix(&[0xff, 0xd8])?;
-    for _ in 0..256 {
-        let [0xff, marker, high, low, ..] = rest else {
-            return None;
-        };
-        let length = usize::from(u16::from_be_bytes([*high, *low]));
-        let segment = rest.get(4..2 + length)?;
-        match *marker {
-            0xc0..=0xc2 => {
-                let [_, a, b, c, d, ..] = segment else {
-                    return None;
-                };
-                return Some((
-                    u16::from_be_bytes([*c, *d]).into(),
-                    u16::from_be_bytes([*a, *b]).into(),
-                ));
-            }
-            0xc4 | 0xdb | 0xdd | 0xe0..=0xef | 0xfe => rest = &rest[2 + length..],
-            _ => return None,
-        }
-    }
-    None
 }
 
 struct Pictures {

@@ -268,7 +268,7 @@ enum Widget {
     Label(gtk::Label),
     Button(gtk::Button),
     Field(gtk::Entry),
-    Text(gtk::TextView, Option<Editor>, style::Document),
+    Text(gtk::TextView, Option<Editor>, Box<style::Document>),
     List(List),
     Drawing(gtk::DrawingArea, super::drawing::Layer),
     Canvas(gtk::DrawingArea, Rc<RefCell<Scene>>),
@@ -358,7 +358,7 @@ impl Mounted {
                 } else {
                     None
                 };
-                let document = style::Document::default();
+                let document = Box::<style::Document>::default();
                 if editor.is_none() {
                     document.connect(&view, key);
                     view.connect_scroll_event(move |_, event| {

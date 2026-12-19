@@ -91,8 +91,9 @@ fn caption_spacing_preserves_streamed_text_selection_find_and_copy_offsets() {
     assert!(height > 376);
     let pixels = surface.data().unwrap();
     assert!(pixels
-        .chunks_exact(4)
-        .any(|p| p == 0xff123456_u32.to_ne_bytes()));
+        .as_chunks::<4>()
+        .0
+        .contains(&0xff123456_u32.to_ne_bytes()));
     let spacing = |line| {
         buffer
             .iter_at_line(line)

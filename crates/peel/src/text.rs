@@ -128,6 +128,11 @@ pub enum TextDecoration {
 }
 
 mod image;
+#[cfg(any(
+    test,
+    all(feature = "native", any(target_os = "linux", target_os = "windows"))
+))]
+pub(crate) mod raster;
 pub use image::DocumentImage;
 
 /// Ranges in the displayed text. The platform coordinates count UTF-16 units.
@@ -147,9 +152,9 @@ pub use copy::copied_without_reveals;
 /// Both ranges count UTF-16 units; `hover` includes its end, so the line
 /// break after the last line still counts. The text stays in the document
 /// for selection and assistive technology. Hosts leave it out of copies
-/// (see [`copied_without_reveals`]); on Windows only the Ctrl+C and
-/// Ctrl+Insert keys do, so a `WM_COPY` message still copies it. A pointer
-/// host also draws it while keyboard focus or the selection is in `hover`.
+/// (see [`copied_without_reveals`]), including Windows keyboard shortcuts
+/// and `WM_COPY`. A pointer host also draws it while keyboard focus or the
+/// selection is in `hover`.
 /// Hosts without pointer tracking draw it at all times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoverReveal {
