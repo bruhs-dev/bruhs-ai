@@ -71,3 +71,39 @@ fn a_copy_counts_utf16_units_and_keeps_a_shown_line_with_no_break_before_it() {
     );
     assert_eq!(crate::copied_without_reveals(text, 0..8, &[]), None);
 }
+
+#[test]
+fn a_copy_handles_reveals_out_of_order_and_overlapping() {
+    let text = "Answer\nCopy  12s\nNext\nFork\n";
+    let reveals = [
+        reveal(17..27, 22..26),
+        reveal(0..17, 9..16),
+        reveal(0..17, 7..12),
+    ];
+    assert_eq!(
+        crate::copied_without_reveals(text, 0..27, &reveals).as_deref(),
+        Some("Answer\nNext\n")
+    );
+    assert_eq!(
+        crate::copied_without_reveals(text, 10..24, &reveals).as_deref(),
+        Some("\nNext")
+    );
+}
+
+#[test]
+fn a_select_all_copy_of_a_long_transcript_stays_linear() {
+    let turn = "An answer that runs on for a while.\nCopy  12s\n";
+    let turns = 20_000;
+    let text = turn.repeat(turns);
+    let len = turn.len();
+    let reveals: Vec<_> = (0..turns)
+        .map(|i| reveal(i * len..(i + 1) * len, i * len + 36..i * len + 45))
+        .collect();
+    let started = std::time::Instant::now();
+    let copied = crate::copied_without_reveals(&text, 0..text.len(), &reveals).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(
+        copied,
+        "An answer that runs on for a while.\n".repeat(turns)
+    );
+}

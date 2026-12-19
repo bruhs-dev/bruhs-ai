@@ -9,6 +9,7 @@ use bruhs_models::{
     },
     num::{ToFloatLossy, ToIntSaturating},
 };
+use bruhs_ui::icons;
 use peel::{button, column, label, row, Context, ControlStyle, Dialog, Rect, Rgb, TextStyle, View};
 use std::collections::HashSet;
 
@@ -40,8 +41,7 @@ pub(crate) struct Menu {
     full: HashSet<u64>,
     pub(crate) idle: IdleSummary,
     pub(crate) api_key: bool,
-    #[cfg(test)]
-    pub(crate) ahead_ms: i64,
+    pub(crate) clock: Option<std::rc::Rc<dyn Fn() -> EpochMs>>,
 }
 
 impl Menu {
@@ -62,10 +62,7 @@ impl Menu {
     }
 
     fn now(&self) -> EpochMs {
-        #[cfg(test)]
-        return EpochMs::saturating_from_i64(EpochMs::now().as_millis() + self.ahead_ms);
-        #[cfg(not(test))]
-        EpochMs::now()
+        self.clock.as_ref().map_or_else(EpochMs::now, |now| now())
     }
 
     pub(crate) fn sent(&mut self, key: u64) {
@@ -180,11 +177,18 @@ fn meter(reading: ContextReading) -> View<Action> {
     .height(METER)
 }
 
-fn menu_button(key: peel::Key, title: &str, name: String, event: Event) -> View<Action> {
+fn menu_button(
+    key: peel::Key,
+    title: &str,
+    name: String,
+    event: Event,
+    checked: bool,
+) -> View<Action> {
     button(key, title, Action::Context(event))
         .control_style(ControlStyle {
             text: text(2),
             accessibility_label: Some(name),
+            accessory: checked.then(|| (appearance::icon(icons::CHECK, "").bytes, 12)),
             text_padding: Some((8, 0)),
             leading: true,
             ..Default::default()
@@ -251,6 +255,7 @@ impl Sidebar {
                 COMPACT_UNAVAILABLE.into()
             },
             Event::Compact,
+            false,
         ));
         height += ROW;
         if live.context.notice == Some(thread.key) {
@@ -268,17 +273,13 @@ impl Sidebar {
         }
         if live.context.offer(thread, live.working(thread.key)) {
             let full = live.context.keeps_full(thread.key);
-            let title = if full {
-                format!("{KEEP_FULL} ✓")
-            } else {
-                KEEP_FULL.to_owned()
-            };
             let effect = if full { KEEPS } else { SUMMARIZES };
             items.push(menu_button(
                 "context-keep-full",
-                &title,
+                KEEP_FULL,
                 format!("{KEEP_FULL}, {}, {effect}", if full { "on" } else { "off" }),
                 Event::KeepFull,
+                full,
             ));
             height += ROW;
         }

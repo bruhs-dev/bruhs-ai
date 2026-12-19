@@ -9,12 +9,20 @@ pub(crate) struct ForkContext {
     pub(crate) history: Vec<PortableMessage>,
 }
 
+#[cfg(test)]
+#[path = "fork/tests.rs"]
+mod tests;
+
 const SOURCE_HEIGHT: u16 = 32;
 const SOURCE_INSET: u16 = 16;
 const SOURCE_ICON: u16 = 14;
 
 fn with_attachment_names(message: &StoredMessage) -> String {
-    let text = message.content.trim();
+    let text = bruhs_models::logic::composer_text::without_uploaded_file_labels(
+        &message.content,
+        &message.files,
+    )
+    .trim();
     if message.files.is_empty() {
         return text.to_owned();
     }
@@ -90,7 +98,12 @@ impl History {
         history.extend(
             self.messages[..=index]
                 .iter()
-                .filter(|m| Role::parse_lossy(&m.role) != Role::Tool && !m.streaming)
+                .filter(|m| {
+                    Role::parse_lossy(&m.role) != Role::Tool
+                        && !m.streaming
+                        && !m.local_only
+                        && m.error.is_none()
+                })
                 .map(|m| portable(m)),
         );
         ForkContext {

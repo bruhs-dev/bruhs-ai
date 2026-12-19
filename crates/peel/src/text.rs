@@ -122,14 +122,18 @@ pub struct TextRun {
     pub paragraph: Option<Paragraph>,
 }
 
+mod copy;
+pub use copy::copied_without_reveals;
+
 /// Text in a document that a pointer host draws only while the pointer is
 /// over `hover`, as a row of actions that appears when its turn is hovered.
 /// Both ranges count UTF-16 units; `hover` includes its end, so the line
 /// break after the last line still counts. The text stays in the document
-/// for selection and assistive technology, but a copy leaves it out (see
-/// [`copied_without_reveals`]). A pointer host also draws it while keyboard
-/// focus or the selection is in `hover`. Hosts without pointer tracking draw
-/// it at all times.
+/// for selection and assistive technology. Hosts leave it out of copies
+/// (see [`copied_without_reveals`]); the macOS host does today, and the iOS,
+/// Windows and GTK hosts still copy it. A pointer host also draws it while
+/// keyboard focus or the selection is in `hover`. Hosts without pointer
+/// tracking draw it at all times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoverReveal {
     pub hover: Range<usize>,
@@ -142,48 +146,6 @@ pub fn hovered_reveal(reveals: &[HoverReveal], at: Option<usize>) -> Option<usiz
     reveals
         .iter()
         .position(|r| r.hover.start <= at && at <= r.hover.end)
-}
-
-/// The text a copy of `selection` puts on the clipboard: the selection
-/// without the reveals' shown text and the line break that opens a shown
-/// line. `None` when the selection holds no shown text, so the host copies
-/// as usual. Offsets count UTF-16 units.
-pub fn copied_without_reveals(
-    text: &str,
-    selection: Range<usize>,
-    reveals: &[HoverReveal],
-) -> Option<String> {
-    let mut units = Vec::with_capacity(text.len());
-    let mut at = 0;
-    for ch in text.chars() {
-        units.push((at, ch));
-        at += ch.len_utf16();
-    }
-    let breaks = |at: usize| units.iter().any(|&(unit, ch)| unit == at && ch == '\n');
-    let hidden: Vec<Range<usize>> = reveals
-        .iter()
-        .filter(|r| !r.shown.is_empty())
-        .map(|r| {
-            let start = r
-                .shown
-                .start
-                .checked_sub(1)
-                .filter(|&before| breaks(before))
-                .unwrap_or(r.shown.start);
-            start..r.shown.end
-        })
-        .collect();
-    let inside = |at: usize| hidden.iter().any(|range| range.contains(&at));
-    if !(selection.start..selection.end).any(inside) {
-        return None;
-    }
-    Some(
-        units
-            .iter()
-            .filter(|&&(unit, _)| selection.contains(&unit) && !inside(unit))
-            .map(|&(_, ch)| ch)
-            .collect(),
-    )
 }
 
 #[cfg(any(all(target_os = "ios", feature = "native"), test))]

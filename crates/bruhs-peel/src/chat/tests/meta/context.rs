@@ -94,7 +94,9 @@ fn claude_aged(ms: i64) -> (Session<Sidebar>, Log) {
     let current = model.current.clone();
     model.threads.get_mut(&current).unwrap().model =
         crate::model_picker::Selection::new("claude/sonnet".into());
-    model.live.as_mut().unwrap().context.ahead_ms = ms;
+    model.live.as_mut().unwrap().context.clock = Some(std::rc::Rc::new(move || {
+        crate::EpochMs::saturating_from_i64(crate::EpochMs::now().as_millis() + ms)
+    }));
     (Session::new(model, 1280., 740.), log)
 }
 
@@ -110,21 +112,26 @@ fn a_warm_thread_offers_no_summary() {
     assert_eq!(prompt(&log, 1), "Next");
 }
 
+fn keep_full(ui: &Session<Sidebar>) -> (String, bool) {
+    let node = ui.node("context-keep-full").expect("keep full toggle");
+    let Control::Button {
+        style: Some(style), ..
+    } = &node.control
+    else {
+        panic!("keep full is a button")
+    };
+    (node.control.name().to_owned(), style.accessory.is_some())
+}
+
 #[test]
 fn a_stale_claude_thread_summarizes_before_the_next_send_unless_kept_full() {
     let (mut ui, log) = claude_aged(2 * 3_600_000);
     send(&mut ui, "Question");
     finish(&mut ui, &log, 0, "Answer", usage(10, 1, Some(250_000)));
     assert!(ui.input("context-ring", Input::Activate));
-    assert_eq!(
-        ui.node("context-keep-full").map(|n| n.control.name()),
-        Some("Keep full thread")
-    );
+    assert_eq!(keep_full(&ui), ("Keep full thread".to_owned(), false));
     assert!(ui.input("context-keep-full", Input::Activate));
-    assert_eq!(
-        ui.node("context-keep-full").map(|n| n.control.name()),
-        Some("Keep full thread ✓")
-    );
+    assert_eq!(keep_full(&ui), ("Keep full thread".to_owned(), true));
     assert!(ui.dismiss_dialog());
     send(&mut ui, "Kept whole");
     assert_eq!(prompt(&log, 1), "Kept whole");
