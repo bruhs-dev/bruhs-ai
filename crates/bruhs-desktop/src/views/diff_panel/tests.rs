@@ -192,6 +192,7 @@ fn assistant_with(calls: Vec<DesktopToolCall>) -> Message {
         files: Vec::new(),
         state: TurnState::Finished,
         checkpoint: None,
+        peel: None,
     }
 }
 

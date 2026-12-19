@@ -338,7 +338,10 @@ impl Workspace {
             // A later batch carries the plan.
             SaveStatus::Saving => {}
             SaveStatus::Saved => self.day_plan_saving = false,
-            SaveStatus::Failed(_) | SaveStatus::Conflict | SaveStatus::RecoveryRequired(_) => {
+            SaveStatus::Failed(_)
+            | SaveStatus::Conflict
+            | SaveStatus::RecoveryRequired(_)
+            | SaveStatus::ReadOnly => {
                 self.day_plan_saving = false;
                 self.day_plan_error = Some(DAY_PLAN_NOT_SAVED.into());
             }
@@ -374,7 +377,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        if let SaveStatus::RecoveryRequired(_) = self.save_status {
+        if let SaveStatus::RecoveryRequired(_) | SaveStatus::ReadOnly = self.save_status {
             // Saving is paused until the saved workspace is recovered.
             self.day_plan_error = self.save_status.alert().map(str::to_string);
             cx.notify();

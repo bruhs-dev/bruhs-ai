@@ -119,6 +119,7 @@ impl Workspace {
             snoozed_until_ms: None,
             branch: None,
             model_id: card_model_id,
+            peel: None,
             chat,
             _chat_observer,
             _chat_event_subscription,
@@ -227,6 +228,7 @@ impl Workspace {
             snoozed_until_ms: persisted.snoozed_until_ms,
             branch: persisted.branch,
             model_id: card_model_id,
+            peel: persisted.peel,
             chat,
             _chat_observer,
             _chat_event_subscription,
@@ -1776,46 +1778,6 @@ fn set_thread_settled(thread: &mut DesktopThread, settled: bool) {
         thread.idle_settle_resumed_at = Some(thread.updated_at_ms);
         thread.active_rank = None;
     }
-}
-
-pub(super) fn title_instructions_text(
-    global: &str,
-    by_project: &BTreeMap<String, String>,
-    project: &str,
-) -> String {
-    let project_text = by_project
-        .get(project)
-        .map(|text| text.trim())
-        .filter(|text| !text.is_empty());
-    match (global.trim().is_empty(), project_text) {
-        (true, None) => String::new(),
-        (false, None) => global.to_string(),
-        (true, Some(project_text)) => project_text.to_string(),
-        (false, Some(project_text)) => format!("{}\n{project_text}", global.trim()),
-    }
-}
-
-pub(super) fn titled_like_web(current: &str, prompt: Option<&str>, instructions: &str) -> String {
-    let from_prompt = prompt.and_then(|prompt| {
-        let first = prompt.trim().lines().next().unwrap_or("").trim();
-        if first.is_empty() {
-            return None;
-        }
-        let mut titled: String = first.chars().take(48).collect();
-        if first.chars().count() > 48 {
-            titled.push('…');
-        }
-        Some(titled)
-    });
-    let base = from_prompt.unwrap_or_else(|| {
-        let trimmed = current.split_whitespace().collect::<Vec<_>>().join(" ");
-        if trimmed.is_empty() {
-            "New thread".to_string()
-        } else {
-            trimmed
-        }
-    });
-    bruhs_models::logic::sidebar::apply_title_instructions(&base, instructions)
 }
 
 pub(super) struct SidebarShelves<'a> {

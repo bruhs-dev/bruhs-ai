@@ -9,6 +9,7 @@ pub(super) enum SaveStatus {
     Conflict,
     /// A corrupt/unreadable original must not be replaced by a default or backup.
     RecoveryRequired(String),
+    ReadOnly,
 }
 
 impl SaveStatus {
@@ -17,7 +18,10 @@ impl SaveStatus {
     }
 
     pub(super) fn begin(&mut self) -> bool {
-        if matches!(self, Self::RecoveryRequired(_) | Self::Conflict) {
+        if matches!(
+            self,
+            Self::RecoveryRequired(_) | Self::Conflict | Self::ReadOnly
+        ) {
             return false;
         }
         *self = Self::Saving;
@@ -25,6 +29,9 @@ impl SaveStatus {
     }
 
     pub(super) fn finish(&mut self, result: Result<(), SaveError>) {
+        if *self == Self::ReadOnly {
+            return;
+        }
         *self = match result {
             Ok(()) => Self::Saved,
             Err(SaveError::Conflict) => Self::Conflict,
@@ -42,6 +49,7 @@ impl SaveStatus {
             Self::Failed(_) => Some("Local storage could not save this change. Keep this window open and retry."),
             Self::Conflict => Some("Another window saved newer data. Your unsaved changes are kept here; copy them before reloading to review the latest version."),
             Self::RecoveryRequired(_) => Some("Saved data could not be decoded. The original copy was preserved; no replacement was saved. Copy this window's recovery data before repairing or reloading."),
+            Self::ReadOnly => Some("Another Bruhs window owns this workspace, so this window saves nothing. Copy this window's recovery data if you need it, then close it and keep working in the other window."),
         }
     }
 }

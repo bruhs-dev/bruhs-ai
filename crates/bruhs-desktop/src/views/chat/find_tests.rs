@@ -24,6 +24,7 @@ fn find_text_includes_the_message_and_tool_strings() {
             error: "boom".into(),
         },
         checkpoint: None,
+        peel: None,
     };
     let text = searchable_text(&message);
     assert!(text.contains("hello rust"));

@@ -292,9 +292,8 @@ impl Workspace {
     fn document_save_line(&self, cx: &App) -> &'static str {
         match self.save_status {
             SaveStatus::Saving => document_copy::SAVING,
-            SaveStatus::Failed(_) | SaveStatus::Conflict | SaveStatus::RecoveryRequired(_) => {
-                document_copy::NOT_SAVED
-            }
+            SaveStatus::Failed(_) | SaveStatus::Conflict => document_copy::NOT_SAVED,
+            SaveStatus::RecoveryRequired(_) | SaveStatus::ReadOnly => document_copy::NOT_SAVED,
             SaveStatus::Saved if self.current_document_dirty(cx) => document_copy::UNSAVED,
             SaveStatus::Saved => document_copy::SAVED,
         }

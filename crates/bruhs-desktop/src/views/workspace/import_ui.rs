@@ -240,14 +240,10 @@ pub(super) fn imported_message(message: &PortableMessage) -> Option<Message> {
         content: content.into(),
         model: message.model.clone(),
         thinking: thinking.join("\n\n").into(),
-        usage: None,
-        duration_ms: None,
         started_at_ms: message.started_at_ms,
         completed_at_ms: None,
         tool_calls,
-        files: Vec::new(),
-        state: TurnState::Finished,
-        checkpoint: None,
+        ..Message::user(String::new())
     })
 }
 

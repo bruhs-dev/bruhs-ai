@@ -36,6 +36,7 @@ impl Workspace {
                 files: message.files.clone(),
                 state: TurnState::from_persisted(message.stopped, message.error.clone()),
                 checkpoint: message.checkpoint.clone().filter(|tree| !tree.is_empty()),
+                peel: None,
             })
             .collect::<Vec<_>>();
 
@@ -96,6 +97,7 @@ impl Workspace {
             snoozed_until_ms: persisted.snoozed_until_ms,
             branch: persisted.branch.clone(),
             model_id: card_model_id,
+            peel: None,
             chat,
             _chat_observer,
             _chat_event_subscription,

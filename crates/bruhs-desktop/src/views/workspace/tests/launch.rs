@@ -4,6 +4,7 @@
 //! running on this machine.
 
 use super::*;
+use crate::views::workspace::shared_store::Owner;
 use crate::views::workspace::RestoredRecords;
 use std::path::Path;
 
@@ -24,18 +25,28 @@ pub(in crate::views::workspace) fn launch<'a>(
     cx: &'a mut gpui::TestAppContext,
     path: &Path,
 ) -> (Entity<Workspace>, &'a mut gpui::VisualTestContext) {
-    let loaded = load_desktop_state_with_backup(path);
+    launch_as(cx, path, Owner::Unavailable)
+}
+
+pub(in crate::views::workspace) fn launch_as<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    path: &Path,
+    owner: Owner,
+) -> (Entity<Workspace>, &'a mut gpui::VisualTestContext) {
+    let loaded = owner.restrict(load_desktop_state_with_backup(path));
     let cell: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
     let captured = cell.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let workspace = cx.new(|cx| {
-            Workspace::from_loaded_state(
+            let mut workspace = Workspace::from_loaded_state(
                 loaded,
                 window,
                 cx,
                 RestoredRecords::take_from_persisted,
                 Workspace::restore_threads,
-            )
+            );
+            workspace.adopt_owner(owner);
+            workspace
         });
         *captured.borrow_mut() = Some(workspace.clone());
         bruhs_ui::Root::new(workspace, window, cx)

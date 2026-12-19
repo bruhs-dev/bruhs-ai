@@ -51,6 +51,7 @@ impl Workspace {
                 files: message.files,
                 state: TurnState::from_persisted(message.stopped, message.error),
                 checkpoint: message.checkpoint.filter(|tree| !tree.is_empty()),
+                peel: None,
             })
             .collect::<Vec<_>>();
 
@@ -110,6 +111,7 @@ impl Workspace {
             snoozed_until_ms: persisted.snoozed_until_ms,
             branch: persisted.branch,
             model_id: card_model_id,
+            peel: None,
             chat,
             _chat_observer,
             _chat_event_subscription,

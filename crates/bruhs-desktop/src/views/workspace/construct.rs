@@ -813,10 +813,7 @@ impl Workspace {
             day_plan_loaded,
             #[cfg(any(test, feature = "visual-reference"))]
             day_plan_test_now: None,
-            persistence: Arc::new(PersistenceCoordinator {
-                write_lock: Mutex::new(disk_version),
-                ..Default::default()
-            }),
+            persistence: PersistenceCoordinator::opened(disk_version, persisted.as_mut()),
             save_queue: save_queue::SaveQueue::default(),
             retired_question_files: BTreeSet::new(),
             unread_thread_ids: HashSet::new(),

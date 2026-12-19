@@ -838,9 +838,8 @@ fn finished_assistant(content: &str, tool_id: &str, secs: i64) -> Message {
             output: Some("ok".to_string()),
             is_error: false,
         }],
-        files: Vec::new(),
         state: TurnState::Finished,
-        checkpoint: None,
+        ..Message::user("")
     }
 }
 
@@ -1320,8 +1319,6 @@ fn desktop_tool_call_cards_expand_should_match_web_body_renderers(cx: &mut gpui:
                 started_at_ms: None,
                 completed_at_ms: None,
                 state: TurnState::Finished,
-                files: Vec::new(),
-                checkpoint: None,
                 tool_calls: vec![
                     DesktopToolCall {
                         text_offset: None,
@@ -1358,6 +1355,7 @@ fn desktop_tool_call_cards_expand_should_match_web_body_renderers(cx: &mut gpui:
                         is_error: false,
                     },
                 ],
+                ..Message::user("")
             });
             cx.notify();
             chat
@@ -1464,9 +1462,8 @@ fn desktop_thinking_and_usage_meta_should_match_web_interaction_flow(
                 started_at_ms: Some(1_700_000_000_000),
                 completed_at_ms: Some(1_700_000_001_250),
                 state: TurnState::Finished,
-                files: Vec::new(),
-                checkpoint: None,
                 tool_calls: Vec::new(),
+                ..Message::user("")
             });
             cx.notify();
             chat
@@ -1527,9 +1524,8 @@ fn desktop_export_reply_should_open_one_panel_like_web(cx: &mut gpui::TestAppCon
                 started_at_ms: Some(1_700_000_000_000),
                 completed_at_ms: Some(1_700_000_001_250),
                 state: TurnState::Finished,
-                files: Vec::new(),
-                checkpoint: None,
                 tool_calls: Vec::new(),
+                ..Message::user("")
             });
             cx.notify();
             chat

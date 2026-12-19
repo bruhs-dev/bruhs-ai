@@ -107,19 +107,6 @@ pub(super) fn load_desktop_state() -> (Option<PersistedWorkspaceState>, Option<S
     (None, None, DiskVersion::Missing)
 }
 
-pub(super) fn atomic_state_temp_path(path: &Path, generation: u64) -> PathBuf {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("desktop-state.json");
-    // A crash or another process may leave the same generation behind.
-    // Never adopt, truncate, or remove a temp file we did not create.
-    path.with_file_name(format!(
-        ".{file_name}.{generation}.{}.tmp",
-        bruhs_models::Uuid::new_v4()
-    ))
-}
-
 pub(super) fn desktop_state_backup_path(path: &Path) -> PathBuf {
     let file_name = path
         .file_name()
@@ -128,75 +115,18 @@ pub(super) fn desktop_state_backup_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{file_name}.bak"))
 }
 
-pub(super) fn create_private_state_file(path: &Path) -> io::Result<fs::File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(path)
-}
-
 #[cfg(test)]
 pub(super) fn write_desktop_state_atomically(
     path: &Path,
     state: &PersistedWorkspaceState,
-    generation: u64,
+    _generation: u64,
 ) -> io::Result<()> {
     let contents = serde_json::to_vec_pretty(state).map_err(io::Error::other)?;
-    write_desktop_state_bytes(path, &contents, generation)
+    write_desktop_state_bytes(path, &contents)
 }
 
-pub(super) fn write_desktop_state_bytes(
-    path: &Path,
-    contents: &[u8],
-    generation: u64,
-) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
-
-    let temp_path = atomic_state_temp_path(path, generation);
-    let backup_path = desktop_state_backup_path(path);
-    let backup_temp_path = atomic_state_temp_path(&backup_path, generation);
-    let mut owns_temp = false;
-    let mut owns_backup_temp = false;
-    let write_result = (|| {
-        if path.exists() {
-            let mut backup = create_private_state_file(&backup_temp_path)?;
-            owns_backup_temp = true;
-            io::copy(&mut fs::File::open(path)?, &mut backup)?;
-            backup.sync_all()?;
-            fs::rename(&backup_temp_path, &backup_path)?;
-            owns_backup_temp = false;
-        }
-        let mut file = create_private_state_file(&temp_path)?;
-        owns_temp = true;
-        file.write_all(contents)?;
-        file.sync_all()?;
-        fs::rename(&temp_path, path)?;
-        owns_temp = false;
-        #[cfg(unix)]
-        {
-            // The file contents and the directory entry have distinct durability.
-            OpenOptions::new().read(true).open(parent)?.sync_all()?;
-        }
-        Ok(())
-    })();
-
-    if write_result.is_err() {
-        if owns_temp {
-            let _ = fs::remove_file(&temp_path);
-        }
-        if owns_backup_temp {
-            let _ = fs::remove_file(&backup_temp_path);
-        }
-    }
-    write_result
+pub(super) fn write_desktop_state_bytes(path: &Path, contents: &[u8]) -> io::Result<()> {
+    state_file::install_with_backup(path, contents, false)
 }
 
 #[derive(Default)]
@@ -302,7 +232,7 @@ pub(super) fn save_desktop_state(
         return Ok(());
     }
     let result = state_file::guarded_write(&path, &mut expected, &contents, |bytes| {
-        write_desktop_state_bytes(&path, bytes, generation)?;
+        write_desktop_state_bytes(&path, bytes)?;
         previous.retire_after_save(&mut next, &state.live_question_files);
         let ack = bruhs_core::linked_projects::names::acknowledge(&path, |p| {
             state.project_list.saved_title(p).or_else(|| {
@@ -707,6 +637,7 @@ impl Workspace {
             keybinding_schema: 1,
             shortcut_links: self.linked_keybindings.saved(),
             project_links: self.linked_projects.saved(),
+            peel: self.persistence.peel.clone(),
         }
     }
 

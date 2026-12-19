@@ -1835,18 +1835,12 @@ pub(super) fn transcript_fixture_messages(root: &str) -> Vec<Message> {
     let message =
         |role: MessageRole, content: &str, started: i64, completed: Option<i64>| Message {
             role,
-            content: content.into(),
             model: Some("claude-sonnet-4-6".to_string()),
-            thinking: Default::default(),
-            usage: None,
             duration_ms: completed
                 .map(|c| u64::try_from(c - started).expect("fixture completes after it starts")),
             started_at_ms: Some(started),
             completed_at_ms: completed,
-            tool_calls: Vec::new(),
-            files: Vec::new(),
-            state: TurnState::Finished,
-            checkpoint: None,
+            ..Message::user(content)
         };
     let base = 1_788_565_144_826_i64;
     let mut first = message(

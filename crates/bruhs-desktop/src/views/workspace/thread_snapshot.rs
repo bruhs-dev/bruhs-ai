@@ -1,5 +1,38 @@
 use super::*;
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct PersistedMessage {
+    #[serde(with = "persisted_enum::required")]
+    pub(super) role: MessageRole,
+    pub(super) content: crate::views::chat::MessageText,
+    #[serde(default)]
+    pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) thinking: crate::views::chat::MessageText,
+    #[serde(default)]
+    pub(super) usage: Option<bruhs_core::UsageInfo>,
+    #[serde(default)]
+    pub(super) duration_ms: Option<u64>,
+    #[serde(default)]
+    pub(super) started_at_ms: Option<i64>,
+    #[serde(default)]
+    pub(super) completed_at_ms: Option<i64>,
+    #[serde(default)]
+    pub(super) tool_calls: Vec<DesktopToolCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) files: Vec<UploadedFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) checkpoint: Option<String>,
+    #[serde(default)]
+    pub(super) stopped: bool,
+    #[serde(default, skip_serializing_if = "skip_false")]
+    pub(super) interrupted_by_restart: bool,
+    #[serde(default)]
+    pub(super) error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) peel: PeelBlob,
+}
+
 impl DesktopThread {
     pub(super) fn snapshot(&self, cx: &App) -> PersistedThread {
         let chat = self.chat.read(cx);
@@ -25,6 +58,7 @@ impl DesktopThread {
             snoozed_until_ms: self.snoozed_until_ms,
             branch: self.branch.clone(),
             model_id: chat.model_id.clone(),
+            peel: self.peel.clone(),
             permission_mode: chat.permission_mode,
             project_permission_override: chat.project_permission_override,
             prompt_queue: chat.prompt_queue.for_thread(&self.id),
@@ -71,6 +105,7 @@ impl PersistedMessage {
             stopped: message.state.is_stopped(),
             interrupted_by_restart: message.state == TurnState::InterruptedByRestart,
             error: message.state.error().map(str::to_string),
+            peel: message.peel.clone(),
         }
     }
     pub(super) fn into_message(self) -> Message {
@@ -91,6 +126,7 @@ impl PersistedMessage {
                 TurnState::from_persisted(self.stopped, self.error)
             },
             checkpoint: self.checkpoint.filter(|tree| !tree.is_empty()),
+            peel: self.peel,
         }
     }
 }

@@ -307,17 +307,7 @@ impl ChatView {
             "/help" => {
                 self.messages.push(Message {
                     role: MessageRole::Assistant,
-                    content: bruhs_models::logic::commands::COMMAND_HELP.into(),
-                    model: None,
-                    thinking: Default::default(),
-                    usage: None,
-                    duration_ms: None,
-                    started_at_ms: Some(EpochMs::now().as_millis()),
-                    completed_at_ms: Some(EpochMs::now().as_millis()),
-                    tool_calls: Vec::new(),
-                    files: Vec::new(),
-                    state: TurnState::Finished,
-                    checkpoint: None,
+                    ..Message::user(bruhs_models::logic::commands::COMMAND_HELP)
                 });
                 self.scroll_messages_to_bottom();
                 cx.emit(ChatViewEvent::MessagesChanged);

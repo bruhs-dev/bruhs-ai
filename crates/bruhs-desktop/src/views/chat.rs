@@ -34,6 +34,7 @@ use bruhs_ui::ActiveTheme;
 use futures_util::StreamExt;
 use gpui::prelude::*;
 use gpui::*;
+use search_text::searchable_text;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -89,6 +90,7 @@ use bruhs_desktop::turn::desktop_permission_request_from_raw;
 use bruhs_desktop::turn::{restart, AgentUiEvent, DesktopPermissionRequest};
 mod rich_response;
 pub(crate) mod screen_reader;
+mod search_text;
 mod secret_prompt;
 #[cfg(debug_assertions)]
 mod smoke;
@@ -324,6 +326,7 @@ pub struct Message {
     pub state: TurnState,
     /// Git tree of this thread's worktree at send time.
     pub checkpoint: Option<String>,
+    pub peel: Option<Box<serde_json::value::RawValue>>,
 }
 
 #[cfg(test)]
@@ -406,6 +409,7 @@ impl Message {
             files: Vec::new(),
             state: TurnState::Finished,
             checkpoint: None,
+            peel: None,
         }
     }
 
@@ -435,6 +439,7 @@ impl Message {
             files: Vec::new(),
             state: TurnState::Streaming,
             checkpoint: None,
+            peel: None,
         }
     }
 
@@ -456,6 +461,7 @@ impl Message {
                 error: error.into(),
             },
             checkpoint: None,
+            peel: None,
         }
     }
 }
@@ -2212,52 +2218,6 @@ impl ChatView {
                             .text_color(theme::rambutan_400()),
                     ),
             )
-    }
-}
-
-/// Text `Cmd+F` searches: the message, its thinking, a failed turn's error,
-/// and the string values of each tool call.
-fn searchable_text(message: &Message) -> String {
-    let mut out = String::new();
-    push_block(&mut out, message.transcript_text());
-    push_block(&mut out, &message.thinking);
-    if let TurnState::Failed { error } = &message.state {
-        push_block(&mut out, error);
-    }
-    for call in &message.tool_calls {
-        push_block(&mut out, &call.tool);
-        push_json_strings(&mut out, &call.input);
-        if let Some(output) = &call.output {
-            push_block(&mut out, output);
-        }
-    }
-    out
-}
-
-fn push_block(out: &mut String, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    out.push_str(text);
-}
-
-fn push_json_strings(out: &mut String, value: &serde_json::Value) {
-    match value {
-        serde_json::Value::String(text) => push_block(out, text),
-        serde_json::Value::Array(items) => {
-            for item in items {
-                push_json_strings(out, item);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for item in map.values() {
-                push_json_strings(out, item);
-            }
-        }
-        _ => {}
     }
 }
 

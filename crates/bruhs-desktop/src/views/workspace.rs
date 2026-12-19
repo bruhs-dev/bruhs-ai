@@ -13,9 +13,9 @@ use gpui::*;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::hash::{Hash, Hasher};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering as AtomicOrdering;
@@ -176,6 +176,7 @@ mod search_record_detail;
 mod setting_source;
 mod settings_page_ui;
 mod settings_ui;
+mod shared_store;
 mod sidebar_ui;
 #[cfg(debug_assertions)]
 mod smoke;
@@ -237,10 +238,12 @@ use persistence::*;
 use project_picker_ui::*;
 use save_status::SaveStatus;
 use settings_page_ui::*;
+use shared_store::PeelBlob;
 use sidebar_ui::SIDEBAR_WIDTH_PX;
 use state_file::{DiskVersion, SaveError};
 use task_forms_ui::*;
 use tasks_ui::*;
+use thread_snapshot::PersistedMessage;
 
 // --- Actions ---
 /// Escape closes overlays; shared with the `bruhs-ui` components.
@@ -962,6 +965,7 @@ struct DesktopThread {
     /// Branch and model at the start of the last turn (sidebar card line 3).
     branch: Option<String>,
     model_id: String,
+    peel: PeelBlob,
     chat: Entity<ChatView>,
     _chat_observer: Subscription,
     _chat_event_subscription: Subscription,
@@ -1204,6 +1208,8 @@ struct PersistedWorkspaceState {
     project_links: linked_keybindings::SavedLinks,
     /// Records the addition of the native Settings shortcut once per device.
     keybinding_schema: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peel: PeelBlob,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1291,6 +1297,8 @@ struct PersistedThread {
     /// Stamp of the role instructions the thread's session started with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     instructions_stamp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peel: PeelBlob,
 }
 
 fn skip_false(value: &bool) -> bool {
@@ -1326,37 +1334,6 @@ struct SidebarUndo {
 struct PersistedProjectLocation {
     path: String,
     name: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct PersistedMessage {
-    #[serde(with = "persisted_enum::required")]
-    role: MessageRole,
-    content: super::chat::MessageText,
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    thinking: super::chat::MessageText,
-    #[serde(default)]
-    usage: Option<bruhs_core::UsageInfo>,
-    #[serde(default)]
-    duration_ms: Option<u64>,
-    #[serde(default)]
-    started_at_ms: Option<i64>,
-    #[serde(default)]
-    completed_at_ms: Option<i64>,
-    #[serde(default)]
-    tool_calls: Vec<DesktopToolCall>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    files: Vec<UploadedFile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    checkpoint: Option<String>,
-    #[serde(default)]
-    stopped: bool,
-    #[serde(default, skip_serializing_if = "skip_false")]
-    interrupted_by_restart: bool,
-    #[serde(default)]
-    error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1476,6 +1453,8 @@ struct PersistenceCoordinator {
     latest_generation: AtomicU64,
     write_lock: Mutex<DiskVersion>,
     question_files: Mutex<Option<persistence::QuestionFileHistory>>,
+    peel: PeelBlob,
+    owner: std::sync::OnceLock<bruhs_os::state_file::OwnerLease>,
 }
 
 fn current_dir_string() -> String {
@@ -2184,15 +2163,18 @@ impl Workspace {
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        Self::from_loaded_state(
-            load_desktop_state(),
+        let (owner, loaded) = shared_store::open_desktop_state();
+        let mut workspace = Self::from_loaded_state(
+            loaded,
             window,
             cx,
             #[cfg(test)]
             RestoredRecords::take_from_persisted,
             #[cfg(test)]
             Self::restore_threads,
-        )
+        );
+        workspace.adopt_owner(owner);
+        workspace
     }
 
     fn write_migrated_themes_back_once_through_the_atomic_writer(

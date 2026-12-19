@@ -603,6 +603,7 @@ fn persisted_thread(id: &str, model_id: &str, permission_mode: PermissionMode) -
         draft_placement: None,
         role: None,
         instructions_stamp: None,
+        peel: None,
     }
 }
 

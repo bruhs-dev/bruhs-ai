@@ -37,13 +37,12 @@ fn message(text: &str, streaming: bool) -> Message {
         started_at_ms: Some(1),
         completed_at_ms: None,
         tool_calls: vec![],
-        files: vec![],
         state: if streaming {
             TurnState::Streaming
         } else {
             TurnState::Finished
         },
-        checkpoint: None,
+        ..Message::user("")
     }
 }
 fn seed(

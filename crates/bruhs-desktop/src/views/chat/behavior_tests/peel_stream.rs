@@ -65,6 +65,7 @@ fn peel_session(count: usize, sample: usize, initial: &str) {
             Event::Result {
                 answer: String::new(),
                 duration_ms: 100,
+                usage: None,
             },
         ),
         ("done", Event::Done),

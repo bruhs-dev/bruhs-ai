@@ -228,7 +228,8 @@ impl Workspace {
                     SaveStatus::Saved => booking_confirmation(&label),
                     SaveStatus::Failed(_)
                     | SaveStatus::Conflict
-                    | SaveStatus::RecoveryRequired(_) => BOOKING_NOT_SAVED.to_string(),
+                    | SaveStatus::RecoveryRequired(_)
+                    | SaveStatus::ReadOnly => BOOKING_NOT_SAVED.to_string(),
                 })
                 .into_any_element(),
             None => {

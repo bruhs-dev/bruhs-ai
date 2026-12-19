@@ -10,6 +10,8 @@ pub(super) struct ArchivedRecord {
     archived_at: Option<EpochMs>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     draft: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peel: PeelBlob,
 }
 
 pub(super) enum ArchivedThread {
@@ -70,6 +72,7 @@ impl ArchivedThread {
                     .read(cx)
                     .value()
                     .to_string(),
+                peel: None,
             },
         }
     }
