@@ -501,3 +501,29 @@ fn phones_see_only_that_the_laptop_needs_input() {
     let sent = serde_json::to_string(&page).unwrap();
     assert!(!sent.contains(CANARY) && !sent.contains("DEPLOY_TOKEN"));
 }
+
+#[test]
+fn a_tall_credential_card_scrolls_inside_sixty_percent_of_the_window() {
+    let tall = |height: f64, request: SecretRequest| {
+        let host = Shared::default();
+        let (model, log) = test_model(None);
+        let mut ui = Session::with_scroll_areas(model, 1280., height);
+        send(&mut ui, "Deploy");
+        deliver(&mut ui, &log, secret(request, &host));
+        ui
+    };
+    let ui = tall(400., request("short"));
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| area.key == "secret-scroll")
+        .expect("the card scrolls");
+    assert_eq!(area.label, "Private credential request");
+    assert!(area.viewport.height <= 240.5, "{area:?}");
+    assert!(area.content_height > area.viewport.height, "{area:?}");
+    assert!(ui.node("secret-value").is_some());
+    assert!(ui.node("secret-decline").is_some());
+    let ui = tall(1200., request("roomy"));
+    assert!(ui.scroll_areas().iter().all(|a| a.key != "secret-scroll"));
+    assert!(ui.node("secret-value").is_some());
+}

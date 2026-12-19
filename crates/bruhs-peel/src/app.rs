@@ -582,7 +582,7 @@ impl App for Sidebar {
                         compact,
                         self.terminal.chat_bounds(bounds).height,
                     ));
-                    body.extend(self.secret_card(content_width));
+                    body.extend(self.secret_card(content_width, bounds.height));
                     live.queue_controls(current.key, compact, &mut body);
                 }
                 body.extend(trust);

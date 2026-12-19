@@ -2,6 +2,7 @@ use super::{shown_error, Card, Choice, Command, Slot};
 use crate::{appearance, Action, Sidebar};
 use bruhs_models::{
     connections::{ConnectionState, ServiceConnection},
+    num::ToIntSaturating,
     secrets::{forget_offered, review_text, saved_source_label, SECRET_FORM_FOOTER},
 };
 use bruhs_ui::{
@@ -119,6 +120,10 @@ impl Paint {
         });
         (column(rows).gap(GAP).height(height), height)
     }
+}
+
+fn most_height(window: f64) -> u16 {
+    (window * 0.6).floor().to_u16_saturating()
 }
 
 fn lines(text: &str, width: f64) -> u16 {
@@ -332,7 +337,7 @@ fn account(paint: &Paint, card: &Card, connection: &ServiceConnection) -> Vec<(V
 }
 
 impl super::Live {
-    fn secret_card(&self, key: u64, width: f64) -> Option<View<Action>> {
+    fn secret_card(&self, key: u64, width: f64, window: f64) -> Option<View<Action>> {
         let slot = &self.conversations.get(&key)?.secret;
         let card = slot.card.as_ref()?;
         let prose = appearance::prose();
@@ -346,6 +351,11 @@ impl super::Live {
             regular,
             medium: appearance::small_action().font,
         };
+        let name = if card.request.connection.is_some() {
+            "Service connection request"
+        } else {
+            "Private credential request"
+        };
         let items = match card.request.connection.as_deref() {
             Some(connection) => account(&paint, card, connection),
             None => credential(&paint, slot, card),
@@ -357,22 +367,28 @@ impl super::Live {
             .saturating_add(count.saturating_sub(1) * GAP)
             .saturating_add(2 * PADDING + 2);
         let border = appearance::overlay(fill, appearance::fruit(0x5b9adf, 0x225b96), 30);
-        Some(
-            column([column(items.into_iter().map(|(view, _)| view))
-                .gap(GAP)
-                .padding(PADDING)
-                .background(fill)
-                .corner_radius(7)])
-            .padding(1)
-            .background(border)
-            .corner_radius(8)
-            .height(height),
-        )
+        let card = column([column(items.into_iter().map(|(view, _)| view))
+            .gap(GAP)
+            .padding(PADDING)
+            .background(fill)
+            .corner_radius(7)])
+        .padding(1)
+        .background(border)
+        .corner_radius(8);
+        let most = most_height(window);
+        if height <= most {
+            return Some(card.height(height));
+        }
+        Some(column([card.scroll_y("secret-scroll", height).scroll_label(name)]).height(most))
     }
 }
 
 impl Sidebar {
-    pub(crate) fn secret_card(&self, content_width: f64) -> Option<View<Action>> {
+    pub(crate) fn secret_card(
+        &self,
+        content_width: f64,
+        window_height: f64,
+    ) -> Option<View<Action>> {
         let current = &self.threads[&self.current];
         let width = self
             .layout
@@ -381,6 +397,8 @@ impl Sidebar {
             .map_or(content_width - 24., |limit| {
                 (content_width - 24.).min(f64::from(limit))
             });
-        self.live.as_ref()?.secret_card(current.key, width)
+        self.live
+            .as_ref()?
+            .secret_card(current.key, width, window_height)
     }
 }
