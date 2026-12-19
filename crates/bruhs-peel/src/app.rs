@@ -636,7 +636,7 @@ impl App for Sidebar {
                     },
                     ..ControlStyle::default()
                 }),
-            label("title", &current.title).height(15),
+            self.titled(current, label("title", &current.title).height(15)),
         ];
         let stacked = if cfg!(target_os = "macos") {
             leading > 0 && pane_width < 280.

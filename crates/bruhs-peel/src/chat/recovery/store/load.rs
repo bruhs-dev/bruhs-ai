@@ -125,6 +125,12 @@ pub(super) fn restore(initial: &mut Sidebar, doc: &[u8]) -> io::Result<(Sidebar,
         || crate::model_picker::Access::from_mode(metadata.permissions),
         crate::model_picker::Access::sanitized,
     );
+    live.roles = crate::chat::roles::Settings::read(
+        field(&root, "roles"),
+        field::<String>(&root, "claude_autocompact").as_deref(),
+        field::<String>(&root, "claude_effort").as_deref(),
+        field(&root, "project_defaults"),
+    );
     let mut quota: std::collections::BTreeMap<String, crate::chat::quota::Recovery> =
         field::<std::collections::BTreeMap<String, Box<RawValue>>>(&root, "quota_recoveries")
             .unwrap_or_default()
@@ -272,6 +278,14 @@ fn overlay(
     let inherited = field::<String>(saved, "import_context").map(Arc::<str>::from);
     let own = field::<bool>(saved, "project_permission_override").unwrap_or_default()
         && field::<String>(saved, "project_name").is_some_and(|name| !name.is_empty());
+    let mut role = crate::chat::roles::Assigned::restored(
+        field(saved, "role"),
+        field(saved, "instructions_stamp"),
+    );
+    role.resolve(
+        &live.roles.book,
+        &field::<String>(saved, "project_name").unwrap_or_default(),
+    );
     let access = own.then(|| {
         crate::model_picker::Access::from_mode(
             field::<String>(saved, "permission_mode")
@@ -306,6 +320,7 @@ fn overlay(
         inherited,
         held: !queue.is_empty(),
         queue: PromptQueue::from_items(queue),
+        role,
         ..Default::default()
     };
     state.restore_quota(quota, thread, live.access_for(thread).mode());

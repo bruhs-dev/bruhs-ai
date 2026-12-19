@@ -235,7 +235,7 @@ impl Sidebar {
             reply,
             model,
             access: bruhs_models::thread_link::ThreadAccess::Off,
-            access_override: None,
+            access_override: self.project_access(project),
         };
         if let ThreadStart::SideChat(parent) = &start {
             self.layout.link(&mut thread, Some(parent.clone()));

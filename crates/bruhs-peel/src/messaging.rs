@@ -1,12 +1,9 @@
 use super::{Action, Context, Sidebar, ThreadStart};
 use crate::chat::ThreadCall;
-use bruhs_models::{
-    roles::RoleBook,
-    thread_link::{
-        answer_reply, delivered_reply, list_reply, pick_role, plan_message, read_reply,
-        recipient_waiting_reply, resolve_thread, Answer, Created, DeliveryState, Outgoing,
-        Recipient, ThreadAccess, ThreadCard, ThreadOperation, ThreadReply, MAX_HOPS,
-    },
+use bruhs_models::thread_link::{
+    answer_reply, delivered_reply, list_reply, pick_role, plan_message, read_reply,
+    recipient_waiting_reply, resolve_thread, Answer, Created, DeliveryState, Outgoing, Recipient,
+    ThreadAccess, ThreadCard, ThreadOperation, ThreadReply, MAX_HOPS,
 };
 
 pub(crate) enum Ended {
@@ -126,11 +123,18 @@ impl Sidebar {
                     running: live.is_some_and(|l| l.working(thread.key)),
                     queued: live.map_or(0, |l| l.queued(thread.key)),
                     model: thread.reply.answer_model(&thread.model.id),
-                    role: None,
+                    role: live.and_then(|l| l.role_name(thread.key)),
                 }
             })
             .collect();
-        list_reply(&cards, self.id(key), &[], &[])
+        let project = self
+            .threads
+            .get(self.id(key))
+            .map_or("", |caller| self.project_name(caller));
+        let roles = live
+            .map(|l| l.roles.book.resolved(project))
+            .unwrap_or_default();
+        list_reply(&cards, self.id(key), &roles, &[])
     }
 
     fn read_thread(&self, reference: &str, limit: Option<u32>) -> ThreadReply {
@@ -152,13 +156,8 @@ impl Sidebar {
     ) -> Result<Sent, ThreadReply> {
         let caller_id = self.id(key).to_owned();
         let caller = &self.threads[&caller_id];
-        if message.role.is_some() {
-            pick_role(
-                &RoleBook::default(),
-                caller.reply.project_path(),
-                message.role,
-            )?;
-        }
+        let book = &self.live.as_ref().expect("live chat").roles.book;
+        let role = pick_role(book, self.project_name(caller), message.role)?;
         let ids = self.ordered_ids();
         let existing = match message.thread_id {
             Some(reference) => Some(resolve_thread(reference, &ids)?.to_owned()),
@@ -197,13 +196,18 @@ impl Sidebar {
             Recipient::Existing(id) => (id, None),
             Recipient::New { title } => {
                 let project = caller.project;
-                let model = caller.model.clone();
+                let model = match role.as_ref().and_then(|role| role.model.clone()) {
+                    Some(model) => crate::model_picker::Selection::new(model),
+                    None => caller.model.clone(),
+                };
                 let key = self.insert_thread(project, ThreadStart::New, model, cx);
                 let id = self.id(key).to_owned();
                 let thread = self.threads.get_mut(&id).expect("new thread");
                 thread.title = title;
                 thread.access = ThreadAccess::Message;
-                (id, Some(Created { role: None }))
+                thread.access_override = None;
+                self.assign_role(key, role.clone());
+                (id, Some(()))
             }
         };
         let live = self.live.as_mut().expect("live chat");
@@ -222,6 +226,9 @@ impl Sidebar {
             (false, true) => DeliveryState::QueuedNotAwaited,
         };
         let ids = self.ordered_ids();
+        let created = created.map(|()| Created {
+            role: role.as_ref().map(|role| role.name.as_str()),
+        });
         Ok(Sent::Now(delivered_reply(
             &recipient,
             &self.threads[&recipient].title,

@@ -44,6 +44,8 @@ mod quota;
 pub(crate) use quota::Event as QuotaEvent;
 pub use quota::{QuotaHost, QuotaPreferences};
 mod recovery;
+pub(crate) mod roles;
+pub(crate) use roles::Event as RoleEvent;
 mod routing;
 mod secret;
 pub(crate) use secret::Command as SecretCommand;
@@ -87,6 +89,7 @@ use std::{
 };
 pub use thread_calls::ThreadCall;
 
+#[derive(Default)]
 pub struct Request {
     /// The model and its explicit options at the time this turn starts.
     pub model: String,
@@ -104,8 +107,16 @@ pub struct Request {
     pub retry_prompt: Option<String>,
     /// What this thread lets its agent do with the app's other threads.
     pub thread_access: bruhs_models::thread_link::ThreadAccess,
-    /// The access mode chosen in the composer when this turn starts.
+    /// The access mode chosen in the composer when this turn starts,
+    /// narrowed by the thread's role.
     pub permission_mode: bruhs_models::agent::PermissionMode,
+    /// The reasoning effort to send: the role's, the model's, or the
+    /// window's default when the model takes it.
+    pub effort: Option<String>,
+    /// The thread role's instructions, added to every turn.
+    pub instructions: Option<String>,
+    /// Claude's `--autocompact` token count. Other runtimes get none.
+    pub autocompact: Option<String>,
 }
 
 #[derive(Clone)]
@@ -174,6 +185,7 @@ struct Conversation {
     held: bool,
     secret: secret::Slot,
     quota: quota::Limit,
+    role: roles::Assigned,
 }
 
 type ResourceSampler = std::sync::Arc<dyn Fn(&str, Option<&str>) -> String + Send + Sync>;
@@ -197,6 +209,7 @@ pub(super) struct Live {
     clock: EpochMs,
     quota: quota::Service,
     pub(crate) places: placement::Service,
+    pub(crate) roles: roles::Settings,
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -473,6 +486,7 @@ pub(crate) fn build(
         clock: now,
         quota: Default::default(),
         places: Default::default(),
+        roles: Default::default(),
     });
     sidebar.compact_detail = true;
     sidebar
@@ -522,11 +536,13 @@ fn invalid(thread: &Thread) -> Option<&'static str> {
     if exceeds_message_limit_with(&thread.draft, extra_limit_chars(&thread.chips)) {
         return Some(MESSAGE_LIMIT_HINT);
     }
-    if classify_command(
-        thread.draft.trim(),
-        AgentProvider::for_model(&thread.model.id),
-    ) != CommandKind::Send
-    {
+    if !matches!(
+        classify_command(
+            thread.draft.trim(),
+            AgentProvider::for_model(&thread.model.id),
+        ),
+        CommandKind::Send | CommandKind::Role(_)
+    ) {
         return Some("This command is unavailable in Peel");
     }
     None
@@ -592,6 +608,7 @@ impl Live {
             state.session = None;
             state.session_provider = None;
             state.import_history = true;
+            state.role.stamp = None;
         }
     }
 
@@ -635,6 +652,9 @@ impl Live {
             );
         }
         if let Some(message) = self.command_notice(thread).or_else(|| invalid(thread)) {
+            return label("notice", message);
+        }
+        if let Some(message) = self.role_notice(thread.key) {
             return label("notice", message);
         }
         let state = self.conversations.get(&thread.key);
@@ -696,9 +716,10 @@ impl Live {
         cx: &mut Context<Action>,
     ) {
         let prompt = append_uploaded_files(&visible, &files);
-        let permission_mode = self.access_for(thread).mode();
+        let permission_mode = self.turn_access(thread);
+        let role = self.turn_role(thread);
         let conversation = self.conversations.entry(thread.key).or_default();
-        let route = conversation.route(&thread.model.id);
+        let route = conversation.role_route(&thread.model.id, role.instructions.as_deref());
         let retry_prompt = route
             .session
             .as_ref()
@@ -712,7 +733,10 @@ impl Live {
         };
         let request = Request {
             model: thread.model.id.clone(),
-            model_options: thread.model.options.clone(),
+            model_options: role.options,
+            effort: role.effort,
+            instructions: role.instructions,
+            autocompact: role.autocompact,
             fresh_session: route.fresh,
             project_scoped: thread.project.is_some(),
             project_path: self
@@ -798,7 +822,7 @@ impl Sidebar {
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Action>) {
-        if self.accept_mention(cx) || self.submit_local(cx) {
+        if self.accept_mention(cx) || self.submit_local(cx) || self.submit_role(cx) {
             return;
         }
         let Some(live) = &mut self.live else { return };

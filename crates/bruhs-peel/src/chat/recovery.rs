@@ -160,6 +160,10 @@ struct Chat {
     thread_access: Option<bruhs_models::thread_link::ThreadAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     access: Option<crate::model_picker::Access>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instructions_stamp: Option<String>,
 }
 
 fn invalid() -> io::Error {
@@ -218,6 +222,8 @@ impl Workspace {
                     thread_access: (t.access != bruhs_models::thread_link::ThreadAccess::Off)
                         .then_some(t.access),
                     access: t.access_override,
+                    role: state.and_then(|c| c.role.id.clone()),
+                    instructions_stamp: state.and_then(|c| c.role.stamp.clone()),
                 }
             })
             .collect();
@@ -465,6 +471,7 @@ impl Workspace {
                 inherited: t.import_context,
                 held: !t.prompt_queue.is_empty(),
                 queue: PromptQueue::from_items(t.prompt_queue),
+                role: super::roles::Assigned::restored(t.role, t.instructions_stamp),
                 ..Default::default()
             };
             state.restore_quota(quota.remove(&t.id), thread, live.access_for(thread).mode());
@@ -709,6 +716,7 @@ impl Sidebar {
                 | super::placement::Event::Repo(..)
                 | super::placement::Event::Cleanup(super::placement::cleanup::Event::Poll),
             )
+            | Action::Role(_)
             | Action::Back => return,
             _ => false,
         };

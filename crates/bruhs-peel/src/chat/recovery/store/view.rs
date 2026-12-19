@@ -160,6 +160,8 @@ pub(super) fn thread(
         to(&own.unwrap_or(state.peel_access).mode().as_str())?,
     );
     put("project_permission_override", to(&own.is_some())?);
+    put("role", to(&chat.role)?);
+    put("instructions_stamp", to(&chat.instructions_stamp)?);
     let mut peel = Map::new();
     if archived.is_none() {
         peel.insert("draft".into(), to(&chat.peel_draft)?);

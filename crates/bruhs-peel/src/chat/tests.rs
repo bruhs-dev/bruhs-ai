@@ -10,6 +10,7 @@ mod messaging;
 mod meta;
 mod placement;
 mod quota;
+mod roles;
 mod secret;
 mod turns;
 use super::*;
@@ -379,9 +380,7 @@ fn sidebar_missing_folder_notice_names_what_blocks_a_folder_change() {
                 thread_id: String::new(),
                 session: None,
                 prompt: String::new(),
-                retry_prompt: None,
-                thread_access: Default::default(),
-                permission_mode: Default::default(),
+                ..Default::default()
             },
             events: VecDeque::new(),
             waker: None,
@@ -682,11 +681,11 @@ fn sidebar_slash_navigation_wraps_and_escape_preserves_draft() {
     let (mut ui, log) = window();
     assert!(!ui.input("draft", Input::Down));
     assert!(ui.input("draft", Input::Edit("/".into())));
-    for key in ["slash-clear", "slash-help", "slash-model", "slash-settings"] {
+    for key in ["slash-clear", "slash-help", "slash-model", "slash-role"] {
         let row = ui.node(key).unwrap();
         assert!(row.bounds.y + row.bounds.height <= ui.node("draft").unwrap().bounds.y);
     }
-    assert!(ui.input("draft", Input::Up));
+    assert!(ui.input("draft", Input::Up) && ui.input("draft", Input::Up));
     assert!(ui.input("draft", Input::Activate));
     assert!(ui.input("settings-close", Input::Activate));
     assert_eq!(ui.take_focus(), Some("draft"));

@@ -217,7 +217,7 @@ impl Recovery {
             project: thread.reply.project_path().to_owned(),
             worktree: thread.reply.place().worktree.clone(),
             permission,
-            effective_permission: permission,
+            effective_permission: super::roles::narrowed(permission, state),
             message_count,
             started,
             completed,
@@ -234,7 +234,7 @@ impl Recovery {
             && thread.model.id == self.model
             && state.quota_turn(self.generation)
             && permission == self.permission
-            && permission == self.effective_permission
+            && super::roles::narrowed(permission, state) == self.effective_permission
             && thread.reply.project_path() == self.project
             && self.worktree == thread.reply.place().worktree
             && self.reset_at > self.completed

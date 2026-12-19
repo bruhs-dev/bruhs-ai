@@ -173,6 +173,7 @@ impl Sidebar {
             thread.project = index;
             thread.chips.clear();
             thread.reply.set_project_path(directory);
+            self.stamp_roles();
             self.save_thread_project(cx);
             self.panel_project_changed(cx);
             self.check_account(cx);

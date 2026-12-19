@@ -868,3 +868,72 @@ fn worktree_settings_write_the_desktop_root_keys_and_reload() {
     assert_eq!(settings.retention.inactive_days, Some(8));
     assert_eq!(settings.naming.prefix, "bruhs");
 }
+
+#[test]
+fn the_desktop_role_book_reaches_turns_and_a_thread_role_saves_under_gpui_keys() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let home = Project::from_directory(&bruhs_os::home_dir().unwrap()).unwrap();
+    let stamp = bruhs_models::roles::instructions_stamp(Some("Write plainly."));
+    let book = json!({
+        "roles": [{"id": "writer", "name": "Writer", "access": "plan",
+                   "instructions": "Write plainly.", "effort": "turbo"}],
+        "by_project": {"elsewhere": [{"role": "writer", "instructions": "Other."}]}
+    });
+    let defaults = json!({"/fixture/repo": {"permissions": "acceptEdits", "model": "keep"}});
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "active_thread_id": "gpui",
+            "roles": book,
+            "claude_autocompact": "150000",
+            "project_defaults": defaults,
+            "threads": [{
+                "id": "gpui", "title": "Roles", "project_name": "",
+                "project_path": home.path, "model_id": "codex/fixture",
+                "session_id": "codex-session", "session_provider": "codex",
+                "role": "writer", "instructions_stamp": stamp,
+                "messages": []
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let sent = Sent::default();
+    let mut ui = launch(dir.path(), &path, None, &sent).unwrap();
+    let live = ui.model().live.as_ref().unwrap();
+    assert_eq!(live.roles.autocompact.as_deref(), Some("150000"));
+    assert_eq!(
+        live.roles.project_access.get("/fixture/repo"),
+        Some(&bruhs_models::agent::PermissionMode::AcceptEdits)
+    );
+    assert_eq!(live.roles.book.roles[0].effort, None);
+    assert!(ui.node("role-chip").is_some());
+    send(&mut ui, "next");
+    {
+        let sent = sent.borrow();
+        let request = sent.last().unwrap();
+        assert_eq!(request.instructions.as_deref(), Some("Write plainly."));
+        assert_eq!(
+            request.permission_mode,
+            bruhs_models::agent::PermissionMode::Plan
+        );
+        assert_eq!(request.session.as_deref(), Some("codex-session"));
+        assert!(!request.fresh_session);
+        assert_eq!(request.autocompact, None);
+    }
+    send(&mut ui, "/role none");
+    send(&mut ui, "after");
+    assert!(sent.borrow().last().unwrap().fresh_session);
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(saved["roles"], book);
+    assert_eq!(saved["project_defaults"], defaults);
+    assert_eq!(saved["claude_autocompact"], "150000");
+    let thread = &saved["threads"][0];
+    assert_eq!(thread["role"], Value::Null);
+    assert_eq!(thread["instructions_stamp"], Value::Null);
+    assert_eq!(thread["session_id"], "codex-session");
+    let ui = launch(dir.path(), &path, None, &Sent::default()).unwrap();
+    assert!(ui.node("role-chip").is_none());
+}

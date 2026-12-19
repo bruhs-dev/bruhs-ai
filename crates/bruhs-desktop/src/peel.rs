@@ -449,11 +449,9 @@ fn agent_turn(request: Request) -> Result<AgentTurn, bruhs_models::ids::IdError>
         .interactive_questions(true)
         .thread_access(request.thread_access)
         .lean(!request.project_scoped)
-        .effort(
-            request
-                .model_options
-                .configured(bruhs_models::delivery::generation::OptionKind::Effort),
-        )
+        .effort(request.effort.as_deref())
+        .autocompact(request.autocompact.as_deref())
+        .instructions(request.instructions)
         .resume(request.session);
         turn.model_options = request.model_options;
         if request.fresh_session {
@@ -527,6 +525,9 @@ fn peel_turns_run_on_the_runtime_that_owns_each_request_model() {
         retry_prompt: None,
         thread_access: Default::default(),
         permission_mode: bruhs_models::agent::PermissionMode::Plan,
+        effort: None,
+        instructions: None,
+        autocompact: None,
     };
     for (model, provider) in [
         ("codex/fixture", AgentProvider::Codex),
@@ -547,6 +548,35 @@ fn peel_turns_run_on_the_runtime_that_owns_each_request_model() {
     let mut bad = request("cursor/default", None, false);
     bad.thread_id = String::new();
     assert!(agent_turn(bad).is_err());
+}
+
+#[test]
+fn peel_turns_carry_role_instructions_effort_and_claude_autocompact() {
+    let turn = agent_turn(Request {
+        model: "claude/test".into(),
+        project_path: Some("/project".into()),
+        thread_id: bruhs_models::Uuid::new_v4().to_string(),
+        prompt: "hello".into(),
+        effort: Some("high".into()),
+        instructions: Some("  Write plainly.  ".into()),
+        autocompact: Some("150000".into()),
+        ..Request::default()
+    })
+    .unwrap();
+    assert_eq!(turn.effort.as_deref(), Some("high"));
+    assert_eq!(turn.instructions.as_deref(), Some("Write plainly."));
+    assert_eq!(turn.autocompact.as_deref(), Some("150000"));
+    let plain = agent_turn(Request {
+        model: "codex/fixture".into(),
+        project_path: Some("/project".into()),
+        thread_id: bruhs_models::Uuid::new_v4().to_string(),
+        ..Request::default()
+    })
+    .unwrap();
+    assert_eq!(
+        (plain.effort, plain.instructions, plain.autocompact),
+        (None, None, None)
+    );
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -180,6 +180,7 @@ enum Action {
     Trust(trust::Event),
     Quota(chat::QuotaEvent),
     Placement(chat::placement::Event),
+    Role(chat::RoleEvent),
     Messaging(u64),
     UndoShelf,
     ExpireShelf,
@@ -490,6 +491,7 @@ impl Sidebar {
             Action::Trust(event) => return self.trust_event(event, cx),
             Action::Quota(event) => return self.quota_event(event, cx),
             Action::Placement(event) => self.placement_event(event, cx),
+            Action::Role(event) => return self.role_event(event),
             Action::Messaging(key) => return self.toggle_messaging(key, cx),
             Action::ExpireShelf => {
                 self.undo_shelf = None;

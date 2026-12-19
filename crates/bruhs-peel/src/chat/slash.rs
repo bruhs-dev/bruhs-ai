@@ -35,6 +35,7 @@ pub(crate) enum Command {
     Help,
     Model,
     Settings,
+    Role,
 }
 
 impl Command {
@@ -44,6 +45,7 @@ impl Command {
             "/help" => Some(Self::Help),
             "/model" => Some(Self::Model),
             "/settings" => Some(Self::Settings),
+            "/role" => Some(Self::Role),
             _ => None,
         }
     }
@@ -55,6 +57,7 @@ impl Command {
             Self::Help => icons::HELP_CIRCLE,
             Self::Model => icons::BRAIN,
             Self::Settings => icons::SETTINGS,
+            Self::Role => icons::USERS,
         };
         appearance::icon(path, "").bytes
     }
@@ -65,6 +68,7 @@ impl Command {
             Self::Help => "slash-help",
             Self::Model => "slash-model",
             Self::Settings => "slash-settings",
+            Self::Role => "slash-role",
         }
     }
 }
@@ -283,6 +287,7 @@ impl Sidebar {
         match command {
             Command::Model => cx.emit(model_picker::open(false)),
             Command::Settings => cx.emit(Action::Dock(dock::Event::Settings("draft"))),
+            Command::Role => self.apply_role("", cx),
             Command::Clear | Command::Help => {
                 self.slash.dialog = Some(Popup {
                     owner: thread.key,
