@@ -56,7 +56,17 @@ fn live_peel_recovery_opens_in_the_shipping_workspace(cx: &mut gpui::TestAppCont
         ui.poll_local(|| {});
     }
     assert!(ui.shortcut(Shortcut::character('p', true, false), Some("draft")));
-    assert!(ui.input("activity", Input::Activate));
+    let fold = match &ui.node("reply").unwrap().control {
+        peel::Control::Document { actions, .. } => actions
+            .iter()
+            .find(|a| a.name.ends_with("expand activity"))
+            .map(peel::TextAction::id),
+        _ => None,
+    };
+    assert!(match fold {
+        Some(id) => ui.input("reply", Input::Open(id)),
+        None => ui.input("activity", Input::Activate),
+    });
     assert!(
         matches!(&ui.node("reply").unwrap().control, peel::Control::Document {text,..} if text.text().contains("fn main() {}"))
     );

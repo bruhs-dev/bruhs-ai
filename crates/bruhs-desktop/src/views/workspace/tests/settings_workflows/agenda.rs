@@ -137,7 +137,13 @@ fn agenda_peel_project_delete_and_checkout_match_shipping_state(cx: &mut gpui::T
     assert!(ui.input("task-detail-due-picker", Input::Activate));
     assert!(ui.input("next-month", Input::Activate));
     assert!(ui.input("day-29", Input::Activate));
-    assert!(ui.input("task-detail-high", Input::Activate));
+    let high = bruhs_models::models::Priority::all()
+        .iter()
+        .position(|p| *p == bruhs_models::models::Priority::High)
+        .and_then(|i| u64::try_from(i).ok())
+        .unwrap();
+    assert!(ui.input("task-detail-priority", Input::Activate));
+    assert!(ui.input("task-detail-menu", Input::Open(high)));
     assert!(ui.input("task-estimate", Input::Activate));
     assert!(ui.input("task-repeat", Input::Activate));
     assert!(ui.input("task-cycle", Input::Edit("Release".into())));
@@ -150,11 +156,10 @@ fn agenda_peel_project_delete_and_checkout_match_shipping_state(cx: &mut gpui::T
     });
     assert_eq!((open, waiting), (1, 1));
     for (key, expected) in [("task-all", open), ("task-waiting", waiting)] {
-        let actual = ui
-            .node(key)
-            .unwrap()
-            .control
-            .name()
+        let control = &ui.node(key).unwrap().control;
+        let actual = control
+            .accessibility_label()
+            .unwrap_or_else(|| control.name())
             .split_whitespace()
             .next_back()
             .unwrap()

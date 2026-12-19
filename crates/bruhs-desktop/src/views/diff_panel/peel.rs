@@ -17,6 +17,14 @@ fn patch() -> String {
     format!("diff --git a/src/code.rs b/src/code.rs\n--- a/src/code.rs\n+++ b/src/code.rs\n@@ -18 +27,2 @@\n-old\n+new\n+{}THE_LINE_END 🍊 code CODE\n@@ -80 +90 @@\n-a\n+b\n", "long_value ".repeat(80))
 }
 
+fn change_counts<M: peel::App>(ui: &Session<M>) -> String {
+    let added = ui.node("panel-note").expect("change counts").control.name();
+    match ui.node("panel-note-removed") {
+        Some(removed) => format!("{added} {}", removed.control.name()),
+        None => added.to_string(),
+    }
+}
+
 struct Fixture(Option<std::sync::mpsc::Sender<(String, Option<u32>)>>);
 impl Backend for Fixture {
     fn read(&self, _: &str, request: Read) -> Result<Page, String> {
@@ -189,7 +197,7 @@ fn peel_matches_diff_panel_turn_scopes_and_line_counts(cx: &mut gpui::TestAppCon
                 ui.node("panel-scope").expect("scope label").control.name(),
                 p.turns[idx].label
             );
-            let note = ui.node("panel-note").expect("change counts").control.name();
+            let note = change_counts(&ui);
             assert!(note.ends_with(&format!("+{add} −{remove}")), "{note}");
             let Control::Document { text, .. } =
                 &ui.node("panel-content").expect("turn document").control
@@ -329,12 +337,7 @@ fn peel_matches_diff_panel_turn_scopes_and_line_counts(cx: &mut gpui::TestAppCon
                 p.turns[idx].label
             );
             let (added, removed) = diff_totals(&p.visible_diff().files);
-            assert!(ui
-                .node("panel-note")
-                .unwrap()
-                .control
-                .name()
-                .ends_with(&format!("+{added} −{removed}")));
+            assert!(change_counts(&ui).ends_with(&format!("+{added} −{removed}")));
         });
     }
 }
