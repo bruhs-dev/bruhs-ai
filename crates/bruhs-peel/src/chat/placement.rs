@@ -20,6 +20,7 @@ use std::{
 
 pub(crate) mod cleanup;
 pub(crate) mod saved;
+pub(crate) mod settings;
 pub(crate) mod strip;
 pub(crate) use saved::Saved;
 
@@ -187,6 +188,7 @@ pub(crate) enum Event {
     Placed(u64, Result<Placed, String>),
     UsePrevious,
     Cleanup(cleanup::Event),
+    Settings(settings::Edit),
 }
 
 #[derive(Default)]
@@ -373,6 +375,9 @@ impl Live {
 
 impl Sidebar {
     pub(crate) fn placement_event(&mut self, event: Event, cx: &mut Context<Action>) {
+        if let Event::Settings(edit) = event {
+            return self.worktree_settings(edit, cx);
+        }
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -409,6 +414,7 @@ impl Sidebar {
             }
             Event::Placed(key, result) => self.placed(key, result, cx),
             Event::Cleanup(event) => self.cleanup_event(event, cx),
+            Event::Settings(_) => {}
         }
     }
 

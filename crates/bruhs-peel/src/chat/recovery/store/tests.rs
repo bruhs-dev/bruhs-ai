@@ -821,3 +821,50 @@ fn placement_keys_load_like_gpui_and_a_draft_choice_writes_only_its_own_key() {
         Some(WorkspaceChoice::Checkout)
     );
 }
+
+#[test]
+fn worktree_settings_write_the_desktop_root_keys_and_reload() {
+    use crate::chat::placement::settings::{edit, Days, Edit, Field};
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let original = json!({
+        "active_thread_id": "fresh",
+        "branch_naming": {"mode": "static", "prefix": "team", "instructions": ""},
+        "threads": [
+            {"id": "fresh", "title": "Fresh", "project_name": "app", "project_path": "/work/app",
+             "model_id": "codex/fixture", "updated_at_ms": 20, "messages": []}
+        ]
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().dock.code.worktrees.naming.prefix, "team");
+    for change in [
+        Edit::Remote,
+        Edit::Deleted,
+        Edit::Merged,
+        Edit::Days(Days::Inactive),
+        Edit::CommitDays(Days::Inactive, true),
+        Edit::Reset(Field::Prefix),
+    ] {
+        ui.dispatch(edit(change));
+    }
+    drop(ui);
+    let after = read(&path);
+    assert_eq!(
+        after["worktree_prefs"],
+        json!({"start_from_remote": true, "submodules": "none"})
+    );
+    assert_eq!(after["cleanup_deleted_worktrees"], json!(true));
+    assert_eq!(
+        after["worktree_retention"],
+        json!({"merged": true, "unchanged": false, "inactive_days": 8, "settled_days": null})
+    );
+    assert_eq!(after["branch_naming"]["prefix"], json!("bruhs"));
+    assert_eq!(after["branch_naming"]["mode"], json!("static"));
+    assert_eq!(after["threads"][0]["title"], json!("Fresh"));
+    let ui = window(dir.path(), &path).unwrap();
+    let settings = &ui.model().dock.code.worktrees;
+    assert!(settings.prefs.start_from_remote && settings.cleanup_deleted);
+    assert_eq!(settings.retention.inactive_days, Some(8));
+    assert_eq!(settings.naming.prefix, "bruhs");
+}

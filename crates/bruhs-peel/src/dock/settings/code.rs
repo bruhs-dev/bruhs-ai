@@ -172,7 +172,7 @@ pub(super) fn search_entries() -> [(u64, &'static str, &'static str, &'static st
             WORKTREES,
             "Worktrees",
             "Worktrees",
-            "worktree folder location storage",
+            "worktree folder location storage start from remote upstream submodules branch naming prefix semantic custom instructions thread id cleanup deletion merged pull request inactivity days settled unique commits files prevent cleanup",
         ),
     ]
 }
@@ -250,6 +250,7 @@ pub(crate) struct Code {
     pulling: bool,
     pull_queue: VecDeque<PathBuf>,
     pub(crate) worktrees: crate::chat::placement::Settings,
+    pub(crate) worktree_page: crate::chat::placement::settings::Page,
 }
 
 impl Code {
@@ -275,7 +276,7 @@ impl Code {
     }
 
     pub(super) fn choosing(&self) -> bool {
-        self.choosing.is_some()
+        self.choosing.is_some() || self.worktree_page.choosing.is_some()
     }
 
     fn auto_pull_for(&self, path: &str) -> bool {
@@ -295,6 +296,7 @@ impl Code {
         self.advanced = false;
         self.delivery.retrying = false;
         self.folder.copied = None;
+        self.worktree_page.reopen();
         self.commit_instructions(cx);
         match page {
             Page::Projects => {}
@@ -803,6 +805,8 @@ impl Sidebar {
             Change::Dismiss => {
                 if let Some(select) = code.choosing.take() {
                     cx.focus(view::select_key(select));
+                } else if let Some(key) = code.worktree_page.dismiss() {
+                    cx.focus(key);
                 }
             }
             Change::Advanced => {
@@ -833,3 +837,5 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod worktree_tests;

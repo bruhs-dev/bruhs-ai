@@ -4,6 +4,8 @@ use crate::dock::settings::voice::{card, section, style, tinted, Style};
 use bruhs_ui::controls::{overlay, ButtonStyle, Controls};
 use peel::{editor, input, Item, Rgb, Rows, TextStyle};
 
+mod worktrees;
+
 pub(super) const AUTO_PULL: Key = "settings-auto-pull";
 pub(super) const CREDITS: Key = "settings-delivery-credits";
 pub(super) const GUIDES: Key = "settings-review-guides";
@@ -734,23 +736,35 @@ impl Sidebar {
         } else {
             folder.error.as_deref().unwrap_or_default()
         };
-        let creation = card(
-            vec![Setting::new(
-                (
-                    "settings-worktree-folder-title",
-                    "settings-worktree-folder-error",
-                ),
-                "Worktree folder",
-                detail,
-            )
-            .view(Some(control), (FOLDER_WIDTH, SMALL), s)],
-            s,
-        );
-        page(vec![section(
-            "settings-worktree-creation",
-            "Creation",
-            creation,
-            s,
-        )])
+        let mut creation = vec![Setting::new(
+            (
+                "settings-worktree-folder-title",
+                "settings-worktree-folder-error",
+            ),
+            "Worktree folder",
+            detail,
+        )
+        .view(Some(control), (FOLDER_WIDTH, SMALL), s)];
+        creation.extend(self.worktree_creation_rows(s));
+        page(vec![
+            section(
+                "settings-worktree-creation",
+                "Creation",
+                card(creation, s),
+                s,
+            ),
+            section(
+                "settings-worktree-branches",
+                "Branches",
+                card(self.worktree_branch_rows(s), s),
+                s,
+            ),
+            section(
+                "settings-worktree-cleanup",
+                "Cleanup",
+                card(self.worktree_cleanup_rows(s), s),
+                s,
+            ),
+        ])
     }
 }
