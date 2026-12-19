@@ -2117,7 +2117,7 @@ mod mac {
             (0.0..=28.).contains(&(bottom - top)),
             "last option {bottom}, card top {top}"
         );
-        press(&window, "snooze-close");
+        send_key(&window, "\u{1b}", 53, NSEventModifierFlags::empty());
         assert_eq!(table.selectedRow(), 0);
         assert_eq!(table.visibleRect().origin.y, offset);
         println!("AppKit Snooze opened below the second row and above the last visible row after scrolling");

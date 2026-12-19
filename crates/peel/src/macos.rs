@@ -45,7 +45,7 @@ enum Event {
     Character(char),
     DialogButton(DialogKey),
     Input(Key, Input),
-    RowAction(Key, u64, Key),
+    RowAction(Key, u64, Key, NSRect),
     #[cfg(feature = "reference-appkit")]
     DrawnPress(Key),
     Drawing(Key, crate::DrawEvent),
@@ -674,6 +674,8 @@ struct TargetState {
     field_selection: std::cell::Cell<Option<crate::Rgb>>,
     hover: std::cell::Cell<Option<(u64, Option<usize>)>>,
     menu_open: std::cell::Cell<Option<u64>>,
+    reopen: std::cell::Cell<Option<u64>>,
+    covered: std::cell::Cell<Option<bool>>,
     held: std::cell::Cell<Option<rows::Held>>,
     transfer: std::cell::Cell<bool>,
     press: std::cell::Cell<Option<Input>>,
@@ -870,8 +872,16 @@ define_class!(
                 .and_then(|item| item.commands.as_ref()?.iter().find(|c| c.key == key))
                 .map(|c| c.key);
             if let Some(key) = command {
-                send(Event::RowAction(self.ivars().key, id, key));
+                let frame = button.convertRect_toView(button.bounds(), None);
+                send(Event::RowAction(self.ivars().key, id, key, frame));
                 self.retrack_hover(&table);
+            }
+        }
+
+        #[unsafe(method(peelOpenRowMenu:))]
+        fn open_row_menu(&self, table: &NSTableView) {
+            if let Some(id) = self.ivars().reopen.take() {
+                self.pop_up_row_menu_for(table, id);
             }
         }
 
@@ -923,6 +933,8 @@ impl Target {
             field_selection: Default::default(),
             hover: Default::default(),
             menu_open: Default::default(),
+            reopen: Default::default(),
+            covered: Default::default(),
             held: Default::default(),
             theme,
             key,
@@ -1975,12 +1987,42 @@ impl<M: App> Host<M> {
         })
     }
 
-    fn row_command(&mut self, key: Key, id: u64, command: Key, opened_by: Option<Key>) -> bool {
+    fn row_command(&mut self, key: Key, id: u64, command: Key, button: Option<NSRect>) -> bool {
+        let opened_by = button.is_some().then_some(command);
         self.row_opener = Some((key, rows::Held { id, opened_by }));
-        if let Some(anchor) = self.menu_anchor(key, id) {
-            self.ui.context_menu_at(key, id, command, anchor)
-        } else {
-            self.ui.input(key, Input::ContextMenu(id, command))
+        let Some(anchor) = self.menu_anchor(key, id) else {
+            return self.ui.input(key, Input::ContextMenu(id, command));
+        };
+        let Some(frame) = button else {
+            return self.ui.context_menu_at(key, id, command, anchor);
+        };
+        let rect = self.content.convertRect_fromView(frame, None);
+        let pressed = crate::Rect {
+            x: rect.origin.x,
+            y: self.content.bounds().size.height - rect.origin.y - rect.size.height,
+            width: rect.size.width,
+            height: rect.size.height,
+        };
+        self.ui.row_action_at(key, id, command, (anchor, pressed))
+    }
+
+    fn open_row_menu(&self, key: Key, id: u64) {
+        let Some(control) = self.mounted.get(key) else {
+            return;
+        };
+        let Widget::List(_, table) = &control.widget else {
+            return;
+        };
+        control.target.ivars().reopen.set(Some(id));
+        use objc2_foundation::NSObjectNSDelayedPerforming;
+        // SAFETY: The selector takes the list this target serves. The run
+        // loop retains both until it runs, after the host borrow ends.
+        unsafe {
+            control.target.performSelector_withObject_afterDelay(
+                sel!(peelOpenRowMenu:),
+                Some(table),
+                0.,
+            );
         }
     }
 
@@ -2141,7 +2183,9 @@ impl<M: App> Host<M> {
             Event::Input(key, Input::ContextMenu(id, command)) => {
                 self.row_command(key, id, command, None)
             }
-            Event::RowAction(key, id, command) => self.row_command(key, id, command, Some(command)),
+            Event::RowAction(key, id, command, frame) => {
+                self.row_command(key, id, command, Some(frame))
+            }
             Event::Drawing(key, event) => self.ui.draw_input(key, event),
             Event::Input(key, input) => {
                 let revision = self.ui.revision();
@@ -2224,6 +2268,9 @@ impl<M: App> Host<M> {
                 layer.setAccessibilityIdentifier(Some(&NSString::from_str("peel-dialog")));
                 for control in self.mounted.values() {
                     control.view().setAccessibilityHidden(true);
+                    if let Widget::List(_, table) = &control.widget {
+                        control.target.set_covered(table, true);
+                    }
                 }
                 for area in self.areas.values() {
                     area.set_hidden_from_accessibility(true);
@@ -2266,6 +2313,9 @@ impl<M: App> Host<M> {
                     }
                 }
                 control.view().setAccessibilityHidden(false);
+                if let Widget::List(_, table) = &control.widget {
+                    control.target.set_covered(table, false);
+                }
             }
         }
     }
@@ -2521,6 +2571,9 @@ impl<M: App> Host<M> {
                     unsafe { field.selectText(None) };
                 }
             }
+        }
+        if let Some((key, id)) = self.ui.take_row_menu() {
+            self.open_row_menu(key, id);
         }
         if let Some(prompt) = self.ui.take_file_prompt() {
             let (panel, open) = if let Some(name) = prompt.suggested_name {

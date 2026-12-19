@@ -2265,6 +2265,85 @@ fn row_context_menu_targets_identity_without_changing_selection() {
 }
 
 #[test]
+fn row_menu_separators_reopened_menus_and_quick_action_anchors() {
+    #[derive(Default)]
+    struct Picker {
+        chosen: Vec<(u64, Key, Option<Rect>, Option<Rect>)>,
+        rename: bool,
+    }
+    impl App for Picker {
+        type Action = (u64, Key);
+        fn view(&self) -> View<Self::Action> {
+            let commands = [
+                RowCommand {
+                    key: "pin",
+                    label: "Pin".into(),
+                },
+                RowCommand::separator(),
+                RowCommand {
+                    key: "rename",
+                    label: if self.rename {
+                        "Rename again"
+                    } else {
+                        "Rename"
+                    }
+                    .into(),
+                },
+            ];
+            let rows = Rows::new([
+                Item::new(1, "Open").context_menu(commands.clone()),
+                Item::new(2, "Other").context_menu(commands),
+            ])
+            .unwrap();
+            list_box("rows", "Choose", rows, |id| (id, "open"))
+                .active_row(1)
+                .on_context_menu(|id, cmd| (id, cmd))
+        }
+        fn update(&mut self, (id, key): Self::Action, cx: &mut Context<Self::Action>) {
+            self.chosen
+                .push((id, key, cx.menu_anchor(), cx.button_anchor()));
+            if key == "pin" {
+                cx.open_row_menu("rows", id);
+            }
+            if key == "rename" {
+                self.rename = true;
+                cx.keep_selection("rows");
+            }
+        }
+    }
+    let mut ui = Session::new(Picker::default(), 320., 260.);
+    assert!(RowCommand::separator().is_separator());
+    assert!(!ui.input("rows", Input::ContextMenu(2, "")));
+    assert_eq!(ui.take_row_menu(), None);
+    let row = Rect {
+        x: 0.,
+        y: 20.,
+        width: 300.,
+        height: 40.,
+    };
+    let button = Rect {
+        x: 250.,
+        y: 28.,
+        width: 24.,
+        height: 24.,
+    };
+    assert!(ui.row_action_at("rows", 2, "pin", (row, button)));
+    assert_eq!(ui.model().chosen, [(2, "pin", Some(row), Some(button))]);
+    assert_eq!(ui.take_row_menu(), Some(("rows", 2)));
+    assert_eq!(ui.take_row_menu(), None);
+    assert!(ui.context_menu_at("rows", 2, "pin", row));
+    assert_eq!(ui.model().chosen[1], (2, "pin", Some(row), None));
+    ui.take_row_menu();
+    assert!(ui.input("rows", Input::Select(2)));
+    assert!(ui.input("rows", Input::ContextMenu(2, "rename")));
+    assert_eq!(
+        ui.node("rows").unwrap().selected,
+        Some(2),
+        "replaced rows keep the selection they were asked to keep"
+    );
+}
+
+#[test]
 fn row_edit_routes_f2_to_selection_and_double_click_to_active() {
     struct Picker(Vec<(u64, Key)>);
     impl App for Picker {

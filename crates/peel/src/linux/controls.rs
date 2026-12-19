@@ -19,6 +19,10 @@ fn row_menu(
     let id = row.id;
     let menu = gtk::Menu::builder().attach_widget(table).build();
     for command in commands.iter() {
+        if command.is_separator() {
+            menu.append(&gtk::SeparatorMenuItem::new());
+            continue;
+        }
         let item = gtk::MenuItem::with_label(&command.label);
         let command = command.key;
         item.connect_activate(move |_| {
@@ -841,6 +845,38 @@ impl Mounted {
             _ => self.role == control.role(),
         }
     }
+    pub fn open_row_menu(&self, key: Key, id: u64) {
+        let Widget::List(list) = &self.widget else {
+            return;
+        };
+        let (table, rows) = (list.table.clone(), list.rows.clone());
+        glib::idle_add_local_once(move || {
+            let Some(index) = rows
+                .borrow()
+                .position(id)
+                .and_then(|i| i32::try_from(i).ok())
+            else {
+                return;
+            };
+            let path = gtk::TreePath::from_indicesv(&[index]);
+            let (Some(menu), Some(window)) = (
+                row_menu(&table, key, &rows.borrow(), &path),
+                table.bin_window(),
+            ) else {
+                return;
+            };
+            let rect = table.background_area(Some(&path), None::<&gtk::TreeViewColumn>);
+            menu.popup_at_rect(
+                &window,
+                &rect,
+                gdk::Gravity::SouthWest,
+                gdk::Gravity::NorthWest,
+                None,
+            );
+            menu.select_first(true);
+        });
+    }
+
     pub fn responder(&self) -> &gtk::Widget {
         match &self.widget {
             Widget::Label(v) => v.upcast_ref(),

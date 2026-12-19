@@ -517,3 +517,21 @@ pub(crate) fn destructive<A>(key: peel::Key, label: &str, action: A) -> peel::Vi
             ..Default::default()
         })
 }
+
+pub(crate) fn tinted_icon(path: &'static str, ink: peel::Rgb) -> &'static [u8] {
+    use std::cell::RefCell;
+    thread_local! {
+        static ICONS: RefCell<Vec<(&'static str, peel::Rgb, &'static [u8])>> = const { RefCell::new(Vec::new()) };
+    }
+    ICONS.with_borrow_mut(|cache| {
+        if let Some(&(_, _, bytes)) = cache.iter().find(|(p, c, _)| *p == path && *c == ink) {
+            return bytes;
+        }
+        let peel::Rgb(r, g, b) = ink;
+        let svg = String::from_utf8_lossy(icon(path, "").bytes)
+            .replace("currentColor", &format!("#{r:02X}{g:02X}{b:02X}"));
+        let bytes: &'static [u8] = Box::leak(svg.into_bytes().into_boxed_slice());
+        cache.push((path, ink, bytes));
+        bytes
+    })
+}

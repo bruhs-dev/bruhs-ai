@@ -9,8 +9,13 @@ const UNDO: &str = "undo-shelf";
 
 pub(super) struct UndoShelf {
     id: String,
-    previous: Shelf,
+    previous: Restore,
     pub message: &'static str,
+}
+
+enum Restore {
+    Shelf(Shelf),
+    Draft(String),
 }
 
 #[derive(Default, Clone, Copy)]
@@ -63,6 +68,8 @@ pub(super) fn command(key: u64, operation: Key) -> Action {
         "settle" | "unsettle" => Change::Settle,
         "wake" => Change::Wake,
         "archive" => return Action::Archive(super::archive::Event::Store(key)),
+        "delete-thread" => return Action::Archive(super::archive::Event::AskRemove(key)),
+        "discard" => return Action::DiscardDraft(key),
         "rename" => return Action::StartRename(key),
         "snooze" => return Action::Snooze(super::snooze::Event::Open(key)),
         _ => unreachable!("only mounted shelf commands are dispatched"),
@@ -71,7 +78,68 @@ pub(super) fn command(key: u64, operation: Key) -> Action {
 }
 
 #[derive(Default)]
-pub(super) struct Menus(HashMap<(bool, bool, bool, bool), Arc<[RowCommand]>>);
+pub(super) struct Menus(HashMap<ThreadMenu, Arc<[RowCommand]>>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ThreadMenu {
+    pinned: bool,
+    settled: bool,
+    snoozed: bool,
+    draft: bool,
+    removable: bool,
+}
+
+impl ThreadMenu {
+    fn commands(self) -> Arc<[RowCommand]> {
+        let facts = ThreadMenuFacts {
+            pinned: self.pinned,
+            settled: self.settled,
+            snoozed: self.snoozed,
+            has_draft: self.draft,
+            ..Default::default()
+        };
+        let command = |key, entry: ThreadMenuEntry| RowCommand {
+            key,
+            label: entry.label().into(),
+        };
+        let mut commands: Vec<_> = facts
+            .shelf_actions()
+            .into_iter()
+            .map(|entry| {
+                let key = match entry {
+                    ThreadMenuEntry::Pin { pinned: false } => "pin",
+                    ThreadMenuEntry::Pin { pinned: true } => "unpin",
+                    ThreadMenuEntry::Settle { settled: false } => "settle",
+                    ThreadMenuEntry::Settle { settled: true } => "unsettle",
+                    ThreadMenuEntry::Wake => "wake",
+                    _ => unreachable!("shelf actions"),
+                };
+                command(key, entry)
+            })
+            .collect();
+        commands.push(RowCommand {
+            key: "snooze",
+            label: "Snooze".into(),
+        });
+        commands.push(RowCommand::separator());
+        for entry in facts.edit_actions() {
+            match entry {
+                ThreadMenuEntry::Rename => commands.push(command("rename", entry)),
+                ThreadMenuEntry::DiscardDraft => commands.push(command("discard", entry)),
+                _ => {}
+            }
+        }
+        if self.removable {
+            commands.push(RowCommand::separator());
+            commands.push(command(
+                "archive",
+                ThreadMenuEntry::Archive { enabled: true },
+            ));
+            commands.push(command("delete-thread", ThreadMenuEntry::Delete));
+        }
+        commands.into()
+    }
+}
 
 impl Menus {
     pub fn for_thread(&mut self, sidebar: &Sidebar, id: &str) -> Arc<[RowCommand]> {
@@ -80,48 +148,17 @@ impl Menus {
         let now = sidebar.now.as_millis();
         let settled = section(&facts, now, sidebar.working_section) == SidebarSection::Settled;
         let snoozed = facts.snoozed_until_ms.is_some_and(|until| until > now);
-        let archive = sidebar.can_archive(sidebar.threads[id].key);
+        let thread = &sidebar.threads[id];
+        let menu = ThreadMenu {
+            pinned,
+            settled,
+            snoozed,
+            draft: id == sidebar.current && !thread.draft.is_empty(),
+            removable: sidebar.can_archive(thread.key),
+        };
         self.0
-            .entry((pinned, settled, snoozed, archive))
-            .or_insert_with(|| {
-                ThreadMenuFacts {
-                    pinned,
-                    settled,
-                    snoozed,
-                    ..Default::default()
-                }
-                .shelf_actions()
-                .into_iter()
-                .map(|entry| {
-                    let key = match entry {
-                        ThreadMenuEntry::Pin { pinned: false } => "pin",
-                        ThreadMenuEntry::Pin { pinned: true } => "unpin",
-                        ThreadMenuEntry::Settle { settled: false } => "settle",
-                        ThreadMenuEntry::Settle { settled: true } => "unsettle",
-                        ThreadMenuEntry::Wake => "wake",
-                        _ => unreachable!("shelf actions"),
-                    };
-                    RowCommand {
-                        key,
-                        label: entry.label().into(),
-                    }
-                })
-                .chain([
-                    RowCommand {
-                        key: "snooze",
-                        label: "Snooze".into(),
-                    },
-                    RowCommand {
-                        key: "rename",
-                        label: ThreadMenuEntry::Rename.label().into(),
-                    },
-                ])
-                .chain(archive.then_some(RowCommand {
-                    key: "archive",
-                    label: ThreadMenuEntry::Archive { enabled: true }.label().into(),
-                }))
-                .collect()
-            })
+            .entry(menu)
+            .or_insert_with(|| menu.commands())
             .clone()
     }
 }
@@ -171,21 +208,42 @@ impl Sidebar {
             }
         };
         if let Some(message) = undo {
-            self.undo_shelf = Some(UndoShelf {
-                id: id.clone(),
-                previous,
-                message,
-            });
-            cx.after(
-                UNDO,
-                std::time::Duration::from_millis(UNDO_MS.cast_unsigned()),
-                Action::ExpireShelf,
-            );
+            self.offer_undo(id.clone(), Restore::Shelf(previous), message, cx);
         } else if self.undo_shelf.as_ref().is_some_and(|undo| undo.id == id) {
             self.undo_shelf = None;
             cx.cancel(UNDO);
         }
         self.shelf_changed(&id, cx);
+    }
+
+    fn offer_undo(
+        &mut self,
+        id: String,
+        previous: Restore,
+        message: &'static str,
+        cx: &mut Context<Action>,
+    ) {
+        self.undo_shelf = Some(UndoShelf {
+            id,
+            previous,
+            message,
+        });
+        cx.after(
+            UNDO,
+            std::time::Duration::from_millis(UNDO_MS.cast_unsigned()),
+            Action::ExpireShelf,
+        );
+    }
+
+    pub(super) fn discard_draft(&mut self, key: u64, cx: &mut Context<Action>) {
+        let id = self.current.clone();
+        let thread = &self.threads[&id];
+        if thread.key != key || thread.draft.is_empty() {
+            return;
+        }
+        let text = thread.draft.clone();
+        self.edit_draft(String::new(), Some(0), cx);
+        self.offer_undo(id, Restore::Draft(text), "Draft discarded", cx);
     }
 
     pub(super) fn forget_undo(&mut self, id: &str, cx: &mut Context<Action>) {
@@ -200,11 +258,25 @@ impl Sidebar {
             return;
         };
         cx.cancel(UNDO);
-        let Some(thread) = self.threads.get_mut(&undo.id) else {
-            return;
-        };
-        thread.shelf = undo.previous;
-        self.shelf_changed(&undo.id, cx);
+        match undo.previous {
+            Restore::Draft(text) if undo.id == self.current => {
+                let end = text.len();
+                self.edit_draft(text, Some(end), cx);
+                cx.focus_at("draft", end);
+            }
+            previous => {
+                let Some(thread) = self.threads.get_mut(&undo.id) else {
+                    return;
+                };
+                match previous {
+                    Restore::Shelf(previous) => {
+                        thread.shelf = previous;
+                        self.shelf_changed(&undo.id, cx);
+                    }
+                    Restore::Draft(text) => thread.draft = text,
+                }
+            }
+        }
     }
 
     fn shelf_changed(&mut self, id: &str, cx: &mut Context<Action>) {
@@ -243,5 +315,103 @@ impl Sidebar {
     pub(super) fn regroup(&mut self) {
         let facts: Vec<_> = self.active_ids().map(|id| self.facts(id)).collect();
         self.groups = group_threads(&facts, self.now.as_millis(), self.working_section);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Sidebar;
+    use peel::{Control, Input, Role, Session};
+
+    fn labels(ui: &Session<Sidebar>, key: u64) -> Vec<String> {
+        let Control::List { rows, .. } = &ui.node("threads").unwrap().control else {
+            panic!("thread list");
+        };
+        let row = &rows.items()[rows.position(key).unwrap()];
+        row.commands
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                if c.is_separator() {
+                    "-".to_owned()
+                } else {
+                    c.label.to_string()
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn thread_menu_groups_match_the_desktop_and_skip_separators() {
+        let mut ui = Session::new(Sidebar::fixture(), 1280., 640.);
+        let key = ui.model().threads["thread-0"].key;
+        assert_eq!(
+            labels(&ui, key),
+            [
+                "Unpin",
+                "Settle",
+                "Snooze",
+                "-",
+                "Rename",
+                "-",
+                "Archive thread",
+                "Delete thread"
+            ]
+        );
+        assert!(!ui.input("threads", Input::ContextMenu(key, "")));
+        assert!(ui.input("draft", Input::Edit("Half a thought".into())));
+        assert_eq!(
+            labels(&ui, key),
+            [
+                "Unpin",
+                "Settle",
+                "Snooze",
+                "-",
+                "Rename",
+                "Discard draft",
+                "-",
+                "Archive thread",
+                "Delete thread"
+            ]
+        );
+        let other = ui.model().threads["thread-1"].key;
+        assert!(
+            !labels(&ui, other).contains(&"Discard draft".to_owned()),
+            "only the open thread's draft can be discarded"
+        );
+    }
+
+    #[test]
+    fn discarding_a_draft_offers_undo() {
+        let mut ui = Session::new(Sidebar::fixture(), 1280., 640.);
+        let key = ui.model().threads["thread-0"].key;
+        assert!(ui.input("draft", Input::Edit("Half a thought 🍊".into())));
+        assert!(ui.input("threads", Input::ContextMenu(key, "discard")));
+        assert!(ui.model().threads["thread-0"].draft.is_empty());
+        assert!(ui.find(Role::Label, "Draft discarded").is_some());
+        assert!(!labels(&ui, key).contains(&"Discard draft".to_owned()));
+        assert!(!ui.input("threads", Input::ContextMenu(key, "discard")));
+        assert!(ui.input("undo-shelf", Input::Activate));
+        assert_eq!(ui.model().threads["thread-0"].draft, "Half a thought 🍊");
+        assert_eq!(ui.take_focus(), Some("draft"));
+        assert!(ui.node("undo-shelf").is_none());
+    }
+
+    #[test]
+    fn deleting_the_open_thread_asks_first_and_opens_a_new_one() {
+        let mut ui = Session::new(Sidebar::fixture(), 1280., 640.);
+        let key = ui.model().threads["thread-0"].key;
+        assert!(ui.input("threads", Input::ContextMenu(key, "delete-thread")));
+        assert_eq!(ui.take_focus(), Some("thread-delete-cancel"));
+        assert!(ui.node("thread-delete-detail").is_some());
+        assert!(ui.dismiss_dialog());
+        assert!(ui.model().threads.contains_key("thread-0"));
+        assert!(ui.input("threads", Input::ContextMenu(key, "delete-thread")));
+        assert!(ui.input("thread-delete-confirm", Input::Activate));
+        assert!(!ui.model().threads.contains_key("thread-0"));
+        assert_ne!(ui.model().current, "thread-0");
+        assert!(!ui.input("threads", Input::Open(key)));
+        assert_eq!(ui.take_focus(), Some("threads"));
     }
 }

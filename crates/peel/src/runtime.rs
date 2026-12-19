@@ -460,6 +460,7 @@ type ClipboardWriter = Box<dyn Fn(&str) -> bool>;
 pub struct Context<A> {
     menu_anchor: Option<Rect>,
     button_anchor: Option<Rect>,
+    row_menu: Option<(Key, u64)>,
     file_prompt: Option<FilePrompt<A>>,
     clipboard: Option<ClipboardWriter>,
     read_clipboard: Option<Box<dyn Fn() -> Option<String>>>,
@@ -471,6 +472,7 @@ pub struct Context<A> {
     focus: Option<Key>,
     placement: Option<Placement>,
     selections: HashMap<Key, (u64, bool)>,
+    kept: Vec<Key>,
     alerts: alert::Alerts,
 }
 
@@ -492,6 +494,13 @@ impl<A> Context<A> {
     /// Only set while delivering the menu action on hosts with row geometry.
     pub fn menu_anchor(&self) -> Option<Rect> {
         self.menu_anchor
+    }
+
+    /// Ask the host to open the context menu of row `id` in list `key` once
+    /// this update is drawn, as its menu button would. Hosts without row
+    /// menus, and rows without commands, ignore the request.
+    pub fn open_row_menu(&mut self, key: Key, id: u64) {
+        self.row_menu = Some((key, id));
     }
 
     /// Request a native chooser on macOS, Linux or Windows. The result
@@ -581,6 +590,12 @@ impl<A> Context<A> {
     /// Restore a row by stable key when the next view mounts the list.
     pub fn select(&mut self, list: Key, id: u64) {
         self.selections.insert(list, (id, false));
+    }
+
+    /// Keep the selected row of `list`, by stable key and in place, when
+    /// the next view replaces its rows for reasons unrelated to selection.
+    pub fn keep_selection(&mut self, list: Key) {
+        self.kept.push(list);
     }
 
     /// Select without revealing the row while it keeps its position.
@@ -926,6 +941,7 @@ impl<M: App> Session<M> {
             context: Context {
                 menu_anchor: None,
                 button_anchor: None,
+                row_menu: None,
                 file_prompt: None,
                 clipboard: None,
                 read_clipboard: None,
@@ -937,6 +953,7 @@ impl<M: App> Session<M> {
                 focus: None,
                 placement: None,
                 selections: HashMap::new(),
+                kept: Vec::new(),
                 alerts: alert::Alerts::default(),
             },
         };
@@ -986,6 +1003,11 @@ impl<M: App> Session<M> {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    /// Consume a request from [`Context::open_row_menu`].
+    pub fn take_row_menu(&mut self) -> Option<(Key, u64)> {
+        self.context.row_menu.take()
+    }
+
     pub fn take_focus(&mut self) -> Option<Key> {
         self.take_editor_focus().map(|(key, _)| key)
     }
@@ -1093,6 +1115,11 @@ impl<M: App> Session<M> {
     fn commit(&mut self) {
         self.model.prepare_view(self.bounds);
         let mut selections = std::mem::take(&mut self.context.selections);
+        for key in std::mem::take(&mut self.context.kept) {
+            if let Some(id) = self.node(key).and_then(|node| node.retained) {
+                selections.entry(key).or_insert((id, true));
+            }
+        }
         let dialog = self.model.dialog(self.bounds);
         if self.dialog.is_some() != dialog.is_some() {
             if dialog.is_some() {
@@ -1574,6 +1601,22 @@ impl<M: App> Session<M> {
         handled
     }
 
+    /// Deliver a quick row action with the bounds of its row and of the
+    /// pressed button, read through [`Context::menu_anchor`] and
+    /// [`Context::button_anchor`].
+    pub fn row_action_at(
+        &mut self,
+        key: &str,
+        id: u64,
+        command: Key,
+        anchors: (Rect, Rect),
+    ) -> bool {
+        self.context.button_anchor = Some(anchors.1);
+        let handled = self.context_menu_at(key, id, command, anchors.0);
+        self.context.button_anchor = None;
+        handled
+    }
+
     /// Deliver local pointer or keyboard input only to a mounted interactive canvas.
     pub fn draw_input(&mut self, key: &str, event: crate::DrawEvent) -> bool {
         let Some(Control::Canvas {
@@ -1757,11 +1800,11 @@ impl<M: App> Session<M> {
                 let Some(index) = rows.position(id) else {
                     return false;
                 };
-                if !rows.items()[index]
-                    .commands
-                    .as_ref()
-                    .is_some_and(|items| items.iter().any(|command| command.key == key))
-                {
+                if !rows.items()[index].commands.as_ref().is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|command| command.key == key && !command.is_separator())
+                }) {
                     return false;
                 }
                 handler(id, key)

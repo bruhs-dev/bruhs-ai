@@ -55,28 +55,41 @@ fn menu_row(item: &Item, _: peel::Theme) -> View<()> {
     .gap(0)
 }
 
-fn menu_panel(list: View<Action>, close: Action) -> View<Action> {
+fn menu_panel(list: View<Action>, back: bool) -> View<Action> {
     let palette = appearance::prose().palette;
     let surface = peel::Rgb::from_hex(palette.surface[3]);
-    let close = button("snooze-close", "Close", close)
-        .control_style(peel::ControlStyle {
-            text: menu_text(),
-            svg: Some(appearance::icon(bruhs_ui::icons::CLOSE, "").bytes),
-            svg_size: Some(16),
-            svg_spacing: 8,
-            text_padding: Some((8, 0)),
-            leading: true,
-            ..Default::default()
-        })
-        .height(MENU_ROW);
-    let separator = column([peel::spacer().height(1).background(appearance::overlay(
-        surface,
-        peel::Rgb(255, 255, 255),
-        10,
-    ))])
-    .padding_xy(0, 4)
-    .height(9);
-    column([column([close, separator, list])
+    let mut body = Vec::with_capacity(3);
+    if back {
+        body.push(
+            button("snooze-back", "Back", Action::Snooze(Event::Back))
+                .control_style(peel::ControlStyle {
+                    text: menu_text(),
+                    svg: Some(appearance::tinted_icon(
+                        bruhs_ui::icons::CHEVRON_LEFT,
+                        peel::Rgb::from_hex(palette.text[3]),
+                    )),
+                    preserve_svg_color: true,
+                    svg_size: Some(16),
+                    svg_spacing: 8,
+                    text_padding: Some((8, 0)),
+                    leading: true,
+                    ..Default::default()
+                })
+                .accessibility("Back to thread actions")
+                .height(MENU_ROW),
+        );
+        body.push(
+            column([peel::spacer().height(1).background(appearance::overlay(
+                surface,
+                peel::Rgb(255, 255, 255),
+                10,
+            ))])
+            .padding_xy(0, 4)
+            .height(9),
+        );
+    }
+    body.push(list);
+    column([column(body)
         .gap(0)
         .padding(4)
         .background(surface)
@@ -113,9 +126,38 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Anchor {
+    Menu(Rect),
+    Quick(Rect),
+}
+
+impl Anchor {
+    fn opener(self) -> bruhs_models::logic::menu::MenuRect {
+        use bruhs_models::logic::menu::MenuRect;
+        match self {
+            Self::Menu(card) => {
+                let size = f64::from(bruhs_ui::tokens::CONTROL_XS_PX);
+                MenuRect {
+                    left: card.x + card.width - 23. - size,
+                    top: card.y + 9.,
+                    width: size,
+                    height: size,
+                }
+            }
+            Self::Quick(button) => MenuRect {
+                left: button.x,
+                top: button.y,
+                width: button.width,
+                height: button.height,
+            },
+        }
+    }
+}
+
 struct Menu {
     key: u64,
-    anchor: Option<Rect>,
+    anchor: Option<Anchor>,
     rows: Rows,
     targets: HashMap<u64, Target>,
     custom: Option<Form>,
@@ -143,6 +185,7 @@ pub(super) enum Event {
     Open(u64),
     Choose(u64),
     Close,
+    Back,
     ToggleCalendar,
     Calendar(calendar::Edit),
     Date(String),
@@ -363,6 +406,7 @@ impl Sidebar {
             key,
             anchor: cx
                 .menu_anchor()
+                .map(|card| cx.button_anchor().map_or(Anchor::Menu(card), Anchor::Quick))
                 .or_else(|| self.snooze.menu.as_ref().filter(|m| m.key == key)?.anchor),
             rows: Rows::new(items).expect("distinct snooze choices"),
             targets,
@@ -384,6 +428,16 @@ impl Sidebar {
             Event::Close => {
                 self.snooze.menu = None;
                 cx.focus("threads");
+                return;
+            }
+            Event::Back => {
+                let Some(menu) = self.snooze.menu.take() else {
+                    return;
+                };
+                cx.focus("threads");
+                if matches!(menu.anchor, Some(Anchor::Menu(_))) && menu.custom.is_none() {
+                    cx.open_row_menu("threads", menu.key);
+                }
                 return;
             }
             _ => {}
@@ -471,6 +525,11 @@ impl Sidebar {
             (SNOOZE_CUSTOM_TITLE, form.view(), 448., form.height())
         } else {
             let anchored = menu.anchor.is_some();
+            let header = if matches!(menu.anchor, Some(Anchor::Menu(_))) {
+                41.
+            } else {
+                0.
+            };
             let rows = if anchored {
                 menu.rows.clone().with_cells(MENU_ROW - 2, menu_row)
             } else {
@@ -482,23 +541,21 @@ impl Sidebar {
             .wrap_navigation();
             let count = f64::from(u8::try_from(menu.rows.items().len()).expect("bounded menu"));
             if anchored {
-                ("Snooze", list, 208., 51. + f64::from(MENU_ROW) * count)
+                (
+                    "Snooze",
+                    list,
+                    208.,
+                    10. + header + f64::from(MENU_ROW) * count,
+                )
             } else {
                 ("Snooze", list, 300., 82. + 36. * count)
             }
         };
         let width = width.min((bounds.width - 24.).max(0.));
         let height = height.min((bounds.height - 24.).max(0.));
-        let (x, y) = if let Some(card) = menu.anchor.filter(|_| menu.custom.is_none()) {
-            use bruhs_models::logic::menu::{menu_origin, MenuRect};
-            let size = f64::from(bruhs_ui::tokens::CONTROL_XS_PX);
-            menu_origin(
-                MenuRect {
-                    left: card.x + card.width - 23. - size,
-                    top: card.y + 9.,
-                    width: size,
-                    height: size,
-                },
+        let (x, y) = if let Some(anchor) = menu.anchor.filter(|_| menu.custom.is_none()) {
+            bruhs_models::logic::menu::menu_origin(
+                anchor.opener(),
                 (width, height),
                 (bounds.width, bounds.height),
             )
@@ -507,7 +564,7 @@ impl Sidebar {
         };
         let anchored = menu.anchor.is_some() && menu.custom.is_none();
         let body = if anchored {
-            menu_panel(body, close.clone())
+            menu_panel(body, matches!(menu.anchor, Some(Anchor::Menu(_))))
         } else if menu.custom.is_some() {
             appearance::modal_panel(column([dialog_header(title, close.clone()), body]).gap(0))
         } else {
@@ -545,6 +602,76 @@ mod tests {
     use super::{Event, CUSTOM};
     use crate::{Action, Sidebar};
     use peel::{App, Input, Rect, Session};
+
+    fn options(ui: &Session<Sidebar>) -> f64 {
+        let peel::Control::List { rows, .. } = &ui.node("snooze-options").unwrap().control else {
+            panic!("snooze options");
+        };
+        f64::from(u8::try_from(rows.items().len()).unwrap())
+    }
+
+    #[test]
+    fn quick_snooze_hangs_from_its_button_and_the_menu_picker_goes_back() {
+        use bruhs_models::logic::menu::{menu_origin, MenuRect};
+        let mut ui = Session::new(Sidebar::fixture(), 1280., 640.);
+        let key = ui.model().rows.items()[1].id;
+        let card = Rect {
+            x: 0.,
+            y: 80.,
+            width: 260.,
+            height: 64.,
+        };
+        let quick = Rect {
+            x: 150.,
+            y: 86.,
+            width: 24.,
+            height: 24.,
+        };
+        assert!(ui.row_action_at("threads", key, "snooze", (card, quick)));
+        assert!(ui.node("snooze-back").is_none() && ui.node("snooze-close").is_none());
+        let bounds = ui.dialog_bounds().unwrap();
+        assert_eq!(bounds.height, 10. + 32. * options(&ui));
+        let origin = menu_origin(
+            MenuRect {
+                left: quick.x,
+                top: quick.y,
+                width: quick.width,
+                height: quick.height,
+            },
+            (bounds.width, bounds.height),
+            (1280., 640.),
+        );
+        assert_eq!((bounds.x, bounds.y), origin);
+        assert!(ui.dismiss_dialog());
+        assert_eq!(
+            ui.take_row_menu(),
+            None,
+            "a quick picker has no menu to return to"
+        );
+
+        assert!(ui.context_menu_at("threads", key, "snooze", card));
+        let bounds = ui.dialog_bounds().unwrap();
+        assert_eq!(bounds.height, 51. + 32. * options(&ui));
+        assert!(
+            bounds.x > origin.0,
+            "the menu picker hangs from the menu button"
+        );
+        let back = ui.node("snooze-back").expect("Back row");
+        assert_eq!(
+            back.control.accessibility_label(),
+            Some("Back to thread actions")
+        );
+        assert!(ui.input("snooze-back", Input::Activate));
+        assert!(ui.dialog_bounds().is_none());
+        assert_eq!(ui.take_row_menu(), Some(("threads", key)));
+
+        assert!(ui.input("threads", Input::ContextMenu(key, "snooze")));
+        assert!(ui.node("snooze-back").is_none());
+        assert!(
+            ui.node("snooze-close").is_some(),
+            "a centered picker closes"
+        );
+    }
 
     #[test]
     fn snooze_holds_the_row_it_hangs_from_until_the_custom_form() {

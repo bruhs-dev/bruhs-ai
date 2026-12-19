@@ -1625,6 +1625,42 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_delete_is_confirmed_and_removes_the_thread_and_its_links() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let source = dir.path().join("original");
+        let copy = dir.path().join("copy");
+        let original = json!({"idle_settle_days":0,"active_thread_id":"a","threads":[
+            {"id":"a","title":"Keep","project_name":"","messages":[]},
+            {"id":"b","title":"Gone","project_name":"","messages":[{"role":"user","content":"Hi"}]}
+        ],"thread_origins":{"a":{"side_chat":"b"}}})
+        .to_string();
+        fs::write(&source, &original).unwrap();
+        let mut ui = Session::new(create_copy(&source, &copy).unwrap(), 1280., 900.);
+        let key = ui.model().threads["b"].key;
+        assert!(ui.input("threads", Input::ContextMenu(key, "delete-thread")));
+        assert_eq!(ui.take_focus(), Some("thread-delete-cancel"));
+        assert!(ui
+            .find(peel::Role::Label, "Delete \u{201c}Gone\u{201d}?")
+            .is_some());
+        assert!(ui.input("thread-delete-cancel", Input::Activate));
+        assert!(ui.dialog_bounds().is_none());
+        assert_eq!(ui.model().order().len(), 2, "Cancel keeps the thread");
+        assert!(ui.input("threads", Input::ContextMenu(key, "delete-thread")));
+        assert!(ui.input("thread-delete-confirm", Input::Activate));
+        assert!(ui.dialog_bounds().is_none());
+        assert_eq!(ui.model().order(), ["a"]);
+        assert!(!ui.input("threads", Input::Open(key)));
+        finish(&mut ui);
+        drop(ui);
+        let saved: Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
+        assert_eq!(saved["threads"].as_array().unwrap().len(), 1);
+        assert_eq!(saved["threads"][0]["id"], "a");
+        assert_eq!(saved["archived_threads"], json!([]));
+        assert_eq!(saved["thread_origins"], json!({}));
+        assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    }
+
+    #[test]
     fn archived_filter_delete_is_confirmed_and_never_overwrites_a_foreign_edit() {
         let dir = bruhs_os::temp::tempdir().unwrap();
         let source = dir.path().join("original");

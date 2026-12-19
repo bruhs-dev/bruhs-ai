@@ -3,7 +3,7 @@ use bruhs_models::logic::{
     settings_search::normalize_search,
     sidebar::{
         archived_count, archived_timing, thread_delete_question, ARCHIVED_DELETE_DETAIL,
-        ARCHIVED_THREADS_EMPTY, ARCHIVED_THREADS_TITLE,
+        ARCHIVED_THREADS_EMPTY, ARCHIVED_THREADS_TITLE, THREAD_DELETE_DETAIL,
     },
 };
 use std::{io, sync::Arc};
@@ -25,6 +25,9 @@ pub(super) enum Change {
 #[derive(Clone)]
 pub(super) enum Event {
     Store(u64),
+    AskRemove(u64),
+    Remove,
+    KeepThread,
     Query(String),
     Options(u64),
     Restore(u64),
@@ -34,6 +37,7 @@ pub(super) enum Event {
 }
 
 const LIST: Key = "archive-list";
+const REMOVE_CANCEL: Key = "thread-delete-cancel";
 const FILTER: Key = "archive-filter";
 pub(super) const LINK: Key = "settings-archived";
 
@@ -44,6 +48,7 @@ pub(super) struct Archive {
     query: String,
     search: Option<peel::RowSearch>,
     target: Option<(u64, bool)>,
+    removing: Option<u64>,
 }
 
 impl Archive {
@@ -139,12 +144,150 @@ impl Sidebar {
         self.saved_move(id, change, cx);
     }
 
-    pub(super) fn archive_event(&mut self, event: Event, cx: &mut Context<Action>) {
-        if let Event::Store(key) = event {
-            if !self.dock.open() {
-                self.store_thread(key, cx);
+    fn forget_deleted(&mut self, key: u64, id: &str, thread: &Thread) {
+        self.layout.unlink(id, thread);
+        self.snooze.settings_roots.remove(&key);
+        self.ids[usize::try_from(key).expect("thread index")].clear();
+        if let Some(live) = &mut self.live {
+            live.forget_chat(key);
+        }
+        for child in self
+            .threads
+            .values_mut()
+            .chain(self.archive.threads.values_mut())
+        {
+            if child.parent.as_deref() == Some(id) {
+                child.parent = None;
+                if let Some(live) = &mut self.live {
+                    live.forget_parent(child.key);
+                }
             }
+        }
+    }
+
+    fn remove_thread(&mut self, key: u64, cx: &mut Context<Action>) {
+        if !self.can_archive(key) {
             return;
+        }
+        let Some(id) = usize::try_from(key)
+            .ok()
+            .and_then(|k| self.ids.get(k))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(thread) = self.threads.remove(&id) else {
+            return;
+        };
+        self.forget_undo(&id, cx);
+        self.forget_deleted(key, &id, &thread);
+        self.regroup();
+        if self.current == id {
+            self.start_thread(thread.project, ThreadStart::Placeholder, cx);
+        } else {
+            self.refresh();
+        }
+        self.saved_move(id, Change::Delete, cx);
+    }
+
+    pub(super) fn removing(&self) -> Option<&str> {
+        let key = self.archive.removing?;
+        Some(self.threads.get(self.id(key))?.title.as_str())
+    }
+
+    pub(super) fn remove_dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let title = self.removing()?;
+        let dismiss = action(Event::KeepThread);
+        let controls = appearance::controls();
+        let (theme, prose) = (controls.theme, controls.prose);
+        let ink = |index: usize| Some(Rgb::from_hex(prose.palette.text[index]));
+        let width = (bounds.width - 24.).clamp(0., 448.);
+        let height = (bounds.height - 24.).clamp(0., 132.);
+        let question = label("thread-delete-question", thread_delete_question(title))
+            .height(21)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    font: prose.heading,
+                    size: 16,
+                    foreground: ink(0),
+                    ..theme.body
+                },
+                ..Default::default()
+            });
+        let detail = label("thread-delete-detail", THREAD_DELETE_DETAIL)
+            .height(18)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: ink(2),
+                    ..appearance::small_action()
+                },
+                ..Default::default()
+            });
+        let buttons = row([
+            spacer(),
+            controls
+                .button(
+                    REMOVE_CANCEL,
+                    "Cancel",
+                    dismiss.clone(),
+                    bruhs_ui::controls::ButtonStyle::Ghost,
+                    controls.modal_surface(),
+                )
+                .width(70),
+            appearance::destructive("thread-delete-confirm", "Delete", action(Event::Remove))
+                .width(64),
+        ])
+        .gap(8)
+        .height(28);
+        let body = column([
+            question,
+            spacer().height(10),
+            detail,
+            spacer().height(24),
+            buttons,
+        ])
+        .gap(0)
+        .padding_xy(16, 16);
+        Some(Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) / 2.,
+                y: (bounds.height - height) / 2.,
+                width,
+                height,
+            },
+            body: appearance::modal_panel(body),
+            dismiss,
+        })
+    }
+
+    pub(super) fn archive_event(&mut self, event: Event, cx: &mut Context<Action>) {
+        match event {
+            Event::Store(key) => {
+                if !self.dock.open() {
+                    self.store_thread(key, cx);
+                }
+                return;
+            }
+            Event::AskRemove(key) => {
+                if !self.dock.open() && self.can_archive(key) && self.rows.position(key).is_some() {
+                    self.archive.removing = Some(key);
+                    cx.focus(REMOVE_CANCEL);
+                }
+                return;
+            }
+            Event::Remove | Event::KeepThread => {
+                let Some(key) = self.archive.removing.take() else {
+                    return;
+                };
+                if matches!(event, Event::Remove) {
+                    self.remove_thread(key, cx);
+                } else {
+                    cx.select("threads", key);
+                }
+                cx.focus("threads");
+                return;
+            }
+            _ => {}
         }
         if !self.dock.archived() {
             return;
@@ -186,24 +329,7 @@ impl Sidebar {
                 self.archive.order.retain(|entry| entry.id != id);
                 self.archive.target = None;
                 let change = if delete {
-                    self.layout.unlink(&id, &thread);
-                    self.snooze.settings_roots.remove(&key);
-                    self.ids[usize::try_from(key).expect("thread index")].clear();
-                    if let Some(live) = &mut self.live {
-                        live.forget_chat(key);
-                    }
-                    for child in self
-                        .threads
-                        .values_mut()
-                        .chain(self.archive.threads.values_mut())
-                    {
-                        if child.parent.as_ref() == Some(&id) {
-                            child.parent = None;
-                            if let Some(live) = &mut self.live {
-                                live.forget_parent(child.key);
-                            }
-                        }
-                    }
+                    self.forget_deleted(key, &id, &thread);
                     Change::Delete
                 } else {
                     let change = Change::Restore(thread.draft.clone());

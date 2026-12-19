@@ -182,6 +182,37 @@ fn list_hit(hwnd: HWND, point: &mut POINT, keyboard: bool) -> Option<(usize, REC
     }
 }
 
+pub(super) fn post_row_menu(hwnd: HWND, index: usize) {
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    let mut rect = RECT::default();
+    // SAFETY: A synchronous query of this host's live LISTBOX and a posted
+    // message that carries only screen coordinates.
+    unsafe {
+        if SendMessageW(hwnd, LB_GETITEMRECT, index, (&raw mut rect) as isize) < 0 {
+            return;
+        }
+        let mut point = POINT {
+            x: rect.left,
+            y: rect.top + (rect.bottom - rect.top) / 2,
+        };
+        if ClientToScreen(hwnd, &mut point) == 0 {
+            return;
+        }
+        let (Ok(x), Ok(y)) = (i16::try_from(point.x), i16::try_from(point.y)) else {
+            return;
+        };
+        let [a, b] = x.to_le_bytes();
+        let [c, d] = y.to_le_bytes();
+        let location = i32::from_le_bytes([a, b, c, d]);
+        PostMessageW(
+            hwnd,
+            WM_CONTEXTMENU,
+            hwnd.addr(),
+            LPARAM::try_from(location).unwrap_or(-1),
+        );
+    }
+}
+
 fn row_point(hwnd: HWND, location: LPARAM) -> (f64, f64) {
     let mut point = coordinates(location);
     // SAFETY: The subclass and its parent are live for this mouse message.
@@ -250,13 +281,17 @@ fn context_menu(hwnd: HWND, location: LPARAM) -> bool {
             return false;
         }
         for (i, command) in commands.iter().enumerate() {
-            if AppendMenuW(
-                menu,
-                MF_STRING,
-                i + 1,
-                wide(&command.label.replace('&', "&&")).as_ptr(),
-            ) == 0
-            {
+            let appended = if command.is_separator() {
+                AppendMenuW(menu, MF_SEPARATOR, 0, null())
+            } else {
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    i + 1,
+                    wide(&command.label.replace('&', "&&")).as_ptr(),
+                )
+            };
+            if appended == 0 {
                 DestroyMenu(menu);
                 return false;
             }

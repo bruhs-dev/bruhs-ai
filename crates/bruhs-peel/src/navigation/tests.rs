@@ -368,26 +368,62 @@ fn sidebar_shelf_menu_targets_filtered_background_thread_and_rejects_stale_comma
     };
     assert_eq!(
         commands(&ui),
-        ["Pin", "Settle", "Snooze", "Rename", "Archive thread"]
+        [
+            "Pin",
+            "Settle",
+            "Snooze",
+            "",
+            "Rename",
+            "",
+            "Archive thread",
+            "Delete thread"
+        ]
     );
     assert!(!ui.input("threads", Input::ContextMenu(0, "pin")));
     assert!(ui.input("threads", Input::ContextMenu(1, "pin")));
     assert_eq!(
         commands(&ui),
-        ["Unpin", "Settle", "Snooze", "Rename", "Archive thread"]
+        [
+            "Unpin",
+            "Settle",
+            "Snooze",
+            "",
+            "Rename",
+            "",
+            "Archive thread",
+            "Delete thread"
+        ]
     );
     assert!(!ui.input("threads", Input::ContextMenu(1, "pin")));
     assert!(ui.input("threads", Input::ContextMenu(1, "settle")));
     assert_eq!(
         commands(&ui),
-        ["Pin", "Unsettle", "Snooze", "Rename", "Archive thread"]
+        [
+            "Pin",
+            "Unsettle",
+            "Snooze",
+            "",
+            "Rename",
+            "",
+            "Archive thread",
+            "Delete thread"
+        ]
     );
     assert!(!ui.input("threads", Input::ContextMenu(1, "settle")));
     assert_eq!(ui.node("threads").unwrap().selected, None);
     assert!(ui.input("undo-shelf", Input::Activate));
     assert_eq!(
         commands(&ui),
-        ["Unpin", "Settle", "Snooze", "Rename", "Archive thread"]
+        [
+            "Unpin",
+            "Settle",
+            "Snooze",
+            "",
+            "Rename",
+            "",
+            "Archive thread",
+            "Delete thread"
+        ]
     );
     assert_eq!(ui.model().current, "general");
     assert_eq!(ui.model().threads["general"].draft, "keep draft");

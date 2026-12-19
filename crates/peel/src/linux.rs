@@ -463,6 +463,11 @@ impl<M: App> Host<M> {
                 }
             }
         }
+        if let Some((key, id)) = self.session.take_row_menu() {
+            if let Some(control) = self.mounted.get(key) {
+                control.open_row_menu(key, id);
+            }
+        }
         if let Some(prompt) = self.session.take_file_prompt() {
             let parent = self.window.clone();
             glib::idle_add_local_once(move || {

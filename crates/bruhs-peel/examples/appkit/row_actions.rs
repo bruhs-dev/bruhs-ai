@@ -1,13 +1,14 @@
 use objc2::{msg_send, rc::Retained, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSEvent, NSEventModifierFlags, NSEventType, NSMenu,
-    NSMenuDidBeginTrackingNotification, NSTableView, NSTextField,
+    NSMenuDidBeginTrackingNotification, NSTableView, NSTextField, NSTextInputClient,
     NSUserInterfaceItemIdentification, NSView, NSWindow,
 };
 use objc2_foundation::{
-    NSArray, NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming, NSPoint,
-    NSRunLoopCommonModes, NSString,
+    NSArray, NSDate, NSDefaultRunLoopMode, NSNotification, NSNotificationCenter, NSObject,
+    NSObjectNSDelayedPerforming, NSPoint, NSRange, NSRunLoop, NSRunLoopCommonModes, NSString,
 };
+use std::cell::RefCell;
 
 fn pointer(window: &NSWindow, table: &NSTableView, row: isize) -> Retained<NSEvent> {
     let rect = table.rectOfRow(row);
@@ -160,6 +161,89 @@ objc2::define_class!(
     }
 );
 
+objc2::define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and the recorder
+    // only handles notifications and delayed selectors on the main thread.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PeelProbeMenuRecorder"]
+    #[ivars = RefCell<Option<Vec<String>>>]
+    struct Recorder;
+
+    impl Recorder {
+        #[unsafe(method(menuBegan:))]
+        fn began(&self, note: &NSNotification) {
+            let Some(menu) = note.object().and_then(|o| o.downcast::<NSMenu>().ok()) else {
+                return;
+            };
+            let titles = (0..menu.numberOfItems())
+                .filter_map(|i| menu.itemAtIndex(i))
+                .map(|item| {
+                    if item.isSeparatorItem() {
+                        "-".to_owned()
+                    } else {
+                        item.title().to_string()
+                    }
+                })
+                .collect();
+            self.ivars().replace(Some(titles));
+            // SAFETY: The run loop constant is a process-lifetime string.
+            let modes = NSArray::from_slice(&[unsafe { NSRunLoopCommonModes }]);
+            // SAFETY: close: takes the menu this notification names, and the
+            // run loop retains both the recorder and the menu until it runs.
+            unsafe {
+                self.performSelector_withObject_afterDelay_inModes(
+                    sel!(close:),
+                    Some(&menu),
+                    0.,
+                    &modes,
+                );
+            }
+        }
+
+        #[unsafe(method(close:))]
+        fn close(&self, menu: &NSMenu) {
+            menu.cancelTracking();
+        }
+    }
+);
+
+fn menu_after(window: &NSWindow, key: &str) -> Vec<String> {
+    let mtm = MainThreadMarker::new().expect("AppKit main thread");
+    let recorder: Retained<Recorder> = {
+        let recorder = Recorder::alloc(mtm).set_ivars(RefCell::new(None));
+        // SAFETY: Recorder inherits NSObject's designated initializer.
+        unsafe { msg_send![super(recorder), init] }
+    };
+    let center = NSNotificationCenter::defaultCenter();
+    // SAFETY: The recorder implements menuBegan:, stays alive until the
+    // menu closes and is removed before it is released.
+    unsafe {
+        center.addObserver_selector_name_object(
+            &recorder,
+            sel!(menuBegan:),
+            Some(NSMenuDidBeginTrackingNotification),
+            None,
+        );
+    }
+    super::mac::press(window, key);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while recorder.ivars().borrow().is_none() && std::time::Instant::now() < deadline {
+        // SAFETY: The default mode constant is a process-lifetime string.
+        let mode = unsafe { NSDefaultRunLoopMode };
+        NSRunLoop::currentRunLoop()
+            .runMode_beforeDate(mode, &NSDate::dateWithTimeIntervalSinceNow(0.05));
+    }
+    // SAFETY: As above, the observer is removed before release.
+    unsafe { center.removeObserver(&recorder) };
+    let titles = recorder.ivars().borrow_mut().take();
+    titles.unwrap_or_else(|| panic!("{key} opened no menu"))
+}
+
+fn escape(window: &NSWindow) {
+    super::mac::send_key(window, "\u{1b}", 53, NSEventModifierFlags::empty());
+}
+
 fn pick_from_menu(button: &NSButton, title: &str) {
     let mtm = MainThreadMarker::new().expect("AppKit main thread");
     let picker: Retained<Picker> = {
@@ -262,13 +346,31 @@ fn quick_actions() {
     );
     // SAFETY: The sender is optional and this button belongs to our test window.
     unsafe { snooze.performClick(None) };
-    super::mac::control(&window, "snooze-options");
+    let options = super::mac::control(&window, "snooze-options");
     let snooze = button(&table, asked, "snooze").expect("Snooze stays while its picker is up");
     let settle = button(&table, asked, "settle").expect("Settle stays beside it");
     assert!(lit(&snooze), "the picker's quick action stays lit");
     assert!(!lit(&settle));
     assert!(menu_button(&table, asked).is_none());
-    super::mac::press(&window, "snooze-close");
+    assert!(
+        super::mac::find_control(&window, "snooze-back").is_none()
+            && super::mac::find_control(&window, "snooze-close").is_none(),
+        "a quick picker opens straight on the wake times"
+    );
+    let pressed = snooze.convertRect_toView(snooze.bounds(), None);
+    let list = options.convertRect_toView(options.bounds(), None);
+    assert!(
+        (list.origin.x - pressed.origin.x).abs() <= 8.
+            && (list.origin.y + list.size.height - pressed.origin.y).abs() <= 12.,
+        "the picker hangs from the Snooze button: list {list:?}, button {pressed:?}"
+    );
+    let blank = row_titled(&table, "Blank");
+    hover(&window, &table, blank);
+    assert!(
+        !revealed(&table, blank),
+        "rows under the picker's backdrop ignore the pointer"
+    );
+    escape(&window);
     leave(&window, &table);
     assert!(
         !revealed(&table, asked),
@@ -286,9 +388,66 @@ fn quick_actions() {
     super::mac::control(&window, "snooze-options");
     let menu = menu_button(&table, blank).expect("the menu button stays while Snooze is up");
     assert!(lit(&menu), "the menu button stays open");
-    super::mac::press(&window, "snooze-close");
+    let back = super::mac::control(&window, "snooze-back");
+    assert_eq!(
+        back.accessibilityLabel().map(|l| l.to_string()).as_deref(),
+        Some("Back to thread actions")
+    );
+    let titles = menu_after(&window, "snooze-back");
+    assert_eq!(
+        titles,
+        [
+            "Pin",
+            "Settle",
+            "Snooze",
+            "-",
+            "Rename",
+            "-",
+            "Archive thread",
+            "Delete thread"
+        ],
+        "Back reopens the thread's menu with its groups"
+    );
+    assert!(super::mac::find_control(&window, "snooze-options").is_none());
     leave(&window, &table);
     assert!(!revealed(&table, blank));
+
+    let editor = super::mac::draft(&window);
+    assert!(window.makeFirstResponder(Some(&editor)));
+    // SAFETY: The main thread owns this fixture's empty composer.
+    unsafe {
+        editor.insertText_replacementRange(&NSString::from_str("Unsent 🍊"), NSRange::new(0, 0))
+    };
+    let event = super::mac::secondary_click(&window, &table, asked);
+    let menu = table.menuForEvent(&event).expect("open thread menu");
+    let discard = menu.indexOfItemWithTitle(&NSString::from_str("Discard draft"));
+    assert_eq!(discard, 5, "Discard draft follows Rename");
+    menu.performActionForItemAtIndex(discard);
+    assert_eq!(super::mac::draft(&window).string().to_string(), "");
+    super::mac::press(&window, "undo-shelf");
+    assert_eq!(super::mac::draft(&window).string().to_string(), "Unsent 🍊");
+
+    let blank = row_titled(&table, "Blank");
+    let event = super::mac::secondary_click(&window, &table, blank);
+    let menu = table.menuForEvent(&event).expect("thread menu");
+    let count = table.numberOfRows();
+    let delete = menu.indexOfItemWithTitle(&NSString::from_str("Delete thread"));
+    assert_eq!(delete, menu.numberOfItems() - 1, "Delete comes last");
+    menu.performActionForItemAtIndex(delete);
+    let cancel = super::mac::control(&window, "thread-delete-cancel");
+    assert!(window.firstResponder().as_deref() == Some(&*cancel));
+    hover(&window, &table, asked);
+    assert!(
+        !revealed(&table, asked),
+        "the confirmation's backdrop covers the rows"
+    );
+    escape(&window);
+    assert_eq!(table.numberOfRows(), count, "Escape keeps the thread");
+    let menu = table.menuForEvent(&event).expect("thread menu");
+    menu.performActionForItemAtIndex(delete);
+    super::mac::press(&window, "thread-delete-confirm");
+    assert_eq!(table.numberOfRows(), count - 1, "Delete removes the thread");
+    leave(&window, &table);
 
     hover(&window, &table, asked);
     let settle = button(&table, asked, "settle").expect("hover reveals Settle again");
@@ -305,5 +464,8 @@ fn quick_actions() {
     assert!(!revealed(&table, asked));
     println!(
         "AppKit quick Snooze and Settle act on hovered threads and stay lit while Snooze is open"
+    );
+    println!(
+        "AppKit thread menu groups, Back, Discard draft with Undo and confirmed Delete passed"
     );
 }

@@ -1241,6 +1241,7 @@ impl Target {
     }
 
     pub(super) fn track_hover(&self, table: &NSTableView, location: Option<NSPoint>) {
+        let location = location.filter(|_| self.ivars().covered.get().is_none());
         let next = location.and_then(|location| {
             let rows = self.ivars().rows.borrow();
             rows.row_actions()?;
@@ -1273,6 +1274,29 @@ impl Target {
         self.track_hover(table, location);
     }
 
+    pub(super) fn set_covered(&self, table: &NSTableView, covered: bool) {
+        let state = self.ivars();
+        if covered {
+            if state.covered.get().is_none() {
+                state.covered.set(Some(state.hover.get().is_some()));
+                self.track_hover(table, None);
+            }
+            return;
+        }
+        let Some(hovered) = state.covered.take() else {
+            return;
+        };
+        let location = table.window().filter(|_| hovered).and_then(|window| {
+            let topmost = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
+                NSEvent::mouseLocation(),
+                0,
+                self.mtm(),
+            ) == window.windowNumber();
+            topmost.then(|| window.mouseLocationOutsideOfEventStream())
+        });
+        self.track_hover(table, location);
+    }
+
     pub(super) fn set_menu_open(&self, table: &NSTableView, id: Option<u64>) {
         let previous = self.ivars().menu_open.replace(id);
         if previous != id {
@@ -1301,6 +1325,46 @@ impl Target {
         }
     }
 
+    pub(super) fn pop_up_row_menu_for(&self, table: &NSTableView, id: u64) {
+        let Some(index) = self
+            .ivars()
+            .rows
+            .borrow()
+            .position(id)
+            .and_then(|index| isize::try_from(index).ok())
+        else {
+            return;
+        };
+        table.scrollRowToVisible(index);
+        let Some(menu) = self.menu_at(index) else {
+            return;
+        };
+        self.set_menu_open(table, Some(id));
+        let button = table
+            .viewAtColumn_row_makeIfNecessary(0, index, false)
+            .and_then(|cell| menu_button(&cell));
+        if let Some(button) = button {
+            let below = if button.isFlipped() {
+                button.bounds().size.height + 4.
+            } else {
+                -4.
+            };
+            menu.popUpMenuPositioningItem_atLocation_inView(
+                None,
+                NSPoint::new(0., below),
+                Some(&button),
+            );
+        } else {
+            let rect = table.rectOfRow(index);
+            menu.popUpMenuPositioningItem_atLocation_inView(
+                None,
+                NSPoint::new(12., rect.origin.y + rect.size.height),
+                Some(table),
+            );
+        }
+        self.set_menu_open(table, None);
+    }
+
     pub(super) fn pop_up_row_menu(&self, table: &NSTableView, id: u64, anchor: &NSView) {
         let Some(row) = self
             .ivars()
@@ -1327,6 +1391,23 @@ impl Target {
         );
         self.set_menu_open(table, None);
     }
+}
+
+fn menu_button(view: &NSView) -> Option<Retained<NSView>> {
+    let subviews = view.subviews();
+    (0..subviews.count()).find_map(|i| {
+        let child = subviews.objectAtIndex(i);
+        if child.isHidden() {
+            return None;
+        }
+        if child
+            .identifier()
+            .is_some_and(|id| &*id == ns_string!("peel-row-menu"))
+        {
+            return Some(child);
+        }
+        menu_button(&child)
+    })
 }
 
 struct Command {
@@ -1359,6 +1440,10 @@ impl Target {
         let commands = row.commands.as_ref()?;
         let menu = NSMenu::new(self.mtm());
         for command in commands.iter() {
+            if command.is_separator() {
+                menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+                continue;
+            }
             let target = CommandTarget::alloc(self.mtm()).set_ivars(Command {
                 list: self.ivars().key,
                 row: row.id,

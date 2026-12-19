@@ -162,6 +162,7 @@ enum Action {
     CancelRename,
     Archive(archive::Event),
     Shelf(u64, shelf::Change),
+    DiscardDraft(u64),
     UndoShelf,
     ExpireShelf,
     ToggleActivity,
@@ -579,6 +580,11 @@ impl Sidebar {
         }))
         .expect("each thread belongs to exactly one shelf")
         .with_actions(appearance::thread_actions());
+    }
+
+    fn drafted(&self) -> Option<(u64, bool)> {
+        let thread = self.threads.get(&self.current)?;
+        Some((thread.key, thread.draft.is_empty()))
     }
 
     fn quick_actions(&self, id: &str) -> bool {
@@ -1195,7 +1201,8 @@ impl App for Sidebar {
         if self.dock.open() {
             return self.dock_dialog(bounds);
         }
-        self.language_dialog(bounds)
+        self.remove_dialog(bounds)
+            .or_else(|| self.language_dialog(bounds))
             .or_else(|| self.slash_dialog(bounds))
             .or_else(|| self.dictation_dialog(bounds))
             .or_else(|| self.models.dialog(bounds))
@@ -1232,7 +1239,8 @@ impl App for Sidebar {
         {
             return Some((appearance::theme().window, 0));
         }
-        (self.dock.open() || self.snooze.custom()).then(|| appearance::controls().modal_backdrop())
+        (self.dock.open() || self.snooze.custom() || self.removing().is_some())
+            .then(|| appearance::controls().modal_backdrop())
     }
 
     fn input_style(&self, multiline: bool, background: Option<peel::Rgb>) -> Option<ControlStyle> {
@@ -1754,7 +1762,14 @@ impl App for Sidebar {
         let in_library = self.dock.page.library();
         let in_boards = self.dock.page == dock::Page::Boards;
         let in_life = self.dock.page == dock::Page::Life;
+        let drafted = self.drafted();
         self.apply_action(action, cx);
+        if let (Some(before), Some(after)) = (drafted, self.drafted()) {
+            if before.0 == after.0 && before.1 != after.1 {
+                self.refresh();
+                cx.keep_selection("threads");
+            }
+        }
         self.reconcile_mentions(cx);
         self.reconcile_language();
         if in_boards && self.dock.page != dock::Page::Boards {
@@ -1938,6 +1953,7 @@ impl Sidebar {
             Action::Archive(event) => return self.archive_event(event, cx),
             Action::Shelf(key, change) => self.change_shelf(key, change, cx),
             Action::UndoShelf => self.undo_shelf(cx),
+            Action::DiscardDraft(key) => self.discard_draft(key, cx),
             Action::ExpireShelf => {
                 self.undo_shelf = None;
                 return;
@@ -2642,6 +2658,12 @@ mod tests {
         assert!(ui.input("filter", Input::Activate));
         assert_eq!(ui.take_focus(), Some("draft"));
         assert_eq!(ui.model().current, "thread-101");
+        let rows = ui.model().rows.clone();
+        ui.input("draft", Input::Edit("draft".into()));
+        assert!(
+            !ui.model().rows.same_snapshot(&rows),
+            "a first draft offers Discard draft"
+        );
         let rows = ui.model().rows.clone();
         ui.input("draft", Input::Edit("draft 🍊".into()));
         assert!(ui.model().rows.same_snapshot(&rows));

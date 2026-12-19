@@ -24,6 +24,21 @@ pub struct RowCommand {
     pub label: std::borrow::Cow<'static, str>,
 }
 
+impl RowCommand {
+    /// A hairline between groups of commands. Hosts draw their native menu
+    /// separator, and it can never be chosen.
+    pub const fn separator() -> Self {
+        Self {
+            key: "",
+            label: std::borrow::Cow::Borrowed(""),
+        }
+    }
+
+    pub fn is_separator(&self) -> bool {
+        self.key.is_empty()
+    }
+}
+
 /// Persistent identity is independent of position in a filtered list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {

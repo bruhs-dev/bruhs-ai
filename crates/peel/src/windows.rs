@@ -722,6 +722,16 @@ impl<M: App> Host<M> {
                 }
             }
         }
+        if let Some((key, id)) = self.session.take_row_menu() {
+            if let (Some(control), Some(crate::Control::List { rows, .. })) = (
+                self.controls.get(key),
+                self.session.node(key).map(|node| &node.control),
+            ) {
+                if let Some(index) = rows.position(id) {
+                    controls::post_row_menu(control.hwnd, index);
+                }
+            }
+        }
         for request in self.session.take_requests() {
             let tx = self.tx.clone();
             let parent = self.window.addr();
