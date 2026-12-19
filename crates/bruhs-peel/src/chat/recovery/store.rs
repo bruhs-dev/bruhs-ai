@@ -17,6 +17,7 @@ mod view;
 #[derive(Clone, Default)]
 pub(super) struct Extras {
     ranks: BTreeMap<String, (Option<i64>, Option<i64>)>,
+    placement: crate::chat::placement::Saved,
 }
 
 impl Extras {
@@ -27,7 +28,10 @@ impl Extras {
             .chain(&sidebar.archive.threads)
             .map(|(id, t)| (id.clone(), (t.shelf.pin_rank, t.shelf.active_rank)))
             .collect();
-        Self { ranks }
+        Self {
+            ranks,
+            placement: crate::chat::placement::Saved::capture(sidebar),
+        }
     }
 }
 

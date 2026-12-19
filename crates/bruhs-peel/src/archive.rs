@@ -144,9 +144,9 @@ impl Sidebar {
         self.saved_move(id, change, cx);
     }
 
-    fn forget_deleted(&mut self, key: u64, id: &str, thread: &Thread) {
+    fn forget_deleted(&mut self, key: u64, id: &str, thread: &Thread, cx: &mut Context<Action>) {
+        self.clean_deleted(id, thread, cx);
         self.layout.unlink(id, thread);
-        self.snooze.settings_roots.remove(&key);
         self.ids[usize::try_from(key).expect("thread index")].clear();
         if let Some(live) = &mut self.live {
             live.forget_chat(key);
@@ -180,7 +180,7 @@ impl Sidebar {
             return;
         };
         self.forget_undo(&id, cx);
-        self.forget_deleted(key, &id, &thread);
+        self.forget_deleted(key, &id, &thread, cx);
         self.regroup();
         if self.current == id {
             self.start_thread(thread.project, ThreadStart::Placeholder, cx);
@@ -333,7 +333,7 @@ impl Sidebar {
                 self.archive.order.retain(|entry| entry.id != id);
                 self.archive.target = None;
                 let change = if delete {
-                    self.forget_deleted(key, &id, &thread);
+                    self.forget_deleted(key, &id, &thread, cx);
                     Change::Delete
                 } else {
                     let change = Change::Restore(thread.draft.clone());

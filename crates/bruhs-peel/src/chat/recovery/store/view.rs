@@ -112,6 +112,9 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
             "calendar_sources": to(&state.calendar_sources)?,
         }),
     );
+    if let Some(extras) = &state.store {
+        extras.placement.write_root(&mut root);
+    }
     Ok(root)
 }
 
@@ -168,6 +171,9 @@ pub(super) fn thread(
     peel.insert("thread_access".into(), to(&chat.thread_access)?);
     peel.insert("desktop_history".into(), to(&chat.desktop_history)?);
     put("peel", Value::Object(peel));
+    if let Some(extras) = &state.store {
+        extras.placement.write_thread(&chat.id, &mut fields);
+    }
     Ok(Thread {
         id: chat.id.clone(),
         fields,

@@ -249,6 +249,7 @@ pub(crate) struct Code {
     advanced: bool,
     pulling: bool,
     pull_queue: VecDeque<PathBuf>,
+    pub(crate) worktrees: crate::chat::placement::Settings,
 }
 
 impl Code {
@@ -515,11 +516,8 @@ impl Sidebar {
         self.schedule_checkpoint(cx, false);
     }
 
-    fn settings_path<'a>(&'a self, thread: &'a crate::Thread) -> &'a str {
-        self.snooze
-            .settings_roots
-            .get(&thread.key)
-            .map_or_else(|| thread.reply.project_path(), String::as_str)
+    fn settings_path<'a>(&self, thread: &'a crate::Thread) -> &'a str {
+        thread.reply.settings_path()
     }
 
     fn checkout_paths(&self) -> VecDeque<PathBuf> {

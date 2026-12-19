@@ -571,6 +571,7 @@ impl Sidebar {
     }
 
     pub(super) fn panel_project_changed(&mut self, cx: &mut Context<Action>) {
+        self.refresh_placement(cx);
         let thread = &self.threads[&self.current];
         let root = thread.project;
         let p = &mut self.panel;

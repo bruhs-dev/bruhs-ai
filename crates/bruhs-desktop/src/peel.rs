@@ -69,6 +69,8 @@ mod trust;
 mod turn_events;
 #[path = "peel/workbench.rs"]
 mod workbench;
+#[path = "peel/worktrees.rs"]
+mod worktrees;
 
 struct Cancel(AbortHandle);
 impl Drop for Cancel {
@@ -331,6 +333,10 @@ fn desktop_with_preferences(
     });
     services = services.with_workspace_trust(trust::Host);
     services = services.with_quota(quota::Host {
+        runtime: runtime.clone(),
+        state: paths::desktop_state_file(),
+    });
+    services = services.with_worktrees(worktrees::Host {
         runtime: runtime.clone(),
         state: paths::desktop_state_file(),
     });

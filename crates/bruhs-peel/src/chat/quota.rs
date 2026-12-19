@@ -215,7 +215,7 @@ impl Recovery {
             model: thread.model.id.clone(),
             session: session.clone(),
             project: thread.reply.project_path().to_owned(),
-            worktree: None,
+            worktree: thread.reply.place().worktree.clone(),
             permission,
             effective_permission: permission,
             message_count,
@@ -236,7 +236,7 @@ impl Recovery {
             && permission == self.permission
             && permission == self.effective_permission
             && thread.reply.project_path() == self.project
-            && self.worktree.is_none()
+            && self.worktree == thread.reply.place().worktree
             && self.reset_at > self.completed
             && !thread.shelf.settled
             && thread.reply.failed_turn()
@@ -310,7 +310,7 @@ impl Live {
         self.quota.asks.push(Ask {
             key: thread.key,
             generation,
-            project: thread.reply.project_path().into(),
+            project: thread.reply.settings_path().into(),
             provider: AgentProvider::for_model(&thread.model.id),
             purpose: Purpose::Finished {
                 model: thread.model.id.clone(),

@@ -70,7 +70,7 @@ impl Target {
         Self {
             provider: AgentProvider::for_model(&thread.model.id),
             model: thread.model.id.clone(),
-            project: thread.reply.project_path().into(),
+            project: thread.reply.settings_path().into(),
         }
     }
 

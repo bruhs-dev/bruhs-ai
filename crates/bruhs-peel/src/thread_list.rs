@@ -83,7 +83,7 @@ impl Sidebar {
             let project = (!project.is_empty()).then(|| {
                 let location = projects::Project {
                     name: project,
-                    path: reply.project_path().to_owned(),
+                    path: reply.settings_path().to_owned(),
                 };
                 register(location)
             });

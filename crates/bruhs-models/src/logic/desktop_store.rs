@@ -53,9 +53,11 @@
 //! - Archived records (`archived_threads[]`): `thread`, `archived_at`,
 //!   `draft`, written by [`archive_thread`].
 //! - `maintenance` is only merged (its `auto_pull` key), never set whole: GPUI
-//!   keeps other maintenance settings there. `peel.shortcuts` and `peel.code`
-//!   are Peel's source of truth; `keybindings`, `keybinding_schema` and
-//!   `project_start_folder` are written only to mirror a change made in Peel.
+//!   keeps other maintenance settings there. `project_defaults` is only
+//!   merged too: Peel sets a project's `placement` and leaves its other
+//!   keys. `peel.shortcuts` and `peel.code` are Peel's source of truth;
+//!   `keybindings`, `keybinding_schema` and `project_start_folder` are
+//!   written only to mirror a change made in Peel.
 //!
 //! Peel never writes `retired_question_files`, a message's `checkpoint`, or
 //! any other key, and never drops a message's `files`: GPUI deletes question
@@ -239,6 +241,15 @@ pub mod keys {
         "interrupted_runs",
         "quota_recoveries",
         "task_thread_view",
+        "run_choice",
+        "previous_worktree",
+        "project_defaults",
+        "worktree_prefs",
+        "branch_naming",
+        "cleanup_deleted_worktrees",
+        "cleanup_keep_when",
+        "worktree_retention",
+        "pending_worktree_cleanups",
     ];
 
     /// GPUI thread keys Peel may write.
@@ -253,6 +264,7 @@ pub mod keys {
         "branch",
         "worktree_path",
         "run_locked",
+        "draft_placement",
         "updated_at_ms",
         "pinned",
         "pin_rank",

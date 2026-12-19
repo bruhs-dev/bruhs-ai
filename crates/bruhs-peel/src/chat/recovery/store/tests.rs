@@ -596,7 +596,7 @@ fn save_cost_on_a_one_megabyte_store() {
 }
 
 const PEEL_WRITTEN: &[u8] =
-    include_bytes!("../../../../../bruhs-desktop/tests/fixtures/peel-store-2026-12-19.json");
+    include_bytes!("../../../../../bruhs-desktop/tests/fixtures/peel-store-2026-12-19-placed.json");
 
 fn settle_times(value: &mut Value) {
     match value {
@@ -711,4 +711,113 @@ fn a_rewound_prompt_without_a_start_time_drops_the_old_prompts_keys() {
     assert!(messages[0].get("checkpoint").is_none(), "{messages}");
     assert!(messages[0].get("usage").is_none(), "{messages}");
     assert_eq!(messages[1]["checkpoint"], "kept");
+}
+
+#[test]
+fn placement_keys_load_like_gpui_and_a_draft_choice_writes_only_its_own_key() {
+    use crate::chat::placement::Event;
+    use bruhs_models::logic::run_place::WorkspaceChoice;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let cleanup = json!({"thread_id": "gone", "path": "/trees/gone", "project": "/work/app",
+        "branch": "bruhs/gone", "keep_when": "tracked-changes", "identity": "abc"});
+    let original = json!({
+        "active_thread_id": "fresh",
+        "run_choice": "new_worktree",
+        "previous_worktree": {"path": "/trees/app-1", "branch": "bruhs/one", "label": "app"},
+        "project_defaults": {"/work/app": {"placement": "previous_worktree", "model": "codex/x",
+            "cleanup_mode": "custom", "cleanup_deleted_worktrees": true}},
+        "worktree_prefs": {"start_from_remote": true, "submodules": "top-level"},
+        "branch_naming": {"mode": "custom", "prefix": "team", "instructions": "key first"},
+        "cleanup_deleted_worktrees": false,
+        "cleanup_keep_when": "any-local-files",
+        "worktree_retention": {"merged": true, "unchanged": false, "inactive_days": 8, "settled_days": null},
+        "pending_worktree_cleanups": [cleanup],
+        "threads": [
+            {"id": "placed", "title": "Placed", "project_name": "app", "project_path": "/trees/app-1",
+             "project_settings_root": "/work/app", "worktree_path": "/trees/app-1",
+             "run_locked": true, "branch": "bruhs/one", "model_id": "codex/fixture",
+             "updated_at_ms": 10, "messages": []},
+            {"id": "fresh", "title": "Fresh", "project_name": "app", "project_path": "/work/app",
+             "model_id": "codex/fixture", "updated_at_ms": 20, "messages": []}
+        ]
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+    let ui = window(dir.path(), &path).unwrap();
+    {
+        let model = ui.model();
+        let placed = &model.threads["placed"];
+        assert_eq!(placed.reply.project_path(), "/trees/app-1");
+        assert_eq!(placed.reply.settings_path(), "/work/app");
+        assert!(placed.reply.place().has_place());
+        let places = &model.live.as_ref().unwrap().places;
+        assert_eq!(places.run_choice, Some(WorkspaceChoice::NewWorktree));
+        assert_eq!(places.previous.as_ref().unwrap().branch, "bruhs/one");
+        assert_eq!(
+            places.projects["/work/app"].placement,
+            Some(WorkspaceChoice::PreviousWorktree)
+        );
+        let settings = &model.dock.code.worktrees;
+        assert!(places.cleanup_rules(settings, "/work/app").0);
+        assert_eq!(settings.naming.prefix, "team");
+        assert!(settings.prefs.start_from_remote);
+        assert_eq!(settings.retention.inactive_days, Some(8));
+        assert_eq!(places.cleanup.pending, vec![cleanup]);
+        let projects: Vec<_> = model.projects.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(
+            projects,
+            ["/work/app"],
+            "the worktree thread joins its project"
+        );
+    }
+    assert_eq!(ui.model().current, "fresh");
+    drop(ui);
+    let untouched = read(&path);
+    assert_eq!(untouched, original, "opening writes nothing");
+    let mut ui = window(dir.path(), &path).unwrap();
+    ui.dispatch(crate::Action::Placement(Event::Choose(
+        WorkspaceChoice::Checkout,
+    )));
+    drop(ui);
+    let mut after = read(&path);
+    assert_eq!(
+        after["threads"][1]["draft_placement"],
+        json!({"choice": "checkout"})
+    );
+    after["threads"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("draft_placement");
+    after.as_object_mut().unwrap().remove("peel");
+    assert_eq!(after, untouched, "nothing else changed");
+    for key in [
+        "run_choice",
+        "previous_worktree",
+        "project_defaults",
+        "worktree_prefs",
+        "branch_naming",
+        "cleanup_deleted_worktrees",
+        "cleanup_keep_when",
+        "worktree_retention",
+        "pending_worktree_cleanups",
+    ] {
+        assert_eq!(after[key], original[key], "{key}");
+    }
+    for key in [
+        "project_settings_root",
+        "worktree_path",
+        "run_locked",
+        "branch",
+    ] {
+        assert_eq!(
+            after["threads"][0][key], original["threads"][0][key],
+            "{key}"
+        );
+    }
+    let ui = window(dir.path(), &path).unwrap();
+    let fresh = &ui.model().threads["fresh"];
+    assert_eq!(
+        fresh.reply.place().draft.as_ref().map(|d| d.choice),
+        Some(WorkspaceChoice::Checkout)
+    );
 }

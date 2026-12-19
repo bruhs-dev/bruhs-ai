@@ -29,6 +29,7 @@ impl App for Sidebar {
         self.watch_keymap(cx);
         self.reconcile_trust(cx);
         self.arm_quota(cx);
+        self.resume_cleanup(cx);
         if self.live.is_some() {
             cx.focus("draft");
         }
@@ -52,6 +53,7 @@ impl App for Sidebar {
         self.mention_cancel(focus)
             .or_else(|| self.slash_cancel(focus))
             .or_else(|| self.queue_cancel(focus))
+            .or_else(|| self.placement_cancel(focus))
             .or_else(|| self.panel.cancel_find(focus))
     }
 
@@ -177,6 +179,7 @@ impl App for Sidebar {
             }
             "draft.stash" if ctx.composer_focus => Some(Action::Prompt(prompts::Command::Stash)),
             "model.picker" => Some(model_picker::open(false)),
+            "workspace.menu" | "worktree.previous" => self.placement_shortcut(command),
             "effort.menu" => Some(model_picker::open(true)),
             "thread.undo" if self.undo_shelf.is_some() => Some(Action::UndoShelf),
             "thread.pin" => Some(Action::Shelf(
@@ -444,6 +447,7 @@ impl App for Sidebar {
         .height(draft_height)
         .background(ring)
         .corner_radius(radius);
+        let (draft, draft_height) = self.with_placement_strip(current, draft, draft_height);
         let (draft, menu_height) = self.mention_view(draft, draft_height, compact);
         let reply = current
             .reply

@@ -1,0 +1,252 @@
+use super::{Event, Service};
+use crate::{appearance, Action, Sidebar, Thread};
+use bruhs_models::logic::run_place::WorkspaceChoice;
+use bruhs_models::num::ToIntSaturating;
+use bruhs_ui::icons;
+use peel::{
+    button, column, label, list_box, row, spacer, ControlStyle, Item, Key, Rgb, Rows, View,
+};
+
+pub(crate) const CHIP: Key = "workspace-chip";
+pub(crate) const MENU: Key = "workspace-menu";
+const PROJECT: Key = "composer-project";
+const PLACED: Key = "composer-worktree";
+const BRANCH: Key = "composer-branch";
+const MARGIN: u16 = 22;
+const PADDING: u16 = 8;
+const CHIP_HEIGHT: u16 = 24;
+const STRIP_HEIGHT: u16 = CHIP_HEIGHT + 9;
+const RADIUS: u16 = 14;
+const ICON: u16 = 12;
+const CHIP_PADDING: u16 = 6;
+const MAX_CHIP: u16 = 224;
+const MENU_WIDTH: u16 = 256;
+const MENU_ROW: u16 = 30;
+const MENU_DETAIL_ROW: u16 = 46;
+const MENU_GAP: u16 = 8;
+
+pub(crate) fn row_id(choice: WorkspaceChoice) -> u64 {
+    match choice {
+        WorkspaceChoice::Checkout => 0,
+        WorkspaceChoice::NewWorktree => 1,
+        WorkspaceChoice::PreviousWorktree => 2,
+    }
+}
+
+fn choice_of(id: u64) -> WorkspaceChoice {
+    match id {
+        1 => WorkspaceChoice::NewWorktree,
+        2 => WorkspaceChoice::PreviousWorktree,
+        _ => WorkspaceChoice::Checkout,
+    }
+}
+
+fn text_width(text: &str) -> f64 {
+    f64::from(u32::try_from(text.chars().count()).unwrap_or(u32::MAX)) * 7.2
+}
+
+fn chip_width(text: &str, icons: u16, max: u16) -> u16 {
+    let fixed = 2 * CHIP_PADDING + icons * (ICON + 4);
+    (text_width(text) + f64::from(fixed))
+        .ceil()
+        .to_u16_saturating()
+        .min(max)
+}
+
+fn ink() -> Rgb {
+    Rgb::from_hex(appearance::prose().palette.text[4])
+}
+
+fn text_style() -> peel::TextStyle {
+    peel::TextStyle {
+        foreground: Some(ink()),
+        size: 12,
+        ..appearance::small_action()
+    }
+}
+
+fn chip(key: Key, text: &str, name: String, chevron: bool, action: Action) -> View<Action> {
+    let width = chip_width(text, 1 + u16::from(chevron), MAX_CHIP);
+    button(key, text, action)
+        .control_style(ControlStyle {
+            text: text_style(),
+            svg: Some(appearance::tinted_icon(icons::FOLDER, ink())),
+            svg_size: Some(ICON),
+            svg_spacing: 4,
+            text_padding: Some((CHIP_PADDING, 0)),
+            accessory: chevron.then(|| (appearance::tinted_icon(icons::CHEVRON_DOWN, ink()), ICON)),
+            radius: 4,
+            accessibility_label: Some(name),
+            leading: true,
+            ..Default::default()
+        })
+        .width(width)
+        .height(CHIP_HEIGHT)
+}
+
+fn caption(key: Key, text: &str, max: u16) -> View<Action> {
+    label(key, text)
+        .control_style(ControlStyle {
+            text: text_style(),
+            ..Default::default()
+        })
+        .width(chip_width(text, 0, max))
+        .height(CHIP_HEIGHT)
+}
+
+impl Service {
+    fn menu(&self, choice: WorkspaceChoice) -> (View<Action>, u16) {
+        let mut choices = vec![WorkspaceChoice::Checkout, WorkspaceChoice::NewWorktree];
+        if self.previous.is_some() {
+            choices.push(WorkspaceChoice::PreviousWorktree);
+        }
+        let mut height = 12;
+        let items: Vec<Item> = choices
+            .into_iter()
+            .map(|choice| {
+                let item = Item::new(row_id(choice), choice.label());
+                match &self.previous {
+                    Some(previous)
+                        if choice == WorkspaceChoice::PreviousWorktree
+                            && !previous.label.is_empty() =>
+                    {
+                        height += MENU_DETAIL_ROW;
+                        item.detail(previous.label.as_str())
+                    }
+                    _ => {
+                        height += MENU_ROW;
+                        item
+                    }
+                }
+            })
+            .collect();
+        let rows = Rows::new(items).expect("distinct workspace choices");
+        let list = list_box(MENU, "Workspace", rows, |id| {
+            Action::Placement(Event::Choose(choice_of(id)))
+        })
+        .wrap_navigation()
+        .initial_selection(row_id(choice));
+        let menu = column([list])
+            .padding(6)
+            .background(appearance::theme().surface)
+            .corner_radius(8)
+            .width(MENU_WIDTH)
+            .height(height);
+        (menu, height)
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn placement_strip(&self, thread: &Thread) -> Option<(View<Action>, u16)> {
+        let live = self.live.as_ref()?;
+        let project = self.project_name(thread);
+        if !Service::scoped(thread) || project.is_empty() {
+            return None;
+        }
+        let places = &live.places;
+        let place = thread.reply.place();
+        let mut parts = vec![
+            spacer().width(PADDING),
+            chip(
+                PROJECT,
+                project,
+                format!("Change project, {project}"),
+                false,
+                Action::Projects,
+            )
+            .enabled(self.can_choose_project()),
+            spacer(),
+        ];
+        let choice = places.choice(thread);
+        if !place.has_place() && places.available() {
+            let title = choice.label();
+            parts.push(
+                chip(
+                    CHIP,
+                    title,
+                    format!("Where this thread runs, {title}"),
+                    true,
+                    Action::Placement(Event::Menu),
+                )
+                .enabled(!places.placing(thread.key)),
+            );
+            parts.push(spacer().width(4));
+        }
+        if place.has_place() && place.worktree.is_some() {
+            parts.push(caption(PLACED, "Worktree", MAX_CHIP));
+            parts.push(spacer().width(4));
+        }
+        if let Some(branch) = places.branch(thread) {
+            parts.push(caption(BRANCH, branch, MAX_CHIP));
+        }
+        parts.push(spacer().width(PADDING));
+        let window = appearance::theme().window;
+        let fill = appearance::overlay(
+            window,
+            Rgb::from_hex(appearance::prose().palette.surface[1]),
+            70,
+        );
+        let ring = appearance::overlay(fill, Rgb(255, 255, 255), 5);
+        let inner = row(parts)
+            .gap(0)
+            .center_items()
+            .background(fill)
+            .corner_radius(RADIUS - 1)
+            .square_corners(false, true)
+            .height(STRIP_HEIGHT - 2);
+        let framed = column([inner])
+            .padding(1)
+            .background(ring)
+            .corner_radius(RADIUS)
+            .square_corners(false, true)
+            .height(STRIP_HEIGHT);
+        let strip = column([framed]).padding_xy(MARGIN, 0).height(STRIP_HEIGHT);
+        if places.menu != Some(thread.key) {
+            return Some((strip, STRIP_HEIGHT));
+        }
+        let (menu, height) = places.menu(choice);
+        let total = height + MENU_GAP + STRIP_HEIGHT;
+        Some((
+            column([
+                row([spacer(), menu]).gap(0).height(height),
+                spacer().height(MENU_GAP),
+                strip,
+            ])
+            .gap(0)
+            .height(total),
+            total,
+        ))
+    }
+
+    pub(crate) fn with_placement_strip(
+        &self,
+        thread: &Thread,
+        draft: View<Action>,
+        height: u16,
+    ) -> (View<Action>, u16) {
+        match self.placement_strip(thread) {
+            Some((strip, extra)) => (
+                column([strip, draft]).gap(0).height(height + extra),
+                height + extra,
+            ),
+            None => (draft, height),
+        }
+    }
+
+    pub(crate) fn placement_shortcut(&self, command: &str) -> Option<Action> {
+        let live = self.live.as_ref()?;
+        let thread = &self.threads[&self.current];
+        if !live.places.available() || !Service::scoped(thread) || self.dock.page.away() {
+            return None;
+        }
+        Some(Action::Placement(match command {
+            "workspace.menu" => Event::Menu,
+            _ => Event::UsePrevious,
+        }))
+    }
+
+    pub(crate) fn placement_cancel(&self, focus: Key) -> Option<Action> {
+        let open = self.live.as_ref()?.places.menu.is_some();
+        (open && matches!(focus, MENU | CHIP)).then_some(Action::Placement(Event::Dismiss))
+    }
+}

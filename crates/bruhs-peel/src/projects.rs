@@ -169,7 +169,7 @@ impl Sidebar {
             if let Some(live) = &mut self.live {
                 live.change_project(thread.key);
             }
-            self.snooze.settings_roots.remove(&thread.key);
+            thread.reply.place_mut().reset();
             thread.project = index;
             thread.chips.clear();
             thread.reply.set_project_path(directory);

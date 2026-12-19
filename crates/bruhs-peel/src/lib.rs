@@ -179,6 +179,7 @@ enum Action {
     Title(titles::Event),
     Trust(trust::Event),
     Quota(chat::QuotaEvent),
+    Placement(chat::placement::Event),
     Messaging(u64),
     UndoShelf,
     ExpireShelf,
@@ -488,6 +489,7 @@ impl Sidebar {
             Action::Title(event) => return self.title_event(event, cx),
             Action::Trust(event) => return self.trust_event(event, cx),
             Action::Quota(event) => return self.quota_event(event, cx),
+            Action::Placement(event) => self.placement_event(event, cx),
             Action::Messaging(key) => return self.toggle_messaging(key, cx),
             Action::ExpireShelf => {
                 self.undo_shelf = None;

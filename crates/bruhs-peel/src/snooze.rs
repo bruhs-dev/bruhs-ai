@@ -104,7 +104,6 @@ const CUSTOM: u64 = bruhs_ui::snooze::MAX_OPTIONS as u64;
 pub(super) struct State {
     pub environment: Option<Vec<Choice>>,
     pub projects: HashMap<String, Vec<Choice>>,
-    pub settings_roots: HashMap<u64, String>,
     menu: Option<Menu>,
     deadline: Option<i64>,
 }
@@ -375,11 +374,7 @@ impl Sidebar {
 
     fn open_snooze(&mut self, key: u64, cx: &mut Context<Action>) {
         let thread = &self.threads[self.id(key)];
-        let scope = self
-            .snooze
-            .settings_roots
-            .get(&key)
-            .map_or_else(|| thread.reply.project_path(), String::as_str);
+        let scope = thread.reply.settings_path();
         let choices = self
             .snooze
             .projects

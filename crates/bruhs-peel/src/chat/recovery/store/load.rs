@@ -138,6 +138,7 @@ pub(super) fn restore(initial: &mut Sidebar, doc: &[u8]) -> io::Result<(Sidebar,
         }
     }
     blob.apply(&mut sidebar);
+    crate::chat::placement::saved::load(&root, &mut live.places, &mut sidebar.dock.code.worktrees);
     if let Some(width) = field::<f64>(&root, "right_panel_width").filter(|width| {
         width.is_finite() && *width >= bruhs_models::logic::layout::RIGHT_PANEL_MIN_WIDTH
     }) {

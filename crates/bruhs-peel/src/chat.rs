@@ -33,6 +33,12 @@ pub use permission::Permission;
 pub(crate) mod languages;
 pub(crate) mod mentions;
 mod phone_prompt;
+pub(crate) mod placement;
+pub(crate) use placement::Place;
+pub use placement::{
+    cleanup::{Outcome as CleanupOutcome, Request as CleanupRequest},
+    CreatedWorktree, WorktreeHost, WorktreeRequest,
+};
 mod queued;
 mod quota;
 pub(crate) use quota::Event as QuotaEvent;
@@ -190,6 +196,7 @@ pub(super) struct Live {
     pub(crate) access: crate::model_picker::Access,
     clock: EpochMs,
     quota: quota::Service,
+    pub(crate) places: placement::Service,
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -297,6 +304,7 @@ pub fn desktop_with_files(
     live.sampler = services.sampler;
     live.dictation = services.dictation;
     live.quota.host = services.quota;
+    live.places.host = services.worktrees;
     if let Some(dir) = data_dir {
         sidebar = match &services.live_store {
             Some(path) => recovery::open_store(sidebar, dir, path)?,
@@ -464,6 +472,7 @@ pub(crate) fn build(
         access: Default::default(),
         clock: now,
         quota: Default::default(),
+        places: Default::default(),
     });
     sidebar.compact_detail = true;
     sidebar
@@ -671,6 +680,7 @@ impl Live {
 
     pub(super) fn can_send(&self, thread: &Thread) -> bool {
         !self.missing_project(thread)
+            && !self.places.placing(thread.key)
             && self
                 .account
                 .as_ref()
@@ -774,7 +784,14 @@ impl Sidebar {
             }
             return;
         };
-        live.launch(&self.current, thread, prompt, files, cx);
+        live.place_and_launch(
+            &self.current,
+            thread,
+            prompt,
+            files,
+            &self.dock.code.worktrees,
+            cx,
+        );
         self.retry_diff(cx);
         self.refresh_shelves();
         cx.focus("draft");
@@ -839,7 +856,7 @@ impl Sidebar {
                 state.held = false;
                 thread.draft.clear();
                 thread.chips.clear();
-                live.launch(id, thread, prompt, files, cx);
+                live.place_and_launch(id, thread, prompt, files, &self.dock.code.worktrees, cx);
             }
             ComposerAction::Steer | ComposerAction::SteerUnavailable => return,
         }

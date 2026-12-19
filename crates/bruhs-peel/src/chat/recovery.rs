@@ -703,6 +703,12 @@ impl Sidebar {
             | Action::WorkingTick
             | Action::ToggleSidebar
             | Action::Quota(_)
+            | Action::Placement(
+                super::placement::Event::Menu
+                | super::placement::Event::Dismiss
+                | super::placement::Event::Repo(..)
+                | super::placement::Event::Cleanup(super::placement::cleanup::Event::Poll),
+            )
             | Action::Back => return,
             _ => false,
         };

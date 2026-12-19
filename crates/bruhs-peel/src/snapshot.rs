@@ -144,6 +144,10 @@ struct SavedThread {
     active_rank: Option<i64>,
     snoozed_until_ms: Option<i64>,
     branch: Option<String>,
+    worktree_path: Option<String>,
+    #[serde(default)]
+    run_locked: bool,
+    draft_placement: Option<serde_json::Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -229,6 +233,7 @@ pub(super) struct History {
     document: peel::DocumentId,
     root: Option<String>,
     branch: Option<String>,
+    place: crate::chat::Place,
     visibility: Visibility,
     expanded: bool,
     has_activity: bool,
@@ -332,6 +337,7 @@ impl History {
         *self = Self {
             root: self.root.take(),
             branch: self.branch.take(),
+            place: std::mem::take(&mut self.place),
             ..Default::default()
         };
     }
@@ -439,6 +445,32 @@ impl History {
 
     pub(super) fn project_path(&self) -> &str {
         self.root.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn settings_path(&self) -> &str {
+        self.place
+            .settings_root
+            .as_deref()
+            .unwrap_or_else(|| self.project_path())
+    }
+
+    pub(super) fn place(&self) -> &crate::chat::Place {
+        &self.place
+    }
+
+    pub(super) fn place_mut(&mut self) -> &mut crate::chat::Place {
+        &mut self.place
+    }
+
+    pub(super) fn place_on(&mut self, path: String, branch: Option<String>) {
+        if branch.is_some() {
+            let root = self.project_path().to_owned();
+            self.place.settings_root.get_or_insert(root);
+            self.branch = branch;
+        }
+        self.place.worktree = Some(path.clone());
+        self.place.lock();
+        self.root = Some(path);
     }
 
     pub(super) fn activity_label(&self) -> Option<&'static str> {
@@ -698,6 +730,12 @@ pub(super) fn decode_selecting(
                 .take()
                 .filter(|path| !path.is_empty() && !t.project_name.is_empty()),
             branch: t.branch.take().filter(|branch| !branch.trim().is_empty()),
+            place: crate::chat::Place::saved(
+                t.project_settings_root.take(),
+                t.worktree_path.take(),
+                t.run_locked,
+                t.draft_placement.take(),
+            ),
             visibility: tool_visibility,
             has_activity: t.messages.iter().any(|m| m.has_activity(tool_visibility)),
             messages: std::mem::take(&mut t.messages),
@@ -804,9 +842,6 @@ pub(super) fn decode_selecting(
         thread.draft = saved.peel_draft;
         thread.model = model;
         sidebar.layout.link(thread, parent);
-        if let Some(root) = saved.project_settings_root {
-            sidebar.snooze.settings_roots.insert(thread.key, root);
-        }
         thread.shelf.settled_at_ms = saved.settled_at_ms;
         thread.shelf.idle_settle_resumed_at = saved.idle_settle_resumed_at;
     }

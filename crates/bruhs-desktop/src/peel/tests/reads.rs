@@ -2,10 +2,12 @@ use peel::{edit, App, Control, Input, Request, Session};
 use std::time::{Duration, Instant};
 
 pub(super) fn take_work<M: App>(ui: &mut Session<M>) -> Vec<Request<M::Action>> {
-    let (trust, rest): (Vec<_>, Vec<_>) = ui
-        .take_requests()
-        .into_iter()
-        .partition(|read| read.key() == Some("workspace-trust"));
+    let (trust, rest): (Vec<_>, Vec<_>) = ui.take_requests().into_iter().partition(|read| {
+        matches!(
+            read.key(),
+            Some("workspace-trust" | "worktree-repo-defaults")
+        )
+    });
     for read in trust {
         if let Some(done) = read.run() {
             ui.complete(done);

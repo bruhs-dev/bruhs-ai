@@ -129,6 +129,7 @@ pub struct DesktopServices {
     pub(crate) titles: Option<std::sync::Arc<dyn crate::titles::TitleHost>>,
     pub(crate) workspace_trust: Option<std::sync::Arc<dyn crate::trust::WorkspaceTrustHost>>,
     pub(crate) quota: Option<std::sync::Arc<dyn super::QuotaHost>>,
+    pub(crate) worktrees: Option<std::sync::Arc<dyn super::WorktreeHost>>,
 }
 
 impl DesktopServices {
@@ -201,6 +202,7 @@ impl DesktopServices {
             titles: None,
             workspace_trust: None,
             quota: None,
+            worktrees: None,
         }
     }
 
@@ -360,6 +362,7 @@ impl From<FileStore> for DesktopServices {
             titles: None,
             workspace_trust: None,
             quota: None,
+            worktrees: None,
         }
     }
 }
