@@ -125,8 +125,9 @@ impl Service {
             .then(|| git.base(thread))
             .flatten();
         let previous = !started && choice == WorkspaceChoice::PreviousWorktree;
+        let checkout = git.summary(thread).filter(|_| !previous);
         let branch = base
-            .or_else(|| (!previous).then(|| git.current(thread)).flatten())
+            .or_else(|| checkout.and_then(|info| info.current.as_deref()))
             .or_else(|| self.branch(thread))?;
         let title = if !started && choice == WorkspaceChoice::NewWorktree {
             "Base branch (⌘⇧G)"
@@ -136,7 +137,9 @@ impl Service {
             "Switch branch (⌘⇧G)"
         };
         let dirty = if started || choice == WorkspaceChoice::Checkout {
-            git.summary(thread).map_or(0, |info| info.dirty)
+            checkout
+                .filter(|info| info.current.as_deref() == Some(branch))
+                .map_or(0, |info| info.dirty)
         } else {
             0
         };

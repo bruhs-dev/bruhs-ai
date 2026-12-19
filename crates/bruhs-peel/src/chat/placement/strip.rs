@@ -21,6 +21,7 @@ const RADIUS: u16 = 14;
 const ICON: u16 = 12;
 const CHIP_PADDING: u16 = 6;
 const MAX_CHIP: u16 = 224;
+const MAX_BRANCH: u16 = 256;
 const MENU_WIDTH: u16 = 256;
 const MENU_ROW: u16 = 30;
 const MENU_DETAIL_ROW: u16 = 46;
@@ -67,7 +68,11 @@ fn text_style() -> peel::TextStyle {
 }
 
 fn chip(key: Key, text: &str, name: String, chevron: bool, action: Action) -> View<Action> {
-    icon_chip(key, icons::FOLDER, text, name, chevron, action)
+    icon_chip(key, icons::FOLDER, text, name, chevron, action, MAX_CHIP)
+}
+
+fn menu_arrow() -> (&'static [u8], u16) {
+    (appearance::tinted_icon(icons::CHEVRON_DOWN, ink()), ICON)
 }
 
 fn icon_chip(
@@ -77,8 +82,9 @@ fn icon_chip(
     name: String,
     chevron: bool,
     action: Action,
+    max: u16,
 ) -> View<Action> {
-    let width = chip_width(text, 1 + u16::from(chevron), MAX_CHIP);
+    let width = chip_width(text, 1 + u16::from(chevron), max);
     button(key, text, action)
         .control_style(ControlStyle {
             text: text_style(),
@@ -86,7 +92,7 @@ fn icon_chip(
             svg_size: Some(ICON),
             svg_spacing: 4,
             text_padding: Some((CHIP_PADDING, 0)),
-            accessory: chevron.then(|| (appearance::tinted_icon(icons::CHEVRON_DOWN, ink()), ICON)),
+            accessory: chevron.then(menu_arrow),
             radius: 4,
             accessibility_label: Some(name),
             leading: true,
@@ -107,54 +113,68 @@ fn caption(key: Key, text: &str, max: u16) -> View<Action> {
 }
 
 fn branch_chip(chip: &branches::Chip<'_>, open: bool) -> Vec<View<Action>> {
+    if !chip.menu {
+        return vec![caption(BRANCH, chip.branch, MAX_CHIP)];
+    }
     let count = (chip.dirty > 0).then(|| {
         let unit = if chip.dirty == 1 { "file" } else { "files" };
         format!("{} {unit}", chip.dirty)
     });
-    if !chip.menu {
-        let mut parts = vec![caption(BRANCH, chip.branch, MAX_CHIP)];
-        parts.extend(count.as_deref().map(dirty_badge));
-        return parts;
-    }
+    let badge_width = count
+        .as_deref()
+        .map_or(0, |text| chip_width(text, 1, MAX_CHIP));
+    let toggle = || Action::Placement(Event::Branch(branches::Event::Toggle));
     let name = format!("{}, {}", chip.title, chip.branch);
     let mut parts = vec![icon_chip(
         BRANCH,
         icons::GIT_BRANCH,
         chip.branch,
         name,
-        true,
-        Action::Placement(Event::Branch(branches::Event::Toggle)),
+        count.is_none(),
+        toggle(),
+        MAX_CHIP.min(MAX_BRANCH - badge_width),
     )
     .expanded(open)];
-    parts.extend(count.as_deref().map(dirty_badge));
+    if let Some(text) = count {
+        let description = format!("{text} changed on {}, {}", chip.branch, chip.title);
+        parts.push(
+            button(DIRTY, text, toggle())
+                .control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        foreground: Some(appearance::fruit(
+                            bruhs_ui::tokens::DURIAN_300_DARK,
+                            0x705009,
+                        )),
+                        ..text_style()
+                    },
+                    leading: true,
+                    text_padding: Some((CHIP_PADDING, 0)),
+                    accessory: Some(menu_arrow()),
+                    preserve_svg_color: true,
+                    accessibility_label: Some(description),
+                    ..Default::default()
+                })
+                .expanded(open)
+                .background(appearance::overlay(
+                    strip_fill(),
+                    appearance::fruit(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707),
+                    15,
+                ))
+                .corner_radius(4)
+                .width(badge_width)
+                .height(CHIP_HEIGHT - 6)
+                .no_shrink(),
+        );
+    }
     parts
 }
 
-fn dirty_badge(text: &str) -> View<Action> {
-    let durian = Rgb::from_hex(bruhs_ui::tokens::DURIAN_300_DARK);
-    let fill = appearance::overlay(
-        appearance::overlay(
-            appearance::theme().window,
-            Rgb::from_hex(appearance::prose().palette.surface[1]),
-            70,
-        ),
-        Rgb::from_hex(bruhs_ui::tokens::DURIAN_400_DARK),
-        15,
-    );
-    let width = (text_width(text) + 8.).ceil().to_u16_saturating();
-    column([label(DIRTY, text).control_style(ControlStyle {
-        text: peel::TextStyle {
-            foreground: Some(durian),
-            ..text_style()
-        },
-        centered: true,
-        ..Default::default()
-    })])
-    .padding_xy(0, 3)
-    .background(fill)
-    .corner_radius(4)
-    .width(width)
-    .height(CHIP_HEIGHT - 6)
+fn strip_fill() -> Rgb {
+    appearance::overlay(
+        appearance::theme().window,
+        Rgb::from_hex(appearance::prose().palette.surface[1]),
+        70,
+    )
 }
 
 impl Service {
@@ -244,12 +264,7 @@ impl Sidebar {
             parts.extend(branch_chip(&chip, places.git.open(thread.key)));
         }
         parts.push(spacer().width(PADDING));
-        let window = appearance::theme().window;
-        let fill = appearance::overlay(
-            window,
-            Rgb::from_hex(appearance::prose().palette.surface[1]),
-            70,
-        );
+        let fill = strip_fill();
         let ring = appearance::overlay(fill, Rgb(255, 255, 255), 5);
         let inner = row(parts)
             .gap(0)
@@ -316,7 +331,7 @@ impl Sidebar {
     pub(crate) fn placement_cancel(&self, focus: Key) -> Option<Action> {
         let places = &self.live.as_ref()?.places;
         let thread = &self.threads[&self.current];
-        if places.git.open(thread.key) && matches!(focus, branches::MENU | BRANCH) {
+        if places.git.open(thread.key) && matches!(focus, branches::MENU | BRANCH | DIRTY) {
             return Some(Action::Placement(Event::Branch(branches::Event::Dismiss)));
         }
         let open = places.menu.is_some();

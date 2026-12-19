@@ -10,17 +10,23 @@ struct Git {
 impl GitHost for Arc<Git> {
     fn summary(&self, dir: &Path) -> GitSummary {
         self.reads.lock().unwrap().push(dir.into());
+        let (initial, dirty) = if dir == Path::new(TREE) {
+            ("bruhs/fix-login", 1)
+        } else {
+            ("main", 2)
+        };
         let current = self
             .switched
             .lock()
             .unwrap()
-            .last()
-            .map_or("main", |(_, branch)| branch.as_str())
+            .iter()
+            .rfind(|(path, _)| path == dir)
+            .map_or(initial, |(_, branch)| branch.as_str())
             .to_owned();
         GitSummary {
             current: Some(current),
-            branches: vec!["main".into(), "release".into()],
-            dirty: 2,
+            branches: vec![initial.into(), "release".into()],
+            dirty,
         }
     }
 
@@ -71,6 +77,37 @@ fn the_branch_chip_shows_the_checkout_and_its_dirty_files() {
     assert_eq!(branch_name(&ui), "Switch branch (⌘⇧G), main");
     assert_eq!(ui.node("composer-dirty").unwrap().control.name(), "2 files");
     assert_eq!(git.reads.lock().unwrap().last().unwrap(), Path::new(ROOT));
+}
+
+#[test]
+fn compact_branch_chip_keeps_the_dirty_count_readable_and_actionable() {
+    let (mut ui, _, _, git) = with_git(None);
+    let wide = ui.node("composer-dirty").unwrap().bounds;
+    ui.resize(320., 740.);
+    let badge = ui.node("composer-dirty").unwrap();
+    assert!(
+        badge.bounds.width == wide.width && badge.bounds.height >= 18.,
+        "compact branch chip clipped the checkout dirty-file count"
+    );
+    assert_eq!(
+        badge.control.accessibility_label(),
+        Some("2 files changed on main, Switch branch (⌘⇧G)")
+    );
+    assert_eq!(badge.control.expanded(), Some(false));
+    assert_eq!(git.reads.lock().unwrap().len(), 1);
+    assert!(ui.input("composer-dirty", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(branches::MENU));
+    assert_eq!(menu_rows(&ui), ["main", "release"]);
+    assert_eq!(
+        ui.node(strip::BRANCH).unwrap().control.expanded(),
+        Some(true)
+    );
+    assert_eq!(
+        ui.node("composer-dirty").unwrap().control.expanded(),
+        Some(true)
+    );
+    assert!(ui.input(branches::MENU, Input::Cancel));
+    assert_eq!(ui.take_focus(), Some(strip::BRANCH));
 }
 
 #[test]
@@ -155,8 +192,38 @@ fn a_new_worktree_starts_from_the_chosen_base_branch() {
         log.borrow()[0].borrow().request.project_path.as_deref(),
         Some(TREE)
     );
+    assert!(ui.node("composer-dirty").is_none());
     run(&mut ui, "git-summary");
     assert_eq!(git.reads.lock().unwrap().last().unwrap(), Path::new(TREE));
+    assert_eq!(ui.node("composer-dirty").unwrap().control.name(), "1 file");
+    assert_eq!(branch_name(&ui), "Switch branch (⌘⇧G), bruhs/fix-login");
+}
+
+#[test]
+fn a_worktree_count_requires_a_current_branch_in_its_own_summary() {
+    let (mut ui, _, _, _) = with_git(None);
+    choose(&mut ui, WorkspaceChoice::NewWorktree);
+    send(&mut ui, "fix the login");
+    run(&mut ui, "worktree-place");
+    run(&mut ui, "git-summary");
+    let loaded = |dir: &str, current: Option<&str>, dirty| {
+        Action::Placement(crate::chat::placement::Event::Branch(
+            branches::Event::Loaded(
+                dir.into(),
+                GitSummary {
+                    current: current.map(str::to_owned),
+                    dirty,
+                    ..GitSummary::default()
+                },
+            ),
+        ))
+    };
+    ui.dispatch(loaded(ROOT, Some("main"), 9));
+    assert_eq!(ui.node("composer-dirty").unwrap().control.name(), "1 file");
+    ui.dispatch(loaded(TREE, None, 4));
+    assert!(ui.node("composer-dirty").is_none());
+    ui.dispatch(loaded(TREE, Some("bruhs/fix-login"), 0));
+    assert!(ui.node("composer-dirty").is_none());
 }
 
 #[test]
@@ -167,6 +234,7 @@ fn a_previous_worktree_names_its_branch_without_a_switcher() {
         label: "App".into(),
     }));
     choose(&mut ui, WorkspaceChoice::PreviousWorktree);
+    assert!(ui.node("composer-dirty").is_none());
     let node = ui.node(strip::BRANCH).unwrap();
     assert!(matches!(node.control, Control::Label { .. }));
     assert_eq!(node.control.name(), "bruhs/old");
