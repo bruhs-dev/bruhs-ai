@@ -77,8 +77,14 @@ fn peel_matches_desktop_visible_turn_endings(cx: &mut TestAppContext) {
                 ending.push('\n');
                 ending.push_str(error);
             }
+            let shown = rendered
+                .rsplit_once('\n')
+                .filter(|(_, meta)| {
+                    meta.starts_with("Cite in composer") || meta.starts_with("Copy")
+                })
+                .map_or(rendered.as_str(), |(body, _)| body);
             assert!(
-                !ending.is_empty() && rendered.ends_with(&ending),
+                !ending.is_empty() && shown.ends_with(&ending),
                 "{prompt} expected {ending:?}, got {rendered:?}"
             );
         });
