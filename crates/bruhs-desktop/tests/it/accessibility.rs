@@ -149,7 +149,10 @@ fn audit() -> Vec<String> {
                 continue;
             }
             let where_ = format!("{}:{line}", path.display());
-            if chain.contains(".tab_index(") && !chain.contains(".focus_visible(") {
+            let element_tab_index = chain
+                .replace("focus_handle().tab_index(", "")
+                .contains(".tab_index(");
+            if element_tab_index && !chain.contains(".focus_visible(") {
                 findings.push(format!("{where_}: focusable but no focus_visible"));
             }
             if chain.contains("Role::Button")
