@@ -245,6 +245,11 @@ impl Target {
     }
 
     pub(super) fn sync_rows(&self, table: &NSTableView, next: &crate::Rows, height_changed: bool) {
+        self.replace_rows(table, next, height_changed);
+        self.retrack_hover(table);
+    }
+
+    fn replace_rows(&self, table: &NSTableView, next: &crate::Rows, height_changed: bool) {
         use objc2_foundation::{NSIndexSet, NSRange};
         let prior = usize::try_from(table.numberOfRows()).expect("nonnegative row count");
         let previous = self.ivars().rows.replace(next.clone());
@@ -297,9 +302,13 @@ impl Target {
         });
         if previous.row_actions() != next.row_actions() {
             let state = self.ivars();
-            for id in [state.menu_open.get(), state.hover.get().map(|(id, _)| id)]
-                .into_iter()
-                .flatten()
+            for id in [
+                state.menu_open.get(),
+                state.held.get().map(|held| held.id),
+                state.hover.get().map(|(id, _)| id),
+            ]
+            .into_iter()
+            .flatten()
             {
                 self.refresh_row(table, id);
             }
@@ -685,17 +694,15 @@ impl Target {
         rows.row_actions()?;
         item.commands.as_ref()?;
         let state = self.ivars();
-        if state.menu_open.get() == Some(item.id) {
-            return Some(Reveal {
-                open: true,
-                hovered: None,
-            });
+        if let Some(held) = state.held.get() {
+            return (held.id == item.id)
+                .then_some(held.opened_by.map_or(Reveal::Menu, Reveal::Action));
+        }
+        if let Some(id) = state.menu_open.get() {
+            return (id == item.id).then_some(Reveal::Menu);
         }
         let (id, hovered) = state.hover.get()?;
-        (id == item.id).then_some(Reveal {
-            open: false,
-            hovered,
-        })
+        (id == item.id).then_some(Reveal::Hover(hovered))
     }
 
     fn layout_actions(
@@ -727,7 +734,7 @@ impl Target {
             view
         });
         container.setHidden(false);
-        let quick = if reveal.open {
+        let quick = if reveal == Reveal::Menu {
             Vec::new()
         } else {
             quick_actions(item)
@@ -782,10 +789,10 @@ impl Target {
             button.setHidden(false);
             button.setFrame(NSRect::new(NSPoint::new(x, 0.), NSSize::new(width, size)));
             x += width + ACTION_GAP;
-            let lit = reveal.open || reveal.hovered == Some(index);
+            let (filled, lit) = reveal.lights(&quick, index);
             if let Some(layer) = button.layer() {
                 layer.setCornerRadius(f64::from(style.radius));
-                let fill = lit.then(|| style::color(style.button_fill).CGColor());
+                let fill = filled.then(|| style::color(style.button_fill).CGColor());
                 layer.setBackgroundColor(fill.as_deref());
             }
             button.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
@@ -858,11 +865,39 @@ fn caption(
 }
 
 const ACTION_GAP: f64 = 2.;
+const OUTLINE_BOTTOM: f64 = 1.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Reveal {
-    open: bool,
-    hovered: Option<usize>,
+enum Reveal {
+    Hover(Option<usize>),
+    Menu,
+    Action(crate::Key),
+}
+
+impl Reveal {
+    fn lights(
+        self,
+        quick: &[(crate::RowAction, &crate::RowCommand)],
+        index: usize,
+    ) -> (bool, bool) {
+        match self {
+            Self::Hover(hovered) => (hovered == Some(index), hovered == Some(index)),
+            Self::Menu => (true, true),
+            Self::Action(_) if quick.is_empty() => (true, true),
+            Self::Action(key) => (
+                quick
+                    .get(index)
+                    .is_some_and(|(action, _)| action.key == key),
+                false,
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Held {
+    pub id: u64,
+    pub opened_by: Option<crate::Key>,
 }
 
 struct ActionBounds {
@@ -986,27 +1021,12 @@ objc2::define_class!(
                 return;
             }
             let size = self.bounds().size;
-            let bottom = if self.ivars().1 { 1. } else { 5. };
             let flipped_section_band = self.ivars().2.get();
             let rect = NSRect::new(NSPoint::new(0.5, 0.5 + flipped_section_band), NSSize::new(
-                (size.width - SCROLLER_INSET - 1.).max(0.), (size.height - bottom - flipped_section_band).max(0.)
+                (size.width - SCROLLER_INSET - 1.).max(0.), (size.height - OUTLINE_BOTTOM - flipped_section_band).max(0.)
             ));
-            if self.ivars().1 {
-                style::color(self.ivars().0).setStroke();
-                NSBezierPath::bezierPathWithRect(rect).stroke();
-                return;
-            }
-            let outer = NSRect::new(
-                NSPoint::new(0., flipped_section_band),
-                NSSize::new(rect.size.width + 1., rect.size.height + 1.),
-            );
-            let radius = 14_f64.min(outer.size.height / 2.);
-            style::color(self.ivars().0).setFill();
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(outer, radius, radius).fill();
-            let ring = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius - 0.5, radius - 0.5);
-            NSColor::whiteColor().colorWithAlphaComponent(0.1).setStroke();
-            ring.setLineWidth(1.);
-            ring.stroke();
+            style::color(self.ivars().0).setStroke();
+            NSBezierPath::bezierPathWithRect(rect).stroke();
         }
     }
 );
@@ -1174,7 +1194,7 @@ pub(super) fn track_rows(table: &NSTableView) {
     table.addTrackingArea(&area);
 }
 
-fn action_at(table: &NSTableView, row: isize, event: &NSEvent) -> Option<usize> {
+fn action_at(table: &NSTableView, row: isize, location: NSPoint) -> Option<usize> {
     let cell = table.viewAtColumn_row_makeIfNecessary(0, row, false)?;
     let subviews = cell.subviews();
     let container = (0..subviews.count())
@@ -1184,7 +1204,7 @@ fn action_at(table: &NSTableView, row: isize, event: &NSEvent) -> Option<usize> 
                 .is_some_and(|id| &*id == ns_string!("PeelRowActions"))
         })
         .filter(|view| !view.isHidden())?;
-    let point = container.convertPoint_fromView(event.locationInWindow(), None);
+    let point = container.convertPoint_fromView(location, None);
     let buttons = container.subviews();
     (0..buttons.count()).find(|&i| {
         let button = buttons.objectAtIndex(i);
@@ -1198,7 +1218,7 @@ impl Target {
         let item = rows.items().get(index)?;
         let state = self.ivars();
         let hovered = state.hover.get().is_some_and(|(id, _)| id == item.id);
-        (hovered && state.menu_open.get().is_none()).then_some(fill)
+        (hovered && state.menu_open.get().is_none() && state.held.get().is_none()).then_some(fill)
     }
 
     fn refresh_row(&self, table: &NSTableView, id: u64) {
@@ -1220,15 +1240,18 @@ impl Target {
         );
     }
 
-    pub(super) fn track_hover(&self, table: &NSTableView, event: Option<&NSEvent>) {
-        let next = event.and_then(|event| {
+    pub(super) fn track_hover(&self, table: &NSTableView, location: Option<NSPoint>) {
+        let next = location.and_then(|location| {
             let rows = self.ivars().rows.borrow();
             rows.row_actions()?;
-            let point = table.convertPoint_fromView(event.locationInWindow(), None);
+            let point = table.convertPoint_fromView(location, None);
+            if !table.mouse_inRect(point, table.visibleRect()) {
+                return None;
+            }
             let row = table.rowAtPoint(point);
             let item = rows.items().get(usize::try_from(row).ok()?)?;
             item.commands.as_ref()?;
-            Some((item.id, action_at(table, row, event)))
+            Some((item.id, action_at(table, row, location)))
         });
         let previous = self.ivars().hover.replace(next);
         if previous == next {
@@ -1240,13 +1263,41 @@ impl Target {
         }
     }
 
-    pub(super) fn set_menu_open(&self, table: &NSTableView, id: Option<u64>) {
-        let previous = self.ivars().menu_open.replace(id);
-        if previous == id || self.ivars().rows.borrow().row_actions().is_none() {
+    pub(super) fn retrack_hover(&self, table: &NSTableView) {
+        if self.ivars().hover.get().is_none() {
             return;
         }
-        for id in [previous, id].iter().flatten() {
-            self.refresh_row(table, *id);
+        let location = table
+            .window()
+            .map(|window| window.mouseLocationOutsideOfEventStream());
+        self.track_hover(table, location);
+    }
+
+    pub(super) fn set_menu_open(&self, table: &NSTableView, id: Option<u64>) {
+        let previous = self.ivars().menu_open.replace(id);
+        if previous != id {
+            self.refresh_revealed(table, [previous, id]);
+        }
+    }
+
+    pub(super) fn set_held(&self, table: &NSTableView, held: Option<Held>) {
+        let previous = self.ivars().held.replace(held);
+        if previous != held {
+            self.refresh_revealed(table, [previous.map(|h| h.id), held.map(|h| h.id)]);
+        }
+    }
+
+    fn refresh_revealed(&self, table: &NSTableView, ids: [Option<u64>; 2]) {
+        if self.ivars().rows.borrow().row_actions().is_none() {
+            return;
+        }
+        let hovered = self.ivars().hover.get().map(|(id, _)| id);
+        let mut seen = Vec::with_capacity(3);
+        for id in ids.into_iter().chain([hovered]).flatten() {
+            if !seen.contains(&id) {
+                seen.push(id);
+                self.refresh_row(table, id);
+            }
         }
     }
 
@@ -1388,7 +1439,37 @@ impl<M: crate::App> super::Host<M> {
 
 #[cfg(test)]
 mod tests {
-    use super::FooterLayout;
+    use super::{FooterLayout, Reveal};
+
+    #[test]
+    fn row_actions_light_the_quick_action_that_opened_a_dialog() {
+        let action = |key| crate::RowAction {
+            key,
+            width: 24,
+            icon: b"<svg/>",
+            caption: false,
+        };
+        let snooze = crate::RowCommand {
+            key: "snooze",
+            label: "Snooze",
+        };
+        let settle = crate::RowCommand {
+            key: "settle",
+            label: "Settle",
+        };
+        let quick = [(action("snooze"), &snooze), (action("settle"), &settle)];
+        let held = Reveal::Action("snooze");
+        assert_eq!(held.lights(&quick, 0), (true, false));
+        assert_eq!(held.lights(&quick, 1), (false, false));
+        assert_eq!(Reveal::Hover(Some(1)).lights(&quick, 1), (true, true));
+        assert_eq!(Reveal::Hover(None).lights(&quick, 0), (false, false));
+        assert_eq!(Reveal::Menu.lights(&[], 0), (true, true));
+        assert_eq!(
+            held.lights(&[], 0),
+            (true, true),
+            "without quick actions the menu button stands in, open"
+        );
+    }
 
     static MARK: crate::SvgIcon = crate::SvgIcon {
         bytes: b"<svg/>",

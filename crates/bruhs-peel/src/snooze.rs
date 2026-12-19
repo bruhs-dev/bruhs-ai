@@ -104,6 +104,13 @@ impl State {
     pub fn custom(&self) -> bool {
         self.menu.as_ref().is_some_and(|menu| menu.custom.is_some())
     }
+
+    pub fn anchored_row(&self) -> Option<u64> {
+        self.menu
+            .as_ref()
+            .filter(|menu| menu.anchor.is_some() && menu.custom.is_none())
+            .map(|menu| menu.key)
+    }
 }
 
 struct Menu {
@@ -530,5 +537,41 @@ impl Sidebar {
             body,
             dismiss: close,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, CUSTOM};
+    use crate::{Action, Sidebar};
+    use peel::{App, Input, Rect, Session};
+
+    #[test]
+    fn snooze_holds_the_row_it_hangs_from_until_the_custom_form() {
+        let mut ui = Session::new(Sidebar::fixture(), 1280., 640.);
+        let key = ui.model().rows.items()[1].id;
+        let card = Rect {
+            x: 0.,
+            y: 80.,
+            width: 260.,
+            height: 64.,
+        };
+        assert!(ui.context_menu_at("threads", key, "snooze", card));
+        assert_eq!(ui.model().dialog_row(), Some(("threads", key)));
+        ui.dispatch(Action::Snooze(Event::Choose(CUSTOM)));
+        assert!(ui.dialog_bounds().is_some());
+        assert_eq!(
+            ui.model().dialog_row(),
+            None,
+            "the custom time form releases the row"
+        );
+        ui.dispatch(Action::Snooze(Event::Close));
+        assert!(ui.dialog_bounds().is_none() && ui.model().dialog_row().is_none());
+        assert!(ui.input("threads", Input::ContextMenu(key, "snooze")));
+        assert_eq!(
+            ui.model().dialog_row(),
+            None,
+            "a picker without the row's place stands on its own"
+        );
     }
 }

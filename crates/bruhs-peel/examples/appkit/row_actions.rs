@@ -1,9 +1,13 @@
-use objc2::{msg_send, rc::Retained};
+use objc2::{msg_send, rc::Retained, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSEvent, NSEventModifierFlags, NSEventType, NSTableView,
+    NSAccessibility, NSButton, NSEvent, NSEventModifierFlags, NSEventType, NSMenu,
+    NSMenuDidBeginTrackingNotification, NSTableView, NSTextField,
     NSUserInterfaceItemIdentification, NSView, NSWindow,
 };
-use objc2_foundation::NSPoint;
+use objc2_foundation::{
+    NSArray, NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming, NSPoint,
+    NSRunLoopCommonModes, NSString,
+};
 
 fn pointer(window: &NSWindow, table: &NSTableView, row: isize) -> Retained<NSEvent> {
     let rect = table.rectOfRow(row);
@@ -20,6 +24,35 @@ fn pointer(window: &NSWindow, table: &NSTableView, row: isize) -> Retained<NSEve
         0.,
     )
     .expect("pointer event")
+}
+
+fn hover(window: &NSWindow, table: &NSTableView, row: isize) {
+    let moved = pointer(window, table, row);
+    // SAFETY: The list handles mouseMoved: on the main thread for this window's event.
+    unsafe {
+        let _: () = msg_send![table, mouseMoved: &*moved];
+    }
+}
+
+fn leave(window: &NSWindow, table: &NSTableView) {
+    let at = pointer(window, table, 0).locationInWindow();
+    // SAFETY: A null tracking area user-data pointer is valid for an
+    // exit event, and the list handles mouseExited: on the main thread.
+    unsafe {
+        let left = NSEvent::enterExitEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_trackingNumber_userData(
+            NSEventType::MouseExited,
+            at,
+            NSEventModifierFlags::empty(),
+            0.,
+            window.windowNumber(),
+            None,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+        .expect("exit event");
+        let _: () = msg_send![table, mouseExited: &*left];
+    }
 }
 
 fn visible_button(view: &NSView, key: &str) -> Option<Retained<NSButton>> {
@@ -39,13 +72,114 @@ fn visible_button(view: &NSView, key: &str) -> Option<Retained<NSButton>> {
     })
 }
 
-fn menu_button(table: &NSTableView, row: isize) -> Option<Retained<NSButton>> {
+fn button(table: &NSTableView, row: isize, key: &str) -> Option<Retained<NSButton>> {
     let cell = table.viewAtColumn_row_makeIfNecessary(0, row, false)?;
-    visible_button(&cell, "peel-row-menu")
+    visible_button(&cell, key)
+}
+
+fn menu_button(table: &NSTableView, row: isize) -> Option<Retained<NSButton>> {
+    button(table, row, "peel-row-menu")
+}
+
+pub fn menu_open(table: &NSTableView, row: isize) -> bool {
+    menu_button(table, row).is_some_and(|button| lit(&button))
 }
 
 pub fn revealed(table: &NSTableView, row: isize) -> bool {
-    menu_button(table, row).is_some()
+    ["peel-row-menu", "snooze", "settle"]
+        .into_iter()
+        .any(|key| button(table, row, key).is_some())
+}
+
+fn lit(button: &NSButton) -> bool {
+    button
+        .layer()
+        .is_some_and(|layer| layer.backgroundColor().is_some())
+}
+
+fn label(button: &NSButton) -> String {
+    button
+        .accessibilityLabel()
+        .map(|label| label.to_string())
+        .unwrap_or_default()
+}
+
+fn row_titled(table: &NSTableView, title: &str) -> isize {
+    (0..table.numberOfRows())
+        .find(|&row| {
+            table
+                .viewAtColumn_row_makeIfNecessary(0, row, true)
+                .is_some_and(|cell| {
+                    let subviews = cell.subviews();
+                    (0..subviews.count()).any(|i| {
+                        subviews
+                            .objectAtIndex(i)
+                            .downcast::<NSTextField>()
+                            .is_ok_and(|field| field.stringValue().to_string() == title)
+                    })
+                })
+        })
+        .unwrap_or_else(|| panic!("no row titled {title}"))
+}
+
+objc2::define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and the picker
+    // only handles notifications and delayed selectors on the main thread.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PeelProbeMenuPicker"]
+    #[ivars = Retained<NSString>]
+    struct Picker;
+
+    impl Picker {
+        #[unsafe(method(menuBegan:))]
+        fn began(&self, note: &NSNotification) {
+            let Some(menu) = note.object() else { return };
+            // SAFETY: The run loop constant is a process-lifetime string.
+            let modes = NSArray::from_slice(&[unsafe { NSRunLoopCommonModes }]);
+            // SAFETY: pick: takes the menu this notification names, and the
+            // run loop retains both the picker and the menu until it runs.
+            unsafe {
+                self.performSelector_withObject_afterDelay_inModes(
+                    sel!(pick:),
+                    Some(&menu),
+                    0.,
+                    &modes,
+                );
+            }
+        }
+
+        #[unsafe(method(pick:))]
+        fn pick(&self, menu: &NSMenu) {
+            let index = menu.indexOfItemWithTitle(self.ivars());
+            if index >= 0 {
+                menu.performActionForItemAtIndex(index);
+            }
+            menu.cancelTracking();
+        }
+    }
+);
+
+fn pick_from_menu(button: &NSButton, title: &str) {
+    let mtm = MainThreadMarker::new().expect("AppKit main thread");
+    let picker: Retained<Picker> = {
+        let picker = Picker::alloc(mtm).set_ivars(NSString::from_str(title));
+        // SAFETY: Picker inherits NSObject's designated initializer.
+        unsafe { msg_send![super(picker), init] }
+    };
+    let center = NSNotificationCenter::defaultCenter();
+    // SAFETY: The picker implements menuBegan:, stays alive for the whole
+    // click and is removed before it is released.
+    unsafe {
+        center.addObserver_selector_name_object(
+            &picker,
+            sel!(menuBegan:),
+            Some(NSMenuDidBeginTrackingNotification),
+            None,
+        );
+        button.performClick(None);
+        center.removeObserver(&picker);
+    }
 }
 
 pub fn check(window: &NSWindow, table: &NSTableView) {
@@ -53,47 +187,123 @@ pub fn check(window: &NSWindow, table: &NSTableView) {
         menu_button(table, 1).is_none(),
         "actions stay hidden until hover"
     );
-    let moved = pointer(window, table, 1);
-    // SAFETY: The list handles mouseMoved: on the main thread for this window's event.
-    unsafe {
-        let _: () = msg_send![table, mouseMoved: &*moved];
-    }
+    hover(window, table, 1);
     let button = menu_button(table, 1).expect("hover reveals the row's menu button");
-    assert_eq!(
-        button
-            .accessibilityLabel()
-            .map(|label| label.to_string())
-            .as_deref(),
-        Some("Thread actions")
-    );
+    assert_eq!(label(&button), "Thread actions");
     assert!(menu_button(table, 2).is_none());
-    let moved = pointer(window, table, 2);
-    // SAFETY: As above, for the next row.
-    unsafe {
-        let _: () = msg_send![table, mouseMoved: &*moved];
-    }
+    hover(window, table, 2);
     assert!(menu_button(table, 1).is_none() && menu_button(table, 2).is_some());
-    let at = moved.locationInWindow();
-    // SAFETY: A null tracking area user-data pointer is valid for an
-    // exit event, and the list handles mouseExited: on the main thread.
-    unsafe {
-        let left = NSEvent::enterExitEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_trackingNumber_userData(
-            NSEventType::MouseExited,
-            at,
-            NSEventModifierFlags::empty(),
-            0.,
-            window.windowNumber(),
-            None,
-            0,
-            0,
-            std::ptr::null_mut(),
-        )
-        .expect("exit event");
-        let _: () = msg_send![table, mouseExited: &*left];
-    }
+    leave(window, table);
     assert!(
         menu_button(table, 2).is_none(),
         "leaving the list hides the actions"
     );
     println!("AppKit thread rows reveal their actions button on hover");
+    let mut child = std::process::Command::new(std::env::current_exe().expect("probe binary"))
+        .arg("--row-actions")
+        .spawn()
+        .expect("quick actions probe");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("quick actions probe status") {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().expect("stop quick actions probe");
+            panic!("quick actions probe timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert!(status.success(), "AppKit quick row actions failed");
+}
+
+pub fn run() -> std::io::Result<()> {
+    let dir = bruhs_os::temp::tempdir()?;
+    let path = dir.path().join("row-actions.json");
+    let data = serde_json::json!({
+        "current_model": "claude-sonnet-4-6",
+        "idle_settle_days": 0,
+        "sidebar_settled_open": true,
+        "threads": [
+            {"id":"a","title":"Asked","project_name":"","model_id":"claude-sonnet-4-6","updated_at_ms":4102444800000_u64,"branch":"peel/sidebar","messages":[
+                {"role":"user","content":"Hi"},
+                {"role":"assistant","content":"Hello","model":"claude-sonnet-4-6"}
+            ]},
+            {"id":"c","title":"Blank","project_name":"","updated_at_ms":4102444600000_u64,"messages":[]}
+        ],
+        "active_thread_id": "a"
+    });
+    std::fs::write(&path, serde_json::to_vec(&data)?)?;
+    let model = bruhs_peel::open_snapshot(&path)?;
+    drop(dir);
+    super::mac::schedule_driver(true, || {
+        let result = std::panic::catch_unwind(quick_actions);
+        std::process::exit(i32::from(result.is_err()));
+    });
+    peel::run("Peel checks", 1280, 640, model)
+}
+
+fn quick_actions() {
+    let window = super::mac::test_window();
+    let table = super::mac::control(&window, "threads")
+        .downcast::<NSTableView>()
+        .expect("thread list");
+    let asked = row_titled(&table, "Asked");
+    assert!(!revealed(&table, asked), "actions stay hidden until hover");
+    hover(&window, &table, asked);
+    let snooze = button(&table, asked, "snooze").expect("hover reveals Snooze");
+    let settle = button(&table, asked, "settle").expect("hover reveals Settle");
+    assert_eq!(label(&snooze), "Snooze Asked");
+    assert_eq!(label(&settle), "Settle Asked");
+    assert!(!lit(&snooze) && !lit(&settle));
+    assert!(
+        menu_button(&table, asked).is_none(),
+        "quick actions replace the menu button"
+    );
+    // SAFETY: The sender is optional and this button belongs to our test window.
+    unsafe { snooze.performClick(None) };
+    super::mac::control(&window, "snooze-options");
+    let snooze = button(&table, asked, "snooze").expect("Snooze stays while its picker is up");
+    let settle = button(&table, asked, "settle").expect("Settle stays beside it");
+    assert!(lit(&snooze), "the picker's quick action stays lit");
+    assert!(!lit(&settle));
+    assert!(menu_button(&table, asked).is_none());
+    super::mac::press(&window, "snooze-close");
+    leave(&window, &table);
+    assert!(
+        !revealed(&table, asked),
+        "closing the picker releases the row"
+    );
+
+    let blank = row_titled(&table, "Blank");
+    hover(&window, &table, blank);
+    assert!(
+        button(&table, blank, "snooze").is_none(),
+        "a thread without work keeps its menu"
+    );
+    let menu = menu_button(&table, blank).expect("hover reveals the menu button");
+    pick_from_menu(&menu, "Snooze");
+    super::mac::control(&window, "snooze-options");
+    let menu = menu_button(&table, blank).expect("the menu button stays while Snooze is up");
+    assert!(lit(&menu), "the menu button stays open");
+    super::mac::press(&window, "snooze-close");
+    leave(&window, &table);
+    assert!(!revealed(&table, blank));
+
+    hover(&window, &table, asked);
+    let settle = button(&table, asked, "settle").expect("hover reveals Settle again");
+    // SAFETY: As above, for the Settle button.
+    unsafe { settle.performClick(None) };
+    let asked = row_titled(&table, "Asked");
+    let event = super::mac::secondary_click(&window, &table, asked);
+    let menu = table.menuForEvent(&event).expect("settled thread menu");
+    assert!(
+        menu.indexOfItemWithTitle(&NSString::from_str("Unsettle")) >= 0,
+        "Settle moves the thread to Settled"
+    );
+    leave(&window, &table);
+    assert!(!revealed(&table, asked));
+    println!(
+        "AppKit quick Snooze and Settle act on hovered threads and stay lit while Snooze is open"
+    );
 }

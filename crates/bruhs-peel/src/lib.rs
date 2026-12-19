@@ -1212,6 +1212,13 @@ impl App for Sidebar {
             })
     }
 
+    fn dialog_row(&self) -> Option<(Key, u64)> {
+        if self.dock.open() {
+            return None;
+        }
+        self.snooze.anchored_row().map(|id| ("threads", id))
+    }
+
     fn dialog_backdrop(&self) -> Option<(peel::Rgb, u8)> {
         let _appearance = self.appearance.enter();
         if self.dock.apps()

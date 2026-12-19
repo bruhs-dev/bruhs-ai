@@ -137,6 +137,9 @@ fn main() -> std::io::Result<()> {
         if option == "--snooze-wake" {
             return mac::timed_wake();
         }
+        if option == "--row-actions" {
+            return row_actions::run();
+        }
         if option == "--queue" {
             return mac::queue();
         }
@@ -2042,7 +2045,7 @@ mod mac {
         );
         save("snooze-options");
         assert!(
-            super::row_actions::revealed(&table, 1),
+            super::row_actions::menu_open(&table, 1),
             "a picker opened from the row menu keeps its menu button open"
         );
         for _ in 1..times.numberOfRows() {
@@ -2052,6 +2055,10 @@ mod mac {
         control(&window, "snooze-when");
         assert_eq!(table.selectedRow(), 0);
         assert_eq!(table.numberOfRows(), 512);
+        assert!(
+            !super::row_actions::revealed(&table, 1),
+            "the custom time form releases the row it came from"
+        );
         save("snooze-custom");
         press(&window, "snooze-close");
         assert!(!super::row_actions::revealed(&table, 1));

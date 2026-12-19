@@ -225,6 +225,12 @@ pub trait App: 'static {
     fn dialog_backdrop(&self) -> Option<(crate::Rgb, u8)> {
         None
     }
+    /// The list row an open dialog hangs from, such as a picker opened from
+    /// the row's menu or one of its quick actions, by list key and row ID.
+    /// AppKit keeps that row's actions revealed while it is returned.
+    fn dialog_row(&self) -> Option<(Key, u64)> {
+        None
+    }
     fn view(&self) -> View<Self::Action>;
     /// Override for responsive layouts. Bounds exclude platform insets.
     fn view_for(&self, _bounds: Rect) -> View<Self::Action> {

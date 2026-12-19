@@ -44,6 +44,7 @@ enum Event {
     Character(char),
     DialogButton(DialogKey),
     Input(Key, Input),
+    RowAction(Key, u64, Key),
     #[cfg(feature = "reference-appkit")]
     DrawnPress(Key),
     Drawing(Key, crate::DrawEvent),
@@ -456,7 +457,7 @@ define_class!(
 
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
-            self.ivars().track_hover(self, Some(event));
+            self.ivars().track_hover(self, Some(event.locationInWindow()));
             // SAFETY: Forward the same event to NSTableView's own handling.
             unsafe { let _: () = msg_send![super(self), mouseMoved: event]; }
         }
@@ -473,7 +474,7 @@ define_class!(
             // SAFETY: Forward the same event so the enclosing scroll view scrolls.
             unsafe { let _: () = msg_send![super(self), scrollWheel: event]; }
             if self.ivars().ivars().hover.get().is_some() {
-                self.ivars().track_hover(self, Some(event));
+                self.ivars().track_hover(self, Some(event.locationInWindow()));
             }
         }
 
@@ -662,6 +663,7 @@ struct TargetState {
     field_selection: std::cell::Cell<Option<crate::Rgb>>,
     hover: std::cell::Cell<Option<(u64, Option<usize>)>>,
     menu_open: std::cell::Cell<Option<u64>>,
+    held: std::cell::Cell<Option<rows::Held>>,
     transfer: std::cell::Cell<bool>,
     press: std::cell::Cell<Option<Input>>,
     theme: Option<Theme>,
@@ -845,9 +847,10 @@ define_class!(
         fn row_action(&self, button: &NSButton) {
             let Some(key) = button.identifier() else { return };
             let id = u64::from_ne_bytes(button.tag().to_ne_bytes());
+            let Some(table) = rows::table_of(button) else { return };
             if key.to_string() == "peel-row-menu" {
-                let Some(table) = rows::table_of(button) else { return };
                 self.pop_up_row_menu(&table, id, button);
+                self.retrack_hover(&table);
                 return;
             }
             let key = key.to_string();
@@ -856,7 +859,8 @@ define_class!(
                 .and_then(|item| item.commands.as_ref()?.iter().find(|c| c.key == key))
                 .map(|c| c.key);
             if let Some(key) = command {
-                send(Event::Input(self.ivars().key, Input::ContextMenu(id, key)));
+                send(Event::RowAction(self.ivars().key, id, key));
+                self.retrack_hover(&table);
             }
         }
 
@@ -908,6 +912,7 @@ impl Target {
             field_selection: Default::default(),
             hover: Default::default(),
             menu_open: Default::default(),
+            held: Default::default(),
             theme,
             key,
             rows: RefCell::default(),
@@ -1822,14 +1827,22 @@ impl Mounted {
 struct Covered {
     content: Retained<Content>,
     controls: HashMap<Key, Mounted>,
-    held_menu: Option<Key>,
+    held: Option<(Key, rows::Held)>,
+}
+
+fn hold_row(controls: &HashMap<Key, Mounted>, key: Key, held: Option<rows::Held>) {
+    if let Some(control) = controls.get(key) {
+        if let Widget::List(_, table) = &control.widget {
+            control.target.set_held(table, held);
+        }
+    }
 }
 
 struct Host<M: App> {
     preview: Option<(Retained<NSView>, f64)>,
     suspended: crate::runtime::SuspendedEditors<Mounted>,
     covered: Option<Covered>,
-    row_menu: Option<(Key, u64)>,
+    row_opener: Option<(Key, rows::Held)>,
     theme: Option<Theme>,
     scrollbars: Option<crate::ScrollbarStyle>,
     window: Retained<NSWindow>,
@@ -1947,6 +1960,39 @@ impl<M: App> Host<M> {
             width: rect.size.width,
             height: rect.size.height,
         })
+    }
+
+    fn row_command(&mut self, key: Key, id: u64, command: Key, opened_by: Option<Key>) -> bool {
+        self.row_opener = Some((key, rows::Held { id, opened_by }));
+        if let Some(anchor) = self.menu_anchor(key, id) {
+            self.ui.context_menu_at(key, id, command, anchor)
+        } else {
+            self.ui.input(key, Input::ContextMenu(id, command))
+        }
+    }
+
+    fn sync_held_row(&mut self) {
+        let Some(covered) = self.covered.as_mut() else {
+            return;
+        };
+        let next = self.ui.model().dialog_row().map(|(key, id)| {
+            let opened_by = [self.row_opener, covered.held]
+                .into_iter()
+                .flatten()
+                .find(|&(k, held)| k == key && held.id == id)
+                .and_then(|(_, held)| held.opened_by);
+            (key, rows::Held { id, opened_by })
+        });
+        if covered.held == next {
+            return;
+        }
+        if let Some((key, _)) = covered.held {
+            hold_row(&covered.controls, key, None);
+        }
+        if let Some((key, held)) = next {
+            hold_row(&covered.controls, key, Some(held));
+        }
+        covered.held = next;
     }
 
     fn event(&mut self, event: Event) -> bool {
@@ -2077,13 +2123,9 @@ impl<M: App> Host<M> {
                 }
             }
             Event::Input(key, Input::ContextMenu(id, command)) => {
-                self.row_menu = Some((key, id));
-                if let Some(anchor) = self.menu_anchor(key, id) {
-                    self.ui.context_menu_at(key, id, command, anchor)
-                } else {
-                    self.ui.input(key, Input::ContextMenu(id, command))
-                }
+                self.row_command(key, id, command, None)
             }
+            Event::RowAction(key, id, command) => self.row_command(key, id, command, Some(command)),
             Event::Drawing(key, event) => self.ui.draw_input(key, event),
             Event::Input(key, input) => {
                 let revision = self.ui.revision();
@@ -2167,21 +2209,14 @@ impl<M: App> Host<M> {
                 for control in self.mounted.values() {
                     control.view().setAccessibilityHidden(true);
                 }
-                let held_menu = self.row_menu.and_then(|(key, id)| {
-                    let control = self.mounted.get(key)?;
-                    let Widget::List(_, table) = &control.widget else {
-                        return None;
-                    };
-                    control.target.set_menu_open(table, Some(id));
-                    Some(key)
-                });
                 self.content.addSubview(&layer);
                 self.covered = Some(Covered {
                     content: std::mem::replace(&mut self.content, layer),
                     controls: std::mem::take(&mut self.mounted),
-                    held_menu,
+                    held: None,
                 });
             }
+            self.sync_held_row();
             self.content.ivars().dialog.set(Some(bounds));
             let backdrop = Some(
                 self.ui
@@ -2193,13 +2228,8 @@ impl<M: App> Host<M> {
                 self.content.setNeedsDisplay(true);
             }
         } else if let Some(previous) = self.covered.take() {
-            if let Some(control) = previous
-                .held_menu
-                .and_then(|key| previous.controls.get(key))
-            {
-                if let Widget::List(_, table) = &control.widget {
-                    control.target.set_menu_open(table, None);
-                }
+            if let Some((key, _)) = previous.held {
+                hold_row(&previous.controls, key, None);
             }
             self.content.removeFromSuperview();
             self.content = previous.content;
@@ -2234,7 +2264,7 @@ impl<M: App> Host<M> {
             });
         });
         self.sync_dialog();
-        self.row_menu = None;
+        self.row_opener = None;
         self.sync_preview();
         let mtm = self.window.mtm();
         let fills_changed = self.sync_fills();
@@ -2650,7 +2680,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         preview: None,
         suspended: Default::default(),
         covered: None,
-        row_menu: None,
+        row_opener: None,
         theme,
         window: window.clone(),
         content,
