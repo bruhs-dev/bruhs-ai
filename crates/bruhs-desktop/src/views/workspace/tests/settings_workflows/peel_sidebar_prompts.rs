@@ -687,3 +687,87 @@ fn saved_prompts_are_shared_and_serialized_with_the_workspace(cx: &mut gpui::Tes
         assert_eq!(json["saved_prompts"][0]["text"], "Summarize the changes");
     });
 }
+
+#[gpui::test]
+async fn live_shortcuts_follow_the_workspace_across_both_clients(cx: &mut gpui::TestAppContext) {
+    use super::super::launch::{init, launch, quit, saved};
+    use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+    use peel::{Input, Session, Shortcut};
+
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let peel_window = || {
+        let services = DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false))
+            .with_live_store(path.clone());
+        let app = desktop_with_files(
+            Some(dir.path()),
+            None,
+            "codex/gpt-5.4".into(),
+            |_| unreachable!(),
+            None,
+            services,
+            |_| panic!("unexpected submission"),
+        )
+        .unwrap();
+        Session::new(app, 1280., 740.)
+    };
+    let mut ui = peel_window();
+    assert!(ui.input("draft", Input::Edit("Unsent".into())));
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("settings-keyboard", Input::Activate));
+    assert!(ui.input("keyboard-search", Input::Edit("Toggle sidebar".into())));
+    assert!(ui.input("keyboard-search", Input::Activate));
+    assert!(ui.input("keyboard-key", Input::Edit("mod+alt+u".into())));
+    assert!(ui.input("keyboard-when", Input::Edit("composerFocus".into())));
+    assert!(ui.input("keyboard-save", Input::Activate));
+    drop(ui);
+
+    init(cx);
+    let (workspace, cx) = launch(cx, &path);
+    let key = if cfg!(target_os = "macos") {
+        "cmd-alt-u"
+    } else {
+        "ctrl-alt-u"
+    };
+    workspace.update_in(cx, |ws, window, cx| {
+        ws.workspace_focus_handle.focus(window, cx)
+    });
+    cx.run_until_parked();
+    press_key(cx, key);
+    workspace.update_in(cx, |ws, window, cx| {
+        assert!(ws.sidebar_visible);
+        ws.active_thread()
+            .unwrap()
+            .chat
+            .clone()
+            .update(cx, |chat, cx| chat.focus_composer(window, cx));
+    });
+    cx.run_until_parked();
+    press_key(cx, key);
+    workspace.update_in(cx, |ws, _, cx| {
+        assert!(
+            !ws.sidebar_visible,
+            "GPUI did not dispatch the shortcut saved in Peel"
+        );
+        let rule = ws
+            .keybindings
+            .iter_mut()
+            .find(|r| r.command == "sidebar.toggle")
+            .unwrap();
+        assert_eq!(rule.when.as_deref(), Some("composerFocus"));
+        rule.key = "mod+alt+j".into();
+        ws.sync_keybindings(cx);
+        ws.persist(cx);
+    });
+    saved(&workspace, cx).await;
+    quit(&workspace, cx);
+
+    let mut ui = peel_window();
+    let before = ui.node("threads").is_some();
+    assert!(!ui.shortcut(Shortcut::character('u', false, true), Some("draft")));
+    assert!(ui.shortcut(Shortcut::character('j', false, true), Some("draft")));
+    assert_ne!(ui.node("threads").is_some(), before);
+    assert!(
+        matches!(&ui.node("draft").unwrap().control, peel::Control::Editor { value, .. } if value == "Unsent")
+    );
+}
