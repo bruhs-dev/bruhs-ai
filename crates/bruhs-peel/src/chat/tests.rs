@@ -159,7 +159,11 @@ fn sidebar_pin_while_streaming_follows_the_thread_through_completion() {
         let Control::List { rows, .. } = &ui.node("threads").unwrap().control else {
             panic!("threads")
         };
-        rows.items().iter().map(|row| row.id).collect::<Vec<_>>()
+        rows.items()
+            .iter()
+            .filter(|row| !row.is_disclosure())
+            .map(|row| row.id)
+            .collect::<Vec<_>>()
     };
     assert_eq!(order(&ui), [0, 1]);
     let pin = peel::Shortcut::character('p', true, false);

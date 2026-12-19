@@ -83,6 +83,7 @@ struct Workspace {
     #[serde(default)]
     sidebar_project_filter: Vec<String>,
     sidebar_working_section: Option<bool>,
+    sidebar_working_open: Option<bool>,
     sidebar_snoozed_open: Option<bool>,
     snooze_options: Option<Vec<bruhs_ui::snooze::Choice>>,
     sidebar_settled_open: Option<bool>,
@@ -854,6 +855,7 @@ pub(super) fn decode_with_metadata(
         project_defaults,
         sidebar_project_filter,
         sidebar_working_section,
+        sidebar_working_open,
         sidebar_snoozed_open,
         snooze_options,
         sidebar_settled_open,
@@ -977,7 +979,7 @@ pub(super) fn decode_with_metadata(
         now,
         sidebar_working_section.unwrap_or(true),
         FoldOpen {
-            working: true,
+            working: sidebar_working_open.unwrap_or(false),
             snoozed: sidebar_snoozed_open.unwrap_or(false),
             settled: sidebar_settled_open.unwrap_or(false),
         },

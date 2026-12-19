@@ -1696,12 +1696,50 @@ impl<M: App> Session<M> {
         true
     }
 
+    fn disclosure_input(&mut self, index: usize, event: &Input) -> Option<bool> {
+        let node = &self.nodes[index];
+        let Control::List { rows, activate, .. } = &node.control else {
+            return None;
+        };
+        if !rows.has_disclosures() {
+            return None;
+        }
+        let header = |id: u64| rows.position(id).and_then(|i| rows.disclosure_at(i));
+        let (id, keyboard) = match *event {
+            Input::Activate | Input::Extend | Input::ToggleCheck | Input::EditRow => {
+                (node.selected?, true)
+            }
+            Input::Open(id) | Input::ExtendOpen(id) => (id, false),
+            Input::DoubleClick(id) | Input::Check(id, _) | Input::ContextMenu(id, _) => {
+                return header(id).map(|_| false);
+            }
+            _ => return None,
+        };
+        header(id)?;
+        if matches!(event, Input::EditRow) {
+            return Some(false);
+        }
+        let activate = *activate;
+        let key = node.key;
+        if keyboard {
+            self.context.select_in_place(key, id);
+            let list = &mut self.nodes[index];
+            list.selected = Some(id);
+            list.retained = Some(id);
+        }
+        self.dispatch(activate(id));
+        Some(true)
+    }
+
     /// Returns whether the target handled the event. Unknown keys and stale
     /// row activations are harmless, including after a list has been replaced.
     pub fn input(&mut self, key: &str, event: Input) -> bool {
         let Some(index) = self.node_index(key) else {
             return false;
         };
+        if let Some(handled) = self.disclosure_input(index, &event) {
+            return handled;
+        }
         let node = &self.nodes[index];
         let action = match (&node.control, event) {
             (

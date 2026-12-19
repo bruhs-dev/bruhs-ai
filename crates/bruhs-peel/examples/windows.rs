@@ -352,6 +352,18 @@ mod win {
             SendMessageW(handle, WM_SETTEXT, 0, wide(value).as_ptr() as isize);
         }
     }
+    fn fold(root: HWND, list: HWND, name: &str) {
+        let prefix = wide(&format!("{name} ("));
+        let notification = usize::try_from(LBN_SELCHANGE).expect("notification") << 16;
+        // SAFETY: Select a header row of this fixture's own list, then deliver the
+        // list's selection notification to its parent window synchronously.
+        unsafe {
+            let index = SendMessageW(list, LB_FINDSTRING, usize::MAX, prefix.as_ptr() as isize);
+            let index = usize::try_from(index).expect("shelf header");
+            SendMessageW(list, LB_SETCURSEL, index, 0);
+            SendMessageW(root, WM_COMMAND, notification, list as isize);
+        }
+    }
     fn click(root: HWND, label: &str) {
         let button = child(root, "Button", Some(label), null_mut());
         // SAFETY: Dispatch a synchronous click to the test button.
@@ -1334,7 +1346,7 @@ mod win {
         let draft = || child(root, "Edit", None, filter);
         // SAFETY: This list belongs to this process and LB_GETCOUNT takes no pointers.
         let count = || unsafe { SendMessageW(list, LB_GETCOUNT, 0, 0) };
-        assert_eq!(count(), 512);
+        assert_eq!(count(), 514);
         click(root, "Command palette");
         let query = child(root, "Edit", None, draft());
         type_text(query, "pin thread");
@@ -1353,18 +1365,18 @@ mod win {
         click(root, "Previous thread");
         // SAFETY: Both messages read integer state from our list box.
         unsafe {
-            assert_eq!(SendMessageW(list, LB_GETCURSEL, 0, 0), 511);
+            assert_eq!(SendMessageW(list, LB_GETCURSEL, 0, 0), 513);
             assert_eq!(SendMessageW(list, LB_GETTOPINDEX, 0, 0), 0);
         }
         click(root, "Next thread");
         click(root, "Next thread");
-        click(root, "Hide settled");
-        assert_eq!(count(), 384);
+        fold(root, list, "Settled");
+        assert_eq!(count(), 386);
         for operation in ["settle", "snooze", "archive"] {
             let snooze = operation == "snooze";
             if snooze {
-                click(root, "Hide snoozed");
-                assert_eq!(count(), 256);
+                fold(root, list, "Snoozed");
+                assert_eq!(count(), 258);
             }
             // SAFETY: The handles belong to the test window. The list remains
             // mounted until the worker closes it at the end of this check.
@@ -1411,7 +1423,7 @@ mod win {
                     SendMessageW(options, WM_KEYDOWN, usize::from(VK_RETURN), 0);
                 }
             }
-            while count() != if snooze { 255 } else { 383 } {
+            while count() != if snooze { 257 } else { 385 } {
                 assert!(
                     start.elapsed() < Duration::from_secs(5),
                     "context menu action timed out"
@@ -1444,19 +1456,19 @@ mod win {
                 open();
                 click(root, "Restore");
                 click(root, "Close");
-                assert_eq!(count(), 384);
+                assert_eq!(count(), 386);
                 println!("Win32 archived, canceled deletion and restored a thread");
                 continue;
             }
             click(root, "Undo");
             if snooze {
-                assert_eq!(count(), 256);
-                click(root, "Show snoozed");
+                assert_eq!(count(), 258);
+                fold(root, list, "Snoozed");
                 println!("Win32 context menu snoozed another row and restored it");
             } else {
                 println!("Win32 context menu settled another row and restored it");
             }
-            assert_eq!(count(), 384);
+            assert_eq!(count(), 386);
         }
         // SAFETY: This is the selected row of the same test window.
         unsafe {
@@ -1540,8 +1552,8 @@ mod win {
         assert_eq!(draft(), original);
         assert_eq!(value(original), "- Test 🍊 日本語\r\n- ");
         type_text(filter, "");
-        click(root, "Show settled");
-        assert_eq!(count(), 512);
+        fold(root, list, "Settled");
+        assert_eq!(count(), 514);
         click(root, "Next thread");
         assert_eq!(value(draft()), "");
         click(root, "Previous thread");
@@ -1852,7 +1864,7 @@ mod win {
         let restored = child(root, "ListBox", None, null_mut());
         // SAFETY: Verify the remounted list in this fixture window.
         unsafe {
-            assert_eq!(SendMessageW(restored, LB_GETCOUNT, 0, 0), 512);
+            assert_eq!(SendMessageW(restored, LB_GETCOUNT, 0, 0), 514);
         }
         click(root, "Chat");
         let apps = child(root, "ListBox", None, restored);

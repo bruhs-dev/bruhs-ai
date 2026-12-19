@@ -157,6 +157,22 @@ mod linux {
             .downcast::<T>()
             .expect("widget type")
     }
+    fn fold(table: &gtk::TreeView, name: &str) {
+        let rows = table.model().expect("table model");
+        let prefix = format!("{name} (");
+        let index = (0..rows.iter_n_children(None))
+            .find(|&index| {
+                rows.iter_nth_child(None, index)
+                    .and_then(|row| rows.value(&row, 0).get::<String>().ok())
+                    .is_some_and(|text| text.starts_with(&prefix))
+            })
+            .expect("shelf header");
+        table.row_activated(
+            &gtk::TreePath::from_indicesv(&[index]),
+            &table.column(0).expect("list column"),
+        );
+    }
+
     pub(super) fn value(view: &gtk::TextView) -> String {
         let buffer = view.buffer().expect("text buffer");
         buffer
@@ -1308,7 +1324,7 @@ mod linux {
         }
         let table = get::<gtk::TreeView>(&root, "threads");
         let rows = table.model().expect("table model");
-        assert_eq!(rows.iter_n_children(None), 512);
+        assert_eq!(rows.iter_n_children(None), 514);
         assert!(table.allocation().height() > 0);
         shortcut(&root, gdk::keys::constants::_2);
         assert!(get::<gtk::Label>(&root, "title")
@@ -1333,17 +1349,17 @@ mod linux {
         get::<gtk::Button>(&root, "previous").emit_clicked();
         assert!(table
             .selection()
-            .path_is_selected(&gtk::TreePath::from_indicesv(&[511])));
+            .path_is_selected(&gtk::TreePath::from_indicesv(&[513])));
         assert_eq!(scroll.value(), top);
         get::<gtk::Button>(&root, "next").emit_clicked();
-        get::<gtk::Button>(&root, "settled").emit_clicked();
-        assert_eq!(rows.iter_n_children(None), 384);
+        fold(&table, "Settled");
+        assert_eq!(rows.iter_n_children(None), 386);
         for command in ["Settle", "Snooze", "Rename", "Archive thread"] {
             let snooze = command == "Snooze";
             use glib::translate::ToGlibPtr;
             if snooze {
-                get::<gtk::Button>(&root, "snoozed").emit_clicked();
-                assert_eq!(rows.iter_n_children(None), 256);
+                fold(&table, "Snoozed");
+                assert_eq!(rows.iter_n_children(None), 258);
             }
             let start = std::time::Instant::now();
             let path = gtk::TreePath::from_indicesv(&[1]);
@@ -1444,16 +1460,16 @@ mod linux {
                     &times.column(0).expect("times column"),
                 );
             }
-            assert_eq!(rows.iter_n_children(None), if snooze { 255 } else { 383 });
+            assert_eq!(rows.iter_n_children(None), if snooze { 257 } else { 385 });
             assert!(table
                 .selection()
                 .path_is_selected(&gtk::TreePath::from_indicesv(&[0])));
             get::<gtk::Button>(&root, "undo-shelf").emit_clicked();
             if snooze {
-                assert_eq!(rows.iter_n_children(None), 256);
-                get::<gtk::Button>(&root, "snoozed").emit_clicked();
+                assert_eq!(rows.iter_n_children(None), 258);
+                fold(&table, "Snoozed");
             }
-            assert_eq!(rows.iter_n_children(None), 384);
+            assert_eq!(rows.iter_n_children(None), 386);
             if snooze {
                 println!("GTK context menu snoozed another row and restored it");
             } else {
@@ -1476,8 +1492,8 @@ mod linux {
         editor.buffer().expect("draft").set_text("Test 🍊 日本語");
         assert!(value(&get(&root, "reply")).contains("with Markdown, café and 日本語."));
         filter.set_text("");
-        get::<gtk::Button>(&root, "settled").emit_clicked();
-        assert_eq!(rows.iter_n_children(None), 512);
+        fold(&table, "Settled");
+        assert_eq!(rows.iter_n_children(None), 514);
         let column = table.column(0).expect("list column");
         table.row_activated(&gtk::TreePath::from_indicesv(&[0]), &column);
         assert!(value(&get(&root, "draft")).is_empty());

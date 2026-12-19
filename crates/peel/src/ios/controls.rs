@@ -109,9 +109,13 @@ define_class!(
     unsafe impl UITableViewDelegate for Target {
         #[unsafe(method(tableView:heightForRowAtIndexPath:))]
         fn height(&self,table:&UITableView,path:&NSIndexPath) -> f64 {
-            if self.ivars().theme.get().is_some() {
-                if let Ok(index) = usize::try_from(path.row()) {
-                    if let Some(height) = self.ivars().rows.borrow().cell_height_at(index) {
+            if let Ok(index) = usize::try_from(path.row()) {
+                let rows = self.ivars().rows.borrow();
+                if rows.disclosure_at(index).is_some() {
+                    return rows.disclosure_style().map_or(44., |style| f64::from(style.row_height()));
+                }
+                if self.ivars().theme.get().is_some() {
+                    if let Some(height) = rows.cell_height_at(index) {
                         return f64::from(height);
                     }
                 }
@@ -172,9 +176,60 @@ define_class!(
 );
 
 impl Target {
+    fn render_header(
+        &self,
+        table: &UITableView,
+        item: &crate::Item,
+        style: Option<crate::DisclosureStyle>,
+        theme: Theme,
+    ) -> Retained<UITableViewCell> {
+        let key = NSString::from_str("PeelHeaderRow");
+        let cell = table
+            .dequeueReusableCellWithIdentifier(&key)
+            .unwrap_or_else(|| {
+                UITableViewCell::initWithStyle_reuseIdentifier(
+                    UITableViewCell::alloc(self.mtm()),
+                    UITableViewCellStyle::Default,
+                    Some(&key),
+                )
+            });
+        let content = cell.defaultContentConfiguration();
+        let open = item.disclosure.unwrap_or(false);
+        content.setText(Some(&NSString::from_str(&item.primary_text())));
+        let text = style.map_or(theme.secondary, |style| style.label);
+        content.textProperties().setFont(&font(text));
+        if let Some(ink) = text.foreground {
+            content.textProperties().setColor(&color(ink));
+        }
+        cell.setBackgroundColor(Some(&color(theme.surface)));
+        cell.setSelectionStyle(UITableViewCellSelectionStyle::None);
+        cell.setAccessoryView(None);
+        cell.setContentConfiguration(Some(ProtocolObject::from_ref(&*content)));
+        cell.setAccessibilityLabel(Some(&NSString::from_str(&item.label)), self.mtm());
+        cell.setAccessibilityValue(
+            Some(&NSString::from_str(if open {
+                "Expanded"
+            } else {
+                "Collapsed"
+            })),
+            self.mtm(),
+        );
+        // SAFETY: UIKit declares this process-lifetime accessibility trait.
+        cell.setAccessibilityTraits(unsafe { UIAccessibilityTraitButton }, self.mtm());
+        cell
+    }
+
     fn render_cell(&self, table: &UITableView, path: &NSIndexPath) -> Retained<UITableViewCell> {
         if let (Some(theme), Ok(index)) = (self.ivars().theme.get(), usize::try_from(path.row())) {
             let rows = self.ivars().rows.borrow();
+            if rows.disclosure_at(index).is_some() {
+                return self.render_header(
+                    table,
+                    &rows.items()[index],
+                    rows.disclosure_style(),
+                    theme,
+                );
+            }
             if let (Some(layout), Some(height)) =
                 (rows.cell(index, theme), rows.cell_height_at(index))
             {

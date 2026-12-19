@@ -151,6 +151,7 @@ struct Changes {
     project_filter: Option<Vec<String>>,
     settled: Option<bool>,
     snoozed: Option<bool>,
+    working: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -534,6 +535,9 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
     }
     if let Some(open) = changes.snoozed {
         add("sidebar_snoozed_open", serde_json::to_vec(&open)?);
+    }
+    if let Some(open) = changes.working {
+        add("sidebar_working_open", serde_json::to_vec(&open)?);
     }
     if let Some(entries) = &changes.prompts {
         add(
@@ -1300,6 +1304,11 @@ impl CopyWriter {
 
     pub fn save_snoozed(&mut self, open: bool, cx: &mut Context<Action>) {
         self.pending.get_or_insert_default().snoozed = Some(open);
+        self.schedule(cx);
+    }
+
+    pub fn save_working(&mut self, open: bool, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().working = Some(open);
         self.schedule(cx);
     }
 
@@ -2458,7 +2467,7 @@ mod tests {
         assert_eq!(ui.model().order(), ["old", "ranked"]);
         assert!(ui.shortcut(pin, Some("draft")));
         assert_eq!(ui.model().order(), ["ranked", "old"]);
-        assert!(ui.input("snoozed", Input::Activate));
+        assert!(ui.input("threads", Input::Open(crate::folds::SNOOZED)));
         assert!(ui.input("threads", Input::Open(2)));
         assert!(ui.shortcut(pin, Some("draft")));
         assert_eq!(ui.model().order(), ["later", "ranked", "old"]);
@@ -2615,7 +2624,7 @@ mod tests {
         }"#;
         fs::write(&source, bytes).unwrap();
         let mut ui = Session::new(create_copy(&source, &copy).unwrap(), 1100., 640.);
-        assert!(ui.input("settled", Input::Activate));
+        assert!(ui.input("threads", Input::Open(crate::folds::SETTLED)));
         stash(&mut ui, "keep this");
         assert!(ui.input("scope", Input::Activate));
         assert!(ui.input("scope-query", Input::Edit("Beta".into())));

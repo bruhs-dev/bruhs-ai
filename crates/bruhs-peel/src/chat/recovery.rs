@@ -1564,7 +1564,7 @@ mod tests {
             .into_iter()
             .find(|job| job.delay().is_some_and(|delay| delay.as_secs() > 3500))
             .unwrap();
-        assert!(ui.input("snoozed", Input::Activate));
+        assert!(ui.input("threads", Input::Open(crate::folds::SNOOZED)));
         assert!(ui.input("threads", Input::ContextMenu(0, "wake")));
         assert!(timer.run().is_none());
         drop(ui);
@@ -1671,7 +1671,7 @@ mod tests {
         assert_eq!(ui.model().order(), [active.as_str()]);
         assert_eq!(ui.model().current, active);
         assert!(ui.model().threads[&first].shelf.settled_at_ms.is_some());
-        assert!(ui.input("settled", Input::Activate));
+        assert!(ui.input("threads", Input::Open(crate::folds::SETTLED)));
         assert!(ui.input("threads", Input::ContextMenu(0, "unsettle")));
         drop(ui);
         let ui = window(dir.path()).unwrap();

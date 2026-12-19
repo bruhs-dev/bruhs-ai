@@ -129,6 +129,23 @@ mod ios {
             .sendActionsForControlEvents(UIControlEvents::TouchUpInside);
     }
 
+    fn fold(table: &UITableView, name: &str) {
+        let prefix = format!("{name} (");
+        let mtm = MainThreadMarker::new().expect("main thread");
+        let source = table.dataSource().expect("list data source");
+        let delegate = table.delegate().expect("list delegate");
+        let path = (0..table.numberOfRowsInSection(0))
+            .map(|row| NSIndexPath::indexPathForRow_inSection(row, 0))
+            .find(|path| {
+                source
+                    .tableView_cellForRowAtIndexPath(table, path)
+                    .accessibilityLabel(mtm)
+                    .is_some_and(|label| label.to_string().starts_with(&prefix))
+            })
+            .expect("shelf header");
+        delegate.tableView_didSelectRowAtIndexPath(table, &path);
+    }
+
     #[derive(Default)]
     pub struct Review {
         marked: bool,
@@ -618,7 +635,7 @@ mod ios {
             .downcast::<UITableView>()
             .expect("thread list");
         let compact = root.bounds().size.width < 680.;
-        assert_eq!(table.numberOfRowsInSection(0), 512);
+        assert_eq!(table.numberOfRowsInSection(0), 514);
         assert!(table.bounds().size.height > 0.);
         let insets = root.safeAreaInsets();
         if compact {
@@ -630,9 +647,9 @@ mod ios {
         }
         assert_eq!(table.rowHeight(), 70.);
         assert_eq!(control(&root, "draft").is_none(), compact);
-        press(&root, "settled");
-        assert_eq!(table.numberOfRowsInSection(0), 384);
-        press(&root, "settled");
+        fold(&table, "Settled");
+        assert_eq!(table.numberOfRowsInSection(0), 386);
+        fold(&table, "Settled");
         let filter = control(&root, "filter")
             .expect("search field")
             .downcast::<UITextField>()

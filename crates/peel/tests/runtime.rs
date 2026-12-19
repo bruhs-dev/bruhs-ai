@@ -2739,3 +2739,110 @@ fn input_style_is_shared_and_preserves_explicit_and_plain_fields() {
     assert_eq!(style(&ui, "forced").unwrap().fill, Some(Rgb(2, 3, 4)));
     assert!(style(&ui, "query").is_none());
 }
+
+#[test]
+fn disclosure_headers_toggle_without_opening_and_never_match_search() {
+    #[derive(Clone, Debug, PartialEq)]
+    enum Action {
+        Open(u64),
+        Toggle(u64),
+        Menu(u64),
+        Check(u64),
+    }
+    struct Shelves {
+        open: bool,
+        log: Vec<Action>,
+        active: u64,
+    }
+    impl Shelves {
+        fn rows(&self) -> Rows {
+            let menu = [RowCommand {
+                key: "pin",
+                label: "Pin".into(),
+            }];
+            let mut items = vec![
+                Item::new(1, "First").context_menu(menu.clone()),
+                Item::new(99, "Settled (1)")
+                    .disclosure(self.open)
+                    .context_menu(menu)
+                    .checked(false),
+            ];
+            if self.open {
+                items.push(Item::new(2, "Second"));
+            }
+            Rows::new(items).unwrap()
+        }
+    }
+    impl App for Shelves {
+        type Action = Action;
+        fn view(&self) -> View<Action> {
+            list_box("rows", "Threads", self.rows(), |id| {
+                if id == 99 {
+                    Action::Toggle(id)
+                } else {
+                    Action::Open(id)
+                }
+            })
+            .on_context_menu(|id, _| Action::Menu(id))
+            .on_check(|id, _| Action::Check(id))
+            .active_row(self.active)
+        }
+        fn update(&mut self, action: Action, _: &mut Context<Action>) {
+            if let Action::Toggle(_) = action {
+                self.open = !self.open;
+            }
+            if let Action::Open(id) = action {
+                self.active = id;
+            }
+            self.log.push(action);
+        }
+    }
+    let rows = Shelves {
+        open: false,
+        log: Vec::new(),
+        active: 1,
+    }
+    .rows();
+    let header = &rows.items()[1];
+    assert!(header.is_disclosure() && rows.has_disclosures());
+    assert!(header.commands.is_none() && header.checked.is_none());
+    assert_eq!(header.primary_text(), "Settled (1)  ▸");
+    let mut search = rows.searchable(|t| t.to_lowercase(), |item| item.label.to_string());
+    assert!(search.set_query("settled"));
+    assert!(search.rows().items().is_empty());
+    assert!(search.set_query("first"));
+    assert_eq!(search.rows().items().len(), 1);
+
+    let mut ui = Session::new(
+        Shelves {
+            open: false,
+            log: Vec::new(),
+            active: 1,
+        },
+        320.,
+        200.,
+    );
+    let selected = |ui: &Session<Shelves>| ui.node("rows").unwrap().selected;
+    assert_eq!(selected(&ui), Some(1));
+    assert!(ui.input("rows", Input::Down));
+    assert_eq!(selected(&ui), Some(99), "the keyboard lands on headers");
+    assert!(ui.input("rows", Input::Activate));
+    assert!(ui.model().open);
+    assert_eq!(selected(&ui), Some(99), "Return keeps the header");
+    assert!(ui.input("rows", Input::ToggleCheck));
+    assert!(!ui.model().open);
+    assert_eq!(selected(&ui), Some(99));
+    assert!(!ui.input("rows", Input::ContextMenu(99, "pin")));
+    assert!(!ui.input("rows", Input::Check(99, true)));
+    assert!(!ui.input("rows", Input::DoubleClick(99)));
+    assert!(!ui.input("rows", Input::EditRow));
+    assert!(ui.input("rows", Input::Open(99)));
+    assert!(ui.model().open);
+    assert_eq!(selected(&ui), Some(1), "a click leaves the active row");
+    assert_eq!(
+        ui.model().log,
+        [Action::Toggle(99), Action::Toggle(99), Action::Toggle(99)]
+    );
+    assert!(ui.input("rows", Input::Open(2)));
+    assert_eq!(ui.model().log.last(), Some(&Action::Open(2)));
+}

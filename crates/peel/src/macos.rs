@@ -4,6 +4,7 @@ mod area;
 mod cells;
 mod chrome;
 mod decoration;
+mod disclosure;
 mod divider;
 mod document;
 mod drawing;
@@ -461,7 +462,7 @@ define_class!(
                     if let Some(window) = self.window() {
                         window.makeFirstResponder(Some(self));
                     }
-                    if let Input::Open(id) = input {
+                    if let Some(id) = self.draggable(&input) {
                         if let Some((x,y)) = self.pointer(event) {
                             send(Event::Row(crate::RowPointer::Press(self.ivars().ivars().key,id,x,y)));
                         }
@@ -486,7 +487,7 @@ define_class!(
         fn mouse_dragged(&self, event: &NSEvent) {
             let press = &self.ivars().ivars().press;
             if let Some(input) = press.take() {
-                let title = matches!(input,Input::Open(_));
+                let title = self.draggable(&input).is_some();
                 press.set(Some(input));
                 if title {
                     if let Some((x,y)) = self.pointer(event) {
@@ -503,7 +504,7 @@ define_class!(
         fn mouse_up(&self, event: &NSEvent) {
             let target = self.ivars().ivars();
             if let Some(input) = target.press.take() {
-                if matches!(input,Input::Open(_)) && self.pointer(event).is_some_and(|(x,y)|
+                if self.draggable(&input).is_some() && self.pointer(event).is_some_and(|(x,y)|
                     send(Event::Row(crate::RowPointer::Release(x,y)))) {return;}
                 if self.row_hit(event).as_ref() == Some(&input) {
                     send(Event::Input(target.key, input));
@@ -663,6 +664,15 @@ impl ListView {
             .then_some((index, NSPoint::new(start, bottom)))
     }
 
+    fn draggable(&self, input: &Input) -> Option<u64> {
+        let Input::Open(id) = *input else {
+            return None;
+        };
+        let rows = self.ivars().ivars().rows.borrow();
+        let header = rows.position(id).and_then(|i| rows.disclosure_at(i));
+        header.is_none().then_some(id)
+    }
+
     fn row_hit(&self, event: &NSEvent) -> Option<Input> {
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
         let index = self.rowAtPoint(point);
@@ -672,6 +682,9 @@ impl ListView {
         let rect = self.rectOfRow(index);
         if !self.mouse_inRect(point, rect) {
             return None;
+        }
+        if item.is_disclosure() {
+            return Some(Input::Open(item.id));
         }
         match item.checked {
             Some(checked)
@@ -839,8 +852,11 @@ define_class!(
             let card = position.and_then(|i| rows.card_at(i));
             let flat = rows.selection_style();
             let hover = position.and_then(|i| self.hover_fill(&rows, i));
+            let disclosure = position
+                .and_then(|i| rows.disclosure_at(i))
+                .and(rows.disclosure_style());
             self.ivars().theme.map(|theme| {
-                let row = rows::row(table, theme.selection, outlined, header, card, flat);
+                let row = rows::row(table, theme.selection, outlined, header, card, flat, disclosure);
                 rows::set_hover_fill(&row, hover);
                 row
             })
@@ -849,6 +865,11 @@ define_class!(
         #[unsafe(method(tableView:heightOfRow:))]
         fn row_height(&self, table:&NSTableView, index:isize)->f64 {
             let rows = self.ivars().rows.borrow();
+            if let (Some(style), Some(_)) = (rows.disclosure_style(), self.ivars().theme) {
+                if usize::try_from(index).ok().and_then(|i| rows.disclosure_at(i)).is_some() {
+                    return (f64::from(style.row_height()) - table.intercellSpacing().height).max(1.);
+                }
+            }
             if self.ivars().theme.is_some() && rows.has_variable_cells() {
                 if let Some(height) = usize::try_from(index).ok().and_then(|i| rows.cell_height_at(i)) {
                     return f64::from(height);

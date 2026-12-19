@@ -259,6 +259,7 @@ impl Target {
             && (0..common).any(|i| previous.cell_height_at(i) != next.cell_height_at(i));
         let cards_moved = (0..common).any(|i| {
             previous.card_at(i) != next.card_at(i)
+                || previous.disclosure_at(i).is_some() != next.disclosure_at(i).is_some()
                 || previous.items().get(i).map(|item| item.footer.is_some())
                     != next.items().get(i).map(|item| item.footer.is_some())
         });
@@ -386,6 +387,12 @@ impl Target {
         let rows = state.rows.borrow();
         let position = usize::try_from(index).ok()?;
         let item = rows.items().get(position)?;
+        if let (Some(style), Some(_)) = (rows.disclosure_style(), state.theme) {
+            if item.is_disclosure() {
+                let hovered = state.hover.get().is_some_and(|(id, _)| id == item.id);
+                return Some(self.disclosure_cell(table, item, style, hovered));
+            }
+        }
         let palette = rows
             .check_style
             .filter(|_| item.checked.is_some())
@@ -607,7 +614,12 @@ impl Target {
             },
             _ => body,
         };
-        set_line(0, &item.title(), top, title);
+        let heading = if item.is_disclosure() {
+            item.primary_text()
+        } else {
+            item.title()
+        };
+        set_line(0, &heading, top, title);
         let missing = (left == 0. && detail_icon.is_some()) || (right == 0. && badge.is_some());
         if missing {
             set_line(
@@ -970,6 +982,7 @@ objc2::define_class!(
         std::cell::Cell<Option<crate::CardSegment>>,
         std::cell::Cell<Option<crate::SelectionStyle>>,
         std::cell::Cell<Option<crate::Rgb>>,
+        std::cell::Cell<Option<crate::DisclosureStyle>>,
     )]
     struct TableRow;
     impl TableRow {
@@ -1001,6 +1014,12 @@ objc2::define_class!(
 
         #[unsafe(method(drawSelectionInRect:))]
         fn selection(&self, _dirty:NSRect) {
+            if let Some(header) = self.ivars().6.get() {
+                if self.isEmphasized() || self.table_focused() {
+                    super::disclosure::stroke_ring(header, self.bounds());
+                }
+                return;
+            }
             if let Some(card) = self.ivars().3.get() {
                 let square = crate::SquareEdges { top: !card.first, bottom: !card.last, ..Default::default() };
                 let inner = card_inner(self.card_bounds(), card);
@@ -1032,6 +1051,20 @@ objc2::define_class!(
 );
 
 impl TableRow {
+    fn table_focused(&self) -> bool {
+        // SAFETY: AppKit calls the drawing override on the main thread and objc2 retains the superview.
+        let Some(table) = (unsafe { self.superview() }) else {
+            return false;
+        };
+        let responder = table.window().and_then(|window| window.firstResponder());
+        responder.is_some_and(|responder| {
+            std::ptr::eq(
+                Retained::as_ptr(&responder).cast::<u8>(),
+                Retained::as_ptr(&table).cast::<u8>(),
+            )
+        })
+    }
+
     fn inset_selection(&self) -> (NSRect, f64) {
         let size = self.bounds().size;
         let band = self.ivars().2.get();
@@ -1122,6 +1155,7 @@ pub(super) fn row(
     header: u16,
     card: Option<crate::CardSegment>,
     flat: Option<crate::SelectionStyle>,
+    disclosure: Option<crate::DisclosureStyle>,
 ) -> Retained<NSTableRowView> {
     let id = if outlined {
         ns_string!("PeelOutlinedRow")
@@ -1134,6 +1168,7 @@ pub(super) fn row(
         row.ivars().2.set(f64::from(header));
         row.ivars().3.set(card);
         row.ivars().4.set(flat);
+        row.ivars().6.set(disclosure);
         row.setNeedsDisplay(true);
         return row.into_super();
     }
@@ -1144,6 +1179,7 @@ pub(super) fn row(
         std::cell::Cell::new(card),
         std::cell::Cell::new(flat),
         std::cell::Cell::new(None),
+        std::cell::Cell::new(disclosure),
     ));
     // SAFETY: TableRow inherits NSTableRowView's designated initializer.
     let view: Retained<TableRow> =
@@ -1215,7 +1251,10 @@ fn action_at(table: &NSTableView, row: isize, location: NSPoint) -> Option<usize
 impl Target {
     pub(super) fn hover_fill(&self, rows: &crate::Rows, index: usize) -> Option<crate::Rgb> {
         let fill = rows.row_actions()?.row_fill?;
-        let item = rows.items().get(index)?;
+        let item = rows
+            .items()
+            .get(index)
+            .filter(|item| !item.is_disclosure())?;
         let state = self.ivars();
         let hovered = state.hover.get().is_some_and(|(id, _)| id == item.id);
         (hovered && state.menu_open.get().is_none() && state.held.get().is_none()).then_some(fill)
@@ -1244,13 +1283,19 @@ impl Target {
         let location = location.filter(|_| self.ivars().covered.get().is_none());
         let next = location.and_then(|location| {
             let rows = self.ivars().rows.borrow();
-            rows.row_actions()?;
+            if rows.row_actions().is_none() && !rows.has_disclosures() {
+                return None;
+            }
             let point = table.convertPoint_fromView(location, None);
             if !table.mouse_inRect(point, table.visibleRect()) {
                 return None;
             }
             let row = table.rowAtPoint(point);
             let item = rows.items().get(usize::try_from(row).ok()?)?;
+            if item.is_disclosure() {
+                return Some((item.id, None));
+            }
+            rows.row_actions()?;
             item.commands.as_ref()?;
             Some((item.id, action_at(table, row, location)))
         });

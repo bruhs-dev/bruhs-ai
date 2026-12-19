@@ -21,6 +21,7 @@ mod archive;
 pub mod companion;
 mod details;
 mod dock;
+mod folds;
 mod model_picker;
 mod month_picker;
 mod navigation;
@@ -149,9 +150,7 @@ enum Action {
     Search(String),
     Clear,
     Open(u64),
-    Snoozed,
     Snooze(snooze::Event),
-    Settled,
     Draft(String),
     Step(isize),
     ToggleSidebar,
@@ -422,8 +421,9 @@ impl Sidebar {
         self.picker = None;
         self.details = None;
         let next = self.id(key).to_owned();
+        let unfolded = self.open_fold_for(&next, cx);
         let previous = std::mem::replace(&mut self.current, next);
-        if previous != self.current {
+        if previous != self.current || unfolded {
             self.refresh();
         }
         self.alerts.opened(&self.current);
@@ -482,27 +482,21 @@ impl Sidebar {
     }
 
     fn rebuild_rows(&mut self) {
-        let mut ordered = if self.query.trim().is_empty() {
-            self.groups.flattened(self.folds)
+        let entries = if self.query.trim().is_empty() {
+            self.shelved_entries()
         } else {
             let mut matches: Vec<_> = self
                 .active_ids()
                 .filter(|id| {
                     let t = &self.threads[*id];
                     thread_matches(self.project_name(t), &t.title, &self.query)
+                        && (self.scope.is_empty()
+                            || t.project.is_some_and(|index| self.scope.contains(&index)))
                 })
-                .cloned()
                 .collect();
-            matches.sort_by_key(|id| std::cmp::Reverse(self.threads[id].updated_at_ms));
-            matches
+            matches.sort_by_key(|id| std::cmp::Reverse(self.threads[*id].updated_at_ms));
+            matches.into_iter().map(folds::Entry::Thread).collect()
         };
-        if !self.scope.is_empty() {
-            ordered.retain(|id| {
-                self.threads[id]
-                    .project
-                    .is_some_and(|index| self.scope.contains(&index))
-            });
-        }
         let now = self.now;
         static FOLDER: std::sync::LazyLock<peel::SvgIcon> =
             std::sync::LazyLock::new(|| appearance::icon(bruhs_ui::icons::FOLDER, ""));
@@ -528,7 +522,13 @@ impl Sidebar {
         let quick: std::sync::Arc<[peel::RowAction]> = std::sync::Arc::new(*QUICK);
         let mut menus = shelf::Menus::default();
         let current = self.current.as_str();
-        self.rows = Rows::new(ordered.iter().map(|id| {
+        let rows = Rows::new(entries.iter().map(|entry| {
+            let id = match entry {
+                folds::Entry::Thread(id) => *id,
+                folds::Entry::Header(shelf, count, open) => {
+                    return folds::header(*shelf, *count, *open);
+                }
+            };
             let t = &self.threads[id];
             let open = id == current;
             let model = open
@@ -581,7 +581,9 @@ impl Sidebar {
             }
         }))
         .expect("each thread belongs to exactly one shelf")
-        .with_actions(appearance::thread_actions());
+        .with_actions(appearance::thread_actions())
+        .with_disclosure_style(folds::style());
+        self.rows = rows;
     }
 
     fn drafted(&self) -> Option<(u64, bool)> {
@@ -600,22 +602,11 @@ impl Sidebar {
     }
 
     fn order(&self) -> Vec<&str> {
-        self.rows
-            .items()
-            .iter()
-            .map(|row| self.id(row.id))
-            .collect()
+        self.thread_rows().map(|row| self.id(row.id)).collect()
     }
 
     fn sidebar(&self, compact: bool) -> View<Action> {
         let height = if compact { 44 } else { 32 };
-        let toggle = |key, name, open, action| {
-            button(
-                key,
-                format!("{} {name}", if open { "Hide" } else { "Show" }),
-                action,
-            )
-        };
         let palette = button(
             "palette",
             "Command palette",
@@ -803,16 +794,6 @@ impl Sidebar {
                     n => format!("{n} visible threads"),
                 },
             ));
-        }
-        if !self.groups.snoozed.is_empty() {
-            contents.push(
-                toggle("snoozed", "snoozed", self.folds.snoozed, Action::Snoozed).height(height),
-            );
-        }
-        if !self.groups.settled.is_empty() {
-            contents.push(
-                toggle("settled", "settled", self.folds.settled, Action::Settled).height(height),
-            );
         }
         if let Some(undo) = &self.undo_shelf {
             contents.push(
@@ -1174,7 +1155,7 @@ impl App for Sidebar {
                 let [digit @ b'1'..=b'9'] = command.strip_prefix("thread.jump.")?.as_bytes() else {
                     return None;
                 };
-                let row = self.rows.items().get(usize::from(digit - b'1'))?;
+                let row = self.thread_rows().nth(usize::from(digit - b'1'))?;
                 Some(Action::Open(row.id))
             }
         }
@@ -1577,7 +1558,7 @@ impl App for Sidebar {
             controls.extend(crumbs);
             None
         };
-        let can_step = !self.rows.items().is_empty();
+        let can_step = self.thread_rows().next().is_some();
         let narrow = pane_width < 790.;
         let small = pane_width < 400.;
         let icon_group = cfg!(target_os = "macos") && !compact;
@@ -1815,8 +1796,6 @@ impl Sidebar {
                     | Action::Navigate(navigation::Event::Open(..))
                     | Action::Archive(archive::Event::Store(_))
                     | Action::Shelf(..)
-                    | Action::Settled
-                    | Action::Snoozed
             )
         {
             self.save_rename(false, cx);
@@ -1900,7 +1879,9 @@ impl Sidebar {
             }
             Action::Step(delta) => {
                 if let Some(index) = step_thread_index(&self.order(), Some(&self.current), delta) {
-                    cx.emit(Action::Open(self.rows.items()[index].id));
+                    if let Some(row) = self.thread_rows().nth(index) {
+                        cx.emit(Action::Open(row.id));
+                    }
                 }
                 return;
             }
@@ -1919,6 +1900,9 @@ impl Sidebar {
                     cx.select("threads", self.threads[&self.current].key);
                 }
                 return;
+            }
+            Action::Open(key) if folds::shelf(key).is_some() => {
+                return self.toggle_fold(key, cx);
             }
             Action::Open(key) => {
                 if self.rows.position(key).is_some() {
@@ -1962,18 +1946,6 @@ impl Sidebar {
                 return;
             }
             Action::Snooze(event) => return self.snooze_event(event, cx),
-            Action::Snoozed => {
-                self.folds.snoozed = !self.folds.snoozed;
-                if let Some(writer) = &mut self.workspace_copy {
-                    writer.save_snoozed(self.folds.snoozed, cx);
-                }
-            }
-            Action::Settled => {
-                self.folds.settled = !self.folds.settled;
-                if let Some(writer) = &mut self.workspace_copy {
-                    writer.save_settled(self.folds.settled, cx);
-                }
-            }
             Action::Search(value) => return self.apply_filter(value, cx),
             Action::Clear => return self.apply_filter(String::new(), cx),
         }
@@ -2519,13 +2491,17 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_search_finds_folded_threads_and_restores_fold_on_clear() {
+    fn sidebar_search_finds_folded_threads_and_opening_one_opens_its_shelf() {
         let mut ui = Session::new(Sidebar::fixture(), 1280., 640.);
-        assert!(ui.input("settled", Input::Activate));
+        assert!(ui.input("threads", Input::Open(folds::SETTLED)));
+        assert!(!ui.model().folds.settled);
         assert!(ui.input("filter", Input::Edit(" 101: CAFÉ ".into())));
+        assert!(ui.model().rows.position(folds::SETTLED).is_none());
         assert!(ui.input("threads", Input::Open(101)));
+        assert!(ui.model().folds.settled);
         assert!(ui.input("filter", Input::Cancel));
-        assert!(!ui.input("threads", Input::Open(101)));
+        assert_eq!(ui.node("threads").unwrap().selected, Some(101));
+        assert!(ui.model().rows.position(folds::SETTLED).is_some());
     }
 
     #[test]
@@ -2604,22 +2580,28 @@ mod tests {
     #[test]
     fn sidebar_order_matches_shared_keyboard_navigation_for_every_fold() {
         let mut ui = Session::new(Sidebar::fixture(), 1280., 640.);
-        for (toggle, count) in [
-            ("settled", 384),
-            ("snoozed", 256),
-            ("settled", 384),
-            ("snoozed", 512),
+        for (toggle, count, headers) in [
+            (folds::SETTLED, 384, ["Snoozed (128) ▾", "Settled (128) ▸"]),
+            (folds::SNOOZED, 256, ["Snoozed (128) ▸", "Settled (128) ▸"]),
+            (folds::SETTLED, 384, ["Snoozed (128) ▸", "Settled (128) ▾"]),
+            (folds::SNOOZED, 512, ["Snoozed (128) ▾", "Settled (128) ▾"]),
         ] {
-            assert!(ui.input(toggle, Input::Activate));
+            assert!(ui.input("threads", Input::Open(toggle)));
             let m = ui.model();
             let ids: Vec<_> = m
-                .rows
-                .items()
-                .iter()
+                .thread_rows()
                 .map(|row| format!("thread-{}", row.id))
                 .collect();
             assert_eq!(ids.len(), count);
             assert_eq!(ids, m.groups.flattened(m.folds));
+            let shown: Vec<_> = m
+                .rows
+                .items()
+                .iter()
+                .filter(|row| row.is_disclosure())
+                .map(|row| row.primary_text().replace("  ", " "))
+                .collect();
+            assert_eq!(shown, headers);
         }
     }
 
@@ -2671,11 +2653,11 @@ mod tests {
         ui.input("draft", Input::Edit("draft 🍊".into()));
         assert!(ui.model().rows.same_snapshot(&rows));
         ui.input("filter", Input::Cancel);
-        ui.input("settled", Input::Activate);
+        ui.input("threads", Input::Open(crate::folds::SETTLED));
         assert!(!ui.input("threads", Input::Open(101)));
         ui.input("threads", Input::Open(0));
         assert!(ui.model().threads["thread-0"].draft.is_empty());
-        ui.input("settled", Input::Activate);
+        ui.input("threads", Input::Open(crate::folds::SETTLED));
         assert!(ui.input("threads", Input::Open(101)));
         assert!(
             matches!(&ui.node("draft").unwrap().control, Control::Editor {value, ..} if value == "draft 🍊")

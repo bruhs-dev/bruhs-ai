@@ -110,7 +110,7 @@ fn sidebar_navigation_project_filter_is_independent_of_the_active_chat() {
 #[test]
 fn sidebar_navigation_extend_remove_clear_and_wrap_scope_choices() {
     let mut ui = workspace();
-    assert!(ui.input("settled", Input::Activate));
+    assert!(ui.input("threads", Input::Open(crate::folds::SETTLED)));
     let unfiltered = ui.model().order().join(",");
     assert_eq!(ui.model().order().len(), 3);
     assert!(ui.input("scope", Input::Activate));
@@ -506,7 +506,7 @@ fn sidebar_snooze_calendar_duration_validation_and_replacement() {
         .into_iter()
         .max_by_key(peel::Request::delay)
         .unwrap();
-    assert!(ui.input("snoozed", Input::Activate));
+    assert!(ui.input("threads", Input::Open(crate::folds::SNOOZED)));
     assert!(ui.input("threads", Input::ContextMenu(1, "snooze")));
     assert!(ui.input("snooze-options", Input::Open(8)));
     assert!(ui.input("snooze-when", Input::Edit("2096-01-01T08:10".into())));

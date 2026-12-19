@@ -69,6 +69,8 @@ pub struct Item {
     pub emphasized: bool,
     pub commands: Option<Arc<[RowCommand]>>,
     pub actions: Option<Arc<[RowAction]>>,
+    /// Whether this section header is open. See [`Item::disclosure`].
+    pub disclosure: Option<bool>,
 }
 
 impl Item {
@@ -93,7 +95,26 @@ impl Item {
             emphasized: false,
             commands: None,
             actions: None,
+            disclosure: None,
         }
+    }
+
+    /// Make this row a section header that opens and closes the rows listed
+    /// under it, such as "Snoozed (3)". A click, Return or Space reaches the
+    /// list's activate handler with the header's id, so the app opens or
+    /// closes the section; Shift never extends to it, and keyboard
+    /// activation keeps it as the list's keyboard row. It has no checkbox,
+    /// menu, row actions or drag. Hosts draw it with the
+    /// list's [`DisclosureStyle`] where they support one and expose it as a
+    /// button with its expanded state. Search never matches it.
+    pub fn disclosure(mut self, open: bool) -> Self {
+        self.disclosure = Some(open);
+        self
+    }
+
+    /// Whether this row is a section header made by [`Item::disclosure`].
+    pub fn is_disclosure(&self) -> bool {
+        self.disclosure.is_some()
     }
 
     /// Add a checkbox. Pair with View::on_check on the containing list.
@@ -242,6 +263,9 @@ impl Item {
 
     pub fn primary_text(&self) -> std::borrow::Cow<'_, str> {
         let label = self.title_with_note();
+        if let Some(open) = self.disclosure {
+            return format!("{label}  {}", if open { "▾" } else { "▸" }).into();
+        }
         match self.checked {
             Some(checked) => format!("{}  {label}", if checked { "☑" } else { "☐" }).into(),
             None => label,
@@ -348,6 +372,48 @@ struct Data {
     positions: HashMap<u64, usize>,
     detailed: bool,
     checkable: bool,
+    disclosures: bool,
+}
+
+/// How hosts with styled rows draw section headers made by
+/// [`Item::disclosure`]: the label, then a rule that fills the rest of the
+/// row, then `icon` (drawn as is while closed and turned upside down while
+/// open). The header box is `height` points tall with `top` points above it
+/// and `bottom` below, and `ring` outlines it while it has keyboard focus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DisclosureStyle {
+    pub label: crate::TextStyle,
+    /// The label's ink while the pointer rests on the header.
+    pub hover: crate::Rgb,
+    pub rule: crate::Rgb,
+    pub ring: crate::Rgb,
+    pub icon: &'static [u8],
+    pub icon_ink: crate::Rgb,
+    pub icon_size: u16,
+    pub top: u16,
+    pub height: u16,
+    pub bottom: u16,
+    /// Space between the ring and the label or icon.
+    pub inset: u16,
+    /// Space on each side of the rule.
+    pub gap: u16,
+}
+
+impl std::fmt::Debug for DisclosureStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DisclosureStyle")
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DisclosureStyle {
+    /// The row a header takes, including the space above and below its box.
+    pub fn row_height(&self) -> u16 {
+        self.top
+            .saturating_add(self.height)
+            .saturating_add(self.bottom)
+    }
 }
 
 /// Palette for AppKit checkboxes and the accent on row drags and drop targets.
@@ -368,6 +434,7 @@ pub struct Rows {
     leading: u16,
     menu_mark: Option<(u16, u16)>,
     actions: Option<Arc<RowActions>>,
+    disclosure_style: Option<Arc<DisclosureStyle>>,
 }
 
 type Layout = dyn Fn(&Item, crate::Theme) -> crate::View<()> + Send + Sync;
@@ -454,11 +521,18 @@ impl Rows {
         items: impl IntoIterator<Item = Item>,
         buttons: impl Into<Box<[RowButton]>>,
     ) -> Result<Self, u64> {
-        let items: Vec<_> = items.into_iter().collect();
+        let mut items: Vec<_> = items.into_iter().collect();
         let mut positions = HashMap::with_capacity(items.len());
         let mut detailed = false;
         let mut checkable = false;
-        for (index, item) in items.iter().enumerate() {
+        let mut disclosures = false;
+        for (index, item) in items.iter_mut().enumerate() {
+            if item.is_disclosure() {
+                disclosures = true;
+                item.checked = None;
+                item.commands = None;
+                item.actions = None;
+            }
             detailed |= item.detail.is_some();
             checkable |= item.checked.is_some();
             if positions.insert(item.id, index).is_some() {
@@ -472,13 +546,36 @@ impl Rows {
                 positions,
                 detailed,
                 checkable,
+                disclosures,
             }),
             cells: None,
             check_style: None,
             leading: 0,
             menu_mark: None,
             actions: None,
+            disclosure_style: None,
         })
+    }
+
+    /// Draw section headers made by [`Item::disclosure`] with this style.
+    pub fn with_disclosure_style(mut self, style: DisclosureStyle) -> Self {
+        self.disclosure_style = Some(Arc::new(style));
+        self
+    }
+
+    /// The header style set by [`Rows::with_disclosure_style`].
+    pub fn disclosure_style(&self) -> Option<DisclosureStyle> {
+        self.disclosure_style.as_deref().copied()
+    }
+
+    /// Whether any row is a section header made by [`Item::disclosure`].
+    pub fn has_disclosures(&self) -> bool {
+        self.data.disclosures
+    }
+
+    /// The section header at `index`, if that row is one: its open state.
+    pub fn disclosure_at(&self, index: usize) -> Option<bool> {
+        self.items().get(index)?.disclosure
     }
 
     /// Reveal row actions on hover with this style. See [`RowActions`].
@@ -837,6 +934,7 @@ impl Rows {
             && self.leading == other.leading
             && self.menu_mark == other.menu_mark
             && self.actions == other.actions
+            && self.disclosure_style == other.disclosure_style
             && match (&self.cells, &other.cells) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -892,6 +990,7 @@ impl Rows {
         rows.leading = self.leading;
         rows.menu_mark = self.menu_mark;
         rows.actions = self.actions.clone();
+        rows.disclosure_style = self.disclosure_style.clone();
         rows.cells = self.cells.as_ref().map(|cells| match &cells.measure {
             Some(heights) => Arc::new(Cells {
                 height: cells.height,
@@ -928,6 +1027,7 @@ impl Rows {
         rows.leading = self.leading;
         rows.menu_mark = self.menu_mark;
         rows.actions = self.actions.clone();
+        rows.disclosure_style = self.disclosure_style.clone();
         rows.cells = self.cells.as_ref().map(|cells| {
             if let Some(heights) = &cells.measure {
                 Arc::new(Cells {
@@ -974,8 +1074,16 @@ impl RowSearch {
             self.indexed = true;
         }
         let terms: Vec<_> = self.query.split_whitespace().collect();
-        let matches = |text: &str| terms.iter().all(|word| text.contains(*word));
-        let Some(first_miss) = self.fields.iter().position(|s| !matches(s)) else {
+        let items = self.source.items();
+        let matches = |i: usize, text: &str| {
+            !items[i].is_disclosure() && terms.iter().all(|word| text.contains(*word))
+        };
+        let Some(first_miss) = self
+            .fields
+            .iter()
+            .enumerate()
+            .position(|(i, s)| !matches(i, s))
+        else {
             return self.reset();
         };
         let mut indices: Vec<_> = (0..first_miss).collect();
@@ -984,7 +1092,7 @@ impl RowSearch {
                 .iter()
                 .enumerate()
                 .skip(first_miss + 1)
-                .filter_map(|(i, text)| matches(text).then_some(i)),
+                .filter_map(|(i, text)| matches(i, text).then_some(i)),
         );
         if indices.len() == self.visible.items().len()
             && indices

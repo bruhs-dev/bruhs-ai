@@ -243,6 +243,14 @@ pub(crate) fn modal_ring(fill: Rgb) -> Rgb {
     controls().modal_ring(fill, ring_ink())
 }
 
+pub(crate) fn shelf_rule() -> Rgb {
+    bruhs_ui::controls::overlay(
+        sidebar(),
+        Rgb::from_hex(CURRENT.get().palette.surface[2]),
+        80,
+    )
+}
+
 pub(crate) fn pane_border(fill: Rgb) -> Rgb {
     bruhs_ui::controls::overlay(fill, Rgb::from_hex(CURRENT.get().palette.surface[2]), 50)
 }

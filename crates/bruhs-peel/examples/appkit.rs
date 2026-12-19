@@ -59,6 +59,9 @@ mod scrollbars;
 #[path = "appkit/sharing.rs"]
 mod sharing;
 #[cfg(target_os = "macos")]
+#[path = "appkit/shelves.rs"]
+mod shelves;
+#[cfg(target_os = "macos")]
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
 #[cfg(target_os = "macos")]
@@ -151,6 +154,11 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--row-actions" {
             return row_actions::run();
+        }
+        if option == "--shelves" {
+            let directory = std::path::PathBuf::from(args.next().expect("capture directory"));
+            let workspace = std::path::PathBuf::from(args.next().expect("desktop workspace"));
+            return shelves::run(directory, &workspace);
         }
         if option == "--queue" {
             return mac::queue();
@@ -2448,8 +2456,8 @@ mod mac {
             assert!((title_width - after[0].0.frame().size.width - shift).abs() < 1.);
             assert!((badge_x - after[0].1.frame().origin.x - shift).abs() < 1.);
         }
-        for expected in [384, 512] {
-            press(window, "settled");
+        for expected in [386, 514] {
+            crate::shelves::fold(window, "Settled");
             window.displayIfNeeded();
             assert_eq!(table.numberOfRows(), expected);
             let after = visible();
@@ -2508,7 +2516,7 @@ mod mac {
         let table = control(&window, "threads")
             .downcast::<NSTableView>()
             .expect("sidebar table");
-        assert_eq!(table.numberOfRows(), 512);
+        assert_eq!(table.numberOfRows(), 514);
         let provider = control(&window, "model")
             .downcast::<NSButton>()
             .expect("model picker button");
@@ -2750,8 +2758,8 @@ mod mac {
         assert_eq!(restored_text.selectedRange(), selection);
         assert!(window.firstResponder().as_deref() == Some(&*restored));
         println!("AppKit unpin, repin and undo preserved composer selection and focus");
-        press(&window, "settled");
-        assert_eq!(table.numberOfRows(), 384);
+        crate::shelves::fold(&window, "Settled");
+        assert_eq!(table.numberOfRows(), 386);
         let event = secondary_click(&window, &table, 1);
         let menu = table.menuForEvent(&event).expect("thread menu");
         assert_eq!(
@@ -2767,16 +2775,16 @@ mod mac {
         );
         for _ in 0..2 {
             menu.performActionForItemAtIndex(1);
-            assert_eq!(table.numberOfRows(), 383);
+            assert_eq!(table.numberOfRows(), 385);
             assert_eq!(table.selectedRow(), 0);
             assert_eq!(draft(&window), restored);
             assert_eq!(restored_text.selectedRange(), selection);
             assert!(window.firstResponder().as_deref() == Some(&*restored));
         }
         press(&window, "undo-shelf");
-        assert_eq!(table.numberOfRows(), 384);
-        press(&window, "snoozed");
-        assert_eq!(table.numberOfRows(), 256);
+        assert_eq!(table.numberOfRows(), 386);
+        crate::shelves::fold(&window, "Snoozed");
+        assert_eq!(table.numberOfRows(), 258);
         let menu = table.menuForEvent(&event).expect("thread menu");
         assert_eq!(
             menu.itemAtIndex(2)
@@ -2793,13 +2801,13 @@ mod mac {
         assert_eq!(times.selectedRow(), 0);
         assert!(window.firstResponder().as_deref() == Some(&*times));
         enter(&window);
-        assert_eq!(table.numberOfRows(), 255);
+        assert_eq!(table.numberOfRows(), 257);
         assert_eq!(table.selectedRow(), 0);
         assert_eq!(draft(&window), restored);
         assert_eq!(restored_text.selectedRange(), selection);
         assert!(window.firstResponder().as_deref() == Some(&*table));
         press(&window, "undo-shelf");
-        assert_eq!(table.numberOfRows(), 256);
+        assert_eq!(table.numberOfRows(), 258);
         table
             .menuForEvent(&event)
             .expect("menu")
@@ -2825,18 +2833,18 @@ mod mac {
             .to_string()
             .ends_with("-12T09:00"));
         press(&window, "snooze-submit");
-        assert_eq!(table.numberOfRows(), 255);
+        assert_eq!(table.numberOfRows(), 257);
         press(&window, "undo-shelf");
-        assert_eq!(table.numberOfRows(), 256);
+        assert_eq!(table.numberOfRows(), 258);
         assert_eq!(restored_text.selectedRange(), selection);
         println!("AppKit calendar, empty validation, scheduled day and Undo passed");
-        press(&window, "snoozed");
+        crate::shelves::fold(&window, "Snoozed");
         assert!(window.makeFirstResponder(Some(&restored)));
         println!(
             "AppKit snooze, keyboard activation, inactive row, draft selection and Undo passed"
         );
-        press(&window, "settled");
-        assert_eq!(table.numberOfRows(), 512);
+        crate::shelves::fold(&window, "Settled");
+        assert_eq!(table.numberOfRows(), 514);
         println!(
             "AppKit context menu settled a different row, ignored stale action and restored it"
         );
@@ -2878,9 +2886,9 @@ mod mac {
         assert_eq!(draft(&window).string().to_string(), "- café 🍊\n- ");
         check_rename(&window, &table);
         assert!(shortcut(&window, "N", 45, true));
-        assert_eq!(table.numberOfRows(), 513);
+        assert_eq!(table.numberOfRows(), 515);
         press(&window, "new");
-        assert_eq!(table.numberOfRows(), 514);
+        assert_eq!(table.numberOfRows(), 516);
         assert_eq!(table.selectedRow(), 128);
         check_hint(&draft(&window), false);
         assert!(control(&window, "hero").downcast::<NSTextField>().is_ok());
