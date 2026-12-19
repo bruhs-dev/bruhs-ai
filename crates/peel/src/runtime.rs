@@ -23,6 +23,7 @@ mod context;
 mod drop;
 mod focus;
 mod input;
+mod reveal;
 #[cfg(test)]
 mod tests;
 
@@ -196,6 +197,12 @@ pub trait App: 'static {
     /// dropped at `spot`, and what the drop does. None refuses the spot, so
     /// the host shows no mark there and a release does nothing.
     fn move_row(&self, _list: Key, _id: u64, _spot: RowSpot) -> Option<RowMove<Self::Action>> {
+        None
+    }
+    /// Turn a double click on a label into an action, such as renaming the
+    /// title it shows. AppKit and GTK report double clicks on labels
+    /// outside scroll areas.
+    fn label_double_clicked(&self, _label: Key) -> Option<Self::Action> {
         None
     }
     /// Turn a clicked banner's [`crate::Alert::target`] into an action.
@@ -546,6 +553,7 @@ pub struct Session<M: App> {
     transfer: Option<range::Transfer>,
     scrollbar_drag: Option<crate::view::scrollbar::Drag>,
     scrollbar_hover: Option<Key>,
+    revealing: Vec<Key>,
     pressed: Option<shortcut::Pressed<M::Action>>,
     wheel: Option<(crate::DocumentId, f64)>,
     viewports: Vec<crate::view::WheelTarget<M::Action>>,
@@ -712,6 +720,7 @@ impl<M: App> Session<M> {
             transfer: None,
             scrollbar_drag: None,
             scrollbar_hover: None,
+            revealing: Vec::new(),
             wheel: None,
             viewports: Vec::new(),
             scrolls,
@@ -910,6 +919,7 @@ impl<M: App> Session<M> {
     pub fn set_active(&mut self, active: bool) {
         if !active {
             self.scrollbar_hover = None;
+            self.revealing.clear();
             self.viewport_pointer(ViewportPointer::Cancel);
             self.row_pointer(RowPointer::Cancel);
         }

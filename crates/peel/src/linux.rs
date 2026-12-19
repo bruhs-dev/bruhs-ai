@@ -1,6 +1,7 @@
 mod alert;
 mod controls;
 mod drawing;
+mod pointer;
 mod style;
 use crate::{App, Completion, Input, Key, Session, Shortcut, ShortcutKey, ShortcutRelease};
 use controls::Mounted;
@@ -12,6 +13,8 @@ enum Event {
     DrawKey(gdk::EventKey),
     Row(crate::RowPointer),
     ScrollbarHover(Key, bool),
+    Hover(Option<(f64, f64)>),
+    DoubleClick(f64, f64),
     Range(crate::ViewportPointer),
     Shortcut(Shortcut, u16, bool),
     Release(ShortcutRelease),
@@ -186,6 +189,17 @@ impl<M: App> Host<M> {
                     self.sync_fills();
                 }
                 return true;
+            }
+            Event::Hover(point) => {
+                if self.session.hover_at(point) {
+                    self.sync_reveals();
+                }
+                return true;
+            }
+            Event::DoubleClick(x, y) => {
+                if !self.session.double_click_at(x, y) {
+                    return false;
+                }
             }
             Event::DragFiles(point) => {
                 let accepts = point.and_then(|(x, y)| self.session.drop_zone_at(x, y));
@@ -375,7 +389,9 @@ impl<M: App> Host<M> {
                     .mounted
                     .iter()
                     .find_map(|(&key, control)| control.responder().is_focus().then_some(key));
-                if !self.session.set_focus(focus) {
+                let fills = self.session.set_focus(focus);
+                self.sync_reveals();
+                if !fills {
                     return false;
                 }
             }
@@ -533,6 +549,7 @@ impl<M: App> Host<M> {
                 }
             });
         }
+        self.sync_reveals();
         for request in self.session.take_requests() {
             std::thread::spawn(move || {
                 if let Some(result) = request.run_on_worker() {
@@ -576,6 +593,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     });
     window.add(&layout);
     accept_files(&layout);
+    pointer::track(&window, &layout);
     window.add_events(gdk::EventMask::SCROLL_MASK | gdk::EventMask::SMOOTH_SCROLL_MASK);
     let scroll_layout = layout.downgrade();
     window.connect_scroll_event(move |_, event| {

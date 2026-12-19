@@ -40,6 +40,14 @@ impl Item {
         self.status = Some(color);
         self.trailing(name)
     }
+
+    /// Let the status dot breathe, as for work under way: two seconds from
+    /// full ink to 45% and back. AppKit holds it still when the system asks
+    /// to reduce motion. Hosts without a drawn dot show the note.
+    pub fn pulsing(mut self, pulse: bool) -> Self {
+        self.status_pulse = pulse;
+        self
+    }
 }
 
 impl Rows {

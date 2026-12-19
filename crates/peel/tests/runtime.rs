@@ -5,6 +5,7 @@ mod runtime {
     mod layout;
     mod local;
     mod moves;
+    mod reveal;
     mod rows;
     mod viewport;
 }

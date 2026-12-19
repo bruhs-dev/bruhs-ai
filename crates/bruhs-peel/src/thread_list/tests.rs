@@ -159,3 +159,63 @@ fn home_and_end_reach_the_first_and_last_thread_past_fold_headers() {
     assert_eq!(ui.node("threads").unwrap().selected, Some(key(&ui, "p1")));
 }
 
+#[test]
+fn the_header_title_renames_on_a_double_click_or_the_pen_like_gpui() {
+    use peel::Input;
+    let mut ui = sidebar(false);
+    let open = ui.model().current.clone();
+    let title = ui.node("title").unwrap().bounds;
+    let (x, y) = (title.x + 4., title.y + title.height / 2.);
+    assert!(
+        !ui.revealed("rename-title"),
+        "the pen waits for the pointer"
+    );
+    assert!(ui.hover_at(Some((x, y))));
+    assert!(ui.revealed("rename-title"));
+    let details = ui.node("details-toggle").unwrap().bounds;
+    ui.hover_at(Some((details.x + 4., details.y + 4.)));
+    assert!(ui.revealed("rename-title"), "anywhere along the header");
+    assert!(ui.hover_at(None));
+    ui.set_focus(Some("rename-title"));
+    assert!(ui.revealed("rename-title"), "keyboard focus shows the pen");
+    ui.set_focus(None);
+    ui.take_focus();
+    assert!(ui.double_click_at(x, y));
+    assert!(ui.node("title").is_none());
+    assert_eq!(ui.take_focus(), Some("title-rename"));
+    assert_eq!(
+        ui.node("title-rename").unwrap().control.name(),
+        "Thread title"
+    );
+    assert!(ui.node("rename").is_none(), "the sidebar keeps its cards");
+    assert!(ui.input("title-rename", Input::Edit("Typed".into())));
+    assert!(ui.input("title-rename", Input::Cancel));
+    assert_eq!(
+        ui.take_focus(),
+        Some("draft"),
+        "Escape returns to the composer"
+    );
+    assert_eq!(ui.model().threads[&open].title, open);
+    assert_eq!(ui.node("title").unwrap().control.name(), open);
+    assert!(ui.input("rename-title", Input::Activate));
+    assert!(ui.input("title-rename", Input::Edit("Renamed".into())));
+    assert!(ui.input("title-rename", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads[&open].title, "Renamed");
+    assert_eq!(ui.node("title").unwrap().control.name(), "Renamed");
+}
+
+#[test]
+fn renaming_from_the_sidebar_stays_in_the_sidebar() {
+    use peel::Input;
+    let mut ui = sidebar(false);
+    assert!(ui.input("threads", Input::ContextMenu(key(&ui, "a"), "rename")));
+    assert!(ui.node("rename").is_some());
+    assert!(ui.node("title-rename").is_none());
+    assert!(ui.node("title").is_some());
+    let title = ui.node("title").unwrap().bounds;
+    assert!(
+        !ui.double_click_at(title.x + 4., title.y + title.height / 2.),
+        "one rename at a time"
+    );
+}

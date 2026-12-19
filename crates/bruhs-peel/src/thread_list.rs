@@ -1,9 +1,11 @@
 use super::*;
 
 pub(crate) mod moves;
+mod title;
 
 const DANGER: &[peel::Key] = &["delete-thread"];
 const ROLE_MAX: u16 = 96;
+const WORKING: &str = "Working";
 
 impl Sidebar {
     pub(super) fn fixture() -> Self {
@@ -154,6 +156,7 @@ impl Sidebar {
             thread_waits: Default::default(),
             snooze: Default::default(),
             rename: None,
+            rename_in_header: false,
             now,
             folds,
             query: String::new(),
@@ -284,7 +287,10 @@ impl Sidebar {
         let Some((key, draft)) = self.rename.take() else {
             return;
         };
-        if restore_focus {
+        let header = std::mem::take(&mut self.rename_in_header);
+        if restore_focus && header {
+            cx.focus("draft");
+        } else if restore_focus {
             cx.focus("threads");
             cx.select("threads", key);
         }
@@ -416,7 +422,7 @@ impl Sidebar {
                     std::sync::Arc::from([])
                 });
             let item = match status {
-                Some((color, name)) => item.status(color, name),
+                Some((color, name)) => item.status(color, name).pulsing(name == WORKING),
                 None => item.trailing(format_relative_ms(
                     EpochMs::saturating_from_i64(t.updated_at_ms),
                     now,
@@ -455,7 +461,7 @@ impl Sidebar {
                 "Waiting for approval",
             ))
         } else if live.is_some_and(|live| live.working(key)) {
-            Some((appearance::fruit(0x5b9adf, 0x225b96), "Working"))
+            Some((appearance::fruit(0x5b9adf, 0x225b96), WORKING))
         } else if self.unread.contains(id) {
             Some((appearance::fruit(PANDAN_400_DARK, 0x286924), "Ready"))
         } else {
@@ -619,7 +625,7 @@ impl Sidebar {
                 list,
             ])
             .gap(0)
-        } else if let Some((key, value)) = &self.rename {
+        } else if let Some((key, value)) = self.rename.as_ref().filter(|_| !self.rename_in_header) {
             let colors = appearance::prose().palette;
             let fill = appearance::overlay(appearance::sidebar(), Rgb(255, 255, 255), 5);
             let edit = input("rename", "Thread title", value, Action::EditTitle)

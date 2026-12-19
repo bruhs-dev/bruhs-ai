@@ -90,6 +90,8 @@ pub struct Item {
     pub disclosure: Option<bool>,
     /// A status dot drawn in place of the trailing note. See [`Item::status`].
     pub status: Option<crate::Rgb>,
+    /// Whether the status dot breathes. See [`Item::pulsing`].
+    pub status_pulse: bool,
 }
 
 impl Item {
@@ -118,6 +120,7 @@ impl Item {
             actions: None,
             disclosure: None,
             status: None,
+            status_pulse: false,
         }
     }
 

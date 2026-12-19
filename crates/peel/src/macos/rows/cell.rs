@@ -271,6 +271,7 @@ impl Target {
             .filter(|_| note_width > 0. && available >= 64.)
             .and_then(|color| Some((color, style::svg(DOT_SVG, true, 9, 0, 0)?)));
         dot.setHidden(status.is_none());
+        super::pulse::apply(&dot, status.is_some() && item.status_pulse);
         dot.setAccessibilityElement(status.is_some());
         if let Some((color, image)) = status {
             label(2).setHidden(true);

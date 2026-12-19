@@ -144,4 +144,10 @@ pub struct ControlStyle {
     /// edge of a button inside its horizontal text padding. It is decorative:
     /// name the button with an accessibility label that includes it.
     pub trailing_caption: Option<(String, TextStyle)>,
+    /// Draw this button only while the pointer rests over it or over the
+    /// area it spans with these controls, outside scroll areas, or while it
+    /// holds keyboard focus. It stays in the Tab order and the
+    /// accessibility tree. AppKit and GTK track the pointer; other hosts
+    /// always draw it.
+    pub reveal_with: Option<&'static [crate::Key]>,
 }

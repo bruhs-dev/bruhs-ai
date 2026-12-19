@@ -18,6 +18,7 @@ const CHIP_HEIGHT: u16 = 20;
 const CHIP_TEXT: u16 = 12;
 const CHIP_LINE: u16 = 15;
 const TITLE_GAP: u16 = 8;
+const TITLE_ROW: u16 = 24;
 
 #[derive(Default)]
 pub(crate) struct Settings {
@@ -333,13 +334,22 @@ impl Sidebar {
         }
     }
 
-    pub(crate) fn with_role_chip(&self, thread: &Thread, title: View<Action>) -> View<Action> {
+    pub(crate) fn with_role_chip(
+        &self,
+        thread: &Thread,
+        title: View<Action>,
+        pen: View<Action>,
+    ) -> View<Action> {
+        let title = title.width(title_width(&thread.title));
         let Some(name) = self
             .live
             .as_ref()
             .and_then(|live| live.resolved_role_name(thread.key))
         else {
-            return title;
+            return row([title, pen, spacer()])
+                .gap(TITLE_GAP)
+                .center_items()
+                .height(TITLE_ROW);
         };
         let palette = appearance::prose().palette;
         let text = TextStyle {
@@ -368,10 +378,10 @@ impl Sidebar {
         .center_items()
         .background(fill)
         .corner_radius(4);
-        row([title.width(title_width(&thread.title)), chip, spacer()])
+        row([title, chip, pen, spacer()])
             .gap(TITLE_GAP)
             .center_items()
-            .height(CHIP_HEIGHT)
+            .height(TITLE_ROW)
     }
 }
 

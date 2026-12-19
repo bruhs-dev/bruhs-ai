@@ -18,6 +18,7 @@ mod list;
 mod metal;
 mod mounted;
 mod move_mark;
+mod pointer;
 mod reveal;
 mod reveal_field;
 mod rows;
@@ -49,6 +50,7 @@ enum Event {
     Range(Retained<NSEvent>),
     CancelRange,
     ScrollbarHover(Key, bool),
+    Pointer(Option<(f64, f64)>),
     Wheel(Retained<NSEvent>),
     DocumentKey(Retained<NSEvent>),
     Shortcut(Shortcut, u16, bool),
@@ -360,6 +362,14 @@ define_class!(
             }
             // SAFETY: The event was supplied to this view by AppKit.
             unsafe {let _: ()=msg_send![super(self),mouseDown:event];}
+        }
+        #[unsafe(method(mouseMoved:))]
+        fn pointer_moved(&self, event: &NSEvent) {
+            send(Event::Pointer(Some(pointer::location(self, event))));
+        }
+        #[unsafe(method(mouseExited:))]
+        fn pointer_left(&self, _: &NSEvent) {
+            send(Event::Pointer(None));
         }
         #[unsafe(method(draggingEntered:))]
         fn drag_enter(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation { transfer::drag(self, info) }
@@ -894,6 +904,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     };
     window.setContentView(Some(&content));
     transfer::accept_files(&content);
+    pointer::track(&content);
     content.setWantsLayer(true);
     let mut ui = Session::create(model, size.width, size.height, Some(Vec::new()), bar);
     ui.set_clipboard_reader(transfer::read_text);

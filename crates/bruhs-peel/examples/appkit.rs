@@ -50,6 +50,9 @@ mod recovery;
 #[path = "appkit/reference.rs"]
 mod reference;
 #[cfg(target_os = "macos")]
+#[path = "appkit/rename.rs"]
+mod rename;
+#[cfg(target_os = "macos")]
 #[path = "appkit/role.rs"]
 mod role;
 #[cfg(target_os = "macos")]
@@ -204,6 +207,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--role" {
             return role::run(args.next().expect("capture directory").into());
+        }
+        if option == "--rename" {
+            return rename::run(args.next().expect("capture directory").into());
         }
         if option == "--composer" {
             return composer::run(args.next().expect("capture directory").into());

@@ -222,6 +222,12 @@ impl<M: App> Host<M> {
                 }
                 return true;
             }
+            Event::Pointer(point) => {
+                if self.ui.hover_at(point) {
+                    self.sync_reveals();
+                }
+                return true;
+            }
             Event::Range(_) | Event::CancelRange => {
                 #[cfg(feature = "reference-appkit")]
                 if matches!(event, Event::CancelRange) && self.drawn.is_some() {
@@ -232,6 +238,15 @@ impl<M: App> Host<M> {
                     }
                 }
                 use crate::ViewportPointer::*;
+                if let Event::Range(press) = &event {
+                    if press.r#type() == NSEventType::LeftMouseDown && press.clickCount() == 2 {
+                        let (x, y) = super::pointer::location(&self.content, press);
+                        if self.ui.double_click_at(x, y) {
+                            self.sync(false);
+                            return true;
+                        }
+                    }
+                }
                 let pointer = if let Event::Range(event) = event {
                     let point = self
                         .content
@@ -407,7 +422,9 @@ impl<M: App> Host<M> {
                     .mounted
                     .iter()
                     .find_map(|(&key, control)| control.focused(first.as_deref()).then_some(key));
-                self.ui.set_focus(focus)
+                let changed = self.ui.set_focus(focus);
+                self.sync_reveals();
+                changed
             }
             Event::Dismiss => self.ui.dismiss_dialog(),
             Event::Alert(target) => {
@@ -831,6 +848,7 @@ impl<M: App> Host<M> {
             });
             panel.beginSheetModalForWindow_completionHandler(&self.window, &done);
         }
+        self.sync_reveals();
         for req in self.ui.take_requests() {
             req.dispatch_on_apple(|result| {
                 send(Event::Ready(Box::new(result)));

@@ -51,6 +51,10 @@ impl App for Sidebar {
             .flatten()
     }
 
+    fn label_double_clicked(&self, label: Key) -> Option<Action> {
+        self.title_double_clicked(label)
+    }
+
     fn move_row(&self, list: Key, id: u64, spot: RowSpot) -> Option<RowMove<Action>> {
         (list == "threads").then(|| self.thread_move(id, spot))?
     }
@@ -670,7 +674,7 @@ impl App for Sidebar {
                     },
                     ..ControlStyle::default()
                 }),
-            self.with_role_chip(current, label("title", &current.title).height(15)),
+            self.header_title(current),
         ];
         let stacked = if cfg!(target_os = "macos") {
             leading > 0 && pane_width < 280.

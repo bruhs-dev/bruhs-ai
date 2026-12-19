@@ -136,3 +136,13 @@ fn a_queued_turn_starting_in_the_background_reads_as_working_not_unread() {
         "it is unread again once it finishes"
     );
 }
+
+#[test]
+fn only_the_working_dot_pulses_like_the_desktop() {
+    let (mut ui, log) = start();
+    assert!(row(&ui, 0).status_pulse, "working breathes");
+    deliver(&mut ui, &log, 0, approval("read"));
+    assert!(!row(&ui, 0).status_pulse, "waiting holds still");
+    deliver(&mut ui, &log, 0, Event::Done);
+    assert!(!row(&ui, 0).status_pulse, "ready holds still");
+}

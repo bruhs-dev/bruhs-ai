@@ -700,6 +700,7 @@ impl Sidebar {
             | Action::EditTitle(_)
             | Action::CommitTitle { .. }
             | Action::CancelRename
+            | Action::RenameTitle
             | Action::Search(_)
             | Action::Clear
             | Action::FilterProjects(_)

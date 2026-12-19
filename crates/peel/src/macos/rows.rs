@@ -1,4 +1,5 @@
 mod cell;
+mod pulse;
 mod table_row;
 
 use super::{style, Target};

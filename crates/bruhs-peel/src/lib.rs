@@ -113,6 +113,7 @@ struct Sidebar {
     thread_waits: messaging::Waits,
     snooze: snooze::State,
     rename: Option<(u64, String)>,
+    rename_in_header: bool,
     folds: FoldOpen,
     query: String,
     rows: Rows,
@@ -177,6 +178,7 @@ enum Action {
         restore_focus: bool,
     },
     CancelRename,
+    RenameTitle,
     Archive(archive::Event),
     Shelf(u64, shelf::Change),
     MoveThread(thread_list::moves::Drop),
@@ -480,10 +482,12 @@ impl Sidebar {
             Action::StartRename(key) => {
                 if self.rename.is_none() && self.rows.position(key).is_some() {
                     self.rename = Some((key, self.threads[self.id(key)].title.clone()));
+                    self.rename_in_header = false;
                     cx.focus("rename");
                 }
                 return;
             }
+            Action::RenameTitle => return self.start_title_rename(cx),
             Action::EditTitle(value) => {
                 if let Some((_, draft)) = &mut self.rename {
                     *draft = value;
@@ -492,8 +496,12 @@ impl Sidebar {
             }
             Action::CancelRename => {
                 if let Some((key, _)) = self.rename.take() {
-                    cx.focus("threads");
-                    cx.select("threads", key);
+                    if std::mem::take(&mut self.rename_in_header) {
+                        cx.focus("draft");
+                    } else {
+                        cx.focus("threads");
+                        cx.select("threads", key);
+                    }
                 }
                 return;
             }
