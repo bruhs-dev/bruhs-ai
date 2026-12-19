@@ -129,7 +129,7 @@ mod ios {
             .sendActionsForControlEvents(UIControlEvents::TouchUpInside);
     }
 
-    fn fold(table: &UITableView, name: &str) {
+    fn fold(table: &UITableView, name: &str, expected_state: &str) {
         let prefix = format!("{name} (");
         let mtm = MainThreadMarker::new().expect("main thread");
         let source = table.dataSource().expect("list data source");
@@ -143,6 +143,13 @@ mod ios {
                     .is_some_and(|label| label.to_string().starts_with(&prefix))
             })
             .expect("shelf header");
+        let cell = source.tableView_cellForRowAtIndexPath(table, &path);
+        assert_eq!(
+            cell.accessibilityValue(mtm)
+                .expect("shelf state")
+                .to_string(),
+            expected_state
+        );
         delegate.tableView_didSelectRowAtIndexPath(table, &path);
     }
 
@@ -643,13 +650,18 @@ mod ios {
             assert_eq!(table.bounds().size.width, available - 24.);
         } else {
             assert_eq!(table.frame().origin.x, insets.left + 8.);
-            assert_eq!(table.bounds().size.width, 232.);
+            let divider = insets.left + f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH) - 1.;
+            assert_eq!(
+                table.frame().origin.x + table.bounds().size.width,
+                divider - 8.
+            );
         }
         assert_eq!(table.rowHeight(), 70.);
         assert_eq!(control(&root, "draft").is_none(), compact);
-        fold(&table, "Settled");
+        fold(&table, "Settled", "Expanded");
         assert_eq!(table.numberOfRowsInSection(0), 386);
-        fold(&table, "Settled");
+        fold(&table, "Settled", "Collapsed");
+        assert_eq!(table.numberOfRowsInSection(0), 514);
         let filter = control(&root, "filter")
             .expect("search field")
             .downcast::<UITextField>()

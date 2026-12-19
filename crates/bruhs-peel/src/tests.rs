@@ -156,15 +156,14 @@ fn sidebar_matches_native_desktop() {
                 assert!(ui.node("no-matches").is_none());
                 assert_eq!(list.bounds.y, 84.);
             }
-            if cfg!(target_os = "macos") {
-                assert_eq!(
-                    list.bounds.x + list.bounds.width,
-                    sidebar.bounds.width - 1.,
-                    "scrollbar is inset from the sidebar edge"
-                );
-            } else {
-                assert_eq!(list.bounds.width, 232.);
-            }
+            let divider = Rect {
+                x: sidebar.bounds.width - 1.,
+                width: 1.,
+                ..sidebar.bounds
+            };
+            assert!(ui.backgrounds().iter().any(|fill| fill.bounds == divider));
+            let inset = if cfg!(target_os = "macos") { 0. } else { 8. };
+            assert_eq!(list.bounds.x + list.bounds.width, divider.x - inset);
             assert!(list.bounds.height > 0.);
             let Control::List { rows, .. } = &list.control else {
                 panic!("missing list")
