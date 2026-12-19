@@ -132,8 +132,9 @@ normal one is busy, the extra one is free, at least 32 GiB is available and
 `CARGO_TARGET_DIR` is unset. Use `--isolated` to explicitly select the extra
 directory even when another process is running Cargo outside the coordinator.
 Other requests queue. The extra cache lives in `target/check-coordinator/build`.
-The runner removes it after a run if it exceeds `BRUHS_CHECK_CACHE_GIB`
-(default 16 GiB). Allow room for a larger peak during the build. Check runs also
+The runner removes it before and after a run if it exceeds `BRUHS_CHECK_CACHE_GIB`
+(default 16 GiB), and the target sweep removes it while it is idle, so a
+killed run cannot leave it unbounded. Allow room for a larger peak during the build. Check runs also
 sweep old `target/checks-*` and `target/coverage-*` folders and cap Cargo
 `incremental/` (`BRUHS_TARGET_INCREMENTAL_GIB`, default 8 GiB) and `deps/`
 (`BRUHS_TARGET_DEPS_GIB`, default 25 GiB) via `scripts/target_budget.py`
@@ -215,6 +216,22 @@ still builds the package's usual test targets. Add `--lib`, `--bin NAME` or
 `--integration NAME` to narrow the build. For `tests/runtime.rs`, use
 `--integration runtime`. Keep the same feature selection between edits so
 Cargo can reuse the build. Use native features for platform behavior.
+
+Integration tests in bruhs-core, -desktop, -mcp, -mobile-client, -models and
+-server link as one binary per crate: add a file to `tests/it/` and a `mod`
+line to `tests/it/main.rs`, and select it with `--integration it`. Each extra
+binary costs a link and a reload of the crate's metadata on every rebuild.
+Keep a test that changes process-wide state, such as environment variables,
+in its own `tests/NAME.rs`. Crates without doctests set `doctest = false`;
+`scripts/architecture.py` reports a doc example that would then not run.
+
+For compile feedback on a debug build, `scripts/cranelift.sh build -p
+bruhs-desktop` builds with the Cranelift code generator on nightly, in
+`target/cranelift`. An edit to bruhs-models or bruhs-core then rebuilds the
+desktop about twice as fast (16–18 s against 41 s, measured side by side on a
+busy machine). Use it to see whether code builds, not to run tests or the app:
+a caught panic is not caught under Cranelift on macOS, so tests that recover
+from a panic fail.
 
 Fast runs keep the offline lockfile, isolated server URLs, source checks
 and zero-test failure. The report records skipped steps and Cargo's elapsed
@@ -566,12 +583,13 @@ skips and noise under `optional_skips`. See the step logs for run paths.
 Run `scripts/gate.sh` before merging to `main`. Logs go to
 `target/gate/run.*/<step>.log`. Install the pinned Rust toolchain and its targets,
 Python 3.11+, Node 22.23.4+ and npm. Run `npm ci` in both `site` and
-`mobile-expo`. The full run also needs ShellCheck, actionlint and cargo-deny.
+`mobile-expo`. Both modes need cargo-hakari; the full run also needs ShellCheck,
+actionlint and cargo-deny.
 Missing required checks fail the gate.
 
 | Both modes | Coverage |
 |---|---|
-| `architecture`, `fmt`, `rust-comments`, `clippy`, `test` | Dependency boundaries, workspace formatting, new Rust comments, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
+| `architecture`, `hakari`, `fmt`, `rust-comments`, `clippy`, `clippy-peel`, `test` | Dependency boundaries, the workspace-hack's feature list (`cargo hakari generate && cargo hakari manage-deps` after changing dependencies), workspace formatting, new Rust comments, all-target/all-feature Clippy with warnings denied, plus Clippy on the default (Peel) desktop client's tests, locked default-feature tests across the workspace |
 | `feature-tests` | Alternative Rust targets and portable UI tests, with each feature combination isolated |
 | `wasm-check` | Models and backup on wasm32-unknown-unknown |
 | `node-install`, `site-test`, `site-types`, `mobile` | Installed versions against both lockfiles, site build and tests, Expo reference tests, TypeScript checks for both |

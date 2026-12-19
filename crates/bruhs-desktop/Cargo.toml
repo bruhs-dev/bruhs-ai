@@ -8,6 +8,11 @@ rust-version.workspace = true
 publish = false
 default-run = "bruhs-desktop"
 
+[lib]
+# No doctests here, so skip building an empty doctest binary. scripts/architecture.py
+# fails if a doc example appears; remove this line to run it.
+doctest = false
+
 [features]
 default = ["peel-client"]
 gpui = [
@@ -30,6 +35,9 @@ path = "src/client.rs"
 name = "bruhs-desktop-peel"
 path = "src/peel.rs"
 required-features = ["peel-client"]
+# The default `bruhs-desktop` binary compiles the same client, so `cargo test`
+# runs these tests once, there. `--bin bruhs-desktop-peel` still selects them.
+test = false
 
 [[bin]]
 name = "bruhs-whiteboard-performance"
@@ -88,6 +96,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 # Wipes backup passwords once their request is sent.
 zeroize = { workspace = true }
+bruhs-workspace-hack = { version = "0.1", path = "../bruhs-workspace-hack" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }

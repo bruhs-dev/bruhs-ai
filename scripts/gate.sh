@@ -49,9 +49,13 @@ step() {
 }
 
 step architecture python3 scripts/architecture.py
+# bruhs-workspace-hack keeps one feature set for the app-side crates' dependencies.
+step hakari sh -c 'cargo hakari generate --diff && cargo hakari manage-deps --dry-run'
 step fmt cargo fmt --all --check
 step rust-comments "${comments[@]}"
 step clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+# --all-features builds the GPUI client, and the Peel binary skips its tests, so lint the default client's tests too.
+step clippy-peel cargo clippy -p bruhs-desktop --bin bruhs-desktop --tests --locked -- -D warnings
 # Keep the desktop fixtures independent of a running Bruhs server or capture daemon.
 step test env BRUHS_SERVER_URL=http://127.0.0.1:0 BRUHS_CAPTURE_URL=http://127.0.0.1:0 \
   cargo test --workspace --locked --no-fail-fast

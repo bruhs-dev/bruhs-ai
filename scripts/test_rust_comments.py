@@ -76,6 +76,25 @@ class RustComments(unittest.TestCase):
         self.lint("--base", "HEAD", status=0)
         self.lint("--base", "missing-revision", status=2)
 
+    def test_moved_files_keep_their_comments_and_report_only_new_ones(self):
+        self.git("mv", "src/lib.rs", "src/moved.rs")
+        self.lint("--base", self.base, status=0)
+        path = self.root / "src/moved.rs"
+        path.write_text(path.read_text() + "fn later() {} // new label\n")
+        self.git("add", "src")
+        errors = self.lint("--base", self.base)
+        self.assertIn("src/moved.rs:5:", errors)
+        self.assertNotIn("src/moved.rs:1:", errors)
+
+    def test_comments_moved_to_a_new_file_stay_old_but_copies_are_new(self):
+        self.write("src/lib.rs", "fn old() {}\n")
+        self.write("src/moved.rs", "// legacy\nfn moved() {} // old label\n/* existing\n   block */\n")
+        self.lint("--base", self.base, status=0)
+        self.write("src/copy.rs", "// legacy\n")
+        errors = self.lint("--base", self.base).splitlines()
+        self.assertEqual(len(errors), 1)
+        self.assertRegex(errors[0], r"^src/(copy|moved)\.rs:1: ")
+
     def test_default_includes_commits_since_adoption_and_scopes_to_packages(self):
         self.write("scripts/rust_comments.py", "")
         self.commit("adopt lint")

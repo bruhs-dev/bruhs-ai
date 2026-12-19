@@ -127,6 +127,8 @@ def build_slot(report, env):
         if isolated:
             if SPARE.is_symlink():
                 raise ValueError(f"Refusing linked build directory {SPARE}")
+            # A run killed before its cleanup leaves the cache over budget, so check on entry too.
+            report["coordination"]["cache_evicted_before"] = enforce_budget(SPARE, report["cache_gib"] * GIB)
             env["CARGO_TARGET_DIR"] = str(SPARE.absolute())
         try:
             yield

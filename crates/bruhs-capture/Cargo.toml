@@ -7,6 +7,11 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
+[lib]
+# No doctests here, so skip building an empty doctest binary. scripts/architecture.py
+# fails if a doc example appears; remove this line to run it.
+doctest = false
+
 [lints]
 workspace = true
 
@@ -30,6 +35,7 @@ reqwest = { workspace = true, features = ["stream", "multipart"] }
 thiserror = { workspace = true }
 rusqlite = { workspace = true }
 sha2 = { workspace = true }
+bruhs-workspace-hack = { version = "0.1", path = "../bruhs-workspace-hack" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.12", default-features = false, features = ["metal"] }

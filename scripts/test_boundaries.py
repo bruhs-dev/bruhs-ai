@@ -15,6 +15,20 @@ class DependencyBoundaries(unittest.TestCase):
                        dependencies=[dict(name=dependency, **options)])
         return list(architecture.violations(dict(packages=[package], workspace_members=[name])))
 
+    def test_crates_without_doctests_reject_a_runnable_doc_example(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lib = Path(temp) / "src" / "lib.rs"
+            lib.parent.mkdir()
+            lib.write_text("/// ```text\n/// shown, not run\n/// ```\n//! ```json\n//! {}\n//! ```\npub fn f() {}\n")
+            package = dict(name="bruhs-x", id="x", targets=[dict(kind=["lib"], doctest=False, src_path=str(lib))])
+            metadata = dict(packages=[package], workspace_members=["x"])
+            self.assertEqual(list(architecture.doctest_violations(metadata)), [])
+            lib.write_text(lib.read_text() + "/// ```no_run\n/// f();\n/// ```\npub fn g() {}\n")
+            [error] = architecture.doctest_violations(metadata)
+            self.assertIn("lib.rs:8: bruhs-x sets `doctest = false`", error)
+            package["targets"][0]["doctest"] = True
+            self.assertEqual(list(architecture.doctest_violations(metadata)), [])
+
     def test_peel_rejects_renamed_optional_build_and_test_edges(self):
         self.assertEqual(self.check_edge("peel-ui", "serde", kind="dev"), [])
         for dep, kind in [("gpui", "dev"), ("gpui_macos", "build"), ("bruhs-models", None)]:
@@ -43,6 +57,36 @@ class DependencyBoundaries(unittest.TestCase):
             self.assertIn("adapter", errors[0])
             self.assertFalse(list(architecture.tree_violations(root, "pkg/Cargo.toml",
                                                                 tree.replace(forbidden, "serde"))))
+
+
+class FileSize(unittest.TestCase):
+    def test_new_files_have_a_limit_and_listed_files_only_shrink(self):
+        prod, test = "crates/a/src/lib.rs", "crates/a/src/view/tests.rs"
+        self.assertEqual(architecture.size_kind(prod), "production")
+        self.assertEqual(architecture.size_kind(test), "test")
+        self.assertEqual(architecture.size_kind("crates/a/tests/it/main.rs"), "test")
+        self.assertEqual(architecture.size_kind("crates/a/src/core_proptests.rs"), "test")
+        self.assertEqual(architecture.size_kind("crates/a/src/chat/behavior_tests/send.rs"), "test")
+        self.assertEqual(architecture.size_kind("crates/a/src/attestation.rs"), "production")
+        self.assertEqual(list(architecture.size_violations({prod: 1000, test: 1500}, {})), [])
+        [error] = architecture.size_violations({prod: 1001, test: 1500}, {})
+        self.assertIn("lib.rs: 1001 lines, over the 1000-line limit", error)
+        self.assertEqual(list(architecture.size_violations({prod: 1200}, {prod: 1200})), [])
+        [grew] = architecture.size_violations({prod: 1201}, {prod: 1200})
+        self.assertIn("grew to 1201 lines, past its recorded 1200", grew)
+        [within] = architecture.size_violations({prod: 999}, {prod: 1200})
+        self.assertIn("remove it from", within)
+        [gone] = architecture.size_violations({}, {prod: 1200})
+        self.assertIn("no longer exists", gone)
+
+    def test_tighten_lowers_ceilings_and_never_raises_them(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "allow.txt"
+            path.write_text("# header\n1500 crates/a.rs\n1200 crates/b.rs\n1100 crates/c.rs\n")
+            dropped = architecture.tighten({"crates/a.rs": 1400, "crates/b.rs": 1300, "crates/c.rs": 900},
+                                           architecture.read_allowlist(path), path)
+            self.assertEqual(dropped, 1)
+            self.assertEqual(path.read_text(), "# header\n1400 crates/a.rs\n1200 crates/b.rs\n")
 
 
 class PortableIo(unittest.TestCase):
