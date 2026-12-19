@@ -32,7 +32,9 @@ pub(crate) mod mentions;
 mod phone_prompt;
 mod queued;
 mod recovery;
+mod send_button;
 mod setup;
+mod thread_calls;
 mod working;
 #[cfg(test)]
 pub(crate) use working::work;
@@ -48,7 +50,7 @@ use bruhs_models::{
         commands::{classify_command, CommandKind},
         composer_text::{exceeds_message_limit_with, MESSAGE_LIMIT_HINT},
         context_chip::{expand_prompt, extra_limit_chars},
-        follow_up::{action_enabled_for, action_label, composer_action, ComposerAction, FollowUp},
+        follow_up::{action_enabled_for, composer_action, ComposerAction, FollowUp},
         queue::PromptQueue,
         transcript::ToolCall,
     },
@@ -56,6 +58,7 @@ use bruhs_models::{
 };
 use peel::{button, label, Context, View};
 pub(crate) use queued::Command as QueueCommand;
+pub(crate) use send_button::disabled_send_button;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -63,6 +66,7 @@ use std::{
     rc::Rc,
     task::{self, Poll},
 };
+pub use thread_calls::ThreadCall;
 
 pub struct Request {
     /// The model and its explicit options at the time this turn starts.
@@ -110,28 +114,6 @@ pub enum Event {
     Done,
 }
 
-type ThreadAnswer = std::sync::Arc<dyn Fn(bruhs_models::thread_link::ThreadReply) + Send + Sync>;
-
-/// One `bruhs_threads` call from a running turn, answered once.
-#[derive(Clone)]
-pub struct ThreadCall {
-    pub(crate) operation: bruhs_models::thread_link::ThreadOperation,
-    pub(crate) answer: ThreadAnswer,
-}
-
-impl ThreadCall {
-    /// `answer` delivers the reply to the waiting tool call.
-    pub fn new(
-        operation: bruhs_models::thread_link::ThreadOperation,
-        answer: impl Fn(bruhs_models::thread_link::ThreadReply) + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            operation,
-            answer: std::sync::Arc::new(answer),
-        }
-    }
-}
-
 /// Each handle owns one running turn. Dropping it must cancel the producer.
 /// Pending polls register a wakeup, so idle conversations need no timer.
 pub trait Turn {
@@ -175,30 +157,6 @@ pub(super) struct Live {
     recall: Option<(u64, bruhs_models::logic::recall::RecallCursor)>,
     pub(crate) access: crate::model_picker::Access,
     clock: EpochMs,
-}
-
-pub(crate) fn disabled_send_button(height: u16) -> View<Action> {
-    use crate::{appearance, icons};
-    use peel::{ControlStyle, Rgb, TextStyle};
-    let theme = appearance::theme();
-    let fill = Rgb::from_hex(appearance::prose().palette.accent[4]);
-    button("send", action_label(ComposerAction::Send), Action::Submit)
-        .enabled(false)
-        .width(height)
-        .height(height)
-        .background(appearance::overlay(theme.surface, fill, 30))
-        .corner_radius(height / 2)
-        .control_style(ControlStyle {
-            text: TextStyle {
-                foreground: Some(appearance::overlay(theme.surface, theme.window, 30)),
-                ..appearance::small_action()
-            },
-            icon_only: true,
-            svg: Some(appearance::icon(icons::ARROW_UP, "").bytes),
-            svg_size: Some(16),
-            accessibility_label: Some("Send message".into()),
-            ..Default::default()
-        })
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -672,85 +630,6 @@ impl Live {
         !self.missing_project(thread) && self.account.as_ref().is_none_or(Account::can_send)
     }
 
-    pub fn button(&self, thread: &Thread, height: u16, tight: bool) -> (View<Action>, u16) {
-        let text_width = if !tight {
-            105
-        } else if cfg!(target_os = "macos") {
-            72
-        } else {
-            86
-        };
-        let state = self.conversations.get(&thread.key);
-        if state.is_some_and(Conversation::editing) {
-            let enabled = !thread.draft.trim().is_empty() && invalid(thread).is_none();
-            return (
-                button("send", "Save", Action::Submit)
-                    .enabled(enabled)
-                    .width(text_width)
-                    .height(height),
-                text_width,
-            );
-        }
-        let (command, available) = action(state, thread);
-        let enabled = available
-            && invalid(thread).is_none()
-            && (command == ComposerAction::Interrupt || self.can_send(thread));
-        let control = button("send", action_label(command), Action::Submit)
-            .enabled(enabled)
-            .height(height);
-        if !cfg!(target_os = "macos") {
-            return (control.width(text_width), text_width);
-        }
-        use crate::{appearance, icons};
-        use peel::{ControlStyle, Rgb, TextStyle};
-        let theme = appearance::theme();
-        let interrupt = command == ComposerAction::Interrupt;
-        let send = command == ComposerAction::Send;
-        let (icon, width) = match command {
-            ComposerAction::Send => (Some(icons::ARROW_UP), height),
-            ComposerAction::Interrupt => (Some(icons::SQUARE), if tight { height } else { 114 }),
-            ComposerAction::Resume => (None, 72),
-            _ => (None, 65),
-        };
-        let (fill, ink) = if interrupt {
-            (Rgb::from_hex(0xdf3f37), Rgb::from_hex(0xfef2f2))
-        } else {
-            (
-                Rgb::from_hex(appearance::prose().palette.accent[4]),
-                theme.window,
-            )
-        };
-        let (background, ink) = if enabled {
-            (fill, ink)
-        } else {
-            (
-                appearance::overlay(theme.surface, fill, 30),
-                appearance::overlay(theme.surface, ink, 30),
-            )
-        };
-        let name = if send {
-            "Send message"
-        } else {
-            bruhs_models::logic::follow_up::action_title(command)
-        };
-        let control = control
-            .width(width)
-            .background(background)
-            .corner_radius(height / 2)
-            .control_style(ControlStyle {
-                text: TextStyle {
-                    foreground: Some(ink),
-                    ..appearance::small_action()
-                },
-                icon_only: send || (interrupt && tight),
-                svg: icon.map(|path| appearance::icon(path, "").bytes),
-                svg_size: Some(if interrupt { 12 } else { 16 }),
-                accessibility_label: Some(name.into()),
-                ..Default::default()
-            });
-        (control, width)
-    }
-
     fn launch(
         &mut self,
         id: &str,
@@ -796,42 +675,6 @@ impl Live {
         conversation.running = Some(Rc::new(RefCell::new((self.launch)(request))));
         listen(thread.key, conversation, cx);
         self.tick(thread.reply.live_turn().and_then(|(at, _)| at), cx);
-    }
-
-    pub(crate) fn queued(&self, key: u64) -> usize {
-        self.conversations.get(&key).map_or(0, |c| c.queue.len())
-    }
-
-    pub(crate) fn idle(&self, key: u64) -> bool {
-        self.conversations
-            .get(&key)
-            .is_none_or(|c| c.running.is_none() && !c.held && c.queue.is_empty())
-    }
-
-    pub(crate) fn generation(&self, key: u64) -> u64 {
-        self.conversations.get(&key).map_or(0, |c| c.generation)
-    }
-
-    pub(crate) fn deliver_or_queue(
-        &mut self,
-        id: &str,
-        thread: &mut Thread,
-        prompt: String,
-        cx: &mut Context<Action>,
-    ) -> bool {
-        if self.idle(thread.key) && self.can_send(thread) {
-            self.launch(id, thread, prompt, Vec::new(), cx);
-            return true;
-        }
-        let state = self.conversations.entry(thread.key).or_default();
-        if let Some(queued) = state
-            .queue
-            .push_with_chips(id, &prompt, &[], EpochMs::now().as_f64())
-        {
-            self.last_queue_key += 1;
-            state.add_row(id, queued, self.last_queue_key);
-        }
-        false
     }
 
     fn drain(&mut self, id: &str, thread: &mut Thread, cx: &mut Context<Action>) {
