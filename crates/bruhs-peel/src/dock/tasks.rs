@@ -764,7 +764,7 @@ impl Sidebar {
             button(key, mode.label(), edit(Edit::Mode(mode))).width(64)
         } else {
             appearance::controls()
-                .segmented(
+                .segmented_fit(
                     "task-modes",
                     appearance::theme().window,
                     [
@@ -828,7 +828,7 @@ impl Sidebar {
                 }),
             ])
             .gap(0)
-            .padding_xy(1, 0),
+            .padding_xy(if narrow { 1 } else { 0 }, 0),
         ];
         let wide_controls = width >= 700.;
         let mut controls = if wide_controls {
@@ -1066,7 +1066,7 @@ impl Sidebar {
             let bar = body.next().expect("tasks bar");
             let top = column([
                 spacer().height(6),
-                row([spacer().width(9), bar, spacer().width(18)]).gap(0),
+                row([spacer().width(10), bar, spacer().width(18)]).gap(0),
                 spacer().height(5),
                 spacer()
                     .height(1)

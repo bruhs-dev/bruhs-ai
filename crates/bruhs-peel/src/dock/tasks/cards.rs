@@ -96,7 +96,7 @@ pub(super) fn list_header() -> View<Action> {
             caption("task-column-title", "Title", false, false),
             spacer().width(COLUMN_GAP),
             caption("task-column-priority", "Pri", true, false).width(PRIORITY),
-            spacer().width(COLUMN_GAP),
+            spacer().width(COLUMN_GAP + PRIORITY_CAPTION_LEAD),
             caption("task-column-due", "Due", false, true).width(DUE),
             spacer().width(GUTTER - CAPTION_INSET),
         ])
@@ -172,6 +172,7 @@ pub(super) fn list_row(item: &Item, theme: Theme) -> View<()> {
 
 const CHECK_CELL_INSET: u16 = 33;
 const CAPTION_INSET: u16 = 2;
+const PRIORITY_CAPTION_LEAD: u16 = 2;
 const TITLE_DROP: u16 = 8;
 const SCROLLER_GUTTER: u16 = 14;
 const CARD_BARS_HEIGHT: u16 = 12;
