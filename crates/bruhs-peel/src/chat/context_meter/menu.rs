@@ -32,6 +32,7 @@ pub(crate) enum Event {
     Close,
     Compact,
     KeepFull,
+    WarmPoll,
 }
 
 #[derive(Default)]
@@ -61,7 +62,7 @@ impl Menu {
             && thread.draft.trim() != COMPACT
     }
 
-    fn now(&self) -> EpochMs {
+    pub(super) fn now(&self) -> EpochMs {
         self.clock.as_ref().map_or_else(EpochMs::now, |now| now())
     }
 
@@ -198,11 +199,15 @@ fn menu_button(
 
 impl Sidebar {
     pub(crate) fn context_event(&mut self, event: Event, cx: &mut Context<Action>) {
+        if event == Event::WarmPoll {
+            return self.warm_poll(cx);
+        }
         let Some(live) = self.live.as_mut() else {
             return;
         };
         let thread = self.threads.get_mut(&self.current).expect("current thread");
         match event {
+            Event::WarmPoll => {}
             Event::Toggle if live.context.is_open(thread.key) => {
                 live.context.close();
                 cx.focus("context-ring");

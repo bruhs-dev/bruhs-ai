@@ -163,3 +163,101 @@ fn a_stale_claude_thread_summarizes_before_the_next_send_unless_kept_full() {
     assert_eq!(log.borrow().len(), 4);
     assert_eq!(prompt(&log, 3), "Next idea");
 }
+
+fn claude_warm(ms: i64) -> (Session<Sidebar>, Log) {
+    let (mut model, log) = test_model(None);
+    let current = model.current.clone();
+    model.threads.get_mut(&current).unwrap().model =
+        crate::model_picker::Selection::new("claude/sonnet".into());
+    let live = model.live.as_mut().unwrap();
+    live.context.idle = bruhs_models::logic::compact::IdleSummary::WhileWarm;
+    live.context.clock = Some(std::rc::Rc::new(move || {
+        crate::EpochMs::saturating_from_i64(crate::EpochMs::now().as_millis() + ms)
+    }));
+    (Session::new(model, 1280., 740.), log)
+}
+
+fn warm_polls(ui: &mut Session<Sidebar>) -> Vec<Option<std::time::Duration>> {
+    ui.take_requests()
+        .into_iter()
+        .filter(|request| request.key() == Some("warm-summary"))
+        .map(|request| request.delay())
+        .collect()
+}
+
+fn warm_poll(ui: &mut Session<Sidebar>) {
+    ui.dispatch(Action::Context(crate::chat::context_meter::Event::WarmPoll));
+}
+
+const NEAR_LAPSE: i64 = 3_600_000 - 30_000;
+
+#[test]
+fn a_warm_summary_compacts_the_open_thread_just_before_its_cache_lapses() {
+    let poll = Some(bruhs_models::logic::compact::IDLE_POLL);
+    let (mut ui, log) = claude_warm(NEAR_LAPSE);
+    assert_eq!(warm_polls(&mut ui), vec![poll], "armed at start");
+    send(&mut ui, "Question");
+    deliver(&mut ui, &log, 0, Event::Usage(usage(10, 1, Some(250_000))));
+    warm_poll(&mut ui);
+    assert_eq!(
+        log.borrow().len(),
+        1,
+        "a running reply is never interrupted"
+    );
+    assert_eq!(warm_polls(&mut ui), vec![poll], "the poll keeps running");
+    finish(&mut ui, &log, 0, "Answer", usage(10, 1, Some(250_000)));
+    warm_poll(&mut ui);
+    assert_eq!(log.borrow().len(), 2);
+    assert_eq!(prompt(&log, 1), "/compact");
+    finish(&mut ui, &log, 1, "Summarized", usage(10, 1, Some(4_000)));
+    warm_poll(&mut ui);
+    assert_eq!(log.borrow().len(), 2, "a small thread needs no summary");
+}
+
+#[test]
+fn a_warm_summary_waits_for_a_large_thread_inside_the_lead_and_never_offers_mode() {
+    let (mut ui, log) = claude_warm(NEAR_LAPSE);
+    send(&mut ui, "Question");
+    finish(&mut ui, &log, 0, "Answer", usage(10, 1, Some(150_000)));
+    warm_poll(&mut ui);
+    assert_eq!(log.borrow().len(), 1, "under the token floor");
+
+    let (mut ui, log) = claude_warm(10 * 60_000);
+    send(&mut ui, "Question");
+    finish(&mut ui, &log, 0, "Answer", usage(10, 1, Some(250_000)));
+    warm_poll(&mut ui);
+    assert_eq!(
+        log.borrow().len(),
+        1,
+        "too early: the cache has long to live"
+    );
+
+    let (mut ui, log) = claude_warm(2 * 3_600_000);
+    send(&mut ui, "Question");
+    finish(&mut ui, &log, 0, "Answer", usage(10, 1, Some(250_000)));
+    warm_poll(&mut ui);
+    assert_eq!(log.borrow().len(), 1, "too late: the cache already lapsed");
+
+    let (mut ui, log) = claude_aged(NEAR_LAPSE);
+    assert!(warm_polls(&mut ui).is_empty(), "the offer mode never polls");
+    send(&mut ui, "Question");
+    finish(&mut ui, &log, 0, "Answer", usage(10, 1, Some(250_000)));
+    warm_poll(&mut ui);
+    assert_eq!(log.borrow().len(), 1);
+    assert!(warm_polls(&mut ui).is_empty());
+}
+
+#[test]
+fn a_warm_summary_skips_codex_threads() {
+    let (mut model, log) = test_model(None);
+    let live = model.live.as_mut().unwrap();
+    live.context.idle = bruhs_models::logic::compact::IdleSummary::WhileWarm;
+    live.context.clock = Some(std::rc::Rc::new(|| {
+        crate::EpochMs::saturating_from_i64(crate::EpochMs::now().as_millis() + NEAR_LAPSE)
+    }));
+    let mut ui = Session::new(model, 1280., 740.);
+    send(&mut ui, "Question");
+    finish(&mut ui, &log, 0, "Answer", usage(10, 1, Some(250_000)));
+    warm_poll(&mut ui);
+    assert_eq!(log.borrow().len(), 1);
+}
