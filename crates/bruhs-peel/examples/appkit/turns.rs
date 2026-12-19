@@ -1,4 +1,4 @@
-use super::mac::{control, draft, enter, save_window, schedule_driver, test_window};
+use super::mac::{control, draft, enter, press, save_window, schedule_driver, test_window};
 use bruhs_models::logic::transcript::ToolCall;
 use bruhs_peel::chat::{desktop, Event, Permission, Turn};
 use objc2_app_kit::{NSTextInputClient, NSTextView};
@@ -45,10 +45,28 @@ fn script(state: &str) -> Vec<Event> {
             Event::Text("The build stopped before linking.".into()),
             Event::Failed("Provider error: the model is overloaded. Try again shortly.".into()),
         ],
+        "limited" => vec![
+            Event::Session(Some("fixture-session".into())),
+            Event::Text("Started the task.".into()),
+            Event::Limited(Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+                    + 7_200_000,
+            )),
+            Event::Failed("Claude AI usage limit reached".into()),
+        ],
         "meta" => finished(84_000),
         "ring-normal" => finished(84_000),
         "ring-caution" => finished(160_000),
         "ring-warning" => finished(190_000),
+        _ => Vec::new(),
+    }
+}
+
+fn presses(state: &str) -> Vec<&'static str> {
+    match state {
+        "limited" => vec!["details-toggle", "detail-activity"],
         _ => Vec::new(),
     }
 }
@@ -128,7 +146,8 @@ pub fn run(directory: std::path::PathBuf, state: String) -> std::io::Result<()> 
             }
             enter(&window);
             let _ = control(&window, "reply");
-            settle(directory, state, 0);
+            let pending = presses(&state);
+            settle(directory, state, pending, 0);
         });
         if result.is_err() {
             std::process::exit(1);
@@ -137,22 +156,31 @@ pub fn run(directory: std::path::PathBuf, state: String) -> std::io::Result<()> 
     peel::run("Peel checks", 1280, 900, model)
 }
 
-fn settle(directory: std::path::PathBuf, state: String, step: usize) {
+fn settle(
+    directory: std::path::PathBuf,
+    state: String,
+    mut pending: Vec<&'static str>,
+    step: usize,
+) {
     use dispatch2::{DispatchQueue, DispatchTime};
     if step < 30 {
         let next =
             DispatchTime::try_from(std::time::Duration::from_millis(16)).expect("frame time");
         DispatchQueue::main()
-            .after(next, move || settle(directory, state, step + 1))
+            .after(next, move || settle(directory, state, pending, step + 1))
             .expect("schedule turn capture");
         return;
     }
     let window = test_window();
+    if !pending.is_empty() {
+        press(&window, pending.remove(0));
+        return settle(directory, state, pending, 0);
+    }
     assert!(window.makeFirstResponder(None));
     if state == "meta" {
         save_window(&window, &directory.join("turn-meta-rest.png"));
         hover_reply(&window, "Committed");
-        settle(directory, "meta-hover".into(), 24);
+        settle(directory, "meta-hover".into(), pending, 24);
         return;
     }
     save_window(&window, &directory.join(format!("turn-{state}.png")));
