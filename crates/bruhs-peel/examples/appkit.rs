@@ -218,8 +218,11 @@ fn main() -> std::io::Result<()> {
         if option == "--role" {
             return role::run(args.next().expect("capture directory").into());
         }
-        if option == "--media" {
-            return media::run(args.next().expect("capture directory").into());
+        if option == "--media" || option == "--attachments" {
+            return media::run(
+                args.next().expect("capture directory").into(),
+                option == "--attachments",
+            );
         }
         if option == "--rename" {
             return rename::run(args.next().expect("capture directory").into());

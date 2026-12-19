@@ -62,9 +62,53 @@ fn found(step: usize, directory: PathBuf) {
     std::process::exit(0);
 }
 
-/// Open a thread whose answer shows a project image, capture it, then open
-/// thread find with a query and capture the bar in `directory`.
-pub fn run(directory: PathBuf) -> std::io::Result<()> {
+fn attachment(step: usize, stage: u8) {
+    use super::mac::{draft, press, press_text};
+    use objc2_app_kit::NSTextView;
+    let window = test_window();
+    let key = ["reply", "panel-content", "panel-image", "draft"][usize::from(stage)];
+    let Some(view) = find_control(&window, key) else {
+        assert!(step < 180, "missing {key}");
+        return after(step, move |step| attachment(step, stage));
+    };
+    match stage {
+        0 => {
+            let text = view
+                .downcast::<NSTextView>()
+                .expect("transcript")
+                .string()
+                .to_string();
+            assert!(text.contains("sent.txt") && text.contains("question.png"));
+            assert!(
+                !text.contains("/fixture/"),
+                "private storage paths in transcript"
+            );
+            press_text(&window, "reply", "Open sent.txt");
+        }
+        1 => {
+            assert_eq!(label(&window, "panel-path"), "sent.txt");
+            let text = view.downcast::<NSTextView>().expect("source preview");
+            assert_eq!(text.string().to_string(), "This is the sent file. 🍊");
+            press_text(&window, "reply", "Open question.png");
+        }
+        2 => {
+            assert_eq!(label(&window, "panel-path"), "question.png");
+            assert!(find_control(&window, "panel-content").is_none());
+            assert!(view.visibleRect().size.height > 0.);
+            press(&window, "panel-close");
+        }
+        _ => {
+            assert!(find_control(&window, "panel-image").is_none());
+            assert!(window.firstResponder().as_deref() == Some(&*draft(&window)));
+            println!("AppKit sent and question file previews passed");
+            std::process::exit(0);
+        }
+    }
+    after(0, move |step| attachment(step, stage + 1));
+}
+
+/// Exercise sent and question files, or capture a project image and thread search.
+pub fn run(directory: PathBuf, attachments: bool) -> std::io::Result<()> {
     std::fs::create_dir_all(&directory)?;
     let root = bruhs_os::temp::tempdir()?;
     let project = root.path().join("Orchard");
@@ -76,7 +120,7 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
-    let state = serde_json::json!({
+    let mut state = serde_json::json!({
         "active_thread_id": "media",
         "threads": [{
             "id": "media", "title": "Build chart", "project_name": "Orchard",
@@ -87,6 +131,17 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
             ]
         }]
     });
+    let mut services = DesktopServices::from(FileStore::new(
+        |_, _| Err("no uploads"),
+        |path| matches!(path, "/fixture/sent.txt" | "/fixture/question.png"),
+    ));
+    if attachments {
+        state["threads"][0]["messages"] = serde_json::json!([
+            {"role":"user","content":"Check this file.", "files":[{"name":"sent.txt","path":"/fixture/sent.txt"}]},
+            {"role":"assistant","content":"Here is the image.", "files":[{"name":"question.png","path":"/fixture/question.png"}]}
+        ]);
+        services = super::chat::with_tools(services);
+    }
     std::fs::write(&store, serde_json::to_vec(&state)?)?;
     let model = desktop_with_files(
         Some(&data),
@@ -94,12 +149,14 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
         "claude-sonnet-4-6".into(),
         |_| panic!("unexpected catalog request"),
         None,
-        DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false))
-            .with_live_store(store)
-            .with_media(Host),
+        services.with_live_store(store).with_media(Host),
         |_| panic!("unexpected submission"),
     )?;
-    schedule_driver(true, move || image(0, directory));
+    if attachments {
+        schedule_driver(true, || attachment(0, 0));
+    } else {
+        schedule_driver(true, move || image(0, directory));
+    }
     let status = peel::run("Peel checks", 1280, 900, model);
     drop(root);
     status

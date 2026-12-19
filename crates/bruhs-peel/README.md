@@ -1108,6 +1108,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --approval` | Checks review text and both buttons in each client, then denies the synthetic request in Peel |
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
 | `python3 scripts/peel_appkit.py --reader` | Checks selection, reading position, focus, the working indicator, tool activity and final Markdown. Repeats while following the end. |
+| `python3 scripts/peel_appkit.py --media` | Exercises inline image search and opens a sent text file and a question image. Checks draft focus after closing the viewer. |
 | `python3 scripts/peel_appkit.py --branch` | Checks the branch switcher’s expanded state, paste routing and pull request suggestions in a synthetic checkout. |
 | `python3 scripts/peel_appkit.py --fields target/field-pairs` | Checks a light input in a dark theme with native and drawn buttons. Captures the composer and Settings search and verifies their text, hints, caret, labels, focus, emoji selection and undo. |
 | `python3 scripts/peel_appkit.py --dock [CAPTURES]` | Runs the same synthetic workspace through native and drawn buttons. Checks code language selection and undo, task modes, keyboard and draft selection, calendar scrolling and gestures, settings, archive recovery and meeting notes. Supply a directory to save composer and picker screenshots. |

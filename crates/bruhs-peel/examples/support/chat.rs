@@ -392,6 +392,19 @@ pub fn with_tools(
                     body: "fn changed() { /* 🍊 */ }\n".into(),
                     note: String::new(),
                 },
+                Read::Upload(path) if path == "/fixture/sent.txt" => Page::Source {
+                    body: "This is the sent file. 🍊".into(),
+                    note: String::new(),
+                },
+                Read::Upload(path) if path == "/fixture/question.png" => {
+                    Page::Image(bruhs_peel::panel::Image {
+                        bytes: include_bytes!("../../assets/camera@3x.png")
+                            .as_slice()
+                            .into(),
+                        width: 48,
+                        height: 48,
+                    })
+                }
                 Read::Diff { .. } => Page::Diff {
                     body: git_patch(),
                     files: 1,
