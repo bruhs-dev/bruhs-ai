@@ -3,7 +3,8 @@ use bruhs_core::agent_extensions::availability::ProviderAvailability;
 use bruhs_models::agent::AgentProvider;
 use bruhs_models::runtime_models::ModelChoice;
 
-pub(super) struct Instance {
+/// One installed ACP instance and the model choices it offers.
+pub struct Instance {
     pub id: String,
     pub name: String,
     pub accent: Option<u32>,
@@ -13,12 +14,14 @@ pub(super) struct Instance {
 }
 
 impl Instance {
+    /// Whether `prefs` turns this instance on, after project overrides.
     pub fn enabled(&self, prefs: &ProviderAvailability) -> bool {
         prefs.acp_enabled_by_id(&self.id, self.device_enabled)
     }
 }
 
-pub(super) fn load() -> std::io::Result<Vec<Instance>> {
+/// Read every installed ACP instance with its model choices.
+pub fn load() -> std::io::Result<Vec<Instance>> {
     Ok(bruhs_core::agent_extensions::load_config()?
         .acp
         .into_iter()

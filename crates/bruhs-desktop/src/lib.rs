@@ -1,4 +1,5 @@
 //! Desktop services shared between the shipping and Peel renderers.
+pub mod acp_models;
 pub mod auth;
 #[cfg(any(feature = "gpui", feature = "peel-client"))]
 pub mod capture_preferences;

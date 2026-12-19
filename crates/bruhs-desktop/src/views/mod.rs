@@ -1,4 +1,4 @@
-mod acp_models;
+use bruhs_desktop::acp_models;
 pub(crate) mod api_client_panel;
 pub mod braille;
 pub(crate) mod browser_preferences;
