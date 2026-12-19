@@ -350,6 +350,11 @@ fn a_ready_runtime_in_the_same_folder_is_offered_and_switches_the_thread() {
         button(&w.ui, "setup-switch"),
         Some(("Use Codex".into(), true))
     );
+    assert_eq!(
+        run(&mut w.ui, AGENTS_KEY),
+        0,
+        "a ready built-in runtime skips the ACP probe"
+    );
     assert!(w.ui.input("setup-switch", Input::Activate));
     w.ui.poll_local(|| {});
     let model = w.ui.model();

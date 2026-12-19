@@ -7,10 +7,11 @@ pub(super) use bruhs_models::runtime_models::{
     model_route as route, ModelBrowser as Browser, FAVORITES_TAB as FAVORITES,
 };
 pub(super) const RAIL: peel::Key = "model-providers";
+pub(super) const FAVORITES_LABEL: &str = "Favorites";
 
 pub(super) fn tab_label(tab: &str, models: &[ModelChoice]) -> String {
     if tab == FAVORITES {
-        return "Favorites".into();
+        return FAVORITES_LABEL.into();
     }
     if tab.starts_with("acp/") {
         let named = models

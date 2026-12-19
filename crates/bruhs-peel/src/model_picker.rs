@@ -469,6 +469,9 @@ impl Sidebar {
         let kiro = std::mem::take(&mut thread.model.kiro);
         thread.model = Selection::new(model);
         thread.model.kiro = kiro;
+        if let Some(live) = &self.live {
+            live.kiro.forget();
+        }
         thread.model.metadata = SAVED.model(&thread.model.id).cloned().map(Arc::new);
         cx.emit(crate::chat::account_model_changed());
     }
@@ -664,6 +667,9 @@ impl Sidebar {
                 .map(Arc::new);
             selection.id = id;
             selection.options = GenerationOptions::default();
+            if let Some(live) = &self.live {
+                live.kiro.forget();
+            }
             cx.emit(crate::chat::account_model_changed());
         }
         let fallback = if models.load.is_some() {

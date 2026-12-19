@@ -259,6 +259,15 @@ pub(crate) fn modal_ring(fill: Rgb) -> Rgb {
     controls().modal_ring(fill, ring_ink())
 }
 
+pub(crate) fn card_ring(fill: Rgb) -> Rgb {
+    let ink = ring_ink().unwrap_or(if theme().dark {
+        Rgb(255, 255, 255)
+    } else {
+        Rgb(0, 0, 0)
+    });
+    overlay(fill, ink, 10)
+}
+
 pub(crate) fn shelf_rule() -> Rgb {
     bruhs_ui::controls::overlay(
         sidebar(),

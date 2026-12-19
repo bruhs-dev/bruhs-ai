@@ -540,21 +540,32 @@ impl Account {
     }
 }
 
+impl Account {
+    pub(super) fn built_in_alternative(
+        &self,
+        runtimes: &crate::dock::settings::providers::Runtimes,
+        thread: &crate::Thread,
+    ) -> Option<AgentProvider> {
+        let current = AgentProvider::for_model(&thread.model.id);
+        let project = std::path::Path::new(thread.reply.project_path());
+        ALTERNATIVES
+            .into_iter()
+            .filter(|&candidate| candidate != current && runtimes.enabled(candidate))
+            .filter(|&candidate| !self.disabled_in(candidate, project))
+            .find(|&candidate| {
+                self.ready_elsewhere(candidate, project) || runtimes.ready(candidate)
+            })
+    }
+}
+
 impl Sidebar {
     pub(crate) fn setup_offer(&self, thread: &crate::Thread) -> Offer {
         let Some(account) = self.live.as_ref().and_then(|live| live.account.as_ref()) else {
             return Offer::default();
         };
         let runtimes = &self.dock.runtimes;
-        let current = AgentProvider::for_model(&thread.model.id);
-        let project = std::path::Path::new(thread.reply.project_path());
-        let alternative = ALTERNATIVES
-            .into_iter()
-            .filter(|&candidate| candidate != current && runtimes.enabled(candidate))
-            .filter(|&candidate| !account.disabled_in(candidate, project))
-            .find(|&candidate| {
-                account.ready_elsewhere(candidate, project) || runtimes.ready(candidate)
-            })
+        let alternative = account
+            .built_in_alternative(runtimes, thread)
             .and_then(|candidate| {
                 candidate
                     .default_model()

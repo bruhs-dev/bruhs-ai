@@ -108,7 +108,7 @@ fn cell(rows: &Rows, label: &str) -> Session<Probe> {
         .iter()
         .position(|item| &*item.label == label)
         .unwrap_or_else(|| panic!("{label} row"));
-    let height = f64::from(rows.cell_height().expect("template rows"));
+    let height = f64::from(rows.cell_height_at(index).expect("template rows"));
     Session::new(Probe(rows.clone(), index), 270., height)
 }
 
@@ -142,6 +142,25 @@ fn provider_rail_draws_marks_names_them_in_tooltips_and_bars_the_open_tab() {
     assert!(rail.tooltips());
     assert!(rail.full_width_cells());
     assert_eq!(rail.cell_height(), Some(38));
+    assert_eq!(&*rail.items()[0].label, "Favorites");
+    assert_eq!(
+        rail.cell_height_at(0),
+        Some(42),
+        "GPUI's 41pt button and rule"
+    );
+    assert_eq!(rail.cell_height_at(1), Some(38));
+    let favorites = cell(&rail, "Favorites");
+    let dividers: Vec<_> = favorites
+        .backgrounds()
+        .iter()
+        .filter(|fill| fill.bounds.width == 28. && fill.bounds.height == 1.)
+        .collect();
+    assert_eq!(dividers.len(), 1);
+    assert_eq!(dividers[0].bounds.y, 41.);
+    let surface = appearance::controls().modal_surface();
+    assert_eq!(dividers[0].color, appearance::card_ring(surface));
+    let star = favorites.node("rail-mark").unwrap().bounds;
+    assert_eq!(star.y + star.height / 2., 20.5);
     let open = rail.items().iter().find(|item| item.emphasized).unwrap();
     assert_eq!(&*open.label, "OpenAI Codex");
     let codex = cell(&rail, "OpenAI Codex");

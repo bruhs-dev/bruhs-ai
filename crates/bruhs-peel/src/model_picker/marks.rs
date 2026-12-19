@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::HashMap};
 pub(super) type Accents = Arc<HashMap<String, u32>>;
 
 const RAIL_ROW: u16 = 38;
+const FIRST_RAIL_ROW: u16 = 42;
 const MODEL_ROW: u16 = 34;
 const CHIPS: [peel::Key; 8] = [
     "model-variant-0",
@@ -177,10 +178,20 @@ fn image(key: peel::Key, mark: Mark, side: u16) -> View<()> {
         .height(side)
 }
 
+fn first_rail_row(item: &Item) -> u16 {
+    if &*item.label == browse::FAVORITES_LABEL {
+        FIRST_RAIL_ROW
+    } else {
+        RAIL_ROW
+    }
+}
+
 pub(super) fn rail(rows: Rows, marks: HashMap<u64, Mark>) -> Rows {
     let first = rows.items().first().map(|item| item.id);
     let divided = rows.items().len() > 1;
-    rows.with_cells(RAIL_ROW, move |item, _| {
+    let layout = move |item: &Item, _| {
+        let opens = divided && Some(item.id) == first;
+        let height = if opens { FIRST_RAIL_ROW } else { RAIL_ROW } - 1;
         let bar = spacer().width(3).height(20);
         let bar = if item.emphasized {
             bar.background(persimmon()).corner_radius(2)
@@ -197,15 +208,17 @@ pub(super) fn rail(rows: Rows, marks: HashMap<u64, Mark>) -> Rows {
         ])
         .center_items()
         .gap(0)
-        .height(RAIL_ROW - 1)];
-        if divided && Some(item.id) == first {
+        .height(height)];
+        if opens {
             lines.push(
                 row([
                     spacer(),
                     spacer()
                         .width(28)
                         .height(1)
-                        .background(appearance::shelf_rule()),
+                        .background(appearance::card_ring(
+                            appearance::controls().modal_surface(),
+                        )),
                     spacer(),
                 ])
                 .gap(0)
@@ -213,9 +226,13 @@ pub(super) fn rail(rows: Rows, marks: HashMap<u64, Mark>) -> Rows {
             );
         }
         column(lines).gap(0)
-    })
-    .with_full_width_cells()
-    .with_tooltips()
+    };
+    let rows = if divided {
+        rows.with_variable_cells(RAIL_ROW, first_rail_row, layout)
+    } else {
+        rows.with_cells(RAIL_ROW, layout)
+    };
+    rows.with_full_width_cells().with_tooltips()
 }
 
 fn chip_width(text: &str) -> u16 {

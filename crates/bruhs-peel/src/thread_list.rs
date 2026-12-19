@@ -272,6 +272,11 @@ impl Sidebar {
         self.unread.remove(&next);
         let unfolded = self.open_fold_for(&next, cx);
         let previous = std::mem::replace(&mut self.current, next);
+        if previous != self.current {
+            if let Some(live) = &self.live {
+                live.kiro.forget();
+            }
+        }
         if previous != self.current || unfolded {
             self.refresh();
         }

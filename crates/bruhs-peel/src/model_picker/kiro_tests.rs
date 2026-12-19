@@ -13,13 +13,35 @@ use std::{
     io,
     path::Path,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     task::{Context as TaskContext, Poll},
 };
 
 const OPUS: &str = "acp/kiro/claude-opus-5";
 
 struct Kiro;
+
+struct Later(Arc<AtomicBool>);
+
+impl RuntimeModelHost for Later {
+    fn disabled(&self, path: &Path) -> io::Result<HashSet<AgentProvider>> {
+        Kiro.disabled(path)
+    }
+
+    fn list(&self, provider: AgentProvider, path: &Path) -> RuntimeModels {
+        Kiro.list(provider, path)
+    }
+
+    fn kiro_agents(&self, instance: &str) -> Option<KiroAgents> {
+        self.0
+            .load(Ordering::SeqCst)
+            .then(|| Kiro.kiro_agents(instance))
+            .flatten()
+    }
+}
 
 fn agent(value: &str, name: &str) -> KiroAgent {
     KiroAgent {
@@ -72,7 +94,19 @@ fn window(
     sent: Rc<RefCell<Vec<Request>>>,
     edit: impl FnOnce(&mut Selection),
 ) -> Session<crate::Sidebar> {
-    let host = Kiro;
+    hosted(Arc::new(Kiro), model_id, root, sent, |sidebar| {
+        let current = sidebar.current.clone();
+        edit(&mut sidebar.threads.get_mut(&current).unwrap().model);
+    })
+}
+
+fn hosted(
+    host: Arc<dyn RuntimeModelHost>,
+    model_id: &str,
+    root: &Path,
+    sent: Rc<RefCell<Vec<Request>>>,
+    edit: impl FnOnce(&mut crate::Sidebar),
+) -> Session<crate::Sidebar> {
     let mut model = chat::build(
         "Project".into(),
         Some(root.to_string_lossy().into_owned()),
@@ -82,13 +116,18 @@ fn window(
             Box::new(Pending)
         }),
     );
-    let host: Arc<dyn RuntimeModelHost> = Arc::new(host);
     model.models.load = Some(Arc::new(|_| Ok(WriterCatalog::saved_model_metadata())));
     model.models.runtimes = Some(host.clone());
     model.live.as_mut().unwrap().kiro.host = Some(host);
-    let current = model.current.clone();
-    edit(&mut model.threads.get_mut(&current).unwrap().model);
+    edit(&mut model);
     Session::new(model, 1280., 740.)
+}
+
+fn effort(ui: &Session<crate::Sidebar>) -> Option<String> {
+    match &ui.node("effort")?.control {
+        Control::Button { title, .. } => Some(title.to_string()),
+        _ => None,
+    }
 }
 
 fn finish(ui: &mut Session<crate::Sidebar>) {
@@ -239,4 +278,49 @@ fn kiro_choices_follow_the_model_and_other_models_send_none() {
     assert!(ui.input("draft", Input::Edit("two".into())));
     assert!(ui.input("send", Input::Activate));
     assert!(plain.borrow()[0].kiro_selection.is_empty());
+}
+
+#[test]
+fn kiro_agents_are_read_again_when_a_role_changes_the_model() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let ready = Arc::new(AtomicBool::new(false));
+    let host = Arc::new(Later(ready.clone()));
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let mut ui = hosted(host, "acp/kiro/kimi-k3", dir.path(), sent, |sidebar| {
+        sidebar.live.as_mut().unwrap().roles.book = bruhs_models::roles::RoleBook {
+            roles: vec![bruhs_models::roles::Role {
+                id: "role-opus".into(),
+                name: "Opus".into(),
+                model: Some(OPUS.into()),
+                ..Default::default()
+            }],
+            by_project: Default::default(),
+        };
+    });
+    assert_eq!(effort(&ui), None);
+    ready.store(true, Ordering::SeqCst);
+    assert!(ui.input("draft", Input::Edit("/role Opus".into())));
+    assert!(ui.input("send", Input::Activate));
+    assert_eq!(current(&ui).id, OPUS);
+    assert_eq!(effort(&ui).as_deref(), Some("High"));
+}
+
+#[test]
+fn kiro_agents_are_read_again_when_another_thread_opens() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let ready = Arc::new(AtomicBool::new(false));
+    let host = Arc::new(Later(ready.clone()));
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let mut ui = hosted(host, OPUS, dir.path(), sent, |_| {});
+    assert_eq!(effort(&ui), None);
+    let first = ui.model().threads[&ui.model().current].key;
+    assert!(ui.input("draft", Input::Edit("hello".into())));
+    assert!(ui.input("send", Input::Activate));
+    assert!(ui.input("new", Input::Activate));
+    assert_ne!(ui.model().threads[&ui.model().current].key, first);
+    ready.store(true, Ordering::SeqCst);
+    assert!(ui.input("threads", Input::Open(crate::folds::WORKING)));
+    assert!(ui.input("threads", Input::Open(first)));
+    assert_eq!(ui.model().threads[&ui.model().current].key, first);
+    assert_eq!(effort(&ui).as_deref(), Some("High"));
 }

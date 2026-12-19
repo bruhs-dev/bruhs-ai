@@ -372,6 +372,7 @@ impl Sidebar {
             RoleWrite::Set(role) => {
                 if let Some(model) = role.model.as_ref().filter(|m| **m != thread.model.id) {
                     thread.model = model_picker::Selection::new(model.clone());
+                    live.kiro.forget();
                     cx.emit(super::account_model_changed());
                 }
                 state.role.id = Some(role.id.clone());

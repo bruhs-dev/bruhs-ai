@@ -253,13 +253,19 @@ impl Account {
         self.known.insert(key, checked);
     }
 
-    fn find_agents(&self, cx: &mut Context<Action>) {
+    fn find_agents(
+        &self,
+        runtimes: &crate::dock::settings::providers::Runtimes,
+        thread: &crate::Thread,
+        cx: &mut Context<Action>,
+    ) {
         let (Some(host), Some(key)) = (self.host.clone(), self.current.as_ref()) else {
             return;
         };
         if matches!(self.status(key), None | Some(Status::Ready))
             || self.pending.is_some()
             || self.agents.contains_key(&key.project)
+            || self.built_in_alternative(runtimes, thread).is_some()
         {
             return;
         }
@@ -425,7 +431,7 @@ impl Sidebar {
             Event::Start(operation) => account.start(Target::of(thread), operation, cx),
             Event::Finished(checked) => {
                 account.finish(checked);
-                account.find_agents(cx);
+                account.find_agents(&self.dock.runtimes, thread, cx);
                 if let Some(key) = account.watching.clone() {
                     if account.status(&key) != Some(Status::Needs(CliSetupStep::Install)) {
                         account.watching = None;
