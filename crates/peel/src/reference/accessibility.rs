@@ -100,7 +100,11 @@ impl Button {
                     (None, Some(_)) => NSAccessibilityCheckBoxRole,
                     (None, None) => NSAccessibilityButtonRole,
                 }));
-                self.setAccessibilitySubrole(toggled.map(|_| NSAccessibilityToggleSubrole));
+                self.setAccessibilitySubrole(
+                    toggled
+                        .filter(|_| !node.control.is_checkbox())
+                        .map(|_| NSAccessibilityToggleSubrole),
+                );
                 let value = radio
                     .map(|(_, on)| on)
                     .or(toggled)

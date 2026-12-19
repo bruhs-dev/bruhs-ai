@@ -122,7 +122,11 @@ impl<M: App> Session<M> {
             .or_else(|| {
                 self.nodes
                     .iter()
-                    .find(|n| n.scroll.is_none() && n.bounds.contains(x, y))
+                    .find(|n| {
+                        n.scroll.is_none()
+                            && !matches!(n.control, Control::Group(_))
+                            && n.bounds.contains(x, y)
+                    })
                     .map(|n| (n.key, n.bounds))
             })?;
         let cross = self.transferable(drag.source)?.1.action.is_some();

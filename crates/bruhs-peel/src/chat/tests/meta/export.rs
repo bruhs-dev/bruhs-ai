@@ -71,6 +71,9 @@ fn export_opens_a_named_panel_whose_checkboxes_toggle_and_close_returns_focus() 
     );
     assert_eq!(toggled(&ui, "export-remote"), Some(false));
     assert_eq!(toggled(&ui, "export-state"), Some(false));
+    for key in ["export-remote", "export-state"] {
+        assert!(ui.node(key).unwrap().control.is_checkbox(), "{key}");
+    }
     assert_eq!(
         name(&ui, "export-remote-detail").as_deref(),
         Some("Keeps remote links; local media and widgets are included.")

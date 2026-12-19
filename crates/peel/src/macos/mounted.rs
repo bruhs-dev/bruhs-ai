@@ -289,6 +289,7 @@ impl Mounted {
     pub(super) fn unmount(&self) {
         match &self.widget {
             Widget::Button(button) => button.setEnabled(false),
+            Widget::Group(group) => group.detach(),
             #[cfg(feature = "reference-appkit")]
             Widget::Drawn(view) => view.detach(),
             _ => {}
@@ -557,7 +558,11 @@ impl Mounted {
                         (None, Some(_)) => NSAccessibilityCheckBoxRole,
                         (None, None) => NSAccessibilityButtonRole,
                     }));
-                    widget.setAccessibilitySubrole(toggled.map(|_| NSAccessibilityToggleSubrole));
+                    widget.setAccessibilitySubrole(
+                        toggled
+                            .filter(|_| !node.control.is_checkbox())
+                            .map(|_| NSAccessibilityToggleSubrole),
+                    );
                     let value = radio
                         .map(|(_, selected)| selected)
                         .or(toggled)

@@ -627,17 +627,19 @@ impl Mounted {
             let alternate = node.control.accessibility_label().map(NSString::from_str);
             view.setAccessibilityLabel(Some(alternate.as_deref().unwrap_or(&name)), view.mtm());
         }
-        if let (Widget::Button(v, _), Some(pressed)) = (&self.widget, node.control.toggled()) {
+        if let Widget::Button(v, _) = &self.widget {
             // SAFETY: UIKit's trait constants live for the process.
-            let traits = unsafe {
-                UIAccessibilityTraitButton
-                    | if pressed {
-                        UIAccessibilityTraitSelected
-                    } else {
-                        0
-                    }
+            let (button, selected) =
+                unsafe { (UIAccessibilityTraitButton, UIAccessibilityTraitSelected) };
+            let traits = v.accessibilityTraits(v.mtm());
+            let next = match node.control.toggled() {
+                Some(true) => button | selected,
+                Some(false) => button,
+                None => traits & !selected,
             };
-            v.setAccessibilityTraits(traits, v.mtm());
+            if next != traits {
+                v.setAccessibilityTraits(next, v.mtm());
+            }
         }
         match (&self.widget, &node.control) {
             (
@@ -707,6 +709,11 @@ impl Mounted {
                     let masked = !node.control.secure_shown();
                     if v.isSecureTextEntry() != masked {
                         v.setSecureTextEntry(masked);
+                        if masked {
+                            let typed = v.text();
+                            v.setText(Some(&NSString::new()));
+                            v.setText(typed.as_deref());
+                        }
                     }
                 } else if v.markedTextRange().is_none()
                     && v.text().map(|s| s.to_string()).unwrap_or_default() != *value

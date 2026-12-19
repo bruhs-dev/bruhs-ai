@@ -316,7 +316,9 @@ impl Mounted {
             }
             Control::Group(group) => Widget::Group(groups::widget(group.alert)),
             Control::Button { range, .. } => {
-                let button = if control.toggled().is_some() {
+                let button = if control.is_checkbox() {
+                    gtk::CheckButton::new().upcast::<gtk::Button>()
+                } else if control.toggled().is_some() {
                     gtk::ToggleButton::new().upcast::<gtk::Button>()
                 } else {
                     gtk::Button::new()
@@ -518,6 +520,7 @@ impl Mounted {
             (Widget::Canvas(..), _) => matches!(control, Control::Canvas { drawing: None, .. }),
             (Widget::Button(v), Control::Button { .. }) => {
                 v.is::<gtk::ToggleButton>() == control.toggled().is_some()
+                    && v.is::<gtk::CheckButton>() == control.is_checkbox()
             }
             (Widget::Group(_), Control::Group(group)) => groups::same(self.responder(), group),
             _ => self.role == control.role(),

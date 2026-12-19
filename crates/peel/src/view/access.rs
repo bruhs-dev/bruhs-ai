@@ -50,6 +50,19 @@ impl<A> Control<A> {
         }
     }
 
+    /// Whether a toggle is a checkbox, like ARIA `role="checkbox"`, rather
+    /// than a pressed button.
+    pub fn is_checkbox(&self) -> bool {
+        matches!(
+            self,
+            Self::Button {
+                toggled: Some(_),
+                checkbox: true,
+                ..
+            }
+        )
+    }
+
     /// The semantics of a group node placed for a container.
     pub fn group(&self) -> Option<&AccessGroup> {
         match self {
@@ -62,12 +75,33 @@ impl<A> Control<A> {
 impl<A> View<A> {
     /// Make a button a toggle that reports whether it is pressed, like
     /// ARIA `aria-pressed`. Its title and action stay the same; the app
-    /// flips the state when the action arrives.
-    pub fn toggled(mut self, pressed: bool) -> Self {
-        let Kind::Leaf(_, Control::Button { toggled, .. }) = &mut self.kind else {
-            panic!("toggled requires a button")
+    /// flips the state when the action arrives. On Windows a titleless
+    /// button drawn over a painted surface (see [`Control::hit_label`])
+    /// stays an owner-drawn push button and reports no pressed state.
+    pub fn toggled(self, pressed: bool) -> Self {
+        self.toggle(pressed, false)
+    }
+
+    /// Make a button a checkbox that reports whether it is checked, like
+    /// ARIA `role="checkbox"` with `aria-checked`. Its title and action
+    /// stay the same; the app flips the state when the action arrives.
+    /// The same Windows exception as [`View::toggled`] applies.
+    pub fn checked(self, checked: bool) -> Self {
+        self.toggle(checked, true)
+    }
+
+    fn toggle(mut self, on: bool, as_checkbox: bool) -> Self {
+        let Kind::Leaf(
+            _,
+            Control::Button {
+                toggled, checkbox, ..
+            },
+        ) = &mut self.kind
+        else {
+            panic!("toggled and checked require a button")
         };
-        *toggled = Some(pressed);
+        *toggled = Some(on);
+        *checkbox = as_checkbox;
         self
     }
 

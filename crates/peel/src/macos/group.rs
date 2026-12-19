@@ -2,9 +2,12 @@ use super::host::Host;
 use super::Widget;
 use crate::{App, Control, Key};
 use objc2::{
-    define_class, msg_send, rc::Retained, runtime::AnyObject, DefinedClass, MainThreadOnly, Message,
+    define_class, msg_send,
+    rc::{Retained, Weak},
+    runtime::AnyObject,
+    DefinedClass, MainThreadOnly, Message,
 };
-use objc2_app_kit::{NSAccessibility, NSAccessibilityGroupRole, NSView};
+use objc2_app_kit::{NSAccessibility, NSAccessibilityGroupRole, NSCell, NSView};
 use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSString};
 use std::cell::RefCell;
 
@@ -16,7 +19,7 @@ define_class!(
     #[unsafe(super=NSView)]
     #[thread_kind=MainThreadOnly]
     #[name="PeelAccessibilityGroup"]
-    #[ivars=RefCell<Vec<Retained<NSView>>>]
+    #[ivars=RefCell<Members>]
     pub(super) struct Group;
 
     impl Group {
@@ -27,26 +30,46 @@ define_class!(
 
         #[unsafe(method_id(accessibilityChildren))]
         fn accessibility_children(&self) -> Option<Retained<NSArray>> {
-            let children: Vec<Retained<AnyObject>> = self
-                .ivars()
-                .borrow()
-                .iter()
-                .flat_map(|member| {
-                    if member.isAccessibilityElement() {
-                        let object: Retained<AnyObject> = member.clone().into();
-                        vec![object]
-                    } else {
-                        member
-                            .accessibilityChildren()
-                            .map(|children| children.to_vec())
-                            .unwrap_or_default()
-                    }
-                })
-                .collect();
+            let children = self.elements();
+            self.adopt(&children);
             Some(NSArray::from_retained_slice(&children))
         }
     }
 );
+
+#[derive(Default)]
+pub(super) struct Members {
+    views: Vec<Retained<NSView>>,
+    adopted: Vec<Weak<NSView>>,
+}
+
+impl Drop for Members {
+    fn drop(&mut self) {
+        for view in self.adopted.drain(..).filter_map(|view| view.load()) {
+            release(&view);
+        }
+    }
+}
+
+fn release(view: &NSView) {
+    // SAFETY: The views and window are live on the main thread.
+    let mut ancestor = unsafe { view.superview() };
+    while let Some(current) = ancestor.take() {
+        if current.isAccessibilityElement() {
+            ancestor = Some(current);
+            break;
+        }
+        // SAFETY: As above.
+        ancestor = unsafe { current.superview() };
+    }
+    let parent: Option<Retained<AnyObject>> = match ancestor {
+        Some(view) => Some(view.into()),
+        None => view.window().map(Into::into),
+    };
+    // SAFETY: AppKit accepts a view or window as an accessibility parent
+    // and holds it weakly.
+    unsafe { view.setAccessibilityParent(parent.as_deref()) };
+}
 
 impl Group {
     pub(super) fn make(mtm: MainThreadMarker, key: Key) -> Retained<Self> {
@@ -69,10 +92,74 @@ impl Group {
     fn set_members(&self, members: Vec<Retained<NSView>>) {
         let changed = {
             let current = self.ivars().borrow();
-            current.len() != members.len() || current.iter().zip(&members).any(|(a, b)| a != b)
+            current.views.len() != members.len()
+                || current.views.iter().zip(&members).any(|(a, b)| a != b)
         };
         if changed {
-            self.ivars().replace(members);
+            self.ivars().borrow_mut().views = members;
+            self.adopt(&self.elements());
+        }
+    }
+
+    pub(super) fn detach(&self) {
+        let adopted = {
+            let mut members = self.ivars().borrow_mut();
+            members.views.clear();
+            std::mem::take(&mut members.adopted)
+        };
+        for view in adopted.iter().filter_map(Weak::load) {
+            release(&view);
+        }
+    }
+
+    fn elements(&self) -> Vec<Retained<AnyObject>> {
+        self.ivars()
+            .borrow()
+            .views
+            .iter()
+            .flat_map(|member| {
+                if member.isAccessibilityElement() {
+                    let object: Retained<AnyObject> = member.clone().into();
+                    vec![object]
+                } else {
+                    member
+                        .accessibilityChildren()
+                        .map(|children| children.to_vec())
+                        .unwrap_or_default()
+                }
+            })
+            .collect()
+    }
+
+    fn adopt(&self, elements: &[Retained<AnyObject>]) {
+        let parent: &AnyObject = self.as_ref();
+        let mut views: Vec<Retained<NSView>> = Vec::new();
+        for element in elements {
+            let view = match element.downcast_ref::<NSCell>() {
+                // SAFETY: The cell belongs to a live control on the main thread.
+                Some(cell) => unsafe { cell.controlView() },
+                None => element.downcast_ref::<NSView>().map(Message::retain),
+            };
+            if let Some(view) = view.filter(|view| !views.contains(view)) {
+                views.push(view);
+            }
+        }
+        for view in &views {
+            let current = NSAccessibility::accessibilityParent(&**view);
+            if current.is_none_or(|current| !std::ptr::eq(&*current, parent)) {
+                // SAFETY: The group is a live NSView on the main thread, and
+                // AppKit holds an accessibility parent weakly.
+                unsafe { view.setAccessibilityParent(Some(parent)) };
+            }
+        }
+        let previous = std::mem::replace(
+            &mut self.ivars().borrow_mut().adopted,
+            views.iter().map(Weak::from_retained).collect(),
+        );
+        for old in previous.iter().filter_map(Weak::load) {
+            if !views.contains(&old) {
+                release(&old);
+            }
         }
     }
 
@@ -80,6 +167,8 @@ impl Group {
         let view = child
             .downcast_ref::<NSView>()
             .map(Message::retain)
+            // SAFETY: The cell belongs to a live control on the main thread.
+            .or_else(|| unsafe { child.downcast_ref::<NSCell>()?.controlView() })
             .or_else(|| {
                 // SAFETY: Every accessibility child answers accessibilityParent.
                 let parent: Option<Retained<AnyObject>> =
@@ -89,6 +178,7 @@ impl Group {
         view.is_some_and(|view| {
             self.ivars()
                 .borrow()
+                .views
                 .iter()
                 .any(|member| *member == view || view.isDescendantOf(member))
         })

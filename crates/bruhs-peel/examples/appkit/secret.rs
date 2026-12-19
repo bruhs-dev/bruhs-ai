@@ -132,6 +132,36 @@ fn focused(window: &NSWindow) -> Option<String> {
     None
 }
 
+fn grouped(window: &NSWindow, field: &NSTextField) {
+    let group = control(window, "secret-card");
+    assert_eq!(
+        NSAccessibility::accessibilityRole(&*group)
+            .expect("group role")
+            .to_string(),
+        "AXGroup"
+    );
+    let members = NSAccessibility::accessibilityChildren(&*group).expect("group members");
+    let group: &AnyObject = group.as_ref();
+    let cell = field.cell().expect("field cell");
+    let field: &AnyObject = field.as_ref();
+    let cell: &AnyObject = cell.as_ref();
+    assert!(
+        members
+            .iter()
+            .any(|member| std::ptr::eq(&*member, field) || std::ptr::eq(&*member, cell)),
+        "the credential field is a member of the card group"
+    );
+    for member in members.iter() {
+        let parent: Option<Retained<AnyObject>> =
+            // SAFETY: Every accessibility child answers accessibilityParent on the main thread.
+            unsafe { objc2::msg_send![&*member, accessibilityParent] };
+        assert!(
+            parent.is_some_and(|parent| std::ptr::eq(&*parent, group)),
+            "every card member reports the card group as its parent"
+        );
+    }
+}
+
 fn shown_value(field: &NSTextField) -> String {
     NSAccessibility::accessibilityValue(field)
         .and_then(|value| {
@@ -160,6 +190,7 @@ fn card(directory: PathBuf) {
         .stringValue()
         .to_string();
     assert_eq!(title, "Credential needed: Deploy token");
+    grouped(&window, &secure);
     let field_frame = secure.convertRect_toView(secure.bounds(), None);
     let editor = draft(&window);
     let editor = editor.convertRect_toView(editor.bounds(), None);
@@ -254,6 +285,7 @@ fn revealed(directory: PathBuf) {
         CANARY,
         "Show keeps the typed value"
     );
+    grouped(&window, &shown);
     assert!(window.makeFirstResponder(None));
     save_window(&window, &directory.join("turn-secret-shown.png"));
     press(&window, "secret-reveal");
@@ -268,6 +300,7 @@ fn hidden(directory: PathBuf) {
         CANARY,
         "Hide keeps the typed value"
     );
+    grouped(&window, &secure);
     assert!(
         !shown_value(&secure).contains(CANARY),
         "the masked value stays hidden from VoiceOver"

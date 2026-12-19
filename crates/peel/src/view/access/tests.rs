@@ -111,3 +111,73 @@ fn show_secret_changes_the_mask_without_carrying_the_value() {
     };
     assert!(value.is_empty());
 }
+
+#[test]
+fn a_checkbox_reports_its_state_apart_from_a_pressed_toggle() {
+    struct Options(bool);
+    impl App for Options {
+        type Action = ();
+        fn view(&self) -> crate::View<()> {
+            column([
+                button("include", "Include saved values", ()).checked(self.0),
+                button("pressed", "Keep full thread", ()).toggled(self.0),
+                button("plain", "Close", ()),
+            ])
+        }
+        fn update(&mut self, (): (), _: &mut Context<()>) {
+            self.0 = !self.0;
+        }
+    }
+    let mut ui = Session::new(Options(false), 300., 300.);
+    let include = ui.node("include").unwrap();
+    assert!(include.control.is_checkbox());
+    assert_eq!(include.control.toggled(), Some(false));
+    let before = include.presentation_revision;
+    assert!(!ui.node("pressed").unwrap().control.is_checkbox());
+    assert!(!ui.node("plain").unwrap().control.is_checkbox());
+    assert!(ui.input("include", crate::Input::Activate));
+    let include = ui.node("include").unwrap();
+    assert_eq!(include.control.toggled(), Some(true));
+    assert_ne!(include.presentation_revision, before);
+}
+
+#[test]
+fn a_row_dropped_on_a_list_inside_a_group_reaches_that_list() {
+    use crate::{list_box, Item, Key, RowPointer, Rows};
+    struct Board(Vec<(u64, Key)>);
+    impl App for Board {
+        type Action = (u64, Key);
+        fn view(&self) -> crate::View<(u64, Key)> {
+            row(["todo", "done"].map(|key| {
+                let rows = if key == "todo" {
+                    Rows::new([Item::new(7, "Review")]).unwrap()
+                } else {
+                    Rows::default()
+                };
+                column([list_box(key, key, rows, |id| (id, "open"))
+                    .on_row_drop("tasks", |id, to| (id, to))])
+                .padding(6)
+                .accessibility_group(
+                    if key == "todo" {
+                        "todo-group"
+                    } else {
+                        "done-group"
+                    },
+                    key,
+                )
+            }))
+        }
+        fn update(&mut self, action: (u64, Key), _: &mut Context<(u64, Key)>) {
+            self.0.push(action);
+        }
+    }
+    let mut ui = Session::new(Board(Vec::new()), 400., 200.);
+    let done = ui.node("done").unwrap().bounds;
+    let (x, y) = (done.x + 20., done.y + 20.);
+    assert_eq!(ui.node("done").unwrap().group, Some("done-group"));
+    assert!(ui.row_pointer(RowPointer::Press("todo", 7, 20., 20.)));
+    assert!(ui.row_pointer(RowPointer::Move(x, y)));
+    assert_eq!(ui.row_drop_target().map(|(key, _)| key), Some("done"));
+    assert!(ui.row_pointer(RowPointer::Release(x, y)));
+    assert_eq!(ui.model().0, [(7, "done")]);
+}

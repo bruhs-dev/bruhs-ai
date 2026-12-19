@@ -432,7 +432,7 @@ fn checkbox(
     let text_width = width - f64::from(2 + 2 * ROW_PADDING.0 + BOX + BOX_GAP);
     let lines = wrapped(description, text_width);
     let toggle = button(key, title, toggle)
-        .toggled(checked)
+        .checked(checked)
         .control_style(ControlStyle {
             text: strong,
             svg: Some(check_box(checked)),

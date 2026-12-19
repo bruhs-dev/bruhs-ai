@@ -47,17 +47,39 @@ pub(super) fn press(button: &gtk::Button, pressed: Option<bool>) {
 
 pub(in crate::linux) fn relate<A>(nodes: &[Node<A>], mounted: &HashMap<Key, Mounted>) {
     for node in nodes {
-        let Some(group) = node.group.and_then(|key| mounted.get(key)) else {
+        let Some(member) = mounted
+            .get(node.key)
+            .and_then(|m| m.responder().accessible())
+        else {
             continue;
         };
-        let (Some(member), Some(group)) = (
-            mounted
-                .get(node.key)
-                .and_then(|m| m.responder().accessible()),
-            group.responder().accessible(),
-        ) else {
-            continue;
-        };
-        atk::prelude::AtkObjectExt::add_relationship(&member, atk::RelationType::MemberOf, &group);
+        let group = node
+            .group
+            .and_then(|key| mounted.get(key))
+            .and_then(|group| group.responder().accessible());
+        let previous = atk::prelude::AtkObjectExt::ref_relation_set(&member)
+            .and_then(|set| {
+                atk::prelude::RelationSetExt::relation_by_type(&set, atk::RelationType::MemberOf)
+            })
+            .map(|relation| atk::prelude::RelationExt::target(&relation))
+            .unwrap_or_default();
+        for old in previous {
+            let peel_group =
+                [role(false), role(true)].contains(&atk::prelude::AtkObjectExt::role(&old));
+            if peel_group && group.as_ref() != Some(&old) {
+                atk::prelude::AtkObjectExt::remove_relationship(
+                    &member,
+                    atk::RelationType::MemberOf,
+                    &old,
+                );
+            }
+        }
+        if let Some(group) = group {
+            atk::prelude::AtkObjectExt::add_relationship(
+                &member,
+                atk::RelationType::MemberOf,
+                &group,
+            );
+        }
     }
 }

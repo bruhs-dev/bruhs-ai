@@ -329,6 +329,13 @@ fn context_menu(hwnd: HWND, location: LPARAM) -> bool {
     }
 }
 
+fn toggle_kind<A>(control: &Control<A>) -> Option<bool> {
+    control
+        .toggled()
+        .filter(|_| control.hit_label().is_none())
+        .map(|_| control.is_checkbox())
+}
+
 pub(super) struct Mounted {
     label_alignment: u32,
     pub hit_area: bool,
@@ -351,7 +358,7 @@ pub(super) struct Mounted {
     command: Option<edit::CommandHandler>,
     frame: Option<(Rect, f64, bool)>,
     secure: Option<u64>,
-    toggle: bool,
+    toggle: Option<bool>,
     revealed: bool,
 }
 
@@ -407,8 +414,12 @@ impl Mounted {
                 w!("BUTTON"),
                 if control.hit_label().is_some() {
                     BS_OWNERDRAW
-                } else if control.toggled().is_some() {
-                    BS_CHECKBOX | BS_PUSHLIKE
+                } else if let Some(checkbox) = toggle_kind(control) {
+                    if checkbox {
+                        BS_CHECKBOX
+                    } else {
+                        BS_CHECKBOX | BS_PUSHLIKE
+                    }
                 } else {
                     BS_PUSHBUTTON
                 },
@@ -511,7 +522,7 @@ impl Mounted {
             frame: None,
             presentation: None,
             secure: control.secure_clear(),
-            toggle: control.toggled().is_some() && control.hit_label().is_none(),
+            toggle: toggle_kind(control),
             revealed: false,
         };
         if matches!(control, Control::Group(_)) {
@@ -545,7 +556,7 @@ impl Mounted {
         }
         self.role == control.role()
             && self.secure.is_some() == control.is_secure()
-            && self.toggle == (control.toggled().is_some() && control.hit_label().is_none())
+            && self.toggle == toggle_kind(control)
             && self.hit_area == control.hit_label().is_some()
             && self.scrollbar == control.is_scrollbar()
             && self.range == matches!(control, Control::Button { range: Some(_), .. })
@@ -754,7 +765,8 @@ impl Mounted {
                         SetWindowLongW(hwnd, GWL_STYLE, next);
                     }
                     EnableWindow(hwnd, (*enabled).into());
-                    if let Some(pressed) = node.control.toggled().filter(|_| self.toggle) {
+                    if let Some(pressed) = node.control.toggled().filter(|_| self.toggle.is_some())
+                    {
                         let state = if pressed { BST_CHECKED } else { BST_UNCHECKED };
                         SendMessageW(hwnd, BM_SETCHECK, usize::try_from(state).unwrap_or(0), 0);
                     }

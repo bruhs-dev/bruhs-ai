@@ -121,6 +121,10 @@ fn keep_full(ui: &Session<Sidebar>) -> (String, bool) {
         panic!("keep full is a button")
     };
     let pressed = node.control.toggled().expect("a toggle button");
+    assert!(
+        !node.control.is_checkbox(),
+        "GPUI's Keep full thread is a pressed button"
+    );
     assert_eq!(
         style.accessory.is_some(),
         pressed,
