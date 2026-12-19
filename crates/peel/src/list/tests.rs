@@ -1,0 +1,135 @@
+use super::*;
+
+#[test]
+fn list_supplemental_text_stays_on_the_title_line() {
+    let item = Item::new(7, "Café").detail("Garden").trailing("5m");
+    assert_eq!(item.display_text("\n"), "Café, 5m\nGarden");
+    assert_eq!(item.display_text(", "), "Café, 5m, Garden");
+    let marked = item.clone().leading("☑");
+    assert_eq!(&*marked.label, "Café");
+    assert_eq!(marked.display_text("\n"), "☑  Café, 5m\nGarden");
+    assert_eq!(item.trailing("").display_text("\n"), "Café\nGarden");
+}
+
+#[test]
+fn list_status_survives_without_image_support() {
+    static PROJECT: SvgIcon = SvgIcon {
+        bytes: b"<svg/>",
+        alt: "",
+    };
+    static PIN: SvgIcon = SvgIcon {
+        bytes: b"<svg/>",
+        alt: "Pinned",
+    };
+    let row = Item::new(1, "Title")
+        .detail("Project")
+        .detail_icons(&PROJECT, Some(&PIN));
+    assert_eq!(row.display_text("\n"), "Title\nProject, Pinned");
+    assert_eq!(
+        row.detail_icons(&PROJECT, None).display_text("\n"),
+        "Title\nProject"
+    );
+}
+
+#[test]
+fn list_footer_follows_the_detail_in_text() {
+    static MARK: SvgIcon = SvgIcon {
+        bytes: b"<svg/>",
+        alt: "Claude",
+    };
+    let row = Item::new(1, "Title").detail("Project");
+    assert_eq!(
+        row.clone()
+            .footer("Sonnet 4.6", Some(&MARK))
+            .display_text("\n"),
+        "Title\nProject, Claude, Sonnet 4.6"
+    );
+    assert_eq!(
+        Item::new(2, "Title")
+            .footer("Sonnet", None)
+            .display_text("\n"),
+        "Title\nSonnet"
+    );
+    assert_eq!(
+        row.clone()
+            .footer("Sonnet 4.6", Some(&MARK))
+            .footer_lead("main")
+            .footer_max(138)
+            .display_text("\n"),
+        "Title\nProject, main, Claude, Sonnet 4.6"
+    );
+    let empty = row.footer("", Some(&MARK));
+    assert!(empty.footer.is_none() && empty.footer_icon.is_none());
+    assert_eq!(empty.detail_text().as_deref(), Some("Project"));
+}
+
+#[cfg(all(feature = "native", target_os = "macos"))]
+#[test]
+fn list_plain_checks_keep_the_outlined_selection_through_edits() {
+    let rows = Rows::new([Item::new(1, "a.rs").checked(false), Item::new(2, "b.rs")])
+        .expect("unique rows")
+        .with_cells(30, |item, _| crate::label("cell", item.label.as_ref()));
+    assert!(rows.fills_check_selection() && !rows.plain_checks());
+    let plain = rows.with_plain_checks();
+    assert!(!plain.fills_check_selection() && plain.plain_checks());
+    let edited = plain.map_items(|item| item.clone().leading("Changed"));
+    assert!(edited.plain_checks() && edited.excluding(0).plain_checks());
+    assert_eq!(edited.cell_height(), Some(30));
+}
+
+#[test]
+fn full_width_cells_survive_edits_and_later_templates() {
+    let rows = Rows::new([Item::new(1, "a"), Item::new(2, "b")])
+        .expect("unique rows")
+        .with_cells(30, |item, _| crate::label("cell", item.label.as_ref()));
+    assert!(!rows.full_width_cells());
+    let wide = rows.with_full_width_cells();
+    assert!(wide.full_width_cells());
+    let edited = wide.map_items(|item| item.clone().leading("Changed"));
+    assert!(edited.full_width_cells() && edited.excluding(0).full_width_cells());
+    let selected = edited.with_selection(SelectionStyle {
+        fill: crate::Rgb(1, 2, 3),
+        radius: 4,
+    });
+    assert!(selected.full_width_cells());
+    assert_eq!(selected.cell_height(), Some(30));
+}
+
+#[test]
+fn list_leading_band_stays_above_whichever_row_comes_first() {
+    let rows = Rows::new((1..=3).map(|id| Item::new(id, format!("Row {id}"))))
+        .expect("unique rows")
+        .with_variable_cells(
+            20,
+            |_| 20,
+            |item, _| crate::label("cell", item.label.as_ref()),
+        )
+        .with_headers(|item| if item.id == 2 { 6 } else { 0 })
+        .with_cards(CardStyle {
+            fill: crate::Rgb(0, 0, 0),
+            ring: crate::Rgb(0, 0, 0),
+            divider: crate::Rgb(0, 0, 0),
+            radius: 4,
+            max_width: 0,
+            margin: 0,
+        })
+        .with_leading(30)
+        .with_menu_mark(8, 16);
+    assert_eq!(rows.cell_height_at(0), Some(50));
+    assert_eq!(rows.header_height_at(0), 30);
+    assert_eq!(rows.cell_height_at(1), Some(20));
+    assert_eq!(rows.header_height_at(1), 6);
+    assert!(rows.card_at(0).is_some_and(|card| card.first));
+    let mut search = rows
+        .clone()
+        .searchable(str::to_lowercase, |item| item.label.to_string());
+    search.set_query("row 2");
+    let filtered = search.rows();
+    assert_eq!(filtered.items().len(), 1);
+    assert_eq!(filtered.cell_height_at(0), Some(50));
+    assert_eq!(filtered.header_height_at(0), 36);
+    let mapped = filtered.map_items(Item::clone);
+    assert_eq!(mapped.header_height_at(0), 36);
+    assert_eq!(mapped.menu_mark, Some((8, 16)));
+    assert!(!mapped.same_snapshot(&rows));
+}

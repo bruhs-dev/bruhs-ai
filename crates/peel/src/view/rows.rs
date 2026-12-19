@@ -1,0 +1,109 @@
+use super::{Control, Key, Kind, RowTransfer, View};
+impl<A> View<A> {
+    /// Deliver a command from an item's menu without selecting or opening it.
+    pub fn on_context_menu(mut self, action: fn(u64, Key) -> A) -> Self {
+        let Kind::Leaf(_, Control::List { context, .. }) = &mut self.kind else {
+            panic!("on_context_menu requires a list")
+        };
+        *context = Some(action);
+        self
+    }
+
+    /// Allow desktop row-title drags between lists in the same group.
+    /// The source receives its stable row ID and the destination list key.
+    pub fn on_row_drop(mut self, group: Key, action: fn(u64, Key) -> A) -> Self {
+        let Kind::Leaf(_, Control::List { transfer, .. }) = &mut self.kind else {
+            panic!("on_row_drop requires a list")
+        };
+        *transfer = Some(RowTransfer { group, action });
+        self
+    }
+
+    /// Include this background (e.g. an empty column or its heading) in
+    /// the named list's drop area. Uses window coordinates outside scroll areas.
+    pub fn drop_zone(mut self, list: Key) -> Self {
+        self.drop_list = Some(list);
+        self
+    }
+
+    /// Deliver the desired checked state for a stable row, separately
+    /// from activating its title. Space toggles the current row.
+    pub fn on_check(mut self, action: fn(u64, bool) -> A) -> Self {
+        let Kind::Leaf(_, Control::List { check, .. }) = &mut self.kind else {
+            panic!("on_check requires a list")
+        };
+        *check = Some(action);
+        self
+    }
+
+    /// Route Shift-Return or a shifted row activation to a different action.
+    pub fn on_extend(mut self, action: fn(u64) -> A) -> Self {
+        let Kind::Leaf(_, Control::List { extend, .. }) = &mut self.kind else {
+            panic!("on_extend requires a list")
+        };
+        *extend = Some(action);
+        self
+    }
+
+    /// Let navigation from a search field wrap at the ends of a menu.
+    pub fn wrap_navigation(mut self) -> Self {
+        let Kind::Leaf(_, Control::List { wrap, .. }) = &mut self.kind else {
+            panic!("wrap_navigation requires a list")
+        };
+        *wrap = true;
+        self
+    }
+
+    /// Leave the selection empty until a row is chosen. Useful when
+    /// several lists share one selection, as on a board. Keyboard navigation
+    /// still starts at the first row.
+    pub fn without_default_selection(mut self) -> Self {
+        let Kind::Leaf(_, Control::List { auto_select, .. }) = &mut self.kind else {
+            panic!("without_default_selection requires a list")
+        };
+        *auto_select = false;
+        self
+    }
+
+    /// Prefer this row when a list mounts without retained selection.
+    /// Explicit selections and keyboard navigation take precedence.
+    pub fn initial_selection(mut self, id: u64) -> Self {
+        let Kind::Leaf(_, Control::List { initial, .. }) = &mut self.kind else {
+            panic!("initial_selection requires a list")
+        };
+        *initial = Some(id);
+        self
+    }
+
+    /// On mount or replacement of the rows, select only the active item.
+    /// A filter that hides it leaves the list unselected. Navigation still
+    /// works and Return can open the first match.
+    pub fn active_row(mut self, id: u64) -> Self {
+        let Kind::Leaf(_, Control::List { active, .. }) = &mut self.kind else {
+            panic!("active_row requires a list")
+        };
+        *active = Some(id);
+        self
+    }
+
+    /// Temporarily reveal a row, for example a file-name match. Removing
+    /// the preview restores the user's selection. Direct row input wins.
+    /// While previewing, preserve surviving row IDs across list updates.
+    /// Pass None when the preview is inside the document instead.
+    pub fn preview_row(mut self, id: Option<u64>) -> Self {
+        let Kind::Leaf(
+            _,
+            Control::List {
+                preview,
+                retain_on_replace,
+                ..
+            },
+        ) = &mut self.kind
+        else {
+            panic!("preview_row requires a list")
+        };
+        *preview = id;
+        *retain_on_replace = true;
+        self
+    }
+}

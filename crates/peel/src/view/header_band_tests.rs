@@ -1,0 +1,84 @@
+use super::*;
+
+type Placed = Vec<(Key, Rect, Option<Key>)>;
+
+fn placed(scrolls: bool) -> (Placed, Vec<Background>, Rows) {
+    let rows = Rows::new([crate::Item::new(1, "Row")])
+        .expect("one row")
+        .with_variable_cells(20, |_| 20, |item, _| label("cell", item.label.as_ref()));
+    let header = row([label("search", "Search").height(30)]).background(crate::Rgb(1, 2, 3));
+    let view: View<()> = list_box("list", "List", rows, |_| ()).header_band(header, 30, scrolls);
+    let mut placed = Vec::new();
+    let mut backgrounds = Vec::new();
+    let mut list = None;
+    view.place(
+        Rect {
+            x: 10.,
+            y: 20.,
+            width: 200.,
+            height: 100.,
+        },
+        &mut backgrounds,
+        None,
+        Placement::default(),
+        &mut Vec::new(),
+        &mut |key, control, bounds, parent| {
+            if let Control::List { rows, .. } = control {
+                list = Some(rows);
+            }
+            placed.push((key, bounds, parent.header_of));
+        },
+    );
+    (placed, backgrounds, list.expect("list placed"))
+}
+
+#[test]
+fn a_fixed_header_band_sits_above_the_rows_and_a_scrolling_one_inside_them() {
+    let band = Rect {
+        x: 10.,
+        y: 20.,
+        width: 200.,
+        height: 30.,
+    };
+    let (fixed, fills, rows) = placed(false);
+    assert_eq!(
+        fixed.iter().map(|(key, _, _)| *key).collect::<Vec<_>>(),
+        ["search", "list"],
+        "the header precedes the list"
+    );
+    assert_eq!(fixed[0], ("search", band, None));
+    assert_eq!(
+        fixed[1],
+        (
+            "list",
+            Rect {
+                y: 50.,
+                height: 70.,
+                ..band
+            },
+            None
+        ),
+        "rows start below the band"
+    );
+    assert_eq!(rows.header_height_at(0), 0);
+    assert_eq!((fills[0].bounds, fills[0].header_of), (band, None));
+    let (scrolling, fills, rows) = placed(true);
+    assert_eq!(scrolling[0], ("search", band, Some("list")));
+    assert_eq!(
+        scrolling[1],
+        (
+            "list",
+            Rect {
+                height: 100.,
+                ..band
+            },
+            None
+        )
+    );
+    assert_eq!(
+        rows.header_height_at(0),
+        30,
+        "the first row reserves the band"
+    );
+    assert_eq!(fills[0].header_of, Some("list"), "the list paints the fill");
+}

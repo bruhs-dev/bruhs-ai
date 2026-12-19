@@ -1,0 +1,259 @@
+use super::{
+    scrollbar, Background, Control, Key, Kind, Placement, Rect, ScrollArea, View, WheelTarget,
+};
+impl<A> View<A> {
+    /// Height that lays out a column without scaling its children: vertical
+    /// padding, gaps and each child's fixed height, or for a flexible child
+    /// the larger of its flex basis and its own natural height. Rows and
+    /// leaves report their fixed height, or their vertical padding when it
+    /// is unset.
+    pub fn natural_height(&self) -> f64 {
+        if let Some(height) = self.height {
+            return height;
+        }
+        let padding = self.padding.1 * 2.;
+        let Kind::Stack {
+            horizontal: false,
+            children,
+        } = &self.kind
+        else {
+            return padding;
+        };
+        let gaps = u32::try_from(children.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        children
+            .iter()
+            .map(|child| {
+                child
+                    .height
+                    .unwrap_or_else(|| child.natural_height().max(f64::from(child.flex_basis)))
+            })
+            .sum::<f64>()
+            + self.gap * f64::from(gaps)
+            + padding
+    }
+
+    pub(crate) fn place(
+        self,
+        bounds: Rect,
+        backgrounds: &mut Vec<Background>,
+        mut areas: Option<&mut Vec<ScrollArea>>,
+        mut parent: Placement,
+        targets: &mut Vec<WheelTarget<A>>,
+        emit: &mut impl FnMut(Key, Control<A>, Rect, Placement),
+    ) {
+        let mut bounds = bounds;
+        let mut scroll = parent.scroll;
+        if let (Some((key, height, label)), Some(areas), None) =
+            (self.scroll, areas.as_deref_mut(), scroll)
+        {
+            assert!(
+                !areas.iter().any(|a| a.key == key),
+                "duplicate scroll area: {key}"
+            );
+            let content_height = bounds.height.max(height);
+            areas.push(ScrollArea {
+                key,
+                viewport: bounds,
+                content_height,
+                label,
+            });
+            scroll = Some(key);
+            bounds = Rect {
+                width: bounds.width,
+                height: content_height,
+                ..Default::default()
+            };
+        }
+        parent.scroll = scroll;
+        if let Some(color) = self.background {
+            parent.background = Some(color);
+            backgrounds.push(Background {
+                scroll,
+                bounds: bounds.inset(self.background_inset.into()),
+                color,
+                radius: self.radius,
+                drop_list: self.drop_list,
+                ring: None,
+                square: self.square,
+                header_of: parent.header_of,
+            });
+        }
+        let (x, y) = self.padding;
+        let area = if x == y {
+            bounds.inset(x)
+        } else {
+            let dx = x.min(bounds.width / 2.);
+            let dy = y.min(bounds.height / 2.);
+            Rect {
+                x: bounds.x + dx,
+                y: bounds.y + dy,
+                width: bounds.width - dx * 2.,
+                height: bounds.height - dy * 2.,
+            }
+        };
+        if let Kind::Viewport(viewport) = self.kind {
+            let limit = (viewport.height - area.height).max(0.);
+            let mut offset = viewport.offset.clamp(0., limit);
+            if let Some(range) = viewport.reveal {
+                offset = offset
+                    .max(range.end - area.height)
+                    .min(range.start)
+                    .clamp(0., limit);
+            }
+            let mut clip_width = area.width;
+            if scroll.is_none() {
+                let mut target = WheelTarget {
+                    bar: None,
+                    bounds: area,
+                    limit,
+                    offset,
+                    change: viewport.change,
+                    drop_targets: viewport.drop_targets,
+                };
+                if let Some(style) = viewport.scrollbar {
+                    target.bar = scrollbar::Bar::layout(style, &target, backgrounds, emit);
+                    clip_width = target.content_bounds().width;
+                }
+                targets.push(target);
+            }
+            let visible = Rect {
+                x: 0.,
+                y: offset,
+                width: area.width,
+                height: area.height.min(viewport.height),
+            };
+            for (rect, child) in (viewport.content)(visible) {
+                let x = rect.x.max(0.);
+                let y = rect.y.max(offset);
+                let width = (rect.x + rect.width).min(clip_width) - x;
+                let height = (rect.y + rect.height).min(offset + visible.height) - y;
+                if width > 0. && height > 0. {
+                    let frame = Rect {
+                        x: area.x + x,
+                        y: area.y + y - offset,
+                        width,
+                        height,
+                    };
+                    child.place(
+                        frame,
+                        backgrounds,
+                        areas.as_deref_mut(),
+                        parent,
+                        targets,
+                        emit,
+                    );
+                }
+            }
+            return;
+        }
+        let Kind::Stack {
+            horizontal,
+            children,
+        } = self.kind
+        else {
+            if let Kind::Leaf(key, control) = self.kind {
+                let mut area = area;
+                if let Some((header, scrolls)) = self.header {
+                    let height = header.height.unwrap_or_default().min(area.height);
+                    header.place(
+                        Rect { height, ..area },
+                        backgrounds,
+                        areas.as_deref_mut(),
+                        Placement {
+                            header_of: scrolls.then_some(key),
+                            ..parent
+                        },
+                        targets,
+                        emit,
+                    );
+                    if !scrolls {
+                        area = Rect {
+                            y: area.y + height,
+                            height: area.height - height,
+                            ..area
+                        };
+                    }
+                }
+                let hit = if matches!(control, Control::Divider { .. }) {
+                    Rect {
+                        x: area.x - 4.,
+                        width: area.width + 8.,
+                        ..area
+                    }
+                } else {
+                    area
+                };
+                emit(key, control, hit, parent);
+            }
+            return;
+        };
+        let extent = if horizontal { area.width } else { area.height };
+        let main = |child: &View<A>| {
+            if horizontal {
+                child.width
+            } else {
+                child.height
+            }
+        };
+        let gaps = children.len().saturating_sub(1);
+        let gap_count = f64::from(u32::try_from(gaps).expect("control count exceeds u32"));
+        let gap = self.gap.min(extent / gap_count.max(1.0_f64));
+        let available = (extent - gap * gap_count).max(0.);
+        let mut reserved = 0.;
+        let mut flexible = 0.0_f64;
+        for child in &children {
+            if let Some(size) = main(child) {
+                reserved += size;
+            } else {
+                reserved += f64::from(child.flex_basis);
+                flexible += 1.;
+            }
+        }
+        let scale = if reserved > available {
+            available / reserved
+        } else {
+            1.
+        };
+        let share = (available - reserved).max(0.) / flexible.max(1.);
+        let mut cursor = 0.;
+        for child in children {
+            let size = main(&child).map_or_else(
+                || f64::from(child.flex_basis) * scale + share,
+                |n| n * scale,
+            );
+            let mut frame = if horizontal {
+                Rect {
+                    x: area.x + cursor,
+                    width: size,
+                    height: child.height.unwrap_or(area.height).min(area.height),
+                    ..area
+                }
+            } else {
+                Rect {
+                    y: area.y + cursor,
+                    height: size,
+                    width: child.width.unwrap_or(area.width).min(area.width),
+                    ..area
+                }
+            };
+            if !horizontal && child.flush_right && child.width.is_none() {
+                frame.width = (bounds.x + bounds.width - frame.x).max(0.);
+            } else if self.center_items {
+                if horizontal {
+                    frame.y += (area.height - frame.height) * 0.5;
+                } else {
+                    frame.x += (area.width - frame.width) * 0.5;
+                }
+            }
+            child.place(
+                frame,
+                backgrounds,
+                areas.as_deref_mut(),
+                parent,
+                targets,
+                emit,
+            );
+            cursor += size + gap;
+        }
+    }
+}

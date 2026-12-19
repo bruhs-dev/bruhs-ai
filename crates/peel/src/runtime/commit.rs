@@ -1,0 +1,190 @@
+use super::{App, Control, Node, Session};
+
+impl<M: App> Session<M> {
+    pub(super) fn commit(&mut self) {
+        self.model.prepare_view(self.bounds);
+        let mut selections = std::mem::take(&mut self.context.selections);
+        for key in std::mem::take(&mut self.context.kept) {
+            if let Some(id) = self.node(key).and_then(|node| node.retained) {
+                selections.entry(key).or_insert((id, true));
+            }
+        }
+        let dialog = self.model.dialog(self.bounds);
+        if self.dialog.is_some() != dialog.is_some() {
+            if dialog.is_some() {
+                self.covered_selections.extend(
+                    self.nodes
+                        .iter()
+                        .filter_map(|n| n.retained.map(|id| (n.key, id))),
+                );
+            } else {
+                for (key, id) in self.covered_selections.drain() {
+                    selections.entry(key).or_insert((id, false));
+                }
+            }
+            self.nodes.clear();
+            self.positions.clear();
+        }
+        let (view, bounds) = if let Some(dialog) = dialog {
+            self.dialog = Some((dialog.bounds, dialog.dismiss));
+            (dialog.body, dialog.bounds)
+        } else {
+            self.dialog = None;
+            (self.model.view_for(self.bounds), self.bounds)
+        };
+        let mut next = std::mem::take(&mut self.spare_nodes);
+        next.reserve(self.nodes.len());
+        let mut backgrounds = std::mem::take(&mut self.backgrounds);
+        backgrounds.clear();
+        let mut scrolls = self.scrolls.take();
+        if let Some(areas) = scrolls.as_mut() {
+            areas.clear();
+        }
+        let mut viewports = std::mem::take(&mut self.viewports);
+        viewports.clear();
+        let mut checks = None;
+        view.place(
+            bounds,
+            &mut backgrounds,
+            scrolls.as_mut(),
+            Default::default(),
+            &mut viewports,
+            &mut |key, mut control, bounds, parent| {
+                let scroll = parent.scroll;
+                let header_of = parent.header_of;
+                self.input_styles.apply(&mut control, parent.background, &self.model);
+                if let Control::List { rows, transfer, .. } = &mut control {
+                    rows.inherit_checks(transfer.is_some(), || *checks.get_or_insert_with(|| {
+                        self.model.theme().and_then(|theme| theme.checks)
+                    }));
+                }
+                let mut preserve_scroll = false;
+                let mut preview_id = None;
+                let retained = if let Control::List {
+                    preview,
+                    retain_on_replace,
+                    rows,
+                    initial,
+                    auto_select,
+                    active,
+                    ..
+                } = &control
+                {
+                    let current = self.node(key);
+                    let same_rows = matches!(
+                        current.map(|n| &n.control),
+                        Some(Control::List { rows: old, .. }) if old.same_snapshot(rows)
+                    );
+                    let choice = selections.get(key);
+                    let unmoved = |id: u64| match current.map(|n| &n.control) {
+                        Some(Control::List { rows: old, .. }) => {
+                            same_rows || old.position(id) == rows.position(id)
+                        }
+                        _ => false,
+                    };
+                    preserve_scroll = choice.is_some_and(|&(id, keep)| {
+                        keep && rows.position(id).is_some() && unmoved(id)
+                    });
+                    let explicit = choice.map(|&(id, _)| id);
+                    let retained = current.and_then(|node| node.retained);
+                    let visible = |id: &u64| rows.position(*id).is_some();
+                    if let Some(id) = preview.filter(visible) {
+                        let overridden = same_rows && current.is_some_and(|old| {
+                            matches!(&old.control, Control::List { preview: Some(previous), .. } if *previous == id)
+                                && old.selected != Some(id)
+                        });
+                        if !overridden && explicit.is_none() {
+                            preview_id = Some(id);
+                        }
+                    }
+                    if let Some(id) = active {
+                        let prior = if same_rows {
+                            retained
+                        } else if *retain_on_replace {
+                            retained.filter(visible)
+                        } else {
+                            None
+                        };
+                        explicit.or(prior).or(Some(*id))
+                            .filter(visible)
+                    } else {
+                        explicit
+                            .or(retained)
+                            .filter(visible)
+                            .or_else(|| initial.filter(visible))
+                            .or_else(|| rows.items().first().filter(|_| *auto_select).map(|row| row.id))
+                    }
+                } else {
+                    None
+                };
+                let presentation_revision = self.nodes.get(next.len())
+                    .filter(|n| n.key == key)
+                    .or_else(|| self.node(key))
+                    .filter(|n| control.same_presentation(&n.control))
+                    .map_or(self.revision + 1, |n| n.presentation_revision);
+                next.push(Node {
+                    presentation_revision,
+                    scroll,
+                    header_of,
+                    key,
+                    control,
+                    bounds,
+                    selected: preview_id.or(retained),
+                    retained,
+                    preserve_scroll,
+                });
+            },
+        );
+        self.input_styles.finish();
+        let areas = scrolls.as_deref().unwrap_or_default();
+        self.scroll_offsets.retain(|key, offset| {
+            let Some(area) = areas.iter().find(|area| area.key == *key) else {
+                return false;
+            };
+            *offset = offset.min((area.content_height - area.viewport.height).max(0.));
+            true
+        });
+        self.scrolls = scrolls;
+        self.viewports = viewports;
+        self.backgrounds = backgrounds;
+        if next.len() != self.nodes.len()
+            || !next.iter().zip(&self.nodes).all(|(a, b)| a.key == b.key)
+        {
+            self.positions.clear();
+            if next.len() <= 8 {
+                for (i, node) in next.iter().enumerate() {
+                    let key = node.key;
+                    assert!(
+                        !next[..i].iter().any(|n| n.key == key),
+                        "duplicate Peel control key: {key}"
+                    );
+                }
+            } else {
+                self.positions.reserve(next.len());
+                for (i, node) in next.iter().enumerate() {
+                    let key = node.key;
+                    assert!(
+                        self.positions.insert(key, i).is_none(),
+                        "duplicate Peel control key: {key}"
+                    );
+                }
+            }
+        }
+        std::mem::swap(&mut self.nodes, &mut next);
+        if self.dialog.is_some()
+            && self
+                .context
+                .focus
+                .is_some_and(|key| self.node(key).is_none())
+        {
+            self.context.focus = None;
+        }
+        next.clear();
+        if next.capacity() <= self.nodes.len().saturating_mul(4).max(32) {
+            self.spare_nodes = next;
+        }
+        self.validate_drag();
+        self.validate_range();
+        self.revision += 1;
+    }
+}
