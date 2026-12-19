@@ -351,6 +351,8 @@ pub(super) struct Mounted {
     command: Option<edit::CommandHandler>,
     frame: Option<(Rect, f64, bool)>,
     secure: Option<u64>,
+    toggle: bool,
+    revealed: bool,
 }
 
 impl Drop for Mounted {
@@ -400,10 +402,13 @@ impl Mounted {
                 let style = SS_NOPREFIX | label_alignment;
                 (w!("STATIC"), i32::try_from(style).expect("label style"), 0)
             }
+            Control::Group(_) => (w!("BUTTON"), BS_GROUPBOX, 0),
             Control::Button { range, .. } => (
                 w!("BUTTON"),
                 if control.hit_label().is_some() {
                     BS_OWNERDRAW
+                } else if control.toggled().is_some() {
+                    BS_CHECKBOX | BS_PUSHLIKE
                 } else {
                     BS_PUSHBUTTON
                 },
@@ -447,7 +452,10 @@ impl Mounted {
         let mut flags = WS_CHILD | WS_VISIBLE | u32::try_from(bits).expect("control style");
         if !matches!(
             control,
-            Control::Divider { .. } | Control::Canvas { drawing: None, .. } | Control::Label { .. }
+            Control::Divider { .. }
+                | Control::Canvas { drawing: None, .. }
+                | Control::Label { .. }
+                | Control::Group(_)
         ) {
             flags |= WS_TABSTOP;
         }
@@ -503,7 +511,19 @@ impl Mounted {
             frame: None,
             presentation: None,
             secure: control.secure_clear(),
+            toggle: control.toggled().is_some() && control.hit_label().is_none(),
+            revealed: false,
         };
+        if matches!(control, Control::Group(_)) {
+            // SAFETY: The region is new and the window takes ownership of it.
+            unsafe {
+                windows_sys::Win32::Graphics::Gdi::SetWindowRgn(
+                    hwnd,
+                    windows_sys::Win32::Graphics::Gdi::CreateRectRgn(0, 0, 0, 0),
+                    0,
+                );
+            }
+        }
         // SAFETY: The subclass has static lifetime and its context is an integer.
         unsafe {
             if sub != 0 && SetWindowSubclass(hwnd, Some(subclass), 1, sub) == 0 {
@@ -525,6 +545,7 @@ impl Mounted {
         }
         self.role == control.role()
             && self.secure.is_some() == control.is_secure()
+            && self.toggle == (control.toggled().is_some() && control.hit_label().is_none())
             && self.hit_area == control.hit_label().is_some()
             && self.scrollbar == control.is_scrollbar()
             && self.range == matches!(control, Control::Button { range: Some(_), .. })
@@ -712,6 +733,7 @@ impl Mounted {
                 }
             }
             Control::Label { text, .. } => set(text),
+            Control::Group(group) => set(&group.name),
             Control::Button {
                 title,
                 enabled,
@@ -732,6 +754,10 @@ impl Mounted {
                         SetWindowLongW(hwnd, GWL_STYLE, next);
                     }
                     EnableWindow(hwnd, (*enabled).into());
+                    if let Some(pressed) = node.control.toggled().filter(|_| self.toggle) {
+                        let state = if pressed { BST_CHECKED } else { BST_UNCHECKED };
+                        SendMessageW(hwnd, BM_SETCHECK, usize::try_from(state).unwrap_or(0), 0);
+                    }
                     if self.hit_area {
                         InvalidateRect(hwnd, null(), 0);
                     }
@@ -745,6 +771,11 @@ impl Mounted {
                 if let Some(clear) = node.control.secure_clear() {
                     if self.secure.replace(clear) != Some(clear) {
                         secure::clear(hwnd);
+                    }
+                    let shown = node.control.secure_shown();
+                    if self.revealed != shown {
+                        self.revealed = shown;
+                        secure::reveal(hwnd, shown);
                     }
                 } else {
                     set(value);

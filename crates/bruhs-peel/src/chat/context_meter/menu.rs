@@ -274,13 +274,16 @@ impl Sidebar {
         if live.context.offer(thread, live.working(thread.key)) {
             let full = live.context.keeps_full(thread.key);
             let effect = if full { KEEPS } else { SUMMARIZES };
-            items.push(menu_button(
-                "context-keep-full",
-                KEEP_FULL,
-                format!("{KEEP_FULL}, {}, {effect}", if full { "on" } else { "off" }),
-                Event::KeepFull,
-                full,
-            ));
+            items.push(
+                menu_button(
+                    "context-keep-full",
+                    KEEP_FULL,
+                    format!("{KEEP_FULL}, {effect}"),
+                    Event::KeepFull,
+                    full,
+                )
+                .toggled(full),
+            );
             height += ROW;
         }
         let count = u16::try_from(items.len()).unwrap_or(u16::MAX);

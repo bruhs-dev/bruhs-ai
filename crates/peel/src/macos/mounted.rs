@@ -21,6 +21,7 @@ pub(super) enum Widget {
         std::cell::RefCell<Option<Rc<crate::ControlStyle>>>,
     ),
     List(Retained<NSScrollView>, Retained<NSTableView>),
+    Group(Retained<super::group::Group>),
 }
 
 pub(super) fn framed_field<A>(control: &Control<A>) -> bool {
@@ -100,6 +101,7 @@ impl Mounted {
                 Widget::Web(session.clone())
             }
             Role::Divider => Widget::Divider(divider::Divider::make(mtm, key)),
+            Role::Group => Widget::Group(super::group::Group::make(mtm, key)),
             Role::Editor => Widget::Editor(editor::Editor::new(mtm, key, theme)),
             Role::Document => {
                 let doc = document::Document::new(mtm, scrollbars.is_some());
@@ -145,7 +147,11 @@ impl Mounted {
             Role::Field => {
                 let field = if let Some(clear) = control.secure_clear() {
                     target.ivars().secure.set(Some(clear));
-                    let field = Retained::into_super(NSSecureTextField::new(mtm));
+                    let field = if control.secure_shown() {
+                        NSTextField::textFieldWithString(&NSString::new(), mtm)
+                    } else {
+                        Retained::into_super(NSSecureTextField::new(mtm))
+                    };
                     if let Some(cell) = field.cell() {
                         cell.setAllowsUndo(false);
                     }
@@ -307,6 +313,7 @@ impl Mounted {
             Widget::Field(_, Some(frame), _) => frame,
             Widget::Field(v, None, _) | Widget::Label(v) => v,
             Widget::List(v, _) => v,
+            Widget::Group(v) => v,
         }
     }
     pub(super) fn responder(&self) -> &NSView {
@@ -429,6 +436,7 @@ impl Mounted {
                     ..
                 },
             ) => e.sync(&name, *document_id, value, *command, style.as_deref()),
+            (Widget::Group(view), Control::Group(group)) => view.sync(group),
             (Widget::Divider(view), Control::Divider { .. }) => {
                 view.setAccessibilityElement(true);
                 // SAFETY: AppKit declares this process-lifetime accessibility role.
@@ -541,15 +549,19 @@ impl Mounted {
                 },
             ) => {
                 widget.setRefusesFirstResponder(matches!(radio, Some((_, false))));
-                // SAFETY: AppKit owns the role constants and retains the numeric radio value.
+                // SAFETY: AppKit owns the role constants and retains the numeric radio or toggle value.
                 unsafe {
-                    widget.setAccessibilityRole(Some(if radio.is_some() {
-                        NSAccessibilityRadioButtonRole
-                    } else {
-                        NSAccessibilityButtonRole
+                    let toggled = node.control.toggled().filter(|_| radio.is_none());
+                    widget.setAccessibilityRole(Some(match (radio, toggled) {
+                        (Some(_), _) => NSAccessibilityRadioButtonRole,
+                        (None, Some(_)) => NSAccessibilityCheckBoxRole,
+                        (None, None) => NSAccessibilityButtonRole,
                     }));
+                    widget.setAccessibilitySubrole(toggled.map(|_| NSAccessibilityToggleSubrole));
                     let value = radio
-                        .map(|(_, selected)| objc2_foundation::NSNumber::numberWithBool(selected));
+                        .map(|(_, selected)| selected)
+                        .or(toggled)
+                        .map(objc2_foundation::NSNumber::numberWithBool);
                     widget.setAccessibilityValue(value.as_deref().map(|v| v.as_ref()));
                 }
                 let image = if let Some(bytes) = icon {

@@ -3,6 +3,7 @@ mod apple_text;
 mod cells;
 mod controls;
 mod editor;
+mod groups;
 mod style;
 
 use crate::{App, Completion, Input, Key, Session};
@@ -357,6 +358,7 @@ impl<M: App> Host<M> {
                 self.scrolls[key].scrollRectToVisible_animated(view.frame(), false);
             }
         }
+        groups::sync(self.ui.nodes(), &self.mounted, &self.scrolls, &root);
         if let Some((key, range)) = self.ui.take_editor_selection() {
             if let Some(control) = self.mounted.get(key) {
                 let view = control.view();

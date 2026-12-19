@@ -455,6 +455,7 @@ impl<M: App> Host<M> {
             });
             mount.sync(&self.layout, node);
         }
+        controls::relate_groups(self.session.nodes(), &self.mounted);
         if let Some((key, selection)) = self.session.take_editor_selection() {
             if let Some(control) = self.mounted.get(key) {
                 let view = control.responder();

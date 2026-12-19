@@ -303,6 +303,8 @@ pub struct Node<A> {
     /// The list whose scrolling header holds this control, laid out in
     /// window points over the list's leading band.
     pub header_of: Option<Key>,
+    /// The innermost accessibility group around this node, if any.
+    pub group: Option<Key>,
     pub key: Key,
     pub bounds: Rect,
     pub control: Control<A>,

@@ -1,4 +1,6 @@
-use super::mac::{control, draft, enter, find_control, save_window, schedule_driver, test_window};
+use super::mac::{
+    control, draft, enter, find_control, press, save_window, schedule_driver, test_window,
+};
 use bruhs_models::{
     ids::ThreadId,
     secrets::{SecretDecision, SecretOperation, SecretRequest},
@@ -14,8 +16,9 @@ use objc2_foundation::{NSObjectProtocol, NSRange, NSString};
 use std::{path::PathBuf, sync::Mutex, task::Poll};
 
 const CANARY: &str = "PRIVATE_APPKIT_SECRET_CANARY";
-const TAB_STOPS: [&str; 6] = [
+const TAB_STOPS: [&str; 7] = [
     "secret-value",
+    "secret-reveal",
     "secret-once",
     "secret-save",
     "secret-saved",
@@ -95,6 +98,16 @@ fn shown(window: &NSWindow) -> bool {
 
 fn closed(window: &NSWindow) -> bool {
     find_control(window, "secret-title").is_none()
+}
+
+fn masked(window: &NSWindow) -> bool {
+    find_control(window, "secret-value")
+        .is_some_and(|field| field.isKindOfClass(objc2::class!(NSSecureTextField)))
+}
+
+fn unmasked(window: &NSWindow) -> bool {
+    find_control(window, "secret-value")
+        .is_some_and(|field| !field.isKindOfClass(objc2::class!(NSSecureTextField)))
 }
 
 fn field(window: &NSWindow) -> Retained<NSTextField> {
@@ -229,6 +242,37 @@ fn card(directory: PathBuf) {
             .contains(CANARY),
         "field editor hides the value from VoiceOver"
     );
+    press(&window, "secret-reveal");
+    wait(0, unmasked, revealed, directory);
+}
+
+fn revealed(directory: PathBuf) {
+    let window = test_window();
+    let shown = field(&window);
+    assert_eq!(
+        shown.stringValue().to_string(),
+        CANARY,
+        "Show keeps the typed value"
+    );
+    assert!(window.makeFirstResponder(None));
+    save_window(&window, &directory.join("turn-secret-shown.png"));
+    press(&window, "secret-reveal");
+    wait(0, masked, hidden, directory);
+}
+
+fn hidden(directory: PathBuf) {
+    let window = test_window();
+    let secure = field(&window);
+    assert_eq!(
+        secure.stringValue().to_string(),
+        CANARY,
+        "Hide keeps the typed value"
+    );
+    assert!(
+        !shown_value(&secure).contains(CANARY),
+        "the masked value stays hidden from VoiceOver"
+    );
+    assert!(window.makeFirstResponder(Some(&secure)));
     enter(&window);
     wait(0, closed, answered, directory);
 }
@@ -245,8 +289,9 @@ fn answered(_: PathBuf) {
 }
 
 /// Open the private credential card, capture `turn-secret.png` in
-/// `directory`, check its native secure field and Tab order, then answer
-/// with Return.
+/// `directory`, check its native secure field and Tab order, show and hide
+/// the typed value (capturing `turn-secret-shown.png`), then answer with
+/// Return.
 pub fn run(directory: PathBuf) -> std::io::Result<()> {
     let mut once = Some(vec![
         Event::Text("I need the deploy token to publish.".into()),

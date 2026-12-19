@@ -24,6 +24,13 @@ define_class!(
         fn draw(&self, _: NSRect) {
             paint_fills(&self.ivars().borrow(), None);
         }
+
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<objc2_foundation::NSArray>> {
+            // SAFETY: NSView supplies its accessible subviews on the main thread.
+            let children: Option<Retained<objc2_foundation::NSArray>> = unsafe { msg_send![super(self), accessibilityChildren] };
+            children.map(super::group::collapse)
+        }
     }
 );
 
@@ -59,6 +66,10 @@ impl Area {
         }
         parent.addSubview_positioned_relativeTo(&scroll, NSWindowOrderingMode::Below, None);
         Self { scroll, page }
+    }
+
+    pub(super) fn view(&self) -> &NSView {
+        &self.scroll
     }
 
     pub(super) fn page(&self) -> &NSView {

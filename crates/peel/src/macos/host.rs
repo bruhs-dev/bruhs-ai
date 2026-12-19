@@ -577,6 +577,7 @@ impl<M: App> Host<M> {
             |m| m.view().removeFromSuperview(),
             |m| self.content.addSubview(m.view()),
         );
+        let mut carried = Vec::new();
         self.mounted.retain(|key, mounted| {
             let keep =
                 self.ui
@@ -594,10 +595,12 @@ impl<M: App> Host<M> {
                             mounted.role == Role::Canvas
                                 && matches!(widget, Widget::Drawing(_)) == drawing.is_some()
                         }
-                        (Widget::Field(_, wrapper, _), Control::Field { .. }) => {
+                        (Widget::Field(field, wrapper, _), Control::Field { .. }) => {
                             wrapper.is_some() == framed_field(&node.control)
                                 && mounted.target.ivars().secure.get().is_some()
                                     == node.control.is_secure()
+                                && super::reveal_field::masked(field)
+                                    == (node.control.is_secure() && !node.control.secure_shown())
                         }
                         (Widget::Editor(e), Control::Editor { document_id, .. }) => {
                             e.id.get() == Some(*document_id)
@@ -608,6 +611,12 @@ impl<M: App> Host<M> {
                         _ => node.control.role() == mounted.role,
                     });
             if !keep {
+                carried.extend(super::reveal_field::carry(
+                    key,
+                    mounted,
+                    &self.window,
+                    self.ui.node(key),
+                ));
                 mounted.unmount();
             }
             keep
@@ -719,6 +728,8 @@ impl<M: App> Host<M> {
                 self.window.makeFirstResponder(Some(control.responder()));
             }
         }
+        self.sync_groups();
+        super::reveal_field::restore(carried, &self.mounted, &self.window);
         let keys = self.key_views();
         for (i, v) in keys.iter().enumerate() {
             // SAFETY: Each responder is retained by its mounted control, which outlives this sync.

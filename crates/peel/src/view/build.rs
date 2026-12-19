@@ -46,6 +46,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         radius: 0,
         square: SquareEdges::default(),
         header: None,
+        group: None,
     }
 }
 
@@ -214,6 +215,7 @@ pub fn button<A>(key: Key, title: impl Into<Caption>, action: A) -> View<A> {
             access_key: None,
             focus_group: None,
             radio: None,
+            toggled: None,
             icon: None,
             action,
             enabled: true,

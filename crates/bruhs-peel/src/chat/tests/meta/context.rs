@@ -120,7 +120,22 @@ fn keep_full(ui: &Session<Sidebar>) -> (String, bool) {
     else {
         panic!("keep full is a button")
     };
-    (node.control.name().to_owned(), style.accessory.is_some())
+    let pressed = node.control.toggled().expect("a toggle button");
+    assert_eq!(
+        style.accessory.is_some(),
+        pressed,
+        "GPUI checks a kept thread"
+    );
+    let effect = if pressed {
+        "Your next send keeps the full thread."
+    } else {
+        "This thread's cache expired, so your next send summarizes it first."
+    };
+    assert_eq!(
+        node.control.accessibility_label(),
+        Some(format!("Keep full thread, {effect}").as_str())
+    );
+    (node.control.name().to_owned(), pressed)
 }
 
 #[test]

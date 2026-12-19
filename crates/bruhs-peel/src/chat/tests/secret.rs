@@ -436,6 +436,10 @@ fn account_card_approves_only_a_connected_account() {
         Some("Permissions: repo")
     );
     assert!(ui.node("secret-value").is_none());
+    assert_eq!(
+        name(&ui, "secret-card").as_deref(),
+        Some("Service connection request")
+    );
     press(&mut ui, "secret-connection");
     assert_eq!(decisions(&host), ["connection conn-1"]);
     answer(
@@ -446,6 +450,14 @@ fn account_card_approves_only_a_connected_account() {
     assert_eq!(
         name(&ui, "secret-error").as_deref(),
         Some("The account connection changed.")
+    );
+    assert!(
+        ui.node("secret-alert")
+            .unwrap()
+            .control
+            .group()
+            .unwrap()
+            .alert
     );
 
     let (ui, _log, _host) = opened(SecretRequest {
@@ -518,7 +530,15 @@ fn a_tall_credential_card_scrolls_inside_sixty_percent_of_the_window() {
         .iter()
         .find(|area| area.key == "secret-scroll")
         .expect("the card scrolls");
-    assert_eq!(area.label, "Private credential request");
+    assert!(area.label.is_empty(), "the group names the card");
+    let card = ui.node("secret-card").expect("the card's group");
+    assert_eq!(card.control.name(), "Private credential request");
+    assert_eq!(card.scroll, None);
+    let value = ui.node("secret-value").unwrap();
+    assert_eq!(
+        (value.scroll, value.group),
+        (Some("secret-scroll"), Some("secret-card"))
+    );
     assert!(area.viewport.height <= 240.5, "{area:?}");
     assert!(area.content_height > area.viewport.height, "{area:?}");
     assert!(ui.node("secret-value").is_some());
@@ -526,4 +546,59 @@ fn a_tall_credential_card_scrolls_inside_sixty_percent_of_the_window() {
     let ui = tall(1200., request("roomy"));
     assert!(ui.scroll_areas().iter().all(|a| a.key != "secret-scroll"));
     assert!(ui.node("secret-value").is_some());
+}
+
+#[test]
+fn the_card_is_one_named_group_and_its_error_an_alert() {
+    let (mut ui, _log, _host) = opened(request("one"));
+    let card = ui.node("secret-card").expect("the card's group");
+    assert_eq!(card.control.role(), peel::Role::Group);
+    assert_eq!(card.control.name(), "Private credential request");
+    assert!(!card.control.group().unwrap().alert);
+    for key in [
+        "secret-title",
+        "secret-value",
+        "secret-reveal",
+        "secret-once",
+    ] {
+        assert_eq!(ui.node(key).unwrap().group, Some("secret-card"), "{key}");
+    }
+    assert!(ui.node("secret-alert").is_none());
+    press(&mut ui, "secret-once");
+    let alert = ui.node("secret-alert").expect("the error is an alert");
+    assert!(alert.control.group().unwrap().alert);
+    assert_eq!(
+        alert.control.name(),
+        "Enter a credential to continue. Enter the credential again or decline."
+    );
+    assert_eq!(alert.group, Some("secret-card"));
+    assert_eq!(ui.node("secret-error").unwrap().group, Some("secret-alert"));
+}
+
+#[test]
+fn the_eye_shows_the_typed_credential_and_masks_it_again_on_a_decision() {
+    let (mut ui, _log, host) = opened(request("one"));
+    let reveal = |ui: &Session<Sidebar>| {
+        let node = ui.node("secret-reveal").expect("the eye button");
+        (
+            node.control.name().to_owned(),
+            node.control.accessibility_label().map(str::to_owned),
+            ui.node("secret-value").unwrap().control.secure_shown(),
+        )
+    };
+    assert_eq!(reveal(&ui), ("Show".into(), Some("Show".into()), false));
+    assert!(ui.input("secret-value", Input::Secret(SecretText::from(CANARY))));
+    let clear = ui.node("secret-value").unwrap().control.secure_clear();
+    press(&mut ui, "secret-reveal");
+    assert_eq!(reveal(&ui), ("Hide".into(), Some("Hide".into()), true));
+    let field = ui.node("secret-value").unwrap();
+    assert!(field.control.is_secure());
+    assert_eq!(field.control.secure_clear(), clear, "the typed value stays");
+    assert!(!shown(&ui).contains(CANARY));
+    press(&mut ui, "secret-reveal");
+    assert!(!reveal(&ui).2);
+    press(&mut ui, "secret-reveal");
+    press(&mut ui, "secret-once");
+    assert_eq!(decisions(&host), [format!("provide {CANARY} false")]);
+    assert!(!reveal(&ui).2, "GPUI masks the field after a decision");
 }

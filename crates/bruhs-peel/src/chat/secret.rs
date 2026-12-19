@@ -92,6 +92,7 @@ pub(crate) enum Choice {
 #[derive(Clone)]
 pub(crate) enum Command {
     Value(SecretText),
+    Reveal,
     Choose(Choice),
     Delivered {
         key: u64,
@@ -112,6 +113,7 @@ struct Card {
     value: SecretText,
     busy: bool,
     error: Option<String>,
+    shown: bool,
 }
 
 impl Slot {
@@ -126,9 +128,12 @@ impl Slot {
     }
 
     fn wipe(&mut self) {
-        if let Some(card) = self.card.as_mut().filter(|card| !card.value.is_empty()) {
-            card.value = SecretText::default();
-            self.clear = next_clear();
+        if let Some(card) = self.card.as_mut() {
+            card.shown = false;
+            if !card.value.is_empty() {
+                card.value = SecretText::default();
+                self.clear = next_clear();
+            }
         }
     }
 }
@@ -148,6 +153,7 @@ impl Conversation {
                     value: SecretText::default(),
                     busy: false,
                     error: None,
+                    shown: false,
                 });
                 self.secret.clear = next_clear();
             }
@@ -195,6 +201,15 @@ impl Sidebar {
                     Some(card) if card.busy => slot.clear = next_clear(),
                     Some(card) => card.value = value,
                     None => {}
+                }
+            }
+            Command::Reveal => {
+                if let Some(card) = live
+                    .conversations
+                    .get_mut(&current)
+                    .and_then(|c| c.secret.card.as_mut())
+                {
+                    card.shown = !card.shown;
                 }
             }
             Command::Choose(choice) => {
@@ -285,6 +300,7 @@ fn choose(key: u64, slot: &mut Slot, choice: Choice, cx: &mut Context<Action>) {
         Choice::Decline => SecretDecision::Decline,
     };
     card.value = SecretText::default();
+    card.shown = false;
     slot.clear = next_clear();
     card.busy = true;
     card.error = None;

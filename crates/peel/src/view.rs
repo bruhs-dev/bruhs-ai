@@ -1,6 +1,8 @@
 use crate::{ControlStyle, Rows, Scene, TextAction, TextSnapshot};
 use std::rc::Rc;
 
+mod access;
+pub use access::AccessGroup;
 mod build;
 mod editing;
 mod focus;
@@ -244,6 +246,7 @@ pub enum Control<A> {
         access_key: Option<(Key, char)>,
         focus_group: Option<Key>,
         radio: Option<(Key, bool)>,
+        toggled: Option<bool>,
         icon: Option<&'static [u8]>,
         action: A,
         enabled: bool,
@@ -291,6 +294,7 @@ pub enum Control<A> {
         edit_command: Option<Key>,
         wrap: bool,
     },
+    Group(Box<access::AccessGroup>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,6 +309,7 @@ pub enum Role {
     Editor,
     Field,
     List,
+    Group,
 }
 
 impl<A> Control<A> {
@@ -341,6 +346,7 @@ impl<A> Control<A> {
                     title,
                     enabled,
                     radio,
+                    toggled,
                     style,
                     icon,
                     ..
@@ -349,11 +355,14 @@ impl<A> Control<A> {
                     title: t,
                     enabled: e,
                     radio: r,
+                    toggled: p,
                     style: s,
                     icon: i,
                     ..
                 },
-            ) => enabled == e && radio == r && title == t && style == s && icon == i,
+            ) => {
+                enabled == e && radio == r && toggled == p && title == t && style == s && icon == i
+            }
             _ => false,
         }
     }
@@ -371,35 +380,6 @@ impl<A> Control<A> {
         }
     }
 
-    /// A titleless button over a painted surface still needs a name
-    /// for assistive technology and keyboard navigation.
-    pub fn hit_label(&self) -> Option<&str> {
-        match self {
-            Self::Button {
-                title,
-                style: Some(style),
-                ..
-            } if title.is_empty() => style
-                .accessibility_label
-                .as_deref()
-                .filter(|s| !s.is_empty()),
-            _ => None,
-        }
-    }
-
-    /// Explicit label for assistive technology, independent of the displayed text or placeholder.
-    pub fn accessibility_label(&self) -> Option<&str> {
-        let style = match self {
-            Self::Button { style, .. } | Self::Label { style, .. } => style.as_deref(),
-            Self::Field { style, .. } | Self::Editor { style, .. } => style.as_deref(),
-            _ => None,
-        }?;
-        style
-            .accessibility_label
-            .as_deref()
-            .filter(|label| !label.is_empty())
-    }
-
     pub fn name(&self) -> &str {
         match self {
             #[cfg(all(target_os = "macos", feature = "webview"))]
@@ -410,6 +390,7 @@ impl<A> Control<A> {
             Self::Label { text, .. } => text,
             Self::Button { title, .. } => title,
             Self::Editor { name, .. } | Self::Field { name, .. } | Self::List { name, .. } => name,
+            Self::Group(group) => &group.name,
         }
     }
 
@@ -425,6 +406,7 @@ impl<A> Control<A> {
             Self::Field { .. } => Role::Field,
             Self::Button { .. } => Role::Button,
             Self::List { .. } => Role::List,
+            Self::Group(_) => Role::Group,
         }
     }
 }
@@ -553,6 +535,7 @@ pub struct View<A> {
     radius: u16,
     square: SquareEdges,
     header: Option<(Box<View<A>>, bool)>,
+    group: Option<Box<(Key, access::AccessGroup)>>,
 }
 
 enum Kind<A> {
@@ -573,6 +556,7 @@ pub(crate) struct Placement {
     pub header_of: Option<Key>,
     pub focus: Option<u32>,
     pub zone: Option<u32>,
+    pub group: Option<Key>,
 }
 
 pub(crate) struct WheelTarget<A> {

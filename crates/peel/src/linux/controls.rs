@@ -1,7 +1,9 @@
+mod groups;
 mod list;
 
 use super::{send, style, Event};
 use crate::{edit, Control, Input, Key, Node, Rect, Role, Rows, Scene, Theme};
+pub(super) use groups::relate as relate_groups;
 use gtk::{gdk, glib, prelude::*};
 use list::{row_menu, List};
 use std::{
@@ -265,6 +267,7 @@ enum Widget {
     List(List),
     Drawing(gtk::DrawingArea, super::drawing::Layer),
     Canvas(gtk::DrawingArea, Rc<RefCell<Scene>>),
+    Group(gtk::Box),
 }
 
 pub(super) struct Mounted {
@@ -306,8 +309,13 @@ impl Mounted {
                 }
                 Widget::Label(label)
             }
+            Control::Group(group) => Widget::Group(groups::widget(group.alert)),
             Control::Button { range, .. } => {
-                let button = gtk::Button::new();
+                let button = if control.toggled().is_some() {
+                    gtk::ToggleButton::new().upcast::<gtk::Button>()
+                } else {
+                    gtk::Button::new()
+                };
                 if range.is_some() {
                     viewport_pointer(&button);
                 }
@@ -325,7 +333,7 @@ impl Mounted {
                     });
                 }
                 button.connect_clicked(move |button| {
-                    if button.parent().is_some() {
+                    if button.parent().is_some() && !groups::syncing() {
                         send(Event::Input(key, Input::Activate));
                     }
                 });
@@ -503,6 +511,10 @@ impl Mounted {
                 }
             ),
             (Widget::Canvas(..), _) => matches!(control, Control::Canvas { drawing: None, .. }),
+            (Widget::Button(v), Control::Button { .. }) => {
+                v.is::<gtk::ToggleButton>() == control.toggled().is_some()
+            }
+            (Widget::Group(_), Control::Group(group)) => groups::same(self.responder(), group),
             _ => self.role == control.role(),
         }
     }
@@ -547,6 +559,7 @@ impl Mounted {
             Widget::List(list) => list.table.upcast_ref(),
             Widget::Divider(v) => v.upcast_ref(),
             Widget::Drawing(v, _) | Widget::Canvas(v, _) => v.upcast_ref(),
+            Widget::Group(v) => v.upcast_ref(),
         }
     }
     pub fn view(&self) -> &gtk::Widget {
@@ -586,6 +599,7 @@ impl Mounted {
         }
         match (&mut self.widget, &node.control) {
             (Widget::Divider(_), Control::Divider { .. }) => {}
+            (Widget::Group(_), Control::Group(_)) => {}
             (Widget::Label(v), Control::Label { text, style, .. }) => {
                 let wrap = style.as_ref().is_some_and(|s| s.wrap_label);
                 v.set_line_wrap(wrap);
@@ -629,12 +643,17 @@ impl Mounted {
                     }
                 }
                 v.set_sensitive(*enabled);
+                groups::press(v, node.control.toggled());
             }
             (Widget::Field(v), Control::Field { name, value, .. }) => {
                 v.set_placeholder_text(Some(name));
                 if let Some(clear) = node.control.secure_clear() {
                     if self.secure.replace(clear) != Some(clear) {
                         v.set_text("");
+                    }
+                    let shown = node.control.secure_shown();
+                    if gtk::prelude::EntryExt::is_visible(v) != shown {
+                        v.set_visibility(shown);
                     }
                 } else if v.text().as_str() != value {
                     v.set_text(value);

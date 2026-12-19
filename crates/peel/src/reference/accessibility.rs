@@ -3,8 +3,9 @@ use objc2::{
     define_class, msg_send, rc::Retained, runtime::AnyObject, DefinedClass, MainThreadOnly,
 };
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityGroupRole,
-    NSAccessibilityRadioButtonRole, NSView,
+    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole,
+    NSAccessibilityElement, NSAccessibilityGroupRole, NSAccessibilityRadioButtonRole,
+    NSAccessibilityToggleSubrole, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use std::{
@@ -93,12 +94,17 @@ impl Button {
             // SAFETY: AppKit owns the roles. The optional selected value
             // is a retained NSNumber, which AppKit accepts for radio buttons.
             unsafe {
-                self.setAccessibilityRole(Some(if radio.is_some() {
-                    NSAccessibilityRadioButtonRole
-                } else {
-                    NSAccessibilityButtonRole
+                let toggled = node.control.toggled().filter(|_| radio.is_none());
+                self.setAccessibilityRole(Some(match (radio, toggled) {
+                    (Some(_), _) => NSAccessibilityRadioButtonRole,
+                    (None, Some(_)) => NSAccessibilityCheckBoxRole,
+                    (None, None) => NSAccessibilityButtonRole,
                 }));
-                let value = radio.map(|(_, on)| NSNumber::numberWithBool(on));
+                self.setAccessibilitySubrole(toggled.map(|_| NSAccessibilityToggleSubrole));
+                let value = radio
+                    .map(|(_, on)| on)
+                    .or(toggled)
+                    .map(NSNumber::numberWithBool);
                 self.setAccessibilityValue(value.as_deref().map(AsRef::as_ref));
             }
             action.active.set(*enabled);

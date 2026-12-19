@@ -7,11 +7,11 @@ use bruhs_models::{
 };
 use bruhs_ui::{
     controls::{ButtonStyle, Controls},
-    tokens,
+    icons, tokens,
 };
 use peel::{
-    column, document, label, row, secure_input, spacer, ControlStyle, Font, Rgb, TextBuffer,
-    TextStyle, View,
+    button, column, document, label, row, secure_input, spacer, ControlStyle, Font, Rgb,
+    TextBuffer, TextStyle, View,
 };
 
 const LINE: u16 = 19;
@@ -19,6 +19,8 @@ const ADVANCE: f64 = 7.75;
 const GAP: u16 = 8;
 const PADDING: u16 = 12;
 const CONTROL: u16 = 32;
+const REVEAL: u16 = 24;
+const REVEAL_ICON: u16 = 14;
 const OPERATION_MAX: u16 = 160;
 const SUBMITTING: &str = "Submitting privately…";
 const CREDENTIAL_NOTE: &str =
@@ -57,6 +59,62 @@ impl Paint {
 
     fn plain(&self, key: peel::Key, text: impl Into<String>, ink: Rgb) -> (View<Action>, u16) {
         self.text(key, text.into(), ink, self.regular.font)
+    }
+
+    fn alert(&self, text: String, ink: Rgb) -> (View<Action>, u16) {
+        let (view, height) = self.plain("secret-error", text.clone(), ink);
+        (
+            column([view]).alert("secret-alert", text).height(height),
+            height,
+        )
+    }
+
+    fn field(&self, slot: &Slot, card: &Card) -> (View<Action>, u16) {
+        let style = appearance::field_style(false, Some(self.fill));
+        let fill = style.fill.unwrap_or(self.fill);
+        let border = style.border.unwrap_or(fill);
+        let radius = style.radius;
+        let field = secure_input("secret-value", "Enter privately", slot.clear, |value| {
+            Action::Secret(Command::Value(value))
+        })
+        .show_secret(card.shown)
+        .on_submit(Action::Secret(Command::Choose(Choice::Once)))
+        .control_style(ControlStyle {
+            accessibility_label: Some("Credential".into()),
+            text_padding: Some((9, CONTROL / 2 - 1)),
+            border: None,
+            radius: 0,
+            ..style
+        })
+        .height(CONTROL - 2);
+        let (title, icon) = if card.shown {
+            ("Hide", icons::IconName::EyeOff.path())
+        } else {
+            ("Show", icons::EYE)
+        };
+        let reveal = button("secret-reveal", title, Action::Secret(Command::Reveal))
+            .control_style(ControlStyle {
+                svg: Some(appearance::tinted_icon(icon, self.muted)),
+                preserve_svg_color: true,
+                svg_size: Some(REVEAL_ICON),
+                icon_only: true,
+                radius: 4,
+                accessibility_label: Some(title.into()),
+                ..Default::default()
+            })
+            .width(REVEAL)
+            .height(REVEAL);
+        let view = column([row([field, reveal, column([]).width(4)])
+            .gap(4)
+            .center_items()
+            .background(fill)
+            .corner_radius(radius.saturating_sub(1))
+            .height(CONTROL - 2)])
+        .padding(1)
+        .background(border)
+        .corner_radius(radius)
+        .height(CONTROL);
+        (view, CONTROL)
     }
 
     fn operation(&self, card: &Card) -> (View<Action>, u16) {
@@ -209,21 +267,9 @@ fn credential(paint: &Paint, slot: &Slot, card: &Card) -> Vec<(View<Action>, u16
     }
     items.push(paint.operation(card));
     items.push(paint.plain("secret-note", CREDENTIAL_NOTE, paint.muted));
-    items.push((
-        secure_input("secret-value", "Enter privately", slot.clear, |value| {
-            Action::Secret(Command::Value(value))
-        })
-        .on_submit(Action::Secret(Command::Choose(Choice::Once)))
-        .control_style(ControlStyle {
-            accessibility_label: Some("Credential".into()),
-            text_padding: Some((10, CONTROL / 2)),
-            ..appearance::field_style(false, Some(paint.fill))
-        })
-        .height(CONTROL),
-        CONTROL,
-    ));
+    items.push(paint.field(slot, card));
     if let Some(error) = &card.error {
-        items.push(paint.plain("secret-error", shown_error(request, error), danger));
+        items.push(paint.alert(shown_error(request, error), danger));
     }
     let mut buttons = vec![
         choice(paint, card.busy, Choice::Once, "Use once"),
@@ -316,11 +362,7 @@ fn account(paint: &Paint, card: &Card, connection: &ServiceConnection) -> Vec<(V
     }
     items.push(paint.plain("secret-note", ACCOUNT_NOTE, paint.muted));
     if let Some(error) = &card.error {
-        items.push(paint.plain(
-            "secret-error",
-            shown_error(request, error),
-            appearance::danger_text(),
-        ));
+        items.push(paint.alert(shown_error(request, error), appearance::danger_text()));
     }
     let mut buttons = Vec::new();
     if connection.state == ConnectionState::Connected && connection.configured {
@@ -374,12 +416,13 @@ impl super::Live {
             .corner_radius(7)])
         .padding(1)
         .background(border)
-        .corner_radius(8);
+        .corner_radius(8)
+        .accessibility_group("secret-card", name);
         let most = most_height(window);
         if height <= most {
             return Some(card.height(height));
         }
-        Some(column([card.scroll_y("secret-scroll", height).scroll_label(name)]).height(most))
+        Some(column([card.scroll_y("secret-scroll", height)]).height(most))
     }
 }
 

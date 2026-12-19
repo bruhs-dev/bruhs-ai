@@ -1,10 +1,13 @@
 use windows_sys::Win32::{
     Foundation::HWND,
+    Graphics::Gdi::InvalidateRect,
     UI::{
-        Controls::EM_EMPTYUNDOBUFFER,
+        Controls::{EM_EMPTYUNDOBUFFER, EM_SETPASSWORDCHAR},
         WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetWindowTextW},
     },
 };
+
+const MASK: usize = 0x25CF;
 
 pub(super) fn read(hwnd: HWND) -> crate::SecretText {
     // SAFETY: Read our own live child into a buffer sized in UTF-16 units.
@@ -27,5 +30,14 @@ pub(super) fn clear(hwnd: HWND) {
     unsafe {
         SetWindowTextW(hwnd, empty.as_ptr());
         SendMessageW(hwnd, EM_EMPTYUNDOBUFFER, 0, 0);
+    }
+}
+
+pub(super) fn reveal(hwnd: HWND, shown: bool) {
+    // SAFETY: Our own live edit control takes a password character and
+    // repaints itself; no buffer crosses the call.
+    unsafe {
+        SendMessageW(hwnd, EM_SETPASSWORDCHAR, if shown { 0 } else { MASK }, 0);
+        InvalidateRect(hwnd, std::ptr::null(), 1);
     }
 }

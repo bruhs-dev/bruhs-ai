@@ -148,6 +148,7 @@ impl Renderer {
     ) -> bool {
         let bounds = BoxPx::from_rect(rect, scale);
         let (title, style, button, enabled, base) = match &node.control {
+            Control::Group(_) => return true,
             Control::Canvas {
                 scene,
                 drawing: None,

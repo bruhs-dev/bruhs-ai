@@ -33,7 +33,7 @@ impl<A> View<A> {
     }
 
     pub(crate) fn place(
-        self,
+        mut self,
         bounds: Rect,
         backgrounds: &mut Vec<Background>,
         mut areas: Option<&mut Vec<ScrollArea>>,
@@ -41,6 +41,10 @@ impl<A> View<A> {
         targets: &mut Vec<WheelTarget<A>>,
         emit: &mut impl FnMut(Key, Control<A>, Rect, Placement),
     ) {
+        if let Some((key, group)) = self.take_group() {
+            emit(key, group, bounds, parent);
+            parent.group = Some(key);
+        }
         let mut bounds = bounds;
         let mut scroll = parent.scroll;
         if let (Some((key, height, label)), Some(areas), None) =

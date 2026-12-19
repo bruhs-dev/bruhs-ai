@@ -75,9 +75,11 @@ pub enum FieldChange<A> {
     /// The field mirrors the view's value and reports each edit as text.
     Text(fn(String) -> A),
     /// The host owns the value. `clear` advances to empty the native field.
+    /// `shown` displays the typed text instead of the mask.
     Secret {
         clear: u64,
         change: fn(SecretText) -> A,
+        shown: bool,
     },
 }
 
@@ -104,6 +106,35 @@ impl<A> Control<A> {
             _ => None,
         }
     }
+
+    /// Whether a secure field shows its typed text instead of the mask.
+    pub fn secure_shown(&self) -> bool {
+        matches!(
+            self,
+            Self::Field {
+                change: FieldChange::Secret { shown: true, .. },
+                ..
+            }
+        )
+    }
+}
+
+impl<A> View<A> {
+    /// Show a secure input's typed text in place of its mask, as a reveal
+    /// button does. Hosts keep the typed value, caret and focus across the
+    /// change, and the field still reports edits only as [`SecretText`].
+    /// While masked the value stays out of accessibility.
+    pub fn show_secret(mut self, shown: bool) -> Self {
+        let Some(Control::Field {
+            change: FieldChange::Secret { shown: current, .. },
+            ..
+        }) = self.control_mut()
+        else {
+            panic!("show_secret requires a secure input")
+        };
+        *current = shown;
+        self
+    }
 }
 
 /// A masked single-line input. Its view carries no value. Advance `clear`
@@ -114,7 +145,15 @@ pub fn secure_input<A>(
     clear: u64,
     change: fn(SecretText) -> A,
 ) -> View<A> {
-    crate::view::secure_field(key, name.into(), FieldChange::Secret { clear, change })
+    crate::view::secure_field(
+        key,
+        name.into(),
+        FieldChange::Secret {
+            clear,
+            change,
+            shown: false,
+        },
+    )
 }
 
 #[cfg(test)]

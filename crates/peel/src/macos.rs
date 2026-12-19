@@ -11,12 +11,14 @@ mod drawing;
 #[cfg(feature = "reference-appkit")]
 mod drawn;
 mod editor;
+mod group;
 mod gutter;
 mod host;
 mod list;
 mod metal;
 mod mounted;
 mod reveal;
+mod reveal_field;
 mod rows;
 mod scrollbar;
 mod style;
@@ -370,7 +372,7 @@ define_class!(
         fn accessibility_children(&self) -> Option<Retained<NSArray>> {
             // SAFETY: NSView supplies its accessible subviews on the main thread.
             let children: Option<Retained<NSArray>> = unsafe { msg_send![super(self), accessibilityChildren] };
-            in_reading_order(&self.ivars().reading.borrow(), children)
+            in_reading_order(&self.ivars().reading.borrow(), children).map(group::collapse)
         }
 
         #[unsafe(method(drawRect:))]

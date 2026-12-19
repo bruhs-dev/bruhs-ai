@@ -54,6 +54,7 @@ impl<M: App> Session<M> {
                 let header_of = parent.header_of;
                 let focus_group = parent.focus;
                 let drop_zone = parent.zone;
+                let group = parent.group;
                 self.input_styles.apply(&mut control, parent.background, &self.model);
                 if let Control::List { rows, transfer, .. } = &mut control {
                     rows.inherit_checks(transfer.is_some(), || *checks.get_or_insert_with(|| {
@@ -128,6 +129,7 @@ impl<M: App> Session<M> {
                     presentation_revision,
                     scroll,
                     header_of,
+                    group,
                     key,
                     control,
                     bounds,

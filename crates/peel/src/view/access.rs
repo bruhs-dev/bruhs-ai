@@ -1,0 +1,110 @@
+use super::{Control, Key, Kind, View};
+
+/// A container's meaning for assistive technology. It draws nothing and
+/// never takes input or focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessGroup {
+    /// What assistive technology announces on entering the group.
+    pub name: String,
+    /// An important message whose contents are read when it appears,
+    /// like ARIA `role="alert"`, instead of a plain named group.
+    pub alert: bool,
+}
+
+impl<A> Control<A> {
+    /// A titleless button over a painted surface still needs a name
+    /// for assistive technology and keyboard navigation.
+    pub fn hit_label(&self) -> Option<&str> {
+        match self {
+            Self::Button {
+                title,
+                style: Some(style),
+                ..
+            } if title.is_empty() => style
+                .accessibility_label
+                .as_deref()
+                .filter(|s| !s.is_empty()),
+            _ => None,
+        }
+    }
+
+    /// Explicit label for assistive technology, independent of the displayed text or placeholder.
+    pub fn accessibility_label(&self) -> Option<&str> {
+        let style = match self {
+            Self::Button { style, .. } | Self::Label { style, .. } => style.as_deref(),
+            Self::Field { style, .. } | Self::Editor { style, .. } => style.as_deref(),
+            _ => None,
+        }?;
+        style
+            .accessibility_label
+            .as_deref()
+            .filter(|label| !label.is_empty())
+    }
+
+    /// A toggle button's pressed state, like ARIA `aria-pressed`. `None`
+    /// for an ordinary button.
+    pub fn toggled(&self) -> Option<bool> {
+        match self {
+            Self::Button { toggled, .. } => *toggled,
+            _ => None,
+        }
+    }
+
+    /// The semantics of a group node placed for a container.
+    pub fn group(&self) -> Option<&AccessGroup> {
+        match self {
+            Self::Group(group) => Some(group),
+            _ => None,
+        }
+    }
+}
+
+impl<A> View<A> {
+    /// Make a button a toggle that reports whether it is pressed, like
+    /// ARIA `aria-pressed`. Its title and action stay the same; the app
+    /// flips the state when the action arrives.
+    pub fn toggled(mut self, pressed: bool) -> Self {
+        let Kind::Leaf(_, Control::Button { toggled, .. }) = &mut self.kind else {
+            panic!("toggled requires a button")
+        };
+        *toggled = Some(pressed);
+        self
+    }
+
+    /// Present this container and everything inside it to assistive
+    /// technology as one group named `name`, like ARIA `role="group"` with
+    /// `aria-label`. `key` names the group's own node, which sits behind
+    /// the container's controls; its nodes report it as their group.
+    pub fn accessibility_group(self, key: Key, name: impl Into<String>) -> Self {
+        self.grouped(key, name.into(), false)
+    }
+
+    /// Present this container as an alert, like ARIA `role="alert"`: its
+    /// contents are an important message that assistive technology reads
+    /// as one. Hosts do not speak it on their own: announce it with
+    /// `Context::announce` when it first appears.
+    pub fn alert(self, key: Key, name: impl Into<String>) -> Self {
+        self.grouped(key, name.into(), true)
+    }
+
+    fn grouped(mut self, key: Key, name: String, alert: bool) -> Self {
+        self.group = Some(Box::new((key, AccessGroup { name, alert })));
+        self
+    }
+
+    pub(crate) fn control_mut(&mut self) -> Option<&mut Control<A>> {
+        match &mut self.kind {
+            Kind::Leaf(_, control) => Some(control),
+            _ => None,
+        }
+    }
+
+    pub(super) fn take_group(&mut self) -> Option<(Key, Control<A>)> {
+        self.group
+            .take()
+            .map(|group| (group.0, Control::Group(Box::new(group.1))))
+    }
+}
+
+#[cfg(test)]
+mod tests;
