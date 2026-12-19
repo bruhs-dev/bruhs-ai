@@ -1240,17 +1240,17 @@ fn sidebar_setup_retires_the_previous_projects_probe() {
     let count = checks.clone();
     let stale = Rc::new(RefCell::new(None));
     let old = stale.clone();
-    sidebar.live.as_mut().unwrap().account = Some(Account::new(move |project, op| {
+    sidebar.live.as_mut().unwrap().account = Some(Account::new(move |target, op| {
         assert_eq!(op, AccountOperation::Initial);
         count.set(count.get() + 1);
         let old = old.clone();
         poll_fn(move |cx| {
-            if project == Path::new("/first") {
+            if target.project == Path::new("/first") {
                 assert!(old.borrow().is_none(), "retired probe was polled again");
                 old.replace(Some(cx.waker().clone()));
                 Poll::Pending
             } else {
-                assert_eq!(project, Path::new("/second"));
+                assert_eq!(target.project, Path::new("/second"));
                 Poll::Ready(AccountStatus::Disabled)
             }
         })

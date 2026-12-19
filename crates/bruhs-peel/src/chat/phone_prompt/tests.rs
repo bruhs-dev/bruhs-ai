@@ -55,9 +55,10 @@ fn run(exercise: fn(&mut Sidebar, &mut Context<Action>)) -> (Session<Harness>, V
 fn phone_prompt_targets_background_thread_without_using_desktop_context() {
     let (mut session, log) = run(|app, cx| {
         let id = app.current.clone();
-        app.live.as_mut().unwrap().account = Some(Account::new(|_, _| std::future::pending()));
+        app.live.as_mut().unwrap().account =
+            Some(Account::new(|_, _| std::future::pending::<AccountStatus>()));
         app.check_account(cx);
-        app.setup_event(SetupEvent::Finished(AccountStatus::Ready), cx);
+        app.setup_event(SetupEvent::Finished(AccountStatus::Ready.into()), cx);
         let thread = app.threads.get_mut(&id).unwrap();
         thread.draft = "@private".into();
         let chip = ContextChip {
@@ -180,13 +181,14 @@ fn phone_rejects_pending_setup_and_undisclosed_parent_or_imported_context() {
     let (_, log) = run(|app, cx| {
         let id = app.current.clone();
         let key = app.threads[&id].key;
-        app.live.as_mut().unwrap().account = Some(Account::new(|_, _| std::future::pending()));
+        app.live.as_mut().unwrap().account =
+            Some(Account::new(|_, _| std::future::pending::<AccountStatus>()));
         app.check_account(cx);
         assert!(app.phone_prompt(&id, "pending", cx).is_err());
-        app.setup_event(SetupEvent::Finished(AccountStatus::Ready), cx);
+        app.setup_event(SetupEvent::Finished(AccountStatus::Ready.into()), cx);
         app.setup_event(SetupEvent::Start(AccountOperation::Recheck), cx);
         assert!(app.phone_prompt(&id, "checking", cx).is_err());
-        app.setup_event(SetupEvent::Finished(AccountStatus::Ready), cx);
+        app.setup_event(SetupEvent::Finished(AccountStatus::Ready.into()), cx);
         let thread = app.threads.get_mut(&id).unwrap();
         thread.reply.begin("Earlier".into(), Vec::new());
         thread.reply.finish(false, None);

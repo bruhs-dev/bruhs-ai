@@ -435,6 +435,7 @@ impl Sidebar {
                                 writer.switch_model(thread.key, &self.current, id, cx);
                             }
                             *selection = Selection::new(id.clone());
+                            cx.emit(crate::chat::account_model_changed());
                             selection.metadata = picker
                                 .catalog
                                 .as_ref()

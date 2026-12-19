@@ -21,6 +21,8 @@ use tokio::{
 
 #[path = "peel/about.rs"]
 mod about;
+#[path = "peel/account.rs"]
+mod account;
 #[path = "peel/boards.rs"]
 mod boards;
 #[path = "peel/code.rs"]
@@ -187,72 +189,6 @@ async fn open_browser(url: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-async fn check_account(
-    project: &Path,
-    provider: AgentProvider,
-    operation: chat::AccountOperation,
-) -> chat::AccountStatus {
-    use bruhs_core::agent_extensions::availability::ProviderAvailability;
-    use bruhs_desktop::auth::{self, DesktopAuthStatus, LoginTiming};
-    use bruhs_models::logic::cli_login::{CliSetup, CliSetupStep};
-    use chat::{AccountOperation as Op, AccountStatus as Status};
-
-    let enabled = match ProviderAvailability::load_for_project(project) {
-        Ok(state) => state.enabled(provider),
-        Err(_) => return Status::Needs(CliSetupStep::CheckFailed),
-    };
-    if !enabled {
-        return Status::Disabled;
-    }
-    if operation == Op::InstallGuide {
-        let Some(setup) = CliSetup::for_provider(provider) else {
-            return Status::Disabled;
-        };
-        return if open_browser(setup.install_guide).await {
-            Status::Needs(CliSetupStep::Install)
-        } else {
-            Status::GuideFailed
-        };
-    }
-    let status = match (provider, operation) {
-        (AgentProvider::Codex, Op::Login) => {
-            auth::run_codex_login_with("codex", LoginTiming::default()).await
-        }
-        (AgentProvider::Codex, _) => auth::fetch_codex_status_with("codex").await,
-        (AgentProvider::Claude, Op::Login) => auth::run_claude_login_and_fetch_status().await,
-        (AgentProvider::Claude, _) => auth::fetch_auth_status_with(auth::CLAUDE_PROGRAM).await,
-        _ => return Status::Disabled,
-    };
-    match status {
-        DesktopAuthStatus::SignedIn(_) => Status::Ready,
-        DesktopAuthStatus::SignedOut(info) => Status::Needs(info.step()),
-    }
-}
-
-fn account(runtime: Handle, provider: AgentProvider) -> chat::Account {
-    use bruhs_models::logic::cli_login::{CliSetupStep, CHECK_MIN_VISIBLE_MS};
-    use chat::{AccountOperation as Op, AccountStatus as Status};
-
-    chat::Account::new(move |project, operation| {
-        let runtime = runtime.clone();
-        async move {
-            let task = runtime.spawn(async move {
-                let check = check_account(&project, provider, operation);
-                if operation == Op::Recheck {
-                    let delay =
-                        tokio::time::sleep(std::time::Duration::from_millis(CHECK_MIN_VISIBLE_MS));
-                    tokio::join!(check, delay).0
-                } else {
-                    check.await
-                }
-            });
-            let _cancel = Cancel(task.abort_handle());
-            task.await
-                .unwrap_or(Status::Needs(CliSetupStep::CheckFailed))
-        }
-    })
-}
-
 fn file_store(prefs: bruhs_desktop::snapshots::Preferences) -> chat::FileStore {
     #[cfg(not(target_os = "macos"))]
     let _ = prefs;
@@ -316,7 +252,7 @@ fn desktop_with_preferences(
     let provider = model.provider();
     let mut tasks = HashMap::<String, JoinHandle<()>>::new();
     let metadata = runtime.clone();
-    let account = account(runtime.clone(), provider);
+    let account = account::account(runtime.clone());
     let data_dir = bruhs_os::BaseDirs::new()
         .ok_or_else(|| io::Error::other("No application data directory available"))?
         .data_dir()

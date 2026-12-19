@@ -383,3 +383,64 @@ fn provider_marks_take_one_muted_ink_and_keep_unfilled_shapes() {
         muted_mark(AgentProvider::Grok, Rgb(1, 2, 3))
     ));
 }
+
+#[test]
+fn providers_switching_off_a_runtime_rechecks_only_threads_on_it() {
+    use crate::chat::{Account, AccountStatus, AccountTarget};
+    let host = Arc::new(Host::default());
+    let mut sidebar = crate::chat::build(
+        "Example".into(),
+        None,
+        "codex/test".into(),
+        Box::new(|_| panic!("no turn")),
+    );
+    sidebar.models.initial = crate::model_picker::Selection::new("grok/grok-4".into());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    sidebar.live.as_mut().unwrap().account =
+        Some(Account::new(move |target: AccountTarget, operation| {
+            seen.lock().unwrap().push((target.provider, operation));
+            std::future::ready(AccountStatus::Ready)
+        }));
+    sidebar.dock.runtimes.host = Some(host);
+    let mut ui = Session::new(sidebar, 1280., 820.);
+    ui.poll_local(|| {});
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    ui.poll_local(|| {});
+    ui.dispatch(Action::Open(0));
+    let before = calls.lock().unwrap().len();
+    assert_eq!(before, 2);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    run(&mut ui);
+    assert!(ui.input("provider-select-grok", Input::Activate));
+    assert!(ui.input(SWITCH, Input::Check(0, false)));
+    run(&mut ui);
+    ui.poll_local(|| {});
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        before,
+        "a Codex thread is not rechecked for Grok"
+    );
+    assert!(ui.input("settings-close", Input::Activate));
+    ui.dispatch(Action::Open(1));
+    ui.poll_local(|| {});
+    assert_eq!(
+        calls.lock().unwrap().last(),
+        Some(&(AgentProvider::Grok, crate::chat::AccountOperation::Initial)),
+        "the Grok thread's old result was dropped"
+    );
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input(LINK, Input::Activate));
+    run(&mut ui);
+    assert!(ui.input("provider-select-grok", Input::Activate));
+    assert!(ui.input(SWITCH, Input::Check(0, true)));
+    run(&mut ui);
+    ui.poll_local(|| {});
+    assert_eq!(
+        calls.lock().unwrap().last(),
+        Some(&(AgentProvider::Grok, crate::chat::AccountOperation::Recheck))
+    );
+}

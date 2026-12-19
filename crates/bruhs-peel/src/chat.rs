@@ -43,8 +43,11 @@ mod working;
 #[cfg(test)]
 pub(crate) use working::work;
 pub(crate) mod slash;
-pub(crate) use setup::Event as SetupEvent;
-pub use setup::{Account, Operation as AccountOperation, Status as AccountStatus};
+pub(crate) use setup::{account_model_changed, Event as SetupEvent};
+pub use setup::{
+    Account, Checked as AccountCheck, Operation as AccountOperation, Status as AccountStatus,
+    Target as AccountTarget,
+};
 #[cfg(test)]
 mod tests;
 use bruhs_models::{
@@ -517,7 +520,7 @@ impl Live {
             && self
                 .account
                 .as_ref()
-                .is_none_or(|account| account.ready_for(thread.reply.project_path()))
+                .is_none_or(|account| account.ready_for(thread))
     }
 
     pub(crate) fn phone_state(&self, key: u64) -> (bool, usize) {
@@ -650,7 +653,11 @@ impl Live {
     }
 
     pub(super) fn can_send(&self, thread: &Thread) -> bool {
-        !self.missing_project(thread) && self.account.as_ref().is_none_or(Account::can_send)
+        !self.missing_project(thread)
+            && self
+                .account
+                .as_ref()
+                .is_none_or(|account| account.can_send(thread))
     }
 
     fn launch(

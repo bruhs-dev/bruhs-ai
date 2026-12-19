@@ -587,14 +587,14 @@ impl Sidebar {
         }
     }
 
-    fn live_provider(&self) -> Option<AgentProvider> {
-        self.live
-            .as_ref()
-            .map(|_| AgentProvider::for_model(&self.models.initial.id))
-    }
-
     fn recheck_account(&mut self, provider: AgentProvider, cx: &mut Context<Action>) {
-        if self.live_provider() == Some(provider) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if let Some(account) = live.account.as_mut() {
+            account.forget(provider);
+        }
+        if AgentProvider::for_model(&self.threads[&self.current].model.id) == provider {
             self.setup_event(
                 crate::chat::SetupEvent::Start(crate::chat::AccountOperation::Recheck),
                 cx,
@@ -622,16 +622,14 @@ impl Sidebar {
                 runtimes.checks.clone_from(&result.rows);
                 match &result.disabled {
                     Ok(disabled) => {
-                        let live = self
-                            .live
-                            .as_ref()
-                            .map(|_| AgentProvider::for_model(&self.models.initial.id));
-                        let changed = live.filter(|provider| {
-                            runtimes.disabled.contains(provider) != disabled.contains(provider)
-                        });
+                        let changed: Vec<_> = runtimes
+                            .disabled
+                            .symmetric_difference(disabled)
+                            .copied()
+                            .collect();
                         runtimes.disabled.clone_from(disabled);
                         runtimes.read_error = None;
-                        if let Some(provider) = changed {
+                        for provider in changed {
                             self.recheck_account(provider, cx);
                         }
                     }

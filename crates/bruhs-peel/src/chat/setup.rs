@@ -4,7 +4,7 @@ use bruhs_models::{
     logic::cli_login::{CliSetup, CliSetupStep, SetupNote},
 };
 use peel::{button, column, label, row, Context, ControlStyle, Rgb, View};
-use std::{future::Future, path::PathBuf, pin::Pin};
+use std::{collections::HashMap, future::Future, path::PathBuf, pin::Pin};
 
 fn wrapped_lines(text: &str, width: f64) -> u16 {
     let mut used = 0.;
@@ -39,19 +39,81 @@ pub enum Status {
     Needs(CliSetupStep),
 }
 
+/// A finished check. `command` is the exact terminal setup command the
+/// runtime reported, shown instead of its generic login command.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Checked {
+    pub status: Status,
+    pub command: Option<String>,
+}
+
+impl From<Status> for Checked {
+    fn from(status: Status) -> Self {
+        Self {
+            status,
+            command: None,
+        }
+    }
+}
+
+/// The runtime and folder a check is for. ACP checks also read the agent
+/// from the selected model.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Target {
+    pub provider: AgentProvider,
+    pub model: String,
+    pub project: PathBuf,
+}
+
+impl Target {
+    fn of(thread: &crate::Thread) -> Self {
+        Self {
+            provider: AgentProvider::for_model(&thread.model.id),
+            model: thread.model.id.clone(),
+            project: thread.reply.project_path().into(),
+        }
+    }
+
+    fn key(&self) -> Key {
+        let agent = (self.provider == AgentProvider::Acp)
+            .then(|| {
+                self.model
+                    .strip_prefix("acp/")
+                    .and_then(|rest| rest.split_once('/'))
+                    .map(|(id, _)| id.to_owned())
+            })
+            .flatten();
+        Key {
+            provider: self.provider,
+            agent,
+            project: self.project.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct Key {
+    provider: AgentProvider,
+    agent: Option<String>,
+    project: PathBuf,
+}
+
 #[derive(Clone)]
 pub(crate) enum Event {
     Start(Operation),
-    Finished(Status),
+    Finished(Checked),
     Copy,
     ClearCopy,
 }
 
-type Check = Pin<Box<dyn Future<Output = Status>>>;
+type Check = Pin<Box<dyn Future<Output = Checked>>>;
+/// Account setup for every runtime and folder the window's threads use.
+/// Each runtime and folder keeps its last result, so returning to one shows
+/// it at once. One check runs at a time, for the current thread.
 pub struct Account {
-    check: Box<dyn Fn(PathBuf, Operation) -> Check>,
-    project: Option<PathBuf>,
-    status: Option<Status>,
+    check: Box<dyn Fn(Target, Operation) -> Check>,
+    current: Option<Key>,
+    known: HashMap<Key, Checked>,
     pending: Option<Operation>,
     unchanged: bool,
     copy_result: Option<bool>,
@@ -60,96 +122,131 @@ pub struct Account {
 impl Account {
     /// The returned future belongs to the window. Dropping it must cancel
     /// any pending probe or interactive child process.
-    pub fn new<F: Future<Output = Status> + 'static>(
-        check: impl Fn(PathBuf, Operation) -> F + 'static,
-    ) -> Self {
+    pub fn new<F, O>(check: impl Fn(Target, Operation) -> F + 'static) -> Self
+    where
+        F: Future<Output = O> + 'static,
+        O: Into<Checked>,
+    {
         Self {
-            check: Box::new(move |path, op| Box::pin(check(path, op))),
-            project: None,
-            status: None,
+            check: Box::new(move |target, op| {
+                let future = check(target, op);
+                Box::pin(async move { future.await.into() })
+            }),
+            current: None,
+            known: HashMap::new(),
             pending: None,
             unchanged: false,
             copy_result: None,
         }
     }
 
-    fn start(&mut self, project: PathBuf, operation: Operation, cx: &mut Context<Action>) {
-        if self.project.as_ref() == Some(&project) {
-            if operation == Operation::Initial || self.pending.is_some() {
-                return;
+    fn status(&self, key: &Key) -> Option<Status> {
+        self.known.get(key).map(|checked| checked.status)
+    }
+
+    fn pending_for(&self, key: &Key) -> Option<Operation> {
+        self.pending.filter(|_| self.current.as_ref() == Some(key))
+    }
+
+    fn start(&mut self, target: Target, operation: Operation, cx: &mut Context<Action>) {
+        let key = target.key();
+        if self.current.as_ref() != Some(&key) {
+            if self.pending.take().is_some() {
+                cx.cancel("account-setup");
             }
-            if operation == Operation::InstallGuide
-                && !matches!(
-                    self.status,
-                    Some(
-                        Status::Needs(CliSetupStep::Install | CliSetupStep::InstallGuide)
-                            | Status::GuideFailed
-                    )
+            self.current = Some(key.clone());
+            self.unchanged = false;
+            self.copy_result = None;
+            cx.cancel("setup-copy");
+        } else if self.pending.is_some() {
+            return;
+        }
+        let status = self.status(&key);
+        let allowed = match operation {
+            Operation::Initial => status.is_none(),
+            Operation::Recheck => true,
+            Operation::InstallGuide => matches!(
+                status,
+                Some(
+                    Status::Needs(CliSetupStep::Install | CliSetupStep::InstallGuide)
+                        | Status::GuideFailed
                 )
-            {
-                return;
-            }
-            if operation == Operation::Login
-                && !matches!(
-                    self.status,
-                    Some(Status::Needs(
-                        CliSetupStep::SignIn | CliSetupStep::SignInIncomplete
-                    ))
-                )
-            {
-                return;
-            }
-        } else {
-            self.status = None;
-            self.project = Some(project.clone());
+            ),
+            Operation::Login => matches!(
+                status,
+                Some(Status::Needs(
+                    CliSetupStep::SignIn | CliSetupStep::SignInIncomplete
+                ))
+            ),
+        };
+        if !allowed {
+            return;
         }
         self.pending = Some(operation);
         self.unchanged = false;
         self.copy_result = None;
         cx.cancel("setup-copy");
-        let future = (self.check)(project, operation);
+        let future = (self.check)(target, operation);
         cx.local("account-setup", async move {
             Action::Setup(Event::Finished(future.await))
         });
     }
 
-    fn finish(&mut self, mut status: Status) {
-        if self.status == Some(Status::Needs(CliSetupStep::SignInIncomplete))
-            && status == Status::Needs(CliSetupStep::SignIn)
+    fn finish(&mut self, mut checked: Checked) {
+        let (Some(operation), Some(key)) = (self.pending.take(), self.current.clone()) else {
+            return;
+        };
+        let before = self.status(&key);
+        if before == Some(Status::Needs(CliSetupStep::SignInIncomplete))
+            && checked.status == Status::Needs(CliSetupStep::SignIn)
         {
-            status = Status::Needs(CliSetupStep::SignInIncomplete);
+            checked.status = Status::Needs(CliSetupStep::SignInIncomplete);
         }
-        self.unchanged =
-            self.pending.take() == Some(Operation::Recheck) && self.status == Some(status);
-        self.status = Some(status);
+        self.unchanged = operation == Operation::Recheck && before == Some(checked.status);
+        self.known.insert(key, checked);
     }
 
-    pub(super) fn ready_for(&self, path: &str) -> bool {
-        self.can_send()
-            && self.pending.is_none()
-            && self.project.as_deref() == Some(std::path::Path::new(path))
+    pub(crate) fn forget(&mut self, provider: AgentProvider) {
+        let current = self.current.clone();
+        self.known
+            .retain(|key, _| key.provider != provider || current.as_ref() == Some(key));
     }
 
-    pub(super) fn can_send(&self) -> bool {
-        self.status == Some(Status::Ready)
+    pub(super) fn ready_for(&self, thread: &crate::Thread) -> bool {
+        let key = Target::of(thread).key();
+        self.status(&key) == Some(Status::Ready) && self.pending_for(&key).is_none()
     }
 
-    fn command(&self, provider: AgentProvider) -> Option<String> {
-        let Status::Needs(step) = self.status? else {
+    pub(super) fn can_send(&self, thread: &crate::Thread) -> bool {
+        self.status(&Target::of(thread).key()) == Some(Status::Ready)
+    }
+
+    fn command(&self, key: &Key) -> Option<String> {
+        let checked = self.known.get(key)?;
+        let Status::Needs(step) = checked.status else {
             return None;
         };
-        step.command(CliSetup::for_provider(provider)?)
+        if step == CliSetupStep::TerminalSetup {
+            return checked.command.clone();
+        }
+        step.command(CliSetup::for_provider(key.provider)?)
     }
 
-    fn command_row(&self, command: String, surface: Rgb, height: u16) -> View<Action> {
+    fn command_row(
+        copy_result: Option<bool>,
+        enabled: bool,
+        command: String,
+        surface: Rgb,
+        height: u16,
+    ) -> View<Action> {
         let theme = crate::appearance::theme();
         let mac = cfg!(target_os = "macos");
-        let (title, icon) = match self.copy_result {
+        let (title, icon) = match copy_result {
             Some(true) => ("Copied", crate::icons::CHECK),
             Some(false) => ("Retry copy", crate::icons::COPY),
             None => ("Copy command", crate::icons::COPY),
         };
-        let icon_only = mac && self.copy_result != Some(false);
+        let icon_only = mac && copy_result != Some(false);
         let text = label("setup-command", command)
             .height(if height == 30 { 16 } else { height - 4 })
             .control_style(ControlStyle {
@@ -161,7 +258,7 @@ impl Account {
                 ..Default::default()
             });
         let copy = button("setup-copy", title, Action::Setup(Event::Copy))
-            .enabled(self.pending.is_none())
+            .enabled(enabled)
             .width(if icon_only { 28 } else { 112 })
             .height(28)
             .control_style(ControlStyle {
@@ -178,9 +275,15 @@ impl Account {
             .corner_radius(12)
     }
 
-    pub(crate) fn banner(&self, provider: AgentProvider, pane_width: f64) -> Option<View<Action>> {
+    pub(crate) fn banner(&self, thread: &crate::Thread, pane_width: f64) -> Option<View<Action>> {
+        let key = Target::of(thread).key();
+        let provider = key.provider;
         let setup = CliSetup::for_provider(provider)?;
-        let step = match (self.pending, self.status) {
+        let status = self.status(&key);
+        let pending = self.pending_for(&key);
+        let current = self.current.as_ref() == Some(&key);
+        let unchanged = self.unchanged && current;
+        let step = match (pending, status) {
             (Some(Operation::Login), _) => Some(CliSetupStep::SigningIn),
             (_, Some(Status::Ready)) => return None,
             (_, Some(Status::GuideFailed)) => Some(CliSetupStep::InstallGuide),
@@ -188,7 +291,7 @@ impl Account {
             _ => None,
         };
         let inline_sign_in = step == Some(CliSetupStep::SignIn)
-            && !self.unchanged
+            && !unchanged
             && pane_width
                 >= if cfg!(target_os = "macos") {
                     376.
@@ -199,13 +302,13 @@ impl Account {
         let text_width = pane_width - (24. + 26. + 38. + 192. + 12. + 8.);
         let narrow = pane_width < 660. && !inline_sign_in;
         let (title, detail) = if let Some(step) = step {
-            let detail = if self.status == Some(Status::GuideFailed) {
+            let detail = if status == Some(Status::GuideFailed) {
                 "Couldn’t open the install guide.".to_owned()
             } else {
                 step.detail(setup, "on this computer").unwrap_or_default()
             };
             (step.title(setup), detail)
-        } else if self.status == Some(Status::Disabled) {
+        } else if status == Some(Status::Disabled) {
             (
                 format!("{} is disabled", provider.label()),
                 "Check the provider settings for this project.".into(),
@@ -257,7 +360,7 @@ impl Account {
                     }),
             );
         }
-        if let Some(step) = step.filter(|_| self.unchanged) {
+        if let Some(step) = step.filter(|_| unchanged) {
             let note_height = if pane_width < 400. { 36 } else { 18 };
             text_height += note_height + 2;
             lines.push(
@@ -280,12 +383,7 @@ impl Account {
             0
         };
         let text = if cfg!(target_os = "macos") && !narrow {
-            let mark: &'static [u8] = match provider {
-                AgentProvider::Claude => {
-                    include_bytes!("../../../bruhs-desktop/assets/logos/claude.svg")
-                }
-                _ => include_bytes!("../../../bruhs-desktop/assets/logos/openai.svg"),
-            };
+            let mark = crate::model_picker::provider_mark(provider).bytes;
             let image = label("setup-provider", provider.label())
                 .control_style(ControlStyle {
                     svg: Some(mark),
@@ -330,7 +428,7 @@ impl Account {
             controls.push(
                 button(key, title, Action::Setup(Event::Start(operation)))
                     .width(width)
-                    .enabled(self.pending.is_none())
+                    .enabled(pending.is_none())
                     .control_style(ControlStyle {
                         text: peel::TextStyle {
                             foreground: Some(theme.window),
@@ -346,14 +444,14 @@ impl Account {
         controls.push(
             button(
                 "setup-check",
-                if self.pending == Some(Operation::Recheck) {
+                if pending == Some(Operation::Recheck) {
                     "Checking…"
                 } else {
                     "Check again"
                 },
                 Action::Setup(Event::Start(Operation::Recheck)),
             )
-            .enabled(self.pending.is_none())
+            .enabled(pending.is_none())
             .control_style(ControlStyle {
                 text: theme.body,
                 svg: Some(crate::appearance::icon(crate::icons::REFRESH, "").bytes),
@@ -364,11 +462,18 @@ impl Account {
             .height(if narrow { 36 } else { 28 }),
         );
         let command = self
-            .command(provider)
-            .filter(|_| self.pending != Some(Operation::Login));
+            .command(&key)
+            .filter(|_| pending != Some(Operation::Login));
         let (content, height) = if let Some(command) = command {
             let command_height = if narrow && command.len() > 18 { 58 } else { 30 };
-            let command = self.command_row(command, surface, command_height);
+            let copy_result = self.copy_result.filter(|_| current);
+            let command = Self::command_row(
+                copy_result,
+                pending.is_none(),
+                command,
+                surface,
+                command_height,
+            );
             let text_height = text_height.max(28);
             if narrow {
                 (
@@ -429,12 +534,12 @@ impl Sidebar {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        if live.missing_project(&self.threads[&self.current]) {
+        let thread = &self.threads[&self.current];
+        if live.missing_project(thread) {
             cx.cancel("account-setup");
             if let Some(account) = live.account.as_mut() {
-                account.project = None;
+                account.current = None;
                 account.pending = None;
-                account.status = None;
             }
             return;
         }
@@ -442,17 +547,13 @@ impl Sidebar {
             return;
         };
         match event {
-            Event::Start(operation) => account.start(
-                self.threads[&self.current].reply.project_path().into(),
-                operation,
-                cx,
-            ),
-            Event::Finished(status) => account.finish(status),
+            Event::Start(operation) => account.start(Target::of(thread), operation, cx),
+            Event::Finished(checked) => account.finish(checked),
             Event::Copy => {
-                let provider = AgentProvider::for_model(&self.threads[&self.current].model.id);
+                let key = Target::of(thread).key();
                 if let Some(command) = account
-                    .command(provider)
-                    .filter(|_| account.pending.is_none())
+                    .command(&key)
+                    .filter(|_| account.current.as_ref() == Some(&key) && account.pending.is_none())
                 {
                     account.copy_result = Some(cx.copy_text(&command));
                     cx.after(
@@ -466,3 +567,10 @@ impl Sidebar {
         }
     }
 }
+
+pub(crate) fn account_model_changed() -> Action {
+    Action::Setup(Event::Start(Operation::Initial))
+}
+
+#[cfg(test)]
+mod tests;

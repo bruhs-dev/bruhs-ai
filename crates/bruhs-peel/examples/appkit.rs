@@ -202,6 +202,9 @@ fn main() -> std::io::Result<()> {
                 args.next().map(Into::into),
             );
         }
+        if option == "--setup-runtime" {
+            return mac::runtime_setup(args.next().expect("capture directory").into());
+        }
         if option == "--capture-conversation" {
             let directory = std::path::PathBuf::from(args.next().expect("capture directory"));
             let snapshot = std::path::PathBuf::from(args.next().expect("conversation workspace"));
@@ -341,6 +344,7 @@ mod mac {
     mod checks;
     mod panel;
     mod queue;
+    mod runtime_setup;
     mod setup;
 
     pub use activity::{activity, chat, permission, quit_during_save};
@@ -349,6 +353,7 @@ mod mac {
     pub(super) use panel::{commands, drag_panel};
     pub use panel::{panel, terminal};
     pub use queue::{queue, timed_wake};
+    pub use runtime_setup::runtime_setup;
     pub use setup::setup;
 
     use objc2::{rc::Retained, sel};

@@ -459,12 +459,7 @@ impl App for Sidebar {
             .as_ref()
             .filter(|live| !live.missing_project(current) && !live.failed_save())
             .and_then(|live| live.account.as_ref())
-            .and_then(|account| {
-                account.banner(
-                    bruhs_models::agent::AgentProvider::for_model(&current.model.id),
-                    content_width,
-                )
-            });
+            .and_then(|account| account.banner(current, content_width));
         let answering = self
             .live
             .as_ref()
