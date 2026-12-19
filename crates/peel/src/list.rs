@@ -13,6 +13,7 @@ mod search;
 mod search_tests;
 #[cfg(test)]
 mod tests;
+mod tooltips;
 
 pub use heights::Heights;
 use marks::Danger;
@@ -419,6 +420,7 @@ struct Data {
     detailed: bool,
     checkable: bool,
     disclosures: bool,
+    tooltips: bool,
 }
 
 /// How hosts with styled rows draw section headers made by
@@ -594,6 +596,7 @@ impl Rows {
                 detailed,
                 checkable,
                 disclosures,
+                tooltips: false,
             }),
             cells: None,
             check_style: None,

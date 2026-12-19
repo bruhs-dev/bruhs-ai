@@ -1,6 +1,7 @@
 mod cell;
 mod pulse;
 mod table_row;
+mod tooltip;
 
 use super::{style, Target};
 use objc2::{rc::Retained, DefinedClass, MainThreadOnly};

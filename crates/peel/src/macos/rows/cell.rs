@@ -33,6 +33,7 @@ impl Target {
                 if let Some(view) =
                     super::super::cells::render(table, layout, item, theme, height, self, palette)
                 {
+                    super::tooltip::set(&view, &rows, item);
                     return Some(view);
                 }
             }
@@ -368,6 +369,7 @@ impl Target {
             fields.objectAtIndex(FIELDS + 1).setHidden(true);
             dot.setHidden(true);
         }
+        super::tooltip::set(&cell, &rows, item);
         Some(cell)
     }
 
