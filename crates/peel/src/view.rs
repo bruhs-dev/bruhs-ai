@@ -4,7 +4,7 @@ use std::rc::Rc;
 mod build;
 mod editing;
 mod focus;
-pub(crate) use focus::FocusFill;
+pub(crate) use focus::{StateColors, StateFill};
 #[cfg(test)]
 mod header_band_tests;
 mod layout;
@@ -449,7 +449,7 @@ pub struct Background {
     pub(crate) ring: Option<crate::Rgb>,
     pub(crate) square: SquareEdges,
     pub(crate) header_of: Option<Key>,
-    pub(crate) focus: Option<FocusFill>,
+    pub(crate) state: Option<StateFill>,
 }
 
 /// Edges of a rounded fill that keep square corners, so stacked fills join
@@ -545,7 +545,7 @@ pub struct View<A> {
     padding: (f64, f64),
     background: Option<crate::Rgb>,
     background_inset: u16,
-    focus_fill: Option<crate::Rgb>,
+    state_fill: StateColors,
     drop_list: Option<Key>,
     radius: u16,
     square: SquareEdges,
@@ -569,6 +569,7 @@ pub(crate) struct Placement {
     pub background: Option<crate::Rgb>,
     pub header_of: Option<Key>,
     pub focus: Option<u32>,
+    pub zone: Option<u32>,
 }
 
 pub(crate) struct WheelTarget<A> {

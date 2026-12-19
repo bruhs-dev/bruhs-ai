@@ -279,6 +279,14 @@ pub(crate) fn focus_ring(base: Rgb) -> Rgb {
     overlay(base, Rgb::from_hex(prose().palette.accent[3]), 50)
 }
 
+pub(crate) fn drop_ring() -> Rgb {
+    Rgb::from_hex(prose().palette.accent[3])
+}
+
+pub(crate) fn drop_fill() -> Rgb {
+    Rgb::from_hex(prose().palette.surface[2])
+}
+
 pub(crate) fn field_style(multiline: bool, background: Option<Rgb>) -> peel::ControlStyle {
     let colors = CURRENT.get();
     let base = background.unwrap_or_else(|| Rgb::from_hex(colors.palette.surface[0]));

@@ -43,6 +43,12 @@ impl App for Sidebar {
         self.alert_target(target)
     }
 
+    fn drop_files(&self, zone: Key, paths: Vec<std::path::PathBuf>) -> Option<Action> {
+        (zone == "composer")
+            .then(|| self.dropped_files(paths))
+            .flatten()
+    }
+
     fn cancel(&self, focus: Key) -> Option<Action> {
         if self.dock.open() {
             return None;
@@ -442,11 +448,13 @@ impl App for Sidebar {
         )
         .gap(0)
         .background(surface)
+        .drop_background(appearance::drop_fill())
         .corner_radius(radius - 1)])
         .padding(1)
         .height(draft_height)
         .background(ring)
         .focus_background(appearance::focus_ring(surface))
+        .accept_files("composer", appearance::drop_ring())
         .corner_radius(radius);
         let (draft, draft_height) = self.with_placement_strip(current, draft, draft_height);
         let (draft, menu_height) = self.mention_view(draft, draft_height, compact);

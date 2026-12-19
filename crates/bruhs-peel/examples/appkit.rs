@@ -14,6 +14,9 @@ mod chrome;
 #[path = "appkit/code.rs"]
 mod code;
 #[cfg(target_os = "macos")]
+#[path = "appkit/composer.rs"]
+mod composer;
+#[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
 #[cfg(target_os = "macos")]
@@ -201,6 +204,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--role" {
             return role::run(args.next().expect("capture directory").into());
+        }
+        if option == "--composer" {
+            return composer::run(args.next().expect("capture directory").into());
         }
         if option == "--trust" {
             return trust::run(args.next().expect("capture directory").into());

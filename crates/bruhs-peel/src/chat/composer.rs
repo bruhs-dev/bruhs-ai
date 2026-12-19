@@ -1,6 +1,6 @@
-use super::{Action, Conversation, Live, Sidebar, Thread, STREAM};
+use super::{files::FileEvent, Action, Conversation, Live, Sidebar, Thread, STREAM};
 use bruhs_models::logic::{
-    composer_text::approaching_message_limit_hint,
+    composer_text::{approaching_message_limit_hint, paste_name, paste_outcome, PasteOutcome},
     context_chip::extra_limit_chars,
     recall::{recall_step, RecallAction, RecallCursor, RecallDirection},
 };
@@ -17,6 +17,10 @@ pub(crate) enum Command {
     KeepCaret,
     Opposite,
     Steered(u64, Result<(), String>),
+    Paste {
+        plain: bool,
+        selection: std::ops::Range<usize>,
+    },
 }
 
 impl Conversation {
@@ -138,6 +142,7 @@ impl Sidebar {
         match command {
             Command::Opposite => return self.send_draft(true, cx),
             Command::Steered(key, outcome) => return self.steered(key, outcome),
+            Command::Paste { plain, selection } => return self.paste(plain, selection, cx),
             _ => {}
         }
         let Some(live) = &mut self.live else { return };
@@ -175,7 +180,10 @@ impl Sidebar {
                     self.edit_draft(text, Some(end), cx);
                 }
             }
-            Command::KeepCaret | Command::Opposite | Command::Steered(..) => {}
+            Command::KeepCaret
+            | Command::Opposite
+            | Command::Steered(..)
+            | Command::Paste { .. } => {}
             Command::EditLatestQueued => {
                 let Some(state) = live.conversations.get_mut(&thread.key) else {
                     return;
@@ -211,6 +219,19 @@ impl Sidebar {
         };
         if shortcut == opposite && focus == Some("draft") && self.live.is_some() {
             return Some(Action::Composer(Command::Opposite));
+        }
+        if shortcut.key == peel::ShortcutKey::Character('v')
+            && shortcut.primary
+            && !shortcut.alt
+            && focus == Some("draft")
+            && self.live.as_ref().is_some_and(|live| live.store.is_some())
+        {
+            return selection("draft").map(|selection| {
+                Action::Composer(Command::Paste {
+                    plain: shortcut.shift,
+                    selection,
+                })
+            });
         }
         self.edit_latest_key(shortcut, focus, selection)
     }
@@ -248,5 +269,40 @@ impl Sidebar {
                 Command::KeepCaret
             },
         ))
+    }
+
+    fn paste(&mut self, plain: bool, selection: std::ops::Range<usize>, cx: &mut Context<Action>) {
+        let thread = &self.threads[&self.current];
+        let key = thread.key;
+        let transfer = cx.paste_transfer();
+        if !transfer.files.is_empty() {
+            return self.file_event(FileEvent::Picked(key, Ok(transfer.files)), cx);
+        }
+        if let Some(image) = transfer.image {
+            let name = format!("paste.{}", image.format.extension());
+            let bytes = std::sync::Arc::new(image.bytes);
+            return self.file_event(FileEvent::Pasted(key, name, bytes), cx);
+        }
+        let Some(text) = cx.paste_text() else { return };
+        if thread.draft.get(selection.clone()).is_none() {
+            return;
+        }
+        if paste_outcome(&thread.draft, &text, plain) == PasteOutcome::Attach {
+            let name = paste_name(thread.files.names());
+            let bytes = std::sync::Arc::new(text.into_bytes());
+            return self.file_event(FileEvent::Pasted(key, name, bytes), cx);
+        }
+        let mut next = thread.draft.clone();
+        next.replace_range(selection.clone(), &text);
+        let caret = selection.start + text.len();
+        cx.focus_after_edit(
+            "draft",
+            peel::edit::TextEdit {
+                range: selection,
+                text,
+                selection: caret..caret,
+            },
+        );
+        self.edit_draft(next, Some(caret), cx);
     }
 }

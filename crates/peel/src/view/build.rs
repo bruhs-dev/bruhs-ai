@@ -1,4 +1,6 @@
-use super::{Caption, Control, DividerEvent, Key, Kind, Rect, SquareEdges, View, Viewport};
+use super::{
+    Caption, Control, DividerEvent, Key, Kind, Rect, SquareEdges, StateColors, View, Viewport,
+};
 use crate::{Rows, Scene, TextSnapshot};
 use std::rc::Rc;
 
@@ -38,7 +40,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         padding: (0., 0.),
         background: None,
         background_inset: 0,
-        focus_fill: None,
+        state_fill: StateColors::default(),
         drop_list: None,
         radius: 0,
         square: SquareEdges::default(),

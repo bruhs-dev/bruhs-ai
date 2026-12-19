@@ -120,6 +120,15 @@ impl<A> Context<A> {
         self.read_clipboard.as_ref()?()
     }
 
+    /// Read files or an image on explicit paste. Hosts without a rich
+    /// clipboard reader return an empty transfer.
+    pub fn paste_transfer(&self) -> crate::Transfer {
+        self.read_transfer
+            .as_ref()
+            .map(|read| read())
+            .unwrap_or_default()
+    }
+
     /// Copy plain text during an explicit user action. Returns false when
     /// the host has no clipboard or cannot acquire it.
     #[must_use]

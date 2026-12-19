@@ -20,6 +20,7 @@ pub use alert::{Alert, Delivery};
 pub use shortcut::{ShortcutFocus, ShortcutPress, ShortcutRelease};
 mod commit;
 mod context;
+mod drop;
 mod focus;
 mod input;
 #[cfg(test)]
@@ -183,6 +184,10 @@ pub trait App: 'static {
     fn open_url(&self, _url: &str) -> Option<Self::Action> {
         None
     }
+    /// Turn files dropped on a [`crate::View::accept_files`] zone into an action.
+    fn drop_files(&self, _zone: Key, _paths: Vec<std::path::PathBuf>) -> Option<Self::Action> {
+        None
+    }
     /// Turn a clicked banner's [`crate::Alert::target`] into an action.
     /// Unknown targets are ignored.
     fn alert_activated(&self, _target: &str) -> Option<Self::Action> {
@@ -300,6 +305,7 @@ pub struct Node<A> {
     pub selected: Option<u64>,
     retained: Option<u64>,
     focus_group: Option<u32>,
+    drop_zone: Option<u32>,
     /// Keep a mounted list's viewport when selection changes externally.
     pub preserve_scroll: bool,
     /// Last commit that changed this control's native presentation.
@@ -454,6 +460,7 @@ pub struct Context<A> {
     file_prompt: Option<FilePrompt<A>>,
     clipboard: Option<ClipboardWriter>,
     read_clipboard: Option<Box<dyn Fn() -> Option<String>>>,
+    read_transfer: Option<Box<dyn Fn() -> crate::Transfer>>,
     actions: VecDeque<A>,
     owners: HashMap<Slot, Arc<Owner>>,
     work: Vec<Request<A>>,
@@ -544,6 +551,7 @@ pub struct Session<M: App> {
     dialog: Option<(Rect, M::Action)>,
     covered_selections: HashMap<Key, u64>,
     focused: Option<Key>,
+    dropping: Option<u32>,
 }
 
 #[cfg(all(
@@ -706,6 +714,7 @@ impl<M: App> Session<M> {
             dialog: None,
             covered_selections: HashMap::new(),
             focused: None,
+            dropping: None,
             bounds: Rect {
                 width: width.max(0.),
                 height: height.max(0.),
@@ -718,6 +727,7 @@ impl<M: App> Session<M> {
                 file_prompt: None,
                 clipboard: None,
                 read_clipboard: None,
+                read_transfer: None,
                 actions: VecDeque::new(),
                 owners: HashMap::new(),
                 work: Vec::new(),

@@ -114,6 +114,7 @@ pub(crate) enum FileEvent {
     Capture,
     Captured(u64, Result<Option<Arc<WindowCapture>>, String>),
     Picked(u64, Result<Vec<PathBuf>, &'static str>),
+    Pasted(u64, String, Arc<Vec<u8>>),
     Done(u64, ButtonBinding, Outcome),
     Remove(ButtonBinding),
     Retry(ButtonBinding),
@@ -254,6 +255,10 @@ impl Attachments {
         self.items.is_empty()
     }
 
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().map(|item| item.name.as_str())
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.items
             .iter()
@@ -377,6 +382,12 @@ impl Attachments {
 }
 
 impl Sidebar {
+    pub(crate) fn dropped_files(&self, paths: Vec<PathBuf>) -> Option<Action> {
+        self.live.as_ref()?.store.as_ref()?;
+        let key = self.threads.get(&self.current)?.key;
+        Some(Action::Files(FileEvent::Picked(key, Ok(paths))))
+    }
+
     pub(crate) fn file_event(&mut self, event: FileEvent, cx: &mut Context<Action>) {
         let Some(live) = &mut self.live else { return };
         let Some(store) = live.store.clone() else {
@@ -451,6 +462,17 @@ impl Sidebar {
                 if self.threads[&self.current].key == key && !self.prompts.is_open() {
                     cx.focus("draft");
                 }
+            }
+            FileEvent::Pasted(key, name, bytes) => {
+                let Some(thread) = target(key).and_then(|id| {
+                    self.threads
+                        .get_mut(id)
+                        .or_else(|| self.archive.threads.get_mut(id))
+                }) else {
+                    return;
+                };
+                thread.files.notice = None;
+                thread.files.offer(name, Source::Bytes(bytes));
             }
             FileEvent::Done(key, binding, outcome) => {
                 live.upload_busy = false;

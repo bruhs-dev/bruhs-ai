@@ -3,6 +3,7 @@ mod clipboard;
 mod controls;
 mod document;
 mod drawing;
+mod dropped;
 mod files;
 mod gutter;
 mod style;
@@ -51,6 +52,7 @@ enum Event<'a> {
     Layout,
     Local,
     Focus(HWND),
+    DropFiles(f64, f64, Vec<std::path::PathBuf>),
     Active(bool),
     Alert(String),
     Command(HWND, u32),
@@ -217,6 +219,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             }
             LOCAL => {
                 send(Event::Local);
+                return 0;
+            }
+            WM_DROPFILES => {
+                let (x, y, paths) =
+                    dropped::dropped(hwnd, w as windows_sys::Win32::UI::Shell::HDROP);
+                send(Event::DropFiles(x, y, paths));
                 return 0;
             }
             READY => {
@@ -397,6 +405,11 @@ impl<M: App> Host<M> {
                 );
             }
             Event::Local => {}
+            Event::DropFiles(x, y, paths) => {
+                if !self.session.drop_files(x, y, paths) {
+                    return None;
+                }
+            }
             Event::Focus(hwnd) => {
                 let focus = self
                     .controls
@@ -729,6 +742,9 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     let (tx, rx) = mpsc::channel();
     let mut session = Session::new(model, width.into(), height.into());
     session.set_clipboard_reader(move || document::paste(window));
+    session.set_transfer_reader(move || dropped::pasted(window));
+    // SAFETY: The window is live. Shell drops arrive as WM_DROPFILES.
+    unsafe { windows_sys::Win32::UI::Shell::DragAcceptFiles(window, 1) };
     let name = title.to_owned();
     session.set_alert_sink(move |alert| alert::post(window, &name, alert));
     session.set_announcer(|_| {});

@@ -53,6 +53,7 @@ impl<M: App> Session<M> {
                 let scroll = parent.scroll;
                 let header_of = parent.header_of;
                 let focus_group = parent.focus;
+                let drop_zone = parent.zone;
                 self.input_styles.apply(&mut control, parent.background, &self.model);
                 if let Control::List { rows, transfer, .. } = &mut control {
                     rows.inherit_checks(transfer.is_some(), || *checks.get_or_insert_with(|| {
@@ -133,6 +134,7 @@ impl<M: App> Session<M> {
                     selected: preview_id.or(retained),
                     retained,
                     focus_group,
+                    drop_zone,
                     preserve_scroll,
                 });
             },
@@ -187,7 +189,7 @@ impl<M: App> Session<M> {
         }
         self.validate_drag();
         self.validate_range();
-        self.paint_focus();
+        self.paint_fills();
         self.revision += 1;
     }
 }

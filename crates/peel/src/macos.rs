@@ -20,6 +20,7 @@ mod reveal;
 mod rows;
 mod scrollbar;
 mod style;
+mod transfer;
 #[cfg(feature = "webview")]
 pub(super) mod web;
 use crate::{App, Completion, Control, Input, Key, Node, Role, Rows, Session};
@@ -59,6 +60,8 @@ enum Event {
     Resize,
     Active(bool),
     Focus,
+    DragFiles(Option<(f64, f64)>),
+    DropFiles(f64, f64, Vec<std::path::PathBuf>),
     Local,
     Dismiss,
     Alert(String),
@@ -355,6 +358,14 @@ define_class!(
             // SAFETY: The event was supplied to this view by AppKit.
             unsafe {let _: ()=msg_send![super(self),mouseDown:event];}
         }
+        #[unsafe(method(draggingEntered:))]
+        fn drag_enter(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation { transfer::drag(self, info) }
+        #[unsafe(method(draggingUpdated:))]
+        fn drag_move(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation { transfer::drag(self, info) }
+        #[unsafe(method(draggingExited:))]
+        fn drag_leave(&self, _: Option<&ProtocolObject<dyn NSDraggingInfo>>) { transfer::leave() }
+        #[unsafe(method(performDragOperation:))]
+        fn drop_files(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool { transfer::drop(self, info) }
         #[unsafe(method_id(accessibilityChildren))]
         fn accessibility_children(&self) -> Option<Retained<NSArray>> {
             // SAFETY: NSView supplies its accessible subviews on the main thread.
@@ -754,26 +765,6 @@ impl Target {
     }
 }
 
-fn copy_text(board: &NSPasteboard, text: &str) -> bool {
-    let text = NSString::from_str(text);
-    board.clearContents();
-    // SAFETY: The string type is a constant supplied by AppKit.
-    board.setString_forType(&text, unsafe { NSPasteboardTypeString })
-}
-
-#[test]
-fn clipboard_round_trip_on_a_private_pasteboard() {
-    objc2::rc::autoreleasepool(|_| {
-        let board = NSPasteboard::pasteboardWithUniqueName();
-        let value = "Example 🍊\n選択";
-        assert!(copy_text(&board, value));
-        // SAFETY: The string type is a constant supplied by AppKit.
-        let read = board.stringForType(unsafe { NSPasteboardTypeString });
-        assert_eq!(read.unwrap().to_string(), value);
-        board.clearContents();
-    });
-}
-
 fn menu(app: &NSApplication, mtm: MainThreadMarker) {
     let bar = NSMenu::new(mtm);
     let file = NSMenuItem::new(mtm);
@@ -897,15 +888,12 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         msg_send![super(content), initWithFrame: NSRect::new(NSPoint::new(0., 0.), size)]
     };
     window.setContentView(Some(&content));
+    transfer::accept_files(&content);
     content.setWantsLayer(true);
     let mut ui = Session::create(model, size.width, size.height, Some(Vec::new()), bar);
-    ui.set_clipboard_reader(|| {
-        // SAFETY: AppKit supplies this immutable pasteboard type constant.
-        NSPasteboard::generalPasteboard()
-            .stringForType(unsafe { NSPasteboardTypeString })
-            .map(|s| s.to_string())
-    });
-    ui.set_clipboard_writer(|value| copy_text(&NSPasteboard::generalPasteboard(), value));
+    ui.set_clipboard_reader(transfer::read_text);
+    ui.set_clipboard_writer(|value| transfer::copy_text(&NSPasteboard::generalPasteboard(), value));
+    ui.set_transfer_reader(transfer::read);
     ui.set_alert_sink(crate::apple_alert::post);
     crate::apple_alert::listen(|target| {
         send(Event::Alert(target));

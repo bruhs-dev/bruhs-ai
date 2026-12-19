@@ -383,6 +383,22 @@ impl<M: App> Host<M> {
                 true
             }
             Event::Local => true,
+            Event::DragFiles(point) => {
+                let accepts = point
+                    .and_then(|(x, y)| self.ui.drop_zone_at(x, y))
+                    .is_some();
+                if self.ui.drag_files(point) {
+                    self.sync_fills();
+                }
+                return accepts;
+            }
+            Event::DropFiles(x, y, paths) => {
+                let taken = self.ui.drop_files(x, y, paths);
+                if !taken {
+                    self.sync_fills();
+                }
+                taken
+            }
             Event::Focus => {
                 let first = self.window.firstResponder();
                 let focus = self
@@ -695,6 +711,9 @@ impl<M: App> Host<M> {
                 self.ui.backgrounds(),
                 fills_changed,
             );
+            if let Widget::Editor(editor) = &control.widget {
+                editor.pass_file_drops(self.ui.in_drop_zone(node.key));
+            }
             #[cfg(feature = "reference-appkit")]
             if restore {
                 self.window.makeFirstResponder(Some(control.responder()));

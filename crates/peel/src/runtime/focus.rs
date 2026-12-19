@@ -7,7 +7,7 @@ impl<M: App> Session<M> {
     /// changed color, so the host repaints its backgrounds.
     pub fn set_focus(&mut self, focus: Option<Key>) -> bool {
         self.focused = focus;
-        self.paint_focus()
+        self.paint_fills()
     }
 
     /// The control the host last reported as focused.
@@ -32,22 +32,24 @@ impl<M: App> Session<M> {
             group = self
                 .backgrounds
                 .get(index)
-                .and_then(|background| background.focus)
-                .and_then(|focus| focus.parent);
+                .and_then(|background| background.state)
+                .and_then(|state| state.parent);
         }
         false
     }
 
-    pub(super) fn paint_focus(&mut self) -> bool {
+    pub(super) fn paint_fills(&mut self) -> bool {
         let mut changed = false;
         for index in 0..self.backgrounds.len() {
-            let Some(focus) = self.backgrounds[index].focus else {
+            let Some(state) = self.backgrounds[index].state else {
                 continue;
             };
-            let color = if self.holds_focus(index) {
-                focus.focused
-            } else {
-                focus.rest
+            let color = match (state.dropping, state.zone) {
+                (Some(color), Some(zone)) if self.dropping == Some(zone) => color,
+                _ => state
+                    .focused
+                    .filter(|_| self.holds_focus(index))
+                    .unwrap_or(state.rest),
             };
             let fill = &mut self.backgrounds[index];
             changed |= fill.color != color;

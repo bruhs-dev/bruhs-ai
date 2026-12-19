@@ -1,0 +1,136 @@
+use super::mac::{draft, save_view, schedule_driver, test_window};
+use bruhs_models::num::ToIntSaturating;
+use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+use objc2_app_kit::NSWindow;
+use std::path::PathBuf;
+
+fn later(run: impl FnOnce() + Send + 'static) {
+    use dispatch2::{DispatchQueue, DispatchTime};
+    let next = DispatchTime::try_from(std::time::Duration::from_millis(120)).expect("frame time");
+    DispatchQueue::main()
+        .after(next, move || {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
+                std::process::exit(1);
+            }
+        })
+        .expect("schedule composer step");
+}
+
+#[derive(Clone, Copy)]
+struct Area {
+    outer: (isize, isize, isize, isize),
+    inner: (isize, isize, isize, isize),
+}
+
+fn area(window: &NSWindow) -> Area {
+    let content = window.contentView().expect("content view");
+    let editor = draft(window);
+    let scroll = editor.enclosingScrollView().expect("draft scroll view");
+    let frame = scroll.convertRect_toView(scroll.bounds(), Some(&content));
+    let scale = window.backingScaleFactor();
+    let px = |value: f64| isize::try_from((value * scale).round().to_i64_saturating()).unwrap_or(0);
+    let top = content.bounds().size.height - frame.origin.y - frame.size.height;
+    let inner = (
+        px(frame.origin.x),
+        px(top),
+        px(frame.origin.x + frame.size.width),
+        px(top + frame.size.height),
+    );
+    Area {
+        outer: (inner.0 - 40, inner.1 - 80, inner.2 + 40, inner.3 + 80),
+        inner,
+    }
+}
+
+fn pixels(window: &NSWindow, area: Area) -> Vec<[u8; 3]> {
+    let view = window.contentView().expect("content view");
+    view.layoutSubtreeIfNeeded();
+    view.displayIfNeeded();
+    let rep = view
+        .bitmapImageRepForCachingDisplayInRect(view.bounds())
+        .expect("bitmap");
+    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+    let (left, top, right, bottom) = area.outer;
+    let mut out = Vec::new();
+    for y in top.max(0)..bottom.min(rep.pixelsHigh()) {
+        for x in left.max(0)..right.min(rep.pixelsWide()) {
+            let (l, t, r, b) = area.inner;
+            if x >= l && x < r && y >= t && y < b {
+                continue;
+            }
+            let color = rep.colorAtX_y(x, y).expect("pixel");
+            out.push(
+                [
+                    color.redComponent(),
+                    color.greenComponent(),
+                    color.blueComponent(),
+                ]
+                .map(|channel| (channel * 255.).round().to_u8_saturating()),
+            );
+        }
+    }
+    out
+}
+
+fn changed(before: &[[u8; 3]], after: &[[u8; 3]]) -> usize {
+    before.iter().zip(after).filter(|(a, b)| a != b).count()
+}
+
+fn rest(directory: PathBuf) {
+    let window = test_window();
+    let editor = draft(&window);
+    assert_eq!(
+        editor.registeredDraggedTypes().count(),
+        0,
+        "the draft leaves file drops to the composer"
+    );
+    let content = window.contentView().expect("content view");
+    assert!(
+        content
+            .registeredDraggedTypes()
+            .iter()
+            .any(|kind| kind.to_string() == "public.file-url"),
+        "the window accepts dropped files"
+    );
+    assert!(window.makeFirstResponder(None));
+    later(move || {
+        let window = test_window();
+        let content = window.contentView().expect("content view");
+        save_view(&content, &directory.join("composer-rest.png"));
+        let area = area(&window);
+        let before = pixels(&window, area);
+        assert!(window.makeFirstResponder(Some(&draft(&window))));
+        later(move || focused(directory, area, before));
+    });
+}
+
+fn focused(directory: PathBuf, area: Area, before: Vec<[u8; 3]>) {
+    let window = test_window();
+    let content = window.contentView().expect("content view");
+    save_view(&content, &directory.join("composer-focus.png"));
+    let ring = changed(&before, &pixels(&window, area));
+    assert!(ring > 400, "focus rings the composer ({ring} pixels)");
+    assert!(window.makeFirstResponder(None));
+    later(move || {
+        let left = changed(&before, &pixels(&test_window(), area));
+        assert!(left < 40, "losing focus clears the ring ({left} pixels)");
+        println!("AppKit composer focus and drops passed: {ring} ring pixels");
+        std::process::exit(0);
+    });
+}
+
+/// Capture the composer at rest and focused in `directory`, and check that
+/// the window, not the draft, takes dropped files.
+pub fn run(directory: PathBuf) -> std::io::Result<()> {
+    let model = desktop_with_files(
+        None,
+        None,
+        "claude-sonnet-4-6".into(),
+        |_| panic!("unexpected catalog request"),
+        None,
+        DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false)),
+        |_| panic!("unexpected submission"),
+    )?;
+    schedule_driver(true, move || later(move || rest(directory)));
+    peel::run("Peel checks", 1280, 900, model)
+}

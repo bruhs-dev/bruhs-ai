@@ -8,6 +8,7 @@ mod languages;
 mod mentions;
 mod messaging;
 mod meta;
+mod paste;
 mod placement;
 mod quota;
 mod roles;

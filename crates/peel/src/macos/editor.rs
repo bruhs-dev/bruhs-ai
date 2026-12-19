@@ -196,6 +196,7 @@ pub(super) struct Editor {
     default_fill: Option<crate::Rgb>,
     default_hint: Option<crate::Rgb>,
     surface: Cell<Surface>,
+    passes_drops: Cell<bool>,
 }
 
 impl Editor {
@@ -245,6 +246,7 @@ impl Editor {
             default_fill: theme.map(|t| t.surface),
             default_hint: theme.and_then(|t| t.secondary.foreground),
             surface: Cell::default(),
+            passes_drops: Cell::new(false),
         }
     }
 
@@ -343,6 +345,17 @@ impl Editor {
             );
         }
         self.view.breakUndoCoalescing();
+    }
+
+    pub fn pass_file_drops(&self, pass: bool) {
+        if self.passes_drops.replace(pass) == pass {
+            return;
+        }
+        if pass {
+            self.view.unregisterDraggedTypes();
+        } else {
+            self.view.updateDragTypeRegistration();
+        }
     }
 
     pub fn sync(

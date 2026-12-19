@@ -39,7 +39,7 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
     "std", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-text", "objc2-quartz-core", "NSFontDescriptor", "NSTextStorage", "NSLayoutConstraint", "NSLayoutManager", "NSTextContainer", "NSAttributedString", "NSAppearance", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSEvent", "NSApplication", "NSButton", "NSButtonCell", "NSActionCell", "NSCell",
     "NSAffineTransform", "NSBitmapImageRep", "NSGraphicsContext", "NSStringDrawing", "NSCursor", "NSTrackingArea", "NSImage", "NSImageRep", "NSImageView", "NSTableRowView", "NSBezierPath", "NSParagraphStyle", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSMenu", "NSMenuItem",
-    "NSOpenPanel", "NSPanel", "NSSavePanel", "block2", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSScrollView", "NSTableColumn",
+    "NSOpenPanel", "NSPanel", "NSSavePanel", "block2", "NSDragging", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSScrollView", "NSTableColumn",
     "NSTableHeaderView", "NSTableView", "NSText", "NSTextFieldCell", "NSTextField", "NSSecureTextField", "NSTextInputClient",
     "NSTextView", "NSView", "NSUserInterfaceItemIdentification", "NSWindow",
 ] }

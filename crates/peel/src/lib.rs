@@ -26,6 +26,8 @@ mod style;
 pub use style::*;
 mod text;
 pub use text::*;
+mod transfer;
+pub use transfer::{ImageFormat, PastedImage, Transfer};
 mod drawing;
 #[cfg(any(test, all(feature = "native", target_os = "macos")))]
 mod retained;

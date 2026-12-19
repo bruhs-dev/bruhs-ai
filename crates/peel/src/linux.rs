@@ -26,6 +26,8 @@ enum Event {
     Input(Key, Input),
     Local,
     Focus,
+    DragFiles(Option<(f64, f64)>),
+    DropFiles(f64, f64, Vec<std::path::PathBuf>),
     Active(bool),
     Alert(String),
     Ready(Box<dyn Any>),
@@ -184,6 +186,19 @@ impl<M: App> Host<M> {
                     self.sync_fills();
                 }
                 return true;
+            }
+            Event::DragFiles(point) => {
+                let accepts = point.and_then(|(x, y)| self.session.drop_zone_at(x, y));
+                if self.session.drag_files(point) {
+                    self.sync_fills();
+                }
+                return accepts.is_some();
+            }
+            Event::DropFiles(x, y, paths) => {
+                if !self.session.drop_files(x, y, paths) {
+                    self.sync_fills();
+                    return false;
+                }
             }
             Event::Range(pointer) => {
                 let revision = self.session.revision();
@@ -552,6 +567,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         glib::Propagation::Proceed
     });
     window.add(&layout);
+    accept_files(&layout);
     window.add_events(gdk::EventMask::SCROLL_MASK | gdk::EventMask::SMOOTH_SCROLL_MASK);
     let scroll_layout = layout.downgrade();
     window.connect_scroll_event(move |_, event| {
@@ -698,4 +714,30 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     gtk::main();
     HANDLER.take();
     Ok(())
+}
+
+fn accept_files(layout: &gtk::Layout) {
+    let uris = gtk::TargetEntry::new("text/uri-list", gtk::TargetFlags::OTHER_APP, 0);
+    layout.drag_dest_set(gtk::DestDefaults::DROP, &[uris], gdk::DragAction::COPY);
+    layout.connect_drag_motion(|_, context, x, y, time| {
+        let accepts = send(Event::DragFiles(Some((x.into(), y.into()))));
+        let action = if accepts {
+            gdk::DragAction::COPY
+        } else {
+            gdk::DragAction::empty()
+        };
+        context.drag_status(action, time);
+        true
+    });
+    layout.connect_drag_leave(|_, _, _| {
+        send(Event::DragFiles(None));
+    });
+    layout.connect_drag_data_received(|_, _, x, y, data, _, _| {
+        let paths = data
+            .uris()
+            .iter()
+            .filter_map(|uri| glib::filename_from_uri(uri).ok().map(|(path, _)| path))
+            .collect();
+        send(Event::DropFiles(x.into(), y.into(), paths));
+    });
 }
