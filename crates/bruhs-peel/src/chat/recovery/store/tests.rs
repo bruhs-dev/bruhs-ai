@@ -551,3 +551,41 @@ fn the_peel_written_fixture_is_what_a_session_on_the_gpui_fixture_writes() {
     assert_eq!(ui.model().current, "thread-a");
     assert_eq!(draft(&ui), "unsent 🍊");
 }
+
+#[test]
+fn a_threads_own_access_round_trips_through_gpuis_permission_keys() {
+    use bruhs_models::agent::PermissionMode;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut state: Value = serde_json::from_slice(FIXTURE).unwrap();
+    state["threads"][1]["project_permission_override"] = json!(true);
+    state["threads"][1]["permission_mode"] = json!("bypassPermissions");
+    state["threads"][0]["project_permission_override"] = json!(true);
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let ui = window(dir.path(), &path).unwrap();
+    let own = |ui: &Session<Sidebar>, id: &str| {
+        ui.model().threads[id]
+            .access_override
+            .map(crate::model_picker::Access::mode)
+    };
+    assert_eq!(
+        own(&ui, "thread-b"),
+        Some(PermissionMode::BypassPermissions)
+    );
+    assert_eq!(own(&ui, "thread-a"), None);
+    drop(ui);
+    let mut ui = launch_with(dir.path(), &path, None, &Sent::default(), |sidebar| {
+        sidebar.threads.get_mut("thread-b").unwrap().access_override = None;
+    })
+    .unwrap();
+    open_thread(&mut ui, "thread-a");
+    assert!(ui.input("draft", Input::Edit("save".into())));
+    save(&mut ui);
+    drop(ui);
+    let after = read(&path);
+    assert_eq!(after["threads"][1]["project_permission_override"], false);
+    assert_eq!(after["threads"][1]["permission_mode"], "acceptEdits");
+    assert_eq!(after["permission_mode"], "acceptEdits");
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(own(&ui, "thread-b"), None);
+}

@@ -256,6 +256,16 @@ fn overlay(sidebar: &mut Sidebar, live: &mut Live, id: &str, saved: &Object<'_>)
         .collect();
     let fresh = field::<bool>(saved, "fresh_session").unwrap_or_default() && session.is_none();
     let inherited = field::<String>(saved, "import_context").map(Arc::<str>::from);
+    let own = field::<bool>(saved, "project_permission_override").unwrap_or_default()
+        && field::<String>(saved, "project_name").is_some_and(|name| !name.is_empty());
+    let access = own.then(|| {
+        crate::model_picker::Access::from_mode(
+            field::<String>(saved, "permission_mode")
+                .as_deref()
+                .map(bruhs_models::agent::PermissionMode::parse_lossy)
+                .unwrap_or_default(),
+        )
+    });
     let Some(thread) = thread_mut(sidebar, id) else {
         return;
     };
@@ -266,6 +276,7 @@ fn overlay(sidebar: &mut Sidebar, live: &mut Live, id: &str, saved: &Object<'_>)
         thread.chips = blob.chips;
     }
     thread.access = blob.thread_access.unwrap_or(ThreadAccess::Off);
+    thread.access_override = access;
     if blob.files.len() <= bruhs_models::logic::attachments::MAX_FILES_PER_MESSAGE {
         thread.files = Attachments::restore(blob.files, live.store.as_ref());
     }

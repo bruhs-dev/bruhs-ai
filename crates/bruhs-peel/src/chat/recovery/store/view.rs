@@ -13,7 +13,6 @@ pub(super) struct View {
 pub(super) struct Thread {
     pub(super) id: String,
     pub(super) fields: Map<String, Value>,
-    pub(super) create: Map<String, Value>,
     pub(super) messages: Vec<Arc<StoredMessage>>,
     pub(super) archived: Option<(Option<EpochMs>, String)>,
 }
@@ -93,6 +92,7 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     put("meeting_notes", to(&state.meeting_notes)?);
     put("meeting_folders", to(&state.meeting_folders)?);
     put("recent_projects", to(&state.recent_projects)?);
+    put("permission_mode", to(&state.peel_access.mode().as_str())?);
     if let Some(code) = &state.peel_code {
         put("project_start_folder", to(&code.start_folder())?);
         put("maintenance", json!({ "auto_pull": code.auto_pull }));
@@ -150,6 +150,12 @@ pub(super) fn thread(
         to(&chat.session_provider.map(|provider| provider.as_str()))?,
     );
     put("import_context", to(&chat.import_context)?);
+    let own = chat.access.filter(|_| !chat.project_name.is_empty());
+    put(
+        "permission_mode",
+        to(&own.unwrap_or(state.peel_access).mode().as_str())?,
+    );
+    put("project_permission_override", to(&own.is_some())?);
     let mut peel = Map::new();
     if archived.is_none() {
         peel.insert("draft".into(), to(&chat.peel_draft)?);
@@ -161,15 +167,9 @@ pub(super) fn thread(
     peel.insert("thread_access".into(), to(&chat.thread_access)?);
     peel.insert("desktop_history".into(), to(&chat.desktop_history)?);
     put("peel", Value::Object(peel));
-    let mut create = Map::new();
-    create.insert(
-        "permission_mode".into(),
-        to(&state.peel_access.mode().as_str())?,
-    );
     Ok(Thread {
         id: chat.id.clone(),
         fields,
-        create,
         messages: chat.messages.clone(),
         archived: archived.map(|at| (at, chat.peel_draft.clone())),
     })

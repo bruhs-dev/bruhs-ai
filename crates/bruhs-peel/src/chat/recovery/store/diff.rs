@@ -82,13 +82,6 @@ fn changes(
         Some(&record),
         &mut edit,
     )?;
-    if old.is_none() {
-        for (name, value) in &next.create {
-            if record.get(name).is_none() {
-                edit.set(name, store::raw(value)?);
-            }
-        }
-    }
     let count = match present(record.get(keys::MESSAGES)) {
         Some(list) => serde_json::from_str::<Vec<&RawValue>>(list.get())?.len(),
         None => 0,
@@ -103,7 +96,7 @@ fn changes(
 
 pub(super) fn created(thread: &Thread) -> Result<ObjectEdit, StoreError> {
     let mut edit = ObjectEdit::new();
-    for (name, value) in thread.fields.iter().chain(&thread.create) {
+    for (name, value) in &thread.fields {
         edit.set(name, store::raw(value)?);
     }
     let list = messages(&[], &thread.messages, 0)?.unwrap_or_else(|| ListEdit::new(0));
