@@ -672,26 +672,35 @@ impl<M: App> Host<M> {
         let nodes = self.ui.nodes();
         let (headers, rest): (Vec<_>, Vec<_>) = nodes.iter().partition(|n| n.header_of.is_some());
         for node in rest.into_iter().chain(headers) {
-            let row = match &node.control {
-                Control::Field {
-                    row_title: Some((key, id)),
-                    ..
-                } => self.mounted.get(key).and_then(|m| m.title_frame(*id)),
-                _ => node.header_of.and_then(|list| {
-                    let Widget::List(_, table) = &self.mounted.get(list)?.widget else {
-                        return None;
-                    };
-                    let origin = self.ui.node(list)?.bounds;
-                    let b = node.bounds;
-                    Some((
-                        table.clone(),
-                        NSRect::new(
-                            NSPoint::new(b.x - origin.x, b.y - origin.y),
-                            NSSize::new(b.width, b.height),
-                        ),
-                    ))
-                }),
-            };
+            let row =
+                match &node.control {
+                    Control::Field {
+                        row_title: Some((key, id)),
+                        ..
+                    } => self.mounted.get(key).and_then(|m| m.title_frame(*id)).map(
+                        |(table, frame)| (Retained::into_super(Retained::into_super(table)), frame),
+                    ),
+                    _ => node.header_of.and_then(|list| {
+                        let band: Retained<NSView> = match &self.mounted.get(list)?.widget {
+                            Widget::List(_, table) => {
+                                Retained::into_super(Retained::into_super(table.clone()))
+                            }
+                            Widget::Document(document) => {
+                                Retained::into_super(document.footer()?.clone())
+                            }
+                            _ => return None,
+                        };
+                        let origin = self.ui.node(list)?.bounds;
+                        let b = node.bounds;
+                        Some((
+                            band,
+                            NSRect::new(
+                                NSPoint::new(b.x - origin.x, b.y - origin.y),
+                                NSSize::new(b.width, b.height),
+                            ),
+                        ))
+                    }),
+                };
             let (parent, frame): (&NSView, NSRect) = if let Some((table, frame)) = &row {
                 (table, *frame)
             } else if let Some(area) = node.scroll.and_then(|key| self.areas.get(key)) {

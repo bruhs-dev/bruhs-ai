@@ -32,6 +32,22 @@ impl<A> View<A> {
             + padding
     }
 
+    /// Attach controls below the document, outside its selectable text.
+    /// On AppKit they scroll with the last line. Other hosts reserve a
+    /// fixed band below the text viewport.
+    pub fn scroll_footer(self, footer: View<A>, height: u16) -> Self {
+        self.footer_band(footer, height, super::SCROLLING_HEADERS)
+    }
+
+    pub(super) fn footer_band(mut self, footer: View<A>, height: u16, scrolls: bool) -> Self {
+        let Kind::Leaf(_, Control::Document { footer_height, .. }) = &mut self.kind else {
+            panic!("scroll_footer requires a document")
+        };
+        *footer_height = if scrolls { height } else { 0 };
+        self.band = Some((Box::new(footer.height(height)), scrolls));
+        self
+    }
+
     pub(crate) fn place(
         mut self,
         bounds: Rect,
@@ -159,7 +175,31 @@ impl<A> View<A> {
         else {
             if let Kind::Leaf(key, control) = self.kind {
                 let mut area = area;
-                if let Some((header, scrolls)) = self.header {
+                if let Some((header, scrolls)) = self.band {
+                    if matches!(&control, Control::Document { .. }) {
+                        let height = header.height.unwrap_or_default().min(area.height);
+                        if !scrolls {
+                            area.height -= height;
+                        }
+                        emit(key, control, area, parent);
+                        let y = if scrolls {
+                            area.y
+                        } else {
+                            area.y + area.height
+                        };
+                        header.place(
+                            Rect { y, height, ..area },
+                            backgrounds,
+                            areas,
+                            Placement {
+                                header_of: scrolls.then_some(key),
+                                ..parent
+                            },
+                            targets,
+                            emit,
+                        );
+                        return;
+                    }
                     let height = header.height.unwrap_or_default().min(area.height);
                     header.place(
                         Rect { height, ..area },

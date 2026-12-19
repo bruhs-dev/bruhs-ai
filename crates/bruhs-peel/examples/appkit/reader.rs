@@ -202,6 +202,29 @@ fn step(index: usize, trace: Trace) {
                 "reading offset {offset} at step {index}"
             );
         }
+        if index < if edit { 8 } else { 7 } {
+            let status = control(&window, "working-status");
+            assert!(
+                status.isDescendantOf(&view),
+                "working status pinned outside the document"
+            );
+            let frame = status.convertRect_toView(status.bounds(), Some(&view));
+            let bottom = visible.origin.y + visible.size.height;
+            if follow {
+                assert!(
+                    frame.origin.y >= visible.origin.y
+                        && frame.origin.y + frame.size.height <= bottom + 1.,
+                    "working status clipped {frame:?} at {index} in {visible:?}"
+                );
+            } else {
+                assert!(
+                    frame.origin.y >= bottom,
+                    "working status {frame:?} visible while reading history at {index}, viewport {visible:?}, bounds {:?}",view.bounds()
+                );
+            }
+        } else {
+            assert!(super::mac::find_control(&window, "working-status").is_none());
+        }
         if index == 3 {
             let running = if edit {
                 "Editing demo.rs"
@@ -209,6 +232,9 @@ fn step(index: usize, trace: Trace) {
                 "Running echo"
             };
             assert!(value.contains(running) && !value.contains("(interrupted)"));
+            assert!(
+                value.find(TOKEN).expect("streamed text") < value.find(running).expect("live tool")
+            );
             assert!(!value.contains("Open diff"));
         }
         if index >= 4 {
@@ -267,7 +293,12 @@ fn step(index: usize, trace: Trace) {
                     .replace("```rust\n", "")
                     .replace("\n```", "");
                 let tail = if edit { " after edit" } else { "" };
-                assert!(body.ends_with(&(plain + TOKEN + tail)), "final Markdown");
+                let (answer, meta) = value
+                    .rsplit_once("\nCite in composer  Copy")
+                    .expect("completed reply actions");
+                assert!(!meta.contains(TOKEN));
+                let answer = if edit { body } else { answer };
+                assert!(answer.ends_with(&(plain + TOKEN + tail)), "final Markdown");
                 check_attributes(&view, &value);
                 if edit {
                     check_edit_links(&view, &value);

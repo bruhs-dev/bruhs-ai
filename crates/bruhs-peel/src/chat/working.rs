@@ -54,7 +54,11 @@ impl Live {
         );
     }
 
-    pub(crate) fn working_row(&self, thread: &Thread, compact: bool) -> Option<View<Action>> {
+    pub(crate) fn working_row(
+        &self,
+        thread: &Thread,
+        compact: bool,
+    ) -> Option<(View<Action>, u16)> {
         if !self.working(thread.key) {
             return None;
         }
@@ -133,6 +137,6 @@ impl Live {
         );
         rows.push(spacer().height(BOTTOM));
         let height = TOP + BOTTOM + ROW_HEIGHT * if idle { 2 } else { 1 };
-        Some(column(rows).gap(0).height(height))
+        Some((column(rows).gap(0), height))
     }
 }

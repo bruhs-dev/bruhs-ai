@@ -378,10 +378,12 @@ impl Mounted {
                 style,
                 actions,
                 reveals,
+                footer_height,
                 ..
             },
         ) = (&self.widget, &node.control)
         {
+            d.set_footer(*footer_height, node.key, node.bounds, fills, fills_changed);
             let edited = d.sync(
                 &NSString::from_str(node.control.name()),
                 text,

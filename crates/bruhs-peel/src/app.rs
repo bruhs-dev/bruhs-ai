@@ -575,16 +575,19 @@ impl App for Sidebar {
                     search_match: self.find_match(found.as_ref()),
                     ..ControlStyle::default()
                 });
+                let transcript = match self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.working_row(current, compact))
+                {
+                    Some((footer, height)) => transcript.scroll_footer(footer, height),
+                    None => transcript,
+                };
                 body.push(if answering {
                     transcript.flex_basis(48)
                 } else {
                     transcript
                 });
-                body.extend(
-                    self.live
-                        .as_ref()
-                        .and_then(|live| live.working_row(current, compact)),
-                );
                 if self
                     .live
                     .as_ref()

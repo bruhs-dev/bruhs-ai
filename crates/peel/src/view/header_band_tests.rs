@@ -82,3 +82,53 @@ fn a_fixed_header_band_sits_above_the_rows_and_a_scrolling_one_inside_them() {
     );
     assert_eq!(fills[0].header_of, Some("list"), "the list paints the fill");
 }
+
+#[test]
+fn document_footer_keeps_status_out_of_selectable_text_and_reserves_space_on_fixed_hosts() {
+    let outer = Rect {
+        x: 10.,
+        y: 20.,
+        width: 200.,
+        height: 100.,
+    };
+    for scrolls in [true, false] {
+        let mut buffer = crate::TextBuffer::default();
+        buffer.push("Hello");
+        let footer = row([label("status", "Working").height(30)]).background(crate::Rgb(1, 2, 3));
+        let view: View<()> =
+            document("reply", "Reply", buffer.snapshot()).footer_band(footer, 30, scrolls);
+        let mut placed = Vec::new();
+        let mut fills = Vec::new();
+        view.place(
+            outer,
+            &mut fills,
+            None,
+            Placement::default(),
+            &mut Vec::new(),
+            &mut |key, control, bounds, parent| {
+                if let Control::Document {
+                    text,
+                    footer_height,
+                    ..
+                } = control
+                {
+                    assert_eq!(text.text(), "Hello");
+                    assert_eq!(footer_height, if scrolls { 30 } else { 0 });
+                }
+                placed.push((key, bounds, parent.header_of));
+            },
+        );
+        let band = Rect {
+            y: if scrolls { 20. } else { 90. },
+            height: 30.,
+            ..outer
+        };
+        let doc = Rect {
+            height: if scrolls { 100. } else { 70. },
+            ..outer
+        };
+        let parent = scrolls.then_some("reply");
+        assert_eq!(placed, [("reply", doc, None), ("status", band, parent)]);
+        assert_eq!((fills[0].bounds, fills[0].header_of), (band, parent));
+    }
+}

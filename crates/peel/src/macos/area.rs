@@ -34,6 +34,23 @@ define_class!(
     }
 );
 
+impl Page {
+    pub(super) fn new_page(mtm: MainThreadMarker) -> Retained<Self> {
+        let page = Self::alloc(mtm).set_ivars(RefCell::default());
+        // SAFETY: NSView initializes the allocated main-thread subclass and its ivars.
+        unsafe { msg_send![super(page), initWithFrame: NSRect::default()] }
+    }
+
+    pub(super) fn update_fills(&self, next: Vec<Background>) -> bool {
+        if *self.ivars().borrow() == next {
+            return false;
+        }
+        self.ivars().replace(next);
+        self.setNeedsDisplay(true);
+        true
+    }
+}
+
 pub(super) struct Area {
     scroll: Retained<NSScrollView>,
     page: Retained<Page>,
@@ -48,10 +65,7 @@ impl Area {
         style: Option<ScrollbarStyle>,
     ) -> Self {
         let scroll = NSScrollView::new(mtm);
-        let page = Page::alloc(mtm).set_ivars(RefCell::default());
-        // SAFETY: NSView initializes the allocated main-thread subclass and its ivars.
-        let page: Retained<Page> =
-            unsafe { msg_send![super(page), initWithFrame: NSRect::default()] };
+        let page = Page::new_page(mtm);
         scroll.setDrawsBackground(false);
         scroll.setHasVerticalScroller(true);
         scroll.setHasHorizontalScroller(false);
@@ -100,13 +114,7 @@ impl Area {
     }
 
     pub(super) fn set_fills<'a>(&self, fills: impl Iterator<Item = &'a Background>) -> bool {
-        let next: Vec<Background> = fills.copied().collect();
-        let changed = *self.page.ivars().borrow() != next;
-        if changed {
-            self.page.ivars().replace(next);
-            self.page.setNeedsDisplay(true);
-        }
-        changed
+        self.page.update_fills(fills.copied().collect())
     }
 
     pub(super) fn set_hidden_from_accessibility(&self, hidden: bool) {

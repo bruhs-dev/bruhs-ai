@@ -198,6 +198,9 @@ pub(super) struct Document {
     shown: RefCell<Option<TextSnapshot>>,
     search: RefCell<crate::search::Selection>,
     gutter: RefCell<Option<Retained<Gutter>>>,
+    footer: std::cell::OnceCell<Retained<super::area::Page>>,
+    footer_height: Cell<u16>,
+    footer_changed: Cell<bool>,
     fill: Cell<Option<Rgb>>,
     padding: Cell<(u16, u16)>,
     line_height: Cell<Option<f64>>,
@@ -234,10 +237,95 @@ impl Document {
             shown: RefCell::default(),
             search: RefCell::default(),
             gutter: RefCell::default(),
+            footer: Default::default(),
+            footer_height: Cell::default(),
+            footer_changed: Cell::default(),
             fill: Cell::default(),
             padding: Cell::new((12, 10)),
             line_height: Cell::default(),
         }
+    }
+
+    pub(super) fn footer(&self) -> Option<&Retained<super::area::Page>> {
+        self.footer.get().filter(|_| self.footer_height.get() > 0)
+    }
+
+    pub(super) fn set_footer(
+        &self,
+        height: u16,
+        key: crate::Key,
+        origin: crate::Rect,
+        fills: &[crate::Background],
+        changed: bool,
+    ) {
+        let resized = self.footer_height.replace(height) != height;
+        self.footer_changed.set(resized);
+        if height == 0 {
+            if let Some(page) = self.footer.get().filter(|_| resized) {
+                page.removeFromSuperview();
+            }
+            return;
+        }
+        let page = self
+            .footer
+            .get_or_init(|| super::area::Page::new_page(self.view.mtm()));
+        if resized {
+            self.view.addSubview(page);
+        }
+        if changed || resized {
+            page.update_fills(
+                fills
+                    .iter()
+                    .filter(|fill| fill.header_of == Some(key))
+                    .map(|fill| {
+                        let b = fill.bounds;
+                        crate::Background {
+                            bounds: crate::Rect {
+                                x: b.x - origin.x,
+                                y: b.y - origin.y,
+                                ..b
+                            },
+                            header_of: None,
+                            ..*fill
+                        }
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    fn place_footer(&self, units: usize) {
+        let footer = self.footer();
+        if footer.is_none() && !self.footer_changed.get() {
+            return;
+        }
+        // SAFETY: The text view owns both objects during main-thread layout.
+        let (Some(layout), Some(container)) =
+            (unsafe { (self.view.layoutManager(), self.view.textContainer()) })
+        else {
+            return;
+        };
+        if units > 0 {
+            layout.ensureLayoutForCharacterRange(NSRange::new(units - 1, 1));
+        }
+        let used = layout.usedRectForTextContainer(&container);
+        let y = (self.view.textContainerOrigin().y + used.origin.y + used.size.height).ceil();
+        let size = self.view.frame().size;
+        let height = f64::from(self.footer_height.get());
+        if let Some(page) = footer {
+            page.setFrame(NSRect::new(
+                NSPoint::new(0., y),
+                NSSize::new(size.width, height),
+            ));
+        }
+        let minimum = self.scroll.contentSize().height;
+        let bottom = (y + height + f64::from(self.padding.get().1)).max(minimum);
+        let text: &NSText = &self.view;
+        text.setMinSize(NSSize::new(
+            text.minSize().width,
+            if footer.is_some() { bottom } else { minimum },
+        ));
+        self.view.setFrameSize(NSSize::new(size.width, bottom));
     }
 
     pub fn set_reveals(&self, reveals: &std::rc::Rc<[crate::HoverReveal]>, edited: Option<usize>) {
@@ -369,8 +457,11 @@ impl Document {
         let line_height = style.and_then(|s| s.line_height);
         let height_changed =
             self.line_height.replace(line_height) != line_height && next.line_numbers().is_some();
-        let resize =
-            self.scroll.frame() != frame || inset_changed || wrap_changed || height_changed;
+        let resize = self.scroll.frame() != frame
+            || inset_changed
+            || wrap_changed
+            || height_changed
+            || self.footer_changed.get();
         let unchanged = delta.is_some_and(|(_, units)| units == next.utf16_len());
         let mut links = self.links.borrow_mut();
         let anchors = actions.iter().map(|a| (a.id(), a.utf16.clone()));
@@ -412,6 +503,7 @@ impl Document {
         }
         if resize {
             self.scroll.setFrame(frame);
+            self.scroll.layoutSubtreeIfNeeded();
         }
         if wrap_changed {
             self.scroll
@@ -529,6 +621,10 @@ impl Document {
                 delta.map_or(0, |(_, units)| units)
             };
             super::decoration::fit(&self.view, from);
+            if self.footer().is_some() && (previous.is_none() || follow) {
+                text.scrollRangeToVisible(NSRange::new(next.utf16_len(), 0));
+            }
+            self.place_footer(next.utf16_len());
         }
         if let Some(gutter) = self.gutter.borrow().as_ref() {
             gutter.layout_dividers(&self.view, self.scroll.contentSize().width);

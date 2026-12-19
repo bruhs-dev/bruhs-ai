@@ -39,6 +39,7 @@ def compare_controls(directory, candidate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reader", action="store_true", help="Check live Markdown selection, reading position and tail following")
     parser.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Meetings, Life and license browsing with synthetic data")
     parser.add_argument("--boards", action="store_true", help="Exercise native whiteboard gestures and keyboard editing")
     parser.add_argument("--fields", type=Path, metavar="CAPTURES", help="Check custom fields, focus and undo with native and drawn buttons")
@@ -48,6 +49,8 @@ def main():
     parser.add_argument("--reference", type=Path, help="Compare CPU and native Bruhs controls and save paired PNGs")
     parser.add_argument("--require-match", action="store_true", help="Fail when a control pair exceeds the perceptual limits")
     options = parser.parse_args()
+    if options.reader and any((options.library, options.boards, options.preview, options.reference, options.hybrid, options.dock, options.fields)):
+        parser.error("--reader needs a separate run")
     if options.fields and (options.library or options.boards or options.preview or options.reference or options.hybrid or options.dock):
         parser.error("--fields needs a separate run")
     if options.dock and (options.library or options.boards or options.preview or options.reference or options.hybrid):
@@ -67,6 +70,9 @@ def main():
         ("--life-write", "AppKit Life write passed"),
         ("--licenses", "AppKit license browser passed"),
     ] if library else [("--boards", "AppKit whiteboards passed")] if options.boards else [("--preview", "AppKit preview passed")] if options.preview else [("--sharing-frontmost", "AppKit phone access passed")]
+    if options.reader:
+        probes = [(f"--{mode}{scene}", "AppKit live Markdown, selection, position, focus, tool and completion passed")
+                  for scene in ("", "-edit", "-inline") for mode in ("reader", "follow")]
     features = []
     if options.fields:
         probes = [(name, "AppKit field colors, selection and undo passed")
@@ -102,6 +108,8 @@ def main():
         for option, marker in probes:
             stdout, stderr = root / f"{option}.out", root / f"{option}.err"
             renderer = ["--env", "PEEL_RENDERER=hybrid"] if options.hybrid else []
+            if options.reader:
+                renderer = ["--env", "BRUHS_REPLY_SAMPLES=0"]
             if options.reference or options.dock or options.fields:
                 backend = "reference" if option.startswith("--drawn-") else "native"
                 renderer = ["--env", f"PEEL_RENDERER={backend}"]

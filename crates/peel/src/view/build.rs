@@ -45,7 +45,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         drop_list: None,
         radius: 0,
         square: SquareEdges::default(),
-        header: None,
+        band: None,
         group: None,
     }
 }
@@ -75,6 +75,7 @@ pub fn document<A>(key: Key, name: impl Into<String>, text: TextSnapshot) -> Vie
     view(Kind::Leaf(
         key,
         Control::Document {
+            footer_height: 0,
             style: None,
             name: name.into(),
             text,

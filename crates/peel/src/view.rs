@@ -218,6 +218,7 @@ pub enum Control<A> {
         change: fn(DividerEvent) -> A,
     },
     Document {
+        footer_height: u16,
         style: Option<Box<ControlStyle>>,
         name: String,
         text: TextSnapshot,
@@ -544,7 +545,7 @@ pub struct View<A> {
     drop_list: Option<Key>,
     radius: u16,
     square: SquareEdges,
-    header: Option<(Box<View<A>>, bool)>,
+    band: Option<(Box<View<A>>, bool)>,
     group: Option<Box<(Key, access::AccessGroup)>>,
 }
 
@@ -653,7 +654,7 @@ impl<A> View<A> {
         if scrolls {
             *rows = rows.clone().with_leading(height);
         }
-        self.header = Some((Box::new(header.height(height)), scrolls));
+        self.band = Some((Box::new(header.height(height)), scrolls));
         self
     }
 
