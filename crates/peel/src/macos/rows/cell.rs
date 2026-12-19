@@ -67,6 +67,7 @@ impl Target {
                 NSAutoresizingMaskOptions::empty(),
                 NSAutoresizingMaskOptions::ViewMinXMargin,
                 NSAutoresizingMaskOptions::ViewMinXMargin,
+                NSAutoresizingMaskOptions::ViewMinXMargin,
             ] {
                 let image = NSImageView::new(self.mtm());
                 image.setAutoresizingMask(mask);
@@ -255,6 +256,37 @@ impl Target {
             set_line(1, item.detail.as_deref().unwrap_or(""), DETAIL_TOP, detail);
         }
         set_line(2, item.trailing.as_deref().unwrap_or(""), top, detail);
+        let label = |idx| {
+            fields
+                .objectAtIndex(idx)
+                .downcast::<NSTextField>()
+                .expect("row label")
+        };
+        let dot = fields
+            .objectAtIndex(STATUS)
+            .downcast::<NSImageView>()
+            .expect("row status");
+        let status = item
+            .status
+            .filter(|_| note_width > 0. && available >= 64.)
+            .and_then(|color| Some((color, style::svg(DOT_SVG, true, 9, 0, 0)?)));
+        dot.setHidden(status.is_none());
+        dot.setAccessibilityElement(status.is_some());
+        if let Some((color, image)) = status {
+            label(2).setHidden(true);
+            dot.setImage(Some(&image));
+            dot.setContentTintColor(Some(&style::color(color)));
+            // SAFETY: AppKit defines this immutable role string constant.
+            dot.setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));
+            dot.setAccessibilityLabel(item.trailing.as_deref().map(NSString::from_str).as_deref());
+            dot.setFrame(NSRect::new(
+                NSPoint::new(
+                    leading + available - LABEL_INSET - DOT,
+                    height - top - 10. - DOT / 2.,
+                ),
+                NSSize::new(DOT, DOT),
+            ));
+        }
         let footer = item.footer.as_deref().unwrap_or("");
         let lead = item
             .footer
@@ -278,12 +310,6 @@ impl Target {
         };
         let layout = FooterLayout::new(item, available, measure(3, footer), measure(4, lead));
         let end = leading + layout.end;
-        let label = |idx| {
-            fields
-                .objectAtIndex(idx)
-                .downcast::<NSTextField>()
-                .expect("row label")
-        };
         if !footer.is_empty() {
             let field = label(3);
             field.setHidden(!layout.text);
@@ -321,6 +347,7 @@ impl Target {
         if reveal.is_some() {
             label(2).setHidden(true);
             fields.objectAtIndex(FIELDS + 1).setHidden(true);
+            dot.setHidden(true);
         }
         Some(cell)
     }

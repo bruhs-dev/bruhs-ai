@@ -984,6 +984,9 @@ impl Sidebar {
                 };
                 thread.reply.finish(false, error);
                 thread.updated_at_ms = EpochMs::now().as_millis();
+                if id != self.current {
+                    self.unread.insert(id.clone());
+                }
                 live.drain_unless_limited(&id, thread, cx);
                 live.stop_clock_when_idle(cx);
                 self.settle_thread_waits(key, generation, ended);

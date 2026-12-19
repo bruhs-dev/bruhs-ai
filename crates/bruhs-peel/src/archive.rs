@@ -134,6 +134,7 @@ impl Sidebar {
             },
         );
         self.archive.threads.insert(id.clone(), thread);
+        self.unread.remove(&id);
         self.forget_undo(&id, cx);
         self.regroup();
         if self.current == id {
@@ -179,6 +180,7 @@ impl Sidebar {
         let Some(thread) = self.threads.remove(&id) else {
             return;
         };
+        self.unread.remove(&id);
         self.forget_undo(&id, cx);
         self.forget_deleted(key, &id, &thread, cx);
         self.regroup();

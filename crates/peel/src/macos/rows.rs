@@ -13,7 +13,11 @@ pub(super) const LEADING: f64 = 9.;
 pub(super) const CHECK: f64 = 24.;
 const FOOTER: f64 = 20.;
 const FIELDS: usize = 5;
-const IMAGES: usize = 3;
+const IMAGES: usize = 4;
+const STATUS: usize = FIELDS + 3;
+const DOT: f64 = 9.;
+static DOT_SVG: &[u8] =
+    br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><circle cx="9" cy="9" r="9"/></svg>"#;
 const CONTROLS: usize = FIELDS + IMAGES;
 
 const SWITCH: f64 = 36.;
@@ -659,10 +663,29 @@ impl Target {
                 );
                 item.setRepresentedObject(Some(&target));
                 item.setTarget(Some(&target));
+                if let Some(ink) = rows.danger_ink(command.key) {
+                    danger_title(&item, &command.label, ink);
+                }
             }
         }
         Some(menu)
     }
+}
+
+fn danger_title(item: &NSMenuItem, label: &str, ink: crate::Rgb) {
+    use objc2::AnyThread;
+    use objc2_foundation::{NSMutableAttributedString, NSRange};
+    let text = NSString::from_str(label);
+    let title =
+        NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &text);
+    let range = NSRange::new(0, text.length());
+    // SAFETY: The font and color use their declared AppKit types, and the
+    // range covers the entire UTF-16 title.
+    unsafe {
+        title.addAttribute_value_range(NSFontAttributeName, &NSFont::menuFontOfSize(0.), range);
+        title.addAttribute_value_range(NSForegroundColorAttributeName, &style::color(ink), range);
+    }
+    item.setAttributedTitle(Some(&title));
 }
 
 impl<M: crate::App> super::Host<M> {

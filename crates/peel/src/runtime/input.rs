@@ -624,6 +624,9 @@ impl<M: App> Session<M> {
                         id
                     }
                     Input::Down if node.selected.is_none() => selected,
+                    Input::Up | Input::Down if rows.has_disclosures() => {
+                        rows.step_past_headers(index, matches!(event, Input::Up))
+                    }
                     Input::Up if *wrap && index == 0 => {
                         rows.items().last().expect("selected row").id
                     }

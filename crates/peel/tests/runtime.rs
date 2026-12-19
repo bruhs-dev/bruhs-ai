@@ -649,10 +649,29 @@ fn disclosure_headers_toggle_without_opening_and_never_match_search() {
     let selected = |ui: &Session<Shelves>| ui.node("rows").unwrap().selected;
     assert_eq!(selected(&ui), Some(1));
     assert!(ui.input("rows", Input::Down));
-    assert_eq!(selected(&ui), Some(99), "the keyboard lands on headers");
+    assert_eq!(selected(&ui), Some(1), "arrow keys skip headers");
+    let list_rows = |ui: &Session<Shelves>| match &ui.node("rows").unwrap().control {
+        peel::Control::List { rows, .. } => rows.clone(),
+        _ => unreachable!("a list"),
+    };
+    assert_eq!(list_rows(&ui).next_header(Some(0), false), Some(99));
+    assert_eq!(list_rows(&ui).next_header(Some(1), false), None);
+    assert_eq!(list_rows(&ui).next_header(Some(0), true), None);
+    assert!(
+        ui.input("rows", Input::Select(99)),
+        "Tab reaches the header"
+    );
+    assert_eq!(selected(&ui), Some(99));
     assert!(ui.input("rows", Input::Activate));
     assert!(ui.model().open);
     assert_eq!(selected(&ui), Some(99), "Return keeps the header");
+    assert!(ui.input("rows", Input::Down));
+    assert_eq!(selected(&ui), Some(2));
+    assert!(ui.input("rows", Input::Up));
+    assert_eq!(selected(&ui), Some(1), "Up skips the open header");
+    assert!(ui.input("rows", Input::Up));
+    assert_eq!(selected(&ui), Some(1));
+    assert!(ui.input("rows", Input::Select(99)));
     assert!(ui.input("rows", Input::ToggleCheck));
     assert!(!ui.model().open);
     assert_eq!(selected(&ui), Some(99));

@@ -7,6 +7,7 @@ use std::{
 };
 
 mod heights;
+mod marks;
 mod search;
 #[cfg(test)]
 mod search_tests;
@@ -14,6 +15,7 @@ mod search_tests;
 mod tests;
 
 pub use heights::Heights;
+pub use marks::Danger;
 pub use search::RowSearch;
 
 /// A template image compiled into the application. Empty alternative text
@@ -83,6 +85,8 @@ pub struct Item {
     pub actions: Option<Arc<[RowAction]>>,
     /// Whether this section header is open. See [`Item::disclosure`].
     pub disclosure: Option<bool>,
+    /// A status dot drawn in place of the trailing note. See [`Item::status`].
+    pub status: Option<crate::Rgb>,
 }
 
 impl Item {
@@ -109,6 +113,7 @@ impl Item {
             disabled_commands: None,
             actions: None,
             disclosure: None,
+            status: None,
         }
     }
 
@@ -117,7 +122,8 @@ impl Item {
     /// list's activate handler with the header's id, so the app opens or
     /// closes the section; Shift never extends to it, and keyboard
     /// activation keeps it as the list's keyboard row. It has no checkbox,
-    /// menu, row actions or drag. Hosts draw it with the
+    /// menu, row actions or drag. Up and Down skip headers; AppKit's Tab
+    /// and Shift-Tab reach them. Hosts draw it with the
     /// list's [`DisclosureStyle`] where they support one and expose it as a
     /// button with its expanded state. Search never matches it.
     pub fn disclosure(mut self, open: bool) -> Self {
@@ -395,8 +401,9 @@ impl std::fmt::Debug for RowActions {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Data {
+    danger: Option<Danger>,
     buttons: Box<[RowButton]>,
     items: Vec<Item>,
     positions: HashMap<u64, usize>,
@@ -571,6 +578,7 @@ impl Rows {
         }
         Ok(Self {
             data: Arc::new(Data {
+                danger: None,
                 buttons: buttons.into(),
                 items,
                 positions,

@@ -166,7 +166,14 @@ define_class!(
             if event.keyCode() == 53 && send(Event::Row(crate::RowPointer::Cancel)) { return; }
             let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Option
                 | NSEventModifierFlags::Control;
-            if self.ivars().ivars().wrap.get()
+            if event.keyCode() == 48 && !event.modifierFlags().intersects(modifiers) {
+                let back = event.modifierFlags().contains(NSEventModifierFlags::Shift);
+                if let Some(id) = self.header_after_selection(back) {
+                    if send(Event::Input(self.ivars().ivars().key, Input::Select(id))) { return; }
+                }
+            }
+            let headers = self.ivars().ivars().rows.borrow().has_disclosures();
+            if (self.ivars().ivars().wrap.get() || headers)
                 && matches!(event.keyCode(), 125 | 126)
                 && !event.modifierFlags().intersects(modifiers | NSEventModifierFlags::Shift)
                 && send(Event::Input(self.ivars().ivars().key, if event.keyCode()==125 {Input::Down} else {Input::Up})) {
@@ -240,6 +247,14 @@ impl ListView {
         }
         children.extend(rows.iter().flat_map(|rows| rows.to_vec()));
         Some(NSArray::from_retained_slice(&children))
+    }
+
+    fn header_after_selection(&self, back: bool) -> Option<u64> {
+        let rows = self.ivars().ivars().rows.borrow();
+        if !rows.has_disclosures() {
+            return None;
+        }
+        rows.next_header(usize::try_from(self.selectedRow()).ok(), back)
     }
 
     fn menu_mark_hit(&self, event: &NSEvent) -> Option<(isize, NSPoint)> {

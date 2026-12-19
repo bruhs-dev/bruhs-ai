@@ -1,5 +1,7 @@
 use super::*;
 
+const DANGER: &[peel::Key] = &["delete-thread"];
+
 impl Sidebar {
     pub(super) fn fixture() -> Self {
         let ids: Vec<_> = (0..512).map(|n| format!("thread-{n}")).collect();
@@ -130,6 +132,7 @@ impl Sidebar {
             details: None,
             layout: Default::default(),
             task_linked: Default::default(),
+            unread: Default::default(),
             resources: Default::default(),
             scope: Default::default(),
             keybindings: dock::keyboard::Shortcuts::new(keybindings::default_keybindings()),
@@ -259,6 +262,7 @@ impl Sidebar {
         self.picker = None;
         self.details = None;
         let next = self.id(key).to_owned();
+        self.unread.remove(&next);
         let unfolded = self.open_fold_for(&next, cx);
         let previous = std::mem::replace(&mut self.current, next);
         if previous != self.current || unfolded {
@@ -384,8 +388,9 @@ impl Sidebar {
                     model_picker::provider_mark(bruhs_models::agent::AgentProvider::for_model(id)),
                 )
             });
+            let status = self.card_status(id);
             let item = Item::new(t.key, t.title.as_str())
-                .emphasized(open)
+                .emphasized(open || self.unread.contains(id))
                 .detail(
                     t.project
                         .map_or("No project", |i| self.projects[i].name.as_str()),
@@ -401,20 +406,15 @@ impl Sidebar {
                     quick.clone()
                 } else {
                     std::sync::Arc::from([])
-                })
-                .trailing(
-                    if self.live.as_ref().is_some_and(|live| live.waiting(t.key)) {
-                        "Review".to_owned()
-                    } else if self.live.as_ref().is_some_and(|live| live.working(t.key)) {
-                        "Working".to_owned()
-                    } else {
-                        format_relative_ms(
-                            EpochMs::saturating_from_i64(t.updated_at_ms),
-                            now,
-                            RelativeTimeStyle::Compact,
-                        )
-                    },
-                );
+                });
+            let item = match status {
+                Some((color, name)) => item.status(color, name),
+                None => item.trailing(format_relative_ms(
+                    EpochMs::saturating_from_i64(t.updated_at_ms),
+                    now,
+                    RelativeTimeStyle::Compact,
+                )),
+            };
             match footer {
                 Some((text, mark)) => item
                     .footer(text, Some(mark))
@@ -425,6 +425,7 @@ impl Sidebar {
         }))
         .expect("each thread belongs to exactly one shelf")
         .with_actions(appearance::thread_actions())
+        .with_danger(appearance::danger_menu(), DANGER)
         .with_disclosure_style(folds::style());
         self.rows = rows;
     }
@@ -432,6 +433,24 @@ impl Sidebar {
     pub(super) fn drafted(&self) -> Option<(u64, bool)> {
         let thread = self.threads.get(&self.current)?;
         Some((thread.key, thread.draft.is_empty()))
+    }
+
+    fn card_status(&self, id: &str) -> Option<(Rgb, &'static str)> {
+        use bruhs_ui::tokens::{DURIAN_400_DARK, PANDAN_400_DARK};
+        let key = self.threads[id].key;
+        let live = self.live.as_ref();
+        if live.is_some_and(|live| live.waiting(key)) {
+            Some((
+                appearance::fruit(DURIAN_400_DARK, 0x7f5707),
+                "Waiting for approval",
+            ))
+        } else if live.is_some_and(|live| live.working(key)) {
+            Some((appearance::fruit(0x5b9adf, 0x225b96), "Working"))
+        } else if self.unread.contains(id) {
+            Some((appearance::fruit(PANDAN_400_DARK, 0x286924), "Ready"))
+        } else {
+            None
+        }
     }
 
     fn quick_actions(&self, id: &str) -> bool {

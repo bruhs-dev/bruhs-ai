@@ -133,3 +133,33 @@ fn list_leading_band_stays_above_whichever_row_comes_first() {
     assert_eq!(mapped.menu_mark, Some((8, 16)));
     assert!(!mapped.same_snapshot(&rows));
 }
+
+#[test]
+fn status_keeps_the_trailing_note_as_its_name_and_danger_marks_commands() {
+    let item = Item::new(1, "Thread").status(crate::Rgb(1, 2, 3), "Working");
+    assert_eq!(item.status, Some(crate::Rgb(1, 2, 3)));
+    assert_eq!(item.trailing.as_deref(), Some("Working"));
+    let rows = Rows::new([item]).unwrap();
+    assert_eq!(rows.danger_ink("delete"), None);
+    let rows = rows.with_danger(crate::Rgb(9, 0, 0), &["delete"][..]);
+    assert_eq!(rows.danger_ink("delete"), Some(crate::Rgb(9, 0, 0)));
+    assert_eq!(rows.danger_ink("archive"), None);
+    let plain = Rows::new([Item::new(1, "Thread")]).unwrap();
+    assert!(!rows.same_snapshot(&plain.with_danger(crate::Rgb(0, 0, 0), &["delete"][..])));
+}
+
+#[test]
+fn stepping_past_headers_stays_put_at_the_ends() {
+    let rows = Rows::new([
+        Item::new(1, "Working (1)").disclosure(true),
+        Item::new(2, "A"),
+        Item::new(3, "Settled (1)").disclosure(false),
+    ])
+    .unwrap();
+    assert_eq!(rows.step_past_headers(1, true), 2);
+    assert_eq!(rows.step_past_headers(1, false), 2);
+    assert_eq!(rows.step_past_headers(0, false), 2);
+    assert_eq!(rows.next_header(None, false), Some(1));
+    assert_eq!(rows.next_header(None, true), Some(3));
+    assert_eq!(rows.next_header(Some(1), false), Some(3));
+}

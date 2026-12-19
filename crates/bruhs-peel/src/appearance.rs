@@ -207,6 +207,10 @@ pub(crate) fn fruit(dark: u32, light: u32) -> Rgb {
     })
 }
 
+pub(crate) fn danger_menu() -> Rgb {
+    fruit(0xf06b65, 0xa03138)
+}
+
 pub(crate) fn danger_text() -> Rgb {
     fruit(bruhs_ui::tokens::LYCHEE_300_DARK, 0x8f2930)
 }

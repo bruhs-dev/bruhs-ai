@@ -1,6 +1,7 @@
 mod access;
 mod alerts;
 mod attachments;
+mod card_status;
 mod composer;
 mod dictation;
 mod events;

@@ -229,6 +229,7 @@ impl Sidebar {
                 }
             }
             Change::Settle if !was_settled => {
+                self.unread.remove(&id);
                 shelf.settled = true;
                 shelf.settled_at_ms = Some(EpochMs::now());
                 shelf.idle_settle_resumed_at = None;
@@ -332,7 +333,7 @@ impl Sidebar {
         self.refresh();
     }
 
-    fn facts<'a>(&self, id: &'a str) -> SidebarFacts<'a> {
+    pub(super) fn facts<'a>(&self, id: &'a str) -> SidebarFacts<'a> {
         let thread = &self.threads[id];
         let shelf = &thread.shelf;
         SidebarFacts {
@@ -347,7 +348,7 @@ impl Sidebar {
             snoozed_until_ms: shelf.snoozed_until_ms,
             working: self.live.as_ref().is_some_and(|l| l.working(thread.key)),
             needs_you: self.live.as_ref().is_some_and(|l| l.waiting(thread.key)),
-            unread: false,
+            unread: self.unread.contains(id),
         }
     }
 

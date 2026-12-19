@@ -95,6 +95,7 @@ struct Sidebar {
     details: Option<details::Card>,
     layout: details::Layout,
     task_linked: std::collections::BTreeSet<String>,
+    unread: std::collections::HashSet<String>,
     resources: details::Activity,
     keybindings: dock::keyboard::Shortcuts,
     now: EpochMs,
