@@ -124,20 +124,22 @@ fn divided(rows: Vec<(View<Action>, u16)>, s: &Style) -> (View<Action>, u16) {
 }
 
 impl Sidebar {
-    pub(in crate::dock::settings) fn providers_page(&self, width: f64) -> View<Action> {
+    pub(in crate::dock::settings) fn providers_page(
+        &self,
+        width: f64,
+    ) -> (View<Action>, Option<(&'static str, &'static str)>) {
         let runtimes = self.dock.runtimes.view(width);
         let Some((card, height)) = self.roles_card() else {
-            return runtimes;
+            return (runtimes, None);
         };
         let natural = runtimes.natural_height().ceil().to_u16_saturating();
-        column([
+        let page = column([
             runtimes.height(natural),
             spacer().height(PROVIDERS_GAP),
             card.height(height),
         ])
-        .gap(0)
-        .scroll_y_fit("settings-providers-scroll")
-        .scroll_label(providers::TITLE)
+        .gap(0);
+        (page, Some(("settings-providers-scroll", providers::TITLE)))
     }
 
     fn role_options(&self, pick: Pick, trailing: u16) -> (View<Action>, u16) {

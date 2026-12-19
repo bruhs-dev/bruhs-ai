@@ -253,13 +253,15 @@ fn header(
     )
 }
 
+const SCROLL: (&str, &str) = ("settings-sharing-scroll", sharing::TITLE);
+
 impl Sidebar {
     pub(super) fn access_page(
         &self,
         page: &sharing::Page,
         width: f64,
         height: f64,
-    ) -> View<Action> {
+    ) -> (View<Action>, Option<(&'static str, &'static str)>) {
         let phone = &self.dock.phone;
         let folders = self
             .dock
@@ -268,24 +270,23 @@ impl Sidebar {
             .then(|| self.dock.trusted.view());
         if !phone.available {
             let (card, card_height) = folders.unwrap_or((spacer(), 0));
-            return column([spacer().height(1), card.height(card_height)])
-                .gap(0)
-                .scroll_y_fit("settings-sharing-scroll")
-                .scroll_label(sharing::TITLE);
+            return (
+                column([spacer().height(1), card.height(card_height)]).gap(0),
+                Some(SCROLL),
+            );
         }
         let Some((card, card_height)) = folders.filter(|_| !page.panel_open(phone)) else {
-            return page.view(phone, width, height);
+            return (page.view(phone, width, height), None);
         };
         let shared = page.view_sized(phone, (width, height), true);
         let shared_height = shared.natural_height().ceil().to_u16_saturating();
-        column([
+        let content = column([
             shared.height(shared_height),
             spacer().height(SECTION_GAP),
             card.height(card_height),
         ])
-        .gap(0)
-        .scroll_y_fit("settings-sharing-scroll")
-        .scroll_label(sharing::TITLE)
+        .gap(0);
+        (content, Some(SCROLL))
     }
 
     pub(super) fn trusted_edit(&mut self, event: Change, cx: &mut Context<Action>) {

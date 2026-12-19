@@ -186,6 +186,7 @@ impl Sidebar {
             let page_width =
                 (width - 2. - f64::from(rail) - 2. * f64::from(horizontal)).clamp(0., 704.);
             let page_height = height - 2. - f64::from(HEADER_HEIGHT) - 1. - 2. * f64::from(padding);
+            let mut lifted = None;
             let page = if keyboard.is_some() {
                 let area = height - 2. - f64::from(HEADER_HEIGHT) - 1.;
                 self.keyboard_page(area, horizontal, padding)
@@ -194,7 +195,9 @@ impl Sidebar {
             } else if inbox {
                 self.dock.inbox.view(page_height)
             } else if let Some(page) = sharing {
-                self.access_page(page, page_width, page_height)
+                let (page, scroll) = self.access_page(page, page_width, page_height);
+                lifted = scroll;
+                page
             } else if let Some((page, service)) = about {
                 let narrow = page_width < 440.;
                 let content = if let Some(browser) = &page.browser {
@@ -217,7 +220,9 @@ impl Sidebar {
             } else if voice_page {
                 self.voice_page()
             } else if settings.providers {
-                self.providers_page(page_width)
+                let (page, scroll) = self.providers_page(page_width);
+                lifted = scroll;
+                page
             } else if let Some(page) = settings.code {
                 self.code_page(page)
             } else {
@@ -226,9 +231,13 @@ impl Sidebar {
             let body = if keyboard.is_some() {
                 page
             } else {
-                column([page.width(704)])
+                let body = column([page.width(704)])
                     .center_items()
-                    .padding_xy(horizontal, padding)
+                    .padding_xy(horizontal, padding);
+                match lifted {
+                    Some((key, name)) => body.scroll_y_fit(key).scroll_label(name),
+                    None => body,
+                }
             };
             let main = column([header, rule, body])
                 .gap(0)
