@@ -961,9 +961,15 @@ fn every_key_peel_writes_is_in_the_shared_store_contract() {
             .cloned()
             .collect()
     };
-    assert_eq!(outside(&saved, keys::PEEL_ROOT_WRITES), Vec::<String>::new());
+    assert_eq!(
+        outside(&saved, keys::PEEL_ROOT_WRITES),
+        Vec::<String>::new()
+    );
     let thread = &saved["threads"][0];
-    assert_eq!(outside(thread, keys::PEEL_THREAD_WRITES), Vec::<String>::new());
+    assert_eq!(
+        outside(thread, keys::PEEL_THREAD_WRITES),
+        Vec::<String>::new()
+    );
     let messages = thread["messages"].as_array().unwrap();
     assert!(messages.len() >= 2, "{messages:?}");
     for message in messages {
