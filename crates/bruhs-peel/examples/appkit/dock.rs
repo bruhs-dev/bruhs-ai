@@ -529,6 +529,7 @@ fn check(folder: Option<&std::path::Path>) {
             .downcast::<objc2_app_kit::NSButton>()
             .expect("All tasks button");
         let caption = button.subviews().iter().find_map(|view| {
+            (view.class().name() == c"PeelButtonCaption").then_some(())?;
             view.downcast::<objc2_app_kit::NSTextField>()
                 .ok()
                 .map(|field| field.stringValue().to_string())

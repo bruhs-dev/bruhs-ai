@@ -33,12 +33,12 @@ pub(super) struct Host<M: App> {
 }
 
 impl<M: App> Host<M> {
-    fn dialog_keys(&self) -> Vec<&NSView> {
+    fn key_views(&self) -> Vec<&NSView> {
         self.ui
             .nodes()
             .iter()
             .filter_map(|node| {
-                let control = &self.mounted[node.key];
+                let control = self.mounted.get(node.key)?;
                 let view = control.responder();
                 let focusable = match &control.widget {
                     Widget::Button(button) => button.isEnabled() && !button.refusesFirstResponder(),
@@ -107,7 +107,7 @@ impl<M: App> Host<M> {
             DialogKey::Activate => self.event(Event::Input(id, Input::Activate)),
             DialogKey::Cancel => unreachable!(),
             DialogKey::Tab { reverse } => {
-                let keys = self.dialog_keys();
+                let keys = self.key_views();
                 let Some(index) = keys.iter().position(|view| *view == control.responder()) else {
                     return false;
                 };
@@ -690,13 +690,11 @@ impl<M: App> Host<M> {
                 self.window.makeFirstResponder(Some(control.responder()));
             }
         }
-        if self.covered.is_some() {
-            let keys = self.dialog_keys();
-            for (i, v) in keys.iter().enumerate() {
-                // SAFETY: Each responder is retained by the current dialog.
-                unsafe {
-                    v.setNextKeyView(Some(keys[(i + 1) % keys.len()]));
-                }
+        let keys = self.key_views();
+        for (i, v) in keys.iter().enumerate() {
+            // SAFETY: Each responder is retained by its mounted control, which outlives this sync.
+            unsafe {
+                v.setNextKeyView(Some(keys[(i + 1) % keys.len()]));
             }
         }
         let request = self.ui.take_editor_selection();
