@@ -11,6 +11,7 @@ pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeState};
 pub use crate::dock::settings::{About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
+pub use crate::titles::{TitleHost, TitleRequest, TitleTurn};
 pub(crate) use dictation::Command as DictationCommand;
 pub use dictation::{DesktopServices, Dictation, DictationInput, Recording, Speech};
 pub use voice::{
@@ -303,6 +304,10 @@ pub fn desktop_with_files(
     sidebar.dock.code.import(services.code_preferences);
     if let Some(projects) = services.project_auto_pull {
         sidebar.dock.code.project_auto_pull = projects;
+    }
+    if services.titles.is_some() {
+        sidebar.titles.host = services.titles;
+        sidebar.refresh();
     }
     sidebar.dock.inbox.service = services.inbox;
     if let Some(prefs) = services

@@ -1901,11 +1901,13 @@ impl<M: App> Session<M> {
                 let Some(index) = rows.position(id) else {
                     return false;
                 };
-                if !rows.items()[index].commands.as_ref().is_some_and(|items| {
-                    items
-                        .iter()
-                        .any(|command| command.key == key && !command.is_separator())
-                }) {
+                let item = &rows.items()[index];
+                if !item.command_enabled(key)
+                    || !item
+                        .commands
+                        .as_ref()
+                        .is_some_and(|items| items.iter().any(|command| command.key == key))
+                {
                     return false;
                 }
                 handler(id, key)

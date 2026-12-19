@@ -56,6 +56,8 @@ pub mod server_client;
 mod shell_path;
 #[path = "peel/terminal.rs"]
 mod terminal;
+#[path = "peel/titles.rs"]
+mod titles;
 #[path = "peel/workbench.rs"]
 mod workbench;
 
@@ -450,6 +452,10 @@ fn desktop_with_preferences(
     if let Some(file) = keymap {
         services = services.with_keymap_file(file);
     }
+    services = services.with_titles(titles::Host {
+        runtime: runtime.clone(),
+        workspace: history.clone(),
+    });
     if let Some(path) = history {
         if let Some(dir) = paths::knowledge_attachments_dir() {
             services = services.with_knowledge_storage(knowledge::Storage(dir));

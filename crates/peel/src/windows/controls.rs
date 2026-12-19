@@ -273,7 +273,7 @@ fn context_menu(hwnd: HWND, location: LPARAM) -> bool {
         let Some((key, row)) = result else {
             return false;
         };
-        let Some(commands) = row.commands else {
+        let Some(commands) = row.commands.clone() else {
             return false;
         };
         let menu = CreatePopupMenu();
@@ -286,7 +286,11 @@ fn context_menu(hwnd: HWND, location: LPARAM) -> bool {
             } else {
                 AppendMenuW(
                     menu,
-                    MF_STRING,
+                    if row.command_enabled(command.key) {
+                        MF_STRING
+                    } else {
+                        MF_STRING | MF_GRAYED
+                    },
                     i + 1,
                     wide(&command.label.replace('&', "&&")).as_ptr(),
                 )
@@ -310,6 +314,7 @@ fn context_menu(hwnd: HWND, location: LPARAM) -> bool {
             .ok()
             .and_then(|n| n.checked_sub(1))
             .and_then(|i| commands.get(i))
+            .filter(|command| row.command_enabled(command.key))
         {
             send(Event::RowInput(
                 key,

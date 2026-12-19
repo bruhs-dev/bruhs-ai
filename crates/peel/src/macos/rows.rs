@@ -64,7 +64,7 @@ fn buttons<'a>(
             return None;
         }
         let command = item.commands.as_ref()?.iter().find(|c| c.key == b.key)?;
-        Some((b, command))
+        item.command_enabled(command.key).then_some((b, command))
     })
 }
 
@@ -926,7 +926,8 @@ fn quick_actions(item: &crate::Item) -> Vec<(crate::RowAction, &crate::RowComman
         .iter()
         .filter_map(|action| {
             let command = commands.iter().find(|c| c.key == action.key)?;
-            Some((*action, command))
+            item.command_enabled(command.key)
+                .then_some((*action, command))
         })
         .collect()
 }
@@ -1484,9 +1485,17 @@ impl Target {
         let row = rows.items().get(usize::try_from(index).ok()?)?;
         let commands = row.commands.as_ref()?;
         let menu = NSMenu::new(self.mtm());
+        menu.setAutoenablesItems(false);
         for command in commands.iter() {
             if command.is_separator() {
                 menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+                continue;
+            }
+            if !row.command_enabled(command.key) {
+                let item = NSMenuItem::new(self.mtm());
+                item.setTitle(&NSString::from_str(&command.label));
+                item.setEnabled(false);
+                menu.addItem(&item);
                 continue;
             }
             let target = CommandTarget::alloc(self.mtm()).set_ivars(Command {

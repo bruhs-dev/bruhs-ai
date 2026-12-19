@@ -2265,6 +2265,53 @@ fn row_context_menu_targets_identity_without_changing_selection() {
 }
 
 #[test]
+fn disabled_row_commands_stay_listed_but_cannot_be_chosen() {
+    struct Picker(Vec<(u64, Key)>, bool);
+    impl App for Picker {
+        type Action = (u64, Key);
+        fn view(&self) -> View<Self::Action> {
+            let item = Item::new(4, "Busy").context_menu([
+                RowCommand {
+                    key: "pin",
+                    label: "Pin".into(),
+                },
+                RowCommand {
+                    key: "regenerate",
+                    label: "Regenerating…".into(),
+                },
+            ]);
+            let item = if self.1 {
+                item.disable_commands(["regenerate"])
+            } else {
+                item
+            };
+            list_box("rows", "Choose", Rows::new([item]).unwrap(), |id| {
+                (id, "open")
+            })
+            .on_context_menu(|id, command| (id, command))
+        }
+        fn update(&mut self, action: Self::Action, _: &mut Context<Self::Action>) {
+            self.0.push(action);
+        }
+    }
+    let mut ui = Session::new(Picker(Vec::new(), true), 320., 260.);
+    let Control::List { rows, .. } = &ui.node("rows").unwrap().control else {
+        panic!("list");
+    };
+    let row = &rows.items()[0];
+    assert_eq!(row.commands.as_ref().unwrap().len(), 2);
+    assert!(row.command_enabled("pin"));
+    assert!(!row.command_enabled("regenerate"));
+    assert!(!row.command_enabled(""));
+    assert!(!ui.input("rows", Input::ContextMenu(4, "regenerate")));
+    assert!(ui.input("rows", Input::ContextMenu(4, "pin")));
+    assert_eq!(ui.model().0, [(4, "pin")]);
+    let mut ui = Session::new(Picker(Vec::new(), false), 320., 260.);
+    assert!(ui.input("rows", Input::ContextMenu(4, "regenerate")));
+    assert_eq!(ui.model().0, [(4, "regenerate")]);
+}
+
+#[test]
 fn row_menu_separators_reopened_menus_and_quick_action_anchors() {
     #[derive(Default)]
     struct Picker {

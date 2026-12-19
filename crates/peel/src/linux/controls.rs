@@ -24,6 +24,11 @@ fn row_menu(
             continue;
         }
         let item = gtk::MenuItem::with_label(&command.label);
+        if !row.command_enabled(command.key) {
+            item.set_sensitive(false);
+            menu.append(&item);
+            continue;
+        }
         let command = command.key;
         item.connect_activate(move |_| {
             send(Event::Input(key, Input::ContextMenu(id, command)));

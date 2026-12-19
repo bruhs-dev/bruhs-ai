@@ -28,6 +28,7 @@ mod navigation;
 mod projects;
 mod shelf;
 mod snooze;
+mod titles;
 use bruhs_models::logic::keybindings::{self, KeyContext};
 use bruhs_models::logic::sidebar::{
     group_threads, step_thread_index, thread_matches, FoldOpen, SidebarFacts, SidebarGroups,
@@ -97,6 +98,7 @@ struct Sidebar {
     groups: SidebarGroups,
     working_section: bool,
     undo_shelf: Option<shelf::UndoShelf>,
+    titles: titles::Titles,
     snooze: snooze::State,
     rename: Option<(u64, String)>,
     folds: FoldOpen,
@@ -163,6 +165,7 @@ enum Action {
     Archive(archive::Event),
     Shelf(u64, shelf::Change),
     DiscardDraft(u64),
+    Title(titles::Event),
     UndoShelf,
     ExpireShelf,
     ToggleActivity,
@@ -309,6 +312,7 @@ impl Sidebar {
             groups: Default::default(),
             working_section,
             undo_shelf: None,
+            titles: Default::default(),
             snooze: Default::default(),
             rename: None,
             now,
@@ -554,6 +558,11 @@ impl Sidebar {
                 )
                 .detail_icons(folder, t.shelf.pinned.then_some(pin))
                 .context_menu(menus.for_thread(self, id))
+                .disable_commands(if self.titles.pending(id) {
+                    &["regenerate-title"][..]
+                } else {
+                    &[]
+                })
                 .actions(if self.quick_actions(id) {
                     quick.clone()
                 } else {
@@ -794,6 +803,16 @@ impl Sidebar {
                     n => format!("{n} visible threads"),
                 },
             ));
+        }
+        if let Some(status) = &self.titles.status {
+            contents.push(
+                label(titles::STATUS, status.as_str())
+                    .height(44)
+                    .control_style(ControlStyle {
+                        wrap_label: true,
+                        ..ControlStyle::default()
+                    }),
+            );
         }
         if let Some(undo) = &self.undo_shelf {
             contents.push(
@@ -1941,6 +1960,7 @@ impl Sidebar {
             Action::Shelf(key, change) => self.change_shelf(key, change, cx),
             Action::UndoShelf => self.undo_shelf(cx),
             Action::DiscardDraft(key) => self.discard_draft(key, cx),
+            Action::Title(event) => return self.title_event(event, cx),
             Action::ExpireShelf => {
                 self.undo_shelf = None;
                 return;

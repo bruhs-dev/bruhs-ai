@@ -344,6 +344,27 @@ impl History {
         )
     }
 
+    pub(super) fn title_turns(&self) -> Vec<crate::titles::TitleTurn> {
+        self.messages
+            .iter()
+            .filter(|m| !m.streaming)
+            .filter_map(|m| {
+                let from_user = match Role::parse_lossy(&m.role) {
+                    Role::User => true,
+                    Role::Assistant => false,
+                    _ => return None,
+                };
+                (!m.content.trim().is_empty() || !m.files.is_empty()).then(|| {
+                    crate::titles::TitleTurn {
+                        from_user,
+                        text: m.content.clone(),
+                        files: m.files.clone(),
+                    }
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
     }

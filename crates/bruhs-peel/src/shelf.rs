@@ -71,6 +71,7 @@ pub(super) fn command(key: u64, operation: Key) -> Action {
         "delete-thread" => return Action::Archive(super::archive::Event::AskRemove(key)),
         "discard" => return Action::DiscardDraft(key),
         "rename" => return Action::StartRename(key),
+        "regenerate-title" => return Action::Title(super::titles::Event::Regenerate(key)),
         "snooze" => return Action::Snooze(super::snooze::Event::Open(key)),
         _ => unreachable!("only mounted shelf commands are dispatched"),
     };
@@ -88,6 +89,8 @@ struct ThreadMenu {
     draft: bool,
     removable: bool,
     task_linked: bool,
+    titles: bool,
+    titling: bool,
 }
 
 impl ThreadMenu {
@@ -97,6 +100,7 @@ impl ThreadMenu {
             settled: self.settled,
             snoozed: self.snoozed,
             has_draft: self.draft,
+            title_action_disabled: self.titling,
             ..Default::default()
         };
         let command = |key, entry: ThreadMenuEntry| RowCommand {
@@ -126,6 +130,17 @@ impl ThreadMenu {
         for entry in facts.edit_actions() {
             match entry {
                 ThreadMenuEntry::Rename => commands.push(command("rename", entry)),
+                ThreadMenuEntry::RegenerateTitle { enabled } if self.titles => {
+                    commands.push(RowCommand {
+                        key: "regenerate-title",
+                        label: if enabled {
+                            entry.label()
+                        } else {
+                            "Regenerating…"
+                        }
+                        .into(),
+                    });
+                }
                 ThreadMenuEntry::DiscardDraft => commands.push(command("discard", entry)),
                 _ => {}
             }
@@ -159,6 +174,8 @@ impl Menus {
             draft: id == sidebar.current && !thread.draft.is_empty(),
             removable: sidebar.can_archive(thread.key),
             task_linked: sidebar.task_linked.contains(id),
+            titles: sidebar.titles.available(),
+            titling: sidebar.titles.pending(id),
         };
         self.0
             .entry(menu)

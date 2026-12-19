@@ -68,6 +68,9 @@ pub struct Item {
     /// Draw the title in the theme's heading ink where supported.
     pub emphasized: bool,
     pub commands: Option<Arc<[RowCommand]>>,
+    /// Menu commands this row shows dimmed. They stay in place but cannot
+    /// be chosen.
+    pub disabled_commands: Option<Arc<[crate::Key]>>,
     pub actions: Option<Arc<[RowAction]>>,
     /// Whether this section header is open. See [`Item::disclosure`].
     pub disclosure: Option<bool>,
@@ -94,6 +97,7 @@ impl Item {
             footer_max: 0,
             emphasized: false,
             commands: None,
+            disabled_commands: None,
             actions: None,
             disclosure: None,
         }
@@ -150,6 +154,23 @@ impl Item {
         let commands = commands.into();
         self.commands = (!commands.is_empty()).then_some(commands);
         self
+    }
+
+    /// Show these menu commands dimmed. Hosts draw them as unavailable
+    /// native menu items, and input that names one is ignored.
+    pub fn disable_commands(mut self, keys: impl Into<Arc<[crate::Key]>>) -> Self {
+        let keys = keys.into();
+        self.disabled_commands = (!keys.is_empty()).then_some(keys);
+        self
+    }
+
+    /// Whether a menu command of this row can be chosen. Separators cannot.
+    pub fn command_enabled(&self, key: crate::Key) -> bool {
+        !key.is_empty()
+            && !self
+                .disabled_commands
+                .as_ref()
+                .is_some_and(|keys| keys.contains(&key))
     }
 
     /// Quick commands the row reveals in place of its menu button while
