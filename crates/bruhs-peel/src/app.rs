@@ -259,6 +259,7 @@ impl App for Sidebar {
             .or_else(|| self.slash_dialog(bounds))
             .or_else(|| self.dictation_dialog(bounds))
             .or_else(|| self.models.dialog(bounds))
+            .or_else(|| self.context_dialog(bounds))
             .or_else(|| self.project_dialog(bounds))
             .or_else(|| self.navigation_dialog(bounds))
             .or_else(|| self.snooze_dialog(bounds))
@@ -593,6 +594,10 @@ impl App for Sidebar {
                     body
                 }
             };
+        let body = match self.fork_source() {
+            Some(source) => column([source, body]).gap(0),
+            None => body,
+        };
         let body = match self.alerts.view() {
             Some(notice) => column([notice, body]).gap(8),
             None => body,

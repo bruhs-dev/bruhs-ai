@@ -1,6 +1,8 @@
+mod menu;
 use crate::{appearance, Action};
 use bruhs_models::{logic::context_meter::ContextReading, num::ToIntSaturating};
-use peel::{label, ControlStyle, Rgb, View};
+pub(crate) use menu::{Event, Menu};
+use peel::{button, ControlStyle, Rgb, View};
 
 pub(crate) const BOX: u16 = 24;
 pub(crate) const RING: u16 = 16;
@@ -97,11 +99,13 @@ fn ring_bytes(percent: u8, tone: Tone) -> &'static [u8] {
 
 pub(crate) fn ring(reading: ContextReading) -> View<Action> {
     let percent = u8::try_from(reading.percent().round().to_u64_saturating()).unwrap_or(100);
-    label("context-ring", reading.label())
+    button("context-ring", "", Action::Context(Event::Toggle))
         .control_style(ControlStyle {
             svg: Some(ring_bytes(percent, tone(reading))),
             svg_size: Some(RING),
+            preserve_svg_color: true,
             centered: true,
+            accessibility_label: Some(reading.label()),
             ..Default::default()
         })
         .width(BOX)

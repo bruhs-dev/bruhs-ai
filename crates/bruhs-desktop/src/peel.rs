@@ -351,6 +351,7 @@ fn desktop_with_preferences(
         runtime: runtime.clone(),
     });
     services = services.with_setup(account::Setup);
+    services = services.with_claude_api_key(bruhs_core::claude_uses_api_key());
     services = services.with_quota(quota::Host {
         runtime: runtime.clone(),
         state: paths::desktop_state_file(),

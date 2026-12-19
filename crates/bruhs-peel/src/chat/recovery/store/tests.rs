@@ -4,6 +4,8 @@ use crate::projects::Project;
 use peel::{Control, Input, Session};
 use serde_json::{json, Value};
 
+mod fork;
+
 const FIXTURE: &[u8] =
     include_bytes!("../../../../../bruhs-desktop/tests/fixtures/workspace-state-2026-10-03.json");
 
@@ -936,4 +938,38 @@ fn the_desktop_role_book_reaches_turns_and_a_thread_role_saves_under_gpui_keys()
     assert_eq!(thread["session_id"], "codex-session");
     let ui = launch(dir.path(), &path, None, &Sent::default()).unwrap();
     assert!(ui.node("role-chip").is_none());
+}
+
+#[test]
+fn every_key_peel_writes_is_in_the_shared_store_contract() {
+    use bruhs_models::logic::desktop_store::keys;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut ui = window(dir.path(), &path).unwrap();
+    send(&mut ui, "write everything");
+    step(&mut ui);
+    assert!(ui.input("draft", Input::Edit("after".into())));
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    let outside = |object: &Value, allowed: &[&str]| -> Vec<String> {
+        object
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|key| !allowed.contains(&key.as_str()))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(outside(&saved, keys::PEEL_ROOT_WRITES), Vec::<String>::new());
+    let thread = &saved["threads"][0];
+    assert_eq!(outside(thread, keys::PEEL_THREAD_WRITES), Vec::<String>::new());
+    let messages = thread["messages"].as_array().unwrap();
+    assert!(messages.len() >= 2, "{messages:?}");
+    for message in messages {
+        assert_eq!(
+            outside(message, keys::PEEL_MESSAGE_WRITES),
+            Vec::<String>::new()
+        );
+    }
 }

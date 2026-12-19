@@ -164,6 +164,7 @@ struct Chat {
     role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     instructions_stamp: Option<String>,
+    fork: Option<Arc<crate::snapshot::ForkContext>>,
 }
 
 fn invalid() -> io::Error {
@@ -224,6 +225,7 @@ impl Workspace {
                     access: t.access_override,
                     role: state.and_then(|c| c.role.id.clone()),
                     instructions_stamp: state.and_then(|c| c.role.stamp.clone()),
+                    fork: t.reply.fork().cloned(),
                 }
             })
             .collect();
@@ -463,6 +465,7 @@ impl Workspace {
             thread.model = Selection::new(t.model_id);
             thread.model.options = t.model_options;
             thread.model.metadata = t.peel_model;
+            thread.reply.set_fork(t.fork);
             let mut state = Conversation {
                 session: t.session_id,
                 session_provider: t.session_provider,
@@ -685,6 +688,11 @@ impl Sidebar {
                 | super::FileEvent::Captured(_, Ok(None)),
             )
             | Action::CheckSaved(_)
+            | Action::Context(
+                super::context_meter::Event::Toggle
+                | super::context_meter::Event::Close
+                | super::context_meter::Event::KeepFull,
+            )
             | Action::RetrySave
             | Action::Setup(_)
             | Action::Dictate(_)

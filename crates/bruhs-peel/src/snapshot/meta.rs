@@ -12,6 +12,8 @@ pub(crate) enum MetaEvent {
     Cite(usize),
     Copy(usize),
     Copied(u64, usize),
+    Fork(usize),
+    OpenForkSource,
 }
 
 pub(super) const META_HEIGHT: u16 = 24;
@@ -130,6 +132,14 @@ impl History {
                 crate::Action::Meta(MetaEvent::Copy(index)),
             ));
         }
+        if self.can_fork(index) {
+            let range = item(buffer, "Fork", muted, "  ");
+            actions.push(TextAction::new(
+                range,
+                "Fork from this response",
+                crate::Action::Meta(MetaEvent::Fork(index)),
+            ));
+        }
         for (at, detail) in meta_details(message).iter().enumerate() {
             item(buffer, detail, muted, if at == 0 { "  " } else { " " });
         }
@@ -182,6 +192,13 @@ impl History {
                     )
                 })
             })
+    }
+
+    pub(crate) fn last_activity_ms(&self) -> Option<i64> {
+        self.messages
+            .iter()
+            .rev()
+            .find_map(|m| m.completed_at_ms.or(m.started_at_ms))
     }
 
     fn quotable(&self, index: usize) -> Option<&str> {
@@ -259,6 +276,8 @@ impl Sidebar {
                     );
                 }
             }
+            MetaEvent::Fork(index) => self.fork_from_reply(index, cx),
+            MetaEvent::OpenForkSource => self.open_fork_source(cx),
             MetaEvent::Copied(key, index) => {
                 if let Some(thread) = self.threads.values_mut().find(|t| t.key == key) {
                     if thread.reply.copied == Some(index) {

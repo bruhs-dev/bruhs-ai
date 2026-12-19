@@ -46,7 +46,8 @@
 //!
 //! - Top level: [`keys::PEEL_ROOT_WRITES`].
 //! - Thread records: [`keys::PEEL_THREAD_WRITES`]. A new thread also needs
-//!   [`keys::THREAD_REQUIRED`].
+//!   [`keys::THREAD_REQUIRED`]. `fork` is GPUI's fork context,
+//!   `{parent, title, history: [PortableMessage]}`, or null once cleared.
 //! - Messages: [`keys::PEEL_MESSAGE_WRITES`]. A new message also needs
 //!   [`keys::MESSAGE_REQUIRED`]. `usage` has the shape of
 //!   [`crate::api::UsageInfo`].
@@ -240,6 +241,7 @@ pub mod keys {
         "known_thread_pulls",
         "interrupted_runs",
         "quota_recoveries",
+        "permission_mode",
         "task_thread_view",
         "run_choice",
         "previous_worktree",
@@ -280,6 +282,9 @@ pub mod keys {
         "session_id",
         "session_provider",
         "import_context",
+        "role",
+        "instructions_stamp",
+        "fork",
         MESSAGES,
         PEEL,
     ];

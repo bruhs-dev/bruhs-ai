@@ -224,6 +224,7 @@ pub(super) struct Live {
     pub(crate) places: placement::Service,
     pub(crate) roles: roles::Settings,
     pub(crate) follow_up_steer: bool,
+    pub(crate) context: context_meter::Menu,
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -335,6 +336,7 @@ pub fn desktop_with_files(
     if let Some(account) = live.account.as_mut() {
         account.host = services.setup;
     }
+    live.context.api_key = services.claude_api_key;
     if let Some(dir) = data_dir {
         sidebar = match &services.live_store {
             Some(path) => recovery::open_store(sidebar, dir, path)?,
@@ -507,6 +509,7 @@ pub(crate) fn build(
         places: Default::default(),
         roles: Default::default(),
         follow_up_steer: false,
+        context: Default::default(),
     });
     sidebar.compact_detail = true;
     sidebar
@@ -744,6 +747,7 @@ impl Live {
         cx: &mut Context<Action>,
     ) {
         let prompt = append_uploaded_files(&visible, &files);
+        self.context.sent(thread.key);
         let permission_mode = self.turn_access(thread);
         let role = self.turn_role(thread);
         let conversation = self.conversations.entry(thread.key).or_default();
@@ -752,7 +756,8 @@ impl Live {
             .session
             .as_ref()
             .and_then(|_| thread.reply.retry_prompt(&thread.title, &prompt));
-        let history = (conversation.import_history || route.carry)
+        let forked = route.session.is_none() && thread.reply.fork().is_some();
+        let history = (conversation.import_history || route.carry || forked)
             .then(|| thread.reply.conversation_context(&thread.title))
             .flatten();
         let sent = match history.as_deref().or(conversation.inherited.as_deref()) {
@@ -909,6 +914,13 @@ impl Sidebar {
             ComposerAction::Resume => {
                 state.held = false;
                 live.drain(id, thread, cx);
+            }
+            ComposerAction::Send
+                if live
+                    .context
+                    .summarizes_first(thread, state.running.is_some()) =>
+            {
+                live.summarize_then_send(id, thread, cx);
             }
             ComposerAction::Send => {
                 let prompt = expand_prompt(&thread.draft, &thread.chips)

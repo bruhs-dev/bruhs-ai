@@ -190,6 +190,7 @@ enum Action {
     ExpireShelf,
     ToggleActivity,
     Meta(snapshot::MetaEvent),
+    Context(chat::context_meter::Event),
     Back,
 }
 
@@ -466,6 +467,7 @@ impl Sidebar {
                 return;
             }
             Action::Meta(event) => return self.meta_event(event, cx),
+            Action::Context(event) => return self.context_event(event, cx),
             Action::StartRename(key) => {
                 if self.rename.is_none() && self.rows.position(key).is_some() {
                     self.rename = Some((key, self.threads[self.id(key)].title.clone()));

@@ -162,6 +162,7 @@ pub(super) fn thread(
     put("project_permission_override", to(&own.is_some())?);
     put("role", to(&chat.role)?);
     put("instructions_stamp", to(&chat.instructions_stamp)?);
+    put("fork", to(&chat.fork)?);
     let mut peel = Map::new();
     if archived.is_none() {
         peel.insert("draft".into(), to(&chat.peel_draft)?);

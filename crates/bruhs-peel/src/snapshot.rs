@@ -1,3 +1,4 @@
+mod fork;
 mod meta;
 mod phone_transcript;
 mod render;
@@ -15,6 +16,7 @@ use bruhs_models::{
         },
     },
 };
+pub(crate) use fork::ForkContext;
 #[cfg(test)]
 pub(crate) use meta::prose;
 pub(crate) use meta::MetaEvent;
@@ -148,6 +150,7 @@ struct SavedThread {
     #[serde(default)]
     run_locked: bool,
     draft_placement: Option<serde_json::Value>,
+    fork: Option<Box<serde_json::value::RawValue>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -242,6 +245,7 @@ pub(super) struct History {
     stream: OnceCell<TextBuffer>,
     media: std::collections::BTreeMap<String, String>,
     reveals: std::cell::RefCell<std::rc::Rc<[peel::HoverReveal]>>,
+    fork: Option<Arc<ForkContext>>,
     copied: Option<usize>,
     tail: std::cell::Cell<usize>,
 }
@@ -736,6 +740,11 @@ pub(super) fn decode_selecting(
                 t.run_locked,
                 t.draft_placement.take(),
             ),
+            fork: t
+                .fork
+                .take()
+                .and_then(|raw| serde_json::from_str(raw.get()).ok())
+                .map(Arc::new),
             visibility: tool_visibility,
             has_activity: t.messages.iter().any(|m| m.has_activity(tool_visibility)),
             messages: std::mem::take(&mut t.messages),

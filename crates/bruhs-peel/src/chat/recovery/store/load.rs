@@ -122,6 +122,10 @@ pub(super) fn restore(initial: &mut Sidebar, doc: &[u8]) -> io::Result<(Sidebar,
         .and_then(|blob| Object::of(blob).ok())
         .map(|blob| RootBlob::read(&blob))
         .unwrap_or_default();
+    live.context.idle = field::<String>(&root, "compact_idle")
+        .as_deref()
+        .map(bruhs_models::logic::compact::IdleSummary::parse)
+        .unwrap_or_default();
     live.access = blob.access.map_or_else(
         || crate::model_picker::Access::from_mode(metadata.permissions),
         crate::model_picker::Access::sanitized,

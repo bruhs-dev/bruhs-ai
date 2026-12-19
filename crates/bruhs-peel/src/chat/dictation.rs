@@ -132,6 +132,7 @@ pub struct DesktopServices {
     pub(crate) worktrees: Option<std::sync::Arc<dyn super::WorktreeHost>>,
     pub(crate) task_threads: Option<std::sync::Arc<dyn super::TaskThreadHost>>,
     pub(crate) setup: Option<std::sync::Arc<dyn super::SetupHost>>,
+    pub(crate) claude_api_key: bool,
 }
 
 impl DesktopServices {
@@ -207,6 +208,7 @@ impl DesktopServices {
             worktrees: None,
             task_threads: None,
             setup: None,
+            claude_api_key: false,
         }
     }
 
@@ -369,6 +371,7 @@ impl From<FileStore> for DesktopServices {
             worktrees: None,
             task_threads: None,
             setup: None,
+            claude_api_key: false,
         }
     }
 }

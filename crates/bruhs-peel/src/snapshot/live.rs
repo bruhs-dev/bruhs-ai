@@ -63,7 +63,7 @@ impl History {
     }
 
     pub(crate) fn conversation_context(&self, title: &str) -> Option<String> {
-        self.context_with_history(title, None)
+        self.context_with_history(title, self.fork_history())
     }
 
     pub(super) fn context_with_history(

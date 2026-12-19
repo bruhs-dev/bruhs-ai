@@ -1,6 +1,9 @@
 use super::*;
 use bruhs_models::api::UsageInfo;
 
+mod context;
+mod fork;
+
 fn window() -> (Session<Sidebar>, Log) {
     let (model, log) = test_model(None);
     (Session::new(model, 1280., 740.), log)
@@ -89,11 +92,18 @@ fn a_settled_reply_ends_with_gpui_meta_hidden_until_its_turn_is_hovered() {
     let text = text.as_str();
     let meta = text.lines().last().expect("meta line");
     assert!(
-        meta.starts_with("Cite in composer  Copy  codex/test 42s 1.2k in, 56k out "),
+        meta.starts_with("Cite in composer  Copy  Fork  codex/test 42s 1.2k in, 56k out "),
         "{meta:?}"
     );
     let names: Vec<_> = actions.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["Cite in composer", "Copy response"]);
+    assert_eq!(
+        names,
+        [
+            "Cite in composer",
+            "Copy response",
+            "Fork from this response"
+        ]
+    );
     let end = text.encode_utf16().count();
     assert_eq!(
         reveals,
@@ -207,7 +217,8 @@ fn the_context_ring_reads_the_latest_reply_with_usage_and_keeps_its_window() {
     send(&mut ui, "Question");
     deliver(&mut ui, &log, 0, Event::Usage(usage(10, 1, Some(84_000))));
     assert_eq!(
-        ui.node("context-ring").map(|n| n.control.name()),
+        ui.node("context-ring")
+            .and_then(|n| n.control.accessibility_label()),
         Some("Context window, 42%, 84k of 200k")
     );
     finish(&mut ui, &log, 0, "Answer", usage(500, 20, None));
@@ -222,12 +233,14 @@ fn the_context_ring_reads_the_latest_reply_with_usage_and_keeps_its_window() {
     );
     send(&mut ui, "Again");
     assert_eq!(
-        ui.node("context-ring").map(|n| n.control.name()),
+        ui.node("context-ring")
+            .and_then(|n| n.control.accessibility_label()),
         Some("Context window, 42%, 84k of 200k")
     );
     deliver(&mut ui, &log, 1, Event::Usage(usage(170_000, 1, None)));
     assert_eq!(
-        ui.node("context-ring").map(|n| n.control.name()),
+        ui.node("context-ring")
+            .and_then(|n| n.control.accessibility_label()),
         Some("Context window, 85%, 170k of 200k")
     );
 }
