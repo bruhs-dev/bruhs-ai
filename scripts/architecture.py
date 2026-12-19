@@ -149,7 +149,7 @@ def doctest_violations(metadata):
 
 
 SIZE_LIMITS = {"production": 1000, "test": 1500}
-SIZE_ALLOWLIST = Path(__file__).with_name("file_size_allowlist.txt")
+SIZE_ALLOWLIST = Path("scripts/file_size_allowlist.txt")
 
 
 def size_kind(path):
