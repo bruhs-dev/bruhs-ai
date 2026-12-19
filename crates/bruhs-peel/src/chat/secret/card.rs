@@ -211,6 +211,7 @@ fn credential(paint: &Paint, slot: &Slot, card: &Card) -> Vec<(View<Action>, u16
         .on_submit(Action::Secret(Command::Choose(Choice::Once)))
         .control_style(ControlStyle {
             accessibility_label: Some("Credential".into()),
+            text_padding: Some((10, CONTROL / 2)),
             ..appearance::field_style(false, Some(paint.fill))
         })
         .height(CONTROL),
@@ -230,6 +231,7 @@ fn credential(paint: &Paint, slot: &Slot, card: &Card) -> Vec<(View<Action>, u16
             let width = Controls::small_width(text, false).saturating_sub(16);
             let view = label("secret-source", text)
                 .control_style(ControlStyle {
+                    line_height: Some(f64::from(CONTROL)),
                     text: TextStyle {
                         size: 12,
                         foreground: Some(paint.muted),
@@ -238,7 +240,7 @@ fn credential(paint: &Paint, slot: &Slot, card: &Card) -> Vec<(View<Action>, u16
                     ..Default::default()
                 })
                 .width(width)
-                .height(LINE);
+                .height(CONTROL);
             buttons.push((view, width));
         }
     }

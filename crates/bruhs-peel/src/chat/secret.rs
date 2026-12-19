@@ -4,7 +4,14 @@ use bruhs_models::{
     secrets::{forget_offered, SecretDecision, SecretRequest},
 };
 use peel::{Context, SecretText};
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+};
 
 mod card;
 
@@ -14,6 +21,12 @@ const DELIVERY: peel::Key = "secret-delivery";
 const EMPTY: &str = "Enter a credential to continue.";
 const UNCONNECTED: &str = "Connect an account before approving this operation.";
 const RETRY: &str = "Enter the credential again or decline.";
+
+static CLEARS: AtomicU64 = AtomicU64::new(0);
+
+fn next_clear() -> u64 {
+    CLEARS.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 /// What the host did with one credential decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,14 +121,14 @@ impl Slot {
 
     fn close(&mut self) {
         if self.card.take().is_some() {
-            self.clear += 1;
+            self.clear = next_clear();
         }
     }
 
     fn wipe(&mut self) {
         if let Some(card) = self.card.as_mut().filter(|card| !card.value.is_empty()) {
             card.value = SecretText::default();
-            self.clear += 1;
+            self.clear = next_clear();
         }
     }
 }
@@ -136,6 +149,7 @@ impl Conversation {
                     busy: false,
                     error: None,
                 });
+                self.secret.clear = next_clear();
             }
         }
         crate::alerts::Reason::Input
@@ -174,12 +188,13 @@ impl Sidebar {
         };
         match command {
             Command::Value(value) => {
-                if let Some(card) = live
-                    .conversations
-                    .get_mut(&current)
-                    .and_then(|state| state.secret.card.as_mut())
-                {
-                    card.value = value;
+                let Some(slot) = live.conversations.get_mut(&current).map(|c| &mut c.secret) else {
+                    return;
+                };
+                match slot.card.as_mut() {
+                    Some(card) if card.busy => slot.clear = next_clear(),
+                    Some(card) => card.value = value,
+                    None => {}
                 }
             }
             Command::Choose(choice) => {
@@ -270,7 +285,7 @@ fn choose(key: u64, slot: &mut Slot, choice: Choice, cx: &mut Context<Action>) {
         Choice::Decline => SecretDecision::Decline,
     };
     card.value = SecretText::default();
-    slot.clear += 1;
+    slot.clear = next_clear();
     card.busy = true;
     card.error = None;
     let id = card.request.id.clone();

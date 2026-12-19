@@ -638,10 +638,10 @@ impl Live {
         let queued = state.map_or(0, |c| c.queue.len());
         let status = if self.needs_answer(thread.key) {
             "Needs an answer"
+        } else if state.is_some_and(|c| !c.reviews.is_empty()) {
+            "Needs approval"
         } else if self.secret_pending(thread.key) {
             "Needs input"
-        } else if self.waiting(thread.key) {
-            "Needs approval"
         } else if self.working(thread.key) {
             "Working"
         } else if queued > 0 {

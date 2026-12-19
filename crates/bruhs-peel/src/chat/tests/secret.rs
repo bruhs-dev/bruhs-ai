@@ -348,6 +348,65 @@ fn leaving_the_thread_drops_the_typed_credential() {
 }
 
 #[test]
+fn switching_between_two_open_cards_empties_the_shared_field() {
+    let (mut ui, log, host) = opened(request("one"));
+    let first = ui.model().threads[&ui.model().current].key;
+    assert!(ui.input("new", Input::Activate));
+    send(&mut ui, "Deploy again");
+    log.borrow()[1]
+        .borrow_mut()
+        .send(secret(request("two"), &host));
+    ui.poll_local(|| {});
+    let second = ui.model().threads[&ui.model().current].key;
+    assert!(ui.input("secret-value", Input::Secret(SecretText::from(CANARY))));
+    let before = ui.node("secret-value").unwrap().control.secure_clear();
+    ui.dispatch(Action::Open(first));
+    let after = ui.node("secret-value").unwrap().control.secure_clear();
+    assert_ne!(after, before);
+    ui.dispatch(Action::Open(second));
+    let back = ui.node("secret-value").unwrap().control.secure_clear();
+    assert_ne!(back, before);
+    assert_ne!(back, after);
+    press(&mut ui, "secret-once");
+    assert!(decisions(&host).is_empty());
+}
+
+#[test]
+fn typing_while_a_decision_is_delivered_is_dropped() {
+    let (mut ui, _log, host) = opened(request("one"));
+    assert!(ui.input("secret-value", Input::Secret(SecretText::from("first"))));
+    press(&mut ui, "secret-once");
+    let before = ui.node("secret-value").unwrap().control.secure_clear();
+    assert!(ui.input("secret-value", Input::Secret(SecretText::from(CANARY))));
+    assert_ne!(
+        ui.node("secret-value").unwrap().control.secure_clear(),
+        before
+    );
+    answer(&mut ui, &host, SecretOutcome::Failed("Try again.".into()));
+    press(&mut ui, "secret-once");
+    assert_eq!(decisions(&host), ["provide first false"]);
+    assert!(name(&ui, "secret-error")
+        .unwrap()
+        .starts_with("Enter a credential to continue."));
+}
+
+#[test]
+fn a_pending_approval_outranks_the_credential_in_the_notice() {
+    let (mut ui, log, _host) = opened(request("one"));
+    deliver(
+        &mut ui,
+        &log,
+        Event::Permission(Permission::new(
+            "read".into(),
+            "Read",
+            &serde_json::json!({"file_path": "a.txt"}),
+            |_| std::future::ready(true),
+        )),
+    );
+    assert!(name(&ui, "notice").unwrap().ends_with("Needs approval"));
+}
+
+#[test]
 fn account_card_approves_only_a_connected_account() {
     let connection = |state| ServiceConnection {
         id: Some("conn-1".into()),
