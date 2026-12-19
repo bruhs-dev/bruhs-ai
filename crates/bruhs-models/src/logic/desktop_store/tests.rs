@@ -564,3 +564,15 @@ proptest! {
         prop_assert_eq!(&value(&after)["list"], &Value::Array(model));
     }
 }
+
+#[test]
+fn an_object_takes_one_edit_per_patch() {
+    let doc = r#"{"a":1}"#;
+    let root = Object::parse(doc).unwrap();
+    let mut patch = Patch::new(doc);
+    let mut edit = ObjectEdit::new();
+    edit.set_value("b", &2).unwrap();
+    patch.object(&root, &edit).unwrap();
+    assert_eq!(patch.object(&root, &edit), Err(StoreError::Overlap));
+    assert_eq!(patch.finish().unwrap(), r#"{"a":1,"b":2}"#);
+}

@@ -34,8 +34,9 @@ impl crate::chat::DesktopServices {
 const AVAILABILITY: Key = "model-availability";
 
 fn listed() -> impl Iterator<Item = AgentProvider> {
-    DISCOVERABLE_PROVIDERS
+    [AgentProvider::Codex, AgentProvider::Claude]
         .into_iter()
+        .chain(DISCOVERABLE_PROVIDERS)
         .chain([AgentProvider::Acp])
 }
 

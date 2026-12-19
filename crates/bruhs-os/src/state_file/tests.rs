@@ -117,6 +117,28 @@ fn commit_patch_reapplies_after_a_conflict() {
 }
 
 #[test]
+fn commit_patch_retries_when_another_writer_creates_the_missing_file() {
+    let fixture = crate::temp::tempdir().unwrap();
+    let path = fixture.path().join("state.json");
+    let mut seen = Vec::new();
+    let options = CommitOptions {
+        missing: b"{}",
+        ..CommitOptions::default()
+    };
+    let committed = commit_patch(&path, &options, |bytes| {
+        seen.push(bytes.to_vec());
+        if seen.len() == 1 {
+            fs::write(&path, b"x").unwrap();
+        }
+        Ok(b"y".to_vec())
+    })
+    .unwrap();
+    assert_eq!(seen, [b"{}".to_vec(), b"x".to_vec()]);
+    assert_eq!(committed.attempts, 2);
+    assert_eq!(read(&path), b"y");
+}
+
+#[test]
 fn commit_patch_gives_up_after_its_attempts() {
     let fixture = crate::temp::tempdir().unwrap();
     let path = fixture.path().join("state.json");

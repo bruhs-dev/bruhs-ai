@@ -384,14 +384,14 @@ each system before relying on the new host.
 
 Run `cargo run --locked -p bruhs-desktop` for Peel or add `--features gpui`
 to return to the previous workspace. On a normal launch with no arguments,
-Peel uses a saved Claude Code or Codex model when available. If there is no
+Peel uses the saved model of any runtime when available. If there is no
 general checkpoint for that provider, it copies local conversation text,
 titles, selection, pins and archive membership. Replies begin new sessions.
 Imported text stays out of automatic retry and side-chat context. Files,
 tool details, provider sessions, project associations and pending work stay
 in the original workspace. Changes to the copy do not sync back. Explicit
-launch options skip the first-run copy. Use the GPUI fallback for other
-providers, creating phone threads outside shared projects, browser profile
+launch options skip the first-run copy. Use the GPUI fallback for creating
+phone threads outside shared projects, browser profile
 management and interactive widgets.
 Peel can [share live project chats](../bruhs-mobile/README.md#read-project-chats-on-the-same-network)
 on the same network or use [Remote](../bruhs-mobile/README.md#connect-away-from-home)
@@ -502,9 +502,10 @@ owner profile and draft with keyboard navigation and verifies that
 the original workspace bytes are unchanged.
 
 The `bruhs-desktop-peel` alias opens or recovers the same chat workspace
-for a general chat or an explicit project. Choose one provider per window.
-Opening the window or changing projects checks whether the provider is
-enabled, then checks its installed CLI for sign-in. **Submitting a prompt
+for a general chat or an explicit project. The launch model picks the
+window's checkpoint; each thread runs on the runtime of its own model.
+Opening a thread or changing its model or project checks whether that
+runtime is enabled, then checks its installed CLI for sign-in. **Submitting a prompt
 starts a real provider turn.** Codex uses the desktop read-only default.
 Claude Code uses its default permission mode. Replace the model placeholder
 with one you can access.

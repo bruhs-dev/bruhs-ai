@@ -68,9 +68,10 @@ impl OwnerLease {
         &self.path
     }
 
-    /// The label the current holder of `path`'s lease recorded, if it can be
-    /// read. `None` when no one has held it, the label is empty, or the
-    /// platform keeps a locked file unreadable (Windows).
+    /// The label the last holder of `path`'s lease recorded. It can be stale
+    /// when no one holds the lease, so read it only after an acquire was
+    /// refused as busy. `None` when no one has held it, the label is empty, or
+    /// the platform keeps a locked file unreadable (Windows).
     pub fn holder(path: &Path) -> Option<String> {
         let mut text = String::new();
         File::open(owner_path(path))

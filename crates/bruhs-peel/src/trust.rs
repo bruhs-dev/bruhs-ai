@@ -130,6 +130,14 @@ impl Sidebar {
         match event {
             Event::Inspected { path, status } => {
                 if self.trust.path() == Some(path.as_str()) {
+                    let warned = self
+                        .trust
+                        .status
+                        .as_ref()
+                        .is_some_and(WorkspaceTrustStatus::should_warn);
+                    if status.should_warn() && !warned {
+                        cx.announce(&banner_summary(&status.risks));
+                    }
                     self.trust.status = Some(status);
                 }
             }
@@ -158,6 +166,7 @@ impl Sidebar {
                 }
                 match result {
                     Ok(status) => {
+                        cx.cancel(INSPECT);
                         let hidden = !status.should_warn();
                         self.trust.status = Some(status);
                         self.trust.error = None;

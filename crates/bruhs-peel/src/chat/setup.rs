@@ -284,7 +284,7 @@ impl Account {
         let current = self.current.as_ref() == Some(&key);
         let unchanged = self.unchanged && current;
         let step = match (pending, status) {
-            (Some(Operation::Login), _) => Some(CliSetupStep::SigningIn),
+            (Some(Operation::Login), _) if !provider.is_external() => Some(CliSetupStep::SigningIn),
             (_, Some(Status::Ready)) => return None,
             (_, Some(Status::GuideFailed)) => Some(CliSetupStep::InstallGuide),
             (_, Some(Status::Needs(step))) => Some(step),
@@ -548,7 +548,24 @@ impl Sidebar {
         };
         match event {
             Event::Start(operation) => account.start(Target::of(thread), operation, cx),
-            Event::Finished(checked) => account.finish(checked),
+            Event::Finished(checked) => {
+                account.finish(checked);
+                let ready: Vec<String> =
+                    self.threads
+                        .iter()
+                        .filter(|(_, t)| {
+                            live.conversations.get(&t.key).is_some_and(|c| {
+                                c.running.is_none() && !c.held && !c.queue.is_empty()
+                            }) && live.can_send(t)
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                for id in ready {
+                    if let Some(thread) = self.threads.get_mut(&id) {
+                        live.drain(&id, thread, cx);
+                    }
+                }
+            }
             Event::Copy => {
                 let key = Target::of(thread).key();
                 if let Some(command) = account

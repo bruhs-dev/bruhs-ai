@@ -49,6 +49,11 @@ impl RuntimeModelHost for Fake {
                 models: vec![choice("acp/kiro/auto", "Kiro: auto", provider)],
                 error: None,
             },
+            AgentProvider::Claude => RuntimeModels::default(),
+            AgentProvider::Codex => RuntimeModels {
+                models: Vec::new(),
+                error: Some("Could not read the CLI model list.".into()),
+            },
             _ => RuntimeModels {
                 models: Vec::new(),
                 error: Some("not signed in".into()),
@@ -130,6 +135,8 @@ fn picker_lists_every_enabled_runtime_for_the_threads_folder_and_the_next_turn_u
         [
             "model-catalog-acp",
             "model-catalog-antigravity",
+            "model-catalog-claude",
+            "model-catalog-codex",
             "model-catalog-cursor"
         ]
     );
@@ -153,7 +160,13 @@ fn picker_lists_every_enabled_runtime_for_the_threads_folder_and_the_next_turn_u
     let Control::Label { text, .. } = &ui.node("model-error").unwrap().control else {
         panic!("listing notice")
     };
-    assert_eq!(text, "Antigravity models unavailable: not signed in");
+    let notices: Vec<&str> = text.lines().collect();
+    assert_eq!(notices.len(), 2, "{text:?}");
+    assert!(notices.contains(&"Antigravity models unavailable: not signed in"));
+    assert!(
+        notices.iter().any(|n| n.starts_with("Codex")),
+        "a failed Codex listing shows a notice: {text:?}"
+    );
     let cursor = listed.iter().find(|r| r.1 == "Cursor GPT-5").unwrap().0;
     assert!(ui.input("models", Input::Open(cursor)));
     assert!(ui.dismiss_dialog());

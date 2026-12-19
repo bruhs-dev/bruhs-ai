@@ -19,6 +19,11 @@ exit 9
 "#;
 
 const CURSOR: &str = r#"#!/bin/sh
+case "$1" in
+    --version) echo "2026.12.01"; exit 0 ;;
+    status) echo "Logged in as fixture@example.com"; exit 0 ;;
+    --list-models|models) exit 0 ;;
+esac
 printf '%s\n' "$*" >> "$HOME/cursor-calls"
 /bin/cat > "$HOME/cursor-prompt"
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"cursor-session"}'
@@ -163,7 +168,7 @@ fn peel_window_routes_each_thread_to_the_runtime_of_its_model() {
     wait(
         &mut ui,
         |ui| ui.node("setup-title").is_none(),
-        "the Codex account",
+        "the Cursor account",
     );
     send(&mut ui, "routed question");
     wait(&mut ui, |ui| idle_with(ui, 1), "the first Cursor reply");

@@ -97,7 +97,7 @@ fn check_button(window: &NSWindow, title: &str) {
     );
     assert!(
         window.makeFirstResponder(Some(&button)),
-        "Tab reaches Trust folder"
+        "Trust folder accepts keyboard focus"
     );
 }
 

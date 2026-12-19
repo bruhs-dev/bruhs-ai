@@ -243,3 +243,27 @@ fn a_long_summary_wraps_inside_a_taller_banner() {
     assert_eq!(wide % 21., 0.);
     assert_eq!(tall % 21., 0.);
 }
+
+#[test]
+fn a_read_started_before_a_trust_finishes_is_dropped() {
+    let host = Host::default();
+    let mut ui = Session::new(model("Repo", "/repo", &host), 1280., 740.);
+    settle(&mut ui);
+    assert!(ui.input("trust-folder", Input::Activate));
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    let mut requests = ui.take_requests();
+    let save = requests
+        .iter()
+        .position(|r| r.key() == Some(super::SAVE))
+        .map(|i| requests.remove(i))
+        .expect("trust save");
+    let inspect = requests
+        .into_iter()
+        .find(|r| r.key() == Some(super::INSPECT))
+        .expect("held read");
+    assert!(ui.complete(save.run().expect("saved")));
+    assert!(inspect.run().is_none(), "the save cancels the older read");
+    assert!(ui.node("trust-summary").is_none());
+}

@@ -52,6 +52,10 @@
 //!   [`crate::api::UsageInfo`].
 //! - Archived records (`archived_threads[]`): `thread`, `archived_at`,
 //!   `draft`, written by [`archive_thread`].
+//! - `maintenance` is only merged (its `auto_pull` key), never set whole: GPUI
+//!   keeps other maintenance settings there. `peel.shortcuts` and `peel.code`
+//!   are Peel's source of truth; `keybindings`, `keybinding_schema` and
+//!   `project_start_folder` are written only to mirror a change made in Peel.
 //!
 //! Peel never writes `retired_question_files`, a message's `checkpoint`, or
 //! any other key, and never drops a message's `files`: GPUI deletes question

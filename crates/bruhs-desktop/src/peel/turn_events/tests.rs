@@ -222,7 +222,7 @@ fn every_provider_event_reaches_the_conversation_without_a_desktop_fallback() {
 }
 
 #[test]
-fn unreadable_question_and_missing_thread_still_stop_the_turn() {
+fn an_unreadable_question_offers_the_approval_card_and_a_missing_thread_stops() {
     let dir = bruhs_os::temp::tempdir().expect("temp dir");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
@@ -236,9 +236,7 @@ fn unreadable_question_and_missing_thread_still_stop_the_turn() {
         true,
     ))
     .expect("send");
-    assert!(
-        matches!(next(&mut turn), Event::Blocked(message) if message == "This question could not be opened.")
-    );
+    assert!(matches!(next(&mut turn), Event::Permission(_)));
     turn.thread = None;
     let question = serde_json::json!({"questions":[{"question":"Which?","options":[{"label":"A"},{"label":"B"}]}]});
     tx.send(request("AskUserQuestion", question, true))

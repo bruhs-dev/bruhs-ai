@@ -186,3 +186,40 @@ fn a_new_model_checks_its_runtime_and_acp_agents_are_checked_apart() {
         Action::Setup(Event::Start(Operation::Initial))
     ));
 }
+
+struct Pending;
+
+impl crate::chat::Turn for Pending {
+    fn poll_event(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<crate::chat::Event> {
+        std::task::Poll::Pending
+    }
+}
+
+#[test]
+fn a_prompt_queued_before_the_check_sends_once_the_runtime_is_ready() {
+    let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+    let seen = sent.clone();
+    let mut sidebar = build(
+        "First".into(),
+        Some("/first".into()),
+        "codex/fixture".into(),
+        Box::new(move |request| {
+            seen.borrow_mut().push(request.prompt);
+            Box::new(Pending)
+        }),
+    );
+    let (account, _) = recording(|_| Status::Ready.into());
+    let current = sidebar.current.clone();
+    let key = sidebar.threads[&current].key;
+    let live = sidebar.live.as_mut().unwrap();
+    live.account = Some(account);
+    let state = live.conversations.entry(key).or_default();
+    state.queue.push_with_chips(&current, "hello", &[], 1.);
+    let mut ui = Session::new(sidebar, 1280., 740.);
+    assert!(sent.borrow().is_empty(), "nothing sends before the check");
+    ui.poll_local(|| {});
+    assert_eq!(sent.borrow().as_slice(), ["hello"]);
+}

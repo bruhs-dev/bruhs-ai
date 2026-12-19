@@ -205,6 +205,7 @@ impl Picker {
         self.current = selection.label();
         self.favorite = favorite(current);
         let enabled = |id: &str| self.runtimes.enabled(id, fallback);
+        let mut seen = std::collections::HashSet::new();
         let mut models: Vec<_> = catalog
             .models
             .iter()
@@ -215,6 +216,7 @@ impl Picker {
             })
             .chain(self.runtimes.external())
             .filter(|m| enabled(&m.id))
+            .filter(|m| seen.insert(m.id.clone()))
             .collect();
         let custom = custom_model_match(&self.query, current, &models).filter(|id| enabled(id));
         let mut disclosure = false;

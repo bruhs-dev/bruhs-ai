@@ -278,11 +278,13 @@ impl ListEdit {
 /// [`Patch::finish`].
 ///
 /// Every [`Object`] and raw value given to it must borrow the document's own
-/// text. Edits may nest (an edit inside a kept item) but must not overlap.
+/// text. Edits may nest (an edit inside a kept item) but must not overlap,
+/// and each object may be edited once.
 #[derive(Debug)]
 pub struct Patch<'a> {
     doc: &'a str,
     edits: Vec<(usize, usize, String)>,
+    objects: BTreeSet<usize>,
 }
 
 impl<'a> Patch<'a> {
@@ -291,6 +293,7 @@ impl<'a> Patch<'a> {
         Self {
             doc,
             edits: Vec::new(),
+            objects: BTreeSet::new(),
         }
     }
 
@@ -302,6 +305,9 @@ impl<'a> Patch<'a> {
     /// Apply `edit` to `object`, an object of this document at any depth.
     pub fn object(&mut self, object: &Object<'a>, edit: &ObjectEdit) -> Result<(), StoreError> {
         let (base, _) = self.span(object.text)?;
+        if !self.objects.insert(base + object.open) {
+            return Err(StoreError::Overlap);
+        }
         let ends = object
             .fields
             .iter()
@@ -403,7 +409,7 @@ impl<'a> Patch<'a> {
 
     /// Apply every edit and check that the result is JSON.
     pub fn finish(self) -> Result<String, StoreError> {
-        let Self { doc, mut edits } = self;
+        let Self { doc, mut edits, .. } = self;
         if edits.is_empty() {
             return Ok(doc.to_owned());
         }

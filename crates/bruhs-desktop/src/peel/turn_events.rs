@@ -34,6 +34,7 @@ impl ProviderTurn {
         let runtime = self.runtime.clone();
         let app = self.app.clone();
         let run = self.run.clone();
+        let card = request.clone();
         let DesktopPermissionRequest {
             id, input, ticket, ..
         } = request;
@@ -66,10 +67,7 @@ impl ProviderTurn {
                 task.await.unwrap_or(false)
             }
         });
-        question.map_or_else(
-            || Event::Blocked("This question could not be opened.".into()),
-            Event::Permission,
-        )
+        question.map_or_else(|| self.permission(card), Event::Permission)
     }
 
     pub(super) fn permission(&self, request: DesktopPermissionRequest) -> Event {

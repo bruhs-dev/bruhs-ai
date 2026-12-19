@@ -251,7 +251,6 @@ fn desktop_with_preferences(
     mut preferences: bruhs_desktop::capture_preferences::Preferences,
     history: Option<std::path::PathBuf>,
 ) -> io::Result<impl peel::App> {
-    let provider = model.provider();
     let mut tasks = HashMap::<String, JoinHandle<()>>::new();
     let metadata = runtime.clone();
     let account = account::account(runtime.clone());
