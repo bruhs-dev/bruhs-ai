@@ -342,7 +342,7 @@ async fn lost_send_response_is_uncertain_after_one_real_post_even_when_retried_b
     use bruhs_models::mail::*;
     let mut fixture = Fixture::new().await;
     let (request, _) = reviewed(&fixture, false).await;
-    fixture.client.http = reqwest::Client::builder()
+    fixture.client.http = crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .timeout(std::time::Duration::from_millis(500))

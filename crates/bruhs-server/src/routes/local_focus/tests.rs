@@ -48,7 +48,7 @@ async fn local_focus_http_roundtrip_is_private_and_does_not_start_capture() {
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let client = reqwest::Client::new();
+    let client = bruhs_core::http_client::client();
     let sample = LocalFocusObservation {
         id: "synthetic".into(),
         meeting_id: meeting.id.clone(),

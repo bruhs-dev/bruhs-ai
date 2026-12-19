@@ -171,7 +171,7 @@ impl DeliveryService {
             gh: Arc::new(PathBuf::from("gh")),
             git: Arc::new(PathBuf::from("git")),
             glab: Arc::new(PathBuf::from("glab")),
-            tracker_client: reqwest::Client::builder()
+            tracker_client: crate::http_client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(crate::capture_client::CONNECT_TIMEOUT)

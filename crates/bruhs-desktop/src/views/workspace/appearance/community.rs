@@ -73,7 +73,7 @@ mod measured_2026_12_17_over_the_200_most_downloaded_open_vsx_themes {
 }
 
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
-    Client::builder()
+    bruhs_core::http_client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .expect("Open VSX HTTP client")

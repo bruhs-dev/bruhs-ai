@@ -5,3 +5,11 @@
 # test module.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+
+# Start reqwest clients from `bruhs_core::http_client`, which reads the
+# macOS keychain roots once per process instead of once per client.
+disallowed-methods = [
+  { path = "reqwest::Client::new", reason = "use bruhs_core::http_client::client()" },
+  { path = "reqwest::Client::builder", reason = "use bruhs_core::http_client::builder()" },
+  { path = "reqwest::ClientBuilder::new", reason = "use bruhs_core::http_client::builder()" },
+]

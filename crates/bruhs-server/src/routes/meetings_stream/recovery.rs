@@ -15,7 +15,7 @@ use pager::{RecoveryError, MAX_PAGE_BYTES};
 use std::sync::Arc;
 
 pub(super) async fn run(state: std::sync::Arc<AppState>, daemon: &DaemonEndpoint) {
-    let client = match reqwest::Client::builder()
+    let client = match bruhs_core::http_client::builder()
         .timeout(Duration::from_secs(10))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

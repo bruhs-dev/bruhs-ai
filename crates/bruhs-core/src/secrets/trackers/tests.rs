@@ -43,7 +43,7 @@ async fn linear_http_contract_uses_graphql_variables_and_redacts_reflected_crede
         .save("/fixture", "linear", Zeroizing::new(token.into()))
         .await
         .unwrap();
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()

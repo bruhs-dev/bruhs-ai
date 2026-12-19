@@ -9,6 +9,10 @@ async fn routes_require_the_launch_token() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "bruhs-capture does not depend on bruhs-core"
+    )]
     let anonymous = reqwest::Client::builder().no_proxy().build().unwrap();
     let wrong = format!("Bearer {}", auth::DaemonToken::generate().as_str());
     for (method, path) in [

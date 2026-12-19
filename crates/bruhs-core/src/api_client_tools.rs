@@ -62,7 +62,7 @@ pub async fn run_mcp_helper() -> io::Result<()> {
     let scope = Uuid::parse_str(&required("BRUHS_API_SCOPE")?).map_err(io::Error::other)?;
     let can_propose = required("BRUHS_API_PROPOSE")? == "1";
     let endpoint = crate::reactive_tools::endpoint()?;
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(20))

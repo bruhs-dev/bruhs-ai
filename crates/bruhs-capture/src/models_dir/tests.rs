@@ -95,6 +95,10 @@ async fn host(body: Vec<u8>, permits: usize) -> Host {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "bruhs-capture does not depend on bruhs-core"
+)]
 fn client() -> reqwest::Client {
     reqwest::Client::builder().no_proxy().build().unwrap()
 }

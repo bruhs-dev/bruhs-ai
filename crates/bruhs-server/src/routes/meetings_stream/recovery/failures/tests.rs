@@ -102,7 +102,7 @@ async fn create(state: &AppState, id: &str) {
     state.meetings().create_meeting(meeting).await.unwrap();
 }
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
+    bruhs_core::http_client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(2))
         .build()

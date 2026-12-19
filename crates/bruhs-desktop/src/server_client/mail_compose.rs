@@ -21,7 +21,7 @@ impl ServerClient {
     async fn compose_http(&self) -> Result<&reqwest::Client, ServerError> {
         self.compose_http
             .get_or_try_init(|| async {
-                reqwest::Client::builder()
+                bruhs_core::http_client::builder()
                     .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
                     .retry(reqwest::retry::never())

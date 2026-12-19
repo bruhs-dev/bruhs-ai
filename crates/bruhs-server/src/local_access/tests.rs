@@ -114,7 +114,10 @@ async fn the_guard_refuses_rebound_and_proxied_hosts() {
         .layer(axum::middleware::from_fn_with_state(policy, guard));
     let base = format!("http://127.0.0.1:{port}");
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     let status = |path: &str, host: Option<String>| {
         let mut request = client.get(format!("{base}{path}"));
         if let Some(host) = host {
@@ -177,7 +180,7 @@ async fn hostile_requests_never_reach_handlers_and_nothing_answers_cors() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::builder()
+    let client = bruhs_core::http_client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(3))
         .build()
@@ -284,7 +287,10 @@ async fn merged_workbench_services_preserve_the_local_origin_boundary() {
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     for path in [
         "/api/delivery",
         "/api/remote-hosts",
@@ -528,7 +534,10 @@ async fn api_responses_served_as_documents_are_inert() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
 
     let open = client
         .get(format!("{base}/api/health"))
@@ -664,7 +673,10 @@ async fn page_fonts_pass_the_guard_only_from_the_page() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
 
     for name in ["Argon", "Neon", "Xenon"] {
         let response = client

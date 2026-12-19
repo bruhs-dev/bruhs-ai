@@ -203,7 +203,7 @@ async fn http_changes_emit_again_after_a_value_cycles_back() {
         .respond_with(ResponseTemplate::new(200).set_body_string("first"))
         .mount(&server)
         .await;
-    let client = reqwest::Client::new();
+    let client = crate::http_client::client();
     let bytes = read_http(&client, &server.uri(), 1000).await.unwrap();
     let first = body_batch(None, "http", &server.uri(), &bytes, json!({})).unwrap();
     let same = body_batch(Some(first.cursor), "http", &server.uri(), &bytes, json!({})).unwrap();
@@ -236,7 +236,7 @@ async fn http_failures_and_oversized_bodies_are_explicit_errors() {
         .respond_with(ResponseTemplate::new(503))
         .mount(&server)
         .await;
-    let client = reqwest::Client::new();
+    let client = crate::http_client::client();
     let error = read_http(&client, &server.uri(), 1000).await.unwrap_err();
     assert!(error.to_string().contains("503"));
     server.reset().await;
@@ -381,7 +381,7 @@ async fn restarted_weekly_source_wakes_for_its_persisted_deadline() {
         i64::try_from(due).unwrap()
     );
     let mut changes = runtime.watch_changes();
-    let worker = tokio::spawn(drive(runtime.clone(), source, reqwest::Client::new()));
+    let worker = tokio::spawn(drive(runtime.clone(), source, crate::http_client::client()));
     let event = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let snapshot = runtime.snapshot().await.unwrap();
@@ -532,7 +532,7 @@ async fn app_polls_run_on_their_interval() {
         .unwrap()
         .clone();
     assert_eq!(other.kind, SourceKind::Other);
-    poll_once(&runtime, &other, &reqwest::Client::new())
+    poll_once(&runtime, &other, &crate::http_client::client())
         .await
         .unwrap();
     assert_eq!(runtime.cursor("rss", "app_poll").await.unwrap(), None);
@@ -540,7 +540,7 @@ async fn app_polls_run_on_their_interval() {
 
 /// One poll as `drive` runs it: its error, if any, becomes the status.
 async fn polled_status(runtime: &ReactiveRuntime, source: &EventSource) -> Option<String> {
-    let error = poll_once(runtime, source, &reqwest::Client::new())
+    let error = poll_once(runtime, source, &crate::http_client::client())
         .await
         .err()
         .map(|error| error.to_string());

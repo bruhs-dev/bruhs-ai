@@ -118,9 +118,14 @@ async fn server_restart_discovers_completion_without_sse_or_browser() {
         ))
         .build();
     assert_eq!(
-        transfer_page(&state, &reqwest::Client::new(), &fixture.daemon(), 0)
-            .await
-            .unwrap(),
+        transfer_page(
+            &state,
+            &bruhs_core::http_client::client(),
+            &fixture.daemon(),
+            0
+        )
+        .await
+        .unwrap(),
         1
     );
     assert!(fixture.source.lock().await.pending.is_empty());
@@ -147,7 +152,7 @@ async fn unknown_meetings_are_retained_without_starving_later_pages() {
         .collect();
     pending.push(receipt(65, "known"));
     let fixture = Fixture::start(pending).await;
-    let client = reqwest::Client::new();
+    let client = bruhs_core::http_client::client();
     let next = transfer_page(&state, &client, &fixture.daemon(), 0)
         .await
         .unwrap();
@@ -179,7 +184,7 @@ async fn rejected_ack_retains_both_copies_and_retry_finishes_transfer() {
     create(&state, "retry").await;
     let fixture = Fixture::start(vec![receipt(1, "retry")]).await;
     fixture.source.lock().await.reject_ack = true;
-    let client = reqwest::Client::new();
+    let client = bruhs_core::http_client::client();
     assert_eq!(
         transfer_page(&state, &client, &fixture.daemon(), 0)
             .await
@@ -205,7 +210,7 @@ async fn oversized_or_malformed_pages_do_not_enqueue_or_ack_prefix() {
     let state = AppState::new();
     create(&state, "valid").await;
     let fixture = Fixture::start(vec![receipt(1, "valid"), receipt(1, "duplicate-sequence")]).await;
-    let client = reqwest::Client::new();
+    let client = bruhs_core::http_client::client();
     assert!(matches!(
         transfer_page(&state, &client, &fixture.daemon(), 0).await,
         Err(RecoveryError::InvalidReceipt(1))

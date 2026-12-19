@@ -45,7 +45,7 @@ pub async fn run_mcp_helper() -> io::Result<()> {
     let project = std::env::var(PROJECT_ENV)
         .map_err(|_| io::Error::other("Database tools require the turn's project scope."))?;
     let address = crate::reactive_tools::endpoint()?;
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(20))

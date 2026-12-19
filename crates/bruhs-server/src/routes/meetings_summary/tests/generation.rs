@@ -219,7 +219,7 @@ async fn actual_http_receipt_read_cancel_and_completed_replay_are_provider_free(
     let _server = Server(tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     }));
-    let client = reqwest::Client::builder()
+    let client = bruhs_core::http_client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .unwrap();

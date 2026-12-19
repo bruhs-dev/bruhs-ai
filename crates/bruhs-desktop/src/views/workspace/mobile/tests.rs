@@ -143,7 +143,7 @@ async fn connect(
         "../../../../../bruhs-core/tests/fixtures/mobile/ca.pem"
     ))
     .unwrap();
-    let client = reqwest::Client::builder()
+    let client = bruhs_core::http_client::builder()
         .no_proxy()
         .tls_built_in_root_certs(false)
         .add_root_certificate(ca)

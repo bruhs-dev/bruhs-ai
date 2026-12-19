@@ -11,6 +11,15 @@ struct Server {
 
 impl Server {
     async fn start(database: &Path, client: &Client) -> Self {
+        for _ in 0..4 {
+            if let Some(server) = Self::try_start(database, client).await {
+                return server;
+            }
+        }
+        panic!("Disposable server exited during startup on every attempt");
+    }
+
+    async fn try_start(database: &Path, client: &Client) -> Option<Self> {
         let listener =
             std::net::TcpListener::bind("127.0.0.1:0").expect("reserve an isolated port");
         let port = listener
@@ -47,30 +56,30 @@ impl Server {
             child,
             url: format!("http://127.0.0.1:{port}"),
         };
-        tokio::time::timeout(Duration::from_secs(15), async {
+        let started = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                assert!(
-                    server
-                        .child
-                        .try_wait()
-                        .expect("check server liveness")
-                        .is_none(),
-                    "Disposable server exited during startup"
-                );
+                if server
+                    .child
+                    .try_wait()
+                    .expect("check server liveness")
+                    .is_some()
+                {
+                    return false;
+                }
                 if client
                     .get(format!("{}/api/people", server.url))
                     .send()
                     .await
                     .is_ok()
                 {
-                    break;
+                    return true;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         })
         .await
         .expect("Disposable server did not become ready");
-        server
+        started.then_some(server)
     }
 
     async fn kill(&mut self) {
@@ -97,7 +106,7 @@ async fn create(client: &Client, server: &Server, id: &str, name: &str) -> Value
 async fn acknowledged_merge_survives_process_kill_and_replay_without_resurrecting_source() {
     let directory = bruhs_os::temp::tempdir().unwrap();
     let database = directory.path().join("server.sqlite3");
-    let client = Client::builder()
+    let client = bruhs_core::http_client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()

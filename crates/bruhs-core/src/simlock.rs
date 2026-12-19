@@ -58,7 +58,7 @@ impl SimlockPool {
         })
         .await
         .map_err(|err| std::io::Error::other(err.to_string()))??;
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .no_proxy()
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(4))

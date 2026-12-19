@@ -188,7 +188,7 @@ fn build(
     timeout: Duration,
 ) -> Result<&'static reqwest::Client, CaptureClientError> {
     slot.get_or_init(|| {
-        reqwest::Client::builder()
+        crate::http_client::builder()
             .timeout(timeout)
             .connect_timeout(CONNECT_TIMEOUT.min(timeout))
             .build()

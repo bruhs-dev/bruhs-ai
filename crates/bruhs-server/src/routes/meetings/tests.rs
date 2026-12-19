@@ -334,7 +334,7 @@ async fn malformed_path_ids_are_bad_requests() {
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let client = reqwest::Client::new();
+    let client = bruhs_core::http_client::client();
     for id in ["a%2Fb", "a%3Fb", "a%25b"] {
         let status = client
             .get(format!("{base}/{id}"))

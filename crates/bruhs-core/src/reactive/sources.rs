@@ -39,7 +39,7 @@ pub(super) fn start(runtime: ReactiveRuntime) -> JoinHandle<()> {
 }
 
 async fn manage(runtime: ReactiveRuntime) -> Result<(), ReactiveError> {
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .build()
         .map_err(|error| source_error("Could not create the source HTTP client", error))?;
     let mut changes = runtime.watch_changes();

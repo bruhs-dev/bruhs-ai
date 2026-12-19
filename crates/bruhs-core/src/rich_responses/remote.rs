@@ -59,7 +59,7 @@ pub(crate) fn client() -> Result<&'static reqwest::Client, RichError> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            crate::http_client::builder()
                 .no_proxy()
                 // Match the existing native API request budget for connection
                 // and stalled reads, without timing out an active transfer.

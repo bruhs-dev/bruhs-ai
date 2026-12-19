@@ -222,7 +222,10 @@ async fn serve(state: Arc<AppState>) -> (String, tokio::task::JoinHandle<()>) {
 #[tokio::test]
 async fn enroll_rejects_path_injection_and_unknown_people_before_the_daemon() {
     let (url, server) = serve(Arc::new(AppState::new())).await;
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     for (id, status) in [
         ("..%2Fcapture%2Fstop", reqwest::StatusCode::BAD_REQUEST),
         ("a%3Fb", reqwest::StatusCode::BAD_REQUEST),
@@ -246,7 +249,10 @@ async fn concurrent_creates_of_one_id_write_once() {
     let state = Arc::new(AppState::new());
     let mut events = state.subscribe_meeting_events();
     let (url, server) = serve(state.clone()).await;
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     let creates = (0..8).map(|i| {
         let client = client.clone();
         let url = url.clone();

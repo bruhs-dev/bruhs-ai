@@ -220,7 +220,7 @@ async fn serve(
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let client = reqwest::Client::builder()
+    let client = bruhs_core::http_client::builder()
         .default_headers(owner)
         .no_proxy()
         .timeout(Duration::from_secs(60))

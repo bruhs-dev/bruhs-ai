@@ -126,7 +126,7 @@ impl OutlookClient {
 
     fn at(base: Url) -> Result<Self, OutlookError> {
         // Same connect/request deadlines as the existing server mail transport.
-        let http = Client::builder()
+        let http = crate::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(10))

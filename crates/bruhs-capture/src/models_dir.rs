@@ -193,6 +193,10 @@ impl ModelStore {
         self.dir.join(&artifact.file)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "bruhs-capture does not depend on bruhs-core"
+    )]
     fn client(&self) -> Result<&reqwest::Client, ModelError> {
         self.client
             .get_or_init(|| {

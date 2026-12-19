@@ -562,7 +562,10 @@ fn a_late_save_lands_after_the_form_closed(cx: &mut TestAppContext) {
 fn no_answer(request: &str) -> ServerError {
     ServerError::Transport {
         request: request.into(),
-        source: reqwest::Client::new().get("not a url").build().unwrap_err(),
+        source: bruhs_core::http_client::client()
+            .get("not a url")
+            .build()
+            .unwrap_err(),
     }
 }
 

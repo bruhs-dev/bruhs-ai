@@ -84,6 +84,7 @@ unicode-normalization = "0.1"
 sha1 = "0.10"
 # Include trusted roots installed by macOS device management.
 reqwest = { workspace = true, features = ["rustls-tls-native-roots"] }
+rustls-native-certs = "0.8"
 # Pith's scanner measures what deleting a worktree frees from APFS private
 # sizes and clone counts, which `du` overstates for copy-on-write clones.
 storage-scanner = { git = "https://github.com/bruhs-dev/bruhs", rev = "739a4bb85a973c40f1c5f9a550f2024ce7528ab4" }

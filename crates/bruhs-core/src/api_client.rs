@@ -113,7 +113,7 @@ impl ApiClientHost {
         forbidden_ports: Vec<u16>,
         forbidden_origins: Vec<String>,
     ) -> ApiResult<Self> {
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)

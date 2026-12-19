@@ -99,6 +99,10 @@ impl HttpsTransport {
         if let Some(client) = pinned.get(&pin) {
             return Ok(client.clone());
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a pinned rustls config replaces the native roots"
+        )]
         let built = reqwest::Client::builder()
             .use_preconfigured_tls(pinned_config(pin.pin)?)
             .dns_resolver(Arc::new(HintedResolver(Arc::new(Hints {
@@ -117,6 +121,10 @@ impl HttpsTransport {
         Ok(built)
     }
 }
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a pinned rustls config replaces the native roots"
+)]
 fn client(config: rustls::ClientConfig) -> ClientResult<reqwest::Client> {
     reqwest::Client::builder()
         .use_preconfigured_tls(config)

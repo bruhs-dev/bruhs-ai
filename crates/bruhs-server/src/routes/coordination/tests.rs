@@ -40,7 +40,7 @@ async fn remote_model_prices_require_an_explicit_edit_grant() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let projects = format!("http://{}/api/projects", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::new();
+    let client = bruhs_core::http_client::client();
     let url = format!("{projects}/usage/model-prices");
     let request = |token: &str, body: serde_json::Value| {
         client.post(&url).bearer_auth(token).json(&body).send()
@@ -204,7 +204,7 @@ async fn paired_projects_only_return_saved_checkout_metadata() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/api", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::new();
+    let client = bruhs_core::http_client::client();
     let url = format!("{base}/projects");
     let schedules_url = format!("{url}/scheduled-tasks");
     for old in [&access.token, &writer.token, &other.token] {
@@ -943,7 +943,7 @@ async fn paired_shortcut_grants_preserve_local_rules_and_enforce_access() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let worker = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let http = reqwest::Client::new();
+    let http = bruhs_core::http_client::client();
     let url = format!("{base}/api/keybindings");
     let snapshot = http
         .get(&url)
@@ -1049,7 +1049,7 @@ async fn remote_task_api_requires_auth_and_has_no_personal_or_credential_routes(
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let client = reqwest::Client::new();
+    let client = bruhs_core::http_client::client();
     let manifest = client
         .get(format!("{base}/manifest.webmanifest"))
         .send()

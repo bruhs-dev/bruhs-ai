@@ -19,7 +19,7 @@ pub(super) fn base_url(value: &str) -> Result<String, String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 fn client() -> Result<Client, String> {
-    Client::builder()
+    crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(90))

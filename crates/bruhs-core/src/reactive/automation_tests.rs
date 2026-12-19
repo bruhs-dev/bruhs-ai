@@ -561,7 +561,7 @@ async fn one_time_schedule_queues_one_run_across_database_reopen() {
     task.subscription.auto_run = false;
     let initial = save(&runtime, task.clone()).await;
     assert_eq!(initial.next_run_by_source.unwrap()[&task.source.id], due_at);
-    let client = reqwest::Client::new();
+    let client = crate::http_client::client();
     super::sources::poll_once(&runtime, &task.source, &client)
         .await
         .unwrap();

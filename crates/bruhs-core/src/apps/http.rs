@@ -108,7 +108,7 @@ impl AppHttp {
     }
 
     fn guarded(resolver: GuardedResolver) -> Result<Self, AppsError> {
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .https_only(true)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -127,7 +127,7 @@ impl AppHttp {
     /// a release build.
     #[cfg(any(test, feature = "test-support", debug_assertions))]
     pub fn with_upstream(addr: SocketAddr) -> Result<Self, AppsError> {
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)

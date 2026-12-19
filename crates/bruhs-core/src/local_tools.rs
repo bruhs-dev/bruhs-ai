@@ -88,7 +88,7 @@ impl LocalToolsHost {
     }
 
     pub fn with_policy(policy: ProcessPolicy) -> Result<Arc<Self>, ToolError> {
-        let client = reqwest::Client::builder()
+        let client = crate::http_client::builder()
             .no_proxy()
             .connect_timeout(crate::capture_client::CONNECT_TIMEOUT)
             .build()?;

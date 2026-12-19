@@ -163,6 +163,10 @@ fn remote_client(
         authorization.set_sensitive(true);
         headers.insert(header::AUTHORIZATION, authorization);
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "bruhs-capture does not depend on bruhs-core"
+    )]
     let builder = Client::builder()
         .default_headers(headers)
         .redirect(redirect::Policy::none())

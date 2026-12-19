@@ -96,7 +96,7 @@ impl Telemetry {
         from_env: [Option<(String, String)>; 3],
     ) -> std::io::Result<Self> {
         let enabled = values.iter().any(|s| !s.is_empty()) || from_env.iter().any(Option::is_some);
-        let client = reqwest::Client::builder()
+        let client = bruhs_core::http_client::builder()
             .timeout(Duration::from_secs(4))
             .redirect(reqwest::redirect::Policy::none())
             .build()

@@ -74,7 +74,10 @@ async fn database_native_http_and_agent_grants_share_the_readonly_boundary() {
     request.query.request_id = Uuid::new_v4();
     assert!(client.database_query(&request).await.is_err());
     assert_eq!(before, std::fs::read(&database).unwrap());
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let http = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     let agent = format!("{base}/api/databases/agent");
     let list = http
         .get(&agent)

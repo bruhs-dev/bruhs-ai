@@ -248,7 +248,7 @@ impl GmailClient {
     }
 
     fn at(base: Url) -> Result<Self, GmailError> {
-        let http = Client::builder()
+        let http = crate::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(10))

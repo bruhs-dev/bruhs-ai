@@ -161,6 +161,10 @@ fn test_router(state: Arc<state::CaptureState>) -> (Router, reqwest::Client) {
         .expect("hex token is a valid header value");
     bearer.set_sensitive(true);
     headers.insert(reqwest::header::AUTHORIZATION, bearer);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "bruhs-capture does not depend on bruhs-core"
+    )]
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(5))

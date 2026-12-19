@@ -95,7 +95,7 @@ impl Fixture {
             connections,
             mailbox,
             client,
-            http: reqwest::Client::new(),
+            http: bruhs_core::http_client::client(),
             base,
             provider: origin,
             server,
