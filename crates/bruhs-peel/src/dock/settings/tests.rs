@@ -1,0 +1,266 @@
+use super::*;
+use peel::{Input, Session, Shortcut};
+
+fn open(width: f64) -> Session<Sidebar> {
+    let mut ui = Session::new(Sidebar::fixture(), width, 900.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.node("width-comfortable").is_some());
+    ui
+}
+
+#[test]
+fn settings_sidebar_roles_follow_the_active_section_across_layouts() {
+    use peel::{Control, Rgb};
+
+    let workspace = serde_json::json!({
+        "threads":[{"id":"a","title":"One","project_name":"","messages":[]}],
+        "appearance":{"scheme":"dark"},
+        "custom_themes":{"dark":"lake","themes":[{
+            "bruhs-theme":1, "name":"Lake", "modes":{"dark":{
+                "sidebar":"#112233", "sidebar-selection":"#274465", "sidebar-label":"#bde2ff",
+                "text":"#ffffff", "text-secondary":"#accadd"
+            }}
+        }]}
+    });
+    let model = crate::snapshot::decode(
+        &serde_json::to_vec(&workspace).unwrap(),
+        bruhs_models::EpochMs::now(),
+    )
+    .unwrap();
+    let mut ui = Session::new(model, 1100., 720.);
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    let check = |ui: &Session<Sidebar>, active, headings| {
+        let dialog = ui.dialog_bounds().unwrap();
+        assert!(
+            ui.backgrounds().iter().any(|fill| {
+                fill.bounds.x == dialog.x + 1.
+                    && fill.bounds.height == dialog.height - 2.
+                    && fill.color == Rgb::from_hex(0x112233)
+            }),
+            "Settings ignored the custom sidebar background"
+        );
+        let selected = ui.node(active).unwrap().bounds;
+        let mut fills = ui
+            .backgrounds()
+            .iter()
+            .filter(|fill| fill.color == Rgb::from_hex(0x274465));
+        assert_eq!(fills.next().map(|fill| fill.bounds), Some(selected));
+        assert!(fills.next().is_none());
+        for key in ["settings-appearance", keyboard::LINK] {
+            let Control::Button {
+                style: Some(style), ..
+            } = &ui.node(key).unwrap().control
+            else {
+                panic!("expected a styled settings action")
+            };
+            let ink = if key == active { 0xffffff } else { 0xaccadd };
+            assert_eq!(style.text.foreground, Some(Rgb::from_hex(ink)));
+        }
+        for key in ["settings-connections", "settings-application"] {
+            if headings {
+                let Control::Label {
+                    style: Some(style), ..
+                } = &ui.node(key).unwrap().control
+                else {
+                    panic!("expected a styled section heading")
+                };
+                assert_eq!(style.text.foreground, Some(Rgb::from_hex(0xbde2ff)));
+            } else {
+                assert!(ui.node(key).is_none());
+            }
+        }
+    };
+    check(&ui, "settings-appearance", true);
+    assert!(ui.input(keyboard::LINK, Input::Activate));
+    check(&ui, keyboard::LINK, true);
+    ui.resize(650., 720.);
+    check(&ui, keyboard::LINK, false);
+    assert!(ui.input(SHOW, Input::Activate));
+    assert_eq!(ui.take_focus(), Some(SEARCH));
+    check(&ui, keyboard::LINK, true);
+    assert!(ui.input(SEARCH, Input::Cancel));
+    assert_eq!(ui.take_focus(), Some(SHOW));
+    check(&ui, keyboard::LINK, false);
+}
+
+#[test]
+fn settings_diagnostics_search_reaches_resources_and_restores_focus() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        assert!(ui
+            .take_requests()
+            .iter()
+            .all(|request| request.delay().is_some()));
+        assert!(ui.shortcut(
+            Shortcut::character('f', false, false),
+            Some("width-comfortable")
+        ));
+        assert!(ui.input("settings-search", Input::Edit("resource usage".into())));
+        assert!(
+            ui.input("settings-search", Input::Activate),
+            "Missing resource usage settings"
+        );
+        assert_eq!(ui.node("dock-title").unwrap().control.name(), "Diagnostics");
+        assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
+        assert!(ui.node("width-wide").is_none());
+        assert!(ui.input("settings-diagnostics", Input::Home));
+        assert_eq!(ui.take_focus(), Some(notifications::LINK));
+        assert!(ui.input(notifications::LINK, Input::End));
+        assert_eq!(ui.take_focus(), Some(archive::LINK));
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some("draft"));
+        assert!(ui.take_requests().is_empty());
+    }
+}
+
+#[test]
+fn settings_switching_sections_preserves_the_invoker_and_width() {
+    let mut ui = open(1280.);
+    assert!(ui.input("width-wide", Input::Activate));
+    assert!(ui.input("settings-inbox", Input::Activate));
+    assert!(ui.node("inbox-unavailable").is_some());
+    assert!(ui.input("settings-appearance", Input::Activate));
+    assert!(ui.node("width-wide").unwrap().control.name().contains('✓'));
+    assert!(ui.input("settings-inbox", Input::Activate));
+    assert!(ui.input("settings-close", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn settings_search_prioritizes_section_titles_and_normalizes_accents() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        ui.dispatch(edit(Edit::Find));
+        assert!(ui.input("settings-search", Input::Edit("appearance".into())));
+        assert_eq!(
+            ui.node(RESULTS).unwrap().selected,
+            Some(APPEARANCE),
+            "exact section title should beat a row keyword"
+        );
+        assert!(ui.input("settings-search", Input::Edit("  Appeárance  ".into())));
+        assert_eq!(ui.node(RESULTS).unwrap().selected, Some(APPEARANCE));
+        assert!(ui.input("settings-search", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("settings-appearance"));
+        ui.dispatch(edit(Edit::Find));
+        assert!(ui.input("settings-search", Input::Edit("  ＷＩＤＴＨ  chat ".into())));
+        assert_eq!(ui.node(RESULTS).unwrap().selected, Some(CHAT_WIDTH));
+        assert!(ui.input("settings-search", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("width-comfortable"));
+    }
+}
+
+#[test]
+fn settings_search_wraps_clears_and_opens_the_selected_section() {
+    for width in [1100., 650.] {
+        let mut ui = open(width);
+        assert!(ui.shortcut(
+            Shortcut::character('f', false, false),
+            Some("width-comfortable")
+        ));
+        assert_eq!(ui.take_focus(), Some("settings-search"));
+        assert_eq!(ui.node("width-wide").is_none(), width < 768.);
+        assert!(ui.input("settings-search", Input::Edit("a".into())));
+        let first = ui.node("settings-results").unwrap().selected.unwrap();
+        assert!(ui.input("settings-search", Input::Up));
+        assert_ne!(ui.node("settings-results").unwrap().selected, Some(first));
+        assert!(ui.input("settings-search", Input::Down));
+        assert_eq!(ui.node("settings-results").unwrap().selected, Some(first));
+        assert!(ui.input("settings-search", Input::Cancel));
+        assert!(ui.node("settings-results").is_none());
+        assert!(ui.node("settings-search").is_some());
+        assert!(ui.input("settings-search", Input::Edit("nonexistent setting".into())));
+        assert!(ui.node("settings-empty").is_some());
+        assert!(!ui.input("settings-search", Input::Activate));
+        assert!(ui.input("settings-clear-search", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("settings-search"));
+        assert!(ui.input(
+            "settings-search",
+            Input::Edit("  GoOgLe    Calendar  ".into())
+        ));
+        assert!(ui.input("settings-search", Input::Activate));
+        assert_eq!(ui.node("dock-title").unwrap().control.name(), "Inbox");
+        assert!(ui.node("settings-results").is_none());
+        assert!(ui.node("inbox-unavailable").is_some());
+        assert!(ui.input("settings-close", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("draft"));
+    }
+}
+
+#[test]
+fn settings_dialog_search_keeps_text_input_and_compact_navigation_separate() {
+    let mut ui = open(1280.);
+    assert!(ui.character('/', Some("width-comfortable")));
+    assert_eq!(ui.take_focus(), Some("settings-search"));
+    assert!(!ui.character('/', Some("settings-search")));
+    assert!(ui.input("settings-search", Input::Edit("chat width".into())));
+    ui.resize(650., 700.);
+    assert!(ui.node("settings-search").is_some());
+    assert!(ui.node("width-wide").is_none());
+    assert!(ui.input("settings-search", Input::Activate));
+    assert!(ui.node("width-wide").is_some());
+    assert!(ui.input("settings-show-search", Input::Activate));
+    assert!(ui.input("settings-search", Input::Cancel));
+    assert!(ui.node("settings-show-search").is_some());
+    assert_eq!(ui.take_focus(), Some("settings-show-search"));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn settings_arrow_navigation_moves_focus_without_activating_an_account() {
+    let mut ui = open(1100.);
+    assert!(ui.input("settings-appearance", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("settings-appearance"));
+    let version = ui.revision();
+    assert!(ui.input("settings-appearance", Input::Down));
+    assert_eq!(ui.take_focus(), Some(keyboard::LINK));
+    assert!(ui.input(keyboard::LINK, Input::Down));
+    assert_eq!(ui.take_focus(), Some(code::PROJECTS_LINK));
+    assert!(ui.input(code::PROJECTS_LINK, Input::Down));
+    assert_eq!(ui.take_focus(), Some("settings-inbox"));
+    assert!(ui.input("settings-inbox", Input::Down));
+    assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
+    assert!(ui.input("settings-diagnostics", Input::Down));
+    assert_eq!(ui.take_focus(), Some(archive::LINK));
+    assert!(ui.input(archive::LINK, Input::Up));
+    assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
+    assert!(ui.input("settings-diagnostics", Input::Up));
+    assert_eq!(ui.take_focus(), Some("settings-inbox"));
+    assert!(ui.input("settings-inbox", Input::Up));
+    assert_eq!(ui.take_focus(), Some(code::PROJECTS_LINK));
+    assert!(ui.input(code::PROJECTS_LINK, Input::Up));
+    assert_eq!(ui.take_focus(), Some(keyboard::LINK));
+    assert!(ui.input(keyboard::LINK, Input::Up));
+    assert_eq!(ui.take_focus(), Some("settings-appearance"));
+    assert_eq!(ui.revision(), version);
+    assert!(ui.node("width-wide").is_some());
+    assert!(ui.node("inbox-unavailable").is_none());
+    assert!(!ui.input("settings-close", Input::Up));
+    assert!(ui.input("settings-inbox", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("settings-inbox"));
+    assert!(ui.node("inbox-unavailable").is_some());
+}
+
+#[test]
+fn settings_dialog_matches_the_reference_breakpoints() {
+    let mut ui = open(1280.);
+    let compact = if cfg!(target_os = "macos") { 56. } else { 128. };
+    for (width, inset, nav_width) in [
+        (650., 24., compact),
+        (767., 24., compact),
+        (768., 40., 240.),
+        (1280., 40., 240.),
+        (1600., 160., 240.),
+    ] {
+        ui.resize(width, 900.);
+        let dialog = ui.dialog_bounds().unwrap();
+        assert_eq!(dialog.x, inset);
+        let nav = ui.node("settings-inbox").unwrap().bounds;
+        let title = ui.node("dock-title").unwrap().bounds;
+        assert!(nav.x >= dialog.x && nav.x + nav.width <= dialog.x + nav_width + 1.);
+        assert!(title.x >= dialog.x + nav_width);
+        assert!(ui.node("width-wide").unwrap().bounds.width <= 704.);
+        assert_eq!(ui.node("settings-show-search").is_some(), width < 768.);
+        assert_eq!(ui.node("settings-search").is_some(), width >= 768.);
+    }
+}

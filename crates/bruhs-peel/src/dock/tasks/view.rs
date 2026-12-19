@@ -1,0 +1,381 @@
+use super::*;
+
+impl Sidebar {
+    fn task_pane_width(&self, bounds: Rect) -> f64 {
+        if self.visible && bounds.width >= bruhs_models::logic::layout::SM_BREAKPOINT {
+            bounds.width - f64::from(bruhs_ui::tokens::SIDEBAR_WIDTH)
+        } else {
+            bounds.width
+        }
+    }
+
+    pub(crate) fn prepare_tasks(&mut self, bounds: Rect) {
+        let wide = self.task_pane_width(bounds) >= 820.;
+        let height = bounds.height.to_bits();
+        let selected = self.dock.board.selected;
+        let section = match (selected, self.dock.board.handoff_fit) {
+            (Some(key), Some((fit, fit_height, section))) if key == fit && height == fit_height => {
+                section
+            }
+            _ => selected
+                .and_then(|key| self.handoff_section(key, panel::CONTENT))
+                .map_or(0., |(_, height)| f64::from(height + panel::SECTION_GAP)),
+        };
+        let board = &mut self.dock.board;
+        board.handoff_fit = selected.map(|key| (key, height, section));
+        let fit = panel::fit(panel::SCROLLS, wide, bounds.height, section);
+        board.docked = fit.docked;
+        board.handoff_room = fit.handoff;
+        board.inline_planning = fit.inline_planning;
+    }
+
+    pub(crate) fn tasks_view(&self, compact: bool, bounds: Rect) -> View<Action> {
+        let board = &self.dock.board;
+        let width = self.task_pane_width(bounds);
+        let narrow = width < 820.;
+        let modes = if width < 435. {
+            let (key, mode) = if board.columns.is_some() {
+                ("task-mode-list", TaskViewMode::List)
+            } else {
+                ("task-mode-board", TaskViewMode::Board)
+            };
+            button(key, mode.label(), edit(Edit::Mode(mode))).width(64)
+        } else {
+            appearance::controls()
+                .segmented_fit(
+                    "task-modes",
+                    appearance::theme().window,
+                    [
+                        ("task-mode-list", TaskViewMode::List),
+                        ("task-mode-board", TaskViewMode::Board),
+                    ]
+                    .map(|(key, mode)| {
+                        (
+                            key,
+                            mode.label(),
+                            edit(Edit::Mode(mode)),
+                            board.mode() == mode,
+                        )
+                    }),
+                )
+                .width(MODES_WIDTH)
+        };
+        let theme = appearance::theme();
+        let components = appearance::controls();
+        use bruhs_ui::controls::ButtonStyle;
+        let create = |key: Key, status: Status, ink: peel::Rgb| {
+            button(key, "Create task", edit(Edit::New(status, key))).control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(ink),
+                    ..appearance::small_action()
+                },
+                accessibility_label: Some(format!("Create {} task", status.label())),
+                ..Default::default()
+            })
+        };
+        let hide = button("task-hide", "Open only", edit(Edit::HideDone))
+            .width(if width < 350. { 84 } else { 92 })
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: theme.heading.foreground,
+                    ..appearance::small_action()
+                },
+                accessibility_label: Some(format!(
+                    "Open only, {}",
+                    if board.hide_done { "on" } else { "off" }
+                )),
+                ..Default::default()
+            });
+        let hide = if board.hide_done {
+            hide.background(theme.selection).corner_radius(6)
+        } else {
+            hide
+        };
+        let mut bar = vec![
+            self.dock_back(compact),
+            column([
+                spacer().height(9),
+                heading("tasks-heading", board.title()).control_style(ControlStyle {
+                    text: peel::TextStyle {
+                        font: components.prose.heading,
+                        size: 15,
+                        foreground: Some(peel::Rgb::from_hex(components.prose.palette.text[0])),
+                        ..theme.body
+                    },
+                    ..Default::default()
+                }),
+            ])
+            .gap(0)
+            .padding_xy(if narrow { 1 } else { 0 }, 0),
+        ];
+        let wide_controls = width >= 700.;
+        let mut controls = if wide_controls {
+            vec![row([modes, hide.width(HIDE_WIDTH)])
+                .gap(0)
+                .width(MODES_WIDTH + HIDE_WIDTH)]
+        } else {
+            vec![modes, hide]
+        };
+        if !self.visible || compact {
+            controls.push(
+                button(
+                    "task-project-menu",
+                    "Projects",
+                    edit(Edit::PickProject(Picker::Scope)),
+                )
+                .width(78),
+            );
+            controls.push(
+                button("tasks-chat", "Chat", action(Event::Chat)).width(if width < 350. {
+                    48
+                } else {
+                    58
+                }),
+            );
+        }
+        let mut body = Vec::new();
+        let search = || {
+            input("task-search", "Search tasks", &board.filter, |s| {
+                edit(Edit::Filter(s))
+            })
+            .navigates(board.target())
+        };
+        let inline_search = !narrow;
+        if inline_search && !board.items.is_empty() {
+            bar.push(search().width(148).height(28));
+        }
+        if wide_controls {
+            bar.append(&mut controls);
+        }
+        let palette = components.prose.palette;
+        let tint = appearance::overlay(
+            theme.window,
+            peel::Rgb::from_hex(palette.accent[4]),
+            if theme.dark { 16 } else { 14 },
+        );
+        bar.push(
+            button(
+                "task-new",
+                "+ New task",
+                edit(Edit::New(Status::Backlog, "task-new")),
+            )
+            .background(tint)
+            .corner_radius(8)
+            .control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(peel::Rgb::from_hex(palette.accent[1])),
+                    ..appearance::small_action()
+                },
+                border: Some(appearance::overlay(
+                    tint,
+                    peel::Rgb::from_hex(palette.accent[3]),
+                    20,
+                )),
+                radius: 8,
+                ..Default::default()
+            })
+            .width(98)
+            .height(28),
+        );
+        body.push(row(bar).gap(4).height(32).center_items());
+        if !controls.is_empty() {
+            body.push(row(controls).gap(2).height(32).center_items());
+        }
+        if !board.items.is_empty() && !inline_search {
+            body.push(search().height(34));
+        }
+        let list = |key, name: &str, rows: &Rows| {
+            let list = list_box(key, name, rows.clone(), |key| edit(Edit::Select(key)));
+            let list = if board.columns.is_some() {
+                list.without_default_selection()
+            } else {
+                list.on_check(|key, done| {
+                    edit(Edit::Set(
+                        key,
+                        if done { Status::Done } else { Status::Todo },
+                    ))
+                })
+            };
+            if let Some(id) = board.selected {
+                list.active_row(id)
+            } else {
+                list
+            }
+        };
+        let list = if let Some(columns) = &board.columns {
+            let mut cards = Status::board_columns()
+                .iter()
+                .enumerate()
+                .filter(|(_, status)| !board.hide_done || !status.is_completed())
+                .map(|(i, status)| {
+                    let rows = &columns[i];
+                    let name = status.label();
+                    let heading = cards::heading(i, *status, rows.items().len());
+                    let mut card =
+                        vec![heading.height(if narrow { 24 } else { cards::HEADING_HEIGHT })];
+                    if rows.items().is_empty() {
+                        if !narrow {
+                            card.push(spacer().height(EMPTY_COLUMN_DROP));
+                        }
+                        let ink = cards::column_ink(*status, palette.text[0]);
+                        let note = label(EMPTY_KEYS[i], "No tasks").control_style(ControlStyle {
+                            centered: true,
+                            text: peel::TextStyle {
+                                font: components.prose.strong,
+                                foreground: Some(ink),
+                                ..components.prose.body
+                            },
+                            ..Default::default()
+                        });
+                        let action = create(NEW_KEYS[i], *status, ink).height(28);
+                        card.push(
+                            column([note.height(20), action])
+                                .gap(EMPTY_COLUMN_GAP)
+                                .center_items()
+                                .height(20 + EMPTY_COLUMN_GAP + 28),
+                        );
+                    } else if !narrow {
+                        card.push(spacer().height(CARDS_DROP));
+                    }
+                    card.push(list(COLUMN_KEYS[i], name, rows).on_row_drop(
+                        "tasks",
+                        |id, target| {
+                            let index = COLUMN_KEYS
+                                .iter()
+                                .position(|key| *key == target)
+                                .expect("mounted board column");
+                            edit(Edit::Drop(id, Status::board_columns()[index]))
+                        },
+                    ));
+                    column(card)
+                        .drop_zone(COLUMN_KEYS[i])
+                        .padding(8)
+                        .gap(4)
+                        .background(cards::column_fill(*status))
+                        .corner_radius(8)
+                });
+            if narrow {
+                column([row(cards.by_ref().take(2)), row(cards)])
+            } else {
+                column([spacer().height(16), row(cards).gap(12), spacer().height(10)]).gap(0)
+            }
+        } else if board.rows.items().is_empty() {
+            let message = if !board.filter.trim().is_empty() || board.hide_done {
+                "No matching tasks"
+            } else {
+                match board.view {
+                    Filter::Overdue => bruhs_models::planning_copy::OVERDUE_EMPTY,
+                    Filter::Waiting => bruhs_models::planning_copy::WAITING_ON_EMPTY,
+                    Filter::All => "No tasks yet",
+                }
+            };
+            let invite = board.items.is_empty() && board.view == Filter::All;
+            let empty = components.empty_state(
+                ("task-empty", message),
+                invite.then_some((
+                    "tasks-empty-description",
+                    "Tasks you or your agents create show here.",
+                )),
+                None,
+            );
+            let mut parts = vec![
+                spacer().height(bruhs_ui::tokens::EMPTY_STATE_PADDING_Y + u16::from(!narrow) * 3),
+                empty.height(if invite { 48 } else { 20 }),
+            ];
+            if invite {
+                parts.push(spacer().height(EMPTY_ACTION_GAP));
+                parts.push(
+                    row([
+                        spacer(),
+                        components
+                            .button(
+                                "task-empty-new",
+                                "Create task",
+                                edit(Edit::New(Status::Backlog, "task-empty-new")),
+                                ButtonStyle::Outline,
+                                theme.window,
+                            )
+                            .width(102)
+                            .height(28),
+                        spacer(),
+                    ])
+                    .gap(0)
+                    .height(28),
+                );
+            }
+            parts.push(spacer());
+            column(parts).gap(0)
+        } else {
+            list("task-list", board.title(), &board.rows).background(theme.window)
+        };
+        let list = if cfg!(target_os = "macos") && board.columns.is_none() && !narrow {
+            column([cards::list_header(), list]).gap(4)
+        } else {
+            list
+        };
+        let docked = board.selected.filter(|_| !narrow && board.docked);
+        body.push(match board.selected {
+            Some(key) if narrow => {
+                let detail = board.details(key, width - 32.);
+                if bounds.height < 560. {
+                    detail
+                } else {
+                    column([list, detail.height(350)])
+                }
+            }
+            Some(key) if docked.is_none() => {
+                row([list, board.details(key, 384.).width(384)]).gap(10)
+            }
+            _ => list,
+        });
+        let bleed = cfg!(target_os = "macos") && !narrow && board.columns.is_none();
+        if let Some(copy) = &self.workspace_copy {
+            let notice = copy.notice().height(32);
+            body.push(if bleed {
+                column([notice]).padding_xy(16, 0).height(32)
+            } else {
+                notice
+            });
+        }
+        let pane = if narrow {
+            column(body).padding_xy(16, 6)
+        } else {
+            let mut body = body.into_iter();
+            let bar = body.next().expect("tasks bar");
+            let top = column([
+                spacer().height(6),
+                row([spacer().width(10), bar, spacer().width(18)]).gap(0),
+                spacer().height(5),
+                spacer()
+                    .height(1)
+                    .background(appearance::pane_border(theme.window)),
+            ])
+            .gap(0)
+            .height(44);
+            let content = column(body).padding_xy(if bleed { 0 } else { 16 }, 0);
+            column([
+                top,
+                match docked {
+                    Some(key) => row([
+                        content,
+                        board.panel(
+                            key,
+                            board
+                                .handoff_room
+                                .then(|| self.handoff_section(key, panel::CONTENT))
+                                .flatten(),
+                        ),
+                    ])
+                    .gap(0),
+                    None => column([content, spacer().height(6)]).gap(0),
+                },
+            ])
+            .gap(0)
+        };
+        row((self.visible && !compact)
+            .then(|| self.sidebar(false))
+            .into_iter()
+            .chain([pane]))
+        .gap(0)
+    }
+}

@@ -1,0 +1,257 @@
+use super::*;
+
+fn lowered(crumb: View<Action>) -> View<Action> {
+    column([spacer().height(CRUMB_DROP), crumb])
+        .gap(0)
+        .height(BREADCRUMB_LINE + CRUMB_DROP)
+}
+
+impl Sidebar {
+    fn appearance_settings(&self) -> View<Action> {
+        let theme = appearance::theme();
+        let buttons = [
+            ("width-comfortable", "Comfortable", ChatWidth::Comfortable),
+            ("width-wide", "Wide", ChatWidth::Wide),
+            ("width-full", "Full", ChatWidth::Full),
+        ]
+        .map(|(key, name, width)| {
+            let selected = width == self.layout.width;
+            let title = if selected {
+                format!("✓  {name}")
+            } else {
+                name.to_owned()
+            };
+            button(key, title, action(Event::Width(width)))
+                .height(36)
+                .control_style(ControlStyle {
+                    text: theme.body,
+                    leading: true,
+                    ..Default::default()
+                })
+                .background(if selected {
+                    theme.selection
+                } else {
+                    theme.surface
+                })
+                .corner_radius(8)
+        });
+        column([
+            label("width-heading", "Chat width").height(28),
+            column(buttons)
+                .padding(8)
+                .gap(4)
+                .background(theme.surface)
+                .corner_radius(12)
+                .height(132),
+        ])
+        .gap(8)
+    }
+
+    pub(in crate::dock) fn settings_dialog(&self, bounds: Rect) -> Dialog<Action> {
+        let theme = appearance::theme();
+        let compact = bounds.width < 768.;
+        let inset: f64 = if compact { 24. } else { 40. };
+        let vertical = if cfg!(target_os = "macos") {
+            44.
+        } else {
+            inset
+        };
+        let width = (bounds.width - 2. * inset).clamp(0., 1280.);
+        let height = (bounds.height - 2. * vertical).clamp(0., 960.);
+        let inbox = matches!(self.dock.overlay, Overlay::Inbox(_));
+        let settings = &self.dock.settings;
+        if settings.restoring {
+            return restore::prompt(bounds);
+        }
+        let alerts = settings.notifications.as_ref().filter(|_| !inbox);
+        if alerts.is_some_and(|page| page.restoring) {
+            return notifications::prompt(bounds, &self.device_changes());
+        }
+        let archived = self.dock.archived();
+        let keyboard = self.dock.keyboard.as_ref();
+        let phone = &self.dock.phone;
+        let sharing = settings.sharing.as_ref().filter(|_| phone.available);
+        let nav = settings.navigation(compact, &self.dock, height);
+        let about = settings.about.as_ref().zip(self.dock.about.as_ref());
+        let browsing = about.is_some_and(|(page, _)| page.browser.is_some());
+        let voice_page = settings.voice && self.dock.voice.available();
+        let close = if let Some(back) = keyboard.and_then(keyboard::Keyboard::cancel) {
+            back
+        } else if alerts.is_some_and(|page| page.choosing) {
+            edit(Edit::Notifications(notifications::Change::Close))
+        } else if settings.code.is_some() && self.dock.code.choosing() {
+            code::change(code::Change::Dismiss)
+        } else if let Some(back) = self.dock.voice.back().filter(|_| voice_page) {
+            back
+        } else if sharing.is_some_and(|page| page.confirming(phone)) {
+            edit(Edit::Sharing(sharing::Change::Keep))
+        } else if archived && self.archive_prompt() {
+            Action::Archive(archive::Event::Back)
+        } else {
+            action(Event::Close)
+        };
+        let radius = bruhs_ui::tokens::DIALOG_RADIUS;
+        let pane = radius - 1;
+        let body = if compact && settings.expanded {
+            nav.corner_radius(pane)
+        } else {
+            let title = if keyboard.is_some() {
+                keyboard::TITLE
+            } else if archived {
+                "Archive"
+            } else if inbox {
+                "Inbox"
+            } else if sharing.is_some() {
+                sharing::TITLE
+            } else if browsing {
+                "Open source licenses"
+            } else if about.is_some() {
+                "About"
+            } else if settings.diagnostics {
+                "Diagnostics"
+            } else if alerts.is_some() {
+                notifications::TITLE
+            } else if voice_page {
+                voice::TITLE
+            } else if settings.providers {
+                providers::TITLE
+            } else if let Some(page) = settings.code {
+                page.title()
+            } else {
+                "Appearance"
+            };
+            let rail = if !compact {
+                240
+            } else if cfg!(target_os = "macos") {
+                56
+            } else {
+                128
+            };
+            let palette = appearance::prose().palette;
+            let crumb = |size, font, ink| TextStyle {
+                font,
+                size,
+                foreground: Some(Rgb::from_hex(ink)),
+                ..theme.body
+            };
+            let caret = label("settings-breadcrumb-caret", "")
+                .control_style(ControlStyle {
+                    svg: Some(appearance::icon(icons::CHEVRON_RIGHT, "").bytes),
+                    text: crumb(CARET, theme.body.font, palette.text[4]),
+                    ..Default::default()
+                })
+                .width(CARET)
+                .height(CARET);
+            let header = row([
+                spacer().width(CRUMB_INSET),
+                lowered(
+                    label("settings-breadcrumb", "Settings")
+                        .height(BREADCRUMB_LINE)
+                        .control_style(ControlStyle {
+                            text: crumb(13, appearance::prose().code, palette.text[3]),
+                            ..Default::default()
+                        }),
+                )
+                .width(CRUMB_ROOT_WIDTH),
+                caret,
+                spacer().width(CRUMB_GAP),
+                lowered(
+                    label("dock-title", title)
+                        .height(BREADCRUMB_LINE)
+                        .control_style(ControlStyle {
+                            text: crumb(13, appearance::neon_medium(), palette.text[0]),
+                            ..Default::default()
+                        }),
+                ),
+                alerts.map_or_else(|| spacer().width(0), |_| self.restore_device_button()),
+                button("settings-close", "Close", close.clone())
+                    .height(28)
+                    .width(68)
+                    .icon(appearance::icon(icons::CLOSE, "").bytes),
+                spacer().width(CLOSE_INSET),
+            ])
+            .center_items()
+            .gap(0)
+            .height(HEADER_HEIGHT);
+            let rule = spacer()
+                .height(1)
+                .background(appearance::pane_border(theme.window));
+            let padding = if height < 520. { 6 } else { PAGE_PADDING };
+            let horizontal = if compact { 12 } else { 20 };
+            let page_width =
+                (width - 2. - f64::from(rail) - 2. * f64::from(horizontal)).clamp(0., 704.);
+            let page_height = height - 2. - f64::from(HEADER_HEIGHT) - 1. - 2. * f64::from(padding);
+            let page = if keyboard.is_some() {
+                let area = height - 2. - f64::from(HEADER_HEIGHT) - 1.;
+                self.keyboard_page(area, horizontal, padding)
+            } else if archived {
+                self.archive_view()
+            } else if inbox {
+                self.dock.inbox.view(page_height)
+            } else if let Some(page) = sharing {
+                page.view(phone, page_width, page_height)
+            } else if let Some((page, service)) = about {
+                let narrow = page_width < 440.;
+                let content = if let Some(browser) = &page.browser {
+                    browser.view(narrow)
+                } else {
+                    about::view(service.version, phone.available, narrow, page_height)
+                };
+                if page.failed {
+                    column([
+                        label("settings-web-error", "Couldn’t open the link.").height(24),
+                        content,
+                    ])
+                } else {
+                    content
+                }
+            } else if settings.diagnostics {
+                self.dock.diagnostics.view()
+            } else if let Some(page) = alerts {
+                self.notifications_page(page)
+            } else if voice_page {
+                self.voice_page()
+            } else if settings.providers {
+                self.dock.runtimes.view(page_width)
+            } else if let Some(page) = settings.code {
+                self.code_page(page)
+            } else {
+                self.appearance_settings()
+            };
+            let body = if keyboard.is_some() {
+                page
+            } else {
+                column([page.width(704)])
+                    .center_items()
+                    .padding_xy(horizontal, padding)
+            };
+            let main = column([header, rule, body])
+                .gap(0)
+                .background(theme.window)
+                .corner_radius(pane)
+                .square_sides(true, false);
+            let nav = nav
+                .width(rail - 1)
+                .corner_radius(pane)
+                .square_sides(false, true);
+            let divider = spacer()
+                .width(1)
+                .background(appearance::pane_border(appearance::sidebar()));
+            row([nav, divider, main]).gap(0)
+        };
+        Dialog {
+            bounds: Rect {
+                x: (bounds.width - width) / 2.,
+                y: (bounds.height - height) / 2.,
+                width,
+                height,
+            },
+            body: column([body])
+                .gap(0)
+                .padding(1)
+                .background(appearance::modal_ring(theme.window))
+                .corner_radius(radius),
+            dismiss: if browsing { edit(Edit::Back) } else { close },
+        }
+    }
+}
