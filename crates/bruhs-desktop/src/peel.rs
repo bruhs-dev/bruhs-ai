@@ -48,6 +48,8 @@ pub mod paths;
 mod phone;
 #[path = "peel/providers.rs"]
 mod providers;
+#[path = "peel/quota.rs"]
+mod quota;
 #[path = "peel/runtime_models.rs"]
 mod runtime_models;
 #[expect(
@@ -85,6 +87,9 @@ struct ProviderTurn {
     pending: Option<AgentUiEvent>,
 }
 
+#[cfg(all(test, unix))]
+#[path = "peel/quota_tests.rs"]
+mod quota_tests;
 #[cfg(all(test, unix))]
 #[path = "peel/routing_tests.rs"]
 mod routing_tests;
@@ -325,6 +330,10 @@ fn desktop_with_preferences(
         workspace: history.clone(),
     });
     services = services.with_workspace_trust(trust::Host);
+    services = services.with_quota(quota::Host {
+        runtime: runtime.clone(),
+        state: paths::desktop_state_file(),
+    });
     if let Some(path) = history {
         if let Some(dir) = paths::knowledge_attachments_dir() {
             services = services.with_knowledge_storage(knowledge::Storage(dir));

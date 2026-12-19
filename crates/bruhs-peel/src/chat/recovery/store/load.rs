@@ -125,9 +125,16 @@ pub(super) fn restore(initial: &mut Sidebar, doc: &[u8]) -> io::Result<(Sidebar,
         || crate::model_picker::Access::from_mode(metadata.permissions),
         crate::model_picker::Access::sanitized,
     );
+    let mut quota: std::collections::BTreeMap<String, crate::chat::quota::Recovery> =
+        field::<std::collections::BTreeMap<String, Box<RawValue>>>(&root, "quota_recoveries")
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(id, raw)| Some((id, serde_json::from_str(raw.get()).ok()?)))
+            .collect();
     for record in saved {
         if let Ok(object) = Object::of(record.thread) {
-            overlay(&mut sidebar, &mut live, &record.id, &object);
+            let recovery = quota.remove(&record.id);
+            overlay(&mut sidebar, &mut live, &record.id, &object, recovery);
         }
     }
     blob.apply(&mut sidebar);
@@ -240,7 +247,13 @@ fn session(id: Option<String>, owner: Option<String>) -> (Option<String>, Option
     }
 }
 
-fn overlay(sidebar: &mut Sidebar, live: &mut Live, id: &str, saved: &Object<'_>) {
+fn overlay(
+    sidebar: &mut Sidebar,
+    live: &mut Live,
+    id: &str,
+    saved: &Object<'_>,
+    quota: Option<crate::chat::quota::Recovery>,
+) {
     let blob: ThreadBlob = field(saved, keys::PEEL).unwrap_or_default();
     let (session, owner) = session(field(saved, "session_id"), field(saved, "session_provider"));
     let mut queued = HashSet::new();
@@ -294,6 +307,7 @@ fn overlay(sidebar: &mut Sidebar, live: &mut Live, id: &str, saved: &Object<'_>)
         queue: PromptQueue::from_items(queue),
         ..Default::default()
     };
+    state.restore_quota(quota, thread, live.access_for(thread).mode());
     state.restore_rows(id, edit, &mut live.last_queue_key);
     live.conversations.insert(thread.key, state);
 }

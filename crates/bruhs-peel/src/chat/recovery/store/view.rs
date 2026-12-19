@@ -93,6 +93,7 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     put("meeting_folders", to(&state.meeting_folders)?);
     put("recent_projects", to(&state.recent_projects)?);
     put("permission_mode", to(&state.peel_access.mode().as_str())?);
+    put("quota_recoveries", to(&state.quota_recoveries)?);
     if let Some(code) = &state.peel_code {
         put("project_start_folder", to(&code.start_folder())?);
         put("maintenance", json!({ "auto_pull": code.auto_pull }));

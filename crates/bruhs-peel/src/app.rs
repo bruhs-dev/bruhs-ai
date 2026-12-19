@@ -28,6 +28,7 @@ impl App for Sidebar {
         self.start_checkout_refresh(cx);
         self.watch_keymap(cx);
         self.reconcile_trust(cx);
+        self.arm_quota(cx);
         if self.live.is_some() {
             cx.focus("draft");
         }

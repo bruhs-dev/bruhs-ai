@@ -426,7 +426,12 @@ impl Sidebar {
             let count = u16::try_from(card.children.items().len().min(8)).expect("bounded");
             height += 32 * count + 2;
         }
-        if let Some(live) = self.live.as_ref().filter(|l| l.sampler.is_some()) {
+        let limit = self.live.as_ref().and_then(|l| l.limit_notice(current));
+        if let Some(live) = self
+            .live
+            .as_ref()
+            .filter(|l| l.sampler.is_some() || limit.is_some())
+        {
             let expanded = self.resources.expanded;
             items.push(divider());
             items.push(
@@ -475,22 +480,28 @@ impl Sidebar {
                     );
                     height += h + 2;
                 }
-                items.push(
-                    button(
-                        "measure-thread-usage",
-                        "Measure resource usage",
-                        Action::Details(Event::Measure(card.owner)),
-                    )
-                    .enabled(!self.resources.busy && !live.missing_project(current))
-                    .control_style(ControlStyle {
-                        text: appearance::theme().body,
-                        leading: true,
-                        svg: Some(appearance::icon(icons::ACTIVITY, "").bytes),
-                        ..Default::default()
-                    })
-                    .height(30),
-                );
-                height += 32;
+                if live.sampler.is_some() {
+                    items.push(
+                        button(
+                            "measure-thread-usage",
+                            "Measure resource usage",
+                            Action::Details(Event::Measure(card.owner)),
+                        )
+                        .enabled(!self.resources.busy && !live.missing_project(current))
+                        .control_style(ControlStyle {
+                            text: appearance::theme().body,
+                            leading: true,
+                            svg: Some(appearance::icon(icons::ACTIVITY, "").bytes),
+                            ..Default::default()
+                        })
+                        .height(30),
+                    );
+                    height += 32;
+                }
+                if let Some(text) = limit {
+                    items.push(limit_row(text, secondary));
+                    height += 30;
+                }
             }
         }
         let ring = if self.layout.inline {
@@ -510,6 +521,29 @@ impl Sidebar {
             height + 45,
         )
     }
+}
+
+fn limit_row(text: String, style: peel::TextStyle) -> View<Action> {
+    row([
+        spacer().width(8),
+        label("detail-turn-limit-icon", "")
+            .control_style(ControlStyle {
+                text: style,
+                svg: Some(appearance::icon(icons::CIRCLE_ALERT, "").bytes),
+                ..Default::default()
+            })
+            .width(14)
+            .height(14),
+        label("detail-turn-limit", text)
+            .control_style(ControlStyle {
+                text: style,
+                ..Default::default()
+            })
+            .height(18),
+    ])
+    .gap(8)
+    .center_items()
+    .height(28)
 }
 
 #[cfg(test)]

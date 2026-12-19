@@ -15,6 +15,14 @@ impl History {
             && reply.role == "assistant" && reply.error.is_some() && !reply.streaming)
     }
 
+    pub(crate) fn failed_turn(&self) -> Option<(Option<i64>, Option<i64>, usize)> {
+        let last = self
+            .messages
+            .last()
+            .filter(|m| m.role == "assistant" && m.error.is_some() && !m.streaming)?;
+        Some((last.started_at_ms, last.completed_at_ms, self.messages.len()))
+    }
+
     pub(crate) fn take_failed_prompt(
         &mut self,
         valid: impl Fn(&UploadedFile) -> bool,

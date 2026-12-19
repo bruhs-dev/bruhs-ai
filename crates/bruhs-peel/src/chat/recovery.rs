@@ -105,6 +105,8 @@ struct Workspace {
     recent_projects: Vec<Project>,
     #[serde(skip)]
     store: Option<store::Extras>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    quota_recoveries: BTreeMap<String, super::quota::Recovery>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -263,6 +265,7 @@ impl Workspace {
             favorite_models: sidebar.models.favorites.clone(),
             recent_projects: sidebar.projects.clone(),
             store: disk.live_store.then(|| store::Extras::capture(sidebar)),
+            quota_recoveries: live.saved_quota(sidebar),
         }
     }
 }
@@ -434,6 +437,7 @@ impl Workspace {
         sidebar.compact_detail = true;
         sidebar.layout.hidden = self.hidden_inline_thread_details;
         sidebar.task_linked = self.task_linked;
+        let mut quota = std::mem::take(&mut self.quota_recoveries);
         for t in self.threads {
             let thread = sidebar.threads.get_mut(&t.id).expect("validated thread");
             thread.shelf.settled_at_ms = t.settled_at_ms;
@@ -459,6 +463,7 @@ impl Workspace {
                 queue: PromptQueue::from_items(t.prompt_queue),
                 ..Default::default()
             };
+            state.restore_quota(quota.remove(&t.id), thread, live.access_for(thread).mode());
             state.restore_rows(&t.id, t.peel_edit, &mut live.last_queue_key);
             live.conversations.insert(thread.key, state);
         }
@@ -606,6 +611,10 @@ pub(super) fn open_with_history(
 }
 
 impl Recovery {
+    pub(super) fn saved(&self) -> u64 {
+        self.generation
+    }
+
     pub(super) fn phone_directory(&self) -> Option<PathBuf> {
         match &*self.disk.lock().ok()? {
             Disk::Checkpoint(file) => Some(file.path.with_extension("connect")),
@@ -686,6 +695,7 @@ impl Sidebar {
             | Action::ToggleActivity
             | Action::WorkingTick
             | Action::ToggleSidebar
+            | Action::Quota(_)
             | Action::Back => return,
             _ => false,
         };
@@ -738,6 +748,7 @@ impl Sidebar {
         if !matches!(store.phase, Phase::Writing | Phase::Failed) {
             return;
         }
+        let written = result.is_ok() && store.phase == Phase::Writing;
         store.phase = Phase::Idle;
         if let Err(e) = result {
             eprintln!("Could not save chat: {e}");
@@ -746,6 +757,9 @@ impl Sidebar {
         }
         if store.dirty {
             store.schedule(cx, false)
+        }
+        if written {
+            self.dispatch_saved_quota(cx);
         }
     }
 }

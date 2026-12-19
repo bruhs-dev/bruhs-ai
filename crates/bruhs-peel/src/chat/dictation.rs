@@ -128,6 +128,7 @@ pub struct DesktopServices {
     pub(crate) project_auto_pull: Option<std::collections::HashMap<String, bool>>,
     pub(crate) titles: Option<std::sync::Arc<dyn crate::titles::TitleHost>>,
     pub(crate) workspace_trust: Option<std::sync::Arc<dyn crate::trust::WorkspaceTrustHost>>,
+    pub(crate) quota: Option<std::sync::Arc<dyn super::QuotaHost>>,
 }
 
 impl DesktopServices {
@@ -199,6 +200,7 @@ impl DesktopServices {
             project_auto_pull: None,
             titles: None,
             workspace_trust: None,
+            quota: None,
         }
     }
 
@@ -357,6 +359,7 @@ impl From<FileStore> for DesktopServices {
             project_auto_pull: None,
             titles: None,
             workspace_trust: None,
+            quota: None,
         }
     }
 }

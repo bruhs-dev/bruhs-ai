@@ -318,7 +318,7 @@ impl Sidebar {
         }
     }
 
-    fn shelf_changed(&mut self, id: &str, cx: &mut Context<Action>) {
+    pub(super) fn shelf_changed(&mut self, id: &str, cx: &mut Context<Action>) {
         let thread = &self.threads[id];
         if let Some(writer) = &mut self.workspace_copy {
             writer.save_shelf(thread.key, id, thread.shelf, cx);

@@ -34,6 +34,9 @@ pub(crate) mod languages;
 pub(crate) mod mentions;
 mod phone_prompt;
 mod queued;
+mod quota;
+pub(crate) use quota::Event as QuotaEvent;
+pub use quota::{QuotaHost, QuotaPreferences};
 mod recovery;
 mod routing;
 mod secret;
@@ -164,6 +167,7 @@ struct Conversation {
     panel: queued::Panel,
     held: bool,
     secret: secret::Slot,
+    quota: quota::Limit,
 }
 
 type ResourceSampler = std::sync::Arc<dyn Fn(&str, Option<&str>) -> String + Send + Sync>;
@@ -185,6 +189,7 @@ pub(super) struct Live {
     recall: Option<(u64, bruhs_models::logic::recall::RecallCursor)>,
     pub(crate) access: crate::model_picker::Access,
     clock: EpochMs,
+    quota: quota::Service,
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -291,6 +296,7 @@ pub fn desktop_with_files(
     live.store = Some(services.files);
     live.sampler = services.sampler;
     live.dictation = services.dictation;
+    live.quota.host = services.quota;
     if let Some(dir) = data_dir {
         sidebar = match &services.live_store {
             Some(path) => recovery::open_store(sidebar, dir, path)?,
@@ -457,6 +463,7 @@ pub(crate) fn build(
         recall: None,
         access: Default::default(),
         clock: now,
+        quota: Default::default(),
     });
     sidebar.compact_detail = true;
     sidebar
@@ -893,7 +900,7 @@ impl Sidebar {
                     None => crate::messaging::Ended::Replied(thread.reply.last_answer()),
                 };
                 thread.reply.finish(false, error);
-                live.drain(&id, thread, cx);
+                live.drain_unless_limited(&id, thread, cx);
                 live.stop_clock_when_idle(cx);
                 self.settle_thread_waits(key, generation, ended);
                 self.refresh_shelves();
@@ -906,7 +913,7 @@ impl Sidebar {
             }
             Event::Secret(request) => attention = Some(state.secret_request(request)),
             Event::SecretResolved(id) => state.secret_resolved(&id),
-            Event::Limited(_) => {}
+            Event::Limited(reset) => state.limited(reset),
             other => changed = thread.reply.apply(other),
         }
         listen(key, state, cx);
