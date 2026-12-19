@@ -371,7 +371,7 @@ fn reference(run: SharedRun, window: &mut Window, cx: &mut App) {
                         .expect("render Keyboard shortcuts")
                         .save(directory.join("keyboard.png"))
                         .expect("save Keyboard shortcuts");
-                    for page in ["notifications", "voice", "providers"] {
+                    for page in ["notifications", "voice", "providers", "projects", "source-control", "worktrees", "browser", "scheduled-tasks", "devices", "environments", "sharing", "vault", "plugins", "meetings"] {
                         workspace.update(cx, |ws, cx| ws.native_settings_scene(Some(page), cx));
                         window.draw(cx).clear(cx);
                         window.draw(cx).clear(cx);

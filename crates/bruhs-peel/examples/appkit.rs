@@ -1963,7 +1963,22 @@ mod mac {
         save("keyboard-scrolled");
         bindings.scrollRowToVisible(0);
         assert_eq!(top(&toolbar), resting, "the first row reveals the toolbar");
-        for page in ["notifications", "voice", "providers"] {
+        for page in [
+            "notifications",
+            "voice",
+            "providers",
+            "projects",
+            "source-control",
+            "worktrees",
+            "browser",
+            "scheduled-tasks",
+            "devices",
+            "environments",
+            "sharing",
+            "vault",
+            "plugins",
+            "meetings",
+        ] {
             let key = format!("settings-{page}");
             if find_control(&window, &key).is_some() {
                 press(&window, &key);

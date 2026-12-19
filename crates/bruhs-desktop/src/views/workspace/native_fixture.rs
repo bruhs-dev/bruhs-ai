@@ -235,6 +235,17 @@ impl Workspace {
                 "notifications" => SettingsSection::Notifications,
                 "voice" => SettingsSection::Voice,
                 "providers" => SettingsSection::Updates,
+                "projects" => SettingsSection::Projects,
+                "source-control" => SettingsSection::SourceControl,
+                "worktrees" => SettingsSection::Worktrees,
+                "browser" => SettingsSection::Browser,
+                "scheduled-tasks" => SettingsSection::ScheduledTasks,
+                "devices" => SettingsSection::Devices,
+                "environments" => SettingsSection::Environments,
+                "sharing" => SettingsSection::Access,
+                "vault" => SettingsSection::Vault,
+                "plugins" => SettingsSection::Apps,
+                "meetings" => SettingsSection::Meetings,
                 other => panic!("no settings scene {other}"),
             };
             self.open_overlay(Overlay::Settings {
