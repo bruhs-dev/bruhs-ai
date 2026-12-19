@@ -48,7 +48,12 @@ impl<M: App> Session<M> {
                 (Some(color), Some(zone)) if self.dropping == Some(zone) => color,
                 _ => state
                     .focused
-                    .filter(|_| self.holds_focus(index))
+                    .filter(|_| {
+                        self.holds_focus(index)
+                            && state
+                                .focus_control
+                                .is_none_or(|control| self.focused == Some(control))
+                    })
                     .unwrap_or(state.rest),
             };
             let fill = &mut self.backgrounds[index];

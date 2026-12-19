@@ -120,8 +120,10 @@ impl<A> Context<A> {
         self.read_clipboard.as_ref()?()
     }
 
-    /// Read files or an image on explicit paste. Hosts without a rich
-    /// clipboard reader return an empty transfer.
+    /// Read files or an image on explicit paste, before falling back to
+    /// [`Self::paste_text`]. Files come first, and an image only when the
+    /// clipboard holds no text; see [`crate::Transfer`]. Hosts without a
+    /// rich clipboard reader return an empty transfer.
     pub fn paste_transfer(&self) -> crate::Transfer {
         self.read_transfer
             .as_ref()

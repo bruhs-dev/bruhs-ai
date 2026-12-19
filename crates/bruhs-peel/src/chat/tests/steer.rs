@@ -64,8 +64,11 @@ fn notice(ui: &Session<Sidebar>) -> String {
 }
 
 fn deliver(ui: &mut Session<Sidebar>) {
-    let request = ui.take_requests().pop().expect("steer delivery");
-    assert_eq!(request.key(), Some("steer"));
+    let request = ui
+        .take_requests()
+        .into_iter()
+        .find(|request| request.key() == Some("steer"))
+        .expect("steer delivery");
     assert!(ui.complete(request.run().unwrap()));
 }
 
@@ -146,4 +149,26 @@ fn codex_cannot_steer_and_command_enter_when_idle_sends() {
     };
     assert_eq!(text.as_str(), STEER_UNAVAILABLE);
     assert!(!ui.shortcut(COMMAND_ENTER, Some("reply")));
+}
+
+#[test]
+fn a_second_thread_steering_during_another_delivery_keeps_its_draft_and_says_why() {
+    let (mut ui, log, steered) = claude(Ok(()), false);
+    send(&mut ui, "build it");
+    assert!(ui.input("draft", Input::Edit("first steer".into())));
+    assert!(ui.shortcut(COMMAND_ENTER, Some("draft")));
+    assert!(ui.input("new", Input::Activate));
+    send(&mut ui, "other work");
+    assert_eq!(log.borrow().len(), 2);
+    assert!(ui.input("draft", Input::Edit("second steer 🍊".into())));
+    assert!(ui.shortcut(COMMAND_ENTER, Some("draft")));
+    assert_eq!(draft(&ui), "second steer 🍊", "the draft is kept");
+    assert!(!shown(&ui).contains("second steer 🍊"));
+    assert_eq!(notice(&ui), crate::chat::steer::STEER_BUSY);
+    assert_ne!(notice(&ui), STEER_UNAVAILABLE);
+    deliver(&mut ui);
+    assert!(ui.shortcut(COMMAND_ENTER, Some("draft")));
+    assert_eq!(draft(&ui), "");
+    assert!(shown(&ui).contains("second steer 🍊"));
+    assert_eq!(steered.borrow().last().unwrap(), "second steer 🍊");
 }

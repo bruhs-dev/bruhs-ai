@@ -94,6 +94,20 @@ fn without_uploads_paste_stays_native() {
 }
 
 #[test]
+fn a_composer_without_an_upload_store_takes_no_file_drops() {
+    let (mut ui, _) = window_with_store(None);
+    assert!(!ui.in_drop_zone("draft"));
+    let bounds = ui.node("draft").unwrap().bounds;
+    let (x, y) = (bounds.x + 4., bounds.y + 4.);
+    assert_eq!(ui.drop_zone_at(x, y), None);
+    assert!(!ui.drag_files(Some((x, y))), "no highlight to paint");
+    assert!(ui
+        .backgrounds()
+        .iter()
+        .all(|fill| fill.color != crate::appearance::drop_ring()));
+}
+
+#[test]
 fn files_dropped_on_the_composer_attach_and_highlight_it() {
     let dir = bruhs_os::temp::tempdir().unwrap();
     let path = dir.path().join("drop.txt");

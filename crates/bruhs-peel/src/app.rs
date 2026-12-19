@@ -455,9 +455,13 @@ impl App for Sidebar {
         .padding(1)
         .height(draft_height)
         .background(ring)
-        .focus_background(appearance::focus_ring(surface))
-        .accept_files("composer", appearance::drop_ring())
+        .focus_background_for("draft", appearance::focus_ring(surface))
         .corner_radius(radius);
+        let draft = if self.live.as_ref().is_some_and(|live| live.store.is_some()) {
+            draft.accept_files("composer", appearance::drop_ring())
+        } else {
+            draft
+        };
         let (draft, draft_height) = self.with_placement_strip(current, draft, draft_height);
         let (draft, menu_height) = self.mention_view(draft, draft_height, compact);
         let reply = current

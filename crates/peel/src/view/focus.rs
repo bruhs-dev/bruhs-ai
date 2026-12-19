@@ -5,6 +5,7 @@ use crate::Rgb;
 pub(crate) struct StateFill {
     pub rest: Rgb,
     pub focused: Option<Rgb>,
+    pub focus_control: Option<Key>,
     pub parent: Option<u32>,
     pub dropping: Option<Rgb>,
     pub zone: Option<u32>,
@@ -14,6 +15,7 @@ pub(crate) struct StateFill {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct StateColors {
     focused: Option<Rgb>,
+    focus_control: Option<Key>,
     dropping: Option<Rgb>,
     accepts: Option<Key>,
 }
@@ -32,6 +34,7 @@ impl StateColors {
         let fill = StateFill {
             rest,
             focused: self.focused,
+            focus_control: self.focus_control,
             parent: parent.focus,
             dropping: self.dropping,
             zone: if self.accepts.is_some() {
@@ -54,17 +57,34 @@ impl StateColors {
 impl<A> View<A> {
     /// Paint this container's background in `color` while any control
     /// inside it holds keyboard focus, like CSS `:focus-within`. Requires a
-    /// [`View::background`]. Hosts report focus with
-    /// [`crate::Session::set_focus`].
+    /// [`View::background`]. A container with one point of padding around
+    /// an inner background draws a focus ring this way. Hosts report focus
+    /// with [`crate::Session::set_focus`]: AppKit, GTK and Win32 do, and iOS
+    /// does not, so the background stays at rest there.
     pub fn focus_background(mut self, color: Rgb) -> Self {
         self.state_fill.focused = Some(color);
+        self.state_fill.focus_control = None;
+        self
+    }
+
+    /// Paint this container's background in `color` only while `control`,
+    /// a control inside it, holds keyboard focus. Focus on any other control
+    /// inside leaves the resting background, so a composer can ring for its
+    /// text field alone. Requires a [`View::background`].
+    pub fn focus_background_for(mut self, control: Key, color: Rgb) -> Self {
+        self.state_fill.focused = Some(color);
+        self.state_fill.focus_control = Some(control);
         self
     }
 
     /// Accept files dropped on this container. The drop reaches
     /// [`crate::App::drop_files`] with `zone`, and the background paints
     /// `highlight` while files hover over it. Requires a
-    /// [`View::background`]. Editors inside the zone pass file drops to it.
+    /// [`View::background`]. Inner fills can change too with
+    /// [`View::drop_background`]. Editors inside the zone pass file drops to
+    /// it instead of inserting their paths. Hosts report drags with
+    /// [`crate::Session::drag_files`] and drops with
+    /// [`crate::Session::drop_files`].
     pub fn accept_files(mut self, zone: Key, highlight: Rgb) -> Self {
         self.state_fill.accepts = Some(zone);
         self.state_fill.dropping = Some(highlight);

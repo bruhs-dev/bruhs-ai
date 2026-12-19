@@ -2,7 +2,9 @@ use super::{App, Key, Session};
 use std::path::PathBuf;
 
 impl<M: App> Session<M> {
-    /// Connect the host clipboard's files and images to explicit paste actions.
+    /// Connect the host clipboard's files and images to explicit paste
+    /// actions, which read them with [`crate::Context::paste_transfer`].
+    /// Without a reader every transfer is empty and paste takes text only.
     pub fn set_transfer_reader(&mut self, read: impl Fn() -> crate::Transfer + 'static) {
         self.context.read_transfer = Some(Box::new(read));
     }

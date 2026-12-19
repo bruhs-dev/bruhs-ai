@@ -184,7 +184,11 @@ pub trait App: 'static {
     fn open_url(&self, _url: &str) -> Option<Self::Action> {
         None
     }
-    /// Turn files dropped on a [`crate::View::accept_files`] zone into an action.
+    /// Turn files dropped on a [`crate::View::accept_files`] zone into an
+    /// action. `zone` is the key the zone was declared with. Returning None
+    /// refuses the drop, so a view should declare a zone only while it can
+    /// take files. AppKit and GTK highlight the zone while files hover;
+    /// Win32 delivers drops without a highlight.
     fn drop_files(&self, _zone: Key, _paths: Vec<std::path::PathBuf>) -> Option<Self::Action> {
         None
     }

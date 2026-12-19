@@ -429,7 +429,7 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
 }
 
 #[test]
-fn the_composer_rings_persimmon_while_focus_is_inside_it() {
+fn the_composer_rings_persimmon_only_while_the_draft_has_focus() {
     let (mut ui, _log) = window();
     let ring = crate::appearance::focus_ring(crate::appearance::composer().fill);
     let rings = |ui: &Session<_>| {
@@ -452,10 +452,9 @@ fn the_composer_rings_persimmon_while_focus_is_inside_it() {
             && bounds.y + bounds.height > draft.y + draft.height,
         "{bounds:?} {draft:?}"
     );
-    assert!(
-        !ui.set_focus(Some("send")),
-        "the send button is inside the ring"
-    );
+    assert!(ui.set_focus(Some("send")));
+    assert!(rings(&ui).is_empty(), "Send focus leaves the ring at rest");
+    assert!(ui.set_focus(Some("draft")));
     assert!(ui.input("draft", Input::Edit("typing 🍊".into())));
     assert_eq!(rings(&ui).len(), 1, "a new layout keeps the ring");
     assert!(ui.set_focus(Some("new")));

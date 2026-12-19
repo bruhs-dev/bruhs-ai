@@ -56,3 +56,37 @@ fn a_container_rings_while_any_control_inside_it_holds_focus() {
     assert_eq!(ui.focused(), None);
     assert_eq!(colors(&ui), [REST, INNER_REST]);
 }
+
+struct Composer;
+
+impl App for Composer {
+    type Action = ();
+    fn view(&self) -> View<()> {
+        column([
+            column([
+                input("draft", "Message", "", |_| ()),
+                button("send", "Send", ()),
+            ])
+            .background(REST)
+            .focus_background_for("draft", RING),
+            button("outside", "Outside", ()),
+        ])
+    }
+    fn update(&mut self, (): (), _: &mut Context<()>) {}
+}
+
+#[test]
+fn a_container_can_ring_for_one_control_inside_it() {
+    let mut ui = Session::new(Composer, 300., 200.);
+    let color = |ui: &Session<Composer>| ui.backgrounds()[0].color;
+    assert!(ui.set_focus(Some("draft")));
+    assert_eq!(color(&ui), RING);
+    assert!(ui.set_focus(Some("send")));
+    assert_eq!(color(&ui), REST, "another control inside stays at rest");
+    assert!(!ui.set_focus(Some("outside")));
+    assert!(ui.set_focus(Some("draft")));
+    ui.resize(320., 200.);
+    assert_eq!(color(&ui), RING, "a new layout keeps the ring");
+    assert!(ui.set_focus(None));
+    assert_eq!(color(&ui), REST);
+}

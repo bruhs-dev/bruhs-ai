@@ -24,10 +24,17 @@ pub(super) fn read_text() -> Option<String> {
 }
 
 pub(super) fn read() -> Transfer {
-    let board = NSPasteboard::generalPasteboard();
-    let files = files(&board);
-    let image = if files.is_empty() {
-        image(&board)
+    transfer(&NSPasteboard::generalPasteboard())
+}
+
+fn transfer(board: &NSPasteboard) -> Transfer {
+    let files = files(board);
+    // SAFETY: AppKit exports this immutable pasteboard type constant.
+    let has_text = board
+        .stringForType(unsafe { NSPasteboardTypeString })
+        .is_some();
+    let image = if files.is_empty() && !has_text {
+        image(board)
     } else {
         None
     };
@@ -143,6 +150,23 @@ fn copied_files_and_images_read_from_a_private_pasteboard() {
                 format: ImageFormat::Png,
             })
         );
+        board.clearContents();
+    });
+}
+
+#[test]
+fn copied_text_with_an_image_rendering_pastes_as_text() {
+    objc2::rc::autoreleasepool(|_| {
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        board.clearContents();
+        // SAFETY: AppKit exports these immutable pasteboard type constants.
+        let (string, png) = unsafe { (NSPasteboardTypeString, NSPasteboardTypePNG) };
+        let bytes = objc2_foundation::NSData::with_bytes(&[0x89, b'P', b'N', b'G']);
+        assert!(board.setData_forType(Some(&bytes), png));
+        assert!(transfer(&board).image.is_some(), "an image alone pastes");
+        assert!(board.setString_forType(&NSString::from_str("A1\tB1 🍊"), string));
+        assert!(board.dataForType(png).is_some());
+        assert_eq!(transfer(&board), Transfer::default());
         board.clearContents();
     });
 }

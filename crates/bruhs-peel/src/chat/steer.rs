@@ -17,11 +17,15 @@ pub(super) struct Pending {
 }
 
 struct Sent {
+    inserted: bool,
     visible: String,
     draft: String,
     chips: Vec<ContextChip>,
     files: Vec<UploadedFile>,
 }
+
+pub(super) const STEER_BUSY: &str =
+    "Still sending a steer from another thread. Try again in a moment.";
 
 pub(super) fn follow_up(wants_steer: bool, thread: &Thread) -> FollowUp {
     FollowUp {
@@ -62,18 +66,21 @@ impl Conversation {
             .borrow_mut()
             .steer(append_uploaded_files(&visible, &files));
         let key = thread.key;
-        let sent = delivery.is_some_and(|delivery| {
-            cx.submit("steer", move || {
-                Action::Composer(Command::Steered(key, delivery()))
-            })
-        });
-        if !sent {
+        let Some(delivery) = delivery else {
             restore(thread, &files);
             self.steer.error = Some(STEER_UNAVAILABLE.into());
             return false;
+        };
+        if !cx.submit("steer", move || {
+            Action::Composer(Command::Steered(key, delivery()))
+        }) {
+            restore(thread, &files);
+            self.steer.error = Some(STEER_BUSY.into());
+            return false;
         }
-        thread.reply.steer(visible.clone(), files.clone());
+        let inserted = thread.reply.steer(visible.clone(), files.clone());
         self.steer.sent = Some(Sent {
+            inserted,
             visible,
             draft: std::mem::take(&mut thread.draft),
             chips: std::mem::take(&mut thread.chips),
@@ -101,7 +108,9 @@ impl Sidebar {
             return;
         };
         let Some(sent) = sent else { return };
-        thread.reply.unsteer(&sent.visible);
+        if sent.inserted {
+            thread.reply.unsteer(&sent.visible);
+        }
         if thread.draft.trim().is_empty() && thread.files.is_empty() {
             thread.draft = sent.draft;
             thread.chips = sent.chips;
