@@ -12,15 +12,31 @@ pub(crate) enum Ended {
     Stopped,
 }
 
+#[derive(PartialEq, Eq)]
+enum Awaited {
+    Placement,
+    Turn(u64),
+}
+
 struct Wait {
     caller: u64,
     recipient: u64,
-    generation: u64,
+    awaited: Awaited,
     call: ThreadCall,
 }
 
 #[derive(Default)]
 pub(crate) struct Waits(Vec<Wait>);
+
+impl Waits {
+    pub(crate) fn launched(&mut self, key: u64, generation: u64) {
+        for wait in &mut self.0 {
+            if wait.recipient == key && wait.awaited == Awaited::Placement {
+                wait.awaited = Awaited::Turn(generation);
+            }
+        }
+    }
+}
 
 impl Sidebar {
     pub(crate) fn toggle_messaging(&mut self, key: u64, cx: &mut Context<Action>) {
@@ -85,11 +101,11 @@ impl Sidebar {
                 };
                 match self.send_thread_message(key, &message, cx) {
                     Ok(Sent::Now(reply)) | Err(reply) => Some(reply),
-                    Ok(Sent::Wait(recipient, generation)) => {
+                    Ok(Sent::Wait(recipient, awaited)) => {
                         self.thread_waits.0.push(Wait {
                             caller: key,
                             recipient,
-                            generation,
+                            awaited,
                             call,
                         });
                         return;
@@ -176,9 +192,7 @@ impl Sidebar {
         let ready = match &existing {
             Some(id) => {
                 let thread = &self.threads[id];
-                live.idle(thread.key)
-                    && live.can_send(thread)
-                    && live.places.worktree_choice(thread).is_none()
+                live.idle(thread.key) && live.can_send(thread)
             }
             None => live.can_send(caller),
         };
@@ -226,17 +240,21 @@ impl Sidebar {
         let thread = self.threads.get_mut(&recipient).expect("recipient thread");
         let recipient_key = thread.key;
         let settings = &self.dock.code.worktrees;
-        let started = live.deliver_or_queue(&recipient, thread, delivery.prompt, settings, cx);
-        let generation = live.generation(recipient_key);
+        let running = live.deliver_or_queue(&recipient, thread, delivery.prompt, settings, cx);
+        let started = if running {
+            Some(Awaited::Turn(live.generation(recipient_key)))
+        } else if ready && live.places.placing(recipient_key) {
+            Some(Awaited::Placement)
+        } else {
+            None
+        };
         self.refresh_shelves();
         self.schedule_checkpoint(cx, false);
-        if wait && started {
-            return Ok(Sent::Wait(recipient_key, generation));
-        }
-        let state = match (started, message.wait) {
-            (true, _) => DeliveryState::Started,
-            (false, false) => DeliveryState::Queued,
-            (false, true) => DeliveryState::QueuedNotAwaited,
+        let state = match started {
+            Some(awaited) if wait => return Ok(Sent::Wait(recipient_key, awaited)),
+            Some(_) => DeliveryState::Started,
+            None if message.wait => DeliveryState::QueuedNotAwaited,
+            None => DeliveryState::Queued,
         };
         let ids = self.ordered_ids();
         let created = created.map(|()| Created {
@@ -252,31 +270,46 @@ impl Sidebar {
     }
 
     pub(crate) fn settle_thread_waits(&mut self, key: u64, generation: u64, ended: Ended) {
-        let (done, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.thread_waits.0)
-            .into_iter()
-            .filter(|w| w.caller != key)
-            .partition(|w| w.recipient == key && w.generation == generation);
-        self.thread_waits.0 = rest;
-        if done.is_empty() {
-            return;
-        }
-        let id = self.id(key).to_owned();
-        let ids = self.ordered_ids();
-        let title = self.threads.get(&id).map_or("", |t| t.title.as_str());
+        self.thread_waits.0.retain(|w| w.caller != key);
         let answer = match &ended {
             Ended::Replied(text) => Answer::Replied(text),
             Ended::Failed(error) => Answer::Failed(error),
             Ended::Stopped => Answer::Stopped,
         };
+        self.answer_waits(key, Awaited::Turn(generation), answer);
+    }
+
+    pub(crate) fn placement_aborted(&mut self, key: u64, error: Option<&str>) {
+        self.answer_waits(
+            key,
+            Awaited::Placement,
+            error.map_or(Answer::Removed, Answer::Failed),
+        );
+    }
+
+    fn answer_waits(&mut self, key: u64, awaited: Awaited, answer: Answer<'_>) {
+        let (done, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.thread_waits.0)
+            .into_iter()
+            .partition(|w| w.recipient == key && w.awaited == awaited);
+        self.thread_waits.0 = rest;
+        if done.is_empty() {
+            return;
+        }
+        let id = usize::try_from(key)
+            .ok()
+            .and_then(|index| self.ids.get(index))
+            .map_or("", String::as_str);
+        let ids = self.ordered_ids();
+        let title = self.threads.get(id).map_or("", |t| t.title.as_str());
         for wait in done {
-            (wait.call.answer)(answer_reply(&id, title, &ids, answer));
+            (wait.call.answer)(answer_reply(id, title, &ids, answer));
         }
     }
 }
 
 enum Sent {
     Now(ThreadReply),
-    Wait(u64, u64),
+    Wait(u64, Awaited),
 }
 
 struct Message<'a> {

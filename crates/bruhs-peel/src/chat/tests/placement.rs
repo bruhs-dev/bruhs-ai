@@ -684,16 +684,162 @@ fn a_message_to_an_unplaced_idle_thread_places_it_before_the_turn() {
     });
     placed_sender(&mut ui);
     let caller = log.borrow()[0].clone();
-    let replies = message(&mut ui, &caller, Some(recipient.clone()), true);
+    let replies = message(&mut ui, &caller, Some(recipient.clone()), false);
     let text = replies.lock().unwrap()[0].text.clone();
-    assert!(text.contains("could not wait"), "{text}");
+    assert!(text.contains("running now"), "{text}");
     assert_eq!(log.borrow().len(), 1, "the message waits for its worktree");
     run(&mut ui, "worktree-place");
     assert_eq!(calls.lock().unwrap().created.len(), 2);
     let turn = log.borrow()[1].clone();
     assert_eq!(turn.borrow().request.thread_id, recipient);
     assert_eq!(turn.borrow().request.project_path.as_deref(), Some(TREE));
+    assert!(!turn.borrow().request.prompt.contains("awaiting your reply"));
     assert!(ui.model().threads[&recipient].reply.place().locked);
+}
+
+#[test]
+fn a_waiting_sender_gets_the_reply_after_recipient_placement() {
+    let (model, log, _) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
+    let recipient = model.current.clone();
+    let mut ui = Session::new(model, 1280., 740.);
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    placed_sender(&mut ui);
+    let caller = log.borrow()[0].clone();
+    let replies = message(&mut ui, &caller, Some(recipient.clone()), true);
+    assert!(
+        replies.lock().unwrap().is_empty(),
+        "recipient placement prematurely answered the waiting sender"
+    );
+    let queued = message(&mut ui, &caller, Some(recipient), true);
+    assert!(queued.lock().unwrap()[0].text.contains("could not wait"));
+    run(&mut ui, "worktree-place");
+    assert!(replies.lock().unwrap().is_empty());
+    let turn = log.borrow()[1].clone();
+    assert!(turn.borrow().request.prompt.contains("awaiting your reply"));
+    turn.borrow_mut().send(Event::Text("Tests passed".into()));
+    ui.poll_local(|| {});
+    assert!(replies.lock().unwrap().is_empty());
+    deliver_done(&mut ui, &log, 1);
+    assert_eq!(log.borrow().len(), 3);
+    assert!(!log.borrow()[2]
+        .borrow()
+        .request
+        .prompt
+        .contains("awaiting your reply"));
+    let reply = replies.lock().unwrap()[0].clone();
+    assert!(
+        reply.ok && reply.text.contains("Tests passed"),
+        "{}",
+        reply.text
+    );
+    deliver_done(&mut ui, &log, 2);
+    assert_eq!(replies.lock().unwrap().len(), 1);
+}
+
+fn waiting_for_placement(create: Result<(), String>) -> (Session<Sidebar>, Log, Replies) {
+    let (mut model, log, _) = model(Some(WorkspaceChoice::NewWorktree), create);
+    model.folds.working = true;
+    let recipient = model.current.clone();
+    let mut ui = Session::new(model, 1280., 740.);
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    choose(&mut ui, WorkspaceChoice::Checkout);
+    send(&mut ui, "Review the changes");
+    ui.dispatch(Action::Messaging(
+        ui.model().threads[&ui.model().current].key,
+    ));
+    let caller = log.borrow()[0].clone();
+    let replies = message(&mut ui, &caller, Some(recipient), true);
+    assert!(replies.lock().unwrap().is_empty());
+    (ui, log, replies)
+}
+
+#[test]
+fn failed_recipient_placement_answers_the_sender_without_launching() {
+    let (mut ui, log, replies) = waiting_for_placement(Err("Worktree setup failed".into()));
+    run(&mut ui, "worktree-place");
+    assert_eq!(log.borrow().len(), 1);
+    let reply = replies.lock().unwrap()[0].clone();
+    assert!(
+        !reply.ok && reply.text.contains("Worktree setup failed"),
+        "{}",
+        reply.text
+    );
+    assert!(ui.input("threads", Input::Open(0)));
+    assert!(shown(&ui).contains("Worktree setup failed"));
+    choose(&mut ui, WorkspaceChoice::Checkout);
+    send(&mut ui, "Try another task");
+    deliver_done(&mut ui, &log, 1);
+    assert_eq!(replies.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_rejected_placement_submission_releases_the_sender_before_the_old_job_returns() {
+    let (mut ui, log, first) = waiting_for_placement(Ok(()));
+    ui.dispatch(Action::Placement(crate::chat::placement::Event::Placed(
+        0,
+        Err("Placement cancelled".into()),
+    )));
+    assert!(first.lock().unwrap()[0]
+        .text
+        .contains("Placement cancelled"));
+    let recipient = ui.model().id(0).to_owned();
+    let caller = log.borrow()[0].clone();
+    let replies = message(&mut ui, &caller, Some(recipient), true);
+    let reply = replies.lock().unwrap()[0].clone();
+    assert!(!reply.ok && reply.text.contains("Could not start worktree placement"));
+    assert!(!ui.model().live.as_ref().unwrap().places.placing(0));
+    run(&mut ui, "worktree-place");
+    assert_eq!(log.borrow().len(), 1);
+    assert_eq!(first.lock().unwrap().len(), 1);
+    assert_eq!(replies.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn stopping_the_sender_during_placement_drops_its_wait() {
+    let (mut ui, log, replies) = waiting_for_placement(Ok(()));
+    assert!(ui.input("send", Input::Activate));
+    assert!(log.borrow()[0].borrow().dropped);
+    assert_eq!(Arc::strong_count(&replies), 1);
+    run(&mut ui, "worktree-place");
+    deliver_done(&mut ui, &log, 1);
+    assert!(replies.lock().unwrap().is_empty());
+}
+
+#[test]
+fn stopping_the_placed_recipient_answers_the_sender_once() {
+    let (mut ui, log, replies) = waiting_for_placement(Ok(()));
+    run(&mut ui, "worktree-place");
+    assert!(ui.input("threads", Input::Open(0)));
+    assert!(ui.input("send", Input::Activate));
+    assert!(log.borrow()[1].borrow().dropped);
+    let reply = replies.lock().unwrap()[0].clone();
+    assert!(
+        !reply.ok && reply.text.contains("stopped by the user"),
+        "{}",
+        reply.text
+    );
+    deliver_done(&mut ui, &log, 1);
+    assert_eq!(replies.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_failed_turn_after_placement_answers_the_sender() {
+    let (mut ui, log, replies) = waiting_for_placement(Ok(()));
+    run(&mut ui, "worktree-place");
+    log.borrow()[1]
+        .borrow_mut()
+        .send(Event::Failed("Turn failed".into()));
+    ui.poll_local(|| {});
+    let reply = replies.lock().unwrap()[0].clone();
+    assert!(
+        !reply.ok && reply.text.contains("Turn failed"),
+        "{}",
+        reply.text
+    );
 }
 
 #[test]

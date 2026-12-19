@@ -257,7 +257,7 @@ impl Service {
         })
     }
 
-    pub(crate) fn worktree_choice(&self, thread: &Thread) -> Option<WorkspaceChoice> {
+    fn worktree_choice(&self, thread: &Thread) -> Option<WorkspaceChoice> {
         if thread.reply.place().has_place() || !self.available() || !Self::scoped(thread) {
             return None;
         }
@@ -310,16 +310,20 @@ impl Service {
         if self.running.is_some() {
             return;
         }
-        let (Some(host), Some(job)) = (self.host.clone(), self.queue.pop_front()) else {
+        let Some(job) = self.queue.pop_front() else {
             return;
         };
         let key = job.key;
         self.running = Some(key);
-        if !cx.submit(PLACE, move || {
-            Action::Placement(Event::Placed(key, run(host.as_ref(), job)))
-        }) {
-            self.running = None;
+        if let Some(host) = self.host.clone() {
+            if cx.submit(PLACE, move || {
+                Action::Placement(Event::Placed(key, run(host.as_ref(), job)))
+            }) {
+                return;
+            }
         }
+        let failure = Event::Placed(key, Err("Could not start worktree placement.".into()));
+        cx.emit(Action::Placement(failure));
     }
 }
 
@@ -490,9 +494,10 @@ impl Sidebar {
             return;
         };
         let places = &mut live.places;
-        if places.running == Some(key) {
-            places.running = None;
+        if places.running != Some(key) {
+            return;
         }
+        places.running = None;
         let send = places.sends.remove(&key);
         places.pump(cx);
         let id = usize::try_from(key)
@@ -501,41 +506,44 @@ impl Sidebar {
             .filter(|id| !id.is_empty())
             .cloned();
         let (Some((visible, files)), Some(id)) = (send, id) else {
-            return;
+            return self.placement_aborted(key, None);
         };
         let Some(thread) = self.threads.get_mut(&id) else {
-            return;
+            return self.placement_aborted(key, None);
         };
         match result {
-            Ok(Placed::Stay) => {
-                thread.reply.place_mut().lock();
-                live.launch(&id, thread, visible, files, cx);
-            }
-            Ok(Placed::Worktree {
-                path,
-                branch,
-                created,
-                notice,
-            }) => {
-                if created {
-                    live.places.previous = Some(RememberedWorktree {
-                        path: path.clone(),
-                        branch: branch.clone().unwrap_or_default(),
-                        label: thread
-                            .project
-                            .map(|i| self.projects[i].name.clone())
-                            .unwrap_or_default(),
-                    });
+            Ok(placement) => {
+                match placement {
+                    Placed::Stay => thread.reply.place_mut().lock(),
+                    Placed::Worktree {
+                        path,
+                        branch,
+                        created,
+                        notice,
+                    } => {
+                        if created {
+                            live.places.previous = Some(RememberedWorktree {
+                                path: path.clone(),
+                                branch: branch.clone().unwrap_or_default(),
+                                label: thread
+                                    .project
+                                    .map(|i| self.projects[i].name.clone())
+                                    .unwrap_or_default(),
+                            });
+                        }
+                        if let Some(notice) = notice {
+                            cx.announce(&notice);
+                        }
+                        thread.reply.place_on(path, branch);
+                    }
                 }
-                if let Some(notice) = notice {
-                    cx.announce(&notice);
-                }
-                thread.reply.place_on(path, branch);
                 live.launch(&id, thread, visible, files, cx);
+                self.thread_waits.launched(key, live.generation(key));
             }
             Err(error) => {
                 thread.reply.begin(visible, files);
-                thread.reply.finish(false, Some(error));
+                thread.reply.finish(false, Some(error.clone()));
+                self.placement_aborted(key, Some(&error));
             }
         }
         self.refresh_shelves();
