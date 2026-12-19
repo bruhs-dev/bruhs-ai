@@ -216,6 +216,7 @@ pub fn button<A>(key: Key, title: impl Into<Caption>, action: A) -> View<A> {
             access_key: None,
             focus_group: None,
             radio: None,
+            expanded: None,
             toggled: None,
             checkbox: false,
             icon: None,

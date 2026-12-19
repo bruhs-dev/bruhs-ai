@@ -631,6 +631,16 @@ impl Mounted {
             // SAFETY: UIKit's trait constants live for the process.
             let (button, selected) =
                 unsafe { (UIAccessibilityTraitButton, UIAccessibilityTraitSelected) };
+            if v.respondsToSelector(sel!(setAccessibilityExpandedStatus:)) {
+                let status = match node.control.expanded() {
+                    Some(true) => UIAccessibilityExpandedStatus::Expanded,
+                    Some(false) => UIAccessibilityExpandedStatus::Collapsed,
+                    None => UIAccessibilityExpandedStatus::Unsupported,
+                };
+                if v.accessibilityExpandedStatus(v.mtm()) != status {
+                    v.setAccessibilityExpandedStatus(status, v.mtm());
+                }
+            }
             let traits = v.accessibilityTraits(v.mtm());
             let next = match node.control.toggled() {
                 Some(true) => button | selected,

@@ -552,6 +552,11 @@ impl Mounted {
                 },
             ) => {
                 widget.setRefusesFirstResponder(matches!(radio, Some((_, false))));
+                if let Some(open) = node.control.expanded() {
+                    widget.setAccessibilityExpanded(open);
+                } else if widget.isAccessibilityExpanded() {
+                    widget.setAccessibilityExpanded(false);
+                }
                 // SAFETY: AppKit owns the role constants and retains the numeric radio or toggle value.
                 unsafe {
                     let toggled = node.control.toggled().filter(|_| radio.is_none());

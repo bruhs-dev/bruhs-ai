@@ -41,6 +41,14 @@ impl<A> Control<A> {
             .filter(|label| !label.is_empty())
     }
 
+    /// Whether the content controlled by this button is open. Ordinary buttons return `None`.
+    pub fn expanded(&self) -> Option<bool> {
+        match self {
+            Self::Button { expanded, .. } => *expanded,
+            _ => None,
+        }
+    }
+
     /// A toggle button's pressed state, like ARIA `aria-pressed`. `None`
     /// for an ordinary button.
     pub fn toggled(&self) -> Option<bool> {
@@ -73,6 +81,16 @@ impl<A> Control<A> {
 }
 
 impl<A> View<A> {
+    /// Report the visibility of a menu or region controlled by this button.
+    /// AppKit and supported UIKit versions expose the state to assistive technology.
+    pub fn expanded(mut self, open: bool) -> Self {
+        let Some(Control::Button { expanded, .. }) = self.control_mut() else {
+            panic!("expanded requires a button")
+        };
+        *expanded = Some(open);
+        self
+    }
+
     /// Make a button a toggle that reports whether it is pressed, like
     /// ARIA `aria-pressed`. Its title and action stay the same; the app
     /// flips the state when the action arrives. On Windows a titleless

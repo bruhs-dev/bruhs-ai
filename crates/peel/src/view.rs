@@ -247,6 +247,7 @@ pub enum Control<A> {
         access_key: Option<(Key, char)>,
         focus_group: Option<Key>,
         radio: Option<(Key, bool)>,
+        expanded: Option<bool>,
         toggled: Option<bool>,
         checkbox: bool,
         icon: Option<&'static [u8]>,
@@ -348,6 +349,7 @@ impl<A> Control<A> {
                     title,
                     enabled,
                     radio,
+                    expanded,
                     toggled,
                     checkbox,
                     style,
@@ -358,6 +360,7 @@ impl<A> Control<A> {
                     title: t,
                     enabled: e,
                     radio: r,
+                    expanded: x,
                     toggled: p,
                     checkbox: c,
                     style: s,
@@ -367,6 +370,7 @@ impl<A> Control<A> {
             ) => {
                 enabled == e
                     && radio == r
+                    && expanded == x
                     && toggled == p
                     && checkbox == c
                     && title == t

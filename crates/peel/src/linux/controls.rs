@@ -279,6 +279,7 @@ pub(super) struct Mounted {
     binding: Option<crate::ButtonBinding>,
     scrollbar: bool,
     presentation: Option<u64>,
+    expanded: Option<bool>,
     range: bool,
     preedit: Option<Rc<Cell<bool>>>,
     widget: Widget,
@@ -432,6 +433,7 @@ impl Mounted {
             scroll: None,
             bounds: None,
             presentation: None,
+            expanded: None,
             role: control.role(),
             binding: control.button_binding().cloned(),
             scrollbar: control.is_scrollbar(),
@@ -608,7 +610,25 @@ impl Mounted {
                 .control
                 .accessibility_label()
                 .unwrap_or_else(|| node.control.name());
-            gtk::atk::prelude::AtkObjectExt::set_name(&accessible, name);
+            use gtk::atk::{ffi, prelude::AtkObjectExt};
+            AtkObjectExt::set_name(&accessible, name);
+            let expanded = node.control.expanded();
+            if self.expanded != expanded {
+                AtkObjectExt::set_description(
+                    &accessible,
+                    match expanded {
+                        Some(true) => "Expanded",
+                        Some(false) => "Collapsed",
+                        None => "",
+                    },
+                );
+                AtkObjectExt::notify_state_change(
+                    &accessible,
+                    u64::try_from(ffi::ATK_STATE_EXPANDED).expect("ATK state"),
+                    expanded == Some(true),
+                );
+                self.expanded = expanded;
+            }
         }
         match (&mut self.widget, &node.control) {
             (Widget::Divider(_), Control::Divider { .. }) => {}

@@ -111,6 +111,11 @@ impl Button {
                     .map(NSNumber::numberWithBool);
                 self.setAccessibilityValue(value.as_deref().map(AsRef::as_ref));
             }
+            if let Some(open) = node.control.expanded() {
+                self.setAccessibilityExpanded(open);
+            } else if self.isAccessibilityExpanded() {
+                self.setAccessibilityExpanded(false);
+            }
             action.active.set(*enabled);
             self.setAccessibilityEnabled(*enabled);
         }
