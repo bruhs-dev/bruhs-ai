@@ -329,7 +329,9 @@ fn desktop_with_preferences(
         if let Some(dir) = paths::knowledge_attachments_dir() {
             services = services.with_knowledge_storage(knowledge::Storage(dir));
         }
-        services = services.with_desktop_workspace(path);
+        services = services
+            .with_desktop_workspace(path.clone())
+            .with_live_store(path);
     }
     chat::desktop_with_files(
         Some(&data_dir),

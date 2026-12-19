@@ -210,14 +210,20 @@ impl DesktopServices {
         self
     }
 
-    /// Use the desktop workspace at `path` as the window's live store: its
-    /// threads and settings are read and saved there (when a private data
-    /// directory is also supplied), and Knowledge saves go to it too.
+    /// Enable explicit Knowledge saves to the same desktop workspace used for history.
     #[must_use]
     pub fn with_desktop_workspace(mut self, path: std::path::PathBuf) -> Self {
-        self.live_store = Some(path.clone());
         self.desktop_history = Some(path);
         self.edit_library = true;
+        self
+    }
+
+    /// Use the desktop workspace at `path` as the window's live store: its
+    /// threads and settings are read and saved there, in GPUI's keys, when a
+    /// private data directory is also supplied.
+    #[must_use]
+    pub fn with_live_store(mut self, path: std::path::PathBuf) -> Self {
+        self.live_store = Some(path);
         self
     }
 
