@@ -35,6 +35,8 @@ pub enum ButtonStyle {
     Ghost,
     Outline,
     Soft,
+    /// The page's call to action: persimmon fill under the darkest tone.
+    Primary,
 }
 
 fn framed_panel<A>(content: View<A>, fill: Rgb, border: Rgb, radius: u16) -> View<A> {
@@ -342,6 +344,10 @@ impl Controls {
                     Some(tint),
                     Some(overlay(tint, Rgb::from_hex(p.accent[3]), 20)),
                 )
+            }
+            ButtonStyle::Primary => {
+                let fill = Rgb::from_hex(p.accent[4]);
+                (Rgb::from_hex(p.surface[0]), Some(fill), Some(fill))
             }
         }
     }

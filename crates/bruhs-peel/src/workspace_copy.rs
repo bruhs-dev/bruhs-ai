@@ -36,7 +36,7 @@ pub fn open_planning_fixture(
     Ok(model)
 }
 
-fn create_copy(source: &Path, destination: &Path) -> io::Result<Sidebar> {
+pub(crate) fn create_copy(source: &Path, destination: &Path) -> io::Result<Sidebar> {
     reject_non_file(source)?;
     let bytes = fs::read(source)?;
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
@@ -136,6 +136,7 @@ struct Changes {
     day_plan: Option<Option<Arc<super::dock::DayPlanReceipt>>>,
     width: Option<super::details::ChatWidth>,
     alerts: Option<crate::alerts::Preferences>,
+    code: Option<crate::chat::CodePreferences>,
     shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
     removed_shortcuts: Vec<(u64, usize)>,
     agenda: HashMap<&'static str, Vec<RecordEdit>>,
@@ -465,6 +466,22 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
     }
     if let Some(prefs) = changes.alerts {
         add("thread_notifications", serde_json::to_vec(&prefs)?);
+    }
+    if let Some(prefs) = &changes.code {
+        add(
+            "project_start_folder",
+            serde_json::to_vec(&prefs.start_folder())?,
+        );
+        let mut maintenance = fields
+            .get("maintenance")
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.get()).ok())
+            .and_then(|value| match value {
+                serde_json::Value::Object(map) => Some(map),
+                _ => None,
+            })
+            .unwrap_or_default();
+        maintenance.insert("auto_pull".into(), prefs.auto_pull.into());
+        add("maintenance", serde_json::to_vec(&maintenance)?);
     }
     if let Some(receipt) = &changes.day_plan {
         add("day_plan_undo", serde_json::to_vec(receipt)?);
@@ -1030,6 +1047,11 @@ impl CopyWriter {
 
     pub fn save_alerts(&mut self, prefs: crate::alerts::Preferences, cx: &mut Context<Action>) {
         self.pending.get_or_insert_default().alerts = Some(prefs);
+        self.schedule(cx);
+    }
+
+    pub fn save_code(&mut self, prefs: crate::chat::CodePreferences, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().code = Some(prefs);
         self.schedule(cx);
     }
 

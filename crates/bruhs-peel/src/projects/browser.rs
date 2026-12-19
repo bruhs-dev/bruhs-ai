@@ -210,7 +210,11 @@ impl Sidebar {
                 error: None,
                 selecting: false,
             };
-            browser.edit("~/".into(), cx);
+            let start = self.dock.code.prefs.start_folder().map_or_else(
+                || "~/".to_owned(),
+                |folder| directory_input(folder, WINDOWS),
+            );
+            browser.edit(start, cx);
             picker.browser = Some(browser);
             cx.focus("project-path");
             return;

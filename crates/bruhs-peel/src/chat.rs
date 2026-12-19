@@ -6,6 +6,7 @@ mod voice;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
 pub use crate::dock::inbox::{CalendarUpdates, InboxData, InboxRequest, InboxService};
 pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
+pub use crate::dock::settings::code::{CodeHost, CodePreferences};
 pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeState};
 pub use crate::dock::settings::{About, Component};
@@ -298,6 +299,8 @@ pub fn desktop_with_files(
     sidebar.dock.diagnostics.read = services.diagnostics;
     sidebar.dock.runtimes.host = services.runtimes;
     sidebar.dock.board.handoff.host = services.workbench;
+    sidebar.dock.code.host = services.code;
+    sidebar.dock.code.import(services.code_preferences);
     sidebar.dock.inbox.service = services.inbox;
     if let Some(prefs) = services
         .thread_notifications

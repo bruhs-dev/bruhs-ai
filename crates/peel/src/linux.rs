@@ -476,6 +476,8 @@ impl<M: App> Host<M> {
                     Some(&parent),
                     if prompt.suggested_name.is_some() {
                         gtk::FileChooserAction::Save
+                    } else if prompt.folder {
+                        gtk::FileChooserAction::SelectFolder
                     } else {
                         gtk::FileChooserAction::Open
                     },
@@ -486,7 +488,7 @@ impl<M: App> Host<M> {
                     dialog.set_current_name(name);
                     dialog.set_do_overwrite_confirmation(true);
                 } else {
-                    dialog.set_select_multiple(true);
+                    dialog.set_select_multiple(!prompt.folder);
                 }
                 let paths = match dialog.run() {
                     gtk::ResponseType::Accept => Ok(dialog.filenames()),

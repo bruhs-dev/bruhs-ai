@@ -1,0 +1,615 @@
+use super::*;
+use crate::dock::settings::notifications::switch_art;
+use crate::dock::settings::voice::{card, section, style, tinted, Style};
+use bruhs_ui::controls::{overlay, ButtonStyle, Controls};
+use peel::{input, Item, Rgb, Rows, TextStyle};
+
+pub(super) const AUTO_PULL: Key = "settings-auto-pull";
+pub(super) const CREDITS: Key = "settings-delivery-credits";
+pub(super) const GUIDES: Key = "settings-review-guides";
+pub(super) const TEMPLATES: Key = "settings-delivery-templates";
+pub(super) const MERGE: Key = "settings-delivery-merge";
+pub(super) const STYLE: Key = "settings-writing-style";
+pub(super) const OPTIONS: Key = "settings-code-options";
+pub(super) const ADVANCED: Key = "settings-writer-advanced";
+pub(super) const DELIVERY: Key = "retry-delivery-prefs";
+pub(super) const CHOOSE_FOLDER: Key = "settings-browse-worktree-location";
+pub(super) const START_FOLDER: Key = "settings-project-start-folder";
+pub(super) const ADD_PROJECT: Key = "settings-add-project";
+pub(super) const INSTRUCTIONS: Key = "settings-writer-instructions";
+const CONTENT: u16 = 672;
+const GAP: u16 = 32;
+const LINE: u16 = 20;
+const TEXT_GAP: u16 = 4;
+const ROW_PADDING: u16 = 12;
+const TEXT_INSET: u16 = 13;
+const ROW_INSET: u16 = 15;
+const SECTION_GAP: u16 = 24;
+const MIN_ROW: u16 = 44;
+const SCOPED_TITLE: u16 = 28;
+const CONTROL_WIDTH: u16 = 320;
+const FIELD_HEIGHT: u16 = 33;
+const SELECT_HEIGHT: u16 = 32;
+const SELECT_INSET: u16 = 10;
+const SELECT_TEXT: u16 = 14;
+const ICON: u16 = 16;
+const SMALL: u16 = 28;
+const FOLDER_WIDTH: u16 = 400;
+const SWITCH_WIDTH: u16 = 36;
+const OPTION_HEIGHT: u16 = 30;
+const DISCLOSURE: u16 = 39;
+const STATUS_LINE: u16 = 22;
+const CHAR_TENTHS: u16 = 78;
+
+pub(super) fn select_key(select: Select) -> Key {
+    match select {
+        Select::Merge => MERGE,
+        Select::Style => STYLE,
+    }
+}
+
+fn select_name(select: Select) -> &'static str {
+    match select {
+        Select::Merge => "Preferred merge method",
+        Select::Style => "Writing style",
+    }
+}
+
+fn lines(value: &str, width: u16) -> u16 {
+    if value.is_empty() {
+        return 0;
+    }
+    let per_line = usize::from((width.saturating_sub(2) * 10 / CHAR_TENTHS).max(1));
+    let mut count = 0u16;
+    let mut used = 0usize;
+    for word in value.split(' ') {
+        let len = word.chars().count();
+        if used == 0 {
+            count += 1;
+            used = len;
+        } else if used + 1 + len <= per_line {
+            used += 1 + len;
+        } else {
+            count += 1;
+            used = len;
+        }
+    }
+    count
+}
+
+fn text(key: Key, value: &str, style: TextStyle, lines: u16) -> View<Action> {
+    label(key, value)
+        .control_style(ControlStyle {
+            text: style,
+            wrap_label: lines > 1,
+            line_height: Some(f64::from(LINE)),
+            ..Default::default()
+        })
+        .height(LINE * lines.max(1))
+}
+
+fn vcenter(view: View<Action>, height: u16, outer: u16) -> View<Action> {
+    column([
+        spacer().height(outer.saturating_sub(height) / 2),
+        view.height(height),
+    ])
+    .gap(0)
+    .height(outer)
+}
+
+struct Setting<'a> {
+    keys: (Key, Key),
+    title: &'a str,
+    description: &'a str,
+    title_line: u16,
+}
+
+impl<'a> Setting<'a> {
+    fn new(keys: (Key, Key), title: &'a str, description: &'a str) -> Self {
+        Self {
+            keys,
+            title,
+            description,
+            title_line: LINE,
+        }
+    }
+
+    fn scoped(mut self) -> Self {
+        self.title_line = SCOPED_TITLE;
+        self
+    }
+
+    fn view(
+        self,
+        control: Option<View<Action>>,
+        (width, height): (u16, u16),
+        s: &Style,
+    ) -> (View<Action>, u16) {
+        let text_width = CONTENT + 2 - GAP - width;
+        let described = lines(self.description, text_width);
+        let text_height = self.title_line
+            + if described > 0 {
+                TEXT_GAP + LINE * described
+            } else {
+                0
+            };
+        let inner = text_height.max(height);
+        let mut left = vec![vcenter(
+            text(self.keys.0, self.title, s.title, 1),
+            LINE,
+            self.title_line,
+        )];
+        if described > 0 {
+            left.push(spacer().height(TEXT_GAP));
+            left.push(text(self.keys.1, self.description, s.muted, described));
+        }
+        let mut parts = vec![
+            spacer().width(TEXT_INSET),
+            vcenter(column(left).gap(0), text_height, inner).width(text_width),
+            spacer(),
+        ];
+        if let Some(control) = control {
+            parts.push(vcenter(control, height, inner).width(width));
+        }
+        parts.push(spacer().width(ROW_INSET));
+        let height = (inner + 2 * ROW_PADDING).max(MIN_ROW);
+        (
+            row(parts)
+                .gap(0)
+                .padding_xy(0, (height - inner) / 2)
+                .height(height),
+            height,
+        )
+    }
+}
+
+fn switch(key: Key, name: &str, on: bool, action: Action, s: &Style) -> View<Action> {
+    let palette = appearance::prose().palette;
+    let (track, ring, thumb) = if on {
+        let accent = Rgb::from_hex(palette.accent[4]);
+        (accent, accent, Rgb::from_hex(palette.surface[0]))
+    } else {
+        (
+            s.field,
+            overlay(s.fill, ink(), 24),
+            Rgb::from_hex(palette.text[4]),
+        )
+    };
+    let state = if on { "on" } else { "off" };
+    button(key, name, action)
+        .control_style(ControlStyle {
+            svg: Some(switch_art(on, track, ring, thumb)),
+            preserve_svg_color: true,
+            svg_size: Some(SWITCH_WIDTH),
+            icon_only: true,
+            accessibility_label: Some(format!("{name}, {state}")),
+            ..Default::default()
+        })
+        .width(SWITCH_WIDTH)
+}
+
+fn ink() -> Rgb {
+    if appearance::theme().dark {
+        Rgb(255, 255, 255)
+    } else {
+        Rgb(0, 0, 0)
+    }
+}
+
+fn status(key: Key, value: &str, s: &Style) -> (View<Action>, u16) {
+    let width = 8 * u16::try_from(value.chars().count()).unwrap_or(1) + 2;
+    (text(key, value, s.muted, 1).width(width), width)
+}
+
+fn select(select: Select, caption: &str, s: &Style) -> View<Action> {
+    let prose = appearance::prose();
+    let name = select_name(select);
+    let control = button(select_key(select), caption, change(Change::Choose(select)))
+        .control_style(ControlStyle {
+            text: TextStyle {
+                font: prose.code,
+                size: SELECT_TEXT,
+                foreground: s.text.foreground,
+                ..prose.body
+            },
+            leading: true,
+            text_padding: Some((SELECT_INSET, 0)),
+            accessory: Some((tinted(icons::CHEVRON_DOWN, s.icon), ICON)),
+            accessibility_label: Some(format!("{name}, {caption}")),
+            ..Default::default()
+        });
+    column([row([spacer().width(SELECT_INSET), control])
+        .gap(0)
+        .background(s.field)
+        .corner_radius(7)])
+    .gap(0)
+    .padding(1)
+    .background(s.field_ring)
+    .corner_radius(8)
+    .height(SELECT_HEIGHT)
+}
+
+fn field(
+    key: Key,
+    (placeholder, name): (&str, &str),
+    value: &str,
+    change: fn(String) -> Action,
+    s: &Style,
+) -> View<Action> {
+    input(key, placeholder, value, change).control_style(ControlStyle {
+        fill: Some(s.field),
+        border: Some(s.field_ring),
+        radius: 8,
+        text: s.text,
+        text_padding: Some((10, FIELD_HEIGHT / 2)),
+        accessibility_label: Some(name.to_owned()),
+        ..Default::default()
+    })
+}
+
+fn disclosure(open: bool, s: &Style) -> (View<Action>, u16) {
+    let title = "Advanced";
+    let caret = if open {
+        icons::CHEVRON_DOWN
+    } else {
+        icons::CHEVRON_RIGHT
+    };
+    let state = if open { "expanded" } else { "collapsed" };
+    (
+        button(ADVANCED, title, change(Change::Advanced)).control_style(ControlStyle {
+            text: s.title,
+            leading: true,
+            svg: Some(tinted(caret, s.icon)),
+            preserve_svg_color: true,
+            svg_size: Some(14),
+            svg_spacing: 7,
+            text_padding: Some((ROW_INSET + 2, 0)),
+            accessibility_label: Some(format!("Advanced writing settings, {state}")),
+            ..Default::default()
+        }),
+        DISCLOSURE,
+    )
+}
+
+fn page(parts: Vec<(View<Action>, u16)>) -> View<Action> {
+    column([
+        spacer().height(1),
+        column(parts.into_iter().map(|(view, h)| view.height(h))).gap(SECTION_GAP),
+    ])
+    .gap(0)
+}
+
+impl Sidebar {
+    pub(in crate::dock::settings) fn code_page(&self, page: Page) -> View<Action> {
+        let s = style();
+        match page {
+            Page::Projects => self.projects_page(&s),
+            Page::SourceControl => self.source_page(&s),
+            Page::Worktrees => self.worktrees_page(&s),
+        }
+    }
+
+    fn projects_page(&self, s: &Style) -> View<Action> {
+        let rows = if self.projects.is_empty() {
+            let title = "Add project";
+            let width = Controls::small_width(title, false);
+            let add = appearance::controls()
+                .small_button(
+                    ADD_PROJECT,
+                    title,
+                    None,
+                    change(Change::AddProject),
+                    ButtonStyle::Primary,
+                    s.fill,
+                )
+                .enabled(self.can_choose_project());
+            vec![Setting::new(
+                ("settings-projects-empty", "settings-projects-empty-detail"),
+                "No projects",
+                "",
+            )
+            .view(Some(add), (width, SMALL), s)]
+        } else {
+            self.projects
+                .iter()
+                .map(|project| {
+                    Setting::new(
+                        ("settings-project", "settings-project-path"),
+                        &project.name,
+                        &project.path,
+                    )
+                    .view(None, (0, 0), s)
+                })
+                .collect()
+        };
+        let folder = field(
+            START_FOLDER,
+            ("~/", "Default project folder"),
+            &self.dock.code.prefs.project_start_folder,
+            |value| change(Change::StartFolder(value)),
+            s,
+        );
+        let new_projects = card(
+            vec![Setting::new(
+                (
+                    "settings-project-start-title",
+                    "settings-project-start-detail",
+                ),
+                "Default project folder",
+                "",
+            )
+            .view(Some(folder), (CONTROL_WIDTH, FIELD_HEIGHT), s)],
+            s,
+        );
+        page(vec![
+            card(rows, s),
+            section("settings-new-projects", "New projects", new_projects, s),
+        ])
+    }
+
+    fn source_page(&self, s: &Style) -> View<Action> {
+        let code = &self.dock.code;
+        let state = &code.delivery;
+        let pull = code.prefs.auto_pull;
+        let checkout = card(
+            vec![Setting::new(
+                ("settings-auto-pull-title", "settings-auto-pull-detail"),
+                "Keep checkout up to date",
+                "Fast-forward clean default checkouts after fetching.",
+            )
+            .scoped()
+            .view(
+                Some(switch(
+                    AUTO_PULL,
+                    "Keep checkout up to date",
+                    pull,
+                    change(Change::AutoPull),
+                    s,
+                )),
+                (SWITCH_WIDTH, SWITCH_WIDTH),
+                s,
+            )],
+            s,
+        );
+        let waiting = if state.saving {
+            "Saving…"
+        } else if state.error.is_some() {
+            "Unavailable"
+        } else {
+            "Loading…"
+        };
+        let ready = state.value.as_ref().filter(|_| !state.saving);
+        let toggle = |key, name: &str, on: Option<bool>, action: Change| match on {
+            Some(on) => (
+                Some(switch(key, name, on, change(action), s)),
+                (SWITCH_WIDTH, SWITCH_WIDTH),
+            ),
+            None => {
+                let (view, width) = status(key, waiting, s);
+                (Some(view), (width, LINE))
+            }
+        };
+        let chooser = |select: Select| match ready.and(code.selected(select)) {
+            Some(id) => {
+                let caption = Code::options(select)
+                    .get(usize::try_from(id).unwrap_or(usize::MAX))
+                    .copied()
+                    .unwrap_or_default();
+                (
+                    Some(self::select(select, caption, s)),
+                    (CONTROL_WIDTH, SELECT_HEIGHT),
+                )
+            }
+            None => {
+                let (view, width) = status(select_key(select), waiting, s);
+                (Some(view), (width, STATUS_LINE))
+            }
+        };
+        let options = |select: Select| {
+            let names = Code::options(select);
+            let rows = Rows::new((0u64..).zip(names).map(|(id, name)| Item::new(id, *name)))
+                .expect("distinct code choices");
+            let count = u16::try_from(names.len()).unwrap_or_default();
+            let height = OPTION_HEIGHT * count + 2;
+            let mut list = list_box(OPTIONS, select_name(select), rows, |id| {
+                change(Change::Pick(id))
+            })
+            .wrap_navigation()
+            .width(CONTROL_WIDTH)
+            .height(height);
+            if let Some(id) = code.selected(select) {
+                list = list.initial_selection(id).active_row(id);
+            }
+            (
+                row([spacer(), list, spacer().width(ROW_INSET + 1)])
+                    .gap(0)
+                    .height(height + ROW_PADDING),
+                height + ROW_PADDING,
+            )
+        };
+        const CREDITS_TITLE: &str = "Omit agent credits from merge messages";
+        let (control, size) = toggle(
+            CREDITS,
+            CREDITS_TITLE,
+            ready.map(|v| v.remove_agent_credits),
+            Change::Credits,
+        );
+        let mut merging = vec![Setting::new(
+            ("settings-credits-title", "settings-credits-detail"),
+            CREDITS_TITLE,
+            "Removes coding agents' co-author trailers and attribution lines from merge and squash messages. Rebase merges keep each commit as written.",
+        )
+        .view(control, size, s)];
+        let (control, size) = chooser(Select::Merge);
+        merging.push(
+            Setting::new(
+                ("settings-merge-title", "settings-merge-detail"),
+                "Preferred merge method",
+                "Choose the default for the delivery form. You can change it before merging.",
+            )
+            .view(control, size, s),
+        );
+        if code.choosing == Some(Select::Merge) {
+            merging.push(options(Select::Merge));
+        }
+        if let Some(error) = &state.error {
+            let retry = appearance::controls().small_button(
+                DELIVERY,
+                "Retry",
+                None,
+                change(Change::Retry),
+                ButtonStyle::Outline,
+                s.fill,
+            );
+            merging.push(
+                Setting::new(
+                    ("settings-delivery-host", "settings-delivery-error"),
+                    "Delivery host",
+                    error,
+                )
+                .view(
+                    Some(retry),
+                    (Controls::small_width("Retry", false), SMALL),
+                    s,
+                ),
+            );
+        }
+        let (control, size) = chooser(Select::Style);
+        let mut writing = vec![Setting::new(
+            ("settings-style-title", "settings-style-detail"),
+            "Writing style",
+            "",
+        )
+        .view(control, size, s)];
+        if code.choosing == Some(Select::Style) {
+            writing.push(options(Select::Style));
+        }
+        if ready.is_some_and(|v| v.writing_style == WritingStyle::Custom) {
+            let editor = field(
+                INSTRUCTIONS,
+                (
+                    "Write commits like…",
+                    "Writing style for commit messages and pull requests",
+                ),
+                code.instructions(),
+                |value| change(Change::Instructions(value)),
+                s,
+            )
+            .on_blur(change(Change::CommitInstructions))
+            .on_submit(change(Change::CommitInstructions));
+            writing.push(
+                Setting::new(
+                    (
+                        "settings-instructions-title",
+                        "settings-instructions-detail",
+                    ),
+                    "Custom instructions",
+                    "Used for commit messages and pull request drafts.",
+                )
+                .view(Some(editor), (CONTROL_WIDTH, FIELD_HEIGHT), s),
+            );
+        }
+        const GUIDES_TITLE: &str = "Review guides";
+        let (control, size) = toggle(
+            GUIDES,
+            GUIDES_TITLE,
+            ready.map(|v| v.review_guides_enabled),
+            Change::Guides,
+        );
+        writing.push(
+            Setting::new(
+                ("settings-guides-title", "settings-guides-detail"),
+                GUIDES_TITLE,
+                "Show an AI walkthrough in the Guide tab of each pull request. This feature is in beta.",
+            )
+            .view(control, size, s),
+        );
+        writing.push(disclosure(code.advanced, s));
+        if code.advanced {
+            const TEMPLATES_TITLE: &str = "Use the repository template for pull request drafts";
+            let (control, size) = toggle(
+                TEMPLATES,
+                TEMPLATES_TITLE,
+                state.value.as_ref().map(|v| v.follow_templates),
+                Change::Templates,
+            );
+            writing.push(
+                Setting::new(
+                    ("settings-templates-title", "settings-templates-detail"),
+                    TEMPLATES_TITLE,
+                    "When drafting a description, Bruhs looks for a committed template in the current checkout.",
+                )
+                .view(control, size, s),
+            );
+        }
+        page(vec![
+            checkout,
+            section("settings-merging", "Merging", card(merging, s), s),
+            section(
+                "settings-git-writing",
+                "Git writing and review",
+                card(writing, s),
+                s,
+            ),
+        ])
+    }
+
+    fn worktrees_page(&self, s: &Style) -> View<Action> {
+        let folder = &self.dock.code.folder;
+        let caption = folder.path.as_ref().map_or_else(
+            || {
+                if folder.busy {
+                    "Loading…"
+                } else {
+                    "Choose folder"
+                }
+                .to_owned()
+            },
+            |p| p.display().to_string(),
+        );
+        let choose = button(
+            CHOOSE_FOLDER,
+            caption.as_str(),
+            change(Change::ChooseFolder),
+        )
+        .control_style(ControlStyle {
+            text: TextStyle {
+                foreground: s.text.foreground,
+                ..appearance::small_action()
+            },
+            leading: true,
+            text_padding: Some((SELECT_INSET, 0)),
+            accessory: Some((tinted(icons::FOLDER, s.icon), ICON)),
+            accessibility_label: Some(format!("Choose worktree folder, {caption}")),
+            ..Default::default()
+        })
+        .enabled(peel::FOLDER_PICKER && !folder.busy);
+        let control = column([row([spacer().width(SELECT_INSET), choose])
+            .gap(0)
+            .background(s.fill)
+            .corner_radius(7)])
+        .gap(0)
+        .padding(1)
+        .background(s.field_ring)
+        .corner_radius(8)
+        .height(SMALL);
+        let creation = card(
+            vec![Setting::new(
+                (
+                    "settings-worktree-folder-title",
+                    "settings-worktree-folder-error",
+                ),
+                "Worktree folder",
+                folder.error.as_deref().unwrap_or_default(),
+            )
+            .view(Some(control), (FOLDER_WIDTH, SMALL), s)],
+            s,
+        );
+        page(vec![section(
+            "settings-worktree-creation",
+            "Creation",
+            creation,
+            s,
+        )])
+    }
+}

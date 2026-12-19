@@ -2649,9 +2649,10 @@ impl<M: App> Host<M> {
                 (panel, None)
             } else {
                 let panel = NSOpenPanel::openPanel(self.window.mtm());
-                panel.setCanChooseDirectories(false);
-                panel.setCanChooseFiles(true);
-                panel.setAllowsMultipleSelection(true);
+                panel.setCanChooseDirectories(prompt.folder);
+                panel.setCanChooseFiles(!prompt.folder);
+                panel.setCanCreateDirectories(prompt.folder);
+                panel.setAllowsMultipleSelection(!prompt.folder);
                 (Retained::into_super(panel.clone()), Some(panel))
             };
             panel.setPrompt(Some(&NSString::from_str(prompt.title)));

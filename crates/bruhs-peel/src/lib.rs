@@ -991,6 +991,7 @@ impl App for Sidebar {
         self.panel_project_changed(cx);
         self.check_account(cx);
         self.start_runtime_checks(cx);
+        self.start_checkout_refresh(cx);
         self.watch_keymap(cx);
         if self.live.is_some() {
             cx.focus("draft");

@@ -10,6 +10,9 @@ mod chat;
 #[cfg(target_os = "macos")]
 #[path = "appkit/chrome.rs"]
 mod chrome;
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+#[path = "appkit/code.rs"]
+mod code;
 #[cfg(target_os = "macos")]
 #[path = "appkit/dock.rs"]
 mod dock;
@@ -284,6 +287,7 @@ fn main() -> std::io::Result<()> {
             voice::Microphones,
             runtimes::Fixture::default(),
             workbench::Fixture,
+            code::Fixture,
         )?;
         #[cfg(not(feature = "test-support"))]
         let model = bruhs_peel::open_snapshot_with_voice(&snapshot, voice::Microphones)?;

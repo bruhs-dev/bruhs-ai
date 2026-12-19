@@ -24,6 +24,8 @@ use tokio::{
 mod about;
 #[path = "peel/boards.rs"]
 mod boards;
+#[path = "peel/code.rs"]
+mod code;
 #[path = "peel/dictation.rs"]
 mod dictation;
 mod editors;
@@ -418,6 +420,10 @@ fn desktop_with_preferences(
         .take()
         .unwrap_or_else(|| serde_json::json!({}));
     let voice = dictation::import(&preferences);
+    let code_preferences = chat::CodePreferences::from_desktop(
+        preferences.project_start_folder.as_deref(),
+        preferences.maintenance.as_ref().map(|m| m.auto_pull),
+    );
     let preferences = std::sync::Arc::new(preferences);
     let mut services = chat::DesktopServices::new(
         store,
@@ -494,6 +500,8 @@ fn desktop_with_preferences(
             .with_terminal(shells)
             .with_runtimes(providers::Host(runtime.clone()))
             .with_workbench(workbench::Host(runtime.clone()))
+            .with_code(code::Host(runtime.clone()))
+            .with_code_preferences(code_preferences)
             .with_panel(panel::Tools(runtime.clone(), app.clone()))
             .with_usage_history(move |request| {
                 usage.block_on(bruhs_core::agent_extensions::dashboard::local(&request))

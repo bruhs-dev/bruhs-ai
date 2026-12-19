@@ -1,4 +1,5 @@
 mod about;
+pub(crate) mod code;
 pub(crate) mod diagnostics;
 mod licenses;
 mod notifications;
@@ -30,8 +31,8 @@ const CRUMB_DROP: u16 = 5;
 const CARET: u16 = 12;
 const CLOSE_INSET: u16 = 11;
 const PAGE_PADDING: u16 = 20;
-const GROUP_LABEL_TOP: u16 = 17;
-const GROUP_LABEL_LINE: u16 = 13;
+const GROUP_LABEL_TOP: u16 = 14;
+const GROUP_LABEL_LINE: u16 = 16;
 const GROUP_LABEL_INSET: u16 = 6;
 const SEARCH_HEIGHT: u16 = 30;
 const SEARCH_RADIUS: u16 = 8;
@@ -48,6 +49,9 @@ const LICENSES: u64 = 9;
 const NOTIFICATIONS: u64 = 10;
 const VOICE: u64 = 11;
 const PROVIDERS: u64 = 12;
+const PROJECTS: u64 = 13;
+const SOURCE_CONTROL: u64 = 14;
+const WORKTREES: u64 = 15;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -101,6 +105,7 @@ pub(crate) enum Edit {
     ConfirmRestore,
     CancelRestore,
     Notifications(notifications::Change),
+    Code(Box<code::Change>),
 }
 
 fn edit(change: Edit) -> Action {
@@ -113,6 +118,7 @@ struct Offered {
     phone: bool,
     voice: bool,
     runtimes: bool,
+    code: bool,
 }
 
 impl Offered {
@@ -122,6 +128,7 @@ impl Offered {
             phone: dock.phone.available,
             voice: dock.voice.available(),
             runtimes: dock.runtimes.available(),
+            code: dock.code.available(),
         }
     }
 
@@ -131,6 +138,7 @@ impl Offered {
             SHARING => self.phone,
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
+            SOURCE_CONTROL | WORKTREES => self.code,
             _ => true,
         }
     }
@@ -148,6 +156,7 @@ pub(super) struct Settings {
     restoring: bool,
     notifications: Option<notifications::Page>,
     pub(super) voice: bool,
+    code: Option<code::Page>,
 }
 
 impl AboutPage {
@@ -211,7 +220,11 @@ impl Settings {
             return;
         }
         let inbox = settings_search::inbox_keywords();
+        let [projects, source, worktrees] = code::search_entries();
         let choices = [
+            projects,
+            source,
+            worktrees,
             notifications::search_entry(),
             (
                 ABOUT,
@@ -397,7 +410,8 @@ impl Settings {
                     && self.sharing.is_none()
                     && self.about.is_none()
                     && self.notifications.is_none()
-                    && !self.providers,
+                    && !self.providers
+                    && self.code.is_none(),
             ));
             content.push(link(
                 keyboard::LINK,
@@ -440,6 +454,24 @@ impl Settings {
                     PROVIDERS,
                     self.providers,
                 ));
+            }
+            if !rail && height >= 410. {
+                content.push(group("settings-code", "Code"));
+            }
+            for page in [
+                code::Page::Projects,
+                code::Page::SourceControl,
+                code::Page::Worktrees,
+            ] {
+                if Offered::of(dock).has(page.id()) {
+                    content.push(link(
+                        page.link(),
+                        page.title(),
+                        page.icon(),
+                        page.id(),
+                        self.code == Some(page) && !inbox,
+                    ));
+                }
             }
             if !rail && height >= 410. {
                 content.push(group("settings-connections", "Connections"));
@@ -590,6 +622,9 @@ impl Sidebar {
         if let Edit::Notifications(event) = change {
             return self.notifications_edit(event, cx);
         }
+        if let Edit::Code(event) = change {
+            return self.code_edit(*event, cx);
+        }
         let offered = Offered::of(&self.dock);
         let phone = &self.dock.phone;
         let settings = &mut self.dock.settings;
@@ -639,7 +674,8 @@ impl Sidebar {
                     cx.focus(restore::CANCEL);
                 }
             }
-            Edit::CancelRestore | Edit::ConfirmRestore | Edit::Notifications(_) => {}
+            Edit::CancelRestore | Edit::ConfirmRestore | Edit::Notifications(_) | Edit::Code(_) => {
+            }
             Edit::Sharing(event) => {
                 if let Some(page) = &mut settings.sharing {
                     if phone.available && matches!(self.dock.overlay, Overlay::Settings(_)) {
@@ -734,6 +770,14 @@ impl Sidebar {
                             self.dock.inbox.back(cx);
                         }
                         self.open_providers(origin, cx);
+                    }
+                    PROJECTS | SOURCE_CONTROL | WORKTREES => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        if let Some(page) = code::Page::from_id(id) {
+                            self.open_code(page, origin, cx);
+                        }
                     }
                     DIAGNOSTICS => {
                         if inbox {
@@ -862,6 +906,8 @@ impl Sidebar {
             back
         } else if alerts.is_some_and(|page| page.choosing) {
             edit(Edit::Notifications(notifications::Change::Close))
+        } else if settings.code.is_some() && self.dock.code.choosing() {
+            code::change(code::Change::Dismiss)
         } else if let Some(back) = self.dock.voice.back().filter(|_| voice_page) {
             back
         } else if sharing.is_some_and(|page| page.confirming(phone)) {
@@ -896,6 +942,8 @@ impl Sidebar {
                 voice::TITLE
             } else if settings.providers {
                 providers::TITLE
+            } else if let Some(page) = settings.code {
+                page.title()
             } else {
                 "Appearance"
             };
@@ -992,6 +1040,8 @@ impl Sidebar {
                 self.voice_page()
             } else if settings.providers {
                 self.dock.runtimes.view(page_width)
+            } else if let Some(page) = settings.code {
+                self.code_page(page)
             } else {
                 self.appearance_settings()
             };
@@ -1252,6 +1302,8 @@ mod tests {
         assert!(ui.input("settings-appearance", Input::Down));
         assert_eq!(ui.take_focus(), Some(keyboard::LINK));
         assert!(ui.input(keyboard::LINK, Input::Down));
+        assert_eq!(ui.take_focus(), Some(code::PROJECTS_LINK));
+        assert!(ui.input(code::PROJECTS_LINK, Input::Down));
         assert_eq!(ui.take_focus(), Some("settings-inbox"));
         assert!(ui.input("settings-inbox", Input::Down));
         assert_eq!(ui.take_focus(), Some("settings-diagnostics"));
@@ -1262,6 +1314,8 @@ mod tests {
         assert!(ui.input("settings-diagnostics", Input::Up));
         assert_eq!(ui.take_focus(), Some("settings-inbox"));
         assert!(ui.input("settings-inbox", Input::Up));
+        assert_eq!(ui.take_focus(), Some(code::PROJECTS_LINK));
+        assert!(ui.input(code::PROJECTS_LINK, Input::Up));
         assert_eq!(ui.take_focus(), Some(keyboard::LINK));
         assert!(ui.input(keyboard::LINK, Input::Up));
         assert_eq!(ui.take_focus(), Some("settings-appearance"));

@@ -65,6 +65,8 @@ struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peel_voice: Option<super::VoiceSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    peel_code: Option<super::CodePreferences>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     task_view_mode: Option<bruhs_models::TaskViewMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     health_interval: Option<u32>,
@@ -214,6 +216,7 @@ impl Workspace {
             editor_id: sidebar.panel.editor_id.clone(),
             peel_shortcuts: sidebar.keybindings.saved(),
             peel_voice: sidebar.dock.voice.saved(),
+            peel_code: sidebar.dock.code.saved_preferences(),
             chat_width: (sidebar.layout.width != crate::details::ChatWidth::default())
                 .then_some(sidebar.layout.width),
             thread_notifications: sidebar.alerts.saved.then_some(sidebar.alerts.prefs),
@@ -384,6 +387,7 @@ impl Workspace {
             sidebar.keybindings = crate::dock::keyboard::Shortcuts::custom(rules);
         }
         sidebar.dock.voice.restore(self.peel_voice);
+        sidebar.dock.code.restore(self.peel_code);
         sidebar.dock.board.load(
             self.project_list,
             self.projects,

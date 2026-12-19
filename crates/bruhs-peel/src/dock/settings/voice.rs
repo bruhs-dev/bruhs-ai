@@ -401,19 +401,19 @@ fn truncated(mut value: String, limit: usize) -> String {
     value
 }
 
-struct Style {
-    fill: Rgb,
-    ring: Rgb,
-    divider: Rgb,
-    field: Rgb,
-    field_ring: Rgb,
-    icon: Rgb,
-    title: TextStyle,
-    text: TextStyle,
-    muted: TextStyle,
+pub(super) struct Style {
+    pub(super) fill: Rgb,
+    pub(super) ring: Rgb,
+    pub(super) divider: Rgb,
+    pub(super) field: Rgb,
+    pub(super) field_ring: Rgb,
+    pub(super) icon: Rgb,
+    pub(super) title: TextStyle,
+    pub(super) text: TextStyle,
+    pub(super) muted: TextStyle,
 }
 
-fn style() -> Style {
+pub(super) fn style() -> Style {
     let cards = keyboard::section_cards();
     let palette = appearance::prose().palette;
     let theme = appearance::theme();
@@ -488,7 +488,7 @@ fn vcenter(view: View<Action>, height: u16, outer: u16) -> View<Action> {
     .height(outer)
 }
 
-fn card(rows: Vec<(View<Action>, u16)>, s: &Style) -> (View<Action>, u16) {
+pub(super) fn card(rows: Vec<(View<Action>, u16)>, s: &Style) -> (View<Action>, u16) {
     let mut parts = Vec::new();
     let mut height = 2;
     for (i, (view, h)) in rows.into_iter().enumerate() {
@@ -514,7 +514,12 @@ fn card(rows: Vec<(View<Action>, u16)>, s: &Style) -> (View<Action>, u16) {
     )
 }
 
-fn section(key: Key, title: &str, card: (View<Action>, u16), s: &Style) -> (View<Action>, u16) {
+pub(super) fn section(
+    key: Key,
+    title: &str,
+    card: (View<Action>, u16),
+    s: &Style,
+) -> (View<Action>, u16) {
     let height = TITLE_LINE + TITLE_GAP + card.1;
     (
         column([
@@ -567,7 +572,7 @@ fn setting(
     )
 }
 
-fn tinted(path: &'static str, ink: Rgb) -> &'static [u8] {
+pub(super) fn tinted(path: &'static str, ink: Rgb) -> &'static [u8] {
     use std::cell::RefCell;
     thread_local! {
         static ICONS: RefCell<Vec<(&'static str, Rgb, &'static [u8])>> = const { RefCell::new(Vec::new()) };

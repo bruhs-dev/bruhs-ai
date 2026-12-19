@@ -96,7 +96,7 @@ fn hex(Rgb(r, g, b): Rgb) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn switch_art(on: bool, track: Rgb, ring: Rgb, thumb: Rgb) -> &'static [u8] {
+pub(super) fn switch_art(on: bool, track: Rgb, ring: Rgb, thumb: Rgb) -> &'static [u8] {
     use std::cell::RefCell;
     type Art = ((bool, Rgb, Rgb, Rgb), &'static [u8]);
     thread_local! {

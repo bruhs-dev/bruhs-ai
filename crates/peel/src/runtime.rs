@@ -319,9 +319,14 @@ struct Owner {
 /// Cancellation returns an empty selection. No paths are read by Peel.
 pub type FileSelection = std::io::Result<Vec<std::path::PathBuf>>;
 
+/// Whether [`Context::pick_folder`] can show a chooser on this host.
+pub const FOLDER_PICKER: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+
 pub struct FilePrompt<A> {
     pub suggested_name: Option<&'static str>,
     pub title: &'static str,
+    /// Choose one folder instead of files.
+    pub folder: bool,
     owner: Weak<Owner>,
     respond: Box<dyn FnOnce(FileSelection) -> A + Send>,
 }
@@ -393,6 +398,46 @@ impl<A> Request<A> {
             action,
         })
     }
+}
+
+#[test]
+fn folder_prompts_ask_for_one_folder_and_share_the_single_chooser() {
+    struct Chooser(Vec<String>);
+    impl App for Chooser {
+        type Action = Option<String>;
+        fn view(&self) -> View<Option<String>> {
+            crate::label("chosen", self.0.join(","))
+        }
+        fn update(&mut self, action: Option<String>, cx: &mut Context<Option<String>>) {
+            match action {
+                Some(path) => self.0.push(path),
+                None => {
+                    let first = cx.pick_folder("Folder", |picked| {
+                        picked
+                            .ok()
+                            .and_then(|paths| paths.into_iter().next())
+                            .map(|path| path.display().to_string())
+                    });
+                    let second = cx.pick_folder("Again", |_| None);
+                    self.0.push(format!("{first}:{second}"));
+                }
+            }
+        }
+    }
+    let mut ui = Session::new(Chooser(Vec::new()), 100., 100.);
+    ui.dispatch(None);
+    let prompt = ui.take_file_prompt();
+    if !FOLDER_PICKER {
+        assert!(prompt.is_none());
+        assert_eq!(ui.model().0, ["false:false"]);
+        return;
+    }
+    assert_eq!(ui.model().0, ["true:false"]);
+    let prompt = prompt.unwrap();
+    assert!(prompt.folder);
+    assert_eq!(prompt.title, "Folder");
+    assert!(ui.complete(prompt.finish(Ok(vec!["/picked".into()])).unwrap()));
+    assert_eq!(ui.model().0[1], "/picked");
 }
 
 #[test]
@@ -518,6 +563,7 @@ impl<A> Context<A> {
         self.file_prompt = Some(FilePrompt {
             suggested_name: None,
             title,
+            folder: false,
             owner: Arc::downgrade(owner),
             respond: Box::new(respond),
         });
@@ -541,6 +587,23 @@ impl<A> Context<A> {
         }
         if let Some(prompt) = &mut self.file_prompt {
             prompt.suggested_name = Some(name);
+        }
+        true
+    }
+
+    /// Request one folder from a native chooser. Returns false on hosts
+    /// without one or when another dialog owns the window.
+    #[must_use]
+    pub fn pick_folder(
+        &mut self,
+        title: &'static str,
+        respond: impl FnOnce(FileSelection) -> A + Send + 'static,
+    ) -> bool {
+        if !FOLDER_PICKER || !self.pick_files(title, respond) {
+            return false;
+        }
+        if let Some(prompt) = &mut self.file_prompt {
+            prompt.folder = true;
         }
         true
     }

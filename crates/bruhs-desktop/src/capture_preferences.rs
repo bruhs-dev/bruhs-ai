@@ -20,6 +20,7 @@ pub struct Preferences {
     pub keybinding_schema: u8,
     pub snapshots: Option<snapshots::Preferences>,
     pub dictation_prefs: Option<DictationPreferences>,
+    pub project_start_folder: Option<String>,
     text_generation_model: Option<String>,
     project_defaults: BTreeMap<String, Project>,
 }
@@ -28,6 +29,8 @@ pub struct Preferences {
 pub struct Maintenance {
     #[serde(default)]
     pub retention_days: u16,
+    #[serde(default)]
+    pub auto_pull: bool,
 }
 
 #[derive(Deserialize)]
@@ -111,6 +114,23 @@ mod tests {
         assert_eq!(prefs.text_model(Some("inherited"), model), "local");
         assert_eq!(prefs.text_model(None, model), "local");
         assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn capture_preferences_read_the_code_settings_peel_imports() {
+        let prefs: Preferences = serde_json::from_value(serde_json::json!({
+            "project_start_folder": "~/src",
+            "maintenance": {"retention_days": 30, "auto_pull": true, "fetch_seconds": 600}
+        }))
+        .unwrap();
+        assert_eq!(prefs.project_start_folder.as_deref(), Some("~/src"));
+        let maintenance = prefs.maintenance.unwrap();
+        assert!(maintenance.auto_pull);
+        assert_eq!(maintenance.retention_days, 30);
+        let prefs: Preferences =
+            serde_json::from_value(serde_json::json!({"maintenance": {}})).unwrap();
+        assert!(prefs.project_start_folder.is_none());
+        assert!(!prefs.maintenance.unwrap().auto_pull);
     }
 
     #[test]

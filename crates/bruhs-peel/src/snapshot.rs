@@ -52,6 +52,8 @@ struct Workspace {
     #[serde(default)]
     thread_notifications: Option<serde_json::Value>,
     dictation_prefs: Option<serde_json::Value>,
+    project_start_folder: Option<String>,
+    maintenance: Option<serde_json::Value>,
     #[serde(default)]
     hidden_inline_thread_details: std::collections::BTreeSet<String>,
     #[serde(default)]
@@ -779,18 +781,21 @@ fn open_snapshot_model(path: &Path) -> io::Result<Sidebar> {
 }
 
 /// [`open_snapshot_with_voice`] with a runtime host whose first check has
-/// finished and a Workbench host for the task panel.
+/// finished, a Workbench host for the task panel and a host behind
+/// Settings, Code.
 #[cfg(feature = "test-support")]
 pub fn open_snapshot_with_runtimes(
     path: &Path,
     devices: impl crate::chat::VoiceDevices + 'static,
     host: impl crate::chat::RuntimeHost + 'static,
     workbench: impl crate::chat::WorkbenchHost + 'static,
+    code: impl crate::chat::CodeHost + 'static,
 ) -> io::Result<impl App> {
     let mut model = open_snapshot_model(path)?;
     model.dock.voice.attach(None, Some(Arc::new(devices)));
     model.dock.runtimes.seed(Arc::new(host));
     model.dock.board.handoff.host = Some(Arc::new(workbench));
+    model.dock.code.host = Some(Arc::new(code));
     Ok(model)
 }
 
@@ -827,6 +832,8 @@ pub(super) fn decode_with_metadata(
         chat_width,
         thread_notifications,
         dictation_prefs,
+        project_start_folder,
+        maintenance,
         health_interval,
         hidden_inline_thread_details,
         desktop_task_links,
@@ -1001,6 +1008,13 @@ pub(super) fn decode_with_metadata(
     if let Some(seconds) = health_interval {
         sidebar.dock.runtimes.set_interval(seconds);
     }
+    sidebar.dock.code.prefs = crate::chat::CodePreferences::from_desktop(
+        project_start_folder.as_deref(),
+        maintenance
+            .as_ref()
+            .and_then(|m| m.get("auto_pull"))
+            .and_then(serde_json::Value::as_bool),
+    );
     sidebar.layout.hidden = hidden_inline_thread_details
         .into_iter()
         .filter(|id| sidebar.threads.contains_key(id))
