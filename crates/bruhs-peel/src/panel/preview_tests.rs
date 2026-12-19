@@ -483,3 +483,69 @@ fn panel_preview_narrow_overlay_keeps_controls_visible_and_restores_draft_focus(
     assert!(ui.dialog_bounds().is_none());
     assert!(ui.node("draft").is_some());
 }
+
+#[test]
+fn panel_files_rejects_a_project_listing_after_switching_to_its_worktree() {
+    struct Files;
+    impl Backend for Files {
+        fn read(&self, root: &str, request: Read) -> Result<Page, String> {
+            assert_eq!(root, "/project");
+            assert!(matches!(request, Read::Folder(path) if path.is_empty()));
+            Ok(Page::Folder(vec![Entry {
+                name: "main.rs".into(),
+                path: "main.rs".into(),
+                directory: false,
+            }]))
+        }
+
+        fn tasks(&self, _: Option<u64>) -> Pin<Box<dyn Future<Output = Snapshot>>> {
+            unreachable!()
+        }
+
+        fn stop(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+
+        fn dismiss(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    let mut app = crate::chat::build(
+        "Project".into(),
+        Some("/project".into()),
+        "codex/test".into(),
+        Box::new(|_| unreachable!()),
+    );
+    app.panel.service = Some(Arc::new(Files));
+    let thread = app.threads.get_mut(&app.current).unwrap();
+    thread
+        .reply
+        .place_on("/worktree".into(), Some("feature".into()));
+    let key = thread.key;
+    let mut ui = Session::new(app, 1280., 740.);
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    ui.dispatch(Action::Panel(Event::Open(Tool::Files)));
+    let listing = ui
+        .take_requests()
+        .into_iter()
+        .find(|job| job.key() == Some(READ))
+        .unwrap()
+        .run()
+        .unwrap();
+    assert!(ui.input("threads", Input::Open(key)));
+    assert!(
+        !ui.complete(listing),
+        "the project file listing crossed into an isolated worktree"
+    );
+    assert!(ui.node("panel-files-list").is_none());
+    let read = ui
+        .take_requests()
+        .into_iter()
+        .find(|job| job.key() == Some(READ))
+        .unwrap();
+    assert!(ui.complete(read.run().unwrap()));
+    assert!(ui.node("panel-error").is_some());
+}

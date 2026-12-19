@@ -446,7 +446,7 @@ impl Panel {
         let (title, command) = if n == 1 {
             ("Open", Command::Open(self.rows.items()[0].id))
         } else {
-            ("Open…", Command::Files)
+            ("Open…", Command::Files(self.rows.items()[0].id))
         };
         let open = panel_button("panel-open-editor", title, Event::Editor(command))
             .height(24)

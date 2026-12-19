@@ -1,4 +1,7 @@
+#[cfg(test)]
+mod tests;
 use super::{Action, Backend, Context, Event, Page, Panel, Read, Sidebar, Tool, READ};
+use crate::chat::{WorkspaceTrustHost, WorktreeHost};
 use bruhs_models::logic::attachments::{upload_label, UploadedFile};
 use std::{
     path::{Component, Path},
@@ -43,6 +46,53 @@ impl Attachment {
     }
 }
 
+pub(super) struct Checkout {
+    project: String,
+    root: String,
+    trust: Option<Arc<dyn WorkspaceTrustHost>>,
+    worktrees: Option<Arc<dyn WorktreeHost>>,
+}
+
+impl Checkout {
+    pub(super) fn file_root(&self) -> Result<&str, String> {
+        if self.root == self.project {
+            return Ok(&self.root);
+        }
+        self.trusted_root()
+    }
+
+    fn trusted_root(&self) -> Result<&str, String> {
+        if !Path::new(&self.root).is_absolute()
+            || !Path::new(&self.project).is_absolute()
+            || !local_path(&self.root)
+            || !local_path(&self.project)
+        {
+            return Err("Invalid project file path.".into());
+        }
+        let trust = self
+            .trust
+            .as_ref()
+            .ok_or("Workspace trust is unavailable.")?;
+        let trusted = |path: &str| {
+            let status = trust.inspect(Path::new(path));
+            status.trusted && status.path == path
+        };
+        if !trusted(&self.project) {
+            return Err("Trust the project folder to open its files.".into());
+        }
+        if self.project != self.root {
+            if !trusted(&self.root) {
+                return Err("Trust the worktree folder to open its files.".into());
+            }
+            self.worktrees
+                .as_ref()
+                .ok_or("Cannot verify this worktree.")?
+                .reuse(Path::new(&self.project), Path::new(&self.root))?;
+        }
+        Ok(&self.root)
+    }
+}
+
 impl Sidebar {
     pub(super) fn open_attachment(&mut self, link: Arc<Attachment>, cx: &mut Context<Action>) {
         if self.live.is_none()
@@ -69,6 +119,49 @@ impl Sidebar {
                 self.panel.active = Tool::Launcher;
             }
         }
+        self.reconcile_panel_checkout(cx);
+    }
+
+    pub(super) fn file_checkout(&self) -> Result<Checkout, String> {
+        let thread = &self.threads[&self.current];
+        let project = thread
+            .project
+            .and_then(|i| self.projects.get(i))
+            .ok_or("Open a project thread to open this file.")?;
+        let root = thread.reply.project_path();
+        let matches_checkout = match thread.reply.place().worktree.as_deref() {
+            Some(worktree) => root == worktree && root != project.path,
+            None => root == project.path,
+        };
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.missing_project(thread))
+            || root != self.panel.checkout
+            || thread.reply.settings_path() != project.path
+            || !matches_checkout
+        {
+            return Err("The project checkout changed or is unavailable.".into());
+        }
+        Ok(Checkout {
+            project: project.path.clone(),
+            root: root.to_owned(),
+            trust: self.trust.host.clone(),
+            worktrees: self.live.as_ref().and_then(|live| live.places.host.clone()),
+        })
+    }
+
+    pub(super) fn read_project_file(
+        &self,
+        request: Read,
+        service: Arc<dyn Backend>,
+        cx: &mut Context<Action>,
+    ) {
+        let checkout = self.file_checkout();
+        cx.latest(READ, move || {
+            let result = checkout.and_then(|checkout| service.read(checkout.file_root()?, request));
+            Action::Panel(Event::Loaded(Arc::new(result)))
+        });
     }
 
     pub(super) fn read_attachment(
@@ -81,29 +174,11 @@ impl Sidebar {
             self.panel.error = Some("That attachment is no longer available.".into());
             return;
         };
-        let thread = &self.threads[&self.current];
-        let project = thread
-            .project
-            .and_then(|i| self.projects.get(i))
-            .filter(|project| {
-                !live.missing_project(thread)
-                    && !link.root.is_empty()
-                    && (project.path == link.root
-                        || thread.reply.place().worktree.as_ref() == Some(&link.root))
-            })
-            .map(|project| project.path.clone());
+        let checkout = self.file_checkout();
         let store = live.store.clone();
-        let trust = self.trust.host.clone();
-        let worktrees = live.places.host.clone();
         self.panel.busy = true;
         cx.latest(READ, move || {
-            let result = link.read(
-                service.as_ref(),
-                store.as_ref(),
-                project.as_deref(),
-                trust.as_deref(),
-                worktrees.as_deref(),
-            );
+            let result = link.read(service.as_ref(), store.as_ref(), checkout);
             Action::Panel(Event::Loaded(Arc::new(result)))
         });
     }
@@ -114,9 +189,7 @@ impl Attachment {
         &self,
         service: &dyn Backend,
         store: Option<&crate::chat::FileStore>,
-        project: Option<&str>,
-        trust: Option<&dyn crate::chat::WorkspaceTrustHost>,
-        worktrees: Option<&dyn crate::chat::WorktreeHost>,
+        checkout: Result<Checkout, String>,
     ) -> Result<Page, String> {
         let file = &self.file;
         if !local_path(&file.path) || upload_label(&file.name) != file.name {
@@ -126,7 +199,7 @@ impl Attachment {
         if path.is_absolute() && store.is_some_and(|store| store.accepts(file)) {
             return service.read("", Read::Upload(file.path.clone()));
         }
-        let project = project.ok_or("This file is not a Bruhs upload.")?;
+        let checkout = checkout?;
         let root = Path::new(&self.root);
         let relative = if path.is_absolute() {
             path.strip_prefix(root)
@@ -134,31 +207,14 @@ impl Attachment {
         } else {
             path
         };
-        if !root.is_absolute()
-            || !Path::new(project).is_absolute()
-            || !local_path(&self.root)
-            || !local_path(project)
-            || !relative
-                .components()
-                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        if !relative
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
         {
             return Err("Invalid project file path.".into());
         }
-        let trust = trust.ok_or("Workspace trust is unavailable.")?;
-        let trusted = |path: &str| {
-            let status = trust.inspect(Path::new(path));
-            status.trusted && status.path == path
-        };
-        if !trusted(&self.root) || (project != self.root && !trusted(project)) {
-            return Err("Trust this folder to preview project attachments.".into());
-        }
-        if project != self.root {
-            worktrees
-                .ok_or("Cannot verify this worktree.")?
-                .reuse(Path::new(project), root)?;
-        }
         service.read(
-            &self.root,
+            checkout.trusted_root()?,
             Read::File(relative.to_str().ok_or("Invalid file name.")?.into()),
         )
     }

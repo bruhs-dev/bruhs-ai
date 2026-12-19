@@ -29,7 +29,6 @@ impl Panel {
     pub(super) fn read_turn(
         &mut self,
         history: &crate::snapshot::History,
-        root: Option<&str>,
         cx: &mut Context<Action>,
     ) -> bool {
         let turns = history.changes();
@@ -46,6 +45,7 @@ impl Panel {
             return false;
         };
         self.review.label.clone_from(&turn.label);
+        let root = self.root.map(|_| self.checkout.as_str());
         let key = Patch::scope(root.unwrap_or_default(), Some(history.change_prompt(turn)));
         let source = history.change_source(turn.message);
         let root = root.map(str::to_owned);

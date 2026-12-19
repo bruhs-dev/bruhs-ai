@@ -8,7 +8,7 @@ type Target = &'static EditorDefinition;
 
 #[derive(Clone)]
 pub(crate) enum Command {
-    Files,
+    Files(u64),
     Open(u64),
     OpenWith(u64),
     Found(u64, Vec<Target>),
@@ -31,7 +31,7 @@ struct Picker {
 pub(super) struct Editor {
     picker: Option<Picker>,
     files: bool,
-    launching: Option<u64>,
+    launching: Option<(u64, Arc<()>)>,
     pub(super) status: Option<String>,
 }
 
@@ -91,8 +91,14 @@ impl Sidebar {
         cx: &mut Context<Action>,
     ) {
         let p = &mut self.panel;
+        if p.editor.launching.is_some() && !matches!(command, Command::Finished(..)) {
+            return;
+        }
         let (file, editor) = match command {
-            Command::Files => {
+            Command::Files(first) => {
+                if p.changes.target(first).is_none() {
+                    return;
+                }
                 p.editor.clear(cx);
                 p.editor.files = true;
                 cx.focus("panel-editor-choices");
@@ -139,14 +145,19 @@ impl Sidebar {
                 return;
             }
             Command::Finished(file, id, result) => {
-                let remember = result.is_ok() && p.editor_id.as_ref() != Some(&id);
-                if p.editor.launching == Some(file) {
-                    p.editor.launching = None;
-                    p.editor.status = Some(match result {
-                        Ok(label) => format!("Opened in {label}"),
-                        Err(error) => format!("Open in editor failed: {error}"),
-                    });
+                if p.editor
+                    .launching
+                    .as_ref()
+                    .is_none_or(|(pending, _)| *pending != file)
+                {
+                    return;
                 }
+                p.editor.launching = None;
+                let remember = result.is_ok() && p.editor_id.as_ref() != Some(&id);
+                p.editor.status = Some(match result {
+                    Ok(label) => format!("Opened in {label}"),
+                    Err(error) => format!("Open in editor failed: {error}"),
+                });
                 if remember {
                     p.editor_id = Some(id);
                     self.schedule_checkpoint(cx, false);
@@ -161,22 +172,31 @@ impl Sidebar {
             cx.focus("panel-review");
         }
         p.editor.clear(cx);
-        let Some(project) = p.root else {
+        if p.root.is_none() {
             p.editor.status = Some("Open a project thread to open this file.".into());
             return;
-        };
+        }
         let Some(id) = editor else {
             p.editor.status = Some("Finding editors…".into());
             cx.latest(JOB, move || action(Command::Found(file, service.editors())));
             return;
         };
-        let root = self.projects[project].path.clone();
         let path = path.to_owned();
+        let checkout = self.file_checkout();
+        let owner = Arc::new(());
+        let pending = Arc::downgrade(&owner);
+        let p = &mut self.panel;
         if cx.submit(JOB, move || {
-            let result = service.open_editor(&root, &path, line, &id);
+            let result = checkout.and_then(|checkout| {
+                let selected = || pending.upgrade().ok_or("The file is no longer selected.");
+                selected()?;
+                let root = checkout.file_root()?;
+                selected()?;
+                service.open_editor(root, &path, line, &id)
+            });
             action(Command::Finished(file, id, result))
         }) {
-            p.editor.launching = Some(file);
+            p.editor.launching = Some((file, owner));
             p.editor.status = Some("Opening…".into());
         } else {
             p.editor.status = Some("An editor is already opening.".into());

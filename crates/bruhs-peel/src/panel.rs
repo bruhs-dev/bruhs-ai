@@ -161,6 +161,7 @@ pub(super) struct Panel {
     preview: preview::State,
     tabs: Vec<Tool>,
     root: Option<usize>,
+    checkout: String,
     directory: String,
     file: Option<OpenFile>,
     image: Option<Image>,
@@ -565,12 +566,6 @@ fn source_range(body: &str, first: u32, last: u32) -> Option<std::ops::Range<usi
     (start < end).then_some(start..end)
 }
 
-fn diff_root<'a>(reply: &'a crate::snapshot::History, project: &'a str) -> &'a str {
-    Some(reply.project_path())
-        .filter(|path| !path.is_empty())
-        .unwrap_or(project)
-}
-
 impl Sidebar {
     pub(super) fn preview_file(
         &mut self,
@@ -587,14 +582,23 @@ impl Sidebar {
     pub(super) fn panel_project_changed(&mut self, cx: &mut Context<Action>) {
         self.refresh_placement(cx);
         self.discard_stale_attachment(cx);
+    }
+
+    fn reconcile_panel_checkout(&mut self, cx: &mut Context<Action>) {
         let thread = &self.threads[&self.current];
         let root = thread.project;
+        let checkout = match (root, thread.reply.project_path()) {
+            (None, _) => "",
+            (Some(i), "") => self.projects[i].path.as_str(),
+            (Some(_), path) => path,
+        };
         let p = &mut self.panel;
         let switched = p.review.thread != Some(thread.key);
-        if switched || p.root != root {
+        let changed = p.root != root || p.checkout != checkout;
+        if switched || changed {
             p.review = diff::Review::for_thread(thread.key);
         }
-        if p.root == root {
+        if !changed {
             if switched && p.open && p.active == Tool::Diff {
                 self.read_panel(cx);
             }
@@ -603,11 +607,15 @@ impl Sidebar {
         p.changes.clear_folds();
         p.changes.clear(false);
         p.root = root;
+        checkout.clone_into(&mut p.checkout);
         p.directory.clear();
         p.file = None;
         p.tabs.retain(|tool| *tool != Tool::File);
         if p.active == Tool::File {
             p.active = Tool::Files;
+            if !p.tabs.contains(&Tool::Files) {
+                p.tabs.push(Tool::Files);
+            }
         }
         if p.open && matches!(p.active, Tool::Files | Tool::Diff) {
             self.read_panel(cx);
@@ -633,8 +641,7 @@ impl Sidebar {
             },
             Tool::Diff => {
                 let reply = &self.threads[&self.current].reply;
-                let root = p.root.map(|i| diff_root(reply, &self.projects[i].path));
-                if p.read_turn(reply, root, cx) {
+                if p.read_turn(reply, cx) {
                     return;
                 }
                 Read::Diff {
@@ -643,7 +650,7 @@ impl Sidebar {
             }
             _ => return,
         };
-        let Some(index) = p.root else {
+        if p.root.is_none() {
             p.error = Some(
                 if p.active == Tool::Diff {
                     "Open a project thread to see its working tree."
@@ -653,16 +660,12 @@ impl Sidebar {
                 .into(),
             );
             return;
-        };
-        let path = match p.active {
-            Tool::Diff => diff_root(
-                &self.threads[&self.current].reply,
-                &self.projects[index].path,
-            )
-            .to_owned(),
-            _ => self.projects[index].path.clone(),
-        };
+        }
         p.busy = true;
+        if p.active != Tool::Diff {
+            return self.read_project_file(request, service, cx);
+        }
+        let path = p.checkout.clone();
         cx.latest(READ, move || {
             let result = service.read(&path, request);
             if let Ok(Page::Diff {
