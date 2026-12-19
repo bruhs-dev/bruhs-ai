@@ -782,8 +782,16 @@ fn panel_turn_diff_keeps_selected_code_when_edit_finishes_and_adds_a_card() {
         );
         let link = file_action(&ui, "Open diff for src/🍊.rs").expect("file link");
         if finishing {
-            assert_eq!(next.appended_since(&old), Some(old.byte_len()));
-            assert_eq!(Some(link), previous_link);
+            assert_eq!(next.appended_since(&old), None);
+            let live = old.text();
+            let done = next.text();
+            assert!(live.find("Tail continues").unwrap() < live.find("Edited").unwrap());
+            assert!(done.find("Edited").unwrap() < done.find("Before 🍊").unwrap());
+            assert_eq!(
+                Some(link),
+                previous_link,
+                "completion replaced the live diff link"
+            );
         }
         previous_link = Some(link);
         range = expected;

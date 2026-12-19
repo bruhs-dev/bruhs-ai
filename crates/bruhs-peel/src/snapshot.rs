@@ -242,7 +242,8 @@ impl StoredMessage {
 #[derive(Default)]
 pub(super) struct History {
     changes: OnceCell<Vec<changes::Change>>,
-    actions: OnceCell<std::rc::Rc<[peel::TextAction<super::Action>]>>,
+    actions: OnceCell<changes::Links>,
+    closing_links: std::cell::Cell<Option<changes::Links>>,
     document: peel::DocumentId,
     root: Option<String>,
     branch: Option<String>,

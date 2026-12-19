@@ -56,6 +56,7 @@ impl History {
         self.text.take();
         self.stream.take();
         self.actions.take();
+        self.closing_links.take();
     }
 
     pub(crate) fn retry_prompt(&self, title: &str, prompt: &str) -> Option<String> {
@@ -283,7 +284,9 @@ impl History {
                 self.close_turn(buffer);
             }
         } else {
+            let links = self.actions.take();
             self.invalidate();
+            self.closing_links.set(links);
         }
     }
 }

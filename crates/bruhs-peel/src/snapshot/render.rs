@@ -442,6 +442,9 @@ impl History {
                 });
             }
             let snapshot = buffer.snapshot();
+            if let Some(previous) = self.closing_links.take() {
+                changes::retain_review_links(&previous, &mut actions);
+            }
             let _ = self.actions.set(actions.into());
             self.reveals.replace(reveals.into());
             self.starts.replace(starts);

@@ -4,6 +4,30 @@ use bruhs_ui::diff::{changed_file_count, changed_files, turn_label, ChangedFile,
 use peel::{Rgb, TextAction, TextBuffer};
 use std::{cell::OnceCell, rc::Rc, sync::Arc};
 
+pub(super) type Links = Rc<[TextAction<Action>]>;
+
+pub(super) fn retain_review_links(
+    previous: &[TextAction<Action>],
+    next: &mut [TextAction<Action>],
+) {
+    fn target(link: &TextAction<Action>) -> Option<(u64, usize, &str)> {
+        match link.action {
+            Action::Panel(Event::OpenDiff(thread, message)) => Some((thread, message, &link.name)),
+            _ => None,
+        }
+    }
+
+    let old = previous.iter().filter(|link| target(link).is_some());
+    let new = next.iter_mut().filter(|link| target(link).is_some());
+    for (before, after) in old.zip(new) {
+        if target(before) == target(after) {
+            let mut retained = before.clone();
+            retained.utf16 = after.utf16.clone();
+            *after = retained;
+        }
+    }
+}
+
 pub(crate) struct Change {
     pub message: usize,
     prompt: Option<usize>,
