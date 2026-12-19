@@ -82,15 +82,16 @@ fn global_bytes(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Vec<u8
         return None;
     }
     // SAFETY: The open clipboard owns this global memory. The read is bounded
-    // by its size and copied before unlocking it.
+    // by its size and copied before unlocking it, and every successful lock
+    // is unlocked.
     unsafe {
         let len = GlobalSize(handle);
         let data = GlobalLock(handle).cast::<u8>();
-        if data.is_null() || len == 0 {
+        if data.is_null() {
             return None;
         }
-        let bytes = std::slice::from_raw_parts(data, len).to_vec();
+        let bytes = (len > 0).then(|| std::slice::from_raw_parts(data, len).to_vec());
         GlobalUnlock(handle);
-        Some(bytes)
+        bytes
     }
 }

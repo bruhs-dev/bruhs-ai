@@ -93,6 +93,31 @@ fn picking_a_branch_switches_the_checkout_and_reads_it_again() {
 }
 
 #[test]
+fn a_branch_picked_during_a_switch_runs_after_it() {
+    let (mut ui, _, _, git) = with_git(None);
+    assert!(ui.input(strip::BRANCH, Input::Activate));
+    assert!(ui.input(branches::MENU, Input::Open(1)));
+    assert!(ui.input(strip::BRANCH, Input::Activate));
+    assert!(ui.input(branches::MENU, Input::Open(1)));
+    assert!(ui.input(strip::BRANCH, Input::Activate));
+    assert!(ui.input(branches::MENU, Input::Open(0)));
+    run(&mut ui, "git-switch");
+    run(&mut ui, "git-switch");
+    let switched: Vec<_> = git
+        .switched
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, branch)| branch.clone())
+        .collect();
+    assert_eq!(switched, ["release", "main"], "the latest pick wins");
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|request| request.key() != Some("git-switch")));
+}
+
+#[test]
 fn escape_and_the_shortcut_close_the_branch_menu() {
     let (mut ui, _, _, _) = with_git(None);
     let shortcut = peel::Shortcut::character('g', true, false);

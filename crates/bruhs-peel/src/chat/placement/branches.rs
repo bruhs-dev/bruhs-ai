@@ -55,6 +55,7 @@ pub(crate) struct State {
     info: HashMap<String, GitSummary>,
     menu: Option<u64>,
     base: Option<(String, String)>,
+    pending: Option<(PathBuf, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +96,22 @@ impl State {
 
     pub(crate) fn open(&self, key: u64) -> bool {
         self.menu == Some(key)
+    }
+
+    fn switch(&mut self, dir: PathBuf, branch: String, cx: &mut Context<Action>) {
+        let Some(host) = self.host.clone() else {
+            return;
+        };
+        let pick = (dir.clone(), branch.clone());
+        let started = cx.submit(SWITCH, move || {
+            let _outcome = host.switch_branch(&dir, &branch);
+            Action::Placement(PlaceEvent::Branch(Event::Switched(
+                dir.to_string_lossy().into_owned(),
+            )))
+        });
+        if !started {
+            self.pending = Some(pick);
+        }
     }
 }
 
@@ -269,20 +286,15 @@ impl Sidebar {
                     }
                     WorkspaceChoice::PreviousWorktree if !started => {}
                     _ => {
-                        let Some(host) = places.git.host.clone() else {
-                            return;
-                        };
                         let dir = PathBuf::from(thread.reply.project_path());
-                        let _started = cx.submit(SWITCH, move || {
-                            let _outcome = host.switch_branch(&dir, &branch);
-                            Action::Placement(PlaceEvent::Branch(Event::Switched(
-                                dir.to_string_lossy().into_owned(),
-                            )))
-                        });
+                        places.git.switch(dir, branch, cx);
                     }
                 }
             }
             Event::Switched(dir) => {
+                if let Some((dir, branch)) = places.git.pending.take() {
+                    places.git.switch(dir, branch, cx);
+                }
                 if thread.reply.project_path() == dir {
                     self.refresh_git(cx);
                 }

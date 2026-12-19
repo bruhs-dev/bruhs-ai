@@ -102,7 +102,12 @@ impl Sidebar {
             return;
         };
         let sent = state.steer.sent.take();
-        let Err(error) = outcome else { return };
+        let Err(error) = outcome else {
+            for file in sent.iter().flat_map(|sent| &sent.files) {
+                live.pasted_text.remove(&file.path);
+            }
+            return;
+        };
         state.steer.error = Some(error);
         let Some(thread) = self.threads.get_mut(&id) else {
             return;

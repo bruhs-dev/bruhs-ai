@@ -23,6 +23,11 @@ impl Turn for Steering {
 }
 
 fn claude(outcome: Result<(), String>, steer_first: bool) -> (Session<Sidebar>, Log, Steered) {
+    let (model, log, steered) = steering(outcome, steer_first);
+    (Session::new(model, 1280., 740.), log, steered)
+}
+
+fn steering(outcome: Result<(), String>, steer_first: bool) -> (Sidebar, Log, Steered) {
     let log = Log::default();
     let steered = Steered::default();
     let (calls, prompts) = (log.clone(), steered.clone());
@@ -46,7 +51,7 @@ fn claude(outcome: Result<(), String>, steer_first: bool) -> (Session<Sidebar>, 
         }),
     );
     model.live.as_mut().unwrap().follow_up_steer = steer_first;
-    (Session::new(model, 1280., 740.), log, steered)
+    (model, log, steered)
 }
 
 const COMMAND_ENTER: Shortcut = Shortcut {
@@ -98,6 +103,35 @@ fn command_enter_steers_a_running_claude_turn_above_its_reply() {
         shown(&ui).contains("also add tests 🍊"),
         "the steer stays in the transcript"
     );
+}
+
+#[test]
+fn a_delivered_steer_forgets_its_pasted_text_files() {
+    let (mut model, _log, steered) = steering(Ok(()), false);
+    model.live.as_mut().unwrap().store = Some(test_store());
+    let mut ui = Session::new(model, 1280., 740.);
+    send(&mut ui, "build it");
+    let large = "x".repeat(bruhs_models::logic::composer_text::LARGE_PASTE_BYTES);
+    ui.set_clipboard_reader(move || Some(large.clone()));
+    assert!(ui.input("draft", Input::Edit("see".into())));
+    let pasted = ui.press_shortcut(
+        Shortcut::character('v', false, false),
+        Some("draft"),
+        9,
+        false,
+        |_| Some(("see".into(), 3..3)),
+    );
+    assert!(pasted);
+    while let Some(job) = work(&mut ui).pop() {
+        assert!(ui.complete(job.run().unwrap()));
+    }
+    let count = |ui: &Session<Sidebar>| ui.model().live.as_ref().unwrap().pasted_text.len();
+    assert_eq!(count(&ui), 1);
+    assert!(ui.shortcut(COMMAND_ENTER, Some("draft")));
+    assert!(steered.borrow()[0].contains("Read these text files"));
+    assert_eq!(count(&ui), 1, "kept until the steer is delivered");
+    deliver(&mut ui);
+    assert_eq!(count(&ui), 0);
 }
 
 #[test]

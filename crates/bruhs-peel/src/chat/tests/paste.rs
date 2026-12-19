@@ -61,6 +61,28 @@ fn a_large_paste_becomes_a_text_attachment_unless_pasted_plain() {
     assert_eq!(draft(&ui), large, "Shift pastes inline");
 }
 
+fn pasted(ui: &Session<Sidebar>) -> usize {
+    ui.model().live.as_ref().unwrap().pasted_text.len()
+}
+
+#[test]
+fn pasted_text_files_are_forgotten_once_sent_or_removed() {
+    let large = "x".repeat(LARGE_PASTE_BYTES);
+    let mut ui = Session::new(test_model(Some(test_store())).0, 1280., 740.);
+    ui.set_clipboard_reader(move || Some(large.clone()));
+    assert!(ui.input("draft", Input::Edit("see".into())));
+    assert!(paste(&mut ui, false, "see", 3..3));
+    upload_all(&mut ui);
+    assert_eq!(pasted(&ui), 1);
+    assert!(ui.input("remove-file", Input::Activate));
+    assert_eq!(pasted(&ui), 0, "a removed paste is forgotten");
+    assert!(paste(&mut ui, false, "see", 3..3));
+    upload_all(&mut ui);
+    assert_eq!(pasted(&ui), 1);
+    assert!(ui.input("send", Input::Activate));
+    assert_eq!(pasted(&ui), 0, "a sent paste is forgotten");
+}
+
 #[test]
 fn copied_files_and_images_attach_instead_of_their_text() {
     let dir = bruhs_os::temp::tempdir().unwrap();

@@ -515,6 +515,9 @@ impl Sidebar {
                 };
                 match event {
                     FileEvent::Remove(id) if id == item.binding => {
+                        if let Phase::Finished(Outcome::Ready(file, _)) = &item.phase {
+                            live.pasted_text.remove(&file.path);
+                        }
                         files.items.remove(files.index);
                         files.index = files.index.min(files.items.len().saturating_sub(1));
                         files.notice = None;

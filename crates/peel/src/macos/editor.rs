@@ -360,12 +360,12 @@ impl Editor {
     }
 
     pub fn pass_file_drops(&self, pass: bool) {
-        if self.passes_drops.replace(pass) == pass {
-            return;
-        }
+        let passed = self.passes_drops.replace(pass);
         if pass {
-            self.view.unregisterDraggedTypes();
-        } else {
+            if self.view.registeredDraggedTypes().count() > 0 {
+                self.view.unregisterDraggedTypes();
+            }
+        } else if passed {
             self.view.updateDragTypeRegistration();
         }
     }

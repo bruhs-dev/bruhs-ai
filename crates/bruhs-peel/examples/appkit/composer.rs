@@ -1,7 +1,7 @@
 use super::mac::{draft, save_view, schedule_driver, test_window};
 use bruhs_models::num::ToIntSaturating;
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
-use objc2_app_kit::NSWindow;
+use objc2_app_kit::{NSTextInputClient, NSWindow};
 use std::path::PathBuf;
 
 fn later(run: impl FnOnce() + Send + 'static) {
@@ -92,6 +92,8 @@ fn rest(directory: PathBuf) {
             .any(|kind| kind.to_string() == "public.file-url"),
         "the window accepts dropped files"
     );
+    editor.setEditable(false);
+    editor.setEditable(true);
     assert!(window.makeFirstResponder(None));
     later(move || {
         let window = test_window();
@@ -114,8 +116,24 @@ fn focused(directory: PathBuf, area: Area, before: Vec<[u8; 3]>) {
     later(move || {
         let left = changed(&before, &pixels(&test_window(), area));
         assert!(left < 40, "losing focus clears the ring ({left} pixels)");
-        println!("AppKit composer focus and drops passed: {ring} ring pixels");
-        std::process::exit(0);
+        let editor = draft(&test_window());
+        let end = editor.string().length();
+        // SAFETY: The range is the empty end of this plain-text draft, on the main thread.
+        unsafe {
+            editor.insertText_replacementRange(
+                &objc2_foundation::NSString::from_str("a"),
+                objc2_foundation::NSRange::new(end, 0),
+            );
+        }
+        later(move || {
+            assert_eq!(
+                draft(&test_window()).registeredDraggedTypes().count(),
+                0,
+                "the draft gives file drops back after AppKit registers them again"
+            );
+            println!("AppKit composer focus and drops passed: {ring} ring pixels");
+            std::process::exit(0);
+        });
     });
 }
 

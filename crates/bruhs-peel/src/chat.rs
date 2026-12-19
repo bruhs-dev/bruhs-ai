@@ -693,6 +693,9 @@ impl Live {
         cx: &mut Context<Action>,
     ) {
         let prompt = composer::turn_prompt(&visible, &files, &self.pasted_text);
+        for file in &files {
+            self.pasted_text.remove(&file.path);
+        }
         self.context.sent(thread.key);
         let permission_mode = self.turn_access(thread);
         let role = self.turn_role(thread);
