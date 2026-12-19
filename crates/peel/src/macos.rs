@@ -365,7 +365,7 @@ define_class!(
 
         #[unsafe(method(drawBackgroundInClipRect:))]
         fn draw_background(&self, clip: NSRect) {
-            // SAFETY: NSTableView paints its own background first.
+            // SAFETY: Forwards the same clip rect to NSTableView's own drawBackgroundInClipRect: on the main thread.
             unsafe { let _: () = msg_send![super(self), drawBackgroundInClipRect: clip]; }
             paint_fills(&self.ivars().ivars().header_fills.borrow(), None);
         }

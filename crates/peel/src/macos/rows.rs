@@ -823,12 +823,12 @@ impl Target {
                     });
                     if action.caption {
                         button.setImagePosition(NSCellImagePosition::ImageLeading);
-                        button.setAttributedTitle(&caption(command.label, style.caption, &ink));
+                        button.setAttributedTitle(&caption(&command.label, style.caption, &ink));
                         button.setToolTip(None);
                     } else {
                         button.setTitle(&NSString::new());
                         button.setImagePosition(NSCellImagePosition::ImageOnly);
-                        button.setToolTip(Some(&NSString::from_str(command.label)));
+                        button.setToolTip(Some(&NSString::from_str(&command.label)));
                     }
                     button.setContentTintColor(Some(&ink));
                     button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
@@ -1451,11 +1451,11 @@ mod tests {
         };
         let snooze = crate::RowCommand {
             key: "snooze",
-            label: "Snooze",
+            label: "Snooze".into(),
         };
         let settle = crate::RowCommand {
             key: "settle",
-            label: "Settle",
+            label: "Settle".into(),
         };
         let quick = [(action("snooze"), &snooze), (action("settle"), &settle)];
         let held = Reveal::Action("snooze");

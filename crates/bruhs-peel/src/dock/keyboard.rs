@@ -58,6 +58,7 @@ const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const FILE_LABEL: &str = "Open keybindings.json";
 const FILE_RELOAD: Key = "keyboard-file-reload";
 const FILE_RELOAD_LABEL: &str = "Load from disk";
+const CONFLICT_GAP: u16 = 4;
 const CONFLICT: &str = "Keybindings changed on disk. Load the file to resolve the conflict.";
 const FIELD_HEIGHT: u16 = 32;
 const TOOL_GAP: u16 = 8;
@@ -1411,27 +1412,32 @@ impl Sidebar {
         let mut above = TOOLBAR_HEIGHT;
         let sync = &self.dock.keymap_sync;
         if sync.conflict {
-            above += TOOL_GAP + TOOLBAR_HEIGHT;
+            let height = LABEL_LINE + CONFLICT_GAP + TOOLBAR_HEIGHT;
+            above += TOOL_GAP + height;
             parts.push(
-                row([
+                column([
                     label("keyboard-file-conflict", CONFLICT)
                         .control_style(ControlStyle {
                             text: appearance::small_label(),
                             ..Default::default()
                         })
                         .height(LABEL_LINE),
-                    controls.small_button(
-                        FILE_RELOAD,
-                        FILE_RELOAD_LABEL,
-                        None,
-                        change(Edit::LoadFile),
-                        outline,
-                        surface,
-                    ),
+                    row([
+                        controls.small_button(
+                            FILE_RELOAD,
+                            FILE_RELOAD_LABEL,
+                            None,
+                            change(Edit::LoadFile),
+                            outline,
+                            surface,
+                        ),
+                        spacer(),
+                    ])
+                    .center_items()
+                    .height(TOOLBAR_HEIGHT),
                 ])
-                .center_items()
-                .gap(TOOL_GAP)
-                .height(TOOLBAR_HEIGHT),
+                .gap(CONFLICT_GAP)
+                .height(height),
             );
         }
         if let Some(error) = &sync.error {
