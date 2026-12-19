@@ -215,3 +215,56 @@ fn a_turn_bumps_its_thread_when_it_starts_and_when_it_finishes() {
     let finished = ui.model().threads[&id].updated_at_ms;
     assert!(finished > started, "{finished} <= {started}");
 }
+
+#[test]
+fn live_work_follows_the_growing_answer_then_moves_above_it_at_completion() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Check this");
+    deliver(&mut ui, &log, Event::Thinking("Plan".into()));
+    deliver(&mut ui, &log, Event::Text("Begin 🍊 **here**".into()));
+    deliver(&mut ui, &log, tool("dir", "ls"));
+    let first = reply(&ui);
+    assert!(
+        first
+            .text()
+            .ends_with("Thought process\nBegin 🍊 here\nRunning ls"),
+        "live tools preceded the answer: {}",
+        first.text()
+    );
+    let at = first
+        .text()
+        .split_once("here")
+        .unwrap()
+        .0
+        .encode_utf16()
+        .count();
+    deliver(&mut ui, &log, Event::Text(" and continue".into()));
+    let grown = reply(&ui);
+    assert!(grown.text().ends_with("here and continue\nRunning ls"));
+    assert_eq!(grown.remap_utf16(&first, at..at + 4), Some(at..at + 4));
+    deliver(
+        &mut ui,
+        &log,
+        Event::Output {
+            id: "dir".into(),
+            text: "folder".into(),
+            error: false,
+        },
+    );
+    let reported = reply(&ui);
+    assert!(
+        reported.text().ends_with("here and continue\nRan ls"),
+        "{}",
+        reported.text()
+    );
+    deliver(&mut ui, &log, Event::Done);
+    let done = reply(&ui);
+    assert!(shown(&ui).ends_with("Thought process\nRan ls\nBegin 🍊 here and continue"));
+    let selected = done
+        .remap_utf16(&reported, at..at + 4)
+        .expect("keep selected text when activity moves");
+    assert_eq!(
+        String::from_utf16(&done.text().encode_utf16().collect::<Vec<_>>()[selected]).unwrap(),
+        "here"
+    );
+}

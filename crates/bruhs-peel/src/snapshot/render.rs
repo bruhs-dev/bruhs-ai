@@ -7,7 +7,8 @@ impl History {
         actions: &mut Vec<peel::TextAction<crate::Action>>,
         index: usize,
         latest: bool,
-    ) {
+        live_answer: Option<TextSnapshot>,
+    ) -> Option<std::ops::Range<usize>> {
         let message = &self.messages[index];
         let prose = appearance::transcript();
         let calls: Vec<_> = message
@@ -36,16 +37,15 @@ impl History {
                 if open { "collapse" } else { "expand" }
             )
         };
-        let mut first = true;
+        let start = buffer.snapshot().utf16_len();
         let mut line = |buffer: &mut TextBuffer,
                         text: &str,
                         style,
                         layout,
                         toggle: Option<(String, RowKey)>| {
-            if !first {
+            if buffer.snapshot().utf16_len() > start {
                 buffer.push_styled("\n", style);
             }
-            first = false;
             buffer.set_paragraph(Some(layout));
             let start = buffer.snapshot().utf16_len();
             buffer.push_styled(text, style);
@@ -133,7 +133,7 @@ impl History {
                 Some((toggle(&label, open), RowKey::Fold(index))),
             );
             if !open {
-                return;
+                return None;
             }
         }
         if self.visibility != Visibility::Zen && !message.thinking.is_empty() {
@@ -160,6 +160,14 @@ impl History {
                 );
             }
         }
+        let answer_range = live_answer.map(|answer| {
+            if buffer.snapshot().utf16_len() > start {
+                buffer.push_styled("\n", prose.body);
+            }
+            let from = buffer.snapshot().utf16_len();
+            buffer.push_snapshot(&answer);
+            from..buffer.snapshot().utf16_len()
+        });
         let grouped = calls.len() > 1;
         if grouped {
             let kinds: Vec<_> = calls
@@ -185,7 +193,7 @@ impl History {
                 Some((toggle(&summary, open), key)),
             );
             if !open {
-                return;
+                return answer_range;
             }
         }
         for (at, call, state) in calls {
@@ -238,6 +246,7 @@ impl History {
                 }
             }
         }
+        answer_range
     }
 
     pub(crate) fn snapshot(&self, owner: Option<u64>) -> &TextSnapshot {
@@ -301,20 +310,30 @@ impl History {
                         buffer.push_styled(&file.name, note);
                     }
                     let mut started = !message.files.is_empty();
+                    let answer = message.answer(self.visibility);
+                    let has_text = !answer.trim().is_empty();
                     if activity {
                         if started {
                             buffer.push_styled("\n", prose.body);
                         }
-                        self.append_activity(
+                        let live_answer = (message.streaming && has_text).then(|| {
+                            message
+                                .rendered
+                                .get_or_init(|| prose.stream(answer))
+                                .snapshot()
+                        });
+                        if let Some(range) = self.append_activity(
                             &mut buffer,
                             &mut actions,
                             index,
                             latest == Some(index),
-                        );
+                            live_answer,
+                        ) {
+                            body = range;
+                        }
                         started = true;
                     }
-                    let answer = message.answer(self.visibility);
-                    if !answer.trim().is_empty() {
+                    if has_text && !(activity && message.streaming) {
                         if started {
                             buffer.push_styled("\n", prose.body);
                         }

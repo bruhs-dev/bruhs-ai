@@ -307,7 +307,7 @@ impl Message {
             return "";
         }
         visibility.answer(
-            false,
+            self.streaming,
             &self.content,
             self.tool_calls.iter().filter_map(|c| c.text_offset).max(),
         )

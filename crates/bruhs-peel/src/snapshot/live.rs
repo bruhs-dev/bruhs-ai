@@ -174,7 +174,11 @@ impl History {
                     if answer.try_append(&text) {
                         if let Some(buffer) = self.stream.get_mut() {
                             if buffer.extend_snapshot(&answer.snapshot()) {
-                                self.text = buffer.snapshot().into();
+                                let next = buffer.snapshot();
+                                if let Some(placed) = self.starts.get_mut().last_mut() {
+                                    placed.body.end = next.utf16_len();
+                                }
+                                self.text = next.into();
                                 return None;
                             }
                         }
@@ -273,7 +277,7 @@ impl History {
         if !stopped
             && message.error.is_none()
             && current.rendered.get().is_some()
-            && message.tool_calls.iter().all(|call| call.output.is_some())
+            && message.tool_calls.is_empty()
         {
             if let Some(buffer) = self.stream.take() {
                 self.close_turn(buffer);

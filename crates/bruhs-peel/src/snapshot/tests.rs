@@ -270,3 +270,29 @@ fn opening_one_row_after_expand_activity_keeps_the_others_open() {
         "Expand activity opens every row again"
     );
 }
+
+#[test]
+fn zen_waits_for_completion_and_displays_only_text_after_the_last_tool() {
+    use crate::chat::Event;
+    let mut history = History {
+        visibility: Visibility::Zen,
+        ..Default::default()
+    };
+    history.begin("Prompt".into(), Vec::new());
+    history.apply(Event::Text("Progress 🍊".into()));
+    assert!(
+        !history.snapshot(None).text().contains("Progress"),
+        "Zen leaked unfinished text"
+    );
+    history.apply(Event::Tool(
+        serde_json::from_value(json!({"tool":"Bash","id":"a","input":{"command":"ls"}})).unwrap(),
+    ));
+    history.apply(Event::Text("Final answer".into()));
+    assert!(!history.snapshot(None).text().contains("Final answer"));
+    history.finish(false, None);
+    let done = history.snapshot(None).text();
+    assert!(
+        done.contains("Final answer") && !done.contains("Progress"),
+        "{done}"
+    );
+}
