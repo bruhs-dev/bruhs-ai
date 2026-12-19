@@ -360,7 +360,7 @@ fn desktop_with_preferences(
         runtime: runtime.clone(),
     });
     services = services.with_setup(account::Setup(runtime.clone()));
-    services = services.with_media(media::Host);
+    services = services.with_media(media::Host(runtime.clone()));
     services = services.with_claude_api_key(bruhs_core::claude_uses_api_key());
     services = services.with_quota(quota::Host {
         runtime: runtime.clone(),

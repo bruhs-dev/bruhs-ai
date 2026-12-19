@@ -275,6 +275,9 @@ impl History {
             .zip(message.duration_ms)
             .map(|(start, ms)| start.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX)))
             .or_else(|| Some(EpochMs::now().as_millis()));
+        if super::media::worth_parsing(&message.content) {
+            current.rendered.take();
+        }
         if !stopped
             && message.error.is_none()
             && current.rendered.get().is_some()

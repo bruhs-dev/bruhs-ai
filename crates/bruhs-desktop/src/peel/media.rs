@@ -4,12 +4,26 @@ use bruhs_peel::MediaHost;
 
 const LIMIT: u64 = 32 * 1024 * 1024;
 
-pub(super) struct Host;
+pub(super) struct Host(pub(super) tokio::runtime::Handle);
 
 impl MediaHost for Host {
     fn image(&self, src: &str, project: Option<&str>) -> Result<Vec<u8>, String> {
         let store = RichStore::open_default().map_err(|error| error.to_string())?;
         image_at(&store, src, project)
+    }
+
+    fn external_image(&self, src: &str) -> Result<Vec<u8>, String> {
+        let directory = bruhs_os::temp::tempdir().map_err(|error| error.to_string())?;
+        let store = RichStore::at(directory.path());
+        let url = src.strip_prefix("//").map(|host| format!("https://{host}"));
+        let asset = self
+            .0
+            .block_on(bruhs_core::rich_responses::remote::download(
+                &store,
+                url.as_deref().unwrap_or(src),
+            ))
+            .map_err(|_| "Could not load this external image.".to_owned())?;
+        read_image(&asset.src)
     }
 }
 
@@ -42,17 +56,24 @@ fn image_at(store: &RichStore, src: &str, project: Option<&str>) -> Result<Vec<u
     let asset = store
         .capture(src, project)
         .map_err(|error| error.to_string())?;
-    if kind_for_name(&asset.src) != FileKind::Image {
+    read_image(&asset.src)
+}
+
+fn read_image(path: &str) -> Result<Vec<u8>, String> {
+    if kind_for_name(path) != FileKind::Image {
         return Err(NOT_IMAGE.into());
     }
-    let size = std::fs::metadata(&asset.src)
+    let size = std::fs::metadata(path)
         .map_err(|error| error.to_string())?
         .len();
     if size > LIMIT {
         return Err(TOO_LARGE.into());
     }
-    std::fs::read(&asset.src).map_err(|error| error.to_string())
+    std::fs::read(path).map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+mod external_tests;
 
 #[cfg(test)]
 mod tests {

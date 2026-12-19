@@ -251,6 +251,7 @@ impl History {
 
     pub(crate) fn snapshot(&self, owner: Option<u64>) -> &TextSnapshot {
         self.text.get_or_init(|| {
+            self.prune_pictures();
             let mut actions = Vec::new();
             let mut changes = owner
                 .filter(|_| self.visibility != Visibility::Zen)
@@ -343,7 +344,14 @@ impl History {
                             let rendered = message.rendered.get_or_init(|| prose.stream(answer));
                             buffer.push_snapshot(&rendered.snapshot());
                         } else {
-                            self.append_answer(&mut buffer, &prose, answer, column, note);
+                            self.append_answer(
+                                &mut buffer,
+                                &mut actions,
+                                index,
+                                &prose,
+                                column,
+                                note,
+                            );
                         }
                         body = before..buffer.snapshot().utf16_len();
                         started = true;

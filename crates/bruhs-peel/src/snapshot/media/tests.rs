@@ -20,6 +20,10 @@ impl MediaHost for Host {
             .push((src.to_owned(), project.map(str::to_owned)));
         self.answer.clone()
     }
+
+    fn external_image(&self, src: &str) -> Result<Vec<u8>, String> {
+        self.image(src, None)
+    }
 }
 
 fn session(answer: Result<Vec<u8>, String>) -> (Session<Sidebar>, Asked) {
@@ -95,7 +99,7 @@ fn response_images_load_through_the_media_host_and_draw_below_their_caption() {
     let (mut ui, asked) = session(Ok(b"chart-image-bytes".to_vec()));
     let before = transcript(&ui);
     assert!(
-        before.contains("Here is the chart.\nSales chart\nThat is all."),
+        before.contains("Here is the chart.\nSource\nSales chart\nThat is all."),
         "{before}"
     );
     assert!(pictures(&ui).is_empty());
@@ -192,4 +196,147 @@ fn media_captions_prefer_the_title_then_the_file_name() {
         ..MediaBlock::default()
     };
     assert_eq!(caption(&bare), "clip.mp4");
+}
+
+#[test]
+fn external_images_wait_for_an_explicit_request() {
+    let (mut ui, asked) = with_threads(
+        Ok(b"remote-chart".to_vec()),
+        json!([{"id":"a","title":"One","project_name":"","messages":[
+            {"role":"assistant","content":"![Private chart](https://example.com/chart.png)"}
+        ]}]),
+    );
+    assert_eq!(
+        load(&mut ui),
+        0,
+        "external image reached the media host without consent"
+    );
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(transcript(&ui).contains("Load external media"));
+}
+
+#[test]
+fn windows_do_not_share_response_images() {
+    let (mut first, _) = session(Ok(b"first window".to_vec()));
+    assert_eq!(load(&mut first), 1);
+    let (mut second, _) = session(Ok(b"second window".to_vec()));
+    assert!(
+        shown(&second).is_none(),
+        "a new window inherited another window's image"
+    );
+    assert_eq!(load(&mut second), 1);
+    assert_eq!(
+        shown(&second).unwrap().bytes().as_deref(),
+        Some(&b"second window"[..])
+    );
+    assert_eq!(
+        shown(&first).unwrap().bytes().as_deref(),
+        Some(&b"first window"[..])
+    );
+}
+
+#[test]
+fn leaving_a_thread_discards_in_flight_images() {
+    let (mut ui, _) = two_threads(Ok(b"stale chart".to_vec()));
+    let stale = ui
+        .take_requests()
+        .into_iter()
+        .find(|r| r.key() == Some(LOADS))
+        .unwrap()
+        .run()
+        .unwrap();
+    assert!(ui.input("threads", Input::Open(1)));
+    ui.complete(stale);
+    assert!(ui.input("threads", Input::Open(0)));
+    assert!(
+        shown(&ui).is_none(),
+        "stale image was restored after switching conversations"
+    );
+    assert_eq!(load(&mut ui), 1);
+}
+
+#[test]
+fn finishing_a_stream_makes_its_images_available() {
+    let mut history = History::default();
+    history.begin("chart".into(), vec![]);
+    history.apply(crate::chat::Event::Text(
+        "![Sales chart](/tmp/chart.png)".into(),
+    ));
+    history.snapshot(None);
+    history.finish(false, None);
+    let mut model = decode(
+        br#"{"threads":[{"id":"a","title":"One","project_name":"","messages":[]}]}"#,
+        EpochMs::new(0).unwrap(),
+    )
+    .unwrap();
+    model.threads.get_mut(&model.current).unwrap().reply = history;
+    model.layout.pictures.host = Some(Arc::new(Host {
+        asked: Arc::default(),
+        answer: Ok(b"streamed bytes".to_vec()),
+    }));
+    let mut ui = Session::new(model, 1024., 650.);
+    assert_eq!(
+        load(&mut ui),
+        1,
+        "stream completion did not request the new image"
+    );
+    assert!(shown(&ui).is_some());
+}
+
+#[test]
+fn closing_one_window_keeps_shared_bytes_alive_in_the_other() {
+    let first = DocumentImage::new(Arc::from(&b"shared chart"[..])).unwrap();
+    let second = DocumentImage::new(Arc::from(&b"shared chart"[..])).unwrap();
+    first.release();
+    assert!(
+        second.bytes().is_some(),
+        "another window still needs these image bytes"
+    );
+    second.release();
+    assert!(second.bytes().is_none());
+}
+
+fn image_link(ui: &Session<Sidebar>, title: &str) -> u64 {
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("transcript")
+    };
+    actions
+        .iter()
+        .find(|a| a.name == title)
+        .unwrap_or_else(|| panic!("missing {title}"))
+        .id()
+}
+
+#[test]
+fn approving_one_preview_does_not_approve_other_images_or_reopened_threads() {
+    let (mut ui, asked) = with_threads(
+        Ok(b"external chart".to_vec()),
+        json!([{"id":"a","title":"One","project_name":"","messages":[
+            {"role":"assistant","content":"![First](https://example.com/chart.png)\n\n![Second](https://example.com/chart.png)"}
+        ]},{"id":"b","title":"Two","project_name":"","messages":[]}]),
+    );
+    let source = image_link(&ui, "Source · First");
+    let stale = image_link(&ui, "Load external media · First");
+    assert!(ui.input("reply", Input::Open(source)));
+    assert!(transcript(&ui).contains("Preview\nhttps://example.com/chart.png"));
+    assert_eq!(load(&mut ui), 0);
+    let preview = image_link(&ui, "Preview · First");
+    assert!(ui.input("reply", Input::Open(preview)));
+    let _ = ui.input("reply", Input::Open(stale));
+    assert_eq!(load(&mut ui), 0);
+    let first = image_link(&ui, "Load external media · First");
+    assert!(ui.input("reply", Input::Open(first)));
+    assert_eq!(load(&mut ui), 1);
+    assert_eq!(pictures(&ui), vec![("First".into(), BOX, GAP)]);
+    assert_eq!(transcript(&ui).matches("Load external media").count(), 1);
+    let other = image_link(&ui, "Load external media · Second");
+    assert!(ui.input("threads", Input::Open(1)));
+    assert!(ui.input("threads", Input::Open(0)));
+    let _ = ui.input("reply", Input::Open(other));
+    assert_eq!(load(&mut ui), 0);
+    assert_eq!(transcript(&ui).matches("Load external media").count(), 2);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec![("https://example.com/chart.png".into(), None)]
+    );
 }

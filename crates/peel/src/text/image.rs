@@ -1,8 +1,13 @@
 use std::sync::{Arc, Mutex};
 
-static IMAGES: Mutex<Vec<Option<Arc<[u8]>>>> = Mutex::new(Vec::new());
+struct Registration {
+    bytes: Arc<[u8]>,
+    owners: usize,
+}
 
-fn registry() -> std::sync::MutexGuard<'static, Vec<Option<Arc<[u8]>>>> {
+static IMAGES: Mutex<Vec<Option<Registration>>> = Mutex::new(Vec::new());
+
+fn registry() -> std::sync::MutexGuard<'static, Vec<Option<Registration>>> {
     IMAGES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -16,18 +21,24 @@ fn registry() -> std::sync::MutexGuard<'static, Vec<Option<Arc<[u8]>>>> {
 pub struct DocumentImage(u32);
 
 impl DocumentImage {
-    /// Register encoded image bytes. `None` when the registry is full.
+    /// Register encoded image bytes. Balance each registration with one
+    /// call to [`Self::release`]. Copying a handle does not register it.
+    /// Returns `None` when the registry is full.
     pub fn new(bytes: Arc<[u8]>) -> Option<Self> {
         let mut images = registry();
         let index = match images.iter().position(|known| {
             known
                 .as_ref()
-                .is_some_and(|known| Arc::ptr_eq(known, &bytes) || **known == *bytes)
+                .is_some_and(|known| Arc::ptr_eq(&known.bytes, &bytes) || *known.bytes == *bytes)
         }) {
-            Some(index) => index,
+            Some(index) => {
+                let entry = images[index].as_mut()?;
+                entry.owners = entry.owners.checked_add(1)?;
+                index
+            }
             None => {
                 u32::try_from(images.len()).ok()?;
-                images.push(Some(bytes));
+                images.push(Some(Registration { bytes, owners: 1 }));
                 images.len() - 1
             }
         };
@@ -37,17 +48,27 @@ impl DocumentImage {
 
     /// The registered bytes, or `None` once released.
     pub fn bytes(self) -> Option<Arc<[u8]>> {
-        registry().get(usize::try_from(self.0).ok()?)?.clone()
+        registry()
+            .get(usize::try_from(self.0).ok()?)?
+            .as_ref()
+            .map(|entry| entry.bytes.clone())
     }
 
-    /// Free the bytes. Hosts drop their decoded copy the next time they
-    /// decode another image, and stop drawing this one once they do.
+    /// Release one registration. The last owner frees the encoded bytes.
     pub fn release(self) {
         let Ok(index) = usize::try_from(self.0) else {
             return;
         };
-        let freed = registry().get_mut(index).and_then(Option::take);
-        drop(freed);
+        let mut images = registry();
+        let Some(slot) = images.get_mut(index) else {
+            return;
+        };
+        if let Some(entry) = slot.as_mut() {
+            entry.owners -= 1;
+            if entry.owners == 0 {
+                *slot = None;
+            }
+        }
     }
 
     /// A stable number for hosts that key caches or attributes by image.

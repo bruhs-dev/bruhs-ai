@@ -23,7 +23,7 @@ use bruhs_models::{
 pub(crate) use find::{FindEvent, Search};
 pub(crate) use fork::ForkContext;
 pub use media::MediaHost;
-pub(crate) use media::{Loaded, Pictures};
+pub(crate) use media::{ImageAction, Loaded, Pictures};
 #[cfg(test)]
 pub(crate) use meta::prose;
 pub(crate) use meta::MetaEvent;
@@ -261,7 +261,7 @@ pub(super) struct History {
     copied: Option<usize>,
     tail: std::cell::Cell<usize>,
     starts: std::cell::RefCell<Vec<find::Placed>>,
-    pictured: std::cell::Cell<bool>,
+    pictures: std::cell::RefCell<media::Gallery>,
 }
 
 pub(super) fn saved_context(

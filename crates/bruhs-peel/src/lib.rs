@@ -196,6 +196,7 @@ enum Action {
     ToggleActivity,
     Meta(snapshot::MetaEvent),
     Find(snapshot::FindEvent),
+    Image(snapshot::ImageAction),
     Pictures(snapshot::Loaded),
     Context(chat::context_meter::Event),
     Export(chat::export::Event),
@@ -478,6 +479,7 @@ impl Sidebar {
             }
             Action::Meta(event) => return self.meta_event(event, cx),
             Action::Find(event) => return self.find_event(event, cx),
+            Action::Image(event) => return self.image_action(event, cx),
             Action::Pictures(loaded) => return self.pictures_loaded(loaded, cx),
             Action::Context(event) => return self.context_event(event, cx),
             Action::Export(event) => return self.export_event(event, cx),
