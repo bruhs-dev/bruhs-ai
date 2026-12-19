@@ -14,7 +14,9 @@ Keep machine-specific settings, credentials and private project notes out of Git
   Use `--base <revision>` to include committed changes.
 - Keep unit tests in a sibling file (`#[cfg(test)] mod tests;`), not an inline
   `mod tests { … }` block: editing them then rebuilds only the test binary, not the
-  crate and everything that depends on it. For compile feedback alone,
+  crate and everything that depends on it. The cases in
+  `scripts/rust_regressions.py` keep their tests inline, because the exercises
+  remove them from the file. For compile feedback alone,
   `cargo check -p <crate>` takes about half as long as a build.
 - New Rust files stay under 1,000 lines (1,500 for tests). Files already over
   that are listed in `scripts/file_size_allowlist.txt` and may shrink but not
