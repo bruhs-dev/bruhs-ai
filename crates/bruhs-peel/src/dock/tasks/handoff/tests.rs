@@ -1,0 +1,378 @@
+use super::*;
+use crate::chat::{desktop_with_files, DesktopServices, FileStore};
+use bruhs_models::EpochMs;
+use peel::{App, Control, Input, Session};
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct Fake {
+    prepared: Mutex<Vec<WorkItemHandoffRequest>>,
+    opened: Mutex<Vec<ThreadId>>,
+    checks: Mutex<Vec<String>>,
+    run: Option<(ThreadId, String)>,
+    fail: Option<String>,
+}
+
+impl WorkbenchHost for Fake {
+    fn prepare(&self, request: &WorkItemHandoffRequest) -> Result<WorkItemHandoff, String> {
+        self.prepared.lock().unwrap().push(request.clone());
+        if let Some(error) = &self.fail {
+            return Err(error.clone());
+        }
+        Ok(WorkItemHandoff {
+            id: handoff_id(),
+            request: request.clone(),
+            created_at: EpochMs::now(),
+            started: None,
+        })
+    }
+
+    fn latest_run(&self, item_id: &str) -> Result<Option<(ThreadId, String)>, String> {
+        self.checks.lock().unwrap().push(item_id.to_owned());
+        match &self.fail {
+            Some(error) => Err(error.clone()),
+            None => Ok(self.run.clone()),
+        }
+    }
+
+    fn open(&self, id: &ThreadId) -> Result<(), String> {
+        self.opened.lock().unwrap().push(id.clone());
+        Ok(())
+    }
+}
+
+fn handoff_id() -> ThreadId {
+    ThreadId::try_from("handoff-1".to_owned()).unwrap()
+}
+
+fn run_id() -> ThreadId {
+    ThreadId::try_from("run-7".to_owned()).unwrap()
+}
+
+fn window(host: Option<Arc<Fake>>) -> Session<Sidebar> {
+    let mut model = Sidebar::fixture();
+    model.dock.board.handoff.host = host.map(|host| host as Arc<dyn WorkbenchHost>);
+    Session::new(model, 1280., 1100.)
+}
+
+fn open_task<M: App>(ui: &mut Session<M>) {
+    assert!(ui.input("apps", Input::Activate));
+    assert!(ui.input("apps-list", Input::Open(1)));
+    assert!(ui.input("task-new", Input::Activate));
+    assert!(ui.input("task-title", Input::Edit("Review".into())));
+    assert!(ui.input("task-create", Input::Activate));
+    assert!(ui.input("task-list", Input::Open(0)));
+    assert!(ui.node("task-detail-title").is_some(), "docked task panel");
+}
+
+fn enabled<M: App>(ui: &Session<M>, key: &str) -> bool {
+    let Control::Button { enabled, .. } = &ui.node(key).expect(key).control else {
+        panic!("{key} is not a button")
+    };
+    *enabled
+}
+
+fn name<M: App>(ui: &Session<M>, key: &str) -> String {
+    ui.node(key).expect(key).control.name().to_string()
+}
+
+fn settle<M: App>(ui: &mut Session<M>) {
+    for _ in 0..8 {
+        let requests = ui.take_requests();
+        if requests.is_empty() {
+            return;
+        }
+        for request in requests {
+            if let Some(done) = request.run() {
+                ui.complete(done);
+            }
+        }
+    }
+}
+
+fn saved_desktop(host: Arc<Fake>) -> (bruhs_os::temp::TempDir, Session<impl App>) {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let files = FileStore::new(|_, _| panic!("unexpected upload"), |_| false);
+    let services = DesktopServices::from(files).with_workbench(SharedFake(host));
+    let app = desktop_with_files(
+        Some(dir.path()),
+        None,
+        "codex/fixture".into(),
+        |_| panic!("unexpected catalog request"),
+        None,
+        services,
+        |_| panic!("unexpected turn"),
+    )
+    .unwrap();
+    (dir, Session::new(app, 1280., 1100.))
+}
+
+struct SharedFake(Arc<Fake>);
+
+impl WorkbenchHost for SharedFake {
+    fn prepare(&self, request: &WorkItemHandoffRequest) -> Result<WorkItemHandoff, String> {
+        self.0.prepare(request)
+    }
+    fn latest_run(&self, item_id: &str) -> Result<Option<(ThreadId, String)>, String> {
+        self.0.latest_run(item_id)
+    }
+    fn open(&self, id: &ThreadId) -> Result<(), String> {
+        self.0.open(id)
+    }
+}
+
+#[test]
+fn offline_windows_without_workbench_show_no_handoff() {
+    let mut ui = window(None);
+    open_task(&mut ui);
+    for key in [REVIEW, STATUS, "task-agent-note", "task-agent-save-first"] {
+        assert!(ui.node(key).is_none(), "{key} needs a Workbench host");
+    }
+}
+
+#[test]
+fn handoff_sits_between_title_and_description_in_desktop_order() {
+    let mut ui = window(Some(Arc::new(Fake::default())));
+    open_task(&mut ui);
+    let y = |key| ui.node(key).expect(key).bounds.y;
+    let title = ui.node("task-detail-title").unwrap().bounds;
+    assert_eq!(y(REVIEW), title.y + title.height + 16.);
+    assert_eq!(y(STATUS), y(REVIEW) + 36.);
+    assert_eq!(y("task-agent-note"), y(STATUS) + 36.);
+    assert_eq!(y("task-agent-save-first"), y("task-agent-note") + 44.);
+    assert_eq!(y("task-body"), y("task-agent-save-first") + 42. + 16. + 28.);
+    assert_eq!(
+        ui.node(REVIEW).unwrap().bounds.width,
+        f64::from(panel::CONTENT)
+    );
+    assert_eq!(
+        ui.node(REVIEW).unwrap().bounds.x,
+        ui.node("task-detail-title").unwrap().bounds.x
+    );
+    assert_eq!(
+        name(&ui, "task-agent-note"),
+        "Choose a project, model and access in\nWorkbench before starting."
+    );
+    assert_eq!(
+        ui.node("task-agent-note")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("Choose a project, model and access in Workbench before starting.")
+    );
+}
+
+#[test]
+fn memory_only_windows_ask_to_save_before_preparing() {
+    let host = Arc::new(Fake::default());
+    let mut ui = window(Some(host.clone()));
+    open_task(&mut ui);
+    assert!(!enabled(&ui, REVIEW));
+    assert_eq!(
+        ui.node(REVIEW).unwrap().control.accessibility_label(),
+        Some("Review agent work")
+    );
+    assert_eq!(
+        ui.node("task-agent-save-first")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some(SAVE_FIRST)
+    );
+    ui.input(REVIEW, Input::Activate);
+    settle(&mut ui);
+    assert!(host.prepared.lock().unwrap().is_empty());
+}
+
+#[test]
+fn checking_finds_no_run_then_a_run_that_opens_in_workbench() {
+    let empty = Arc::new(Fake::default());
+    let mut ui = window(Some(empty.clone()));
+    open_task(&mut ui);
+    assert!(enabled(&ui, STATUS));
+    assert!(ui.input(STATUS, Input::Activate));
+    assert_eq!(name(&ui, STATUS), "Checking…");
+    assert!(!enabled(&ui, STATUS));
+    settle(&mut ui);
+    assert_eq!(empty.checks.lock().unwrap().len(), 1);
+    assert_eq!(name(&ui, STATUS), "Check latest agent run");
+    assert_eq!(name(&ui, "task-agent-run"), NO_RUN);
+    assert!(ui.node(RESULT).is_none());
+
+    let host = Arc::new(Fake {
+        run: Some((run_id(), "Running in /repo".into())),
+        ..Fake::default()
+    });
+    let mut ui = window(Some(host.clone()));
+    open_task(&mut ui);
+    assert!(ui.input(STATUS, Input::Activate));
+    settle(&mut ui);
+    assert_eq!(name(&ui, "task-agent-run"), "Running in /repo");
+    assert!(enabled(&ui, RESULT));
+    let note = ui.node("task-agent-note").unwrap().bounds.y;
+    assert!(ui.node(RESULT).unwrap().bounds.y < note);
+    assert!(ui.input(RESULT, Input::Activate));
+    settle(&mut ui);
+    assert_eq!(*host.opened.lock().unwrap(), vec![run_id()]);
+}
+
+#[test]
+fn a_failed_check_explains_itself() {
+    let host = Arc::new(Fake {
+        fail: Some("Server offline.".into()),
+        ..Fake::default()
+    });
+    let mut ui = window(Some(host));
+    open_task(&mut ui);
+    assert!(ui.input(STATUS, Input::Activate));
+    settle(&mut ui);
+    assert_eq!(
+        ui.node("task-agent-run")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("Could not check agent work. Server offline.")
+    );
+}
+
+#[test]
+fn saved_tasks_prepare_a_handoff_and_open_it() {
+    let host = Arc::new(Fake::default());
+    let (_dir, mut ui) = saved_desktop(host.clone());
+    open_task(&mut ui);
+    assert!(ui.node("task-agent-save-first").is_some());
+    settle(&mut ui);
+    assert!(
+        ui.node("task-agent-save-first").is_none(),
+        "saved checkpoint"
+    );
+    assert!(enabled(&ui, REVIEW));
+    assert!(ui.input(REVIEW, Input::Activate));
+    assert!(!enabled(&ui, REVIEW));
+    assert_eq!(name(&ui, "task-agent-preparing"), PREPARING);
+    settle(&mut ui);
+    let prepared = host.prepared.lock().unwrap().clone();
+    assert_eq!(prepared.len(), 1);
+    assert_eq!(prepared[0].item.title, "Review");
+    assert_eq!(prepared[0].project_path, "");
+    assert_eq!(prepared[0].permission_mode, PermissionMode::Default);
+    assert!(!prepared[0].model.is_empty());
+    assert_eq!(*host.opened.lock().unwrap(), vec![handoff_id()]);
+    assert!(ui.node("task-agent-preparing").is_none());
+    assert!(enabled(&ui, REVIEW));
+}
+
+#[test]
+fn an_edit_while_preparing_keeps_the_task_open() {
+    let host = Arc::new(Fake::default());
+    let (_dir, mut ui) = saved_desktop(host.clone());
+    open_task(&mut ui);
+    settle(&mut ui);
+    assert!(ui.input(REVIEW, Input::Activate));
+    let pending = ui.take_requests();
+    assert!(ui.input("task-detail-title", Input::Edit("Changed".into())));
+    for request in pending {
+        if let Some(done) = request.run() {
+            ui.complete(done);
+        }
+    }
+    settle(&mut ui);
+    assert_eq!(host.prepared.lock().unwrap().len(), 1);
+    assert!(host.opened.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_preparation_shows_its_error() {
+    let host = Arc::new(Fake {
+        fail: Some("Workbench refused the task.".into()),
+        ..Fake::default()
+    });
+    let (_dir, mut ui) = saved_desktop(host.clone());
+    open_task(&mut ui);
+    settle(&mut ui);
+    assert!(ui.input(REVIEW, Input::Activate));
+    settle(&mut ui);
+    assert_eq!(
+        ui.node("task-agent-error")
+            .unwrap()
+            .control
+            .accessibility_label(),
+        Some("Workbench refused the task.")
+    );
+    assert!(host.opened.lock().unwrap().is_empty());
+}
+
+#[test]
+fn lines_break_where_the_desktop_panel_breaks_them() {
+    assert_eq!(
+        wrap_like_desktop(
+            "Choose a project, model and access in Workbench before starting.",
+            12,
+            350
+        ),
+        [
+            "Choose a project, model and access in",
+            "Workbench before starting."
+        ]
+    );
+    assert_eq!(
+        wrap_like_desktop(SAVE_FIRST, 14, 350),
+        ["Save task changes before preparing", "agent work."]
+    );
+    assert_eq!(wrap_like_desktop("", 12, 350), [""]);
+    let long = "x".repeat(60);
+    let lines = wrap_like_desktop(&long, 12, 350);
+    assert_eq!(lines.concat(), long);
+    assert!(lines.iter().all(|line| line.chars().count() <= 46));
+}
+
+#[test]
+fn short_windows_keep_the_docked_panel_and_leave_out_the_handoff() {
+    let mut ui = window(Some(Arc::new(Fake::default())));
+    open_task(&mut ui);
+    ui.resize(1280., 800.);
+    assert!(ui.node("task-detail-title-label").is_some(), "docked panel");
+    assert_eq!(ui.node(REVIEW).is_some(), panel::SCROLLS);
+    ui.resize(1280., 900.);
+    assert!(ui.node(REVIEW).is_some());
+    assert_eq!(
+        ui.node("task-planning").is_some(),
+        !panel::SCROLLS,
+        "planning folds away only where the panel cannot scroll"
+    );
+    ui.resize(1280., 1100.);
+    assert!(ui.node("task-planning").is_none(), "planning shows inline");
+}
+
+#[test]
+fn panels_that_cannot_scroll_drop_the_handoff_before_planning() {
+    let section = 120.;
+    let short = panel::fit(false, true, panel::DOCKED_HEIGHT + section - 1., section);
+    assert!(short.docked && !short.handoff && !short.inline_planning);
+    let tall = panel::fit(false, true, panel::INLINE_PLANNING_HEIGHT + section, section);
+    assert!(tall.docked && tall.handoff && tall.inline_planning);
+    let between = panel::fit(false, true, panel::INLINE_PLANNING_HEIGHT, section);
+    assert!(between.handoff && !between.inline_planning);
+    let scrolling = panel::fit(true, true, 300., section);
+    assert!(scrolling.docked && scrolling.handoff && scrolling.inline_planning);
+    assert!(!panel::fit(true, false, 1100., section).docked);
+}
+
+#[test]
+fn the_handoff_keeps_its_place_while_its_task_stays_selected() {
+    let host = Arc::new(Fake {
+        fail: Some("Server offline.".into()),
+        ..Fake::default()
+    });
+    let mut ui = window(Some(host));
+    open_task(&mut ui);
+    let fit = |ui: &Session<Sidebar>| ui.model().dock.board.handoff_fit.map(|fit| fit.2);
+    let measured = fit(&ui);
+    assert!(measured.is_some_and(|section| section > 0.));
+    assert!(ui.input(STATUS, Input::Activate));
+    settle(&mut ui);
+    assert!(ui.node("task-agent-run").is_some());
+    assert_eq!(fit(&ui), measured, "an error line keeps the measured room");
+    ui.resize(1280., 1000.);
+    assert!(fit(&ui) > measured, "a new height measures the longer section");
+}

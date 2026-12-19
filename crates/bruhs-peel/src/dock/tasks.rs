@@ -5,6 +5,7 @@ pub(crate) use checkout::{Checkout, CheckoutList};
 mod details;
 mod due;
 mod form;
+pub(crate) mod handoff;
 mod panel;
 mod planning;
 mod projects;
@@ -142,6 +143,7 @@ pub(crate) enum Edit {
     Select(u64),
     Set(u64, Status),
     Drop(u64, Status),
+    Handoff(handoff::Change),
 }
 
 fn edit(value: Edit) -> Action {
@@ -168,6 +170,9 @@ pub(crate) struct Board {
     hide_done: bool,
     counts: Counts,
     selected: Option<u64>,
+    pub(crate) handoff: handoff::Handoff,
+    handoff_room: bool,
+    handoff_fit: Option<(u64, u64, f64)>,
 }
 
 const SIDEBAR_ICON_GAP: u16 = 6;
@@ -538,7 +543,7 @@ impl Sidebar {
     }
 
     pub(super) fn edit_task(&mut self, event: Edit, cx: &mut Context<Action>) {
-        if self.dock.page != Page::Tasks {
+        if self.dock.page != Page::Tasks && !matches!(event, Edit::Handoff(_)) {
             return;
         }
         let board = &mut self.dock.board;
@@ -546,6 +551,7 @@ impl Sidebar {
         let mut filtered_detail = None;
         let dragged = matches!(event, Edit::Drop(..));
         let from = match event {
+            Edit::Handoff(change) => return self.handoff(change, cx),
             Edit::Date(cmd) => return self.due_date(cmd, cx),
             Edit::Detail(change) => return self.change_task(change, cx),
             Edit::Remove(action) => return self.remove_work(action, cx),
@@ -746,10 +752,22 @@ impl Sidebar {
 
     pub(crate) fn prepare_tasks(&mut self, bounds: Rect) {
         let wide = self.task_pane_width(bounds) >= 820.;
+        let height = bounds.height.to_bits();
+        let selected = self.dock.board.selected;
+        let section = match (selected, self.dock.board.handoff_fit) {
+            (Some(key), Some((fit, fit_height, section))) if key == fit && height == fit_height => {
+                section
+            }
+            _ => selected
+                .and_then(|key| self.handoff_section(key, panel::CONTENT))
+                .map_or(0., |(_, height)| f64::from(height + panel::SECTION_GAP)),
+        };
         let board = &mut self.dock.board;
-        board.docked = wide && (panel::SCROLLS || bounds.height >= panel::DOCKED_HEIGHT);
-        board.inline_planning =
-            board.docked && (panel::SCROLLS || bounds.height >= panel::INLINE_PLANNING_HEIGHT);
+        board.handoff_fit = selected.map(|key| (key, height, section));
+        let fit = panel::fit(panel::SCROLLS, wide, bounds.height, section);
+        board.docked = fit.docked;
+        board.handoff_room = fit.handoff;
+        board.inline_planning = fit.inline_planning;
     }
 
     pub(crate) fn tasks_view(&self, compact: bool, bounds: Rect) -> View<Action> {
@@ -1079,7 +1097,17 @@ impl Sidebar {
             column([
                 top,
                 match docked {
-                    Some(key) => row([content, board.panel(key)]).gap(0),
+                    Some(key) => row([
+                        content,
+                        board.panel(
+                            key,
+                            board
+                                .handoff_room
+                                .then(|| self.handoff_section(key, panel::CONTENT))
+                                .flatten(),
+                        ),
+                    ])
+                    .gap(0),
                     None => column([content, spacer().height(6)]).gap(0),
                 },
             ])

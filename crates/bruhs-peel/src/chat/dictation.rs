@@ -120,6 +120,7 @@ pub struct DesktopServices {
     pub(super) voice: Option<VoiceSettings>,
     pub(super) voice_devices: Option<Arc<dyn VoiceDevices>>,
     pub(crate) runtimes: Option<std::sync::Arc<dyn super::RuntimeHost>>,
+    pub(crate) workbench: Option<std::sync::Arc<dyn super::WorkbenchHost>>,
 }
 
 impl DesktopServices {
@@ -183,6 +184,7 @@ impl DesktopServices {
             voice: None,
             voice_devices: None,
             runtimes: None,
+            workbench: None,
         }
     }
 
@@ -324,6 +326,7 @@ impl From<FileStore> for DesktopServices {
             voice: None,
             voice_devices: None,
             runtimes: None,
+            workbench: None,
         }
     }
 }

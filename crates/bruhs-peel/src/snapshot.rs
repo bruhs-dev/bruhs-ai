@@ -776,16 +776,19 @@ fn open_snapshot_model(path: &Path) -> io::Result<Sidebar> {
     decode(&fs::read(path)?, EpochMs::now())
 }
 
-/// [`open_snapshot_with_voice`] with a runtime host whose first check has finished.
+/// [`open_snapshot_with_voice`] with a runtime host whose first check has
+/// finished and a Workbench host for the task panel.
 #[cfg(feature = "test-support")]
 pub fn open_snapshot_with_runtimes(
     path: &Path,
     devices: impl crate::chat::VoiceDevices + 'static,
     host: impl crate::chat::RuntimeHost + 'static,
+    workbench: impl crate::chat::WorkbenchHost + 'static,
 ) -> io::Result<impl App> {
     let mut model = open_snapshot_model(path)?;
     model.dock.voice.attach(None, Some(Arc::new(devices)));
     model.dock.runtimes.seed(Arc::new(host));
+    model.dock.board.handoff.host = Some(Arc::new(workbench));
     Ok(model)
 }
 

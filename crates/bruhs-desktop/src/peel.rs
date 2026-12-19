@@ -54,6 +54,8 @@ pub mod server_client;
 mod shell_path;
 #[path = "peel/terminal.rs"]
 mod terminal;
+#[path = "peel/workbench.rs"]
+mod workbench;
 
 struct Cancel(AbortHandle);
 impl Drop for Cancel {
@@ -491,6 +493,7 @@ fn desktop_with_preferences(
             ))
             .with_terminal(shells)
             .with_runtimes(providers::Host(runtime.clone()))
+            .with_workbench(workbench::Host(runtime.clone()))
             .with_panel(panel::Tools(runtime.clone(), app.clone()))
             .with_usage_history(move |request| {
                 usage.block_on(bruhs_core::agent_extensions::dashboard::local(&request))

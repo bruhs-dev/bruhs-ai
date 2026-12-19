@@ -699,6 +699,11 @@ impl Live {
             None => "In memory",
         }
     }
+    pub(crate) fn saved(&self) -> bool {
+        self.recovery
+            .as_ref()
+            .is_some_and(|s| !s.dirty && !matches!(s.phase, Phase::Writing | Phase::Failed))
+    }
     pub(crate) fn failed_save(&self) -> bool {
         self.recovery
             .as_ref()

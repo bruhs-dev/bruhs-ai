@@ -64,6 +64,9 @@ mod turn_diff;
 #[cfg(target_os = "macos")]
 #[path = "appkit/voice.rs"]
 mod voice;
+#[cfg(all(target_os = "macos", feature = "test-support"))]
+#[path = "appkit/workbench.rs"]
+mod workbench;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -280,6 +283,7 @@ fn main() -> std::io::Result<()> {
             &snapshot,
             voice::Microphones,
             runtimes::Fixture::default(),
+            workbench::Fixture,
         )?;
         #[cfg(not(feature = "test-support"))]
         let model = bruhs_peel::open_snapshot_with_voice(&snapshot, voice::Microphones)?;

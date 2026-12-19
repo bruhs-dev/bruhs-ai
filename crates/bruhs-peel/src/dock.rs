@@ -15,7 +15,7 @@ mod workspace_edit;
 pub(crate) use agenda::DayPlanReceipt;
 pub(crate) mod keyboard;
 pub(crate) mod settings;
-mod tasks;
+pub(crate) mod tasks;
 mod usage;
 pub(crate) use tasks::{Checkout, CheckoutList, Project as TaskProject, Task};
 pub(crate) use usage::Load;

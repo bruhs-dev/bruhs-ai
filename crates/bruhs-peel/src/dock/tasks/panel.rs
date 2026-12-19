@@ -12,7 +12,8 @@ pub(super) const SCROLLS: bool = cfg!(any(target_os = "macos", target_os = "ios"
 pub(super) const SCROLL: Key = "task-detail-scroll";
 
 const PAD: u16 = 16;
-const SECTION_GAP: u16 = 16;
+pub(super) const SECTION_GAP: u16 = 16;
+pub(super) const CONTENT: u16 = WIDTH - 2 - 2 * PAD;
 const FIELD_GAP: u16 = 8;
 const LABEL_HEIGHT: u16 = 20;
 const CONTROL: u16 = 32;
@@ -30,6 +31,24 @@ const DUE_ICON_INSET: u16 = 11;
 const DUE_TEXT_GAP: u16 = 6;
 const GRID_GAP: u16 = 12;
 const TEXT_INSET: u16 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Fit {
+    pub docked: bool,
+    pub handoff: bool,
+    pub inline_planning: bool,
+}
+
+pub(super) fn fit(scrolls: bool, wide: bool, height: f64, section: f64) -> Fit {
+    let docked = wide && (scrolls || height >= DOCKED_HEIGHT);
+    let handoff = docked && (scrolls || height >= DOCKED_HEIGHT + section);
+    let below = if handoff { section } else { 0. };
+    Fit {
+        docked,
+        handoff,
+        inline_planning: docked && (scrolls || height >= INLINE_PLANNING_HEIGHT + below),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Menu {
@@ -347,12 +366,12 @@ impl Board {
         inset(column(rows).gap(CHIP_GAP).height(height)).height(height)
     }
 
-    pub(super) fn panel(&self, key: u64) -> View<Action> {
+    pub(super) fn panel(&self, key: u64, handoff: Option<(View<Action>, u16)>) -> View<Action> {
         let task = &self.items[self.keys.index(key).expect("loaded task index")];
         let theme = appearance::theme();
         let prose = appearance::prose();
         let tones = tones();
-        let content = WIDTH - 2 - 2 * PAD;
+        let content = CONTENT;
         let status = task.status();
         let priority = task.priority.parse().unwrap_or(Priority::None);
         let input_style = |multiline| {
@@ -411,6 +430,9 @@ impl Board {
             .on_cancel(edit_detail(details::Change::Close)),
             CONTROL,
         ));
+        if let Some((section, height)) = handoff {
+            body.push(section.height(height));
+        }
         body.push(field(
             field_label("task-detail-description-label", "Description", &tones),
             peel::editor(

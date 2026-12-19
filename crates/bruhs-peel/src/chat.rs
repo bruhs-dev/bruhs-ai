@@ -9,6 +9,7 @@ pub use crate::dock::keyboard::{KeymapDisk, KeymapFile};
 pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeState};
 pub use crate::dock::settings::{About, Component};
+pub use crate::dock::tasks::handoff::WorkbenchHost;
 pub(crate) use dictation::Command as DictationCommand;
 pub use dictation::{DesktopServices, Dictation, DictationInput, Recording, Speech};
 pub use voice::{
@@ -296,6 +297,7 @@ pub fn desktop_with_files(
     sidebar.dock.keymap = services.keymap;
     sidebar.dock.diagnostics.read = services.diagnostics;
     sidebar.dock.runtimes.host = services.runtimes;
+    sidebar.dock.board.handoff.host = services.workbench;
     sidebar.dock.inbox.service = services.inbox;
     if let Some(prefs) = services
         .thread_notifications
