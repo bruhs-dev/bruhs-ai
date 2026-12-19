@@ -1275,7 +1275,7 @@ fn agenda_sidebar_counts_ignore_search_and_follow_live_edits() {
     let mut ui = Session::new(bruhs_peel::sidebar(), 1280., 900.);
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(1)));
-    assert_eq!(ui.node("task-all").unwrap().control.name(), "All tasks");
+    assert_eq!(sidebar_name(&ui, "task-all"), "All tasks");
     for title in ["Alpha", "Beta"] {
         assert!(ui.input("task-new", Input::Activate));
         assert!(ui.input("task-title", Input::Edit(title.into())));
@@ -1283,39 +1283,21 @@ fn agenda_sidebar_counts_ignore_search_and_follow_live_edits() {
         assert!(ui.input("task-create", Input::Activate));
     }
     assert!(ui.input("task-search", Input::Edit("Alpha".into())));
-    assert_eq!(ui.node("task-all").unwrap().control.name(), "All tasks  2");
-    assert_eq!(
-        ui.node("task-overdue").unwrap().control.name(),
-        "Overdue  2"
-    );
+    assert_eq!(sidebar_name(&ui, "task-all"), "All tasks, 2");
+    assert_eq!(sidebar_name(&ui, "task-overdue"), "Overdue, 2");
     assert!(ui.input("task-list", Input::Open(0)));
     assert!(ui.input("task-waiting-on", Input::Edit("Review".into())));
-    assert_eq!(
-        ui.node("task-waiting").unwrap().control.name(),
-        "Waiting on  1"
-    );
+    assert_eq!(sidebar_name(&ui, "task-waiting"), "Waiting on, 1");
     assert!(ui.input("task-waiting-on", Input::Edit("Someone else".into())));
-    assert_eq!(
-        ui.node("task-waiting").unwrap().control.name(),
-        "Waiting on  1"
-    );
+    assert_eq!(sidebar_name(&ui, "task-waiting"), "Waiting on, 1");
     assert!(ui.input("task-waiting-on", Input::Edit(" ".into())));
-    assert_eq!(
-        ui.node("task-waiting").unwrap().control.name(),
-        "Waiting on"
-    );
+    assert_eq!(sidebar_name(&ui, "task-waiting"), "Waiting on");
     assert!(ui.input("task-waiting-on", Input::Edit("Team".into())));
     assert!(ui.input("task-detail-due", Input::Edit(String::new())));
-    assert_eq!(
-        ui.node("task-overdue").unwrap().control.name(),
-        "Overdue  1"
-    );
+    assert_eq!(sidebar_name(&ui, "task-overdue"), "Overdue, 1");
     assert!(ui.input("task-done", Input::Activate));
-    assert_eq!(ui.node("task-all").unwrap().control.name(), "All tasks  1");
-    assert_eq!(
-        ui.node("task-waiting").unwrap().control.name(),
-        "Waiting on"
-    );
+    assert_eq!(sidebar_name(&ui, "task-all"), "All tasks, 1");
+    assert_eq!(sidebar_name(&ui, "task-waiting"), "Waiting on");
 }
 
 #[test]
@@ -1761,4 +1743,12 @@ fn meetings_history_leaves_the_folder_before_creating_a_note() {
     assert!(ui.input("agenda-cancel", Input::Activate));
     assert!(ui.node("agenda-search").is_some());
     assert!(ui.node("meeting-history-loading").is_none());
+}
+
+fn sidebar_name(ui: &Session<impl peel::App>, key: &str) -> String {
+    let control = &ui.node(key).expect("sidebar row").control;
+    control
+        .accessibility_label()
+        .unwrap_or(control.name())
+        .to_owned()
 }

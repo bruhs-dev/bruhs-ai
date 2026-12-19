@@ -114,16 +114,11 @@ impl Counts {
         }
     }
 
-    fn title(&self, filter: Filter) -> String {
-        let n = match filter {
+    fn count(&self, filter: Filter) -> usize {
+        match filter {
             Filter::All => self.open,
             Filter::Overdue => self.overdue,
             Filter::Waiting => self.waiting,
-        };
-        if n == 0 {
-            filter.name().into()
-        } else {
-            format!("{}  {n}", filter.name())
         }
     }
 }
@@ -178,6 +173,9 @@ pub(crate) struct Board {
 const SIDEBAR_ICON_GAP: u16 = 6;
 const HEADING_DROP: u16 = 9;
 const EMPTY_ACTION_GAP: u16 = 6;
+const EMPTY_COLUMN_DROP: u16 = 27;
+const EMPTY_COLUMN_GAP: u16 = 5;
+const CARDS_DROP: u16 = 7;
 const MODES_WIDTH: u16 = 130;
 const HIDE_WIDTH: u16 = 96;
 
@@ -199,6 +197,39 @@ fn sidebar_item(
             text_padding: Some((8, 0)),
             ..Default::default()
         })
+}
+
+fn counted_item(
+    (key, title, icon): (Key, &str, &str),
+    action: Action,
+    selected: bool,
+    count: usize,
+) -> View<Action> {
+    let appkit = cfg!(target_os = "macos");
+    if count == 0 {
+        return sidebar_item(key, title, icon, action, selected);
+    }
+    let shown = if appkit {
+        title.to_owned()
+    } else {
+        format!("{title}  {count}")
+    };
+    let theme = appearance::theme();
+    let caption = peel::TextStyle {
+        size: 12,
+        foreground: Some(peel::Rgb::from_hex(appearance::prose().palette.text[3])),
+        ..theme.body
+    };
+    sidebar_item(key, shown, icon, action, selected).control_style(ControlStyle {
+        text: theme.body,
+        leading: true,
+        svg: Some(appearance::icon(icon, "").bytes),
+        svg_spacing: SIDEBAR_ICON_GAP,
+        text_padding: Some((8, 0)),
+        accessibility_label: Some(format!("{title}, {count}")),
+        trailing_caption: appkit.then(|| (count.to_string(), caption)),
+        ..Default::default()
+    })
 }
 
 const NEW_KEYS: [Key; 4] = [
@@ -331,12 +362,11 @@ impl Board {
             ("task-overdue", Filter::Overdue, icons::ALERT_TRIANGLE),
             ("task-waiting", Filter::Waiting, icons::CLOCK),
         ] {
-            body.push(sidebar_item(
-                key,
-                self.counts.title(filter),
-                path,
+            body.push(counted_item(
+                (key, filter.name(), path),
                 edit(Edit::View(filter)),
                 filter == self.view && self.projects.selected.is_none(),
+                self.counts.count(filter),
             ));
         }
         body.push(spacer().height(8));
@@ -755,9 +785,12 @@ impl Sidebar {
         let theme = appearance::theme();
         let components = appearance::controls();
         use bruhs_ui::controls::ButtonStyle;
-        let create = |key: Key, title: &str, status: Status| {
-            button(key, title, edit(Edit::New(status, key))).control_style(ControlStyle {
-                text: appearance::small_action(),
+        let create = |key: Key, status: Status, ink: peel::Rgb| {
+            button(key, "Create task", edit(Edit::New(status, key))).control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(ink),
+                    ..appearance::small_action()
+                },
                 accessibility_label: Some(format!("Create {} task", status.label())),
                 ..Default::default()
             })
@@ -900,20 +933,31 @@ impl Sidebar {
                     let rows = &columns[i];
                     let name = status.label();
                     let heading = cards::heading(i, *status, rows.items().len());
-                    let mut card = vec![heading.height(if narrow { 24 } else { 32 })];
+                    let mut card =
+                        vec![heading.height(if narrow { 24 } else { cards::HEADING_HEIGHT })];
                     if rows.items().is_empty() {
                         if !narrow {
-                            card.push(spacer().height(15));
+                            card.push(spacer().height(EMPTY_COLUMN_DROP));
                         }
+                        let ink = cards::column_ink(*status, palette.text[0]);
+                        let note = label(EMPTY_KEYS[i], "No tasks").control_style(ControlStyle {
+                            centered: true,
+                            text: peel::TextStyle {
+                                font: components.prose.strong,
+                                foreground: Some(ink),
+                                ..components.prose.body
+                            },
+                            ..Default::default()
+                        });
+                        let action = create(NEW_KEYS[i], *status, ink).height(28);
                         card.push(
-                            components
-                                .empty_state(
-                                    (EMPTY_KEYS[i], "No tasks"),
-                                    None,
-                                    Some(create(NEW_KEYS[i], "Create task", *status).height(28)),
-                                )
-                                .height(56),
+                            column([note.height(20), action])
+                                .gap(EMPTY_COLUMN_GAP)
+                                .center_items()
+                                .height(20 + EMPTY_COLUMN_GAP + 28),
                         );
+                    } else if !narrow {
+                        card.push(spacer().height(CARDS_DROP));
                     }
                     card.push(list(COLUMN_KEYS[i], name, rows).on_row_drop(
                         "tasks",
@@ -929,11 +973,7 @@ impl Sidebar {
                         .drop_zone(COLUMN_KEYS[i])
                         .padding(8)
                         .gap(4)
-                        .background(appearance::overlay(
-                            theme.window,
-                            theme.surface,
-                            if status.is_completed() { 15 } else { 30 },
-                        ))
+                        .background(cards::column_fill(*status))
                         .corner_radius(8)
                 });
             if narrow {

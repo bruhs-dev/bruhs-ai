@@ -29,6 +29,7 @@ pub(super) fn column_rows(items: Vec<Item>) -> Rows {
     Rows::new(items)
         .expect("distinct column keys")
         .with_cells(height, layout)
+        .with_full_width_cells()
 }
 
 fn priority_bars(
@@ -173,6 +174,9 @@ const CHECK_CELL_INSET: u16 = 33;
 const CAPTION_INSET: u16 = 2;
 const TITLE_DROP: u16 = 8;
 const SCROLLER_GUTTER: u16 = 14;
+const CARD_BARS_HEIGHT: u16 = 12;
+const CARD_TITLE_DROP: u16 = 1;
+const CARD_TITLE_GAP: u16 = 6;
 
 pub(super) fn selection(theme: Theme) -> peel::SelectionStyle {
     peel::SelectionStyle {
@@ -188,8 +192,8 @@ pub(super) fn selection(theme: Theme) -> peel::SelectionStyle {
 fn layout(item: &Item, theme: Theme) -> View<()> {
     use appearance::overlay;
     let palette = appearance::prose().palette;
-    let surface = overlay(theme.window, theme.surface, 72);
-    let bars = priority_bars(item.leading.as_deref(), &palette, surface);
+    let surface = overlay(column_fill(Status::Backlog), theme.surface, 60);
+    let bars = priority_bars(item.leading.as_deref(), &palette, surface).height(CARD_BARS_HEIGHT);
     let title = label("title", item.label.as_ref()).control_style(ControlStyle {
         text: peel::TextStyle {
             size: 12,
@@ -199,7 +203,11 @@ fn layout(item: &Item, theme: Theme) -> View<()> {
         cell_lines: Some(2),
         ..Default::default()
     });
-    let mut body = vec![row([bars, title]).gap(8)];
+    let mut body = vec![row([
+        bars,
+        column([spacer().height(CARD_TITLE_DROP), title]).gap(0),
+    ])
+    .gap(CARD_TITLE_GAP)];
     if let Some(date) = &item.detail {
         body.push(
             label("due", date.as_ref())
@@ -226,6 +234,24 @@ fn layout(item: &Item, theme: Theme) -> View<()> {
     .gap(0)
 }
 
+pub(super) fn column_ink(status: Status, color: u32) -> Rgb {
+    let color = Rgb::from_hex(color);
+    if status.is_completed() {
+        appearance::overlay(appearance::theme().window, color, 70)
+    } else {
+        color
+    }
+}
+
+pub(super) fn column_fill(status: Status) -> Rgb {
+    let theme = appearance::theme();
+    if status.is_completed() {
+        theme.window
+    } else {
+        appearance::overlay(theme.window, theme.surface, 30)
+    }
+}
+
 pub(super) fn heading(index: usize, status: Status, count: usize) -> View<Action> {
     let palette = appearance::prose().palette;
     let color = match status {
@@ -246,7 +272,7 @@ pub(super) fn heading(index: usize, status: Status, count: usize) -> View<Action
     let title = label(HEADINGS[index], status.label())
         .control_style(ControlStyle {
             text: peel::TextStyle {
-                foreground: Some(Rgb::from_hex(palette.text[3])),
+                foreground: Some(column_ink(status, palette.text[3])),
                 ..appearance::small_action()
             },
             ..Default::default()
@@ -255,29 +281,69 @@ pub(super) fn heading(index: usize, status: Status, count: usize) -> View<Action
         .height(18);
     let badge = label(count_keys[index], count)
         .control_style(ControlStyle {
-            text: appearance::small_action(),
+            text: peel::TextStyle {
+                foreground: Some(column_ink(status, palette.text[4])),
+                ..appearance::small_action()
+            },
             centered: true,
             ..Default::default()
         })
+        .height(18 - BADGE_TEXT_DROP);
+    let badge = column([spacer().height(BADGE_TEXT_DROP), badge])
+        .gap(0)
         .height(18)
         .width(width)
         .corner_radius(9)
         .background(appearance::overlay(
-            appearance::theme().window,
-            Rgb::from_hex(palette.surface[2]),
-            60,
+            column_fill(status),
+            column_ink(status, palette.surface[2]),
+            50,
         ));
     row([
         spacer()
             .width(8)
             .height(8)
-            .background(Rgb::from_hex(color))
+            .background(column_ink(status, color))
             .corner_radius(4),
-        title,
+        column([spacer().height(HEADING_TITLE_DROP), title])
+            .gap(0)
+            .width(title_width)
+            .height(HEADING_HEIGHT),
         badge,
         spacer(),
     ])
     .padding_xy(4, 0)
-    .gap(7)
+    .gap(6)
     .center_items()
+}
+
+pub(super) const HEADING_HEIGHT: u16 = 22;
+const HEADING_TITLE_DROP: u16 = 4;
+const BADGE_TEXT_DROP: u16 = 3;
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+
+    #[test]
+    fn completed_columns_fade_their_contents_over_the_window() {
+        let theme = appearance::theme();
+        let ink = appearance::prose().palette.text[0];
+        assert_eq!(column_ink(Status::Backlog, ink), Rgb::from_hex(ink));
+        assert_eq!(
+            column_ink(Status::Done, ink),
+            appearance::overlay(theme.window, Rgb::from_hex(ink), 70)
+        );
+        assert_eq!(column_fill(Status::Done), theme.window);
+        assert_eq!(
+            column_fill(Status::Todo),
+            appearance::overlay(theme.window, theme.surface, 30)
+        );
+    }
+
+    #[test]
+    fn board_cards_span_their_column() {
+        let rows = column_rows(vec![Item::new(1, "Review")]);
+        assert!(rows.full_width_cells());
+    }
 }

@@ -497,13 +497,21 @@ fn check(folder: Option<&std::path::Path>) {
     press(&window, "settings-close");
     println!("AppKit conditional shortcut tracked Task search focus");
     let task_totals = || {
-        control(&window, "task-all")
+        let button = control(&window, "task-all")
             .downcast::<objc2_app_kit::NSButton>()
-            .expect("All tasks button")
-            .title()
-            .to_string()
+            .expect("All tasks button");
+        let caption = button.subviews().iter().find_map(|view| {
+            view.downcast::<objc2_app_kit::NSTextField>()
+                .ok()
+                .map(|field| field.stringValue().to_string())
+        });
+        let name = objc2_app_kit::NSAccessibility::accessibilityLabel(&*button)
+            .map(|name| name.to_string())
+            .unwrap_or_default();
+        assert_eq!(button.title().to_string(), "All tasks");
+        (name, caption)
     };
-    assert_eq!(task_totals(), "All tasks  1");
+    assert_eq!(task_totals(), ("All tasks, 1".into(), Some("1".into())));
     let drag = |from, heading, cancel| drag_card(&window, from, heading, cancel, "▼  Review");
     drag("board-todo", "board-progress-title", true);
     assert_eq!(rows("board-todo"), 1);
@@ -588,10 +596,10 @@ fn check(folder: Option<&std::path::Path>) {
         }
     };
     task_check(objc2_app_kit::NSControlStateValueOff, true);
-    assert_eq!(task_totals(), "All tasks");
+    assert_eq!(task_totals(), ("All tasks".into(), None));
     task_check(objc2_app_kit::NSControlStateValueOn, true);
     task_check(objc2_app_kit::NSControlStateValueOff, false);
-    assert_eq!(task_totals(), "All tasks  1");
+    assert_eq!(task_totals(), ("All tasks, 1".into(), Some("1".into())));
     press(&window, "task-mode-board");
     let todo = control(&window, "board-todo");
     assert!(
@@ -701,7 +709,7 @@ fn check(folder: Option<&std::path::Path>) {
     press(&window, "task-done");
     assert_eq!(rows("board-done"), 1);
     assert_eq!(rows("board-todo"), 1);
-    assert_eq!(task_totals(), "All tasks  1");
+    assert_eq!(task_totals(), ("All tasks, 1".into(), Some("1".into())));
     press(&window, "task-delete");
     control(&window, "remove-confirm");
     press(&window, "remove-cancel");
@@ -724,7 +732,7 @@ fn check(folder: Option<&std::path::Path>) {
     press(&window, "remove-confirm");
     assert_eq!(rows("board-done"), 0);
     assert_eq!(rows("board-todo"), 0);
-    assert_eq!(task_totals(), "All tasks");
+    assert_eq!(task_totals(), ("All tasks".into(), None));
     assert!(find_control(&window, "task-projects").is_none());
     press(&window, "task-hide");
     assert!(find_control(&window, "board-done").is_none());

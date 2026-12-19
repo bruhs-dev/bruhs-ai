@@ -23,11 +23,11 @@ const SMALL_CHAR_WIDTH: f64 = 7.57;
 const CHIP_INSET: u16 = 11;
 const LABEL_INSET: u16 = 3;
 const SELECT_INSET: u16 = 8;
+const SELECT_CHEVRON: &str = "\u{2304}";
 const DUE_ICON_INSET: u16 = 11;
 const DUE_TEXT_GAP: u16 = 6;
 const GRID_GAP: u16 = 12;
 const TEXT_INSET: u16 = 2;
-const SELECT_CHEVRON: &[u8] = br#"<svg width="12" height="12" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="black" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M5.25 8.25 8 11l2.75-2.75"/></svg>"#;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Menu {
@@ -232,7 +232,15 @@ fn select(key: Key, value: String, name: &str, action: Action, tones: &Tones) ->
         },
         leading: true,
         text_padding: Some((SELECT_INSET, 0)),
-        accessory: Some((SELECT_CHEVRON, 12)),
+        trailing_caption: Some((
+            SELECT_CHEVRON.into(),
+            TextStyle {
+                font: prose.code,
+                size: 13,
+                foreground: Some(Rgb::from_hex(prose.palette.text[4])),
+                ..prose.body
+            },
+        )),
         accessibility_label: Some(format!(
             "{name}, {}",
             value.trim_start_matches(|c: char| !c.is_alphanumeric())
