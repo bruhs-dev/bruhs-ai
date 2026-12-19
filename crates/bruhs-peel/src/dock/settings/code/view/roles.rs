@@ -69,7 +69,7 @@ fn field_row(label: (Key, &str), control: View<Action>, s: &Style) -> (View<Acti
             vcenter(field_label(label.0, label.1, s), LINE, FIELD_ROW)
                 .width(text_width_of(label.1)),
             spacer(),
-            vcenter(control.width(CONTROL_WIDTH), SELECT_HEIGHT, FIELD_ROW),
+            vcenter(control.width(CONTROL_WIDTH), SELECT_HEIGHT, FIELD_ROW).width(CONTROL_WIDTH),
         ])
         .gap(0)
         .height(FIELD_ROW),

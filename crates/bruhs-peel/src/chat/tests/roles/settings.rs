@@ -117,6 +117,16 @@ fn providers_lists_roles_after_the_runtimes_and_new_role_opens_its_name() {
     let access = ui.node(role::ACCESS).unwrap().bounds;
     assert!(label.width >= 240., "the access label is not cut short");
     assert!(label.x + label.width <= access.x);
+    for key in [role::MODEL, role::EFFORT] {
+        let bounds = ui.node(key).unwrap().bounds;
+        assert_eq!((bounds.x, bounds.width), (access.x, access.width), "{key}");
+    }
+    for key in [role::NAME, role::USE_FOR] {
+        let bounds = ui.node(key).unwrap().bounds;
+        let edge = bounds.x + bounds.width - (access.x + access.width);
+        assert!(edge.abs() <= 1., "{key} ends with the menus");
+        assert_eq!(bounds.width, 320., "{key}");
+    }
 }
 
 #[test]
