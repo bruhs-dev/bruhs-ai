@@ -1,9 +1,32 @@
 //! Cross-process compare-and-save. File I/O stays on the background writer.
+//!
+//! Every writer of a shared state file (the GPUI desktop and Peel both write
+//! `desktop-state.json`) follows one protocol:
+//!
+//! - [`OwnerLease::acquire`] at start. The lease lives as long as the
+//!   process keeps it; a client that cannot get it opens the file read-only.
+//! - Each save goes through [`guarded_write`], which holds [`acquire_lock`]'s
+//!   `<file>.lock` only for the compare and the write, and refuses to replace
+//!   a version it did not expect.
+//! - The write itself is [`install_with_backup`]: the previous primary is kept
+//!   as `<file>.bak` before a private temporary file replaces it.
+//! - A client that patches records instead of rewriting the whole file uses
+//!   [`commit_patch`], which re-reads, re-applies its patch and retries when
+//!   another writer won the race.
 
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+
+mod commit;
+mod lease;
+
+pub use commit::{
+    commit_patch, commit_patch_observed, install, install_with_backup, CommitOptions, CommitStage,
+    Committed,
+};
+pub use lease::OwnerLease;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum DiskVersion {
@@ -82,8 +105,24 @@ pub fn reject_non_file(path: &Path) -> io::Result<()> {
 }
 
 pub fn lock_path(path: &Path) -> PathBuf {
+    sibling(path, ".lock")
+}
+
+/// `<file>.bak`: the previous primary, kept by [`install_with_backup`] and
+/// read when the primary is corrupt. A writer that recovers from it must not
+/// write again until the user has dealt with the corrupt primary.
+pub fn backup_path(path: &Path) -> PathBuf {
+    sibling(path, ".bak")
+}
+
+/// `<file>.owner`: the file an [`OwnerLease`] keeps locked.
+pub fn owner_path(path: &Path) -> PathBuf {
+    sibling(path, ".owner")
+}
+
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".lock");
+    name.push(suffix);
     path.with_file_name(name)
 }
 
