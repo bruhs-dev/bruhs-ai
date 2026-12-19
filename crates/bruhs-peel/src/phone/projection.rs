@@ -24,7 +24,7 @@ impl Visible<'_> {
     fn summary(&self) -> MobileThread {
         let key = self.thread.key;
         let needs_answer = self.live.needs_answer(key);
-        let state = if needs_answer {
+        let state = if needs_answer || self.live.secret_pending(key) {
             MobileThreadState::LaptopAction
         } else if self.live.waiting(key) {
             MobileThreadState::NeedsApproval

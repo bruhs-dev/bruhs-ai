@@ -8,6 +8,7 @@ mod languages;
 mod mentions;
 mod messaging;
 mod meta;
+mod secret;
 mod turns;
 use super::*;
 use peel::{edit, Control, Input, Session, TextSnapshot};

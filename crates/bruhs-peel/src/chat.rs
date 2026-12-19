@@ -37,6 +37,7 @@ mod queued;
 mod recovery;
 mod routing;
 mod secret;
+pub(crate) use secret::Command as SecretCommand;
 pub use secret::{Outcome as SecretOutcome, Secret};
 mod send_button;
 mod setup;
@@ -162,6 +163,7 @@ struct Conversation {
     queue: PromptQueue,
     panel: queued::Panel,
     held: bool,
+    secret: secret::Slot,
 }
 
 type ResourceSampler = std::sync::Arc<dyn Fn(&str, Option<&str>) -> String + Send + Sync>;
@@ -629,6 +631,8 @@ impl Live {
         let queued = state.map_or(0, |c| c.queue.len());
         let status = if self.needs_answer(thread.key) {
             "Needs an answer"
+        } else if self.secret_pending(thread.key) {
+            "Needs input"
         } else if self.waiting(thread.key) {
             "Needs approval"
         } else if self.working(thread.key) {
@@ -855,7 +859,13 @@ impl Sidebar {
         }
         let thread = self.threads.get_mut(&id).expect("running thread");
         let mut changed = None;
-        let review = matches!(event, Event::Permission(_) | Event::PermissionCancelled(_));
+        let review = matches!(
+            event,
+            Event::Permission(_)
+                | Event::PermissionCancelled(_)
+                | Event::Secret(_)
+                | Event::SecretResolved(_)
+        );
         let mut attention = None;
         match event {
             Event::Permission(request) => {
@@ -894,11 +904,9 @@ impl Sidebar {
                 listen(key, state, cx);
                 return self.answer_thread_call(key, call, cx);
             }
-            Event::Secret(_) => {
-                let blocked = Event::Blocked(secret::UNSUPPORTED.into());
-                return self.receive(key, generation, blocked, cx);
-            }
-            Event::SecretResolved(_) | Event::Limited(_) => {}
+            Event::Secret(request) => attention = Some(state.secret_request(request)),
+            Event::SecretResolved(id) => state.secret_resolved(&id),
+            Event::Limited(_) => {}
             other => changed = thread.reply.apply(other),
         }
         listen(key, state, cx);

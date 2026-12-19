@@ -169,6 +169,7 @@ impl Conversation {
     pub(super) fn clear_reviews(&mut self, key: u64, cx: &mut Context<Action>) {
         cx.cancel_local_for(DELIVERY, key);
         self.reviews.clear();
+        self.clear_secret(key, cx);
     }
 }
 
@@ -176,7 +177,7 @@ impl Live {
     pub(crate) fn waiting(&self, key: u64) -> bool {
         self.conversations
             .get(&key)
-            .is_some_and(|c| !c.reviews.is_empty())
+            .is_some_and(|c| !c.reviews.is_empty() || c.secret.open())
     }
 
     pub(crate) fn needs_answer(&self, key: u64) -> bool {

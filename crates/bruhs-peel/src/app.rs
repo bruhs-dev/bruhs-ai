@@ -566,6 +566,7 @@ impl App for Sidebar {
                         compact,
                         self.terminal.chat_bounds(bounds).height,
                     ));
+                    body.extend(self.secret_card(content_width));
                     live.queue_controls(current.key, compact, &mut body);
                 }
                 body.extend(trust);
@@ -825,6 +826,7 @@ impl App for Sidebar {
                     | Action::SetProject(_)
                     | Action::CommitTitle { .. }
                     | Action::Permission(_)
+                    | Action::Secret(_)
                     | Action::Folder(_)
                     | Action::Model(_)
                     | Action::NewThread { .. }
@@ -844,6 +846,7 @@ impl App for Sidebar {
         self.reconcile_mentions(cx);
         self.reconcile_language();
         self.reconcile_trust(cx);
+        self.reconcile_secret();
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
         }

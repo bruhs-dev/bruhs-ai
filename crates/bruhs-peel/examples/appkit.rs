@@ -56,6 +56,9 @@ mod runtimes;
 #[path = "appkit/scrollbars.rs"]
 mod scrollbars;
 #[cfg(target_os = "macos")]
+#[path = "appkit/secret.rs"]
+mod secret;
+#[cfg(target_os = "macos")]
 #[path = "appkit/sharing.rs"]
 mod sharing;
 #[cfg(target_os = "macos")]
@@ -189,6 +192,9 @@ fn main() -> std::io::Result<()> {
                     .into_string()
                     .expect("state name"),
             );
+        }
+        if option == "--secret" {
+            return secret::run(args.next().expect("capture directory").into());
         }
         if option == "--trust" {
             return trust::run(args.next().expect("capture directory").into());

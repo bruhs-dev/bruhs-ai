@@ -263,3 +263,49 @@ fn a_credential_decision_for_a_finished_request_reads_as_resolved() {
     let outcome = runtime.block_on(secret.deliver(bruhs_models::secrets::SecretDecision::Decline));
     assert_eq!(outcome, chat::SecretOutcome::Resolved);
 }
+
+#[test]
+fn the_peel_card_answers_a_credential_request_through_the_secret_manager() {
+    use peel::{Input, SecretText, Session};
+    let dir = bruhs_os::temp::tempdir().expect("temp dir");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (turn, tx) = turn(&runtime, app(dir.path()));
+    let pending = std::cell::RefCell::new(Some(turn));
+    let model = chat::desktop("Example".into(), "codex/test".into(), move |_| {
+        Box::new(pending.borrow_mut().take().expect("one turn")) as Box<dyn Turn>
+    });
+    let mut ui = Session::new(model, 1280., 740.);
+    let wait = |ui: &mut Session<_>, ready: &dyn Fn(&Session<_>) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !ready(ui) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the card did not settle"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            ui.poll_local(|| {});
+        }
+    };
+    assert!(ui.input("draft", Input::Edit("Deploy".into())));
+    assert!(ui.input("send", Input::Activate));
+    tx.send(AgentUiEvent::SecretRequest(secret_request()))
+        .expect("send");
+    wait(&mut ui, &|ui| ui.node("secret-title").is_some());
+    assert_eq!(
+        ui.node("secret-title").unwrap().control.name(),
+        "Credential needed: Deploy token"
+    );
+    assert_eq!(ui.node("send").unwrap().control.name(), "Interrupt");
+    assert!(ui.input("secret-value", Input::Secret(SecretText::from("value"))));
+    assert!(ui.input("secret-once", Input::Activate));
+    wait(&mut ui, &|ui| ui.node("secret-title").is_none());
+    assert_eq!(ui.node("send").unwrap().control.name(), "Interrupt");
+    tx.send(AgentUiEvent::Done).expect("send");
+    wait(&mut ui, &|ui| {
+        ui.node("send").unwrap().control.name() != "Interrupt"
+    });
+}

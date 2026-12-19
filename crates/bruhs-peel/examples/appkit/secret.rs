@@ -1,0 +1,279 @@
+use super::mac::{control, draft, enter, find_control, save_window, schedule_driver, test_window};
+use bruhs_models::{
+    ids::ThreadId,
+    secrets::{SecretDecision, SecretOperation, SecretRequest},
+    vault::SavedSource,
+};
+use bruhs_peel::chat::{desktop, Event, Secret, SecretOutcome, Turn};
+use objc2::{rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{
+    NSAccessibility, NSEventModifierFlags, NSResponder, NSTextField, NSTextInputClient, NSTextView,
+    NSView, NSWindow,
+};
+use objc2_foundation::{NSObjectProtocol, NSRange, NSString};
+use std::{path::PathBuf, sync::Mutex, task::Poll};
+
+const CANARY: &str = "PRIVATE_APPKIT_SECRET_CANARY";
+const TAB_STOPS: [&str; 6] = [
+    "secret-value",
+    "secret-once",
+    "secret-save",
+    "secret-saved",
+    "secret-forget",
+    "secret-decline",
+];
+
+static DECISIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct Script(std::vec::IntoIter<Event>);
+
+impl Turn for Script {
+    fn poll_event(&mut self, _: &mut std::task::Context<'_>) -> Poll<Event> {
+        self.0.next().map_or(Poll::Pending, Poll::Ready)
+    }
+}
+
+fn request() -> SecretRequest {
+    SecretRequest {
+        id: "probe".into(),
+        thread_id: ThreadId::try_from("00000000-0000-4000-8000-000000000001").expect("thread"),
+        operation: SecretOperation {
+            name: "Deploy token".into(),
+            reason: "Publish the fixture site to production.".into(),
+            env_var: "DEPLOY_TOKEN".into(),
+            command: vec!["deploy".into(), "--prod".into()],
+        },
+        cwd: "/tmp/fixture-site".into(),
+        saved_available: true,
+        storage_unavailable: false,
+        connection: None,
+        saved_source: Some(SavedSource::Project),
+    }
+}
+
+fn secret() -> Event {
+    Event::Secret(Secret::new(request(), |decision| {
+        let note = match decision {
+            SecretDecision::Provide { value, save } => {
+                format!("provide {} {save}", value == CANARY)
+            }
+            SecretDecision::UseSaved => "saved".into(),
+            SecretDecision::UseConnection { .. } => "connection".into(),
+            SecretDecision::ForgetSaved => "forget".into(),
+            SecretDecision::Decline => "decline".into(),
+        };
+        DECISIONS.lock().expect("decisions").push(note);
+        std::future::ready(SecretOutcome::Resolved)
+    }))
+}
+
+fn after(step: usize, run: impl FnOnce(usize) + Send + 'static) {
+    use dispatch2::{DispatchQueue, DispatchTime};
+    let next = DispatchTime::try_from(std::time::Duration::from_millis(16)).expect("frame time");
+    DispatchQueue::main()
+        .after(next, move || run(step + 1))
+        .expect("schedule secret step");
+}
+
+fn wait(step: usize, ready: fn(&NSWindow) -> bool, then: fn(PathBuf), directory: PathBuf) {
+    let window = test_window();
+    if ready(&window) {
+        return after(0, move |_| {
+            let result = std::panic::catch_unwind(|| then(directory));
+            if result.is_err() {
+                std::process::exit(1);
+            }
+        });
+    }
+    assert!(step < 300, "credential card did not settle");
+    after(step, move |step| wait(step, ready, then, directory));
+}
+
+fn shown(window: &NSWindow) -> bool {
+    find_control(window, "secret-title").is_some()
+}
+
+fn closed(window: &NSWindow) -> bool {
+    find_control(window, "secret-title").is_none()
+}
+
+fn field(window: &NSWindow) -> Retained<NSTextField> {
+    control(window, "secret-value")
+        .downcast::<NSTextField>()
+        .expect("credential field")
+}
+
+fn focused(window: &NSWindow) -> Option<String> {
+    let responder: Retained<NSResponder> = window.firstResponder()?;
+    let mut view = responder.downcast::<NSView>().ok();
+    while let Some(current) = view {
+        if let Some(id) = NSAccessibility::accessibilityIdentifier(&*current) {
+            let id = id.to_string();
+            if !id.is_empty() {
+                return Some(id);
+            }
+        }
+        // SAFETY: The view belongs to the test window on the main thread.
+        view = unsafe { current.superview() };
+    }
+    None
+}
+
+fn shown_value(field: &NSTextField) -> String {
+    NSAccessibility::accessibilityValue(field)
+        .and_then(|value| {
+            let value: &AnyObject = &value;
+            value.downcast_ref::<NSString>().map(ToString::to_string)
+        })
+        .unwrap_or_default()
+}
+
+fn card(directory: PathBuf) {
+    let window = test_window();
+    let secure = field(&window);
+    assert!(
+        secure.isKindOfClass(objc2::class!(NSSecureTextField)),
+        "credential field is a native secure field"
+    );
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*secure)
+            .expect("credential label")
+            .to_string(),
+        "Credential"
+    );
+    let title = control(&window, "secret-title")
+        .downcast::<NSTextField>()
+        .expect("title label")
+        .stringValue()
+        .to_string();
+    assert_eq!(title, "Credential needed: Deploy token");
+    let field_frame = secure.convertRect_toView(secure.bounds(), None);
+    let editor = draft(&window);
+    let editor = editor.convertRect_toView(editor.bounds(), None);
+    assert!(
+        field_frame.origin.y >= editor.origin.y + editor.size.height,
+        "card sits above the composer"
+    );
+    assert!(window.makeFirstResponder(None));
+    save_window(&window, &directory.join("turn-secret.png"));
+
+    let mut chain = Vec::new();
+    let mut view: Option<Retained<NSView>> =
+        Some(Retained::into_super(Retained::into_super(secure.clone())));
+    for _ in 0..400 {
+        let Some(current) = view else { break };
+        if let Some(id) = NSAccessibility::accessibilityIdentifier(&*current) {
+            let id = id.to_string();
+            if chain.first() == Some(&id) {
+                break;
+            }
+            chain.push(id);
+        }
+        // SAFETY: Peel set this key view loop on the test window's live views, on the main thread.
+        view = unsafe { current.nextKeyView() };
+    }
+    let order: Vec<usize> = TAB_STOPS
+        .iter()
+        .map(|key| {
+            chain
+                .iter()
+                .position(|id| id == key)
+                .unwrap_or_else(|| panic!("{key} is not in the key view loop: {chain:?}"))
+        })
+        .collect();
+    assert!(
+        order.windows(2).all(|pair| pair[0] < pair[1]),
+        "card keys out of order: {chain:?}"
+    );
+    for key in &TAB_STOPS[1..] {
+        let button = control(&window, key);
+        assert!(
+            window.makeFirstResponder(Some(&button)),
+            "{key} accepts keyboard focus"
+        );
+        assert_eq!(focused(&window).as_deref(), Some(*key));
+    }
+    assert!(window.makeFirstResponder(Some(&secure)));
+    super::mac::send_key(&window, "\t", 48, NSEventModifierFlags::empty());
+    assert_ne!(
+        focused(&window).as_deref(),
+        Some("secret-value"),
+        "Tab leaves the credential field"
+    );
+
+    assert!(window.makeFirstResponder(Some(&secure)));
+    let editor = secure
+        .currentEditor()
+        .and_then(|editor| editor.downcast::<NSTextView>().ok())
+        .expect("secure field editor");
+    // SAFETY: The field editor is a live NSTextView on the main thread and
+    // (0, 0) is a valid range in its empty storage.
+    unsafe {
+        editor.insertText_replacementRange(&NSString::from_str(CANARY), NSRange::new(0, 0));
+    }
+    assert!(
+        !shown_value(&secure).contains(CANARY),
+        "value hidden from VoiceOver"
+    );
+    assert!(
+        editor.undoManager().is_none_or(|undo| !undo.canUndo()),
+        "secure typing keeps no undo"
+    );
+    assert!(
+        !NSAccessibility::accessibilityValue(&*editor)
+            .and_then(|value| {
+                let value: &AnyObject = &value;
+                value.downcast_ref::<NSString>().map(ToString::to_string)
+            })
+            .unwrap_or_default()
+            .contains(CANARY),
+        "field editor hides the value from VoiceOver"
+    );
+    enter(&window);
+    wait(0, closed, answered, directory);
+}
+
+fn answered(_: PathBuf) {
+    let window = test_window();
+    assert_eq!(
+        *DECISIONS.lock().expect("decisions"),
+        ["provide true false"]
+    );
+    assert!(find_control(&window, "secret-value").is_none());
+    println!("AppKit credential card passed");
+    std::process::exit(0);
+}
+
+/// Open the private credential card, capture `turn-secret.png` in
+/// `directory`, check its native secure field and Tab order, then answer
+/// with Return.
+pub fn run(directory: PathBuf) -> std::io::Result<()> {
+    let mut once = Some(vec![
+        Event::Text("I need the deploy token to publish.".into()),
+        secret(),
+    ]);
+    let model = desktop("Fixture".into(), "claude/fixture".into(), move |_| {
+        Box::new(Script(once.take().unwrap_or_default().into_iter()))
+    });
+    schedule_driver(true, move || {
+        let result = std::panic::catch_unwind(|| {
+            let window = test_window();
+            let editor: Retained<NSTextView> = draft(&window);
+            assert!(window.makeFirstResponder(Some(&editor)));
+            // SAFETY: The editor is a live NSTextView on the main thread and
+            // (0, 0) is a valid range in its empty storage.
+            unsafe {
+                editor.insertText_replacementRange(
+                    &NSString::from_str("Publish the fixture site"),
+                    NSRange::new(0, 0),
+                );
+            }
+            enter(&window);
+            wait(0, shown, card, directory);
+        });
+        if result.is_err() {
+            std::process::exit(1);
+        }
+    });
+    peel::run("Peel checks", 1280, 900, model)
+}

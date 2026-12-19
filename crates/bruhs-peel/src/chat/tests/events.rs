@@ -1,5 +1,4 @@
 use super::*;
-use std::sync::Arc;
 
 fn deliver(ui: &mut Session<impl App>, log: &Log, event: Event) {
     log.borrow()[0].borrow_mut().send(event);
@@ -8,34 +7,6 @@ fn deliver(ui: &mut Session<impl App>, log: &Log, event: Event) {
 
 fn status(ui: &Session<impl App>) -> Option<String> {
     Some(ui.node("working-status")?.control.name().to_owned())
-}
-
-fn credential(calls: Arc<std::sync::atomic::AtomicUsize>) -> Secret {
-    use bruhs_models::secrets::{SecretOperation, SecretRequest};
-    Secret::new(
-        SecretRequest {
-            id: "credential".into(),
-            thread_id: bruhs_models::ids::ThreadId::try_from(
-                "00000000-0000-4000-8000-000000000001",
-            )
-            .unwrap(),
-            operation: SecretOperation {
-                name: "Deploy token".into(),
-                reason: "Publish".into(),
-                env_var: "DEPLOY_TOKEN".into(),
-                command: vec!["deploy".into()],
-            },
-            cwd: "/tmp".into(),
-            saved_available: false,
-            storage_unavailable: false,
-            connection: None,
-            saved_source: None,
-        },
-        move |_| {
-            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            std::future::ready(SecretOutcome::Resolved)
-        },
-    )
 }
 
 #[test]
@@ -67,22 +38,6 @@ fn usage_limit_and_resolved_credentials_keep_the_turn_listening() {
     deliver(&mut ui, &log, Event::Done);
     assert!(reply(&ui).text().contains("Partial answer"));
     assert!(status(&ui).is_none());
-}
-
-#[test]
-fn credential_request_stops_the_turn_and_holds_the_queue_without_answering() {
-    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (mut ui, log) = window();
-    send(&mut ui, "Deploy");
-    send(&mut ui, "queued");
-    deliver(&mut ui, &log, Event::Secret(credential(calls.clone())));
-    let text = reply(&ui).text();
-    assert!(text.ends_with(secret::UNSUPPORTED), "{text}");
-    assert!(!text.contains("full Bruhs desktop"));
-    assert_eq!(ui.node("send").unwrap().control.name(), "Resume");
-    assert_eq!(log.borrow().len(), 1);
-    assert!(log.borrow()[0].borrow().dropped);
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[test]
