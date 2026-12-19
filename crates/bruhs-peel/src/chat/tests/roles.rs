@@ -140,6 +140,13 @@ fn role_sets_the_model_chip_instructions_effort_and_narrowed_access() {
         chip.control.accessibility_label(),
         Some("Role: Writer. /role changes it.")
     );
+    let title = ui.node("title").unwrap().bounds;
+    let chip = ui.node("role-chip").unwrap().bounds;
+    let gap = chip.x - (title.x + title.width);
+    assert!((7.0..=9.0).contains(&gap), "chip follows the title: {gap}");
+    let offset = (title.y + title.height / 2.) - (chip.y + chip.height / 2.);
+    assert!(offset.abs() <= 1., "{title:?} {chip:?}");
+    assert!(chip.width <= 128.);
     send(&mut ui, "Draft the note");
     let sent = request(&log, 0);
     assert_eq!(sent.model, "claude/sonnet");

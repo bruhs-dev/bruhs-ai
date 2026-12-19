@@ -16,6 +16,7 @@ const CHIP_MAX_WIDTH: u16 = 128;
 const CHIP_PADDING: u16 = 6;
 const CHIP_HEIGHT: u16 = 20;
 const CHIP_TEXT: u16 = 12;
+const CHIP_LINE: u16 = 15;
 const TITLE_GAP: u16 = 8;
 
 #[derive(Default)]
@@ -327,18 +328,22 @@ impl Sidebar {
             Rgb::from_hex(palette.surface[2]),
             60,
         );
-        let chip = label("role-chip", name)
-            .width(chip_width(name))
-            .height(CHIP_HEIGHT)
-            .background(fill)
-            .corner_radius(4)
+        let width = chip_width(name);
+        let chip = row([label("role-chip", name)
+            .width(width)
+            .height(CHIP_LINE)
             .control_style(ControlStyle {
                 text,
-                text_padding: Some((CHIP_PADDING, 0)),
+                centered: true,
                 accessibility_label: Some(format!("Role: {name}. /role changes it.")),
                 ..ControlStyle::default()
-            });
-        row([title.flex_basis(title_width(&thread.title)), chip, spacer()])
+            })])
+        .width(width)
+        .height(CHIP_HEIGHT)
+        .center_items()
+        .background(fill)
+        .corner_radius(4);
+        row([title.width(title_width(&thread.title)), chip, spacer()])
             .gap(TITLE_GAP)
             .center_items()
             .height(CHIP_HEIGHT)

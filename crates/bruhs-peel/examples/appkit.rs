@@ -47,6 +47,9 @@ mod recovery;
 #[path = "appkit/reference.rs"]
 mod reference;
 #[cfg(target_os = "macos")]
+#[path = "appkit/role.rs"]
+mod role;
+#[cfg(target_os = "macos")]
 #[path = "appkit/row_actions.rs"]
 mod row_actions;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
@@ -195,6 +198,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--secret" {
             return secret::run(args.next().expect("capture directory").into());
+        }
+        if option == "--role" {
+            return role::run(args.next().expect("capture directory").into());
         }
         if option == "--trust" {
             return trust::run(args.next().expect("capture directory").into());

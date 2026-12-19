@@ -526,6 +526,9 @@ impl Mounted {
                 } else if widget.stringValue() != name {
                     widget.setStringValue(&name);
                 }
+                let description = node.control.accessibility_label().map(NSString::from_str);
+                widget.setToolTip(description.as_deref());
+                widget.setAccessibilityLabel(description.as_deref());
             }
             (
                 Widget::Button(widget),
