@@ -254,6 +254,7 @@ impl App for Sidebar {
             return self.dock_dialog(bounds);
         }
         self.remove_dialog(bounds)
+            .or_else(|| self.task_thread_dialog(bounds))
             .or_else(|| self.language_dialog(bounds))
             .or_else(|| self.slash_dialog(bounds))
             .or_else(|| self.dictation_dialog(bounds))

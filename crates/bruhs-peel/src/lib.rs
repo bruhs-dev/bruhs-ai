@@ -30,6 +30,7 @@ mod navigation;
 mod projects;
 mod shelf;
 mod snooze;
+mod task_threads;
 mod thread_list;
 mod titles;
 mod trust;
@@ -96,6 +97,7 @@ struct Sidebar {
     layout: details::Layout,
     task_linked: std::collections::BTreeSet<String>,
     unread: std::collections::HashSet<String>,
+    task_threads: task_threads::TaskThreads,
     resources: details::Activity,
     keybindings: dock::keyboard::Shortcuts,
     now: EpochMs,
@@ -178,6 +180,7 @@ enum Action {
     Shelf(u64, shelf::Change),
     DiscardDraft(u64),
     Title(titles::Event),
+    TaskThread(task_threads::Event),
     Trust(trust::Event),
     Quota(chat::QuotaEvent),
     Placement(chat::placement::Event),
@@ -489,6 +492,7 @@ impl Sidebar {
             Action::UndoShelf => self.undo_shelf(cx),
             Action::DiscardDraft(key) => self.discard_draft(key, cx),
             Action::Title(event) => return self.title_event(event, cx),
+            Action::TaskThread(event) => return self.task_thread_event(event, cx),
             Action::Trust(event) => return self.trust_event(event, cx),
             Action::Quota(event) => return self.quota_event(event, cx),
             Action::Placement(event) => self.placement_event(event, cx),

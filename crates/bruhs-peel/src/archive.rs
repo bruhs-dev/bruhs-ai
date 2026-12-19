@@ -3,7 +3,7 @@ use bruhs_models::logic::{
     settings_search::normalize_search,
     sidebar::{
         archived_count, archived_timing, thread_delete_question, ARCHIVED_DELETE_DETAIL,
-        ARCHIVED_THREADS_EMPTY, ARCHIVED_THREADS_TITLE, THREAD_DELETE_DETAIL,
+        ARCHIVED_THREADS_EMPTY, ARCHIVED_THREADS_TITLE,
     },
 };
 use std::{io, sync::Arc};
@@ -166,7 +166,7 @@ impl Sidebar {
         }
     }
 
-    fn remove_thread(&mut self, key: u64, cx: &mut Context<Action>) {
+    pub(super) fn remove_thread(&mut self, key: u64, cx: &mut Context<Action>) {
         if !self.can_archive(key) {
             return;
         }
@@ -203,8 +203,12 @@ impl Sidebar {
         let controls = appearance::controls();
         let (theme, prose) = (controls.theme, controls.prose);
         let ink = |index: usize| Some(Rgb::from_hex(prose.palette.text[index]));
+        let id = self.id(self.archive.removing?);
+        let text = self.removal_detail(id);
+        let lines = u16::try_from(text.lines().count().max(1)).unwrap_or(u16::MAX);
+        let detail_height = lines.saturating_mul(18);
         let width = (bounds.width - 24.).clamp(0., 448.);
-        let height = (bounds.height - 24.).clamp(0., 132.);
+        let height = (bounds.height - 24.).clamp(0., 114. + f64::from(detail_height));
         let question = label("thread-delete-question", thread_delete_question(title))
             .height(21)
             .control_style(ControlStyle {
@@ -216,13 +220,14 @@ impl Sidebar {
                 },
                 ..Default::default()
             });
-        let detail = label("thread-delete-detail", THREAD_DELETE_DETAIL)
-            .height(18)
+        let detail = label("thread-delete-detail", text)
+            .height(detail_height)
             .control_style(ControlStyle {
                 text: TextStyle {
                     foreground: ink(2),
                     ..appearance::small_action()
                 },
+                wrap_label: lines > 1,
                 ..Default::default()
             });
         let buttons = row([
@@ -274,7 +279,7 @@ impl Sidebar {
                 if !self.dock.open()
                     && self.can_archive(key)
                     && self.rows.position(key).is_some()
-                    && !self.task_linked.contains(self.id(key))
+                    && self.task_linked_removable(self.id(key))
                 {
                     self.archive.removing = Some(key);
                     cx.focus(REMOVE_CANCEL);
@@ -285,7 +290,7 @@ impl Sidebar {
                 let Some(key) = self.archive.removing.take() else {
                     return;
                 };
-                if matches!(event, Event::Remove) {
+                if matches!(event, Event::Remove) && !self.delete_task_thread(key, cx) {
                     self.remove_thread(key, cx);
                 } else {
                     cx.select("threads", key);

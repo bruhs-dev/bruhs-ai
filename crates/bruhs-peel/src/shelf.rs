@@ -187,7 +187,7 @@ impl Menus {
             snoozed,
             draft: id == sidebar.current && !thread.draft.is_empty(),
             removable: sidebar.can_archive(thread.key),
-            task_linked: sidebar.task_linked.contains(id),
+            task_linked: !sidebar.task_linked_removable(id),
             titles: sidebar.titles.available(),
             titling: sidebar.titles.pending(id),
             messaging: sidebar

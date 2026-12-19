@@ -59,6 +59,8 @@ mod runtime_models;
 pub mod server_client;
 #[cfg(target_os = "macos")]
 mod shell_path;
+#[path = "peel/task_threads.rs"]
+mod task_threads;
 #[path = "peel/terminal.rs"]
 mod terminal;
 #[path = "peel/titles.rs"]
@@ -345,6 +347,9 @@ fn desktop_with_preferences(
         workspace: history.clone(),
     });
     services = services.with_workspace_trust(trust::Host);
+    services = services.with_task_threads(task_threads::Host {
+        runtime: runtime.clone(),
+    });
     services = services.with_quota(quota::Host {
         runtime: runtime.clone(),
         state: paths::desktop_state_file(),

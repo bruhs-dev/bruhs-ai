@@ -14,6 +14,7 @@ pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeSta
 pub use crate::dock::settings::{About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
 pub use crate::model_picker::RuntimeModelHost;
+pub use crate::task_threads::TaskThreadHost;
 pub use crate::titles::{TitleHost, TitleRequest, TitleTurn};
 pub use crate::trust::WorkspaceTrustHost;
 pub(crate) use composer::{limit_hint, Command as ComposerCommand, LIMIT_HINT_HEIGHT};
@@ -371,6 +372,7 @@ pub fn desktop_with_files(
     if let Some(projects) = services.project_auto_pull {
         sidebar.dock.code.project_auto_pull = projects;
     }
+    sidebar.task_threads.host = services.task_threads;
     if services.titles.is_some() {
         sidebar.titles.host = services.titles;
         sidebar.refresh();

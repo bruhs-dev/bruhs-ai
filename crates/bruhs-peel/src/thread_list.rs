@@ -133,6 +133,7 @@ impl Sidebar {
             layout: Default::default(),
             task_linked: Default::default(),
             unread: Default::default(),
+            task_threads: Default::default(),
             resources: Default::default(),
             scope: Default::default(),
             keybindings: dock::keyboard::Shortcuts::new(keybindings::default_keybindings()),
