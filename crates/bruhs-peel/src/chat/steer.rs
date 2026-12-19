@@ -4,7 +4,7 @@ use super::{
 use bruhs_models::{
     agent::AgentProvider,
     logic::{
-        attachments::{append_uploaded_files, UploadedFile, SEND_WAITS},
+        attachments::{UploadedFile, SEND_WAITS},
         context_chip::{expand_prompt, ContextChip},
         follow_up::{provider_can_steer, FollowUp, STEER_UNAVAILABLE},
     },
@@ -38,7 +38,7 @@ impl Conversation {
     pub(super) fn steer(
         &mut self,
         thread: &mut Thread,
-        store: Option<&FileStore>,
+        (store, pasted): (Option<&FileStore>, &std::collections::HashSet<String>),
         cx: &mut Context<Action>,
     ) -> bool {
         if thread.files.blocked() {
@@ -64,7 +64,7 @@ impl Conversation {
         }
         let delivery = running
             .borrow_mut()
-            .steer(append_uploaded_files(&visible, &files));
+            .steer(super::composer::turn_prompt(&visible, &files, pasted));
         let key = thread.key;
         let Some(delivery) = delivery else {
             restore(thread, &files);

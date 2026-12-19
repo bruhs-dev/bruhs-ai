@@ -18,10 +18,12 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) mod branches;
 pub(crate) mod cleanup;
 pub(crate) mod saved;
 pub(crate) mod settings;
 pub(crate) mod strip;
+pub use branches::{GitHost, GitSummary};
 pub(crate) use saved::Saved;
 
 const PLACE: &str = "worktree-place";
@@ -178,6 +180,7 @@ struct Repo {
 struct Job {
     key: u64,
     choice: WorkspaceChoice,
+    base: String,
     project: PathBuf,
     previous: Option<RememberedWorktree>,
     thread_id: String,
@@ -209,6 +212,7 @@ pub(crate) enum Event {
     UsePrevious,
     Cleanup(cleanup::Event),
     Settings(settings::Edit),
+    Branch(branches::Event),
 }
 
 #[derive(Default)]
@@ -223,6 +227,7 @@ pub(crate) struct Service {
     sends: HashMap<u64, (String, Vec<UploadedFile>)>,
     running: Option<u64>,
     pub(crate) cleanup: cleanup::State,
+    pub(crate) git: branches::State,
 }
 
 impl Service {
@@ -317,7 +322,7 @@ impl Service {
 
 fn run(host: &dyn WorktreeHost, job: Job) -> Result<Placed, String> {
     let choice = job.choice;
-    let current = (choice == WorkspaceChoice::NewWorktree)
+    let current = (choice == WorkspaceChoice::NewWorktree && job.base.is_empty())
         .then(|| host.current_branch(&job.project))
         .flatten();
     let project = job.project.to_string_lossy().into_owned();
@@ -325,7 +330,7 @@ fn run(host: &dyn WorktreeHost, job: Job) -> Result<Placed, String> {
         false,
         choice,
         Some(&project),
-        "",
+        &job.base,
         current.as_deref(),
         job.previous.as_ref(),
         &job.thread_id,
@@ -378,9 +383,11 @@ impl Live {
             return self.launch(id, thread, visible, files, cx);
         };
         let previous = places.previous_for(thread);
+        let base = places.git.base(thread).unwrap_or_default().to_owned();
         places.queue.push_back(Job {
             key: thread.key,
             choice,
+            base,
             project: PathBuf::from(thread.reply.settings_path()),
             previous,
             thread_id: id.to_owned(),
@@ -400,6 +407,9 @@ impl Sidebar {
         if let Event::Settings(edit) = event {
             return self.worktree_settings(edit, cx);
         }
+        if let Event::Branch(event) = event {
+            return self.branch_event(event, cx);
+        }
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -408,6 +418,7 @@ impl Sidebar {
                 let key = self.threads[&self.current].key;
                 let places = &mut live.places;
                 if places.menu.take().is_none() {
+                    places.git.menu_closed();
                     places.menu = Some(key);
                     let choice = places.choice(&self.threads[&self.current]);
                     cx.select(strip::MENU, strip::row_id(choice));
@@ -436,7 +447,7 @@ impl Sidebar {
             }
             Event::Placed(key, result) => self.placed(key, result, cx),
             Event::Cleanup(event) => self.cleanup_event(event, cx),
-            Event::Settings(_) => {}
+            Event::Settings(_) | Event::Branch(_) => {}
         }
     }
 
@@ -523,9 +534,11 @@ impl Sidebar {
             }
         }
         self.refresh_shelves();
+        self.refresh_git(cx);
     }
 
     pub(crate) fn refresh_placement(&mut self, cx: &mut Context<Action>) {
+        self.refresh_git(cx);
         let Some(live) = self.live.as_ref() else {
             return;
         };

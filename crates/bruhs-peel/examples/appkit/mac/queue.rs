@@ -148,14 +148,37 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
             assert_eq!(draft(&window).string().to_string(), "prior draft");
             open();
             assert_eq!(draft(&window).string().to_string(), "edited 🍊");
-            press(&window, "queue-remove");
+            press(&window, "queue-cancel");
+            assert_eq!(draft(&window).string().to_string(), "prior draft");
+            fn row_button(view: Retained<NSView>, key: &str) -> Option<Retained<NSButton>> {
+                if let Some(button) = view.downcast_ref::<NSButton>() {
+                    if button.identifier().is_some_and(|id| id.to_string() == key) {
+                        return Some(objc2::Message::retain(button));
+                    }
+                }
+                view.subviews()
+                    .to_vec()
+                    .into_iter()
+                    .find_map(|child| row_button(child, key))
+            }
+            let remove =
+                row_button(control(&window, "queued"), "queued-remove").expect("row remove button");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*remove)
+                    .expect("remove label")
+                    .to_string(),
+                "Remove queued message edited 🍊"
+            );
+            // SAFETY: The sender is optional and this button belongs to our test window.
+            unsafe { remove.performClick(None) };
+            assert!(find_control(&window, "queued").is_none(), "the row is gone");
             assert_eq!(draft(&window).string().to_string(), "prior draft");
         })
         .is_err()
         {
             std::process::exit(1);
         }
-        println!("AppKit queue, Return, edit, remove and draft recovery passed");
+        println!("AppKit queue, Return, edit, row remove and draft recovery passed");
         std::process::exit(0);
     });
     peel::run("Peel checks", 1280, 740, model)

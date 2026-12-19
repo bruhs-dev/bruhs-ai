@@ -196,6 +196,7 @@ impl App for Sidebar {
             "draft.stash" if ctx.composer_focus => Some(Action::Prompt(prompts::Command::Stash)),
             "model.picker" => Some(model_picker::open(false)),
             "workspace.menu" | "worktree.previous" => self.placement_shortcut(command),
+            "branch.menu" => self.branch_shortcut(),
             "effort.menu" => Some(model_picker::open(true)),
             "thread.undo" if self.undo_shelf.is_some() => Some(Action::UndoShelf),
             "thread.pin" => Some(Action::Shelf(

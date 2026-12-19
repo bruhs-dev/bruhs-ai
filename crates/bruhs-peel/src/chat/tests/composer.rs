@@ -376,9 +376,6 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
         "Enter to save  Esc to cancel"
     );
     for (key, spoken) in [
-        ("queue-earlier", "Move queued message earlier"),
-        ("queue-later", "Move queued message later"),
-        ("queue-remove", "Remove queued message"),
         ("queue-cancel", "Cancel editing queued message"),
         ("queue-save", "Save queued message"),
     ] {
@@ -387,14 +384,9 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
             Some(spoken)
         );
     }
-    let enabled = |ui: &Session<_>, key| {
-        matches!(
-            ui.node(key).unwrap().control,
-            Control::Button { enabled: true, .. }
-        )
-    };
-    assert!(enabled(&ui, "queue-earlier"));
-    assert!(!enabled(&ui, "queue-later"), "the newest cannot move later");
+    for key in ["queue-earlier", "queue-later", "queue-remove"] {
+        assert!(ui.node(key).is_none(), "{key} moved onto the queued rows");
+    }
     for width in [640., 860., 1280.] {
         ui.resize(width, 740.);
         let [banner, draft, list, save] = ["queue-editing", "draft", "queued", "queue-save"]
@@ -459,4 +451,73 @@ fn the_composer_rings_persimmon_only_while_the_draft_has_focus() {
     assert_eq!(rings(&ui).len(), 1, "a new layout keeps the ring");
     assert!(ui.set_focus(Some("new")));
     assert!(rings(&ui).is_empty());
+}
+
+fn row_commands(ui: &Session<impl App>) -> Vec<(String, Vec<&'static str>)> {
+    let Control::List { rows, .. } = &ui.node("queued").unwrap().control else {
+        panic!("expected queued rows")
+    };
+    rows.items()
+        .iter()
+        .map(|item| {
+            let keys = item
+                .commands
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .filter(|command| item.command_enabled(command.key))
+                .map(|command| command.key)
+                .collect();
+            (item.label.to_string(), keys)
+        })
+        .collect()
+}
+
+#[test]
+fn queued_rows_carry_gpuis_move_edit_and_remove_controls() {
+    let (mut ui, log) = window();
+    send(&mut ui, "active");
+    send(&mut ui, "older");
+    send(&mut ui, "newer");
+    assert_eq!(
+        row_commands(&ui),
+        [
+            (
+                "older".to_owned(),
+                vec!["queued-later", "queued-edit", "queued-remove"]
+            ),
+            (
+                "newer".to_owned(),
+                vec!["queued-earlier", "queued-edit", "queued-remove"]
+            ),
+        ]
+    );
+    let Control::List { rows, .. } = &ui.node("queued").unwrap().control else {
+        panic!("expected queued rows")
+    };
+    assert!(rows
+        .buttons()
+        .iter()
+        .all(|button| button.width == 24 && button.icon.is_some()));
+    let (older, newer) = (queued(&ui)[0].0, queued(&ui)[1].0);
+    assert!(ui.input("queued", Input::ContextMenu(newer, "queued-earlier")));
+    assert_eq!(queued(&ui)[0].1, "newer");
+    assert!(ui.input("queued", Input::ContextMenu(newer, "queued-edit")));
+    assert_eq!(draft(&ui), "newer");
+    assert_eq!(
+        row_commands(&ui)[0].1,
+        ["queued-later", "queued-save", "queued-cancel"],
+        "the edited row offers Save and Cancel"
+    );
+    assert!(ui.input("draft", Input::Edit("newer 🍊".into())));
+    assert!(ui.input("queued", Input::ContextMenu(newer, "queued-save")));
+    assert_eq!(queued(&ui)[0].1, "newer 🍊");
+    assert_eq!(draft(&ui), "");
+    assert!(ui.input("queued", Input::ContextMenu(older, "queued-remove")));
+    assert_eq!(queued(&ui).len(), 1);
+    assert_eq!(ui.take_focus(), Some("draft"));
+    log.borrow()[0].borrow_mut().send(Event::Done);
+    ui.poll_local(|| {});
+    assert_eq!(log.borrow().len(), 2, "the remaining row still sends");
+    assert_eq!(log.borrow()[1].borrow().request.prompt, "newer 🍊");
 }

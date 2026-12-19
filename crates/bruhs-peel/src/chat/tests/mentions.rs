@@ -1,4 +1,6 @@
 use super::*;
+
+mod hints;
 use crate::panel::{Backend, Entry, Page, Read, Snapshot};
 use std::{future::Future, pin::Pin, sync::Arc};
 

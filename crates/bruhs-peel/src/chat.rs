@@ -1,7 +1,8 @@
 //! The live desktop is a separate entry point. An imported workspace can
 //! never supply an executable path, project directory or session to a turn.
 use super::{Action, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, Thread};
-mod composer;
+pub(crate) mod composer;
+pub use composer::hints::{ComposerHints, PullRequest, PullRequests, Skill};
 pub(crate) mod context_meter;
 mod dictation;
 pub(crate) mod export;
@@ -41,7 +42,7 @@ pub(crate) mod placement;
 pub(crate) use placement::Place;
 pub use placement::{
     cleanup::{Outcome as CleanupOutcome, Request as CleanupRequest},
-    CreatedWorktree, WorktreeHost, WorktreeRequest,
+    CreatedWorktree, GitHost, GitSummary, WorktreeHost, WorktreeRequest,
 };
 mod queued;
 mod quota;
@@ -72,7 +73,7 @@ mod tests;
 use bruhs_models::{
     agent::AgentProvider,
     logic::{
-        attachments::{append_uploaded_files, UploadedFile},
+        attachments::UploadedFile,
         commands::{classify_command, CommandKind},
         composer_text::{exceeds_message_limit_with, MESSAGE_LIMIT_HINT},
         context_chip::{expand_prompt, extra_limit_chars},
@@ -232,6 +233,8 @@ pub(super) struct Live {
     pub(crate) context: context_meter::Menu,
     pub(crate) export: export::Panel,
     pub(crate) kiro: crate::model_picker::kiro::Agents,
+    pub(crate) hints: composer::hints::State,
+    pub(crate) pasted_text: std::collections::HashSet<String>,
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -340,6 +343,8 @@ pub fn desktop_with_files(
     live.dictation = services.dictation;
     live.quota.host = services.quota;
     live.places.host = services.worktrees;
+    live.places.git.host = services.git;
+    live.hints.host = services.hints;
     if let Some(account) = live.account.as_mut() {
         account.host = services.setup;
     }
@@ -526,6 +531,8 @@ pub(crate) fn build(
         context: Default::default(),
         export: Default::default(),
         kiro: Default::default(),
+        hints: Default::default(),
+        pasted_text: Default::default(),
     });
     sidebar.compact_detail = true;
     sidebar
@@ -685,7 +692,7 @@ impl Live {
         files: Vec<UploadedFile>,
         cx: &mut Context<Action>,
     ) {
-        let prompt = append_uploaded_files(&visible, &files);
+        let prompt = composer::turn_prompt(&visible, &files, &self.pasted_text);
         self.context.sent(thread.key);
         let permission_mode = self.turn_access(thread);
         let role = self.turn_role(thread);
@@ -876,7 +883,7 @@ impl Sidebar {
                 live.place_and_launch(id, thread, prompt, files, &self.dock.code.worktrees, cx);
             }
             ComposerAction::Steer => {
-                if !state.steer(thread, live.store.as_ref(), cx) {
+                if !state.steer(thread, (live.store.as_ref(), &live.pasted_text), cx) {
                     return;
                 }
             }

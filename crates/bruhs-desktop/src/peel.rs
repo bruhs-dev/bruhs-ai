@@ -27,6 +27,8 @@ mod account;
 mod boards;
 #[path = "peel/code.rs"]
 mod code;
+#[path = "peel/composer.rs"]
+mod composer;
 #[path = "peel/dictation.rs"]
 mod dictation;
 mod editors;
@@ -368,6 +370,13 @@ fn desktop_with_preferences(
         runtime: runtime.clone(),
         state: paths::desktop_state_file(),
     });
+    services = services
+        .with_git(composer::Host {
+            runtime: runtime.clone(),
+        })
+        .with_composer_hints(composer::Host {
+            runtime: runtime.clone(),
+        });
     if let Some(path) = history {
         if let Some(dir) = paths::knowledge_attachments_dir() {
             services = services.with_knowledge_storage(knowledge::Storage(dir));

@@ -1,15 +1,22 @@
 use super::{Action, Conversation, Live, Sidebar, Thread};
 use bruhs_models::logic::{context_chip::ContextChip, follow_up::QueueEdit};
-use peel::{button, list_box, row, Context, Item, Rows, View};
+use peel::{button, list_box, row, Context, Item, Key, RowButton, RowCommand, Rows, View};
 use std::{collections::HashMap, mem};
+
+const EARLIER: Key = "queued-earlier";
+const LATER: Key = "queued-later";
+const EDIT: Key = "queued-edit";
+const REMOVE: Key = "queued-remove";
+const SAVE: Key = "queued-save";
+const CANCEL: Key = "queued-cancel";
+const BUTTON: u16 = 24;
+const ARROW_DOWN: &[u8] = br#"<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>"#;
 
 #[derive(Clone)]
 pub(crate) enum Command {
     Edit(u64),
-    Earlier,
-    Later,
     Cancel,
-    Remove,
+    Row(u64, Key),
 }
 
 #[derive(Default)]
@@ -61,13 +68,69 @@ impl Conversation {
 
     fn refresh_queue(&mut self, thread_id: &str) {
         let prompts = self.queue.for_thread(thread_id);
-        self.panel.rows = Rows::new(prompts.into_iter().map(|prompt| {
-            Item::new(
-                self.panel.keys[&prompt.id],
-                prompt.text.replace(['\r', '\n'], " "),
-            )
-        }))
+        let command = |key, label: &'static str| RowCommand {
+            key,
+            label: label.into(),
+        };
+        let earlier = command(EARLIER, "Move queued message earlier");
+        let later = command(LATER, "Move queued message later");
+        let idle: std::sync::Arc<[RowCommand]> = std::sync::Arc::new([
+            earlier.clone(),
+            later.clone(),
+            command(EDIT, "Edit queued message"),
+            command(REMOVE, "Remove queued message"),
+        ]);
+        let editing: std::sync::Arc<[RowCommand]> = std::sync::Arc::new([
+            earlier,
+            later,
+            command(SAVE, "Save queued message"),
+            command(CANCEL, "Cancel editing queued message"),
+        ]);
+        let icon = |path| crate::appearance::icon(path, "").bytes;
+        let buttons = [
+            (EARLIER, icon(bruhs_ui::icons::ARROW_UP)),
+            (LATER, ARROW_DOWN),
+            (EDIT, icon(bruhs_ui::icons::PENCIL)),
+            (SAVE, icon(bruhs_ui::icons::CHECK)),
+            (REMOVE, icon(bruhs_ui::icons::CLOSE)),
+            (CANCEL, icon(bruhs_ui::icons::CLOSE)),
+        ]
+        .map(|(key, icon)| RowButton {
+            key,
+            width: BUTTON,
+            icon: Some(icon),
+        });
+        let edited = self.panel.edit.as_ref().map(|edit| edit.id.as_str());
+        self.panel.rows = Rows::with_buttons(
+            prompts.into_iter().map(|prompt| {
+                let mut disabled = Vec::new();
+                if !self.queue.can_nudge(&prompt.id, true) {
+                    disabled.push(EARLIER);
+                }
+                if !self.queue.can_nudge(&prompt.id, false) {
+                    disabled.push(LATER);
+                }
+                let commands = if edited == Some(prompt.id.as_str()) {
+                    editing.clone()
+                } else {
+                    idle.clone()
+                };
+                Item::new(
+                    self.panel.keys[&prompt.id],
+                    prompt.text.replace(['\r', '\n'], " "),
+                )
+                .leading("Queued")
+                .context_menu(commands)
+                .disable_commands(disabled)
+            }),
+            buttons,
+        )
         .expect("unique prompt keys");
+    }
+
+    fn row_id(&self, thread_id: &str, key: u64) -> Option<String> {
+        let index = self.panel.rows.position(key)?;
+        Some(self.queue.for_thread(thread_id).into_iter().nth(index)?.id)
     }
 
     fn finish_edit(&mut self, thread: &mut Thread, removed: bool) {
@@ -132,6 +195,7 @@ impl Conversation {
             prior_draft: mem::replace(&mut thread.draft, item.text),
         });
         self.panel.prior_chips = mem::replace(&mut thread.chips, item.chips);
+        self.refresh_queue(thread_id);
     }
 }
 
@@ -148,7 +212,8 @@ impl Live {
             "Queued messages",
             state.panel.rows.clone(),
             |key| Action::Queue(Command::Edit(key)),
-        );
+        )
+        .on_context_menu(|key, command| Action::Queue(Command::Row(key, command)));
         let height = if compact { 44 } else { 32 };
         let count = u16::try_from(state.queue.len().min(if compact { 2 } else { 3 }))
             .expect("at most three rows");
@@ -169,7 +234,7 @@ impl Live {
         use bruhs_ui::{controls::Controls, icons, tokens};
         use peel::{label, spacer, ControlStyle, Rgb, TextStyle};
         let state = self.conversations.get(&key)?;
-        let edit = state.panel.edit.as_ref()?;
+        state.panel.edit.as_ref()?;
         let control = if compact { 44 } else { 24 };
         let surface = appearance::composer().fill;
         let fill = appearance::overlay(surface, Rgb::from_hex(0x3a7fcb), 10);
@@ -194,47 +259,10 @@ impl Live {
                 .background(fill)
                 .corner_radius(4)
         };
-        let nudge = |key, title, spoken, action, earlier| {
-            let enabled = state.queue.can_nudge(&edit.id, earlier);
-            plain(
-                key,
-                title,
-                spoken,
-                action,
-                if enabled {
-                    muted
-                } else {
-                    appearance::overlay(fill, muted, 30)
-                },
-            )
-            .width(control)
-            .enabled(enabled)
-        };
         let title = "Editing queued message";
         let hint = "Enter to save  Esc to cancel";
         let blue = super::composer::tone(0xbfddff, 0x20385d);
         let mut buttons = vec![
-            nudge(
-                "queue-earlier",
-                "↑",
-                "Move queued message earlier",
-                Command::Earlier,
-                true,
-            ),
-            nudge(
-                "queue-later",
-                "↓",
-                "Move queued message later",
-                Command::Later,
-                false,
-            ),
-            plain(
-                "queue-remove",
-                "Remove",
-                "Remove queued message",
-                Command::Remove,
-                muted,
-            ),
             plain(
                 "queue-cancel",
                 "Cancel",
@@ -257,12 +285,11 @@ impl Live {
             + 12
             + 8
             + ink_width(title)
-            + 2 * control
-            + ["Remove", "Cancel", "Save"]
+            + ["Cancel", "Save"]
                 .into_iter()
                 .map(|title| Controls::small_width(title, false))
                 .sum::<u16>()
-            + 4 * 4;
+            + 4;
         let middle = |view: View<Action>, height: u16, width: u16| {
             peel::column([spacer().height((control - height) / 2), view.height(height)])
                 .gap(0)
@@ -325,36 +352,41 @@ impl Live {
 
 impl Sidebar {
     pub(crate) fn queue_command(&mut self, command: Command, cx: &mut Context<Action>) {
+        if let Command::Row(_, SAVE) = command {
+            return self.send_draft(false, cx);
+        }
         let Some(live) = &mut self.live else { return };
         let thread = self.threads.get_mut(&self.current).expect("active thread");
         let Some(state) = live.conversations.get_mut(&thread.key) else {
             return;
         };
         match command {
-            Command::Edit(key) => state.edit_row(&self.current, thread, key),
-            Command::Cancel => state.finish_edit(thread, false),
-            Command::Remove => {
-                let Some(edit) = &state.panel.edit else {
+            Command::Edit(key) | Command::Row(key, EDIT) => {
+                state.edit_row(&self.current, thread, key);
+            }
+            Command::Cancel | Command::Row(_, CANCEL) => {
+                state.finish_edit(thread, false);
+                state.refresh_queue(&self.current);
+            }
+            Command::Row(key, REMOVE) => {
+                let Some(id) = state.row_id(&self.current, key) else {
                     return;
                 };
-                let id = edit.id.clone();
                 state.queue.remove(&id);
                 state.row_left(&self.current, thread, &id);
                 if state.queue.is_empty() && state.running.is_none() {
                     self.refresh();
                 }
             }
-            Command::Earlier | Command::Later => {
-                let Some(edit) = &state.panel.edit else {
+            Command::Row(key, command @ (EARLIER | LATER)) => {
+                let Some(id) = state.row_id(&self.current, key) else {
                     return;
                 };
-                if state
-                    .queue
-                    .nudge(&edit.id, matches!(command, Command::Earlier))
-                {
+                if state.queue.nudge(&id, command == EARLIER) {
                     state.refresh_queue(&self.current);
                 }
             }
+            Command::Row(..) => return,
         }
         cx.focus("draft");
     }

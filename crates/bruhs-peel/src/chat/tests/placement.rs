@@ -1,4 +1,6 @@
 use super::*;
+
+mod branches;
 use crate::chat::placement::{cleanup, strip, Service};
 use bruhs_models::{
     coordination::worktree::KeepWhen,

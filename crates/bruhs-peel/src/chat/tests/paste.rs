@@ -49,7 +49,14 @@ fn a_large_paste_becomes_a_text_attachment_unless_pasted_plain() {
     assert!(ui.input("send", Input::Activate));
     let prompt = log.borrow()[0].borrow().request.prompt.clone();
     assert!(prompt.starts_with("see\n\nAttached: paste.txt\nAttached: paste-2.txt"));
-    assert!(prompt.contains("Read these attached files\npaste.txt private/paste.txt"));
+    assert!(
+        prompt.ends_with(
+            "Read these text files if you need the pasted text\n\
+             paste.txt private/paste.txt\npaste-2.txt private/paste-2.txt"
+        ),
+        "GPUI's paste wording: {prompt}"
+    );
+    assert!(!prompt.contains("Read these attached files"));
     assert!(paste(&mut ui, true, "", 0..0));
     assert_eq!(draft(&ui), large, "Shift pastes inline");
 }
@@ -81,8 +88,9 @@ fn copied_files_and_images_attach_instead_of_their_text() {
     upload_all(&mut ui);
     assert!(ui.input("send", Input::Activate));
     let prompt = log.borrow()[0].borrow().request.prompt.clone();
-    assert!(prompt.contains("notes.md private/notes.md"));
+    assert!(prompt.contains("Read these attached files\nnotes.md private/notes.md"));
     assert!(prompt.contains("paste.jpg private/paste.jpg"));
+    assert!(!prompt.contains("pasted text"), "copied files are uploads");
 }
 
 #[test]

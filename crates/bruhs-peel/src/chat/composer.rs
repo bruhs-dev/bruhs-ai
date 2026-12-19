@@ -6,6 +6,8 @@ use bruhs_models::logic::{
 };
 use peel::{button, label, Context, ControlStyle, View};
 
+pub(crate) mod hints;
+
 pub(crate) const LIMIT_HINT_HEIGHT: u16 = 20;
 const STOP_GLYPH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="3" fill="black"/></svg>"#;
 
@@ -127,6 +129,23 @@ pub(crate) fn limit_hint(thread: &Thread) -> Option<View<Action>> {
         .gap(0)
         .height(LIMIT_HINT_HEIGHT),
     )
+}
+
+pub(crate) fn turn_prompt(
+    visible: &str,
+    files: &[bruhs_models::logic::attachments::UploadedFile],
+    pasted: &std::collections::HashSet<String>,
+) -> String {
+    use bruhs_models::logic::{attachments::append_uploaded_files, composer_text::agent_prompt};
+    let (texts, uploads): (Vec<_>, Vec<_>) = files
+        .iter()
+        .cloned()
+        .partition(|file| pasted.contains(&file.path));
+    let texts: Vec<_> = texts
+        .into_iter()
+        .map(|file| (file.name, file.path))
+        .collect();
+    append_uploaded_files(&agent_prompt(visible, &texts), &uploads)
 }
 
 pub(crate) fn tone(dark: u32, light: u32) -> peel::Rgb {
@@ -290,7 +309,7 @@ impl Sidebar {
         if paste_outcome(&thread.draft, &text, plain) == PasteOutcome::Attach {
             let name = paste_name(thread.files.names());
             let bytes = std::sync::Arc::new(text.into_bytes());
-            return self.file_event(FileEvent::Pasted(key, name, bytes), cx);
+            return self.file_event(FileEvent::PastedText(key, name, bytes), cx);
         }
         let mut next = thread.draft.clone();
         next.replace_range(selection.clone(), &text);

@@ -1,4 +1,4 @@
-use super::{Event, Service};
+use super::{branches, Event, Service};
 use crate::{appearance, Action, Sidebar, Thread};
 use bruhs_models::logic::run_place::WorkspaceChoice;
 use bruhs_models::num::ToIntSaturating;
@@ -11,7 +11,8 @@ pub(crate) const CHIP: Key = "workspace-chip";
 pub(crate) const MENU: Key = "workspace-menu";
 const PROJECT: Key = "composer-project";
 const PLACED: Key = "composer-worktree";
-const BRANCH: Key = "composer-branch";
+pub(crate) const BRANCH: Key = "composer-branch";
+const DIRTY: Key = "composer-dirty";
 const MARGIN: u16 = 22;
 const PADDING: u16 = 8;
 const CHIP_HEIGHT: u16 = 24;
@@ -66,11 +67,22 @@ fn text_style() -> peel::TextStyle {
 }
 
 fn chip(key: Key, text: &str, name: String, chevron: bool, action: Action) -> View<Action> {
+    icon_chip(key, icons::FOLDER, text, name, chevron, action)
+}
+
+fn icon_chip(
+    key: Key,
+    icon: &'static str,
+    text: &str,
+    name: String,
+    chevron: bool,
+    action: Action,
+) -> View<Action> {
     let width = chip_width(text, 1 + u16::from(chevron), MAX_CHIP);
     button(key, text, action)
         .control_style(ControlStyle {
             text: text_style(),
-            svg: Some(appearance::tinted_icon(icons::FOLDER, ink())),
+            svg: Some(appearance::tinted_icon(icon, ink())),
             svg_size: Some(ICON),
             svg_spacing: 4,
             text_padding: Some((CHIP_PADDING, 0)),
@@ -92,6 +104,56 @@ fn caption(key: Key, text: &str, max: u16) -> View<Action> {
         })
         .width(chip_width(text, 0, max))
         .height(CHIP_HEIGHT)
+}
+
+fn branch_chip(chip: &branches::Chip<'_>) -> Vec<View<Action>> {
+    let count = (chip.dirty > 0).then(|| {
+        let unit = if chip.dirty == 1 { "file" } else { "files" };
+        format!("{} {unit}", chip.dirty)
+    });
+    if !chip.menu {
+        let mut parts = vec![caption(BRANCH, chip.branch, MAX_CHIP)];
+        parts.extend(count.as_deref().map(dirty_badge));
+        return parts;
+    }
+    let name = format!("{}, {}", chip.title, chip.branch);
+    let mut parts = vec![icon_chip(
+        BRANCH,
+        icons::GIT_BRANCH,
+        chip.branch,
+        name,
+        true,
+        Action::Placement(Event::Branch(branches::Event::Toggle)),
+    )];
+    parts.extend(count.as_deref().map(dirty_badge));
+    parts
+}
+
+fn dirty_badge(text: &str) -> View<Action> {
+    let durian = Rgb::from_hex(bruhs_ui::tokens::DURIAN_300_DARK);
+    let fill = appearance::overlay(
+        appearance::overlay(
+            appearance::theme().window,
+            Rgb::from_hex(appearance::prose().palette.surface[1]),
+            70,
+        ),
+        Rgb::from_hex(bruhs_ui::tokens::DURIAN_400_DARK),
+        15,
+    );
+    let width = (text_width(text) + 8.).ceil().to_u16_saturating();
+    column([label(DIRTY, text).control_style(ControlStyle {
+        text: peel::TextStyle {
+            foreground: Some(durian),
+            ..text_style()
+        },
+        centered: true,
+        ..Default::default()
+    })])
+    .padding_xy(0, 3)
+    .background(fill)
+    .corner_radius(4)
+    .width(width)
+    .height(CHIP_HEIGHT - 6)
 }
 
 impl Service {
@@ -176,8 +238,8 @@ impl Sidebar {
             parts.push(caption(PLACED, "Worktree", MAX_CHIP));
             parts.push(spacer().width(4));
         }
-        if let Some(branch) = places.branch(thread) {
-            parts.push(caption(BRANCH, branch, MAX_CHIP));
+        if let Some(chip) = places.branch_chip(thread) {
+            parts.extend(branch_chip(&chip));
         }
         parts.push(spacer().width(PADDING));
         let window = appearance::theme().window;
@@ -201,10 +263,14 @@ impl Sidebar {
             .square_corners(false, true)
             .height(STRIP_HEIGHT);
         let strip = column([framed]).padding_xy(MARGIN, 0).height(STRIP_HEIGHT);
-        if places.menu != Some(thread.key) {
+        let menu = if places.menu == Some(thread.key) {
+            Some(places.menu(choice))
+        } else {
+            places.branch_menu(thread)
+        };
+        let Some((menu, height)) = menu else {
             return Some((strip, STRIP_HEIGHT));
-        }
-        let (menu, height) = places.menu(choice);
+        };
         let total = height + MENU_GAP + STRIP_HEIGHT;
         Some((
             column([
@@ -246,7 +312,12 @@ impl Sidebar {
     }
 
     pub(crate) fn placement_cancel(&self, focus: Key) -> Option<Action> {
-        let open = self.live.as_ref()?.places.menu.is_some();
+        let places = &self.live.as_ref()?.places;
+        let thread = &self.threads[&self.current];
+        if places.git.open(thread.key) && matches!(focus, branches::MENU | BRANCH) {
+            return Some(Action::Placement(Event::Branch(branches::Event::Dismiss)));
+        }
+        let open = places.menu.is_some();
         (open && matches!(focus, MENU | CHIP)).then_some(Action::Placement(Event::Dismiss))
     }
 }

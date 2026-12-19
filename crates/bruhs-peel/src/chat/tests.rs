@@ -414,8 +414,8 @@ fn archived_command_waits_for_running_and_queued_prompts() {
     assert!(ui.input("send", Input::Activate));
     assert!(!ui.input("threads", Input::ContextMenu(0, "archive")));
     let key = queued(&ui)[0].0;
-    assert!(ui.input("queued", Input::Open(key)));
-    assert!(ui.input("queue-remove", Input::Activate));
+    assert!(ui.input("queued", Input::ContextMenu(key, "queued-remove")));
+    assert!(ui.node("queued").is_none());
     assert!(ui.input("threads", Input::ContextMenu(0, "archive")));
     assert_eq!(log.borrow().len(), 1);
 }
@@ -518,7 +518,7 @@ fn sidebar_queue_edit_restores_draft_and_preserves_order_across_stream_events() 
     assert!(ui.input("queued", Input::Open(keys[1].0)));
     assert_eq!(draft(&ui), "second");
     assert_eq!(ui.take_focus(), Some("draft"));
-    assert!(ui.input("queue-earlier", Input::Activate));
+    assert!(ui.input("queued", Input::ContextMenu(keys[1].0, "queued-earlier")));
     assert_eq!(queued(&ui), vec![keys[1].clone(), keys[0].clone()]);
     assert!(ui.input("draft", Input::Edit("edited".into())));
     log.borrow()[0]
@@ -556,13 +556,14 @@ fn sidebar_queue_lost_edit_never_sends_uncommitted_changes() {
             assert!(ui.input("queued", Input::Open(id)));
             assert!(ui.input("draft", Input::Edit("unfinished".into())));
             if remove {
-                assert!(ui.input("queue-remove", Input::Activate));
+                assert!(ui.input("queue-cancel", Input::Activate));
+                assert!(ui.input("queued", Input::ContextMenu(id, "queued-remove")));
             }
             log.borrow()[0].borrow_mut().send(Event::Done);
             ui.poll_local(|| {});
             assert_eq!(
                 draft(&ui),
-                if prior.is_empty() {
+                if prior.is_empty() && !remove {
                     "unfinished"
                 } else {
                     prior
@@ -601,10 +602,9 @@ fn sidebar_queue_switching_threads_does_not_retarget_an_edit_or_a_stale_click() 
     assert!(ui.input("queue-cancel", Input::Activate));
     assert!(ui.input("send", Input::Activate));
     assert_eq!(ui.node("send").unwrap().control.name(), "Resume");
-    assert!(ui.input("queued", Input::Open(id)));
-    assert!(ui.input("queue-remove", Input::Activate));
+    assert!(ui.input("queued", Input::ContextMenu(id, "queued-remove")));
     assert_eq!(ui.node("send").unwrap().control.name(), "Send");
-    assert_eq!(draft(&ui), "queued A");
+    assert_eq!(draft(&ui), "");
     assert_eq!(log.borrow().len(), 2);
 }
 

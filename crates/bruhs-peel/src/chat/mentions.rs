@@ -107,6 +107,9 @@ impl Sidebar {
     }
 
     pub(crate) fn reconcile_mentions(&mut self, cx: &mut Context<Action>) {
+        if self.dock.page.away() || !self.hint_open() {
+            self.close_hints(cx);
+        }
         if self.mentions.menu.is_some() && (self.dock.page.away() || self.mention_menu().is_none())
         {
             self.close_mentions(cx);
@@ -126,11 +129,16 @@ impl Sidebar {
         thread.chips = retarget(&thread.chips, &thread.draft, &value);
         thread.draft = value;
         self.slash_edited();
-        let Some(live) = &self.live else { return };
+        if self.live.is_none() {
+            return;
+        }
         let thread = &self.threads[&self.current];
         let Some(token) = caret.and_then(|pos| trigger(&thread.draft, pos)) else {
-            return;
+            return self.detect_hints(caret, cx);
         };
+        self.close_hints(cx);
+        let thread = &self.threads[&self.current];
+        let Some(live) = &self.live else { return };
         if thread
             .chips
             .iter()
@@ -174,11 +182,11 @@ impl Sidebar {
 
     pub(crate) fn mention_input(&self, input: View<Action>) -> View<Action> {
         let input = input.on_edit_selection(
-            |value| value.contains('@'),
+            |value| value.contains(['@', '#', '$']),
             |text, range| action(Event::Edit(text, range)),
         );
         let Some(menu) = self.mention_menu() else {
-            return input;
+            return self.hint_input(input);
         };
         let input = input.guard_suggestions(menu.token.end, action(Event::Dismiss));
         if menu.targets.is_empty() {
@@ -188,13 +196,14 @@ impl Sidebar {
     }
 
     pub(crate) fn mention_button(&self, height: u16) -> Option<(View<Action>, u16)> {
-        let menu = self.mention_menu()?;
-        if menu.targets.is_empty() && !menu.searching {
-            return None;
-        }
+        let ready = match self.mention_menu() {
+            Some(menu) if menu.targets.is_empty() && !menu.searching => return None,
+            Some(menu) => !menu.targets.is_empty(),
+            None => self.hint_ready()?,
+        };
         Some((
             button("send", "Insert", Action::Submit)
-                .enabled(!menu.targets.is_empty())
+                .enabled(ready)
                 .height(height)
                 .width(68),
             68,
@@ -204,6 +213,7 @@ impl Sidebar {
     pub(crate) fn mention_cancel(&self, key: &str) -> Option<Action> {
         (matches!(key, "draft" | LIST) && self.mention_menu().is_some())
             .then_some(action(Event::Dismiss))
+            .or_else(|| self.hint_cancel(key))
     }
 
     pub(crate) fn mention_view(
@@ -213,6 +223,9 @@ impl Sidebar {
         compact: bool,
     ) -> (View<Action>, u16) {
         let Some(menu) = self.mention_menu() else {
+            if self.hint_open() {
+                return self.hint_view(draft, height, compact);
+            }
             return self.with_suggestions(draft, height, compact);
         };
         let (content, h) = if menu.targets.is_empty() {
@@ -247,7 +260,7 @@ impl Sidebar {
 
     pub(super) fn accept_mention(&mut self, cx: &mut Context<Action>) -> bool {
         let Some(menu) = self.mention_menu() else {
-            return false;
+            return self.accept_hint(cx);
         };
         if let Some(item) = menu.rows.items().get(menu.selected) {
             self.mention_event(Event::Pick(item.id), cx);

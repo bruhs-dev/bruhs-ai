@@ -89,6 +89,7 @@ struct Offer {
     binding: ButtonBinding,
     name: String,
     phase: Phase,
+    text: bool,
 }
 
 enum Phase {
@@ -115,6 +116,7 @@ pub(crate) enum FileEvent {
     Captured(u64, Result<Option<Arc<WindowCapture>>, String>),
     Picked(u64, Result<Vec<PathBuf>, &'static str>),
     Pasted(u64, String, Arc<Vec<u8>>),
+    PastedText(u64, String, Arc<Vec<u8>>),
     Done(u64, ButtonBinding, Outcome),
     Remove(ButtonBinding),
     Retry(ButtonBinding),
@@ -192,6 +194,7 @@ impl Attachments {
                 name,
                 phase,
                 binding: Default::default(),
+                text: false,
             });
         }
         result
@@ -218,6 +221,7 @@ impl Attachments {
             binding: Default::default(),
             name,
             phase: Phase::Waiting(source),
+            text: false,
         });
         true
     }
@@ -399,6 +403,7 @@ impl Sidebar {
                 .ok()
                 .and_then(|index| self.ids.get(index))
         };
+        let text = matches!(event, FileEvent::PastedText(..));
         match event {
             FileEvent::Capture => {
                 let Some(picker) = store.window else { return };
@@ -463,7 +468,7 @@ impl Sidebar {
                     cx.focus("draft");
                 }
             }
-            FileEvent::Pasted(key, name, bytes) => {
+            FileEvent::Pasted(key, name, bytes) | FileEvent::PastedText(key, name, bytes) => {
                 let Some(thread) = target(key).and_then(|id| {
                     self.threads
                         .get_mut(id)
@@ -472,7 +477,11 @@ impl Sidebar {
                     return;
                 };
                 thread.files.notice = None;
-                thread.files.offer(name, Source::Bytes(bytes));
+                if thread.files.offer(name, Source::Bytes(bytes)) && text {
+                    if let Some(item) = thread.files.items.last_mut() {
+                        item.text = true;
+                    }
+                }
             }
             FileEvent::Done(key, binding, outcome) => {
                 live.upload_busy = false;
@@ -489,6 +498,9 @@ impl Sidebar {
                             .find(|item| item.binding == binding)
                     })
                 {
+                    if let (true, Outcome::Ready(file, _)) = (item.text, &outcome) {
+                        live.pasted_text.insert(file.path.clone());
+                    }
                     item.phase = Phase::Finished(outcome);
                 }
             }
