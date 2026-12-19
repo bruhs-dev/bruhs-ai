@@ -71,7 +71,10 @@ fn panel_turn_diff_find_cycles_folded_files_without_marking_them() {
     assert!(open_latest(&mut ui));
     let original = patch(&mut ui);
     let find = peel::Shortcut::character('f', false, false);
-    assert!(!ui.shortcut(find, Some("draft")));
+    assert!(ui.shortcut(find, Some("draft")), "missing Find in thread");
+    assert_eq!(ui.take_focus(), Some("thread-find"));
+    assert!(ui.input("thread-find", Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("draft"));
     assert!(ui.input("panel-fold", Input::Activate));
     assert!(!content(&ui).contains("ORANGE"));
     assert!(

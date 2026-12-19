@@ -44,3 +44,14 @@ fn fork_history_leaves_out_local_notices_and_failed_turns() {
     let fork = history.fork_through(4, "parent".into(), "Parent".into());
     assert_eq!(texts(&fork), ["First", "Second", "Answer"]);
 }
+
+#[test]
+fn forked_from_caption_truncates_to_the_room_left_in_the_row() {
+    let caption = "Forked from Investigate the flaky worktree cleanup";
+    assert_eq!(truncated(caption, caption_width(caption)), caption);
+    let cut = truncated(caption, 160);
+    assert!(cut.ends_with('…'), "{cut}");
+    assert!(caption_width(&cut) <= 160, "{cut}");
+    assert!(caption.starts_with(cut.trim_end_matches('…')), "{cut}");
+    assert_eq!(truncated(caption, 0), "…");
+}

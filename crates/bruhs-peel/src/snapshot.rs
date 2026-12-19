@@ -1,7 +1,9 @@
+mod find;
 mod fork;
 mod meta;
 mod phone_transcript;
 mod render;
+mod rows;
 use super::{
     appearance, icons, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, TextBuffer, TextSnapshot,
 };
@@ -16,11 +18,13 @@ use bruhs_models::{
         },
     },
 };
+pub(crate) use find::{FindEvent, Search};
 pub(crate) use fork::ForkContext;
 #[cfg(test)]
 pub(crate) use meta::prose;
 pub(crate) use meta::MetaEvent;
 use peel::{Paragraph, Rgb, TextDecoration, TextStyle};
+pub(crate) use rows::RowKey;
 use serde::Deserialize;
 use std::{
     cell::OnceCell,
@@ -239,6 +243,7 @@ pub(super) struct History {
     place: crate::chat::Place,
     visibility: Visibility,
     expanded: bool,
+    rows: HashMap<RowKey, bool>,
     has_activity: bool,
     messages: Vec<Message>,
     text: OnceCell<TextSnapshot>,
@@ -248,6 +253,7 @@ pub(super) struct History {
     fork: Option<Arc<ForkContext>>,
     copied: Option<usize>,
     tail: std::cell::Cell<usize>,
+    starts: std::cell::RefCell<Vec<usize>>,
 }
 
 pub(super) fn saved_context(
@@ -494,15 +500,26 @@ impl History {
 }
 
 #[cfg(test)]
-pub(crate) fn toggle_activity<M: peel::App<Action = super::Action>>(
+pub(crate) fn toggle_activity(ui: &mut peel::Session<Sidebar>) -> bool {
+    let model = ui.model();
+    if !model.threads[&model.current].reply.has_activity {
+        return false;
+    }
+    ui.dispatch(super::Action::ToggleActivity);
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn toggle_row<M: peel::App<Action = super::Action>>(
     ui: &mut peel::Session<M>,
+    key: RowKey,
 ) -> bool {
     let Some(peel::Control::Document { actions, .. }) = ui.node("reply").map(|n| &n.control) else {
         return false;
     };
     let Some(id) = actions
         .iter()
-        .find(|a| matches!(a.action, super::Action::ToggleActivity))
+        .find(|a| matches!(a.action, super::Action::Meta(MetaEvent::Row(row)) if row == key))
         .map(peel::TextAction::id)
     else {
         return false;

@@ -200,7 +200,10 @@ impl App for Sidebar {
                 Some(Action::Panel(panel::Event::Toggle(None)))
             }
             "rightPanel.close" if self.panel.open => Some(Action::Panel(panel::Event::Close)),
-            "chat.find" => self.panel.find_action(focus),
+            "chat.find" => self
+                .panel
+                .find_action(focus)
+                .or_else(|| self.thread_find_action(focus)),
             "preview.toggle" if self.panel.available() => Some(Action::Panel(
                 panel::Event::Toggle(Some(panel::Tool::Preview)),
             )),
@@ -556,6 +559,7 @@ impl App for Sidebar {
                 .control_style(ControlStyle {
                     fill: Some(appearance::theme().window),
                     text_padding: Some((TRANSCRIPT_SIDE_PADDING, TRANSCRIPT_TOP_PADDING)),
+                    search_match: self.find_match(),
                     ..ControlStyle::default()
                 });
                 body.push(if answering {
@@ -598,7 +602,11 @@ impl App for Sidebar {
                     body
                 }
             };
-        let body = match self.fork_source() {
+        let body = match self.find_bar(pane_width) {
+            Some(bar) => column([bar, body]).gap(0),
+            None => body,
+        };
+        let body = match self.fork_source(pane_width) {
             Some(source) => column([source, body]).gap(0),
             None => body,
         };

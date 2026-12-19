@@ -1,0 +1,108 @@
+use super::*;
+use crate::{snapshot::decode, EpochMs};
+use peel::{Control, Input, Session, Shortcut};
+use serde_json::json;
+
+fn thread() -> Session<Sidebar> {
+    let bytes = serde_json::to_vec(&json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[
+        {"role":"user","content":"Where is the cargo config?"},
+        {"role":"assistant","content":"The cargo config is in `.cargo`.","tool_calls":[
+            {"tool":"Bash","id":"ls","input":{"command":"ls hidden-cargo"},"output":"config.toml"}
+        ]},
+        {"role":"user","content":"Thanks"}
+    ]}]}))
+    .unwrap();
+    Session::new(decode(&bytes, EpochMs::now()).unwrap(), 1024., 650.)
+}
+
+fn selected(ui: &Session<Sidebar>) -> Option<String> {
+    let node = ui.node("reply")?;
+    let Control::Document { text, style, .. } = &node.control else {
+        return None;
+    };
+    let range = style.as_ref()?.search_match.clone()?;
+    Some(
+        text.text()
+            .chars()
+            .skip(range.start)
+            .take(range.len())
+            .collect(),
+    )
+}
+
+fn count(ui: &Session<Sidebar>) -> String {
+    ui.node("thread-find-count")
+        .map(|n| n.control.name().to_owned())
+        .unwrap_or_default()
+}
+
+#[test]
+fn find_text_includes_the_message_thinking_error_and_tool_strings() {
+    let message: Message = serde_json::from_value(json!({
+        "role":"assistant","content":"hello rust","thinking":"ponder","error":"boom",
+        "tool_calls":[{"tool":"Bash","id":"1","input":{"command":"cargo test"},"output":"ok"}]
+    }))
+    .unwrap();
+    let text = searchable_text(&message);
+    for part in ["hello rust", "ponder", "boom", "Bash", "cargo test", "ok"] {
+        assert!(text.contains(part), "{text}");
+    }
+    let legacy: Message = serde_json::from_value(json!({
+        "role":"assistant","content":"Agent error: boom","error":"boom"
+    }))
+    .unwrap();
+    assert_eq!(searchable_text(&legacy).matches("boom").count(), 1);
+}
+
+#[test]
+fn cmd_f_finds_in_the_thread_steps_through_matches_and_closes_back_to_the_draft() {
+    let mut ui = thread();
+    assert!(ui.node("thread-find").is_none());
+    assert!(ui.shortcut(Shortcut::character('f', false, false), Some("draft")));
+    assert_eq!(ui.take_focus(), Some(FIND_FIELD));
+    assert_eq!(
+        ui.node(FIND_FIELD).map(|n| n.control.name()),
+        Some("Find in thread")
+    );
+    assert_eq!(count(&ui), "");
+    assert!(ui.input(FIND_FIELD, Input::Edit("CARGO".into())));
+    assert_eq!(count(&ui), "1 of 4");
+    assert_eq!(selected(&ui).as_deref(), Some("cargo"));
+    assert!(ui.input(FIND_FIELD, Input::Activate));
+    assert_eq!(count(&ui), "2 of 4");
+    assert_eq!(selected(&ui).as_deref(), Some("cargo"));
+    assert!(ui.input("thread-find-next", Input::Activate));
+    assert_eq!(count(&ui), "3 of 4");
+    assert_eq!(selected(&ui).as_deref(), Some("cargo"));
+    assert!(ui.input("thread-find-next", Input::Activate));
+    assert_eq!(count(&ui), "4 of 4");
+    let hidden = selected(&ui).expect("the tool call's message");
+    assert!(hidden.contains("The cargo config"), "{hidden}");
+    assert!(!hidden.contains("Thanks"), "{hidden}");
+    assert!(ui.input("thread-find-next", Input::Activate));
+    assert_eq!(count(&ui), "1 of 4");
+    assert!(ui.input(FIND_FIELD, Input::Edit("nothing here".into())));
+    assert_eq!(count(&ui), "No matches");
+    assert_eq!(selected(&ui), None);
+    assert!(ui.input(FIND_FIELD, Input::Cancel));
+    assert!(ui.node(FIND_FIELD).is_none());
+    assert_eq!(selected(&ui), None);
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn find_bar_buttons_are_named_for_assistive_technology() {
+    let mut ui = thread();
+    ui.dispatch(crate::Action::Find(FindEvent::Open(Some("reply"))));
+    for (key, name) in [
+        ("thread-find-prev", "Previous match"),
+        ("thread-find-next", "Next match"),
+        ("thread-find-close", "Close find"),
+    ] {
+        let node = ui.node(key).expect(key);
+        assert_eq!(node.control.accessibility_label(), Some(name));
+    }
+    assert!(ui.input("thread-find-close", Input::Activate));
+    assert!(ui.node("thread-find-close").is_none());
+    let _ = ui.take_focus();
+}

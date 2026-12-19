@@ -43,6 +43,7 @@ impl History {
         self.messages.pop();
         let question = Arc::unwrap_or_clone(self.messages.pop()?.data);
         self.expanded = false;
+        self.forget_rows_from(self.messages.len());
         self.has_activity = self
             .messages
             .iter()

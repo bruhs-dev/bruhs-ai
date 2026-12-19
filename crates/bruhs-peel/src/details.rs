@@ -60,6 +60,7 @@ pub(super) struct Layout {
     pub(super) hidden: std::collections::BTreeSet<String>,
     pub(super) inline: bool,
     children: std::collections::HashMap<String, Vec<u64>>,
+    pub(super) find: crate::snapshot::Search,
 }
 
 impl Layout {

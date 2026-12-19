@@ -1,24 +1,26 @@
-use super::*;
+use super::{rows::RowKey, *};
 
 impl History {
     fn append_activity(
         &self,
         buffer: &mut TextBuffer,
         actions: &mut Vec<peel::TextAction<crate::Action>>,
-        message: &Message,
+        index: usize,
         latest: bool,
     ) {
+        let message = &self.messages[index];
         let prose = appearance::transcript();
         let calls: Vec<_> = message
             .tool_calls
             .iter()
-            .filter_map(|call| {
+            .enumerate()
+            .filter_map(|(at, call)| {
                 let state = tool_state(call, message.streaming);
-                self.visibility.shows(state).then_some((call, state))
+                self.visibility.shows(state).then_some((at, call, state))
             })
             .collect();
         let show_errors = self.visibility != Visibility::ShowAll
-            && calls.iter().any(|(_, state)| *state == ToolState::Error);
+            && calls.iter().any(|(_, _, state)| *state == ToolState::Error);
         let row = TextStyle {
             foreground: Some(Rgb::from_hex(prose.palette.text[3])),
             ..prose.body
@@ -28,31 +30,33 @@ impl History {
             size: 12,
             ..prose.body
         };
-        let expanded = self.expanded;
-        let toggle = |label: &str| {
+        let toggle = |label: &str, open: bool| {
             format!(
                 "{label}, {} activity",
-                if expanded { "collapse" } else { "expand" }
+                if open { "collapse" } else { "expand" }
             )
         };
         let mut first = true;
-        let mut line =
-            |buffer: &mut TextBuffer, text: &str, style, layout, name: Option<String>| {
-                if !first {
-                    buffer.push_styled("\n", style);
-                }
-                first = false;
-                buffer.set_paragraph(Some(layout));
-                let start = buffer.snapshot().utf16_len();
-                buffer.push_styled(text, style);
-                if let Some(name) = name {
-                    actions.push(peel::TextAction::new(
-                        start..buffer.snapshot().utf16_len(),
-                        name,
-                        crate::Action::ToggleActivity,
-                    ));
-                }
-            };
+        let mut line = |buffer: &mut TextBuffer,
+                        text: &str,
+                        style,
+                        layout,
+                        toggle: Option<(String, RowKey)>| {
+            if !first {
+                buffer.push_styled("\n", style);
+            }
+            first = false;
+            buffer.set_paragraph(Some(layout));
+            let start = buffer.snapshot().utf16_len();
+            buffer.push_styled(text, style);
+            if let Some((name, key)) = toggle {
+                actions.push(peel::TextAction::new(
+                    start..buffer.snapshot().utf16_len(),
+                    name,
+                    crate::Action::Meta(MetaEvent::Row(key)),
+                ));
+            }
+        };
         let folded =
             !latest && !show_errors && message.error.is_none() && !message.interrupted_by_restart;
         let rows = |line_height| Paragraph {
@@ -65,7 +69,6 @@ impl History {
             line_height,
             ..Paragraph::default()
         };
-        let header = |label: &str| (!folded).then(|| toggle(label));
         let window = Rgb::from_hex(prose.palette.surface[0]);
         let muted = Rgb::from_hex(prose.palette.text[4]);
         let iconic = |layout: Paragraph, path: &'static str, ink: Rgb| {
@@ -93,6 +96,7 @@ impl History {
             }
         };
         if folded {
+            let open = self.row_open(RowKey::Fold(index), false);
             let elapsed = duration_ms(
                 message.started_at_ms,
                 message.completed_at_ms,
@@ -108,7 +112,7 @@ impl History {
             let shown = if drawn {
                 label.clone()
             } else {
-                format!("{label} {}", if expanded { "⌄" } else { "›" })
+                format!("{label} {}", if open { "⌄" } else { "›" })
             };
             line(
                 buffer,
@@ -122,13 +126,13 @@ impl History {
                         color: chevron,
                         gap: 4,
                         size: 12,
-                        open: expanded,
+                        open,
                     }),
                     ..Paragraph::default()
                 },
-                Some(toggle(&label)),
+                Some((toggle(&label, open), RowKey::Fold(index))),
             );
-            if !expanded {
+            if !open {
                 return;
             }
         }
@@ -138,14 +142,15 @@ impl History {
             } else {
                 "Thought process"
             };
+            let open = self.row_open(RowKey::Thinking(index), false);
             line(
                 buffer,
                 title,
                 row,
                 iconic(rows(ROW_HEIGHT), icons::BRAIN, muted),
-                header(title),
+                Some((toggle(title, open), RowKey::Thinking(index))),
             );
-            if expanded {
+            if open {
                 line(
                     buffer,
                     &message.thinking,
@@ -159,7 +164,7 @@ impl History {
         if grouped {
             let kinds: Vec<_> = calls
                 .iter()
-                .map(|(call, _)| tool_kind(&call.tool))
+                .map(|(_, call, _)| tool_kind(&call.tool))
                 .collect();
             let summary = work_summary(&kinds);
             let icon = if kinds.iter().all(|kind| *kind == kinds[0]) {
@@ -167,18 +172,23 @@ impl History {
             } else {
                 icons::HAMMER
             };
+            let key = RowKey::Work(index);
+            let open = self.row_open(
+                key,
+                rows::work_open_by_default(message.streaming, calls.len(), show_errors),
+            );
             line(
                 buffer,
                 &summary,
                 row,
                 iconic(rows(ROW_HEIGHT), icon, muted),
-                header(&summary),
+                Some((toggle(&summary, open), key)),
             );
-            if !expanded && !show_errors && !message.streaming {
+            if !open {
                 return;
             }
         }
-        for (call, state) in calls {
+        for (at, call, state) in calls {
             let label = tool_label(call, state, self.root.as_deref());
             let title = tool_title(&label, state);
             let tone = TextStyle {
@@ -201,14 +211,18 @@ impl History {
             } else {
                 muted
             };
+            let kind = tool_kind(&call.tool);
+            let key = RowKey::Tool(index, at);
+            let expandable = rows::tool_has_body(kind, call);
+            let open = expandable && self.row_open(key, false);
             line(
                 buffer,
                 &title,
                 tone,
-                iconic(member(ROW_HEIGHT), kind_icon(tool_kind(&call.tool)), ink),
-                header(&title),
+                iconic(member(ROW_HEIGHT), kind_icon(kind), ink),
+                expandable.then(|| (toggle(&title, open), key)),
             );
-            if expanded {
+            if open {
                 let output = desktop_tool_body_text(call);
                 if !output.is_empty() {
                     line(
@@ -255,6 +269,7 @@ impl History {
                 .rposition(|m| Role::parse_lossy(&m.role) == Role::Assistant);
             let mut previous = None;
             let mut reveals = Vec::new();
+            let mut starts = Vec::with_capacity(self.messages.len());
             for (index, message) in self.messages.iter().enumerate() {
                 let role = Role::parse_lossy(&message.role);
                 let activity = role == Role::Assistant && message.has_activity(self.visibility);
@@ -275,6 +290,7 @@ impl History {
                 previous = Some((role, message.has_meta()));
                 let turn_start = buffer.snapshot().utf16_len();
                 self.tail.set(turn_start);
+                starts.push(turn_start);
                 let mut wrote = true;
                 if role == Role::Assistant {
                     buffer.set_paragraph(Some(column));
@@ -292,7 +308,7 @@ impl History {
                         self.append_activity(
                             &mut buffer,
                             &mut actions,
-                            message,
+                            index,
                             latest == Some(index),
                         );
                         started = true;
@@ -404,6 +420,7 @@ impl History {
             let snapshot = buffer.snapshot();
             let _ = self.actions.set(actions.into());
             self.reveals.replace(reveals.into());
+            self.starts.replace(starts);
             if self.messages.last().is_some_and(|m| m.streaming) {
                 let _ = self.stream.set(buffer);
             }

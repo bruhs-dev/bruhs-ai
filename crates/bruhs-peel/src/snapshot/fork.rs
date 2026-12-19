@@ -16,6 +16,7 @@ mod tests;
 const SOURCE_HEIGHT: u16 = 32;
 const SOURCE_INSET: u16 = 16;
 const SOURCE_ICON: u16 = 14;
+const SOURCE_GAP: u16 = 8;
 
 fn with_attachment_names(message: &StoredMessage) -> String {
     let text = bruhs_models::logic::composer_text::without_uploaded_file_labels(
@@ -119,6 +120,17 @@ fn caption_width(caption: &str) -> u16 {
     chars.saturating_mul(31) / 4 + 2
 }
 
+fn truncated(caption: &str, room: u16) -> String {
+    if caption_width(caption) <= room {
+        return caption.to_owned();
+    }
+    let fits = usize::from(room.saturating_sub(2).saturating_mul(4) / 31);
+    let mut cut: String = caption.chars().take(fits.saturating_sub(1)).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    cut
+}
+
 impl Sidebar {
     pub(crate) fn fork_from_reply(&mut self, index: usize, cx: &mut Context<crate::Action>) {
         let parent = &self.threads[&self.current];
@@ -159,7 +171,7 @@ impl Sidebar {
         }
     }
 
-    pub(crate) fn fork_source(&self) -> Option<View<crate::Action>> {
+    pub(crate) fn fork_source(&self, width: f64) -> Option<View<crate::Action>> {
         let fork = self.threads[&self.current].reply.fork()?;
         let parent = self.threads.get(&fork.parent).map(|t| t.title.as_str());
         let title = parent.unwrap_or(&fork.title);
@@ -169,7 +181,13 @@ impl Sidebar {
             size: 12,
             ..appearance::small_label()
         };
-        let caption = format!("Forked from {title}");
+        let link = "Open original thread";
+        let link_width = parent.map_or(0, |_| {
+            bruhs_ui::controls::Controls::small_width(link, false) + SOURCE_GAP
+        });
+        let room = bruhs_models::num::ToIntSaturating::to_u16_saturating(width)
+            .saturating_sub(2 * SOURCE_INSET + SOURCE_ICON + SOURCE_GAP + link_width);
+        let caption = truncated(&format!("Forked from {title}"), room);
         let mut items = vec![
             spacer().width(SOURCE_INSET),
             label("fork-source-icon", "")
@@ -192,7 +210,7 @@ impl Sidebar {
         ];
         if parent.is_some() {
             let surface = appearance::theme().window;
-            let title = "Open original thread";
+            let title = link;
             items.push(
                 appearance::controls()
                     .small_button(
@@ -207,6 +225,11 @@ impl Sidebar {
             );
         }
         items.push(spacer());
-        Some(row(items).gap(8).center_items().height(SOURCE_HEIGHT))
+        Some(
+            row(items)
+                .gap(SOURCE_GAP)
+                .center_items()
+                .height(SOURCE_HEIGHT),
+        )
     }
 }

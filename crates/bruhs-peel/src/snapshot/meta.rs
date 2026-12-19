@@ -14,6 +14,7 @@ pub(crate) enum MetaEvent {
     Copied(u64, usize),
     Fork(usize),
     OpenForkSource,
+    Row(super::RowKey),
 }
 
 pub(super) const META_HEIGHT: u16 = 24;
@@ -278,6 +279,11 @@ impl Sidebar {
             }
             MetaEvent::Fork(index) => self.fork_from_reply(index, cx),
             MetaEvent::OpenForkSource => self.open_fork_source(cx),
+            MetaEvent::Row(key) => {
+                if let Some(thread) = self.threads.get_mut(&self.current) {
+                    thread.reply.toggle_row(key);
+                }
+            }
             MetaEvent::Copied(key, index) => {
                 if let Some(thread) = self.threads.values_mut().find(|t| t.key == key) {
                     if thread.reply.copied == Some(index) {

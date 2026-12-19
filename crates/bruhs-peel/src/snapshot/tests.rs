@@ -1,4 +1,4 @@
-use super::*;
+use super::{toggle_row, *};
 use peel::{Control, Input, Session};
 use serde_json::json;
 
@@ -185,4 +185,52 @@ fn sidebar_snapshot_fails_cleanly_on_ambiguous_or_damaged_input() {
             matches!(decode(&bytes, EpochMs::now()), Err(e) if e.kind() == ErrorKind::InvalidData)
         );
     }
+}
+
+#[test]
+fn sidebar_activity_rows_open_one_at_a_time_like_gpui() {
+    let bytes = serde_json::to_vec(
+        &json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[
+            {"role":"user","content":"Check"},
+            {"role":"assistant","content":"Checked","thinking":"Think first.","tool_calls":[
+                {"tool":"Bash","id":"ls","input":{"command":"ls"},"output":"Cargo.toml"}
+            ]},
+            {"role":"user","content":"More"},
+            {"role":"assistant","content":"Done","tool_calls":[
+                {"tool":"Bash","id":"a","input":{"command":"pwd"},"output":"/"},
+                {"tool":"Read","id":"b","input":{"file_path":"/a"}}
+            ]}
+        ]}]}),
+    )
+    .unwrap();
+    let mut ui = Session::new(decode(&bytes, EpochMs::now()).unwrap(), 1024., 650.);
+    let settled = transcript(&ui);
+    assert!(settled.starts_with("Check\n\nWorked\nChecked"), "{settled}");
+    assert!(!settled.contains("Thought process"), "{settled}");
+    assert!(
+        settled.contains("Ran 1 command and read 1 file"),
+        "{settled}"
+    );
+    assert!(!settled.contains("Ran pwd"), "{settled}");
+    assert!(toggle_row(&mut ui, RowKey::Fold(1)));
+    let open = transcript(&ui);
+    assert!(open.contains("Thought process\nRan ls\nChecked"), "{open}");
+    assert!(toggle_row(&mut ui, RowKey::Thinking(1)));
+    assert!(transcript(&ui).contains("Thought process\nThink first.\nRan ls\nChecked"));
+    assert!(toggle_row(&mut ui, RowKey::Tool(1, 0)));
+    assert!(transcript(&ui).contains("Ran ls\n$ ls\n\nCargo.toml\nChecked"));
+    assert!(toggle_row(&mut ui, RowKey::Work(3)));
+    let group = transcript(&ui);
+    assert!(
+        group.contains("Ran pwd\nRead /a (interrupted)\nDone"),
+        "{group}"
+    );
+    assert!(
+        !toggle_row(&mut ui, RowKey::Tool(3, 1)),
+        "a read without output has no body"
+    );
+    assert!(toggle_row(&mut ui, RowKey::Fold(1)));
+    let closed = transcript(&ui);
+    assert!(!closed.contains("Think first."), "{closed}");
+    assert!(closed.contains("Ran pwd"), "{closed}");
 }
