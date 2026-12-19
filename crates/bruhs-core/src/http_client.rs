@@ -7,7 +7,9 @@
 
 /// A client builder that trusts the same roots as `reqwest::Client::builder()`:
 /// the bundled web roots, plus on macOS the keychain's roots, including those
-/// installed by device management.
+/// installed by device management. `tls_built_in_root_certs(false)` keeps the
+/// keychain roots this adds, so start from [`pinned_builder`] to trust only
+/// chosen roots.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place that starts a reqwest builder"
@@ -20,6 +22,16 @@ pub fn builder() -> reqwest::ClientBuilder {
         reqwest::ClientBuilder::add_root_certificate,
     );
     builder
+}
+
+/// A client builder that trusts no built-in roots, only those added with
+/// `add_root_certificate`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a pinned client must not start with the keychain roots"
+)]
+pub fn pinned_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().tls_built_in_root_certs(false)
 }
 
 /// A default client, like `reqwest::Client::new()`.

@@ -35,9 +35,8 @@ impl Fixture {
         let ca =
             reqwest::Certificate::from_pem(include_bytes!("../../../tests/fixtures/mobile/ca.pem"))
                 .unwrap();
-        let client = crate::http_client::builder()
+        let client = crate::http_client::pinned_builder()
             .no_proxy()
-            .tls_built_in_root_certs(false)
             .add_root_certificate(ca)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)

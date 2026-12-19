@@ -7,6 +7,7 @@ use tokio::process::{Child, Command};
 struct Server {
     child: Child,
     url: String,
+    log: bruhs_os::temp::NamedTempFile,
 }
 
 impl Server {
@@ -16,7 +17,7 @@ impl Server {
                 return server;
             }
         }
-        panic!("Disposable server exited during startup on every attempt");
+        panic!("Disposable server lost its reserved port on every attempt");
     }
 
     async fn try_start(database: &Path, client: &Client) -> Option<Self> {
@@ -27,6 +28,7 @@ impl Server {
             .expect("read the reserved port")
             .port();
         drop(listener);
+        let log = bruhs_os::temp::NamedTempFile::new().expect("create the server log");
         let child = Command::new(env!("CARGO_BIN_EXE_bruhs-server"))
             .env("BRUHS_SERVER_PORT", port.to_string())
             .env("BRUHS_MEETING_DB", database)
@@ -47,24 +49,32 @@ impl Server {
             .env_remove("BRUHS_GOOGLE_CLIENT_ID")
             .env_remove("BRUHS_GOOGLE_CLIENT_SECRET")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(
+                log.as_file()
+                    .try_clone()
+                    .expect("open the server stdout log"),
+            )
+            .stderr(
+                log.as_file()
+                    .try_clone()
+                    .expect("open the server stderr log"),
+            )
             .kill_on_drop(true)
             .spawn()
             .expect("spawn the disposable server");
         let mut server = Self {
             child,
             url: format!("http://127.0.0.1:{port}"),
+            log,
         };
         let started = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                if server
-                    .child
-                    .try_wait()
-                    .expect("check server liveness")
-                    .is_some()
-                {
-                    return false;
+                if let Some(status) = server.child.try_wait().expect("check server liveness") {
+                    let log = std::fs::read_to_string(server.log.path()).unwrap_or_default();
+                    if log.contains("AddrInUse") {
+                        return false;
+                    }
+                    panic!("Disposable server exited during startup with {status}: {log}");
                 }
                 if client
                     .get(format!("{}/api/people", server.url))
