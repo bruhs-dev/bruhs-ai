@@ -1,11 +1,10 @@
-use crate::workspace_copy::install;
-use bruhs_os::state_file::{guarded_write, reject_non_file, DiskVersion, SaveError};
+use bruhs_os::state_file::{commit_patch_observed, CommitOptions, CommitStage, SaveError};
 use serde::{
     de::{MapAccess, Visitor},
     Deserializer, Serialize,
 };
 use serde_json::value::{to_raw_value, RawValue};
-use std::{collections::BTreeMap, fmt, fs, io, path::Path};
+use std::{collections::BTreeMap, fmt, path::Path};
 
 pub(super) type Fields<'a> = BTreeMap<String, &'a RawValue>;
 
@@ -46,34 +45,13 @@ pub(super) fn commit(
     publishing: &mut bool,
     after: impl Fn(),
 ) -> Result<(), SaveError> {
-    let path = std::path::absolute(path)?;
-    let mut name = path.file_name().ok_or(SaveError::Conflict)?.to_os_string();
-    name.push(".bak");
-    let backup = path.with_file_name(name);
-    for _ in 0..3 {
-        reject_non_file(&path)?;
-        let previous = match fs::read(&path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
-        };
-        let mut expected = previous
-            .as_deref()
-            .map_or(DiskVersion::Missing, DiskVersion::of_bytes);
-        let candidate = patch(previous.as_deref().unwrap_or(br#"{"threads":[]}"#))?;
-        let result = guarded_write(&path, &mut expected, &candidate, |bytes| {
-            reject_non_file(&backup)?;
-            if let Some(old) = &previous {
-                install(&backup, old, false)?;
-            }
-            *publishing = true;
-            install(&path, bytes, previous.is_none())?;
-            after();
-            Ok(())
-        });
-        if !matches!(result, Err(SaveError::Conflict)) {
-            return result;
-        }
-    }
-    Err(SaveError::Conflict)
+    let options = CommitOptions {
+        missing: bruhs_models::logic::desktop_store::EMPTY_STORE,
+        ..CommitOptions::default()
+    };
+    commit_patch_observed(path, &options, patch, |stage| match stage {
+        CommitStage::Publishing => *publishing = true,
+        CommitStage::Installed(_) => after(),
+    })
+    .map(drop)
 }

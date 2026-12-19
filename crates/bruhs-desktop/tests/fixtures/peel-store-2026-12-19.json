@@ -1,0 +1,358 @@
+{
+  "active_project": {
+    "name": "bruhs-ai",
+    "path": "/Users/me/bruhs-ai"
+  },
+  "active_thread_id": "thread-a",
+  "active_view": "calendar",
+  "automation_state": {
+    "audit": [],
+    "jobs": [],
+    "permissions": {
+      "grants": [
+        {
+          "access": "read",
+          "domain": "chat"
+        },
+        {
+          "access": "read",
+          "domain": "tasks"
+        },
+        {
+          "access": "read",
+          "domain": "calendar"
+        },
+        {
+          "access": "read",
+          "domain": "meetings"
+        },
+        {
+          "access": "read",
+          "domain": "knowledge"
+        },
+        {
+          "access": "read",
+          "domain": "inbox"
+        },
+        {
+          "access": "read",
+          "domain": "people"
+        },
+        {
+          "access": "read",
+          "domain": "capture"
+        }
+      ]
+    },
+    "suggestions": [],
+    "workflows": []
+  },
+  "calendar_anchor": "2026-09-14",
+  "calendar_events": [
+    {
+      "all_day": false,
+      "color": "blueberry",
+      "end_at": "2026-09-15T09:30:00",
+      "id": "event-1",
+      "notes": "Daily",
+      "start_at": "2026-09-15T09:00:00",
+      "title": "Standup"
+    }
+  ],
+  "calendar_mode": "week",
+  "captures": [],
+  "current_model": "claude-sonnet-4-6",
+  "editor_id": "zed",
+  "inbox_conversations": [],
+  "knowledge_documents": [],
+  "life_context": {
+    "dismissed_insight_ids": [],
+    "finance": {
+      "accounts": [],
+      "budgets": [],
+      "holdings": [],
+      "income_streams": [],
+      "privacy": {
+        "allow_agent_context": false,
+        "reveal_exact_amounts_to_agent": false
+      },
+      "transactions": [],
+      "updated_at_ms": 0
+    },
+    "health": {
+      "habits": [],
+      "privacy": {
+        "allow_agent_context": false
+      },
+      "recovery": [],
+      "sleep": [],
+      "updated_at_ms": 0,
+      "workouts": []
+    }
+  },
+  "meeting_actions": {},
+  "meeting_cache": {
+    "fragments": {},
+    "records": {},
+    "transcripts": {}
+  },
+  "meeting_notes": [],
+  "meeting_prefs": {
+    "auto_record": {
+      "audio_driven_enabled": false,
+      "enabled": false,
+      "min_attendees": 2,
+      "prompt_before_starting": true,
+      "stop_delay_secs": 60
+    },
+    "diarize": {
+      "cross_meeting_linking_auto": true,
+      "cross_meeting_linking_threshold": 0.75,
+      "max_speakers": 6,
+      "subspeaker_enabled": true,
+      "video_ocr_enabled": false
+    },
+    "live_whisper_model": "base_en",
+    "personality": {
+      "extract_observations": true
+    },
+    "suppressed_events": [],
+    "whisper_model": "base_en"
+  },
+  "peel": {
+    "access": {
+      "mode": "acceptEdits",
+      "plan_return": "default"
+    },
+    "calendar_sources": {
+      "calendars": [],
+      "paused": []
+    },
+    "code": null,
+    "diff_collapsed": false,
+    "diff_viewed": {},
+    "shortcuts": null,
+    "store_version": 1,
+    "task_linked": [],
+    "voice": null
+  },
+  "people_cache": {
+    "merge_archives": {},
+    "merge_recoveries": {},
+    "pending_creates": [],
+    "records": []
+  },
+  "permission_mode": "acceptEdits",
+  "projects": [
+    {
+      "id": "project-1",
+      "name": "Launch"
+    }
+  ],
+  "recent_projects": [
+    {
+      "name": "bruhs-ai",
+      "path": "/Users/me/bruhs-ai"
+    }
+  ],
+  "relationships": [],
+  "right_panel_width": 540.0,
+  "scheduling_preferences": {
+    "availability": [
+      {
+        "enabled": true,
+        "end_minute": 1020,
+        "id": "89091896-4828-475f-9ce8-e91b5a744d96",
+        "label": "Working hours",
+        "start_minute": 540,
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      }
+    ],
+    "conflicts": [],
+    "focus": {
+      "daily_target_minutes": 120,
+      "enabled": true,
+      "minimum_block_minutes": 45,
+      "preferred_start_minute": 540
+    },
+    "id": "default",
+    "links": [],
+    "updated_at_ms": 0
+  },
+  "selected_calendar_event_id": "event-1",
+  "selected_project_id": "project-1",
+  "selected_work_item_id": "task-1",
+  "sidebar_settled_open": true,
+  "sidebar_tab": "code",
+  "sidebar_visible": true,
+  "source_clips": [],
+  "task_view_mode": "board",
+  "terminal_drawer_height": 280.0,
+  "threads": [
+    {
+      "branch": "main",
+      "id": "thread-a",
+      "messages": [
+        {
+          "completed_at_ms": 1757000000000,
+          "content": "hello",
+          "duration_ms": null,
+          "error": null,
+          "model": null,
+          "role": "user",
+          "started_at_ms": 1757000000000,
+          "stopped": false,
+          "thinking": "",
+          "tool_calls": [],
+          "usage": null
+        },
+        {
+          "completed_at_ms": 1757000001600,
+          "content": "Hi! Running a command.",
+          "duration_ms": 1500,
+          "error": null,
+          "model": "claude-sonnet-4-6",
+          "role": "assistant",
+          "started_at_ms": 1757000000100,
+          "stopped": false,
+          "thinking": "Think first.",
+          "tool_calls": [
+            {
+              "id": "tool-1",
+              "input": {
+                "command": "ls"
+              },
+              "is_error": false,
+              "output": "Cargo.toml",
+              "tool": "Bash"
+            }
+          ],
+          "usage": {
+            "cache_creation_input_tokens": 6,
+            "cache_read_input_tokens": 5,
+            "input_tokens": 12,
+            "output_tokens": 34
+          }
+        },
+        {
+          "completed_at_ms": 1757000002500,
+          "content": "partial",
+          "duration_ms": null,
+          "error": "Provider error",
+          "model": "gpt-5.5",
+          "role": "assistant",
+          "started_at_ms": 1757000002000,
+          "stopped": true,
+          "thinking": "",
+          "tool_calls": [],
+          "usage": null
+        },
+        {
+          "completed_at_ms": null,
+          "content": "fixture question",
+          "duration_ms": null,
+          "error": null,
+          "files": [],
+          "interrupted_by_restart": false,
+          "role": "user",
+          "started_at_ms": null,
+          "stopped": false,
+          "thinking": "",
+          "tool_calls": []
+        },
+        {
+          "completed_at_ms": 1766102400000,
+          "content": "answer to fixture question",
+          "duration_ms": null,
+          "error": null,
+          "files": [],
+          "interrupted_by_restart": false,
+          "model": "claude-sonnet-4-6",
+          "role": "assistant",
+          "started_at_ms": 1766102400000,
+          "stopped": false,
+          "thinking": "",
+          "tool_calls": []
+        }
+      ],
+      "model_id": "claude-sonnet-4-6",
+      "peel": {
+        "chips": [],
+        "desktop_history": false,
+        "draft": "unsent 🍊",
+        "edit": null,
+        "files": [],
+        "model": null,
+        "thread_access": null
+      },
+      "permission_mode": "default",
+      "pinned": true,
+      "project_name": "",
+      "project_path": "/Users/me",
+      "session_id": "codex-session",
+      "session_provider": "claude",
+      "settled": false,
+      "title": "General chat",
+      "updated_at": "now",
+      "updated_at_ms": 1757000001600
+    },
+    {
+      "branch": null,
+      "id": "thread-b",
+      "messages": [],
+      "model_id": "gpt-5.5",
+      "permission_mode": "plan",
+      "pinned": false,
+      "project_name": "bruhs-ai",
+      "project_path": "/Users/me/bruhs-ai",
+      "settled": true,
+      "title": "bruhs session",
+      "updated_at": "now",
+      "updated_at_ms": 0
+    }
+  ],
+  "work_items": [
+    {
+      "description": "All of them",
+      "due_date": "2026-09-20",
+      "id": "task-1",
+      "planning": {
+        "cycle": "2026 W38",
+        "dependency_ids": [],
+        "estimate_minutes": 30,
+        "recurrence": null,
+        "time_block_event_ids": [],
+        "waiting_on": "Sam"
+      },
+      "priority": "high",
+      "project_id": "project-1",
+      "status": "in_progress",
+      "title": "Write docs",
+      "updated_at": "now"
+    },
+    {
+      "description": null,
+      "due_date": null,
+      "id": "task-2",
+      "planning": {
+        "cycle": null,
+        "dependency_ids": [],
+        "estimate_minutes": null,
+        "recurrence": null,
+        "time_block_event_ids": [],
+        "waiting_on": null
+      },
+      "priority": "none",
+      "project_id": null,
+      "status": "backlog",
+      "title": "Inbox zero",
+      "updated_at": "now"
+    }
+  ]
+}

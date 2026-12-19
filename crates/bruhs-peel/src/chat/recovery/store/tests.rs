@@ -1,0 +1,553 @@
+use super::super::{state_file, Selection};
+use super::*;
+use crate::projects::Project;
+use peel::{Control, Input, Session};
+use serde_json::{json, Value};
+
+const FIXTURE: &[u8] =
+    include_bytes!("../../../../../bruhs-desktop/tests/fixtures/workspace-state-2026-10-03.json");
+
+struct Scripted(std::collections::VecDeque<crate::chat::Event>);
+
+impl crate::chat::Turn for Scripted {
+    fn poll_event(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<crate::chat::Event> {
+        self.0
+            .pop_front()
+            .map_or(std::task::Poll::Pending, std::task::Poll::Ready)
+    }
+}
+
+type Sent = std::rc::Rc<std::cell::RefCell<Vec<crate::chat::Request>>>;
+
+fn launch(
+    data: &Path,
+    store: &Path,
+    root: Option<&Path>,
+    sent: &Sent,
+) -> io::Result<Session<Sidebar>> {
+    launch_with(data, store, root, sent, |_| {})
+}
+
+fn launch_with(
+    data: &Path,
+    store: &Path,
+    root: Option<&Path>,
+    sent: &Sent,
+    edit: impl FnOnce(&mut Sidebar),
+) -> io::Result<Session<Sidebar>> {
+    use crate::chat::Event;
+    let log = sent.clone();
+    let initial = crate::chat::with_setup(
+        root,
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        move |request| {
+            let answer = format!("answer to {}", request.prompt.lines().last().unwrap_or(""));
+            log.borrow_mut().push(request);
+            Box::new(Scripted(
+                [
+                    Event::Session(Some("codex-session".into())),
+                    Event::Text(answer),
+                    Event::Done,
+                ]
+                .into(),
+            ))
+        },
+    )?;
+    let mut sidebar = open(initial, data, store)?;
+    sidebar.panel.service = Some(Arc::new(crate::panel::tests::TestPanel));
+    edit(&mut sidebar);
+    Ok(Session::new(sidebar, 1280., 740.))
+}
+
+fn window(data: &Path, store: &Path) -> io::Result<Session<Sidebar>> {
+    launch(data, store, None, &Sent::default())
+}
+
+fn step(ui: &mut Session<Sidebar>) {
+    let mut jobs = ui.take_requests();
+    assert_eq!(jobs.len(), 1);
+    let ready = jobs.pop().unwrap().run().unwrap();
+    assert!(ui.complete(ready));
+}
+
+fn save(ui: &mut Session<Sidebar>) {
+    step(ui);
+    step(ui);
+}
+
+fn fixture(dir: &Path) -> PathBuf {
+    let path = dir.join("desktop-state.json");
+    fs::write(&path, FIXTURE).unwrap();
+    path
+}
+
+fn read(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+fn key(ui: &Session<Sidebar>, id: &str) -> u64 {
+    ui.model().threads[id].key
+}
+
+fn open_thread(ui: &mut Session<Sidebar>, id: &str) {
+    let key = key(ui, id);
+    assert!(ui.input("threads", Input::Open(key)));
+    assert_eq!(ui.model().current, id);
+}
+
+fn draft(ui: &Session<Sidebar>) -> String {
+    match &ui.node("draft").unwrap().control {
+        Control::Editor { value, .. } => value.clone(),
+        _ => panic!("expected the composer"),
+    }
+}
+
+fn send(ui: &mut Session<Sidebar>, text: &str) {
+    assert!(ui.input("draft", Input::Edit(text.into())));
+    assert!(ui.input("send", Input::Activate));
+    for _ in 0..3 {
+        ui.poll_local(|| {});
+    }
+}
+
+#[test]
+fn the_gpui_fixture_opens_with_its_ids_and_is_not_rewritten() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let ui = window(dir.path(), &path).unwrap();
+    let model = ui.model();
+    assert_eq!(model.current, "thread-b");
+    assert!(model.threads.contains_key("thread-a"));
+    let project = &model.threads["thread-b"];
+    assert_eq!(model.project_name(project), "bruhs-ai");
+    assert!(model.live.as_ref().unwrap().missing_project(project));
+    assert_eq!(project.model.id, "gpt-5.5");
+    assert!(ui
+        .node("notice")
+        .unwrap()
+        .control
+        .name()
+        .contains("Folder unavailable"));
+    drop(ui);
+    assert_eq!(fs::read(&path).unwrap(), FIXTURE);
+}
+
+#[test]
+fn a_draft_edit_patches_only_peel_owned_bytes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut ui = window(dir.path(), &path).unwrap();
+    open_thread(&mut ui, "thread-a");
+    assert!(ui.input("draft", Input::Edit("unsent 🍊".into())));
+    save(&mut ui);
+    drop(ui);
+    let saved = fs::read_to_string(&path).unwrap();
+    let original = std::str::from_utf8(FIXTURE).unwrap();
+    let mut before: Value = serde_json::from_str(original).unwrap();
+    let after: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(after["threads"][0]["peel"]["draft"], "unsent 🍊");
+    let mut changed = after.clone();
+    changed["threads"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("peel");
+    changed.as_object_mut().unwrap().remove("peel");
+    before["active_thread_id"] = after["active_thread_id"].clone();
+    assert_eq!(changed, before);
+    let message = &after["threads"][0]["messages"][1];
+    assert_eq!(message["usage"]["cache_read_input_tokens"], 5);
+    assert_eq!(after["threads"][0]["branch"], "main");
+    assert_eq!(after["threads"][0]["updated_at"], "now");
+    assert_eq!(after["sidebar_tab"], before["sidebar_tab"]);
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().current, "thread-a");
+    assert_eq!(draft(&ui), "unsent 🍊");
+}
+
+#[test]
+fn a_turn_appends_messages_and_records_its_session_owner() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let sent = Sent::default();
+    let mut ui = launch(dir.path(), &path, None, &sent).unwrap();
+    let id = ui.model().current.clone();
+    send(&mut ui, "first question");
+    drop(ui);
+    let saved = read(&path);
+    let thread = &saved["threads"][0];
+    assert_eq!(thread["id"], id.as_str());
+    assert_eq!(thread["session_id"], "codex-session");
+    assert_eq!(thread["session_provider"], "codex");
+    assert_eq!(thread["permission_mode"], "default");
+    assert_eq!(thread["messages"][0]["role"], "user");
+    assert_eq!(thread["messages"][1]["content"], "answer to first question");
+    assert_eq!(saved["peel"]["store_version"], 1);
+    let mut ui = launch(dir.path(), &path, None, &sent).unwrap();
+    assert_eq!(ui.model().current, id);
+    send(&mut ui, "second question");
+    assert_eq!(
+        sent.borrow().last().unwrap().session.as_deref(),
+        Some("codex-session")
+    );
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(saved["threads"][0]["messages"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn a_foreign_session_stays_on_disk_while_the_thread_starts_fresh() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let home = Project::from_directory(&bruhs_os::home_dir().unwrap()).unwrap();
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "active_thread_id": "gpui",
+            "threads": [{
+                "id": "gpui", "title": "Claude chat", "project_name": "",
+                "project_path": home.path, "model_id": "codex/fixture",
+                "session_id": "claude-session", "session_provider": "claude",
+                "goal": {"text": "keep"}, "messages": [
+                    {"role": "user", "content": "hi", "checkpoint": "tree"},
+                    {"role": "assistant", "content": "hello", "usage": {"input_tokens": 3, "output_tokens": 4}}
+                ]
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let sent = Sent::default();
+    let mut ui = launch(dir.path(), &path, None, &sent).unwrap();
+    send(&mut ui, "next");
+    assert!(sent.borrow().last().unwrap().session.is_none());
+    drop(ui);
+    let saved = read(&path);
+    let thread = &saved["threads"][0];
+    assert_eq!(thread["goal"]["text"], "keep");
+    assert_eq!(thread["messages"][0]["checkpoint"], "tree");
+    assert_eq!(thread["messages"][1]["usage"]["output_tokens"], 4);
+    assert_eq!(thread["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(thread["session_provider"], "codex");
+}
+
+#[test]
+fn a_second_window_opens_read_only_and_never_writes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let first = window(dir.path(), &path).unwrap();
+    let mut second = window(dir.path(), &path).unwrap();
+    assert!(second
+        .node("notice")
+        .unwrap()
+        .control
+        .name()
+        .contains("Folder unavailable"));
+    open_thread(&mut second, "thread-a");
+    assert!(second.node("notice").unwrap().control.name().contains(BUSY));
+    assert!(second.input("draft", Input::Edit("lost".into())));
+    assert!(second.take_requests().is_empty());
+    drop(second);
+    drop(first);
+    assert_eq!(fs::read(&path).unwrap(), FIXTURE);
+}
+
+#[test]
+fn a_damaged_primary_opens_its_backup_read_only() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    fs::write(&path, b"{broken").unwrap();
+    fs::write(state_file::backup_path(&path), FIXTURE).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().current, "thread-b");
+    open_thread(&mut ui, "thread-a");
+    assert!(ui
+        .node("notice")
+        .unwrap()
+        .control
+        .name()
+        .contains(RECOVERED));
+    assert!(ui.input("draft", Input::Edit("not saved".into())));
+    assert!(ui.take_requests().is_empty());
+    drop(ui);
+    assert_eq!(fs::read(&path).unwrap(), b"{broken");
+    fs::remove_file(state_file::backup_path(&path)).unwrap();
+    assert!(window(dir.path(), &path).is_err());
+}
+
+#[test]
+fn an_outside_write_between_saves_is_kept() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut ui = window(dir.path(), &path).unwrap();
+    open_thread(&mut ui, "thread-a");
+    assert!(ui.input("draft", Input::Edit("first".into())));
+    save(&mut ui);
+    let mut outside = read(&path);
+    outside["meeting_prefs"] = json!({"whisper_model": "large"});
+    outside["threads"][1]["role"] = json!("reviewer");
+    fs::write(&path, serde_json::to_vec(&outside).unwrap()).unwrap();
+    assert!(ui.input("draft", Input::Edit("second".into())));
+    save(&mut ui);
+    assert!(ui.node("retry-save").is_none());
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(saved["meeting_prefs"]["whisper_model"], "large");
+    assert_eq!(saved["threads"][1]["role"], "reviewer");
+    assert_eq!(saved["threads"][0]["peel"]["draft"], "second");
+}
+
+#[test]
+fn archive_restore_and_delete_move_records_like_gpui() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut ui = window(dir.path(), &path).unwrap();
+    open_thread(&mut ui, "thread-a");
+    assert!(ui.input("draft", Input::Edit("kept with the archive".into())));
+    let thread = key(&ui, "thread-a");
+    assert!(ui.input("threads", Input::ContextMenu(thread, "archive")));
+    drop(ui);
+    let saved = read(&path);
+    let ids = |saved: &Value| -> Vec<String> {
+        saved["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(
+        !ids(&saved).contains(&"thread-a".to_owned()),
+        "{:?}",
+        ids(&saved)
+    );
+    assert!(ids(&saved).contains(&"thread-b".to_owned()));
+    let record = &saved["archived_threads"][0];
+    assert_eq!(record["thread"]["id"], "thread-a");
+    assert_eq!(record["draft"], "kept with the archive");
+    assert!(record["thread"]["peel"].get("draft").is_none());
+    assert_eq!(record["thread"]["messages"][1]["usage"]["input_tokens"], 12);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("settings-archived", Input::Activate));
+    let archived = ui.model().archive.threads["thread-a"].key;
+    assert!(ui.input("archive-list", Input::Open(archived)));
+    assert!(ui.input("archive-restore", Input::Activate));
+    drop(ui);
+    let saved = read(&path);
+    assert!(saved["archived_threads"].as_array().unwrap().is_empty());
+    let restored = saved["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "thread-a")
+        .unwrap();
+    assert_eq!(restored["peel"]["draft"], "kept with the archive");
+    let mut outside = saved.clone();
+    outside["title_requests"] = json!({"thread-a": {"attempts": 1}, "thread-b": {"attempts": 2}});
+    outside["hidden_inline_thread_details"] = json!(["thread-a"]);
+    fs::write(&path, serde_json::to_vec(&outside).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let thread = key(&ui, "thread-a");
+    ui.dispatch(crate::Action::Archive(crate::archive::Event::AskRemove(
+        thread,
+    )));
+    assert!(ui.input("thread-delete-confirm", Input::Activate));
+    drop(ui);
+    let saved = read(&path);
+    assert!(!ids(&saved).contains(&"thread-a".to_owned()));
+    assert_eq!(
+        saved["title_requests"],
+        json!({"thread-b": {"attempts": 2}})
+    );
+    assert_eq!(saved["hidden_inline_thread_details"], json!([]));
+}
+
+#[test]
+fn an_empty_store_gets_the_first_thread_on_the_first_save() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut ui = window(dir.path(), &path).unwrap();
+    let id = ui.model().current.clone();
+    assert!(!path.exists());
+    assert!(ui.input("draft", Input::Edit("hello".into())));
+    save(&mut ui);
+    let saved = read(&path);
+    assert_eq!(saved["threads"][0]["id"], id.as_str());
+    assert_eq!(saved["threads"][0]["title"], "New thread");
+    assert_eq!(saved["threads"][0]["peel"]["draft"], "hello");
+    assert!(!state_file::backup_path(&path).exists());
+    assert!(ui.input("draft", Input::Edit("hello again".into())));
+    save(&mut ui);
+    assert!(state_file::backup_path(&path).exists());
+}
+
+#[test]
+fn a_project_launch_opens_that_folders_thread_and_shares_the_file() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let folder = Project::from_directory(&project).unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let home = Project::from_directory(&bruhs_os::home_dir().unwrap()).unwrap();
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "active_thread_id": "general",
+            "threads": [
+                {"id": "general", "title": "General", "project_name": "", "project_path": home.path,
+                 "model_id": "codex/fixture", "updated_at_ms": 30, "messages": []},
+                {"id": "older", "title": "Older", "project_name": folder.name, "project_path": folder.path,
+                 "model_id": "codex/fixture", "updated_at_ms": 10, "messages": []},
+                {"id": "newer", "title": "Newer", "project_name": folder.name, "project_path": folder.path,
+                 "model_id": "claude/fixture", "updated_at_ms": 20, "messages": []}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut ui = launch(dir.path(), &path, Some(&project), &Sent::default()).unwrap();
+    assert_eq!(ui.model().current, "newer");
+    assert_eq!(ui.model().threads["newer"].model.id, "claude/fixture");
+    assert!(ui.model().threads.contains_key("general"));
+    assert!(ui.input("draft", Input::Edit("from the project window".into())));
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(
+        saved["threads"][2]["peel"]["draft"],
+        "from the project window"
+    );
+    assert_eq!(saved["threads"].as_array().unwrap().len(), 3);
+    let other = dir.path().join("other");
+    fs::create_dir(&other).unwrap();
+    let ui = launch(dir.path(), &path, Some(&other), &Sent::default()).unwrap();
+    let id = ui.model().current.clone();
+    assert!(!["general", "older", "newer"].contains(&id.as_str()));
+    let thread = &ui.model().threads[&id];
+    assert_eq!(
+        thread.reply.project_path(),
+        Project::from_directory(&other).unwrap().path
+    );
+}
+
+#[test]
+fn a_new_thread_on_another_runtime_keeps_its_model() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut current = String::new();
+    let mut ui = launch_with(dir.path(), &path, None, &Sent::default(), |sidebar| {
+        current = sidebar.current.clone();
+        sidebar.threads.get_mut(&current).unwrap().model = Selection::new("cursor/default".into());
+    })
+    .unwrap();
+    assert!(ui.input("draft", Input::Edit("x".into())));
+    drop(ui);
+    let saved = read(&path);
+    assert_eq!(saved["threads"][0]["model_id"], "cursor/default");
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().threads[&current].model.id, "cursor/default");
+}
+
+#[test]
+#[ignore = "timing measurement; run with --ignored --nocapture"]
+fn save_cost_on_a_one_megabyte_store() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let home = Project::from_directory(&bruhs_os::home_dir().unwrap()).unwrap();
+    let words = "lorem ipsum dolor sit amet ".repeat(40);
+    let threads: Vec<Value> = (0..80)
+        .map(|i| {
+            json!({
+                "id": format!("thread-{i}"), "title": format!("Thread {i}"), "project_name": "",
+                "project_path": home.path, "model_id": "codex/fixture", "updated_at_ms": i,
+                "messages": (0..10).map(|j| json!({"role": if j % 2 == 0 {"user"} else {"assistant"},
+                    "content": format!("{j} {words}"), "usage": {"input_tokens": j}})).collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let bytes =
+        serde_json::to_vec(&json!({"active_thread_id": "thread-0", "threads": threads})).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let mut samples = Vec::new();
+    for round in 0..10 {
+        assert!(ui.input("draft", Input::Edit(format!("draft {round}"))));
+        step(&mut ui);
+        let mut jobs = ui.take_requests();
+        let job = jobs.pop().unwrap();
+        let start = std::time::Instant::now();
+        let ready = job.run().unwrap();
+        samples.push(start.elapsed());
+        assert!(ui.complete(ready));
+    }
+    samples.sort();
+    let doc = fs::read_to_string(&path).unwrap();
+    let live = ui.model().live.as_ref().unwrap();
+    let recovery = live.recovery.as_ref().unwrap();
+    let next = view::View::of(&Workspace::capture(ui.model(), live, recovery)).unwrap();
+    let start = std::time::Instant::now();
+    if let Disk::Store(writer) = &*recovery.disk.lock().unwrap() {
+        diff::apply(&doc, &writer.baseline, &next).unwrap();
+    }
+    let patching = start.elapsed();
+    let start = std::time::Instant::now();
+    state_file::install_with_backup(&path, doc.as_bytes(), false).unwrap();
+    let installing = start.elapsed();
+    let start = std::time::Instant::now();
+    let _ = state_file::DiskVersion::of_bytes(doc.as_bytes());
+    let hashing = start.elapsed();
+    println!(
+        "store {} bytes: median save {:?}, max {:?}; patch {patching:?}, install with backup {installing:?}, one version hash {hashing:?}",
+        bytes.len(),
+        samples[samples.len() / 2],
+        samples.last().unwrap()
+    );
+}
+
+const PEEL_WRITTEN: &[u8] =
+    include_bytes!("../../../../../bruhs-desktop/tests/fixtures/peel-store-2026-12-19.json");
+
+fn settle_times(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (name, field) in map.iter_mut() {
+                if name.ends_with("_ms") && field.as_i64().is_some_and(|ms| ms > 1_760_000_000_000)
+                {
+                    *field = json!(1_766_102_400_000_i64);
+                } else {
+                    settle_times(field);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(settle_times),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_peel_written_fixture_is_what_a_session_on_the_gpui_fixture_writes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let sent = Sent::default();
+    let mut ui = launch(dir.path(), &path, None, &sent).unwrap();
+    open_thread(&mut ui, "thread-a");
+    send(&mut ui, "fixture question");
+    assert!(ui.input("draft", Input::Edit("unsent 🍊".into())));
+    drop(ui);
+    let mut written = read(&path);
+    settle_times(&mut written);
+    let expected: Value = serde_json::from_slice(PEEL_WRITTEN).unwrap();
+    assert_eq!(
+        written,
+        expected,
+        "{}",
+        serde_json::to_string_pretty(&written).unwrap()
+    );
+    let ui = window(dir.path(), &path).unwrap();
+    assert_eq!(ui.model().current, "thread-a");
+    assert_eq!(draft(&ui), "unsent 🍊");
+}

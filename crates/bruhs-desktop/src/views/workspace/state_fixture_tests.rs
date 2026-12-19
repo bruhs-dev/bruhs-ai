@@ -8,6 +8,8 @@ use super::{
     PersistedWorkspaceState,
 };
 
+mod peel_store;
+
 const FIXTURE_2026_10_03: &str =
     include_str!("../../../tests/fixtures/workspace-state-2026-10-03.json");
 

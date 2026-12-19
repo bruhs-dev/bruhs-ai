@@ -89,6 +89,9 @@ struct ProviderTurn {
 #[path = "peel/routing_tests.rs"]
 mod routing_tests;
 #[cfg(all(test, unix))]
+#[path = "peel/store_tests.rs"]
+mod store_tests;
+#[cfg(all(test, unix))]
 #[path = "peel/tests.rs"]
 mod tests;
 
@@ -568,7 +571,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         model,
         file_store,
         saved,
-        args.is_empty().then(paths::desktop_state_file).flatten(),
+        paths::desktop_state_file(),
     )?;
     peel::run("bruhs.ai", 1280, 900, window)?;
     Ok(())

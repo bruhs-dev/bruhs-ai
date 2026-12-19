@@ -289,7 +289,10 @@ pub fn desktop_with_files(
     live.sampler = services.sampler;
     live.dictation = services.dictation;
     if let Some(dir) = data_dir {
-        sidebar = recovery::open_with_history(sidebar, dir, services.desktop_history.as_deref())?;
+        sidebar = match &services.live_store {
+            Some(path) => recovery::open_store(sidebar, dir, path)?,
+            None => recovery::open_with_history(sidebar, dir, services.desktop_history.as_deref())?,
+        };
     }
     if let Some(build) = services.phone {
         if let Some(directory) = sidebar

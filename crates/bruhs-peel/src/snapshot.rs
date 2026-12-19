@@ -152,7 +152,8 @@ struct Message {
 }
 
 impl From<StoredMessage> for Message {
-    fn from(data: StoredMessage) -> Self {
+    fn from(mut data: StoredMessage) -> Self {
+        data.local_only |= data.blob.local_only;
         Self {
             data: Arc::new(data),
             ..Self::default()
@@ -191,6 +192,14 @@ pub(super) struct StoredMessage {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     usage: Option<bruhs_models::api::UsageInfo>,
+    #[serde(default, rename = "peel", skip_serializing)]
+    blob: MessageBlob,
+}
+
+#[derive(Default, Clone, Deserialize)]
+struct MessageBlob {
+    #[serde(default)]
+    local_only: bool,
 }
 
 impl StoredMessage {
@@ -520,6 +529,14 @@ pub(super) fn decode_with_metadata(
     bytes: &[u8],
     now: EpochMs,
 ) -> io::Result<(Sidebar, CopyMetadata)> {
+    decode_selecting(bytes, now, None)
+}
+
+pub(super) fn decode_selecting(
+    bytes: &[u8],
+    now: EpochMs,
+    active: Option<&str>,
+) -> io::Result<(Sidebar, CopyMetadata)> {
     let Workspace {
         appearance: saved_appearance,
         custom_themes,
@@ -595,6 +612,14 @@ pub(super) fn decode_with_metadata(
         threads.push(thread);
     }
     let count = threads.len();
+    let selected = active
+        .and_then(|id| {
+            threads
+                .iter()
+                .take(count - archive.len())
+                .position(|t| t.id == id)
+        })
+        .unwrap_or(0);
     if blank {
         let mut id = format!("local-{count}");
         while threads.iter().any(|t| t.id == id) {
@@ -655,7 +680,7 @@ pub(super) fn decode_with_metadata(
             pin_rank: t.pin_rank,
             active_rank: t.active_rank,
             snoozed_until_ms: t.snoozed_until_ms,
-            active: index == if blank { count } else { 0 },
+            active: index == if blank { count } else { selected },
             working: false,
             needs_you: false,
             unread: false,

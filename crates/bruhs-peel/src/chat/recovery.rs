@@ -103,6 +103,8 @@ struct Workspace {
     saved_prompts: Vec<StashEntry>,
     favorite_models: BTreeSet<String>,
     recent_projects: Vec<Project>,
+    #[serde(skip)]
+    store: Option<store::Extras>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -257,6 +259,7 @@ impl Workspace {
                 .collect(),
             favorite_models: sidebar.models.favorites.clone(),
             recent_projects: sidebar.projects.clone(),
+            store: disk.live_store.then(|| store::Extras::capture(sidebar)),
         }
     }
 }
@@ -463,10 +466,26 @@ impl Workspace {
 pub(super) struct Recovery {
     root: String,
     provider: AgentProvider,
-    disk: Arc<Mutex<File>>,
+    disk: Arc<Mutex<Disk>>,
     dirty: bool,
     phase: Phase,
     generation: u64,
+    live_store: bool,
+    read_only: Option<&'static str>,
+}
+
+enum Disk {
+    Checkpoint(File),
+    Store(store::Writer),
+}
+
+impl Disk {
+    fn write(&mut self, generation: u64, state: Workspace) -> io::Result<()> {
+        match self {
+            Self::Checkpoint(file) => file.write(generation, state),
+            Self::Store(writer) => writer.write(generation, state),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -501,6 +520,9 @@ impl File {
 }
 
 mod history;
+mod store;
+
+pub(super) use store::open as open_store;
 
 pub(super) fn open(initial: Sidebar, data_dir: &Path) -> io::Result<Sidebar> {
     open_with_history(initial, data_dir, None)
@@ -546,15 +568,17 @@ pub(super) fn open_with_history(
     let mut recovery = Recovery {
         root,
         provider,
-        disk: Arc::new(Mutex::new(File {
+        disk: Arc::new(Mutex::new(Disk::Checkpoint(File {
             path,
             version,
             written: 0,
             _lease: lease,
-        })),
+        }))),
         dirty: false,
         phase: Phase::Idle,
         generation: 0,
+        live_store: false,
+        read_only: None,
     };
     let saved = match (saved, source, thread.project) {
         (None, Some(source), None) => {
@@ -579,11 +603,16 @@ pub(super) fn open_with_history(
 
 impl Recovery {
     pub(super) fn phone_directory(&self) -> Option<PathBuf> {
-        Some(self.disk.lock().ok()?.path.with_extension("connect"))
+        match &*self.disk.lock().ok()? {
+            Disk::Checkpoint(file) => Some(file.path.with_extension("connect")),
+            Disk::Store(writer) => Some(writer.phone_directory()),
+        }
     }
 
     fn schedule(&mut self, cx: &mut Context<Action>, stream: bool) {
-        if self.phase != Phase::Idle && !(self.phase == Phase::Streaming && !stream) {
+        if self.read_only.is_some()
+            || (self.phase != Phase::Idle && !(self.phase == Phase::Streaming && !stream))
+        {
             return;
         }
         self.phase = if stream {
@@ -660,7 +689,12 @@ impl Sidebar {
     }
 
     pub(crate) fn schedule_checkpoint(&mut self, cx: &mut Context<Action>, stream: bool) {
-        if let Some(recovery) = self.live.as_mut().and_then(|l| l.recovery.as_mut()) {
+        if let Some(recovery) = self
+            .live
+            .as_mut()
+            .and_then(|l| l.recovery.as_mut())
+            .filter(|r| r.read_only.is_none())
+        {
             recovery.dirty = true;
             recovery.schedule(cx, stream);
         }
@@ -669,6 +703,9 @@ impl Sidebar {
     pub(crate) fn checkpoint(&mut self, cx: &mut Context<Action>) {
         let Some(live) = &self.live else { return };
         let Some(store) = &live.recovery else { return };
+        if store.read_only.is_some() {
+            return;
+        }
         let state = Workspace::capture(self, live, store);
         let store = self
             .live
@@ -717,6 +754,10 @@ impl Live {
     }
     pub(super) fn storage_status(&self) -> &'static str {
         match &self.recovery {
+            Some(Recovery {
+                read_only: Some(reason),
+                ..
+            }) => reason,
             Some(store) if store.phase == Phase::Writing || store.dirty => "Saving…",
             Some(_) => "Saved locally",
             None => "In memory",
@@ -738,7 +779,7 @@ impl Drop for Sidebar {
     fn drop(&mut self) {
         let Some(live) = &self.live else { return };
         let Some(store) = &live.recovery else { return };
-        if !store.dirty && store.phase != Phase::Writing {
+        if store.read_only.is_some() || (!store.dirty && store.phase != Phase::Writing) {
             return;
         }
         let state = Workspace::capture(self, live, store);

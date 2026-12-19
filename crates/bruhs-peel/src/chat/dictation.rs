@@ -104,6 +104,7 @@ pub struct DesktopServices {
     pub(super) appearance: crate::appearance::Desktop,
     pub(super) phone: Option<crate::phone::Factory>,
     pub(super) desktop_history: Option<std::path::PathBuf>,
+    pub(super) live_store: Option<std::path::PathBuf>,
     pub(super) edit_library: bool,
     pub(super) knowledge_storage: Option<std::sync::Arc<dyn crate::KnowledgeStorage>>,
     pub(super) inbox: Option<super::InboxService>,
@@ -181,6 +182,7 @@ impl DesktopServices {
             diagnostics: None,
             phone: None,
             desktop_history: None,
+            live_store: None,
             edit_library: false,
             knowledge_storage: None,
             inbox: None,
@@ -208,9 +210,12 @@ impl DesktopServices {
         self
     }
 
-    /// Enable explicit Knowledge saves to the same desktop workspace used for history.
+    /// Use the desktop workspace at `path` as the window's live store: its
+    /// threads and settings are read and saved there (when a private data
+    /// directory is also supplied), and Knowledge saves go to it too.
     #[must_use]
     pub fn with_desktop_workspace(mut self, path: std::path::PathBuf) -> Self {
+        self.live_store = Some(path.clone());
         self.desktop_history = Some(path);
         self.edit_library = true;
         self
@@ -329,6 +334,7 @@ impl From<FileStore> for DesktopServices {
             diagnostics: None,
             phone: None,
             desktop_history: None,
+            live_store: None,
             edit_library: false,
             knowledge_storage: None,
             inbox: None,

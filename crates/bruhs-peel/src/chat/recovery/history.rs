@@ -27,6 +27,7 @@ struct Transcript {
     #[serde(default)]
     settled: bool,
     permission_mode: Option<String>,
+    model_id: Option<String>,
     messages: Vec<StoredMessage>,
 }
 
@@ -101,7 +102,10 @@ pub(super) fn read(
             pinned: thread.pinned,
             settled: thread.settled,
             project_path: home.clone(),
-            model_id: initial.models.initial.id.clone(),
+            model_id: thread
+                .model_id
+                .filter(|id| id.parse::<ModelId>().is_ok())
+                .unwrap_or_else(|| initial.models.initial.id.clone()),
             desktop_history: true,
             messages: thread
                 .messages
@@ -146,7 +150,7 @@ mod tests {
         let selected = &model.threads[&model.current];
         assert_eq!(selected.title, "bruhs session");
         assert!(model.projects.is_empty() && selected.project.is_none());
-        assert_eq!(selected.model.id, "codex/fixture");
+        assert_eq!(selected.model.id, "gpt-5.5");
     }
 
     #[test]
@@ -159,7 +163,7 @@ mod tests {
                 {"id":"first","title":"First","project_name":"Example","messages":[]},
                 {"id":"selected","title":"Second","project_name":"Example",
                  "project_path":"/foreign","session_id":"foreign-session",
-                 "model_id":"claude/foreign","prompt_queue":[{"text":"foreign-prompt"}],
+                 "model_id":"claude/imported","prompt_queue":[{"text":"foreign-prompt"}],
                  "messages":[{"role":"user","content":"My question"},
                              {"role":"assistant","content":"My answer"},
                              {"role":"user","content":"","files":[{"name":"document","path":"/foreign"}]},
@@ -176,7 +180,7 @@ mod tests {
         let thread = &model.threads[&model.current];
         assert_eq!(thread.title, "Second");
         assert!(thread.project.is_none());
-        assert_eq!(thread.model.id, "codex/fixture");
+        assert_eq!(thread.model.id, "claude/imported");
         let text = thread.reply.snapshot(None).text();
         assert!(text.contains("My question") && text.contains("My answer"));
         let state = &model.live.as_ref().unwrap().conversations[&thread.key];

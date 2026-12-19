@@ -1,0 +1,150 @@
+use super::{Disk, Phase, Recovery, Workspace};
+use crate::Sidebar;
+use bruhs_models::logic::desktop_store as shared;
+use bruhs_os::state_file::{self, commit_patch, CommitOptions, OwnerLease, SaveError};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+mod diff;
+mod load;
+mod migrate;
+mod view;
+
+#[derive(Clone, Default)]
+pub(super) struct Extras {
+    ranks: BTreeMap<String, (Option<i64>, Option<i64>)>,
+}
+
+impl Extras {
+    pub(super) fn capture(sidebar: &Sidebar) -> Self {
+        let ranks = sidebar
+            .threads
+            .iter()
+            .chain(&sidebar.archive.threads)
+            .map(|(id, t)| (id.clone(), (t.shelf.pin_rank, t.shelf.active_rank)))
+            .collect();
+        Self { ranks }
+    }
+}
+
+pub(super) struct Writer {
+    path: PathBuf,
+    phone: PathBuf,
+    written: u64,
+    baseline: view::View,
+    _lease: Option<OwnerLease>,
+}
+
+impl Writer {
+    pub(super) fn phone_directory(&self) -> PathBuf {
+        self.phone.clone()
+    }
+
+    pub(super) fn write(&mut self, generation: u64, state: Workspace) -> io::Result<()> {
+        if generation <= self.written {
+            return Ok(());
+        }
+        let next = view::View::of(&state).map_err(io::Error::other)?;
+        let options = CommitOptions {
+            missing: shared::EMPTY_STORE,
+            ..CommitOptions::default()
+        };
+        let baseline = &self.baseline;
+        commit_patch(&self.path, &options, |bytes| {
+            let doc = std::str::from_utf8(bytes)
+                .map_err(|_| SaveError::from("The saved workspace is not UTF-8."))?;
+            diff::apply(doc, baseline, &next)
+                .map(String::into_bytes)
+                .map_err(|error| SaveError::Io(error.to_string()))
+        })
+        .map_err(io::Error::other)?;
+        self.baseline = next;
+        self.written = generation;
+        Ok(())
+    }
+}
+
+const BUSY: &str = "Read only, another window owns this workspace";
+const RECOVERED: &str = "Read only, recovered from the backup";
+
+pub(in crate::chat) fn open(
+    mut initial: Sidebar,
+    data_dir: &Path,
+    path: &Path,
+) -> io::Result<Sidebar> {
+    let lease = match OwnerLease::acquire(path, &format!("peel {}", std::process::id())) {
+        Ok(lease) => Some(lease),
+        Err(SaveError::Busy) => None,
+        Err(error) => return Err(io::Error::other(error)),
+    };
+    let directory = data_dir.join("peel");
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.recursive(true).create(&directory)?;
+    if lease.is_some() {
+        migrate::run(path, &directory).log();
+    }
+    let mut read_only = lease.is_none().then_some(BUSY);
+    state_file::reject_non_file(path)?;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let doc = bytes.as_deref().unwrap_or(shared::EMPTY_STORE);
+    let adopted = std::str::from_utf8(doc)
+        .ok()
+        .and_then(|text| shared::store_version(text).ok().flatten());
+    let (mut sidebar, injected) = match load::restore(&mut initial, doc) {
+        Ok(opened) => opened,
+        Err(error) => {
+            let backup = fs::read(state_file::backup_path(path)).map_err(|_| error)?;
+            read_only = Some(RECOVERED);
+            load::restore(&mut initial, &backup)?
+        }
+    };
+    let initial_model = sidebar.models.initial.id.clone();
+    let recovery = Recovery {
+        root: path.display().to_string(),
+        provider: bruhs_models::agent::AgentProvider::for_model(&initial_model),
+        disk: Arc::new(Mutex::new(Disk::Store(Writer {
+            path: path.to_owned(),
+            phone: directory.join("desktop.connect"),
+            written: 0,
+            baseline: view::View::default(),
+            _lease: lease,
+        }))),
+        dirty: false,
+        phase: Phase::Idle,
+        generation: 0,
+        live_store: true,
+        read_only,
+    };
+    let live = sidebar.live.as_ref().expect("live");
+    let mut baseline =
+        view::View::of(&Workspace::capture(&sidebar, live, &recovery)).map_err(io::Error::other)?;
+    baseline
+        .threads
+        .retain(|thread| Some(&thread.id) != injected.as_ref());
+    if adopted.is_none() {
+        if let Some(serde_json::Value::Object(blob)) = baseline.root.get_mut(shared::keys::PEEL) {
+            blob.remove(shared::keys::root::STORE_VERSION);
+        }
+    }
+    if let Disk::Store(writer) = &mut *recovery.disk.lock().expect("store writer") {
+        writer.baseline = baseline;
+    }
+    sidebar.live.as_mut().expect("live").recovery = Some(recovery);
+    Ok(sidebar)
+}
+
+#[cfg(test)]
+mod tests;
