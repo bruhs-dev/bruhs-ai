@@ -20,7 +20,11 @@ impl History {
             .messages
             .last()
             .filter(|m| m.role == "assistant" && m.error.is_some() && !m.streaming)?;
-        Some((last.started_at_ms, last.completed_at_ms, self.messages.len()))
+        Some((
+            last.started_at_ms,
+            last.completed_at_ms,
+            self.messages.len(),
+        ))
     }
 
     pub(crate) fn take_failed_prompt(
