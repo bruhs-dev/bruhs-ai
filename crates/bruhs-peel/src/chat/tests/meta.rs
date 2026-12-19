@@ -115,6 +115,30 @@ fn a_settled_reply_ends_with_gpui_meta_hidden_until_its_turn_is_hovered() {
 }
 
 #[test]
+fn a_select_all_copy_of_the_transcript_leaves_every_meta_row_out() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Question");
+    finish(&mut ui, &log, 0, "First answer", usage(1, 2, None));
+    send(&mut ui, "Next question");
+    finish(&mut ui, &log, 1, "Second answer", usage(1, 2, None));
+    let (text, _, reveals) = document(&ui);
+    assert_eq!(reveals.len(), 2);
+    let all = text.text();
+    let copied = peel::copied_without_reveals(&all, 0..text.utf16_len(), &reveals)
+        .expect("the selection holds meta rows");
+    for word in ["Question", "First answer", "Next question", "Second answer"] {
+        assert!(copied.contains(word), "{copied:?}");
+    }
+    for word in ["Cite in composer", "Copy", "Fork", "codex/test"] {
+        assert!(!copied.contains(word), "{copied:?}");
+    }
+    assert!(copied.contains("First answer\n"), "{copied:?}");
+    let answer = utf16(&all, "First answer");
+    let words = answer..answer + "First answer".len();
+    assert_eq!(peel::copied_without_reveals(&all, words, &reveals), None);
+}
+
+#[test]
 fn the_meta_row_takes_its_height_from_the_gap_before_the_next_prompt() {
     let (mut ui, log) = window();
     send(&mut ui, "Question");

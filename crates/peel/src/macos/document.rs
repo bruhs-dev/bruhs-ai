@@ -42,6 +42,60 @@ define_class!(
             super::reveal::follow(self);
         }
 
+        #[unsafe(method(copy:))]
+        fn copy(&self, sender: Option<&objc2::runtime::AnyObject>) {
+            if let Some(text) = super::reveal::copied(self) {
+                super::copy_text(&objc2_app_kit::NSPasteboard::generalPasteboard(), &text);
+                return;
+            }
+            // SAFETY: Forward the copy to the superclass exactly once.
+            unsafe { let _: () = msg_send![super(self), copy: sender]; }
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            // SAFETY: Forward to the superclass exactly once.
+            let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if became {
+                super::reveal::focus(self, Some(self.selectedRange().location));
+            }
+            became
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> bool {
+            // SAFETY: Forward to the superclass exactly once.
+            let resigned: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+            if resigned {
+                super::reveal::focus(self, None);
+            }
+            resigned
+        }
+
+        #[unsafe(method(setSelectedRanges:affinity:stillSelecting:))]
+        fn select_ranges(
+            &self,
+            ranges: &objc2_foundation::NSArray,
+            affinity: objc2_app_kit::NSSelectionAffinity,
+            still: bool,
+        ) {
+            // SAFETY: Forward the selection to the superclass exactly once.
+            unsafe {
+                let _: () = msg_send![
+                    super(self),
+                    setSelectedRanges: ranges,
+                    affinity: affinity,
+                    stillSelecting: still
+                ];
+            }
+            let focused = self.window().and_then(|w| w.firstResponder()).is_some_and(|r| {
+                r.downcast_ref::<DocumentView>().is_some_and(|view| std::ptr::eq(view, self))
+            });
+            if focused {
+                super::reveal::focus(self, Some(self.selectedRange().location));
+            }
+        }
+
         #[unsafe(method(setFrameSize:))]
         fn resize(&self, size: NSSize) {
             let pin_top = self.frame().size.width != size.width && {
@@ -54,6 +108,36 @@ define_class!(
             if pin_top && self.visibleRect().origin.y > 0. {
                 self.scrollPoint(NSPoint::new(0., 0.));
             }
+        }
+    }
+);
+
+define_class!(
+    // SAFETY: A borderless button over a document action. Focus changes occur on the main thread.
+    #[unsafe(super=NSButton)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelTextPress"]
+    struct TextPress;
+
+    impl TextPress {
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            // SAFETY: Forward to the superclass exactly once.
+            let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if became {
+                super::reveal::focus_press(self);
+            }
+            became
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> bool {
+            // SAFETY: Forward to the superclass exactly once.
+            let resigned: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+            if resigned {
+                super::reveal::blur_press(self);
+            }
+            resigned
         }
     }
 );
@@ -196,18 +280,17 @@ impl Document {
         for old in presses.drain(keep..) {
             old.removeFromSuperview();
         }
-        let mtm = MainThreadMarker::from(&*self.view);
         let delegate = self.view.delegate();
         let target: Option<&objc2::runtime::AnyObject> = delegate.as_deref().map(AsRef::as_ref);
         while presses.len() < actions.len() {
             // SAFETY: A main-thread button whose target outlives it through Mounted.
-            let press = unsafe {
-                NSButton::buttonWithTitle_target_action(
-                    &NSString::new(),
-                    target,
-                    Some(objc2::sel!(peelTextPress:)),
-                    mtm,
-                )
+            let press: Retained<NSButton> = unsafe {
+                msg_send![
+                    TextPress::class(),
+                    buttonWithTitle: &*NSString::new(),
+                    target: target,
+                    action: objc2::sel!(peelTextPress:)
+                ]
             };
             press.setBordered(false);
             self.view.addSubview(&press);

@@ -46,3 +46,28 @@ fn the_reveal_under_the_pointer_includes_its_closing_line_break() {
     assert_eq!(hovered_reveal(&reveals, Some(30)), Some(1));
     assert_eq!(hovered_reveal(&reveals, None), None);
 }
+
+#[test]
+fn a_copy_leaves_out_shown_text_and_the_line_break_before_it() {
+    let text = "Answer\nCopy  12s\nNext\nFork\n";
+    let reveals = [reveal(0..17, 7..16), reveal(17..27, 22..26)];
+    let all = crate::copied_without_reveals(text, 0..27, &reveals);
+    assert_eq!(all.as_deref(), Some("Answer\nNext\n"));
+    assert_eq!(
+        crate::copied_without_reveals(text, 2..12, &reveals).as_deref(),
+        Some("swer")
+    );
+    assert_eq!(crate::copied_without_reveals(text, 0..6, &reveals), None);
+    assert_eq!(crate::copied_without_reveals(text, 17..21, &reveals), None);
+}
+
+#[test]
+fn a_copy_counts_utf16_units_and_keeps_a_shown_line_with_no_break_before_it() {
+    let text = "é😀 Copy";
+    let reveals = [reveal(0..8, 4..8)];
+    assert_eq!(
+        crate::copied_without_reveals(text, 0..8, &reveals).as_deref(),
+        Some("é😀 ")
+    );
+    assert_eq!(crate::copied_without_reveals(text, 0..8, &[]), None);
+}

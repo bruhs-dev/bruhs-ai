@@ -10,6 +10,7 @@ struct State {
     view: usize,
     reveals: Rc<[HoverReveal]>,
     active: Option<usize>,
+    keyboard: Option<usize>,
 }
 
 thread_local! {
@@ -18,6 +19,18 @@ thread_local! {
 
 fn address(view: &NSTextView) -> usize {
     std::ptr::from_ref(view).addr()
+}
+
+fn active_reveal(
+    reveals: &[HoverReveal],
+    pointer: Option<usize>,
+    keyboard: Option<usize>,
+) -> Option<usize> {
+    hovered_reveal(reveals, pointer).or_else(|| hovered_reveal(reveals, keyboard))
+}
+
+fn keyboard_of(key: usize) -> Option<usize> {
+    STATES.with_borrow(|states| states.iter().find(|s| s.view == key)?.keyboard)
 }
 
 fn repaint_from(
@@ -43,7 +56,11 @@ pub(super) fn set(view: &NSTextView, reveals: &Rc<[HoverReveal]>, edited: Option
     if !known {
         track(view);
     }
-    let active = hovered_reveal(reveals, pointer(view).and_then(|at| char_at(view, at)));
+    let active = active_reveal(
+        reveals,
+        pointer(view).and_then(|at| char_at(view, at)),
+        keyboard_of(key),
+    );
     let from = STATES.with_borrow_mut(|states| {
         if let Some(state) = states.iter_mut().find(|s| s.view == key) {
             let from = repaint_from(
@@ -60,6 +77,7 @@ pub(super) fn set(view: &NSTextView, reveals: &Rc<[HoverReveal]>, edited: Option
                 view: key,
                 reveals: reveals.clone(),
                 active,
+                keyboard: None,
             });
             Some(0)
         }
@@ -79,7 +97,11 @@ pub(super) fn moved(view: &NSTextView, at: Option<NSPoint>) {
     }) else {
         return;
     };
-    let active = hovered_reveal(&reveals, at.and_then(|at| char_at(view, at)));
+    let active = active_reveal(
+        &reveals,
+        at.and_then(|at| char_at(view, at)),
+        keyboard_of(key),
+    );
     let changed = STATES.with_borrow_mut(|states| {
         states
             .iter_mut()
@@ -93,6 +115,59 @@ pub(super) fn moved(view: &NSTextView, at: Option<NSPoint>) {
 
 pub(super) fn follow(view: &NSTextView) {
     moved(view, pointer(view));
+}
+
+pub(super) fn focus(view: &NSTextView, at: Option<usize>) {
+    let key = address(view);
+    let known = STATES.with_borrow_mut(|states| {
+        states
+            .iter_mut()
+            .find(|s| s.view == key)
+            .map(|s| s.keyboard = at)
+            .is_some()
+    });
+    if known {
+        follow(view);
+    }
+}
+
+fn document_of(press: &NSView) -> Option<Retained<NSTextView>> {
+    // SAFETY: Read on the main thread while the press is in its document.
+    unsafe { press.superview() }.and_then(|parent| parent.downcast::<NSTextView>().ok())
+}
+
+pub(super) fn focus_press(press: &NSView) {
+    let Some(view) = document_of(press) else {
+        return;
+    };
+    let frame = press.frame();
+    let center = NSPoint::new(
+        frame.origin.x + frame.size.width / 2.,
+        frame.origin.y + frame.size.height / 2.,
+    );
+    focus(&view, char_at(&view, center));
+}
+
+pub(super) fn blur_press(press: &NSView) {
+    if let Some(view) = document_of(press) {
+        focus(&view, None);
+    }
+}
+
+pub(super) fn copied(view: &NSTextView) -> Option<String> {
+    let key = address(view);
+    let reveals = STATES.with_borrow(|states| {
+        states
+            .iter()
+            .find(|s| s.view == key)
+            .map(|s| s.reveals.clone())
+    })?;
+    let selection = view.selectedRange();
+    crate::copied_without_reveals(
+        &view.string().to_string(),
+        selection.location..selection.location + selection.length,
+        &reveals,
+    )
 }
 
 pub(super) fn forget(view: &NSTextView) {
@@ -188,6 +263,15 @@ mod tests {
                 shown: start..end,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_pointer_wins_and_keyboard_focus_reveals_its_turn_otherwise() {
+        let both = reveals(&[(7, 16), (25, 30)]);
+        assert_eq!(active_reveal(&both, None, None), None);
+        assert_eq!(active_reveal(&both, None, Some(26)), Some(1));
+        assert_eq!(active_reveal(&both, Some(3), Some(26)), Some(0));
+        assert_eq!(active_reveal(&both, Some(40), Some(3)), Some(0));
     }
 
     #[test]
