@@ -151,7 +151,8 @@ impl Sidebar {
             }
             Command::Recall(direction) => {
                 let prompts = thread.reply.sent_prompts();
-                let Some((action, cursor)) = live.recall_outcome(thread, &prompts, direction) else {
+                let Some((action, cursor)) = live.recall_outcome(thread, &prompts, direction)
+                else {
                     return;
                 };
                 live.recall = cursor.map(|cursor| (thread.key, cursor));

@@ -529,10 +529,9 @@ fn check(folder: Option<&std::path::Path>) {
             .downcast::<objc2_app_kit::NSButton>()
             .expect("All tasks button");
         let caption = button.subviews().iter().find_map(|view| {
-            (view.class().name() == c"PeelButtonCaption").then_some(())?;
-            view.downcast::<objc2_app_kit::NSTextField>()
-                .ok()
-                .map(|field| field.stringValue().to_string())
+            let field = view.downcast::<objc2_app_kit::NSTextField>().ok()?;
+            let ours = field.class().name() == c"PeelButtonCaption";
+            ours.then(|| field.stringValue().to_string())
         });
         let name = objc2_app_kit::NSAccessibility::accessibilityLabel(&*button)
             .map(|name| name.to_string())
