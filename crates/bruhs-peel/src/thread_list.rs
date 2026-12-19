@@ -1,6 +1,9 @@
 use super::*;
 
+pub(crate) mod moves;
+
 const DANGER: &[peel::Key] = &["delete-thread"];
+const ROLE_MAX: u16 = 96;
 
 impl Sidebar {
     pub(super) fn fixture() -> Self {
@@ -365,6 +368,7 @@ impl Sidebar {
         let quick: std::sync::Arc<[peel::RowAction]> = std::sync::Arc::new(*QUICK);
         let mut menus = shelf::Menus::default();
         let current = self.current.as_str();
+        let role_ink = Rgb::from_hex(appearance::prose().palette.text[3]);
         let rows = Rows::new(entries.iter().map(|entry| {
             let id = match entry {
                 folds::Entry::Thread(id) => *id,
@@ -374,13 +378,16 @@ impl Sidebar {
             };
             let t = &self.threads[id];
             let open = id == current;
+            let live = self.live.as_ref();
+            let role = live.filter(|live| live.has_role(t.key));
             let model = open
                 .then(|| {
                     t.reply
                         .answer_model(&t.model.id)
                         .or_else(|| t.reply.branch().map(|_| t.model.id.as_str()))
                 })
-                .flatten();
+                .flatten()
+                .or_else(|| role.map(|_| t.reply.answer_model(&t.model.id).unwrap_or(&t.model.id)));
             let footer = model.map(|id| {
                 let label = bruhs_models::agent::model_label(id);
                 let compact = label.strip_prefix("Claude ").unwrap_or(&label).to_owned();
@@ -416,10 +423,12 @@ impl Sidebar {
                     RelativeTimeStyle::Compact,
                 )),
             };
+            let role = role.and_then(|live| live.resolved_role_name(t.key));
             match footer {
                 Some((text, mark)) => item
                     .footer(text, Some(mark))
                     .footer_lead(t.reply.branch().unwrap_or_default())
+                    .footer_tag(role.unwrap_or_default(), Some(role_ink), ROLE_MAX)
                     .footer_max(MODEL_LINE_MAX),
                 None => item,
             }
@@ -590,6 +599,7 @@ impl Sidebar {
             .height(height),
         ];
         let list = list_box("threads", "Threads", self.rows.clone(), Action::Open)
+            .movable_rows()
             .on_context_menu(shelf::command)
             .edit_command("rename")
             .active_row(self.threads[&self.current].key);
@@ -687,3 +697,6 @@ impl Sidebar {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -51,6 +51,10 @@ impl App for Sidebar {
             .flatten()
     }
 
+    fn move_row(&self, list: Key, id: u64, spot: RowSpot) -> Option<RowMove<Action>> {
+        (list == "threads").then(|| self.thread_move(id, spot))?
+    }
+
     fn cancel(&self, focus: Key) -> Option<Action> {
         if self.dock.open() {
             return None;

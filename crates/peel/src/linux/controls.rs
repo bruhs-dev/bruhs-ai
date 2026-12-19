@@ -518,6 +518,11 @@ impl Mounted {
             _ => self.role == control.role(),
         }
     }
+    pub fn mark_move(&self, spot: Option<crate::RowSpot>) {
+        if let Widget::List(list) = &self.widget {
+            list::mark_move(list, spot);
+        }
+    }
     pub fn open_row_menu(&self, key: Key, id: u64) {
         let Widget::List(list) = &self.widget else {
             return;
@@ -714,14 +719,27 @@ impl Mounted {
 impl<M: crate::App> super::Host<M> {
     pub(super) fn sync_preview(&mut self) {
         let Some(preview) = self.session.row_preview() else {
-            if let Some((view, _)) = self.preview.take() {
+            if let Some((view, ..)) = self.preview.take() {
                 self.layout.remove(&view);
             }
             return;
         };
-        let (view, width) = self.preview.get_or_insert_with(|| {
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|(_, _, badge)| *badge != preview.badge)
+        {
+            if let Some((view, ..)) = self.preview.take() {
+                self.layout.remove(&view);
+            }
+        }
+        let (view, width, _) = self.preview.get_or_insert_with(|| {
             let view = gtk::EventBox::new();
-            let label = gtk::Label::new(Some(&preview.item.title()));
+            let title = match preview.badge {
+                Some(badge) => format!("{}  {badge}", preview.item.title()),
+                None => preview.item.title().into_owned(),
+            };
+            let label = gtk::Label::new(Some(&title));
             label.set_widget_name("peel-row-preview");
             label.style_context().add_class("peel");
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -729,7 +747,7 @@ impl<M: crate::App> super::Host<M> {
             self.layout.put(&view, 0, 0);
             view.show_all();
             let width = f64::from(label.layout().map_or(0, |layout| layout.pixel_size().0));
-            (view, width)
+            (view, width, preview.badge)
         });
         let b = preview.bounds(*width);
         #[expect(

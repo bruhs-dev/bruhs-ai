@@ -289,7 +289,7 @@ pub enum Control<A> {
         activate: fn(u64) -> A,
         extend: Option<fn(u64) -> A>,
         check: Option<fn(u64, bool) -> A>,
-        transfer: Option<RowTransfer<A>>,
+        transfer: Option<Box<RowTransfer<A>>>,
         context: Option<fn(u64, Key) -> A>,
         edit_command: Option<Key>,
         wrap: bool,
@@ -513,7 +513,8 @@ impl Background {
 
 pub struct RowTransfer<A> {
     pub(crate) group: Key,
-    pub(crate) action: fn(u64, Key) -> A,
+    pub(crate) action: Option<fn(u64, Key) -> A>,
+    pub(crate) within: bool,
 }
 
 /// A layout tree. Rows and columns share remaining space between flexible children.

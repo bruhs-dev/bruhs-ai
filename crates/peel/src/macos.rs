@@ -17,6 +17,7 @@ mod host;
 mod list;
 mod metal;
 mod mounted;
+mod move_mark;
 mod reveal;
 mod reveal_field;
 mod rows;
@@ -457,6 +458,7 @@ struct TargetState {
     covered: std::cell::Cell<Option<bool>>,
     held: std::cell::Cell<Option<rows::Held>>,
     transfer: std::cell::Cell<bool>,
+    within: std::cell::Cell<bool>,
     press: std::cell::Cell<Option<Input>>,
     theme: Option<Theme>,
     key: Key,
@@ -731,6 +733,7 @@ impl Target {
             rows: RefCell::default(),
             column_width: Default::default(),
             transfer: Default::default(),
+            within: Default::default(),
             wrap: Default::default(),
             press: Default::default(),
             header_fills: RefCell::default(),
@@ -904,6 +907,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     let mut host = Host {
         scrollbars,
         preview: None,
+        move_mark: None,
         suspended: Default::default(),
         covered: None,
         row_opener: None,

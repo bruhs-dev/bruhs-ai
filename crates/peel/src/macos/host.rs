@@ -17,7 +17,8 @@ fn hold_row(controls: &HashMap<Key, Mounted>, key: Key, held: Option<rows::Held>
 }
 
 pub(super) struct Host<M: App> {
-    pub(super) preview: Option<(Retained<NSView>, f64)>,
+    pub(super) preview: Option<(Retained<NSView>, f64, Option<&'static str>)>,
+    pub(super) move_mark: Option<(Key, Retained<NSView>)>,
     pub(super) suspended: crate::runtime::SuspendedEditors<Mounted>,
     pub(super) covered: Option<Covered>,
     pub(super) row_opener: Option<(Key, rows::Held)>,
@@ -259,6 +260,7 @@ impl<M: App> Host<M> {
                 let previous = self.ui.row_drop_target();
                 let consumed = self.ui.row_pointer(pointer);
                 self.sync_preview();
+                self.sync_move_mark();
                 if revision == self.ui.revision() {
                     if previous != self.ui.row_drop_target() {
                         self.sync_fills();

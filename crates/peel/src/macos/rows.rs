@@ -699,29 +699,48 @@ fn danger_title(item: &NSMenuItem, label: &str, ink: crate::Rgb) {
 impl<M: crate::App> super::Host<M> {
     pub(super) fn sync_preview(&mut self) {
         let Some(preview) = self.ui.row_preview() else {
-            if let Some((view, _)) = self.preview.take() {
+            if let Some((view, ..)) = self.preview.take() {
                 view.removeFromSuperview();
             }
             return;
         };
-        let (view, width) = self.preview.get_or_insert_with(|| {
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|(_, _, badge)| *badge != preview.badge)
+        {
+            if let Some((view, ..)) = self.preview.take() {
+                view.removeFromSuperview();
+            }
+        }
+        let (view, width, _) = self.preview.get_or_insert_with(|| {
             let mtm = self.window.mtm();
             let view = NSView::new(mtm);
             view.setAccessibilityIdentifier(Some(ns_string!("peel-row-preview")));
             view.setAccessibilityElement(false);
             view.setWantsLayer(true);
-            let label =
-                NSTextField::labelWithString(&NSString::from_str(&preview.item.title()), mtm);
-            label.setAccessibilityElement(false);
-            label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            if let Some(t) = self.theme {
-                label.setFont(Some(&style::font(t.secondary)));
-                if let Some(c) = t.body.foreground {
-                    label.setTextColor(Some(&style::color(c)));
+            let text = |value: &str, ink: Option<crate::Rgb>| {
+                let label = NSTextField::labelWithString(&NSString::from_str(value), mtm);
+                label.setAccessibilityElement(false);
+                label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+                if let Some(t) = self.theme {
+                    label.setFont(Some(&style::font(t.secondary)));
+                    if let Some(c) = ink.or(t.body.foreground) {
+                        label.setTextColor(Some(&style::color(c)));
+                    }
                 }
-            }
-            label.sizeToFit();
+                label.sizeToFit();
+                label
+            };
+            let label = text(&preview.item.title(), None);
             let size = label.frame().size;
+            let badge = preview.badge.map(|badge| {
+                let accent = preview.accent.or(self.theme.map(|t| t.selection));
+                let label = text(badge, accent);
+                let width = label.frame().size.width;
+                (label, width)
+            });
+            let extra = badge.as_ref().map_or(0., |(_, width)| width + 8.);
             if let Some(layer) = view.layer() {
                 let surface = self
                     .theme
@@ -733,16 +752,25 @@ impl<M: crate::App> super::Host<M> {
                     layer.setBorderWidth(1.);
                 }
             }
-            let bounds = preview.bounds(size.width);
+            let bounds = preview.bounds(size.width + extra);
             view.setFrameSize(NSSize::new(bounds.width, bounds.height));
+            let text_width = (bounds.width - 24. - extra).max(0.);
             label.setFrame(NSRect::new(
                 NSPoint::new(12., (bounds.height - size.height) * 0.5),
-                NSSize::new((bounds.width - 24.).max(0.), size.height),
+                NSSize::new(text_width, size.height),
             ));
             label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
             view.addSubview(&label);
+            if let Some((badge, width)) = badge {
+                badge.setFrame(NSRect::new(
+                    NSPoint::new(12. + text_width + 8., (bounds.height - size.height) * 0.5),
+                    NSSize::new(width, size.height),
+                ));
+                badge.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+                view.addSubview(&badge);
+            }
             self.content.addSubview(&view);
-            (view, size.width)
+            (view, size.width + extra, preview.badge)
         });
         let b = preview.bounds(*width);
         view.setFrame(NSRect::new(

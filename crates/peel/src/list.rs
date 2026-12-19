@@ -16,6 +16,7 @@ mod tests;
 
 pub use heights::Heights;
 use marks::Danger;
+pub use marks::FooterTag;
 pub use search::RowSearch;
 
 /// A template image compiled into the application. Empty alternative text
@@ -73,6 +74,8 @@ pub struct Item {
     pub footer_icon: Option<&'static SvgIcon>,
     /// Text at the leading edge of the footer line, such as a branch.
     pub footer_lead: Option<Arc<str>>,
+    /// A short tag between the footer's leading text and the footer.
+    pub footer_tag: Option<Arc<FooterTag>>,
     /// The widest the footer's image and text may grow, in points. Zero
     /// leaves it unbounded.
     pub footer_max: u16,
@@ -107,6 +110,7 @@ impl Item {
             footer: None,
             footer_icon: None,
             footer_lead: None,
+            footer_tag: None,
             footer_max: 0,
             emphasized: false,
             commands: None,
@@ -250,8 +254,9 @@ impl Item {
         let alt = self.footer_icon.map_or("", |icon| icon.alt);
         let detail = self.detail_text();
         let lead = self.footer_lead.as_deref().unwrap_or("");
+        let tag = self.footer_tag.as_ref().map_or("", |tag| &*tag.text);
         Some(
-            [detail.as_deref().unwrap_or(""), lead, alt, footer]
+            [detail.as_deref().unwrap_or(""), lead, tag, alt, footer]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()

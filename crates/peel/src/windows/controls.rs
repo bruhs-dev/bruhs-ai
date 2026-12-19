@@ -909,14 +909,21 @@ impl<M: crate::App> super::Host<M> {
         // window. The parent owns its lifetime. Restore the borrowed DC font.
         unsafe {
             let Some(preview) = self.session.row_preview() else {
-                if let Some((hwnd, _)) = self.preview.take() {
+                if let Some((hwnd, ..)) = self.preview.take() {
                     DestroyWindow(hwnd);
                 }
                 return;
             };
+            if let Some((hwnd, ..)) = self.preview.filter(|(.., badge)| *badge != preview.badge) {
+                DestroyWindow(hwnd);
+                self.preview = None;
+            }
             let dpi = style::scale(self.window);
             if self.preview.is_none() {
-                let text = wide(&preview.item.title());
+                let text = wide(&match preview.badge {
+                    Some(badge) => format!("{}  {badge}", preview.item.title()),
+                    None => preview.item.title().into_owned(),
+                });
                 let hwnd = CreateWindowExW(
                     WS_EX_NOACTIVATE,
                     w!("STATIC"),
@@ -957,9 +964,9 @@ impl<M: crate::App> super::Host<M> {
                     }
                     ReleaseDC(hwnd, dc);
                 }
-                self.preview = Some((hwnd, f64::from(size.cx) / dpi));
+                self.preview = Some((hwnd, f64::from(size.cx) / dpi, preview.badge));
             }
-            if let Some((hwnd, width)) = self.preview {
+            if let Some((hwnd, width, _)) = self.preview {
                 let b = preview.bounds(width);
                 SetWindowPos(
                     hwnd,

@@ -9,6 +9,27 @@ pub enum RowPointer {
     Move(f64, f64),
     Release(f64, f64),
     Cancel,
+    /// A move that also names the source list's row under the pointer.
+    /// Hosts send it so a [`crate::View::movable_rows`] list can take the row.
+    MoveOver(f64, f64, Option<RowSpot>),
+    /// A release that also names the source list's row under the pointer.
+    ReleaseOver(f64, f64, Option<RowSpot>),
+}
+
+/// Where a row dragged within its own list would land: beside row `id`,
+/// below it when `after` is set. A section header's id means onto that
+/// section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowSpot {
+    pub id: u64,
+    pub after: bool,
+}
+
+/// A spot [`crate::App::move_row`] accepts, and the action a drop there runs.
+pub struct RowMove<A> {
+    pub action: A,
+    /// A short word the drag preview shows, such as "Pin".
+    pub badge: Option<&'static str>,
 }
 
 /// A borrowed label for the current gesture. The host measures it once and
@@ -16,6 +37,8 @@ pub enum RowPointer {
 pub struct RowPreview<'a> {
     pub item: &'a crate::Item,
     pub accent: Option<crate::Rgb>,
+    /// What dropping at the current spot does, from [`RowMove::badge`].
+    pub badge: Option<&'static str>,
     position: (f64, f64),
     viewport: Rect,
 }
@@ -43,6 +66,8 @@ pub(super) struct Drag {
     origin: (f64, f64),
     moved: bool,
     target: Option<(Key, Rect)>,
+    spot: Option<RowSpot>,
+    badge: Option<&'static str>,
 }
 
 impl<M: App> Session<M> {
@@ -53,7 +78,7 @@ impl<M: App> Session<M> {
                 rows,
                 transfer: Some(binding),
                 ..
-            } if node.scroll.is_none() => Some((rows, binding)),
+            } if node.scroll.is_none() => Some((rows, &**binding)),
             _ => None,
         }
     }
@@ -75,8 +100,12 @@ impl<M: App> Session<M> {
             if stale {
                 drag.rows = None;
                 drag.target = None;
+                drag.spot = None;
+                drag.badge = None;
             } else if drag.moved {
                 drag.target = self.drop_at(&drag, drag.position.0, drag.position.1);
+                let spot = drag.spot.filter(|_| drag.target.is_none());
+                self.aim(&mut drag, spot);
             }
             self.drag = Some(drag);
             self.paint_drop_target();
@@ -96,8 +125,28 @@ impl<M: App> Session<M> {
                     .find(|n| n.scroll.is_none() && n.bounds.contains(x, y))
                     .map(|n| (n.key, n.bounds))
             })?;
-        (key != drag.source && self.transferable(key)?.1.group == drag.group)
+        let cross = self.transferable(drag.source)?.1.action.is_some();
+        let binding = self.transferable(key)?.1;
+        (cross && key != drag.source && binding.action.is_some() && binding.group == drag.group)
             .then_some((key, bounds))
+    }
+
+    fn aim(&self, drag: &mut Drag, spot: Option<RowSpot>) {
+        let accepted = spot
+            .filter(|_| {
+                self.transferable(drag.source)
+                    .is_some_and(|(_, b)| b.within)
+            })
+            .and_then(|spot| Some((spot, self.model.move_row(drag.source, drag.id, spot)?)));
+        drag.spot = accepted.as_ref().map(|(spot, _)| *spot);
+        drag.badge = accepted.and_then(|(_, accepted)| accepted.badge);
+    }
+
+    /// The accepted spot inside the source list of a row moving within it.
+    /// Hosts mark it, for example with a line between rows.
+    pub fn row_move_spot(&self) -> Option<(Key, RowSpot)> {
+        let drag = self.drag.as_ref().filter(|d| d.moved && d.rows.is_some())?;
+        Some((drag.source, drag.spot?))
     }
 
     pub fn row_preview(&self) -> Option<RowPreview<'_>> {
@@ -106,6 +155,7 @@ impl<M: App> Session<M> {
         Some(RowPreview {
             item: &rows.items()[rows.position(drag.id)?],
             accent: rows.check_style.map(|s| s.selected),
+            badge: drag.badge,
             position: drag.position,
             viewport: self.bounds,
         })
@@ -118,9 +168,9 @@ impl<M: App> Session<M> {
     /// A consumed release must suppress the native click, even if the drag
     /// ended outside a target, was cancelled, or returned to its starting row.
     pub fn row_pointer(&mut self, event: RowPointer) -> bool {
-        let before = self.row_drop_target();
+        let before = (self.row_drop_target(), self.row_move_spot());
         let consumed = self.track_row(event);
-        if before != self.row_drop_target() {
+        if before != (self.row_drop_target(), self.row_move_spot()) {
             self.paint_drop_target();
         }
         consumed
@@ -161,33 +211,52 @@ impl<M: App> Session<M> {
                 origin: (x, y),
                 moved: false,
                 target: None,
+                spot: None,
+                badge: None,
             });
             return true;
         }
         let Some(mut drag) = current else {
             return false;
         };
+        let event = match event {
+            RowPointer::Move(x, y) => RowPointer::MoveOver(x, y, None),
+            RowPointer::Release(x, y) => RowPointer::ReleaseOver(x, y, None),
+            event => event,
+        };
         match event {
             RowPointer::Cancel => {
                 let was_active = drag.rows.take().is_some();
                 drag.target = None;
+                drag.spot = None;
+                drag.badge = None;
                 self.drag = Some(drag);
                 return was_active;
             }
-            RowPointer::Move(x, y) if drag.rows.is_some() => {
+            RowPointer::MoveOver(x, y, spot) if drag.rows.is_some() => {
                 drag.position = (x, y);
                 drag.moved |= (x - drag.origin.0).hypot(y - drag.origin.1) >= 4.;
                 if drag.moved {
                     drag.target = self.drop_at(&drag, x, y);
+                    let spot = spot.filter(|_| drag.target.is_none());
+                    self.aim(&mut drag, spot);
                 }
             }
-            RowPointer::Release(x, y) => {
+            RowPointer::ReleaseOver(x, y, spot) => {
                 if drag.moved && drag.rows.is_some() {
+                    let Some((_, binding)) = self.transferable(drag.source) else {
+                        return true;
+                    };
+                    let cross = binding.action;
                     if let Some((target, _)) = self.drop_at(&drag, x, y) {
-                        let Some((_, binding)) = self.transferable(drag.source) else {
-                            return true;
-                        };
-                        self.dispatch((binding.action)(drag.id, target));
+                        if let Some(action) = cross {
+                            self.dispatch(action(drag.id, target));
+                        }
+                    } else if let Some(accepted) = spot
+                        .filter(|_| binding.within)
+                        .and_then(|spot| self.model.move_row(drag.source, drag.id, spot))
+                    {
+                        self.dispatch(accepted.action);
                     }
                 }
                 return drag.moved || drag.rows.is_none();

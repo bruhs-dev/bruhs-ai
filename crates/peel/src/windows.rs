@@ -245,7 +245,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 }
 
 struct Host<M: App> {
-    preview: Option<(HWND, f64)>,
+    preview: Option<(HWND, f64, Option<&'static str>)>,
     suspended: crate::runtime::SuspendedEditors<Mounted>,
     window: HWND,
     session: Session<M>,
@@ -465,7 +465,7 @@ impl<M: App> Host<M> {
             }
             Event::Erase(dc) => return self.style.erase(self.window, dc, &self.fills),
             Event::Color(hwnd, dc) => {
-                if self.preview.is_some_and(|(label, _)| label == hwnd) {
+                if self.preview.is_some_and(|(label, ..)| label == hwnd) {
                     return self.style.color(dc, crate::Role::Button);
                 }
                 let control = self.controls.values().find(|c| c.hwnd == hwnd)?;

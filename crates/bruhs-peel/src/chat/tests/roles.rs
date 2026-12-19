@@ -549,3 +549,40 @@ fn an_unknown_role_is_refused_with_the_roles_and_starts_nothing() {
     assert_eq!(ui.model().threads.len(), threads);
     assert_eq!(log.borrow().len(), 1);
 }
+
+#[test]
+fn sidebar_cards_name_the_role_between_the_branch_and_the_model() {
+    let (mut ui, _) = roles_window();
+    let card = |ui: &Session<Sidebar>, key: u64| {
+        let rows = &ui.model().rows;
+        rows.items()[rows.position(key).unwrap()].clone()
+    };
+    let first = current(&ui).key;
+    assert!(card(&ui, first).footer_tag.is_none());
+    type_command(&mut ui, "/role writer");
+    let tagged = card(&ui, first);
+    let tag = tagged.footer_tag.as_deref().expect("role tag");
+    assert_eq!(&*tag.text, "Writer");
+    assert_eq!(tag.max, 96);
+    assert_eq!(
+        tag.ink,
+        Some(peel::Rgb::from_hex(
+            crate::appearance::prose().palette.text[3]
+        ))
+    );
+    assert!(tagged.footer.is_some(), "the role keeps the meta line");
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    let left = card(&ui, first);
+    assert!(
+        left.footer.is_some() && left.footer_tag.is_some(),
+        "a card with a role keeps its meta line when another thread is open"
+    );
+    assert!(left
+        .secondary_text()
+        .is_some_and(|text| text.contains("Writer")));
+    ui.dispatch(Action::Open(first));
+    type_command(&mut ui, "/role none");
+    assert!(card(&ui, first).footer_tag.is_none());
+}

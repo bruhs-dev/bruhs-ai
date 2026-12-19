@@ -417,7 +417,8 @@ impl Sidebar {
                 },
             ],
         )
-        .expect("distinct archived threads");
+        .expect("distinct archived threads")
+        .with_danger(appearance::danger_menu(), &["delete"][..]);
         let mut search = rows.searchable(normalize_search, |item| {
             let thread = &self.archive.threads[self.id(item.id)];
             let project = self.project_name(thread);
@@ -442,7 +443,12 @@ impl Sidebar {
                     label("archive-warning", ARCHIVED_DELETE_DETAIL).height(52),
                     row([
                         cancel,
-                        button("archive-confirm", "Delete", action(Event::Delete(key))),
+                        appearance::destructive(
+                            "archive-confirm",
+                            "Delete",
+                            action(Event::Delete(key)),
+                        )
+                        .height(36),
                     ])
                     .height(36),
                 ])

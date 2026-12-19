@@ -42,6 +42,7 @@ fn row_pointer(
     key: Key,
 ) {
     let rows = rows.clone();
+    let spots = rows.clone();
     let checks = checks.cloned();
     let hit = Rc::new(move |table: &gtk::TreeView, event: &gdk::EventButton| {
         if event.window() != table.bin_window() {
@@ -76,6 +77,10 @@ fn row_pointer(
         Some((x + f64::from(dx), y + f64::from(dy)))
     }
     let pressed = Rc::new(Cell::new(None));
+    let spot = move |table: &gtk::TreeView, event_y: f64, x: f64| {
+        row_spot(table, &spots.borrow(), x, event_y)
+    };
+    let release_spot = spot.clone();
     let down = pressed.clone();
     let start = hit.clone();
     table.connect_button_press_event(move |table, event| {
@@ -105,7 +110,9 @@ fn row_pointer(
         moving.set(input);
         if title && event.state().contains(gdk::ModifierType::BUTTON1_MASK) {
             if let Some((x, y)) = point(table, event.position()) {
-                return send(Event::Row(crate::RowPointer::Move(x, y))).into();
+                let (bx, by) = event.position();
+                let over = spot(table, by, bx);
+                return send(Event::Row(crate::RowPointer::MoveOver(x, y, over))).into();
             }
         }
         glib::Propagation::Proceed
@@ -120,9 +127,12 @@ fn row_pointer(
     table.connect_button_release_event(move |table, event| {
         if event.button() == 1 {
             if let Some(input) = pressed.take() {
+                let (bx, by) = event.position();
+                let over = release_spot(table, by, bx);
                 if matches!(input, Input::Open(_))
-                    && point(table, event.position())
-                        .is_some_and(|(x, y)| send(Event::Row(crate::RowPointer::Release(x, y))))
+                    && point(table, event.position()).is_some_and(|(x, y)| {
+                        send(Event::Row(crate::RowPointer::ReleaseOver(x, y, over)))
+                    })
                 {
                     return glib::Propagation::Stop;
                 }
@@ -134,6 +144,60 @@ fn row_pointer(
         }
         glib::Propagation::Proceed
     });
+}
+
+fn row_spot(table: &gtk::TreeView, rows: &Rows, x: f64, y: f64) -> Option<crate::RowSpot> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "GTK hit testing uses integer pixels"
+    )]
+    let (px, py) = (x.floor() as i32, y.floor() as i32);
+    let count = rows.items().len();
+    let (path, area) = match table.path_at_pos(px, py) {
+        Some((Some(path), ..)) => {
+            let area = table.cell_area(Some(&path), None::<&gtk::TreeViewColumn>);
+            (path, area)
+        }
+        _ => {
+            let last = gtk::TreePath::from_indicesv(&[i32::try_from(count.checked_sub(1)?).ok()?]);
+            let area = table.cell_area(Some(&last), None::<&gtk::TreeViewColumn>);
+            if py < area.y() + area.height() {
+                return None;
+            }
+            (last, area)
+        }
+    };
+    let item = rows
+        .items()
+        .get(usize::try_from(*path.indices().first()?).ok()?)?;
+    Some(crate::RowSpot {
+        id: item.id,
+        after: f64::from(py) >= f64::from(area.y()) + f64::from(area.height()) / 2.,
+    })
+}
+
+pub(super) fn mark_move(list: &List, spot: Option<crate::RowSpot>) {
+    let rows = list.rows.borrow();
+    let target = spot.and_then(|spot| {
+        let index = rows.position(spot.id)?;
+        let position = if rows.disclosure_at(index).is_some() {
+            gtk::TreeViewDropPosition::IntoOrBefore
+        } else if spot.after {
+            gtk::TreeViewDropPosition::After
+        } else {
+            gtk::TreeViewDropPosition::Before
+        };
+        Some((
+            gtk::TreePath::from_indicesv(&[i32::try_from(index).ok()?]),
+            position,
+        ))
+    });
+    match target {
+        Some((path, position)) => list.table.set_drag_dest_row(Some(&path), position),
+        None => list
+            .table
+            .set_drag_dest_row(None, gtk::TreeViewDropPosition::Before),
+    }
 }
 
 pub(super) struct List {

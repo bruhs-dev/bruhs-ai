@@ -367,6 +367,54 @@ fn deleting_a_worktree_thread_asks_the_host_to_clean_it_up() {
 }
 
 #[test]
+fn deleting_an_archived_worktree_thread_cleans_it_up_behind_a_danger_delete() {
+    let (mut model, _, calls) = model(None, Ok(()));
+    model.dock.code.worktrees.cleanup_deleted = true;
+    let id = model.current.clone();
+    let thread = model.threads.get_mut(&id).unwrap();
+    thread.reply.place_on(TREE.into(), Some("bruhs/fix".into()));
+    let key = thread.key;
+    let mut ui = Session::new(model, 1280., 740.);
+    ui.dispatch(Action::Archive(crate::archive::Event::Store(key)));
+    assert!(ui.model().archive.threads.contains_key(&id));
+    assert!(ui.shortcut(peel::Shortcut::character(',', false, false), Some("draft")));
+    if ui.node("settings-search").is_none() {
+        assert!(ui.input("settings-show-search", Input::Activate));
+    }
+    assert!(ui.input("settings-search", Input::Edit("restore".into())));
+    assert!(ui.input("settings-search", Input::Activate));
+    let Control::List { rows, .. } = &ui.node("archive-list").unwrap().control else {
+        panic!("archive list");
+    };
+    assert_eq!(
+        rows.danger_ink("delete"),
+        Some(crate::appearance::danger_menu())
+    );
+    assert_eq!(rows.danger_ink("restore"), None);
+    assert!(ui.input("archive-list", Input::ContextMenu(key, "delete")));
+    let confirm = ui
+        .backgrounds()
+        .iter()
+        .find(|fill| fill.bounds == ui.node("archive-confirm").unwrap().bounds)
+        .map(|fill| fill.color);
+    assert_eq!(
+        confirm,
+        Some(peel::Rgb::from_hex(0xbf2a23)),
+        "Delete is the danger button"
+    );
+    assert!(ui.input("archive-confirm", Input::Activate));
+    assert!(!ui.model().archive.threads.contains_key(&id));
+    let captured = calls.lock().unwrap().captured.clone();
+    assert_eq!(
+        captured
+            .iter()
+            .map(|r| (&r.path, &r.branch))
+            .collect::<Vec<_>>(),
+        [(&PathBuf::from(TREE), &"bruhs/fix".to_owned())]
+    );
+}
+
+#[test]
 fn the_account_check_keys_on_the_project_after_the_thread_moves_to_a_worktree() {
     let (mut model, log, _) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
     let seen = Rc::new(RefCell::new(Vec::new()));

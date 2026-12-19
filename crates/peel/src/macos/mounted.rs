@@ -829,6 +829,8 @@ impl Mounted {
                 },
             ) => {
                 self.target.ivars().transfer.set(transfer.is_some());
+                let within = transfer.as_ref().is_some_and(|t| t.within);
+                self.target.ivars().within.set(within);
                 if resized || fills_changed {
                     let b = node.bounds;
                     let header = fills

@@ -308,8 +308,26 @@ impl Target {
                     (cell.cellSize().width - 2. * LABEL_INSET).max(0.).ceil()
                 })
         };
-        let layout = FooterLayout::new(item, available, measure(3, footer), measure(4, lead));
+        let tag = (reserved <= 0.)
+            .then(|| self.footer_tag(&cell, item, detail))
+            .flatten();
+        let tag_width = tag
+            .as_ref()
+            .map_or(0., |(_, width)| width + FOOTER_LEAD_GAP);
+        let layout = FooterLayout::new(
+            item,
+            available,
+            measure(3, footer),
+            measure(4, lead) + tag_width,
+        );
         let end = leading + layout.end;
+        if let Some((field, width)) = &tag {
+            let x = (end - layout.group - FOOTER_LEAD_GAP - width - LABEL_INSET).max(leading);
+            field.setFrame(NSRect::new(
+                NSPoint::new(x, height - FOOTER_TOP - 20.),
+                NSSize::new(width + 2. * LABEL_INSET, 20.),
+            ));
+        }
         if !footer.is_empty() {
             let field = label(3);
             field.setHidden(!layout.text);
@@ -321,7 +339,7 @@ impl Target {
         if !lead.is_empty() {
             label(4).setFrame(NSRect::new(
                 NSPoint::new(leading, height - FOOTER_TOP - 20.),
-                NSSize::new(layout.lead + 2. * LABEL_INSET, 20.),
+                NSSize::new((layout.lead - tag_width).max(0.) + 2. * LABEL_INSET, 20.),
             ));
         }
         set_image(
@@ -350,6 +368,49 @@ impl Target {
             dot.setHidden(true);
         }
         Some(cell)
+    }
+
+    fn footer_tag(
+        &self,
+        cell: &NSView,
+        item: &crate::Item,
+        style: crate::TextStyle,
+    ) -> Option<(Retained<NSTextField>, f64)> {
+        let subviews = cell.subviews();
+        let existing = (0..subviews.count())
+            .map(|i| subviews.objectAtIndex(i))
+            .find(|view| {
+                view.identifier()
+                    .is_some_and(|id| &*id == ns_string!("PeelFooterTag"))
+            })
+            .and_then(|view| view.downcast::<NSTextField>().ok());
+        let Some(tag) = item.footer.as_ref().and(item.footer_tag.as_deref()) else {
+            if let Some(field) = existing {
+                field.setHidden(true);
+            }
+            return None;
+        };
+        let field = existing.unwrap_or_else(|| {
+            let field = NSTextField::labelWithString(&NSString::new(), self.mtm());
+            field.setIdentifier(Some(ns_string!("PeelFooterTag")));
+            field.setUsesSingleLineMode(true);
+            field.setMaximumNumberOfLines(1);
+            field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+            field.setAccessibilityElement(false);
+            cell.addSubview(&field);
+            field
+        });
+        field.setHidden(false);
+        field.setFont(Some(&style::font(style)));
+        if let Some(ink) = tag.ink.or(style.foreground) {
+            field.setTextColor(Some(&style::color(ink)));
+        }
+        field.setStringValue(&NSString::from_str(&tag.text));
+        let natural = field.cell().map_or(0., |cell| {
+            (cell.cellSize().width - 2. * LABEL_INSET).max(0.).ceil()
+        });
+        Some((field, natural.min(f64::from(tag.max))))
     }
 
     fn reveal(&self, rows: &crate::Rows, item: &crate::Item) -> Option<Reveal> {

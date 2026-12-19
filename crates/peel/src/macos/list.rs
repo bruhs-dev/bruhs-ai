@@ -90,8 +90,11 @@ define_class!(
                 let title = self.draggable(&input).is_some();
                 press.set(Some(input));
                 if title {
+                    if self.ivars().ivars().within.get() {
+                        self.autoscroll(event);
+                    }
                     if let Some((x,y)) = self.pointer(event) {
-                        send(Event::Row(crate::RowPointer::Move(x,y)));
+                        send(Event::Row(crate::RowPointer::MoveOver(x,y,self.spot(event))));
                     }
                 }
                 return;
@@ -105,7 +108,7 @@ define_class!(
             let target = self.ivars().ivars();
             if let Some(input) = target.press.take() {
                 if self.draggable(&input).is_some() && self.pointer(event).is_some_and(|(x,y)|
-                    send(Event::Row(crate::RowPointer::Release(x,y)))) {return;}
+                    send(Event::Row(crate::RowPointer::ReleaseOver(x,y,self.spot(event))))) {return;}
                 if self.row_hit(event).as_ref() == Some(&input) {
                     send(Event::Input(target.key, input));
                 }
@@ -177,6 +180,12 @@ define_class!(
                 && matches!(event.keyCode(), 125 | 126)
                 && !event.modifierFlags().intersects(modifiers | NSEventModifierFlags::Shift)
                 && send(Event::Input(self.ivars().ivars().key, if event.keyCode()==125 {Input::Down} else {Input::Up})) {
+                return;
+            }
+            if headers
+                && matches!(event.keyCode(), 115 | 119)
+                && !event.modifierFlags().intersects(modifiers | NSEventModifierFlags::Shift)
+                && send(Event::Input(self.ivars().ivars().key, if event.keyCode()==119 {Input::End} else {Input::Home})) {
                 return;
             }
             if event.keyCode() == 49
@@ -277,6 +286,32 @@ impl ListView {
         let bottom = rect.origin.y + rect.size.height;
         (point.x >= start && point.x < end && point.y >= top && point.y < bottom)
             .then_some((index, NSPoint::new(start, bottom)))
+    }
+
+    fn spot(&self, event: &NSEvent) -> Option<crate::RowSpot> {
+        if !self.ivars().ivars().within.get() {
+            return None;
+        }
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        let visible = self.visibleRect();
+        if point.x < visible.origin.x || point.x >= visible.origin.x + visible.size.width {
+            return None;
+        }
+        let rows = self.ivars().ivars().rows.borrow();
+        let count = isize::try_from(rows.items().len()).ok()?;
+        let mut index = self.rowAtPoint(point);
+        if index < 0 && count > 0 {
+            let last = self.rectOfRow(count - 1);
+            let below = point.y >= last.origin.y + last.size.height
+                && point.y < visible.origin.y + visible.size.height;
+            index = if below { count - 1 } else { return None };
+        }
+        let rect = self.rectOfRow(index);
+        let item = rows.items().get(usize::try_from(index).ok()?)?;
+        Some(crate::RowSpot {
+            id: item.id,
+            after: point.y >= rect.origin.y + rect.size.height / 2.,
+        })
     }
 
     fn draggable(&self, input: &Input) -> Option<u64> {

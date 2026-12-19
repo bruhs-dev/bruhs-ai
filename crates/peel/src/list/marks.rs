@@ -7,7 +7,31 @@ pub(crate) struct Danger {
     pub(crate) keys: Arc<[crate::Key]>,
 }
 
+/// See [`Item::footer_tag`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FooterTag {
+    pub text: Arc<str>,
+    pub ink: Option<crate::Rgb>,
+    /// The widest the tag may grow, in points.
+    pub max: u16,
+}
+
 impl Item {
+    /// Add a short tag to the footer line between its leading text and the
+    /// footer, such as the role a thread works in, in `ink` when set. AppKit
+    /// caps it at `max` points and truncates the leading text first. Other
+    /// hosts read it after the leading text. It shows only with a footer.
+    pub fn footer_tag(
+        mut self,
+        text: impl Into<Arc<str>>,
+        ink: Option<crate::Rgb>,
+        max: u16,
+    ) -> Self {
+        let text = text.into();
+        self.footer_tag = (!text.is_empty()).then(|| Arc::new(FooterTag { text, ink, max }));
+        self
+    }
+
     /// Show a small status dot in `color` where the trailing note sits, such
     /// as a thread that is working or waiting for an answer. The trailing
     /// note stays the dot's accessible name, and hosts without a drawn dot
@@ -40,6 +64,19 @@ impl Rows {
                 .and_then(|rest| rest.iter().find(row))
         };
         next.unwrap_or(&items[index]).id
+    }
+
+    /// The first row, or the last when `last` is set, that is not a section
+    /// header. Home and End go there in lists with headers.
+    pub fn edge_row(&self, last: bool) -> Option<u64> {
+        let row = |item: &&Item| !item.is_disclosure();
+        let items = self.items();
+        if last {
+            items.iter().rfind(row)
+        } else {
+            items.iter().find(row)
+        }
+        .map(|item| item.id)
     }
 
     /// The next section header after `index`, or before it when `back` is

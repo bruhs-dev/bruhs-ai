@@ -46,7 +46,7 @@ impl From<SidebarFacts<'_>> for Shelf {
 }
 
 impl Shelf {
-    fn restore(&mut self, updated: i64) {
+    pub(super) fn restore(&mut self, updated: i64) {
         self.settled = false;
         self.settled_at_ms = None;
         self.idle_settle_resumed_at = Some(EpochMs::saturating_from_i64(updated));
@@ -254,6 +254,16 @@ impl Sidebar {
             cx.cancel(UNDO);
         }
         self.shelf_changed(&id, cx);
+    }
+
+    pub(super) fn offer_shelf_undo(
+        &mut self,
+        id: String,
+        previous: Shelf,
+        message: &'static str,
+        cx: &mut Context<Action>,
+    ) {
+        self.offer_undo(id, Restore::Shelf(previous), message, cx);
     }
 
     fn offer_undo(

@@ -8,7 +8,7 @@ use std::{
 mod drag;
 #[path = "runtime_range.rs"]
 mod range;
-pub use drag::{RowPointer, RowPreview};
+pub use drag::{RowMove, RowPointer, RowPreview, RowSpot};
 pub use range::ViewportPointer;
 #[path = "runtime_alert.rs"]
 mod alert;
@@ -190,6 +190,12 @@ pub trait App: 'static {
     /// take files. AppKit and GTK highlight the zone while files hover;
     /// Win32 delivers drops without a highlight.
     fn drop_files(&self, _zone: Key, _paths: Vec<std::path::PathBuf>) -> Option<Self::Action> {
+        None
+    }
+    /// Decide whether row `id` of a [`crate::View::movable_rows`] list may be
+    /// dropped at `spot`, and what the drop does. None refuses the spot, so
+    /// the host shows no mark there and a release does nothing.
+    fn move_row(&self, _list: Key, _id: u64, _spot: RowSpot) -> Option<RowMove<Self::Action>> {
         None
     }
     /// Turn a clicked banner's [`crate::Alert::target`] into an action.

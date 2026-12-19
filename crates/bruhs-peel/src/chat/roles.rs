@@ -146,6 +146,12 @@ impl Live {
         self.resolved_role(key).map(|role| role.name.as_str())
     }
 
+    pub(crate) fn has_role(&self, key: u64) -> bool {
+        self.conversations
+            .get(&key)
+            .is_some_and(|c| c.role.id.is_some())
+    }
+
     pub(crate) fn turn_access(&self, thread: &Thread) -> PermissionMode {
         rules::narrow_access(
             self.access_for(thread).mode(),

@@ -179,6 +179,7 @@ enum Action {
     CancelRename,
     Archive(archive::Event),
     Shelf(u64, shelf::Change),
+    MoveThread(thread_list::moves::Drop),
     DiscardDraft(u64),
     Title(titles::Event),
     TaskThread(task_threads::Event),
@@ -347,6 +348,7 @@ impl Sidebar {
                     | Action::Navigate(navigation::Event::Open(..))
                     | Action::Archive(archive::Event::Store(_))
                     | Action::Shelf(..)
+                    | Action::MoveThread(_)
             )
         {
             self.save_rename(false, cx);
@@ -498,6 +500,7 @@ impl Sidebar {
             Action::CommitTitle { restore_focus } => return self.save_rename(restore_focus, cx),
             Action::Archive(event) => return self.archive_event(event, cx),
             Action::Shelf(key, change) => self.change_shelf(key, change, cx),
+            Action::MoveThread(drop) => self.move_thread(drop, cx),
             Action::UndoShelf => self.undo_shelf(cx),
             Action::DiscardDraft(key) => self.discard_draft(key, cx),
             Action::Title(event) => return self.title_event(event, cx),

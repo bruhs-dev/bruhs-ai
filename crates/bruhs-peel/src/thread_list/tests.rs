@@ -1,0 +1,161 @@
+use crate::{snapshot, Action, Sidebar};
+use bruhs_models::EpochMs;
+use peel::{RowPointer, RowSpot, Session};
+
+fn sidebar(working_section: bool) -> Session<Sidebar> {
+    let thread = |id: &str, at: u64, extra: serde_json::Value| {
+        let mut thread = serde_json::json!({
+            "id": id, "title": id, "project_name": "", "updated_at_ms": at,
+            "messages": [],
+        });
+        thread
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        thread
+    };
+    let snapshot = serde_json::json!({
+        "sidebar_working_section": working_section,
+        "threads": [
+            thread("p1", 4_102_444_800_000, serde_json::json!({"pinned": true, "pin_rank": 0})),
+            thread("p2", 4_102_444_700_000, serde_json::json!({"pinned": true, "pin_rank": 1})),
+            thread("a", 4_102_444_600_000, serde_json::json!({})),
+            thread("b", 4_102_444_500_000, serde_json::json!({})),
+            thread("c", 4_102_444_400_000, serde_json::json!({})),
+            thread("z", 4_102_444_300_000, serde_json::json!({"snoozed_until_ms": 4_200_000_000_000_u64})),
+            thread("s", 4_102_444_200_000, serde_json::json!({"settled": true})),
+        ],
+        "active_thread_id": "a",
+    });
+    let model = snapshot::decode(&serde_json::to_vec(&snapshot).unwrap(), EpochMs::now()).unwrap();
+    Session::new(model, 1280., 640.)
+}
+
+fn key(ui: &Session<Sidebar>, id: &str) -> u64 {
+    ui.model().threads[id].key
+}
+
+fn spot(ui: &Session<Sidebar>, id: &str, after: bool) -> RowSpot {
+    RowSpot {
+        id: key(ui, id),
+        after,
+    }
+}
+
+fn drop_on(ui: &mut Session<Sidebar>, id: &str, spot: RowSpot) -> Option<&'static str> {
+    let accepted = ui.model().thread_move(key(ui, id), spot)?;
+    let badge = accepted.badge;
+    ui.dispatch(accepted.action);
+    Some(badge.unwrap_or("Move"))
+}
+
+fn order(ui: &Session<Sidebar>) -> (Vec<String>, Vec<String>) {
+    let groups = &ui.model().groups;
+    (groups.pinned.clone(), groups.active.clone())
+}
+
+#[test]
+fn dragging_a_card_reorders_its_shelf_and_saves_ranks_like_gpui() {
+    let mut ui = sidebar(false);
+    let to = spot(&ui, "a", false);
+    assert_eq!(drop_on(&mut ui, "c", to), Some("Move"));
+    assert_eq!(order(&ui).1, ["c", "a", "b"]);
+    let ranks: Vec<_> = ["c", "a", "b"]
+        .map(|id| ui.model().threads[id].shelf.active_rank)
+        .into();
+    assert_eq!(ranks, [Some(0), Some(1), Some(2)]);
+    let below_last = spot(&ui, "p2", true);
+    assert_eq!(drop_on(&mut ui, "b", below_last), Some("Pin"));
+    assert_eq!(
+        order(&ui),
+        (
+            vec!["p1".into(), "p2".into(), "b".into()],
+            vec!["c".into(), "a".into()]
+        )
+    );
+    assert!(ui.model().threads["b"].shelf.pinned);
+    let top = spot(&ui, "c", false);
+    assert_eq!(drop_on(&mut ui, "p1", top), Some("Unpin"));
+    assert!(!ui.model().threads["p1"].shelf.pinned);
+    assert_eq!(order(&ui).1, ["p1", "c", "a"]);
+    assert_eq!(
+        ui.model().undo_shelf.as_ref().map(|undo| undo.message),
+        Some("Thread unpinned")
+    );
+    ui.dispatch(Action::UndoShelf);
+    assert!(
+        ui.model().threads["p1"].shelf.pinned,
+        "unpinning by drag undoes"
+    );
+}
+
+#[test]
+fn drops_follow_gpui_shelf_rules() {
+    let mut ui = sidebar(true);
+    let to = spot(&ui, "a", false);
+    assert!(
+        ui.model().thread_move(key(&ui, "c"), to).is_none(),
+        "the Working section turns active reordering off"
+    );
+    let snoozed = spot(&ui, "z", false);
+    assert!(
+        ui.model().thread_move(key(&ui, "a"), snoozed).is_none(),
+        "nothing is snoozed by hand"
+    );
+    let header = RowSpot {
+        id: crate::folds::SNOOZED,
+        after: false,
+    };
+    assert!(ui.model().thread_move(key(&ui, "a"), header).is_none());
+    assert_eq!(drop_on(&mut ui, "z", to), Some("Wake"));
+    assert_eq!(ui.model().threads["z"].shelf.snoozed_until_ms, None);
+    let settled = RowSpot {
+        id: crate::folds::SETTLED,
+        after: false,
+    };
+    assert_eq!(drop_on(&mut ui, "b", settled), Some("Settle"));
+    assert!(ui.model().groups.settled.iter().any(|id| id == "b"));
+    let into_active = spot(&ui, "a", true);
+    assert_eq!(drop_on(&mut ui, "s", into_active), Some("Un-settle"));
+    assert!(!ui.model().threads["s"].shelf.settled);
+    let pinned = spot(&ui, "p1", false);
+    assert_eq!(drop_on(&mut ui, "b", pinned), Some("Pin"));
+    assert_eq!(order(&ui).0[0], "b");
+    ui.dispatch(Action::Search("p".into()));
+    assert!(
+        ui.model().thread_move(key(&ui, "a"), pinned).is_none(),
+        "a filtered list can't be arranged"
+    );
+}
+
+#[test]
+fn the_thread_list_moves_rows_through_the_framework_drag() {
+    let mut ui = sidebar(false);
+    let bounds = ui.node("threads").unwrap().bounds;
+    let (x, y) = (bounds.x + 40., bounds.y + 20.);
+    let to = spot(&ui, "a", false);
+    assert!(ui.row_pointer(RowPointer::Press("threads", key(&ui, "c"), x, y)));
+    assert!(ui.row_pointer(RowPointer::MoveOver(x, y + 60., Some(to))));
+    assert_eq!(ui.row_move_spot(), Some(("threads", to)));
+    assert!(ui.row_pointer(RowPointer::ReleaseOver(x, y + 60., Some(to))));
+    assert_eq!(order(&ui).1, ["c", "a", "b"]);
+}
+
+#[test]
+fn home_and_end_reach_the_first_and_last_thread_past_fold_headers() {
+    let mut ui = sidebar(false);
+    assert!(ui.input("threads", peel::Input::End));
+    assert_eq!(
+        ui.node("threads").unwrap().selected,
+        Some(key(&ui, "c")),
+        "closed folds hide their threads"
+    );
+    if !ui.model().folds.settled {
+        ui.dispatch(Action::Open(crate::folds::SETTLED));
+    }
+    assert!(ui.input("threads", peel::Input::End));
+    assert_eq!(ui.node("threads").unwrap().selected, Some(key(&ui, "s")));
+    assert!(ui.input("threads", peel::Input::Home));
+    assert_eq!(ui.node("threads").unwrap().selected, Some(key(&ui, "p1")));
+}
+

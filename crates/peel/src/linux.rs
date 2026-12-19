@@ -120,7 +120,7 @@ fn document_key(event: &gdk::EventKey) -> Option<crate::DocumentKey> {
 }
 
 struct Host<M: App> {
-    preview: Option<(gtk::EventBox, f64)>,
+    preview: Option<(gtk::EventBox, f64, Option<&'static str>)>,
     suspended: crate::runtime::SuspendedEditors<Mounted>,
     window: gtk::Window,
     session: Session<M>,
@@ -212,8 +212,15 @@ impl<M: App> Host<M> {
             }
             Event::Row(pointer) => {
                 let previous = self.session.row_drop_target();
+                let moving = self.session.row_move_spot();
                 let consumed = self.session.row_pointer(pointer);
                 self.sync_preview();
+                let moved = self.session.row_move_spot();
+                if moving != moved {
+                    for (key, mounted) in &self.mounted {
+                        mounted.mark_move(moved.filter(|(list, _)| list == key).map(|(_, s)| s));
+                    }
+                }
                 if before == self.session.revision() {
                     if previous != self.session.row_drop_target() {
                         self.sync_fills();

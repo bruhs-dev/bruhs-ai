@@ -90,7 +90,8 @@ pub(super) unsafe extern "system" fn subclass(
             }
             (LIST, WM_MOUSEMOVE) if track && GetCapture() == hwnd && w & 1 != 0 => {
                 let (x, y) = row_point(hwnd, l);
-                send(Event::Row(crate::RowPointer::Move(x, y)));
+                let spot = row_spot(hwnd, l);
+                send(Event::Row(crate::RowPointer::MoveOver(x, y, spot)));
                 return 0;
             }
             (LIST, WM_KEYDOWN) if track && w == usize::from(VK_ESCAPE) && GetCapture() == hwnd => {
@@ -101,9 +102,10 @@ pub(super) unsafe extern "system" fn subclass(
             (LIST, WM_LBUTTONUP) if track && GetCapture() == hwnd => {
                 if let Some(press) = PRESSED.take() {
                     let (x, y) = row_point(hwnd, l);
+                    let spot = row_spot(hwnd, l);
                     ReleaseCapture();
                     if matches!(press.1, Input::Open(_))
-                        && send(Event::Row(crate::RowPointer::Release(x, y))).is_some()
+                        && send(Event::Row(crate::RowPointer::ReleaseOver(x, y, spot))).is_some()
                     {
                         return 0;
                     }
@@ -306,4 +308,26 @@ pub(super) unsafe extern "system" fn subclass(
         }
         DefSubclassProc(hwnd, msg, w, l)
     }
+}
+
+fn row_spot(hwnd: HWND, location: LPARAM) -> Option<crate::RowSpot> {
+    let mut point = coordinates(location);
+    let hit = list_hit(hwnd, &mut point, false).or_else(|| {
+        // SAFETY: Query only the live LISTBOX during this mouse message.
+        unsafe {
+            let count = SendMessageW(hwnd, LB_GETCOUNT, 0, 0);
+            let last = usize::try_from(count.checked_sub(1)?).ok()?;
+            let mut rect = RECT::default();
+            let found = SendMessageW(hwnd, LB_GETITEMRECT, last, (&raw mut rect) as isize) >= 0;
+            (found && point.y >= rect.bottom).then_some((last, rect))
+        }
+    })?;
+    let (index, rect) = hit;
+    let mut result = None;
+    send(Event::ListRow(hwnd, index, false, &mut result));
+    let (_, row) = result?;
+    Some(crate::RowSpot {
+        id: row.id,
+        after: point.y >= rect.top + (rect.bottom - rect.top) / 2,
+    })
 }

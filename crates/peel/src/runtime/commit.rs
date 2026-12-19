@@ -57,7 +57,7 @@ impl<M: App> Session<M> {
                 let group = parent.group;
                 self.input_styles.apply(&mut control, parent.background, &self.model);
                 if let Control::List { rows, transfer, .. } = &mut control {
-                    rows.inherit_checks(transfer.is_some(), || *checks.get_or_insert_with(|| {
+                    rows.inherit_checks(transfer.as_ref().is_some_and(|t| t.action.is_some()), || *checks.get_or_insert_with(|| {
                         self.model.theme().and_then(|theme| theme.checks)
                     }));
                 }

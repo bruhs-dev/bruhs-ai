@@ -627,6 +627,12 @@ impl<M: App> Session<M> {
                     Input::Up | Input::Down if rows.has_disclosures() => {
                         rows.step_past_headers(index, matches!(event, Input::Up))
                     }
+                    Input::Home | Input::End if rows.has_disclosures() => {
+                        match rows.edge_row(matches!(event, Input::End)) {
+                            Some(id) => id,
+                            None => return false,
+                        }
+                    }
                     Input::Up if *wrap && index == 0 => {
                         rows.items().last().expect("selected row").id
                     }
@@ -645,7 +651,10 @@ impl<M: App> Session<M> {
                     list.retained = Some(id);
                     list.preserve_scroll = false;
                 }
-                if matches!(event, Input::Select(_) | Input::Up | Input::Down) {
+                if matches!(
+                    event,
+                    Input::Select(_) | Input::Up | Input::Down | Input::Home | Input::End
+                ) {
                     return true;
                 }
                 handler(id)

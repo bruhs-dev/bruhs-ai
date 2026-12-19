@@ -15,7 +15,32 @@ impl<A> View<A> {
         let Kind::Leaf(_, Control::List { transfer, .. }) = &mut self.kind else {
             panic!("on_row_drop requires a list")
         };
-        *transfer = Some(RowTransfer { group, action });
+        let within = transfer.as_ref().is_some_and(|t| t.within);
+        *transfer = Some(Box::new(RowTransfer {
+            group,
+            action: Some(action),
+            within,
+        }));
+        self
+    }
+
+    /// Let desktop row-title drags move a row within this list. While the
+    /// pointer is over the list, [`crate::App::move_row`] decides where the
+    /// row may go, and the host marks the accepted spot.
+    pub fn movable_rows(mut self) -> Self {
+        let Kind::Leaf(key, Control::List { transfer, .. }) = &mut self.kind else {
+            panic!("movable_rows requires a list")
+        };
+        match transfer {
+            Some(binding) => binding.within = true,
+            None => {
+                *transfer = Some(Box::new(RowTransfer {
+                    group: key,
+                    action: None,
+                    within: true,
+                }));
+            }
+        }
         self
     }
 
