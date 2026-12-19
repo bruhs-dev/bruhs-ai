@@ -186,6 +186,7 @@ impl Renderer {
             || style.image.is_some()
             || style.accessory.is_some()
             || style.leading_caption.is_some()
+            || style.trailing_caption.is_some()
             || style.wrap_label
             || style.icon_only
             || style.text.underline

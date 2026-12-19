@@ -814,10 +814,26 @@ define_class!(
     }
 );
 
+define_class!(
+    // SAFETY: A caption belongs to its native button. All pointer input
+    // passes through to that button, including presses on the caption.
+    #[unsafe(super=NSTextField)]
+    #[thread_kind=MainThreadOnly]
+    #[name="PeelButtonCaption"]
+    struct Caption;
+    impl Caption {
+        #[unsafe(method_id(hitTest:))]
+        fn hit(&self,_:NSPoint)->Option<Retained<NSView>>{None}
+    }
+);
+
+const CAPTION_TEXT_INSET: f64 = 2.;
+
 struct Mounted {
     presentation: Option<u64>,
     hover_area: Option<Retained<NSTrackingArea>>,
     accessory: Option<Retained<Accessory>>,
+    caption: Option<Retained<Caption>>,
     binding: Option<crate::ButtonBinding>,
     widget: Widget,
     target: Retained<Target>,
@@ -1004,6 +1020,7 @@ impl Mounted {
             presentation: None,
             hover_area,
             accessory: None,
+            caption: None,
             binding: control.button_binding().cloned(),
             role,
             widget,
@@ -1378,6 +1395,42 @@ impl Mounted {
                     accessory.setContentTintColor(tint.as_deref().filter(|_| template));
                 } else if let Some(icon) = self.accessory.take() {
                     icon.removeFromSuperview();
+                }
+                if let Some((text, look)) = hints.as_ref().and_then(|s| s.trailing_caption.as_ref())
+                {
+                    let caption = self.caption.get_or_insert_with(|| {
+                        // SAFETY: Caption inherits the designated NSTextField initializer.
+                        let caption: Retained<Caption> = unsafe {
+                            msg_send![super(Caption::alloc(widget.mtm()).set_ivars(())), initWithFrame: NSRect::default()]
+                        };
+                        caption.setEditable(false);
+                        caption.setSelectable(false);
+                        caption.setBordered(false);
+                        caption.setBezeled(false);
+                        caption.setDrawsBackground(false);
+                        caption.setAccessibilityElement(false);
+                        widget.addSubview(&caption);
+                        caption
+                    });
+                    caption.setFont(Some(&style::font(*look)));
+                    caption.setTextColor(look.foreground.map(style::color).as_deref());
+                    caption.setStringValue(&NSString::from_str(text));
+                    caption.sizeToFit();
+                    let size = caption.frame().size;
+                    let inset = hints
+                        .as_ref()
+                        .and_then(|s| s.text_padding)
+                        .unwrap_or_default()
+                        .0;
+                    caption.setFrame(NSRect::new(
+                        NSPoint::new(
+                            frame.size.width - f64::from(inset) - size.width + CAPTION_TEXT_INSET,
+                            (frame.size.height - size.height) * 0.5,
+                        ),
+                        size,
+                    ));
+                } else if let Some(caption) = self.caption.take() {
+                    caption.removeFromSuperview();
                 }
                 if let Some(stroke) = hints.as_ref().and_then(|s| s.border) {
                     widget.setWantsLayer(true);

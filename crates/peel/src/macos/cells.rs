@@ -66,9 +66,13 @@ pub(super) fn render(
     } else {
         0.
     };
-    let (left, span) = match target.ivars().rows.borrow().card_style() {
-        Some(card) => card.span(width),
-        None => (0., width - super::rows::SCROLLER_INSET),
+    let (left, span) = {
+        let rows = target.ivars().rows.borrow();
+        match rows.card_style() {
+            Some(card) => card.span(width),
+            None if rows.full_width_cells() => (0., width),
+            None => (0., width - super::rows::SCROLLER_INSET),
+        }
     };
     let mut fills = cell.ivars().borrow_mut();
     fills.clear();

@@ -275,6 +275,7 @@ struct Cells {
     header: Option<fn(&Item) -> u16>,
     card: Option<CardStyle>,
     plain: bool,
+    full_width: bool,
     selection: Option<SelectionStyle>,
 }
 
@@ -409,6 +410,7 @@ impl Rows {
             header: None,
             card: None,
             plain: false,
+            full_width: false,
             selection: None,
         }));
         self
@@ -429,6 +431,7 @@ impl Rows {
             header: None,
             card: None,
             plain: false,
+            full_width: false,
             selection: None,
             measure: Some(Measurements {
                 measure,
@@ -456,6 +459,7 @@ impl Rows {
             header: Some(header),
             card: cells.card,
             plain: cells.plain,
+            full_width: cells.full_width,
             selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
@@ -479,6 +483,7 @@ impl Rows {
             header: cells.header,
             card: Some(style),
             plain: cells.plain,
+            full_width: cells.full_width,
             selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
@@ -505,6 +510,7 @@ impl Rows {
             header: cells.header,
             card: cells.card,
             plain: true,
+            full_width: cells.full_width,
             selection: cells.selection,
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
@@ -512,6 +518,39 @@ impl Rows {
             }),
         }));
         self
+    }
+
+    /// Lay template cells across the whole row on AppKit instead of keeping
+    /// clear of the scroller, which then draws over them. Requires a cell
+    /// template set earlier.
+    ///
+    /// # Panics
+    /// Without a cell template.
+    pub fn with_full_width_cells(mut self) -> Self {
+        let cells = self
+            .cells
+            .take()
+            .expect("with_full_width_cells needs a cell template");
+        self.cells = Some(Arc::new(Cells {
+            height: cells.height,
+            layout: cells.layout.clone(),
+            header: cells.header,
+            card: cells.card,
+            plain: cells.plain,
+            full_width: true,
+            selection: cells.selection,
+            measure: cells.measure.as_ref().map(|m| Measurements {
+                measure: m.measure,
+                values: (0..self.items().len()).map(|_| AtomicU16::new(0)).collect(),
+            }),
+        }));
+        self
+    }
+
+    /// Whether template cells span the whole row, set by
+    /// [`Rows::with_full_width_cells`].
+    pub fn full_width_cells(&self) -> bool {
+        self.cells.as_ref().is_some_and(|c| c.full_width)
     }
 
     /// Fill the selected row edge to edge with this style instead of the
@@ -530,6 +569,7 @@ impl Rows {
             header: cells.header,
             card: cells.card,
             plain: cells.plain,
+            full_width: cells.full_width,
             selection: Some(style),
             measure: cells.measure.as_ref().map(|m| Measurements {
                 measure: m.measure,
@@ -698,6 +738,7 @@ impl Rows {
                 header: cells.header,
                 card: cells.card,
                 plain: cells.plain,
+                full_width: cells.full_width,
                 selection: cells.selection,
                 measure: Some(Measurements {
                     measure: heights.measure,
@@ -731,6 +772,7 @@ impl Rows {
                     header: cells.header,
                     card: cells.card,
                     plain: cells.plain,
+                    full_width: cells.full_width,
                     selection: cells.selection,
                     measure: Some(Measurements {
                         measure: heights.measure,
@@ -1186,4 +1228,22 @@ fn list_plain_checks_keep_the_outlined_selection_through_edits() {
     let edited = plain.map_items(|item| item.clone().leading("Changed"));
     assert!(edited.plain_checks() && edited.excluding(0).plain_checks());
     assert_eq!(edited.cell_height(), Some(30));
+}
+
+#[test]
+fn full_width_cells_survive_edits_and_later_templates() {
+    let rows = Rows::new([Item::new(1, "a"), Item::new(2, "b")])
+        .expect("unique rows")
+        .with_cells(30, |item, _| crate::label("cell", item.label.as_ref()));
+    assert!(!rows.full_width_cells());
+    let wide = rows.with_full_width_cells();
+    assert!(wide.full_width_cells());
+    let edited = wide.map_items(|item| item.clone().leading("Changed"));
+    assert!(edited.full_width_cells() && edited.excluding(0).full_width_cells());
+    let selected = edited.with_selection(SelectionStyle {
+        fill: crate::Rgb(1, 2, 3),
+        radius: 4,
+    });
+    assert!(selected.full_width_cells());
+    assert_eq!(selected.cell_height(), Some(30));
 }

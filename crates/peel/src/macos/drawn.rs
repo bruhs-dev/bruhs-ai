@@ -311,6 +311,7 @@ impl Buttons {
                 presentation: Some(node.presentation_revision),
                 hover_area: None,
                 accessory: None,
+                caption: None,
                 binding: None,
                 role: Role::Button,
                 target: Target::make(mtm, node.key, Some(theme)),
