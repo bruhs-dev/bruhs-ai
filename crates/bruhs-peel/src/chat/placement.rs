@@ -384,6 +384,8 @@ impl Live {
         };
         let previous = places.previous_for(thread);
         let base = places.git.base(thread).unwrap_or_default().to_owned();
+        let scoped =
+            settings::effective(settings, places.projects.get(thread.reply.settings_path()));
         places.queue.push_back(Job {
             key: thread.key,
             choice,
@@ -394,8 +396,8 @@ impl Live {
             prompt: visible.clone(),
             files: files.clone(),
             model: thread.model.id.clone(),
-            prefs: settings.prefs,
-            naming: settings.naming.clone(),
+            prefs: scoped.prefs,
+            naming: scoped.naming,
         });
         places.sends.insert(thread.key, (visible, files));
         places.pump(cx);

@@ -199,6 +199,27 @@ fn a_repository_default_of_worktree_creates_one_from_the_current_branch() {
     assert_eq!(calls.lock().unwrap().created.len(), 1);
 }
 
+#[test]
+fn a_projects_worktree_overrides_shape_the_worktree_it_creates() {
+    let (mut model, _log, calls) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
+    model.live.as_mut().unwrap().places.projects.insert(
+        ROOT.into(),
+        crate::chat::placement::ProjectDefaults {
+            start_from_remote: Some(true),
+            branch_prefix: Some("team/".into()),
+            ..Default::default()
+        },
+    );
+    let mut ui = Session::new(model, 1280., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    send(&mut ui, "fix the login");
+    run(&mut ui, "worktree-place");
+    let created = calls.lock().unwrap().created.clone();
+    assert_eq!(created.len(), 1);
+    assert!(created[0].prefs.start_from_remote);
+    assert_eq!(created[0].naming.prefix, "team/");
+}
+
 fn deliver_done(ui: &mut Session<Sidebar>, log: &Log, turn: usize) {
     log.borrow()[turn].borrow_mut().send(Event::Done);
     ui.poll_local(|| {});
