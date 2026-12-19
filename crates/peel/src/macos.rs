@@ -433,6 +433,7 @@ fn paint_fills(fills: &[crate::Background], unflipped_height: Option<f64>) {
 struct TargetState {
     field_caret: std::cell::Cell<Option<crate::Rgb>>,
     field_selection: std::cell::Cell<Option<crate::Rgb>>,
+    secure: std::cell::Cell<Option<u64>>,
     hover: std::cell::Cell<Option<(u64, Option<usize>)>>,
     menu_open: std::cell::Cell<Option<u64>>,
     reopen: std::cell::Cell<Option<u64>>,
@@ -510,7 +511,9 @@ define_class!(
         fn edit(&self, note:&NSNotification) {
             let Some(object)=note.object() else {return};
             if let Ok(field)=object.downcast::<NSTextField>() {
-                send(Event::Input(self.ivars().key,Input::Edit(field.stringValue().to_string())));
+                let value=field.stringValue().to_string();
+                let input=if self.ivars().secure.get().is_some() {Input::Secret(crate::SecretText::new(value))} else {Input::Edit(value)};
+                send(Event::Input(self.ivars().key,input));
             }
         }
 
@@ -700,6 +703,7 @@ impl Target {
         let this = Self::alloc(mtm).set_ivars(TargetState {
             field_caret: Default::default(),
             field_selection: Default::default(),
+            secure: Default::default(),
             hover: Default::default(),
             menu_open: Default::default(),
             reopen: Default::default(),

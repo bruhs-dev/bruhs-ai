@@ -143,7 +143,16 @@ impl Mounted {
                 })
             }
             Role::Field => {
-                let field = NSTextField::textFieldWithString(&NSString::new(), mtm);
+                let field = if let Some(clear) = control.secure_clear() {
+                    target.ivars().secure.set(Some(clear));
+                    let field = Retained::into_super(NSSecureTextField::new(mtm));
+                    if let Some(cell) = field.cell() {
+                        cell.setAllowsUndo(false);
+                    }
+                    field
+                } else {
+                    NSTextField::textFieldWithString(&NSString::new(), mtm)
+                };
                 field.setUsesSingleLineMode(true);
                 // SAFETY: The target is retained alongside the field.
                 unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
@@ -781,7 +790,17 @@ impl Mounted {
                 }
                 let description = node.control.accessibility_label().map(NSString::from_str);
                 widget.setAccessibilityLabel(Some(description.as_deref().unwrap_or(&name)));
-                if widget.stringValue().to_string() != *value {
+                if let Some(clear) = node.control.secure_clear() {
+                    if self.target.ivars().secure.replace(Some(clear)) != Some(clear) {
+                        widget.setStringValue(&NSString::new());
+                        if let Some(editor) = widget.currentEditor() {
+                            editor.setString(&NSString::new());
+                            if let Some(undo) = editor.undoManager() {
+                                undo.removeAllActions();
+                            }
+                        }
+                    }
+                } else if widget.stringValue().to_string() != *value {
                     widget.setStringValue(&NSString::from_str(value));
                 }
             }

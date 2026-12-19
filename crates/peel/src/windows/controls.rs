@@ -1,3 +1,4 @@
+mod secure;
 mod subclass;
 
 use super::{
@@ -349,6 +350,7 @@ pub(super) struct Mounted {
     pub(super) layer: Option<super::drawing::Layer>,
     command: Option<edit::CommandHandler>,
     frame: Option<(Rect, f64, bool)>,
+    secure: Option<u64>,
 }
 
 impl Drop for Mounted {
@@ -413,7 +415,11 @@ impl Mounted {
                     0
                 },
             ),
-            Control::Field { .. } => (w!("EDIT"), ES_AUTOHSCROLL, SEARCH),
+            Control::Field { .. } => (
+                w!("EDIT"),
+                ES_AUTOHSCROLL | if control.is_secure() { ES_PASSWORD } else { 0 },
+                SEARCH,
+            ),
             Control::List {
                 check, transfer, ..
             } => (
@@ -496,6 +502,7 @@ impl Mounted {
             command: None,
             frame: None,
             presentation: None,
+            secure: control.secure_clear(),
         };
         // SAFETY: The subclass has static lifetime and its context is an integer.
         unsafe {
@@ -517,6 +524,7 @@ impl Mounted {
             return false;
         }
         self.role == control.role()
+            && self.secure.is_some() == control.is_secure()
             && self.hit_area == control.hit_label().is_some()
             && self.scrollbar == control.is_scrollbar()
             && self.range == matches!(control, Control::Button { range: Some(_), .. })
@@ -549,6 +557,9 @@ impl Mounted {
         match (self.role, code) {
             (Role::Field, EN_KILLFOCUS) => Some(Input::Blur),
             (Role::Button, BN_CLICKED) => Some(Input::Activate),
+            (Role::Field, EN_CHANGE) if self.secure.is_some() => {
+                Some(Input::Secret(secure::read(self.hwnd)))
+            }
             (Role::Field | Role::Editor, EN_CHANGE) => Some(Input::Edit(source(&text(self.hwnd)))),
             (Role::List, LBN_DBLCLK) if unmodified() => self.selected().map(Input::DoubleClick),
             (Role::List, LBN_SELCHANGE) if NAVIGATING.get() == self.hwnd => {
@@ -731,7 +742,13 @@ impl Mounted {
                 unsafe {
                     SendMessageW(hwnd, EM_SETCUEBANNER, 1, wide(name).as_ptr() as isize);
                 }
-                set(value);
+                if let Some(clear) = node.control.secure_clear() {
+                    if self.secure.replace(clear) != Some(clear) {
+                        secure::clear(hwnd);
+                    }
+                } else {
+                    set(value);
+                }
             }
             Control::Editor { value, command, .. } => {
                 self.command = *command;

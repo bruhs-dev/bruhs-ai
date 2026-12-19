@@ -572,6 +572,8 @@ impl<M: App> Host<M> {
                         }
                         (Widget::Field(_, wrapper, _), Control::Field { .. }) => {
                             wrapper.is_some() == framed_field(&node.control)
+                                && mounted.target.ivars().secure.get().is_some()
+                                    == node.control.is_secure()
                         }
                         (Widget::Editor(e), Control::Editor { document_id, .. }) => {
                             e.id.get() == Some(*document_id)

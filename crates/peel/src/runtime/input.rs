@@ -556,10 +556,24 @@ impl<M: App> Session<M> {
                 self.dispatch_button(self.window_rect(node.scroll, node.bounds), action.clone());
                 return true;
             }
+            (Control::Editor { value, change, .. }, Input::Edit(next)) if *value != next => {
+                change(next)
+            }
             (
-                Control::Editor { value, change, .. } | Control::Field { value, change, .. },
+                Control::Field {
+                    value,
+                    change: crate::FieldChange::Text(change),
+                    ..
+                },
                 Input::Edit(next),
             ) if *value != next => change(next),
+            (
+                Control::Field {
+                    change: crate::FieldChange::Secret { change, .. },
+                    ..
+                },
+                Input::Secret(text),
+            ) => change(text),
             (
                 Control::Field {
                     cancel: Some(cancel),

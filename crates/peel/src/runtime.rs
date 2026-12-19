@@ -264,6 +264,8 @@ pub enum Input {
     Divider(crate::DividerEvent),
     DocumentKey(DocumentKey),
     Edit(String),
+    /// An edit to a secure input. Hosts send it instead of [`Input::Edit`].
+    Secret(crate::SecretText),
     EditRow,
     DoubleClick(u64),
     Blur,

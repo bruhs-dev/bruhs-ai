@@ -251,11 +251,24 @@ pub fn input<A>(
     value: impl Into<String>,
     change: fn(String) -> A,
 ) -> View<A> {
+    field(
+        key,
+        name.into(),
+        value.into(),
+        crate::FieldChange::Text(change),
+    )
+}
+
+pub(crate) fn secure_field<A>(key: Key, name: String, change: crate::FieldChange<A>) -> View<A> {
+    field(key, name, String::new(), change)
+}
+
+fn field<A>(key: Key, name: String, value: String, change: crate::FieldChange<A>) -> View<A> {
     view(Kind::Leaf(
         key,
         Control::Field {
-            name: name.into(),
-            value: value.into(),
+            name,
+            value,
             change,
             target: None,
             plain: false,

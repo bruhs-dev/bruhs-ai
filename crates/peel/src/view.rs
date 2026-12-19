@@ -260,7 +260,7 @@ pub enum Control<A> {
     Field {
         name: String,
         value: String,
-        change: fn(String) -> A,
+        change: crate::FieldChange<A>,
         target: Option<Key>,
         plain: bool,
         cancel: Option<A>,

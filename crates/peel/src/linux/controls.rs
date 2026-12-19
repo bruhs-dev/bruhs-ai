@@ -9,14 +9,25 @@ use std::{
     rc::Rc,
 };
 
-fn field(key: Key) -> gtk::Entry {
+fn field(key: Key, secure: bool) -> gtk::Entry {
     let field = gtk::Entry::new();
+    if secure {
+        field.set_visibility(false);
+        field.set_input_purpose(gtk::InputPurpose::Password);
+        field.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
+    }
     field.connect_focus_out_event(move |_, _| {
         send(Event::Input(key, Input::Blur));
         glib::Propagation::Proceed
     });
     field.connect_changed(move |field| {
-        send(Event::Input(key, Input::Edit(field.text().to_string())));
+        let value = field.text().to_string();
+        let input = if secure {
+            Input::Secret(crate::SecretText::new(value))
+        } else {
+            Input::Edit(value)
+        };
+        send(Event::Input(key, input));
     });
     field.connect_activate(move |_| {
         let shift = gtk::current_event_state()
@@ -266,6 +277,7 @@ pub(super) struct Mounted {
     scroll: Option<gtk::ScrolledWindow>,
     bounds: Option<Rect>,
     role: Role,
+    secure: Option<u64>,
 }
 
 impl Mounted {
@@ -319,7 +331,7 @@ impl Mounted {
                 });
                 Widget::Button(button)
             }
-            Control::Field { .. } => Widget::Field(field(key)),
+            Control::Field { .. } => Widget::Field(field(key, control.is_secure())),
             Control::Editor { .. } | Control::Document { .. } => {
                 let view = gtk::TextView::new();
                 view.set_wrap_mode(gtk::WrapMode::WordChar);
@@ -409,6 +421,7 @@ impl Mounted {
             binding: control.button_binding().cloned(),
             scrollbar: control.is_scrollbar(),
             range: matches!(control, Control::Button { range: Some(_), .. }),
+            secure: control.secure_clear(),
         };
         this.responder().set_widget_name(key);
         if theme.is_some() {
@@ -461,6 +474,7 @@ impl Mounted {
         if self.binding.as_ref() != control.button_binding()
             || self.scrollbar != control.is_scrollbar()
             || self.range != matches!(control, Control::Button { range: Some(_), .. })
+            || self.secure.is_some() != control.is_secure()
         {
             return false;
         }
@@ -618,7 +632,11 @@ impl Mounted {
             }
             (Widget::Field(v), Control::Field { name, value, .. }) => {
                 v.set_placeholder_text(Some(name));
-                if v.text().as_str() != value {
+                if let Some(clear) = node.control.secure_clear() {
+                    if self.secure.replace(clear) != Some(clear) {
+                        v.set_text("");
+                    }
+                } else if v.text().as_str() != value {
                     v.set_text(value);
                 }
             }

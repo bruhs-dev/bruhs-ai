@@ -32,6 +32,8 @@ mod retained;
 pub use drawing::*;
 mod scene;
 pub use scene::*;
+mod secure;
+pub use secure::{secure_input, FieldChange, SecretText};
 mod list;
 mod runtime;
 mod view;

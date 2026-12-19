@@ -47,6 +47,7 @@ struct State {
     jump: RefCell<Option<jump::Jump>>,
     commands: super::editor::Commands,
     theme: Cell<Option<Theme>>,
+    secure: Cell<Option<u64>>,
 }
 
 define_class!(
@@ -170,7 +171,8 @@ define_class!(
         #[unsafe(method(peelChange:))]
         fn change(&self,field:&UITextField) {
             let value=field.text().map(|s|s.to_string()).unwrap_or_default();
-            send(Event::Input(self.ivars().key,Input::Edit(value)));
+            let input=if self.ivars().secure.get().is_some() {Input::Secret(crate::SecretText::new(value))} else {Input::Edit(value)};
+            send(Event::Input(self.ivars().key,input));
         }
     }
 );
@@ -407,6 +409,9 @@ impl Mounted {
                 .borrow()
                 .as_ref()
                 .is_none_or(|old| text.same_document(old) || text.same_text(old)),
+            (Widget::Field(_), Control::Field { .. }) => {
+                self.target.ivars().secure.get().is_some() == control.is_secure()
+            }
             _ => self.role == control.role(),
         }
     }
@@ -429,6 +434,7 @@ impl Mounted {
             jump: RefCell::default(),
             commands: super::editor::Commands::default(),
             theme: Cell::new(None),
+            secure: Cell::new(control.secure_clear()),
         });
         // SAFETY: Initialize the NSObject subclass with its declared ivars.
         let target: Retained<Target> = unsafe { msg_send![super(this), init] };
@@ -455,6 +461,11 @@ impl Mounted {
             }
             Control::Field { .. } => {
                 let view = UITextField::new(mtm);
+                if control.is_secure() {
+                    view.setSecureTextEntry(true);
+                    view.setAutocorrectionType(UITextAutocorrectionType::No);
+                    view.setAutocapitalizationType(UITextAutocapitalizationType::None);
+                }
                 view.setDelegate(Some(ProtocolObject::from_ref(&*target)));
                 // SAFETY: peelChange: is registered on the retained target for UITextField.
                 unsafe {
@@ -642,7 +653,14 @@ impl Mounted {
             }
             (Widget::Field(v), Control::Field { value, .. }) => {
                 v.setPlaceholder(Some(&name));
-                if v.markedTextRange().is_none()
+                if let Some(clear) = node.control.secure_clear() {
+                    if self.target.ivars().secure.replace(Some(clear)) != Some(clear) {
+                        v.setText(None);
+                        if let Some(undo) = v.undoManager() {
+                            undo.removeAllActions();
+                        }
+                    }
+                } else if v.markedTextRange().is_none()
                     && v.text().map(|s| s.to_string()).unwrap_or_default() != *value
                 {
                     v.setText(Some(&NSString::from_str(value)));
