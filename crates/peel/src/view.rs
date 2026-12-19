@@ -13,6 +13,8 @@ mod reveal_tests;
 mod rows;
 #[path = "viewport_scrollbar.rs"]
 pub(crate) mod scrollbar;
+#[cfg(test)]
+mod shrink_tests;
 
 pub use build::*;
 
@@ -539,6 +541,7 @@ pub struct View<A> {
     width: Option<f64>,
     height: Option<f64>,
     flex_basis: u16,
+    rigid: bool,
     center_items: bool,
     flush_right: bool,
     gap: f64,
@@ -795,6 +798,14 @@ impl<A> View<A> {
     /// An explicit size on that axis takes precedence and disables growth.
     pub fn flex_basis(mut self, points: u16) -> Self {
         self.flex_basis = points;
+        self
+    }
+
+    /// Keep a fixed size on the parent stack's main axis when the stack
+    /// overflows. Its other children shrink first; when the kept children
+    /// alone overflow, every child shrinks.
+    pub fn no_shrink(mut self) -> Self {
+        self.rigid = true;
         self
     }
 

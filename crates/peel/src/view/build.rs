@@ -34,6 +34,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         width: None,
         height: None,
         flex_basis: 0,
+        rigid: false,
         center_items: false,
         flush_right: false,
         gap: 8.,

@@ -123,7 +123,7 @@ impl Sidebar {
                     running: live.is_some_and(|l| l.working(thread.key)),
                     queued: live.map_or(0, |l| l.queued(thread.key)),
                     model: thread.reply.answer_model(&thread.model.id),
-                    role: live.and_then(|l| l.role_name(thread.key)),
+                    role: live.and_then(|l| l.resolved_role_name(thread.key)),
                 }
             })
             .collect();

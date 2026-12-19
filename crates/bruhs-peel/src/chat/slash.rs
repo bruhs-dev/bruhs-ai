@@ -124,7 +124,9 @@ impl Live {
     }
 
     pub(super) fn command_notice(&self, thread: &Thread) -> Option<&'static str> {
-        self.command_block(thread, exact(&thread.draft)?)
+        let command = exact(&thread.draft)
+            .or_else(|| super::roles::drafts_role_command(thread).then_some(Command::Role))?;
+        self.command_block(thread, command)
     }
 }
 

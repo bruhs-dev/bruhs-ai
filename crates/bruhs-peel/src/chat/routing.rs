@@ -37,7 +37,7 @@ impl Conversation {
         if session.is_some() {
             self.import_history = false;
             self.inherited = None;
-            self.role.started();
+            self.role.session_started();
         }
         self.session_provider = session.as_ref().and(self.turn_provider);
         self.session = session;

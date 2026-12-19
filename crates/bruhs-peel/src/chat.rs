@@ -643,7 +643,7 @@ impl Live {
             state.session = None;
             state.session_provider = None;
             state.import_history = true;
-            state.role.stamp = None;
+            state.role.session_stamp = None;
         }
     }
 

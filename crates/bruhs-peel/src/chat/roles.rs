@@ -70,27 +70,27 @@ impl Settings {
 #[derive(Default)]
 pub(crate) struct Assigned {
     pub(crate) id: Option<String>,
-    profile: Option<ResolvedRole>,
-    pub(crate) stamp: Option<String>,
-    pending: Option<Option<String>>,
+    resolved: Option<ResolvedRole>,
+    pub(crate) session_stamp: Option<String>,
+    next_session_stamp: Option<Option<String>>,
 }
 
 impl Assigned {
     pub(crate) fn restored(id: Option<String>, stamp: Option<String>) -> Self {
         Self {
             id: id.filter(|id| !id.trim().is_empty()),
-            stamp: stamp.filter(|stamp| !stamp.is_empty()),
+            session_stamp: stamp.filter(|stamp| !stamp.is_empty()),
             ..Self::default()
         }
     }
 
     pub(crate) fn resolve(&mut self, book: &RoleBook, project: &str) {
-        self.profile = self.id.as_deref().and_then(|id| book.resolve(id, project));
+        self.resolved = self.id.as_deref().and_then(|id| book.resolve(id, project));
     }
 
-    pub(super) fn started(&mut self) {
-        if let Some(stamp) = self.pending.take() {
-            self.stamp = stamp;
+    pub(super) fn session_started(&mut self) {
+        if let Some(stamp) = self.next_session_stamp.take() {
+            self.session_stamp = stamp;
         }
     }
 }
@@ -107,10 +107,18 @@ pub(super) struct TurnRole {
     pub(super) options: GenerationOptions,
 }
 
+pub(super) fn drafts_role_command(thread: &Thread) -> bool {
+    let provider = AgentProvider::for_model(&thread.model.id);
+    matches!(
+        classify_command(thread.draft.trim(), provider),
+        CommandKind::Role(_)
+    )
+}
+
 pub(super) fn narrowed(mode: PermissionMode, state: &Conversation) -> PermissionMode {
     rules::narrow_access(
         mode,
-        state.role.profile.as_ref().and_then(|role| role.access),
+        state.role.resolved.as_ref().and_then(|role| role.access),
     )
 }
 
@@ -119,34 +127,34 @@ impl Conversation {
         let mut route = self.route(model);
         let stamp = rules::instructions_stamp(instructions);
         let started_over = self.import_history || self.desktop_history;
-        if !started_over && self.session.is_some() && self.role.stamp != stamp {
+        if !started_over && self.session.is_some() && self.role.session_stamp != stamp {
             route.fresh = true;
             route.session = None;
             route.carry = true;
         }
-        self.role.pending = route.session.is_none().then_some(stamp);
+        self.role.next_session_stamp = route.session.is_none().then_some(stamp);
         route
     }
 }
 
 impl Live {
-    pub(crate) fn role_profile(&self, key: u64) -> Option<&ResolvedRole> {
-        self.conversations.get(&key)?.role.profile.as_ref()
+    pub(crate) fn resolved_role(&self, key: u64) -> Option<&ResolvedRole> {
+        self.conversations.get(&key)?.role.resolved.as_ref()
     }
 
-    pub(crate) fn role_name(&self, key: u64) -> Option<&str> {
-        self.role_profile(key).map(|role| role.name.as_str())
+    pub(crate) fn resolved_role_name(&self, key: u64) -> Option<&str> {
+        self.resolved_role(key).map(|role| role.name.as_str())
     }
 
     pub(crate) fn turn_access(&self, thread: &Thread) -> PermissionMode {
         rules::narrow_access(
             self.access_for(thread).mode(),
-            self.role_profile(thread.key).and_then(|role| role.access),
+            self.resolved_role(thread.key).and_then(|role| role.access),
         )
     }
 
     pub(super) fn turn_role(&self, thread: &Thread) -> TurnRole {
-        let role = self.role_profile(thread.key);
+        let role = self.resolved_role(thread.key);
         let mut options = thread.model.options.clone();
         let role_effort = role.and_then(|role| role.effort.clone());
         let spec = thread
@@ -203,7 +211,7 @@ impl Live {
 }
 
 impl Sidebar {
-    pub(crate) fn stamp_roles(&mut self) {
+    pub(crate) fn resolve_roles(&mut self) {
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -229,10 +237,13 @@ impl Sidebar {
         };
         let state = live.conversations.entry(key).or_default();
         state.role.id = role.as_ref().map(|role| role.id.clone());
-        state.role.profile = role;
+        state.role.resolved = role;
     }
 
-    pub(crate) fn project_access(&self, project: Option<usize>) -> Option<model_picker::Access> {
+    pub(crate) fn project_default_access(
+        &self,
+        project: Option<usize>,
+    ) -> Option<model_picker::Access> {
         let path = &self.projects.get(project?)?.path;
         let mode = self.live.as_ref()?.roles.project_access.get(path)?;
         Some(model_picker::Access::from_mode(*mode))
@@ -261,6 +272,13 @@ impl Sidebar {
         let CommandKind::Role(argument) = classify_command(thread.draft.trim(), provider) else {
             return false;
         };
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.command_notice(thread).is_some())
+        {
+            return true;
+        }
         self.threads
             .get_mut(&self.current)
             .expect("active thread")
@@ -292,12 +310,12 @@ impl Sidebar {
                     cx.emit(super::account_model_changed());
                 }
                 state.role.id = Some(role.id.clone());
-                state.role.profile = Some(role);
+                state.role.resolved = Some(role);
                 true
             }
             RoleWrite::Remove => {
                 state.role.id = None;
-                state.role.profile = None;
+                state.role.resolved = None;
                 true
             }
         };
@@ -309,11 +327,11 @@ impl Sidebar {
         }
     }
 
-    pub(crate) fn titled(&self, thread: &Thread, title: View<Action>) -> View<Action> {
+    pub(crate) fn with_role_chip(&self, thread: &Thread, title: View<Action>) -> View<Action> {
         let Some(name) = self
             .live
             .as_ref()
-            .and_then(|live| live.role_name(thread.key))
+            .and_then(|live| live.resolved_role_name(thread.key))
         else {
             return title;
         };
@@ -339,6 +357,7 @@ impl Sidebar {
                 ..ControlStyle::default()
             })])
         .width(width)
+        .no_shrink()
         .height(CHIP_HEIGHT)
         .center_items()
         .background(fill)

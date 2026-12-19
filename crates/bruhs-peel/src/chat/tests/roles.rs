@@ -294,6 +294,77 @@ fn role_is_set_while_a_turn_runs_and_the_running_turn_keeps_its_request() {
     assert_eq!(request(&log, 1).instructions.as_deref(), Some("Be brief."));
 }
 
+fn chip_beside(title: &str) -> (peel::Rect, peel::Rect) {
+    let (mut model, _log) = test_model(None);
+    let id = model.current.clone();
+    model.threads.get_mut(&id).unwrap().title = title.into();
+    let live = model.live.as_mut().unwrap();
+    live.roles.book = RoleBook {
+        roles: vec![writer()],
+        by_project: Default::default(),
+    };
+    let mut ui = Session::new(model, 1280., 740.);
+    type_command(&mut ui, "/role Writer");
+    (
+        ui.node("title").unwrap().bounds,
+        ui.node("role-chip").unwrap().bounds,
+    )
+}
+
+#[test]
+fn a_long_title_shrinks_and_the_role_chip_keeps_its_width() {
+    let (_, short) = chip_beside("Release notes");
+    let (title, chip) = chip_beside(&"Release notes for the quarter ".repeat(4));
+    assert_eq!(chip.width, short.width, "{chip:?} {short:?}");
+    let gap = chip.x - (title.x + title.width);
+    assert!((7.0..=9.0).contains(&gap), "chip follows the title: {gap}");
+    assert!(title.width > 0., "{title:?}");
+}
+
+#[test]
+fn role_waits_while_chips_are_attached_or_a_message_is_being_edited() {
+    let (source, _, chips) = bruhs_models::logic::context_chip::insert_chip(
+        "/role Writer ",
+        &[],
+        "/role Writer ".len(),
+        "notes",
+        bruhs_models::logic::context_chip::ChipKind::File {
+            path: "src/a.rs".into(),
+        },
+    );
+    let (mut model, log) = test_model(None);
+    model.live.as_mut().unwrap().roles.book = RoleBook {
+        roles: vec![writer()],
+        by_project: Default::default(),
+    };
+    let id = model.current.clone();
+    let thread = model.threads.get_mut(&id).unwrap();
+    thread.draft.clone_from(&source);
+    thread.chips.clone_from(&chips);
+    let mut ui = Session::new(model, 1280., 740.);
+    ui.dispatch(Action::Submit);
+    assert_eq!(notice(&ui), "Finish editing before using a command.");
+    assert!(ui.node("role-chip").is_none());
+    assert_eq!(current(&ui).draft, source);
+    assert_eq!(current(&ui).chips, chips);
+    assert!(log.borrow().is_empty());
+
+    let (mut ui, log) = roles_window();
+    send(&mut ui, "active");
+    send(&mut ui, "queued");
+    let Control::List { rows, .. } = &ui.node("queued").unwrap().control else {
+        panic!("expected queued rows")
+    };
+    let queued = rows.items()[0].id;
+    assert!(ui.input("queued", Input::Open(queued)));
+    assert!(ui.input("draft", Input::Edit("/role Writer".into())));
+    ui.dispatch(Action::Submit);
+    assert_eq!(notice(&ui), "Finish editing before using a command.");
+    assert!(ui.node("role-chip").is_none());
+    assert_eq!(current(&ui).draft, "/role Writer");
+    assert_eq!(log.borrow().len(), 1);
+}
+
 #[test]
 fn the_role_notice_expires_and_a_newer_notice_is_kept() {
     let (mut ui, _log) = roles_window();
@@ -448,7 +519,7 @@ fn an_agent_starts_a_thread_with_a_role_on_the_projects_model_and_window_access(
         .expect("started thread");
     assert_eq!(created.access_override, None);
     assert_eq!(
-        model.live.as_ref().unwrap().role_name(created.key),
+        model.live.as_ref().unwrap().resolved_role_name(created.key),
         Some("Writer")
     );
     let listed = text(&ask(&mut ui, &log, 0, ThreadOperation::List));

@@ -202,26 +202,32 @@ impl<A> View<A> {
         let gap = self.gap.min(extent / gap_count.max(1.0_f64));
         let available = (extent - gap * gap_count).max(0.);
         let mut reserved = 0.;
+        let mut kept = 0.;
         let mut flexible = 0.0_f64;
         for child in &children {
             if let Some(size) = main(child) {
                 reserved += size;
+                if child.rigid {
+                    kept += size;
+                }
             } else {
                 reserved += f64::from(child.flex_basis);
                 flexible += 1.;
             }
         }
-        let scale = if reserved > available {
-            available / reserved
+        let (scale, kept_scale) = if reserved <= available {
+            (1., 1.)
+        } else if kept < available {
+            ((available - kept) / (reserved - kept), 1.)
         } else {
-            1.
+            (available / reserved, available / reserved)
         };
         let share = (available - reserved).max(0.) / flexible.max(1.);
         let mut cursor = 0.;
         for child in children {
             let size = main(&child).map_or_else(
                 || f64::from(child.flex_basis) * scale + share,
-                |n| n * scale,
+                |n| n * if child.rigid { kept_scale } else { scale },
             );
             let mut frame = if horizontal {
                 Rect {

@@ -224,7 +224,7 @@ impl Workspace {
                         .then_some(t.access),
                     access: t.access_override,
                     role: state.and_then(|c| c.role.id.clone()),
-                    instructions_stamp: state.and_then(|c| c.role.stamp.clone()),
+                    instructions_stamp: state.and_then(|c| c.role.session_stamp.clone()),
                     fork: t.reply.fork().cloned(),
                 }
             })
