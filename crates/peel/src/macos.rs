@@ -18,8 +18,8 @@ mod list;
 mod metal;
 mod mounted;
 mod move_mark;
-mod pointer;
 mod paste;
+mod pointer;
 mod reveal;
 mod reveal_field;
 mod rows;
@@ -52,6 +52,7 @@ enum Event {
     CancelRange,
     ScrollbarHover(Key, bool),
     Pointer(Option<(f64, f64)>),
+    Motion,
     Wheel(Retained<NSEvent>),
     DocumentKey(Retained<NSEvent>),
     Shortcut(Shortcut, u16, bool),
@@ -979,7 +980,9 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
             &monitor,
         )
     };
+    let motion = rows::pulse::observe();
     app.run();
+    drop(motion);
     if let Some(observer) = observer {
         // SAFETY: The token came from this monitor and is removed once.
         unsafe { NSEvent::removeMonitor(&observer) };

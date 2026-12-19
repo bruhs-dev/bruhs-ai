@@ -40,7 +40,7 @@ impl Sidebar {
         }
     }
 
-    fn arrangeable(&self) -> bool {
+    pub(crate) fn arrangeable(&self) -> bool {
         self.query.trim().is_empty() && self.scope.is_empty() && !self.dock.page.away()
     }
 
@@ -167,8 +167,13 @@ impl Sidebar {
                 changed.push(other);
             }
         }
+        if matches!(effect, DragEffect::WakeAt(_) | DragEffect::PinAt(_)) {
+            self.cancel_quota(drop.key, cx);
+        }
         if matches!(effect, DragEffect::UnpinAt(_)) {
             self.offer_shelf_undo(id, before, "Thread unpinned", cx);
+        } else {
+            self.forget_undo(&id, cx);
         }
         for other in &changed {
             let thread = &self.threads[other];

@@ -21,6 +21,7 @@ const CHIP_HEIGHT: u16 = 20;
 const CHIP_TEXT: u16 = 12;
 const CHIP_LINE: u16 = 15;
 const TITLE_GAP: u16 = 8;
+const MONO_ADVANCE: (u32, u32) = (1240, 2000);
 const TITLE_ROW: u16 = 24;
 
 #[derive(Default)]
@@ -444,7 +445,8 @@ impl Sidebar {
 
 fn advance(chars: usize, size: u16) -> u16 {
     let chars = u32::try_from(chars).unwrap_or(u32::MAX);
-    let width = chars.saturating_mul(u32::from(size)).saturating_mul(3) / 5 + 1;
+    let em = chars.saturating_mul(u32::from(size));
+    let width = em.saturating_mul(MONO_ADVANCE.0).div_ceil(MONO_ADVANCE.1) + 1;
     u16::try_from(width).unwrap_or(u16::MAX)
 }
 

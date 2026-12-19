@@ -321,6 +321,39 @@ fn a_long_title_shrinks_and_the_role_chip_keeps_its_width() {
     assert!(title.width > 0., "{title:?}");
 }
 
+fn em_advance(face: &[u8]) -> f64 {
+    let word = |at: usize| f64::from(u16::from_be_bytes([face[at], face[at + 1]]));
+    let tables = usize::from(u16::from_be_bytes([face[4], face[5]]));
+    let table = |tag: &[u8]| {
+        let record = (0..tables)
+            .map(|i| 12 + 16 * i)
+            .find(|&at| &face[at..at + 4] == tag)
+            .expect("font table");
+        let offset = u32::from_be_bytes(face[record + 8..record + 12].try_into().unwrap());
+        usize::try_from(offset).unwrap()
+    };
+    word(table(b"hhea") + 10) / word(table(b"head") + 18)
+}
+
+#[test]
+fn the_header_title_is_as_wide_as_its_face_draws_it() {
+    let body = crate::appearance::theme().body;
+    let peel::Font::Embedded(face) = body.font else {
+        panic!("embedded body face")
+    };
+    let name = "Release notes";
+    let chars = u32::try_from(name.chars().count()).unwrap();
+    let drawn = f64::from(chars) * f64::from(body.size) * em_advance(face);
+    let (beside_chip, _) = chip_beside(name);
+    assert!(beside_chip.width >= drawn, "{beside_chip:?} < {drawn}");
+    let (mut model, _log) = test_model(None);
+    let id = model.current.clone();
+    model.threads.get_mut(&id).unwrap().title = name.into();
+    let ui = Session::new(model, 1280., 740.);
+    let alone = ui.node("title").unwrap().bounds;
+    assert!(alone.width >= drawn, "{alone:?} < {drawn}");
+}
+
 #[test]
 fn role_waits_while_chips_are_attached_or_a_message_is_being_edited() {
     let (source, _, chips) = bruhs_models::logic::context_chip::insert_chip(

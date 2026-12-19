@@ -1,5 +1,5 @@
 mod cell;
-mod pulse;
+pub(super) mod pulse;
 mod table_row;
 mod tooltip;
 
@@ -260,6 +260,13 @@ impl Target {
             let old = previous - inset;
             let new = width - inset;
             old.min(new) < 64. || trailing_width(item, old) != trailing_width(item, new)
+        });
+    }
+
+    pub(super) fn refresh_pulses(&self, table: &NSTableView) {
+        let rows = self.ivars().rows.borrow();
+        refresh_visible(table, |i| {
+            rows.items().get(i).is_some_and(|item| item.status_pulse)
         });
     }
 

@@ -608,3 +608,91 @@ fn quota_resume_records_and_restores_the_thread_own_access_mode() {
         "the thread's own mode re-arms at launch"
     );
 }
+
+struct Armed {
+    ui: Session<Sidebar>,
+    log: Log,
+    clock: Clock,
+    jobs: Jobs,
+}
+
+impl Armed {
+    fn new(prefs: QuotaPreferences) -> Self {
+        let (mut model, log) = test_model(None);
+        let (clock, _) = Clock::attach(&mut model, prefs, None);
+        let mut ui = Session::new(model, 1280., 740.);
+        let mut jobs = Jobs::default();
+        send(&mut ui, "Long task");
+        deliver(&mut ui, &log, 0, limited(Some(clock.at(150_000))));
+        assert!(jobs.run(&mut ui, "quota-lookup"));
+        jobs.0.extend(ui.take_requests());
+        assert!(jobs.0.iter().any(|r| r.key() == Some("quota-resume")));
+        Self {
+            ui,
+            log,
+            clock,
+            jobs,
+        }
+    }
+
+    fn key(&self) -> u64 {
+        let model = self.ui.model();
+        model.threads[&model.current].key
+    }
+
+    fn resumes(mut self) -> bool {
+        self.clock.advance(200_000);
+        let timer = self.jobs.take(&mut self.ui, "quota-resume");
+        if let Some(due) = timer.and_then(peel::Request::run) {
+            self.ui.complete(due);
+        }
+        if let Some(claim) = self.jobs.take(&mut self.ui, "quota-lookup") {
+            self.ui.complete(claim.run().unwrap());
+        }
+        let resumed = self.log.borrow().len() == 2;
+        resumed
+    }
+}
+
+#[test]
+fn quota_resume_ends_when_the_thread_is_settled_snoozed_woken_or_pinned_by_drag_like_gpui() {
+    use crate::shelf::Change;
+    use bruhs_models::logic::sidebar::SidebarSection;
+    let mut ui = Armed::new(RESUME);
+    let key = ui.key();
+    ui.ui.dispatch(Action::Shelf(key, Change::Pin));
+    assert!(ui.resumes(), "pinning from the menu keeps the resume");
+
+    let mut ui = Armed::new(RESUME);
+    let key = ui.key();
+    ui.ui.dispatch(Action::Shelf(key, Change::Settle));
+    ui.ui.dispatch(Action::Shelf(key, Change::Settle));
+    assert!(!ui.ui.model().threads[&ui.ui.model().current].shelf.settled);
+    assert!(!ui.resumes(), "settling ends the resume");
+
+    let mut ui = Armed::new(RESUME);
+    let key = ui.key();
+    let until = ui.clock.at(3_600_000);
+    ui.ui.dispatch(Action::Shelf(key, Change::Snooze(until)));
+    assert!(!ui.resumes(), "snoozing ends the resume");
+
+    let mut ui = Armed::new(QuotaPreferences {
+        snooze: true,
+        resume: true,
+    });
+    let key = ui.key();
+    assert!(snoozed_until(&ui.ui).is_some());
+    ui.ui.dispatch(Action::Shelf(key, Change::Wake));
+    assert!(!ui.resumes(), "waking ends the resume");
+
+    let mut ui = Armed::new(RESUME);
+    let key = ui.key();
+    ui.ui
+        .dispatch(Action::MoveThread(crate::thread_list::moves::Drop {
+            key,
+            section: SidebarSection::Pinned,
+            index: 0,
+        }));
+    assert!(ui.ui.model().threads[&ui.ui.model().current].shelf.pinned);
+    assert!(!ui.resumes(), "pinning by drag ends the resume");
+}

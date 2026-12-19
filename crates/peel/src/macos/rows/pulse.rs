@@ -1,10 +1,13 @@
 use objc2::{
-    msg_send,
+    define_class, msg_send,
     rc::Retained,
     runtime::{AnyClass, AnyObject},
+    sel, AllocAnyThread,
 };
 use objc2_app_kit::NSView;
-use objc2_foundation::{ns_string, NSArray, NSNumber};
+use objc2_foundation::{
+    ns_string, NSArray, NSNotification, NSNotificationCenter, NSNumber, NSObject,
+};
 
 const VALUES: [f64; 5] = [1., 1., 0.45, 0.45, 1.];
 const TIMES: [f64; 5] = [0., 0.4, 0.5, 0.9, 1.];
@@ -70,5 +73,56 @@ fn reduce_motion() -> bool {
     unsafe {
         let workspace: Retained<AnyObject> = msg_send![class, sharedWorkspace];
         msg_send![&workspace, accessibilityDisplayShouldReduceMotion]
+    }
+}
+
+define_class!(
+    // SAFETY: The observer holds no state. Its callback only queues an event
+    // for the main thread, whichever thread posts the notification.
+    #[unsafe(super=NSObject)]
+    #[name="PeelMotionObserver"]
+    struct Observer;
+
+    impl Observer {
+        #[unsafe(method(peelMotionChanged:))]
+        fn changed(&self, _: &NSNotification) {
+            dispatch2::DispatchQueue::main().exec_async(|| {
+                crate::macos::send(crate::macos::Event::Motion);
+            });
+        }
+    }
+);
+
+pub(in crate::macos) struct Motion {
+    center: Retained<NSNotificationCenter>,
+    observer: Retained<Observer>,
+}
+
+impl Drop for Motion {
+    fn drop(&mut self) {
+        // SAFETY: The observer was registered with this center by observe.
+        unsafe { self.center.removeObserver(&self.observer) };
+    }
+}
+
+pub(in crate::macos) fn observe() -> Option<Motion> {
+    let class = AnyClass::get(c"NSWorkspace")?;
+    // SAFETY: NSObject's initializer takes no arguments.
+    let observer: Retained<Observer> = unsafe { msg_send![Observer::alloc(), init] };
+    // SAFETY: NSWorkspace's shared instance owns the notification center that
+    // posts its accessibility display changes. The observer implements the
+    // selector and Motion unregisters it before releasing it.
+    unsafe {
+        let workspace: Retained<AnyObject> = msg_send![class, sharedWorkspace];
+        let center: Retained<NSNotificationCenter> = msg_send![&workspace, notificationCenter];
+        center.addObserver_selector_name_object(
+            &observer,
+            sel!(peelMotionChanged:),
+            Some(ns_string!(
+                "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"
+            )),
+            None,
+        );
+        Some(Motion { center, observer })
     }
 }

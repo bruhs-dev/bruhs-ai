@@ -429,6 +429,19 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn cancel_quota(&mut self, key: u64, cx: &mut Context<Action>) {
+        let Some(live) = &mut self.live else { return };
+        let Some(state) = live.conversations.get_mut(&key) else {
+            return;
+        };
+        let armed = state.quota.recovery.take().is_some();
+        let dispatching = state.quota.dispatching.take().is_some();
+        if armed || dispatching {
+            live.arm_quota(cx);
+            self.schedule_checkpoint(cx, false);
+        }
+    }
+
     fn quota_finished(
         &mut self,
         answer: Answer,

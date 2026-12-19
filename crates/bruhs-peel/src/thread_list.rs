@@ -604,8 +604,11 @@ impl Sidebar {
             .gap(0)
             .height(height),
         ];
-        let list = list_box("threads", "Threads", self.rows.clone(), Action::Open)
-            .movable_rows()
+        let mut list = list_box("threads", "Threads", self.rows.clone(), Action::Open);
+        if self.arrangeable() {
+            list = list.movable_rows();
+        }
+        let list = list
             .on_context_menu(shelf::command)
             .edit_command("rename")
             .active_row(self.threads[&self.current].key);

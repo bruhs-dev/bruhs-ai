@@ -209,6 +209,11 @@ impl Sidebar {
         let thread = self.threads.get_mut(&id).expect("target thread");
         let shelf = &mut thread.shelf;
         let previous = *shelf;
+        let ends_recovery = match change {
+            Change::Snooze(_) | Change::Wake => true,
+            Change::Settle => !was_settled,
+            Change::Pin => false,
+        };
         let undo = match change {
             Change::Snooze(until) => {
                 shelf.snoozed_until_ms = Some(until);
@@ -252,6 +257,9 @@ impl Sidebar {
         } else if self.undo_shelf.as_ref().is_some_and(|undo| undo.id == id) {
             self.undo_shelf = None;
             cx.cancel(UNDO);
+        }
+        if ends_recovery {
+            self.cancel_quota(key, cx);
         }
         self.shelf_changed(&id, cx);
     }

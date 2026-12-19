@@ -219,3 +219,34 @@ fn renaming_from_the_sidebar_stays_in_the_sidebar() {
         "one rename at a time"
     );
 }
+
+#[test]
+fn a_list_that_cannot_be_arranged_starts_no_drag_like_gpui() {
+    let mut ui = sidebar(false);
+    ui.dispatch(Action::Search("p".into()));
+    let bounds = ui.node("threads").unwrap().bounds;
+    let (x, y) = (bounds.x + 40., bounds.y + 20.);
+    assert!(
+        !ui.row_pointer(RowPointer::Press("threads", key(&ui, "p1"), x, y)),
+        "a filtered list shows no drag preview"
+    );
+    assert!(ui.row_preview().is_none());
+    ui.dispatch(Action::Search(String::new()));
+    assert!(ui.row_pointer(RowPointer::Press("threads", key(&ui, "p1"), x, y)));
+}
+
+#[test]
+fn a_drag_drops_an_older_undo_for_the_same_thread() {
+    let mut ui = sidebar(false);
+    ui.dispatch(Action::Shelf(key(&ui, "a"), crate::shelf::Change::Settle));
+    assert_eq!(
+        ui.model().undo_shelf.as_ref().map(|undo| undo.message),
+        Some("Thread settled")
+    );
+    let pinned = spot(&ui, "p1", false);
+    assert_eq!(drop_on(&mut ui, "a", pinned), Some("Pin"));
+    assert!(ui.model().undo_shelf.is_none(), "the settle undo is stale");
+    ui.dispatch(Action::UndoShelf);
+    assert!(ui.model().threads["a"].shelf.pinned);
+    assert_eq!(order(&ui).0[0], "a");
+}

@@ -228,6 +228,15 @@ impl<M: App> Host<M> {
                 }
                 return true;
             }
+            Event::Motion => {
+                let covered = self.covered.iter().flat_map(|c| c.controls.values());
+                for control in self.mounted.values().chain(covered) {
+                    if let Widget::List(_, table) = &control.widget {
+                        control.target.refresh_pulses(table);
+                    }
+                }
+                return false;
+            }
             Event::Range(_) | Event::CancelRange => {
                 #[cfg(feature = "reference-appkit")]
                 if matches!(event, Event::CancelRange) && self.drawn.is_some() {
