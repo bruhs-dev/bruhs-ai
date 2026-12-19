@@ -225,7 +225,43 @@ impl Controls {
         variant: ButtonStyle,
         surface: Rgb,
     ) -> View<A> {
+        self.small(key, title, icon, action, self.variant(variant, surface))
+    }
+
+    /// A disabled [`Self::small_button`] without an icon: its ink fades 10%
+    /// and its ring and fill 40% toward `surface`, and it takes no input.
+    pub fn small_button_disabled<A>(
+        &self,
+        key: Key,
+        title: &str,
+        action: A,
+        variant: ButtonStyle,
+        surface: Rgb,
+    ) -> View<A> {
         let (foreground, fill, border) = self.variant(variant, surface);
+        let dim = |color| overlay(surface, color, 60);
+        self.small(
+            key,
+            title,
+            None,
+            action,
+            (
+                overlay(surface, foreground, 90),
+                fill.map(dim),
+                border.map(dim),
+            ),
+        )
+        .enabled(false)
+    }
+
+    fn small<A>(
+        &self,
+        key: Key,
+        title: &str,
+        icon: Option<&'static [u8]>,
+        action: A,
+        (foreground, fill, border): (Rgb, Option<Rgb>, Option<Rgb>),
+    ) -> View<A> {
         let control = button(key, title, action)
             .control_style(ControlStyle {
                 text: TextStyle {

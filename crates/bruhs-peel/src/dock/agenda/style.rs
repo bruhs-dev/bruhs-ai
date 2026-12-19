@@ -5,12 +5,7 @@ pub(super) const RAIL_CONTENT: u16 = 239;
 pub(super) const LABEL_INSET: u16 = 2;
 pub(super) const RAIL_WIDTH: u16 = RAIL_CONTENT + 13;
 
-#[derive(Clone, Copy)]
-pub(super) enum Kind {
-    Ghost,
-    Outline,
-    Soft,
-}
+pub(super) use bruhs_ui::controls::ButtonStyle as Kind;
 
 fn hex(value: u32) -> Rgb {
     Rgb::from_hex(value)
@@ -107,7 +102,7 @@ pub(super) fn inset(view: View<Action>, height: u16) -> View<Action> {
 }
 
 pub(super) fn small_width(title: &str) -> u16 {
-    u16::try_from(title.chars().count()).unwrap_or(u16::MAX / 8) * 31 / 4 + 18
+    bruhs_ui::controls::Controls::small_width(title, false)
 }
 
 pub(super) fn small_button(
@@ -117,49 +112,12 @@ pub(super) fn small_button(
     kind: Kind,
     enabled: bool,
 ) -> View<Action> {
-    let palette = appearance::prose().palette;
-    let theme = appearance::theme();
-    let canvas = theme.window;
-    let ink = hex(palette.text[0]);
-    let dim = |color: Rgb, percent| {
-        if enabled {
-            color
-        } else {
-            appearance::overlay(canvas, color, percent)
-        }
-    };
-    let (foreground, fill, border) = match kind {
-        Kind::Ghost => (ink, None, None),
-        Kind::Outline => (ink, None, Some(appearance::overlay(canvas, ink, 15))),
-        Kind::Soft => {
-            let tint = appearance::overlay(
-                canvas,
-                hex(palette.accent[4]),
-                if theme.dark { 16 } else { 14 },
-            );
-            (
-                hex(palette.accent[1]),
-                Some(tint),
-                Some(appearance::overlay(tint, hex(palette.accent[3]), 20)),
-            )
-        }
-    };
-    let control = button(key, title, action)
-        .control_style(ControlStyle {
-            text: TextStyle {
-                foreground: Some(dim(foreground, 90)),
-                ..appearance::small_action()
-            },
-            border: border.map(|color| dim(color, 60)),
-            radius: 8,
-            ..Default::default()
-        })
-        .enabled(enabled)
-        .width(small_width(title))
-        .height(28);
-    match fill {
-        Some(color) => control.background(dim(color, 60)).corner_radius(8),
-        None => control,
+    let controls = appearance::controls();
+    let canvas = appearance::theme().window;
+    if enabled {
+        controls.small_button(key, title, None, action, kind, canvas)
+    } else {
+        controls.small_button_disabled(key, title, action, kind, canvas)
     }
 }
 
