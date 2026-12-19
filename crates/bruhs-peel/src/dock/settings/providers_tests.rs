@@ -184,12 +184,12 @@ fn providers_switch_writes_the_host_and_hides_the_runtime_from_the_model_picker(
     assert!(ui.input("settings-close", Input::Activate));
     ui.dispatch(crate::model_picker::open(false));
     let offered = |ui: &Session<Sidebar>| {
-        let Control::List { rows, .. } = &ui.node("models").unwrap().control else {
-            panic!("expected the model list")
+        let Control::List { rows, .. } = &ui.node("model-providers").unwrap().control else {
+            panic!("expected the provider tabs")
         };
         rows.items()
             .iter()
-            .filter_map(|item| item.detail.as_deref().map(str::to_owned))
+            .map(|item| item.label.to_string())
             .collect::<Vec<_>>()
     };
     let listed = offered(&ui);

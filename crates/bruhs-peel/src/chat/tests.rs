@@ -849,13 +849,17 @@ fn sidebar_model_catalog_is_cancellable_scoped_and_handles_legacy_disclosure() {
     };
     let rows = choices(&ui);
     assert!(!rows.iter().any(|(_, l)| l == "GPT-5.4"));
-    assert!(rows.iter().any(|(_, l)| l.contains("Claude")));
+    assert!(rows.iter().all(|(_, l)| !l.contains("Claude")));
+    let Control::List { rows: tabs, .. } = &ui.node("model-providers").unwrap().control else {
+        panic!("provider tabs")
+    };
+    assert!(tabs.items().iter().any(|t| &*t.label == "Anthropic"));
     assert_eq!(
         rows.iter().filter(|(_, l)| l.contains("GPT-5.5")).count(),
         1
     );
     let older = rows.last().unwrap();
-    assert_eq!(older.1, "Show older models");
+    assert_eq!(older.1, "Show more");
     assert!(ui.input("models", Input::Open(older.0)));
     let old = choices(&ui)
         .into_iter()

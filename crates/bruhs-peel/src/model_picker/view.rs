@@ -88,6 +88,8 @@ impl Sidebar {
     }
 }
 
+const RAIL_WIDTH: u16 = 132;
+
 impl Models {
     pub(crate) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let picker = self.picker.as_ref()?;
@@ -109,7 +111,11 @@ impl Models {
                 None => label("model-loading", "Loading models…"),
             }
         } else if picker.models.items().is_empty() {
-            label("model-empty", "No models match. Enter a provider/model ID.")
+            if picker.active.as_deref() == Some(browse::FAVORITES) {
+                label("model-empty", "No favorites yet")
+            } else {
+                label("model-empty", "No models match. Enter a provider/model ID.")
+            }
         } else {
             list_box("models", "Models", picker.models.clone(), |id| {
                 Action::Model(Event::Pick(id))
@@ -131,6 +137,16 @@ impl Models {
                 label("model-error", notices.join("\n")).height(lines.saturating_mul(24)),
                 list,
             ])
+        };
+        let list = if picker.tabs.items().is_empty() {
+            list
+        } else {
+            let rail = list_box(browse::RAIL, "Providers", picker.tabs.clone(), |id| {
+                Action::Model(Event::Tab(id))
+            })
+            .wrap_navigation()
+            .width(RAIL_WIDTH);
+            row([rail, list])
         };
         let content = if picker.options.items().is_empty() {
             list

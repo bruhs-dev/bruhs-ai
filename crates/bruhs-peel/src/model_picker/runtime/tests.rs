@@ -15,6 +15,7 @@ type Calls = Arc<Mutex<Vec<(Option<AgentProvider>, PathBuf)>>>;
 struct Fake {
     disabled: HashSet<AgentProvider>,
     unreadable: bool,
+    cursor: Option<Vec<ModelChoice>>,
     calls: Calls,
 }
 
@@ -42,7 +43,10 @@ impl RuntimeModelHost for Fake {
             .push((Some(provider), project.to_owned()));
         match provider {
             AgentProvider::Cursor => RuntimeModels {
-                models: vec![choice("cursor/gpt-5", "Cursor GPT-5", provider)],
+                models: self
+                    .cursor
+                    .clone()
+                    .unwrap_or_else(|| vec![choice("cursor/gpt-5", "Cursor GPT-5", provider)]),
                 error: None,
             },
             AgentProvider::Acp => RuntimeModels {
@@ -112,6 +116,38 @@ fn rows(ui: &Session<crate::Sidebar>) -> Vec<(u64, String, String)> {
         .collect()
 }
 
+fn tabs(ui: &Session<crate::Sidebar>) -> Vec<(u64, String, bool)> {
+    let Control::List { rows, .. } = &ui.node(super::super::browse::RAIL).unwrap().control else {
+        panic!("provider rail")
+    };
+    rows.items()
+        .iter()
+        .map(|r| (r.id, r.label.to_string(), r.emphasized))
+        .collect()
+}
+
+fn open_tab(ui: &mut Session<crate::Sidebar>, label: &str) {
+    let id = tabs(ui)
+        .into_iter()
+        .find(|t| t.1 == label)
+        .unwrap_or_else(|| panic!("{label} tab"))
+        .0;
+    assert!(ui.input(super::super::browse::RAIL, Input::Open(id)));
+}
+
+fn everywhere(ui: &mut Session<crate::Sidebar>) -> Vec<(u64, String, String)> {
+    let start = tabs(ui).into_iter().find(|t| t.2).unwrap().1;
+    let mut all = Vec::new();
+    for (_, label, _) in tabs(ui) {
+        open_tab(ui, &label);
+        if ui.node("models").is_some() {
+            all.extend(rows(ui).into_iter().map(|r| (r.0, r.1, r.2)));
+        }
+    }
+    open_tab(ui, &start);
+    all
+}
+
 #[test]
 fn picker_lists_every_enabled_runtime_for_the_threads_folder_and_the_next_turn_uses_it() {
     let dir = bruhs_os::temp::tempdir().unwrap();
@@ -127,7 +163,7 @@ fn picker_lists_every_enabled_runtime_for_the_threads_folder_and_the_next_turn_u
     assert!(calls.lock().unwrap().is_empty());
     assert!(ui.input("model", Input::Activate));
     assert_eq!(finish(&mut ui), ["model-availability", "model-catalog"]);
-    let before = rows(&ui);
+    let before = everywhere(&mut ui);
     assert!(before.iter().any(|r| r.1 == "OpenCode default"));
     assert!(!before.iter().any(|r| r.1 == "Cursor GPT-5"));
     assert_eq!(
@@ -141,10 +177,10 @@ fn picker_lists_every_enabled_runtime_for_the_threads_folder_and_the_next_turn_u
         ]
     );
     assert!(calls.lock().unwrap().iter().all(|(_, path)| *path == root));
-    let listed = rows(&ui);
+    let listed = everywhere(&mut ui);
     for (label, detail) in [
         ("GPT-5.5", "OpenAI Codex"),
-        ("Cursor GPT-5", "Cursor"),
+        ("Cursor GPT-5", "OpenAI via Cursor"),
         ("Cursor default", "Cursor"),
         ("Antigravity default", "Antigravity"),
         ("OpenCode default", "OpenCode"),
@@ -167,7 +203,12 @@ fn picker_lists_every_enabled_runtime_for_the_threads_folder_and_the_next_turn_u
         notices.iter().any(|n| n.starts_with("Codex")),
         "a failed Codex listing shows a notice: {text:?}"
     );
-    let cursor = listed.iter().find(|r| r.1 == "Cursor GPT-5").unwrap().0;
+    open_tab(&mut ui, "Cursor");
+    let cursor = rows(&ui)
+        .into_iter()
+        .find(|r| r.1 == "Cursor GPT-5")
+        .unwrap()
+        .0;
     assert!(ui.input("models", Input::Open(cursor)));
     assert!(ui.dismiss_dialog());
     let current = ui.model().current.clone();
@@ -198,7 +239,7 @@ fn late_listings_keep_the_highlight_and_focus_where_the_user_left_them() {
     assert!(ui.input("models", Input::Select(chosen)));
     ui.take_focus();
     finish(&mut ui);
-    assert!(rows(&ui).iter().any(|r| r.1 == "Cursor GPT-5"));
+    assert!(tabs(&ui).iter().any(|t| t.1 == "Cursor"));
     assert_eq!(ui.node("models").unwrap().selected, Some(chosen));
     assert_eq!(ui.take_focus(), None);
 }
@@ -265,4 +306,178 @@ fn phones_get_every_enabled_runtime_and_pick_by_provider() {
         ..Fake::default()
     };
     assert!(extend_catalog(&host, Path::new("/project"), &mut catalog).is_err());
+}
+
+fn listed_window(host: Fake) -> (Session<crate::Sidebar>, bruhs_os::temp::TempDir) {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = window(host, dir.path(), Rc::default());
+    assert!(ui.input("model", Input::Activate));
+    finish(&mut ui);
+    finish(&mut ui);
+    (ui, dir)
+}
+
+fn options(ui: &Session<crate::Sidebar>) -> Vec<(u64, String, String, String)> {
+    let Control::List { rows, .. } = &ui.node("model-options").unwrap().control else {
+        panic!("model options")
+    };
+    rows.items()
+        .iter()
+        .map(|r| {
+            (
+                r.id,
+                r.label.to_string(),
+                r.detail.as_deref().unwrap_or_default().to_owned(),
+                r.trailing.as_deref().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn provider_tabs_browse_one_runtime_at_a_time_and_search_spans_them_all() {
+    let (mut ui, _dir) = listed_window(Fake::default());
+    let rail: Vec<_> = tabs(&ui).into_iter().map(|t| (t.1, t.2)).collect();
+    assert_eq!(rail[0], ("Favorites".into(), false));
+    assert!(rail.contains(&("OpenAI Codex".into(), true)), "{rail:?}");
+    for name in ["Anthropic", "Cursor", "Kiro"] {
+        assert!(rail.iter().any(|t| t.0 == name), "{name} in {rail:?}");
+    }
+    assert!(rows(&ui).iter().all(|r| r.2 == "OpenAI Codex"));
+    open_tab(&mut ui, "Cursor");
+    assert_eq!(ui.take_focus(), Some("model-query"));
+    let cursor: Vec<_> = rows(&ui).into_iter().map(|r| r.1).collect();
+    assert_eq!(cursor, ["Cursor default", "Cursor GPT-5"]);
+    open_tab(&mut ui, "Kiro");
+    assert_eq!(rows(&ui)[0].1, "Kiro: auto");
+    open_tab(&mut ui, "Favorites");
+    assert_eq!(
+        ui.node("model-empty").unwrap().control.name(),
+        "No favorites yet"
+    );
+    assert!(ui.input("model-query", Input::Edit("gpt-5".into())));
+    assert!(
+        ui.node("model-providers").is_none(),
+        "search hides the rail"
+    );
+    let found = rows(&ui);
+    assert!(found.iter().any(|r| r.1 == "Cursor GPT-5"));
+    assert!(found.iter().any(|r| r.2 == "OpenAI Codex"));
+    assert!(ui.input("model-query", Input::Edit(String::new())));
+    assert!(tabs(&ui)
+        .iter()
+        .find(|t| t.2)
+        .is_some_and(|t| t.1 == "Favorites"));
+}
+
+#[test]
+fn command_shift_arrows_cycle_the_provider_tabs() {
+    let (mut ui, _dir) = listed_window(Fake::default());
+    let names: Vec<_> = tabs(&ui).into_iter().map(|t| t.1).collect();
+    let active = |ui: &Session<crate::Sidebar>| tabs(ui).into_iter().find(|t| t.2).unwrap().1;
+    let start = names.iter().position(|n| *n == active(&ui)).unwrap();
+    let down = peel::Shortcut {
+        primary: true,
+        key: peel::ShortcutKey::Down,
+        shift: true,
+        alt: false,
+    };
+    assert!(ui.shortcut(down, Some("model-query")));
+    assert_eq!(active(&ui), names[(start + 1) % names.len()]);
+    let up = peel::Shortcut {
+        key: peel::ShortcutKey::Up,
+        ..down
+    };
+    assert!(ui.shortcut(up, Some("model-query")));
+    assert!(ui.shortcut(up, Some("model-query")));
+    assert_eq!(active(&ui), names[(start + names.len() - 1) % names.len()]);
+}
+
+#[test]
+fn favorites_open_first_and_show_more_is_kept_per_tab() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut model = chat::build(
+        "Project".into(),
+        Some(dir.path().to_string_lossy().into_owned()),
+        "codex/gpt-5.5".into(),
+        Box::new(|_| panic!("no turn")),
+    );
+    model.models.load = Some(Arc::new(|_| {
+        let mut catalog = WriterCatalog::saved_model_metadata();
+        for m in &mut catalog.models {
+            m.is_legacy |= m.id == "gpt-5.4";
+        }
+        Ok(catalog)
+    }));
+    model.models.favorites.insert(favorite_key("cursor/gpt-5"));
+    model.models.runtimes = Some(Arc::new(Fake::default()));
+    let mut ui = Session::new(model, 1280., 740.);
+    assert!(ui.input("model", Input::Activate));
+    finish(&mut ui);
+    finish(&mut ui);
+    assert_eq!(tabs(&ui).into_iter().find(|t| t.2).unwrap().1, "Favorites");
+    assert_eq!(rows(&ui)[0].1, "Cursor GPT-5");
+    open_tab(&mut ui, "OpenAI Codex");
+    let more = rows(&ui).last().unwrap().clone();
+    assert_eq!(more.1, "Show more");
+    assert!(ui.input("models", Input::Open(more.0)));
+    assert!(rows(&ui).iter().any(|r| r.1 == "GPT-5.4"));
+    assert_eq!(rows(&ui).last().unwrap().1, "Show less");
+    open_tab(&mut ui, "Cursor");
+    open_tab(&mut ui, "OpenAI Codex");
+    assert!(rows(&ui).iter().any(|r| r.1 == "GPT-5.4"), "kept open");
+}
+
+#[test]
+fn cursor_effort_variants_share_one_row_and_choose_their_effort_beside_it() {
+    let variants = [("low", "Low"), ("medium", "Medium"), ("high", "High")].map(|(id, name)| {
+        choice(
+            &format!("cursor/gpt-5.5-{id}"),
+            &format!("GPT-5.5 {name}"),
+            AgentProvider::Cursor,
+        )
+    });
+    let mut listed = variants.to_vec();
+    listed.push(choice(
+        "cursor/composer-2",
+        "Composer 2",
+        AgentProvider::Cursor,
+    ));
+    let (mut ui, _dir) = listed_window(Fake {
+        cursor: Some(listed),
+        ..Fake::default()
+    });
+    open_tab(&mut ui, "Cursor");
+    let shown = rows(&ui);
+    assert_eq!(
+        shown.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+        ["Cursor default", "GPT-5.5", "Composer 2"]
+    );
+    assert_eq!(shown[1].2, "OpenAI via Cursor");
+    assert!(ui.input("models", Input::Open(shown[1].0)));
+    let current = ui.model().current.clone();
+    assert_eq!(ui.model().threads[&current].model.id, "cursor/gpt-5.5-low");
+    assert_eq!(ui.take_focus(), Some("model-options"));
+    let efforts = options(&ui);
+    assert_eq!(
+        efforts
+            .iter()
+            .take(3)
+            .map(|o| (o.1.as_str(), o.2.as_str(), o.3.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("Low", "Effort", "✓"),
+            ("Medium", "Effort", ""),
+            ("High", "Effort", "")
+        ]
+    );
+    assert!(ui.input("model-options", Input::Open(efforts[2].0)));
+    assert_eq!(ui.model().threads[&current].model.id, "cursor/gpt-5.5-high");
+    let efforts = options(&ui);
+    assert_eq!(efforts[2].3, "✓");
+    assert_eq!(
+        ui.node("model-options").unwrap().selected,
+        Some(efforts[2].0)
+    );
+    assert_eq!(rows(&ui)[1].1, "GPT-5.5");
 }

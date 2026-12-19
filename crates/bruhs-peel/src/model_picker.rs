@@ -21,6 +21,7 @@ use std::{
 };
 
 mod access;
+mod browse;
 mod phone;
 mod runtime;
 mod view;
@@ -122,6 +123,8 @@ pub(super) enum Event {
     ),
     Query(String),
     Pick(u64),
+    Tab(u64),
+    Cycle(bool),
     Set(u64),
     Favorite,
     Close,
@@ -164,11 +167,17 @@ struct Picker {
     query: String,
     catalog: Option<Arc<WriterCatalog>>,
     error: Option<String>,
-    expanded: bool,
+    expanded: std::collections::HashMap<String, bool>,
+    opening: String,
+    tab: Option<String>,
+    active: Option<String>,
+    tabs: Rows,
+    tab_ids: Vec<String>,
     options_first: bool,
     models: Rows,
     targets: Vec<Entry>,
     options: Rows,
+    efforts: Vec<String>,
     choices: Vec<(usize, usize)>,
     access: Vec<Choice>,
     favorite: bool,
@@ -190,7 +199,7 @@ impl Picker {
 
     fn access_row(&self, id: u64) -> Option<(usize, Choice)> {
         let i = self.options.position(id)?;
-        let row = i.checked_sub(self.choices.len())?;
+        let row = i.checked_sub(self.efforts.len() + self.choices.len())?;
         self.access.get(row).map(|&choice| (i, choice))
     }
 
@@ -224,20 +233,44 @@ impl Picker {
             .filter(|m| enabled(&m.id))
             .filter(|m| seen.insert(m.id.clone()))
             .collect();
-        let custom = custom_model_match(&self.query, current, &models).filter(|id| enabled(id));
-        let mut disclosure = false;
-        if self.query.trim().is_empty() {
-            let legacy: std::collections::HashSet<_> = catalog
-                .models
-                .iter()
-                .filter(|m| m.is_legacy)
-                .map(|m| &m.id)
-                .collect();
-            let older = |m: &ModelChoice| !favorite(&m.id) && legacy.contains(&m.id);
-            models.sort_by_key(|m| (older(m), !favorite(&m.id)));
-            disclosure = models.iter().any(older);
-            if !self.expanded {
-                models.retain(|m| !older(m));
+        let browsing = self.query.trim().is_empty();
+        let browser = browsing.then(|| {
+            browse::Browser::new(
+                models
+                    .iter()
+                    .map(|m| m.id.as_str())
+                    .chain(enabled(current).then_some(current.as_str())),
+                self.tab.as_deref(),
+                current,
+                favorites,
+            )
+        });
+        let custom = custom_model_match(&self.query, current, &models)
+            .filter(|id| enabled(id))
+            .filter(|id| browser.as_ref().is_none_or(|b| b.includes(id, favorites)));
+        let listed = models.clone();
+        let mut disclosure = None;
+        if let Some(browser) = &browser {
+            models.retain(|m| browser.includes(&m.id, favorites));
+            if browser.active != browse::FAVORITES {
+                let legacy: std::collections::HashSet<_> = catalog
+                    .models
+                    .iter()
+                    .filter(|m| m.is_legacy)
+                    .map(|m| &m.id)
+                    .collect();
+                let older = |m: &ModelChoice| !favorite(&m.id) && legacy.contains(&m.id);
+                models.sort_by_key(|m| (older(m), !favorite(&m.id)));
+                if models.iter().any(older) {
+                    let open = *self
+                        .expanded
+                        .entry(browser.active.clone())
+                        .or_insert_with(|| models.iter().any(|m| older(m) && m.id == self.opening));
+                    if !open {
+                        models.retain(|m| !older(m));
+                    }
+                    disclosure = Some(open);
+                }
             }
         } else {
             models = rank_model_matches(&models, &self.query, favorites);
@@ -252,38 +285,65 @@ impl Picker {
         let mut rows = Vec::new();
         self.targets.clear();
         let current = current.clone();
-        for m in models {
+        for m in browse::grouped(models, &current) {
             let id = self.row(m.id.clone());
             let active = m.id == current;
-            let mut item = Item::new(id, m.label).detail(provider_label(m.provider));
-            if active || favorite(&m.id) {
-                item = item.trailing(match (active, favorite(&m.id)) {
-                    (true, true) => "★ ✓",
-                    (true, _) => "✓",
-                    _ => "★",
-                });
-            }
-            if active && self.query.trim().is_empty() && !keep {
+            let mut item = Item::new(id, m.label).detail(m.description);
+            let marks = match (active, favorite(&m.id)) {
+                (true, true) => "★ ✓",
+                (true, _) => "✓",
+                (_, true) => "★",
+                _ => "",
+            };
+            let trailing = match m.effort {
+                Some(effort) if marks.is_empty() => effort.to_owned(),
+                Some(effort) => format!("{effort}  {marks}"),
+                None => marks.to_owned(),
+            };
+            item = item.trailing(trailing);
+            if active && browsing && !keep {
                 cx.select("models", id);
             }
             rows.push(item);
             self.targets.push(Entry::Model(m.id));
         }
-        if disclosure {
+        if let Some(open) = disclosure {
             rows.push(Item::new(
                 self.row(" older".into()),
-                if self.expanded {
-                    "Hide older models"
-                } else {
-                    "Show older models"
-                },
+                if open { "Show less" } else { "Show more" },
             ));
             self.targets.push(Entry::Older);
         }
+        self.tab_ids.clear();
+        let mut tabs = Vec::new();
+        if let Some(browser) = &browser {
+            for tab in &browser.tabs {
+                let id = self.row(format!(" tab {tab}"));
+                let selected = *tab == browser.active;
+                tabs.push(Item::new(id, browse::tab_label(tab, &listed)).emphasized(selected));
+                if selected && !keep {
+                    cx.select(browse::RAIL, id);
+                }
+                self.tab_ids.push(tab.clone());
+            }
+        }
+        self.tabs = Rows::new(tabs).expect("unique provider tabs");
+        self.active = browser.map(|b| b.active);
         self.models = Rows::new(rows).expect("unique model rows");
         let mut rows = Vec::new();
         self.choices.clear();
+        self.efforts.clear();
         let mut selected = None;
+        for (model, effort) in browse::effort_choices(&listed, &current) {
+            let id = self.row(format!(" effort {model}"));
+            let mut item = Item::new(id, effort).detail("Effort");
+            if model == current {
+                item = item.trailing("✓");
+                selected.get_or_insert(id);
+            }
+            rows.push(item);
+            self.efforts.push(model);
+        }
         if let Some(model) = selection.spec() {
             for (s, spec) in model.options.iter().enumerate() {
                 for (c, choice) in spec.choices.iter().enumerate() {
@@ -335,6 +395,13 @@ impl Models {
 
     pub fn shortcut(&self, key: Shortcut, command: Option<&str>) -> Option<Action> {
         let picker = self.picker.as_ref()?;
+        if key.primary && key.shift && !key.alt && !picker.tabs.items().is_empty() {
+            match key.key {
+                ShortcutKey::Up => return Some(Action::Model(Event::Cycle(false))),
+                ShortcutKey::Down => return Some(Action::Model(Event::Cycle(true))),
+                _ => {}
+            }
+        }
         if !key.shift && !key.alt {
             if let ShortcutKey::Character(digit @ '1'..='9') = key.key {
                 let i = digit as usize - '1' as usize;
@@ -399,6 +466,7 @@ impl Sidebar {
             cx.cancel(LIST);
             models.picker = Some(Picker {
                 options_first,
+                opening: thread.model.id.clone(),
                 ..Picker::default()
             });
             cx.focus("model-query");
@@ -425,6 +493,7 @@ impl Sidebar {
             picker.ids.clear();
         }
         let mut chosen = None;
+        let mut switch = None;
         match event {
             Event::Open(_) | Event::Close => unreachable!(),
             Event::Available(availability) => picker.runtimes.available(
@@ -447,7 +516,6 @@ impl Sidebar {
             }
             Event::Listed(Ok(catalog)) => {
                 let meta = catalog.model(&selection.id);
-                picker.expanded = meta.is_some_and(|m| m.is_legacy);
                 selection.metadata = meta.cloned().map(Arc::new);
                 picker.catalog = Some(catalog);
                 focus_options = picker.options_first && picker.query.is_empty();
@@ -458,24 +526,31 @@ impl Sidebar {
                     return;
                 };
                 match &picker.targets[i] {
-                    Entry::Older => picker.expanded = !picker.expanded,
-                    Entry::Model(id) => {
-                        if favorite_key(&selection.id) != favorite_key(id) {
-                            if let Some(writer) = &mut self.workspace_copy {
-                                writer.switch_model(thread.key, &self.current, id, cx);
-                            }
-                            *selection = Selection::new(id.clone());
-                            cx.emit(crate::chat::account_model_changed());
-                            selection.metadata = picker
-                                .catalog
-                                .as_ref()
-                                .and_then(|c| c.model(id))
-                                .cloned()
-                                .map(Arc::new);
+                    Entry::Older => {
+                        if let Some(tab) = &picker.active {
+                            let open = picker.expanded.entry(tab.clone()).or_default();
+                            *open = !*open;
                         }
+                    }
+                    Entry::Model(id) => {
+                        switch = Some(id.clone());
                         focus_options = true;
                     }
                 }
+            }
+            Event::Tab(id) => {
+                let Some(i) = picker.tabs.position(id) else {
+                    return;
+                };
+                picker.tab = picker.tab_ids.get(i).cloned();
+            }
+            Event::Cycle(forward) => {
+                let Some(next) =
+                    browse::adjacent(&picker.tab_ids, picker.active.as_deref(), forward)
+                else {
+                    return;
+                };
+                picker.tab = Some(next);
             }
             Event::Favorite => {
                 let key = favorite_key(&selection.id);
@@ -493,8 +568,12 @@ impl Sidebar {
                 if access_row.is_some() {
                     chosen = Some(i);
                     focus_options = true;
+                } else if let Some(model) = picker.efforts.get(i) {
+                    switch = Some(model.clone());
+                    chosen = Some(i);
+                    focus_options = true;
                 } else {
-                    let (s, c) = picker.choices[i];
+                    let (s, c) = picker.choices[i - picker.efforts.len()];
                     let Some(spec) = selection.spec().and_then(|m| m.options.get(s)).cloned()
                     else {
                         return;
@@ -515,6 +594,20 @@ impl Sidebar {
                     focus_options = true;
                 }
             }
+        }
+        if let Some(id) = switch.filter(|id| favorite_key(&selection.id) != favorite_key(id)) {
+            if let Some(writer) = &mut self.workspace_copy {
+                writer.switch_model(thread.key, &self.current, &id, cx);
+            }
+            selection.metadata = picker
+                .catalog
+                .as_ref()
+                .and_then(|c| c.model(&id))
+                .cloned()
+                .map(Arc::new);
+            selection.id = id;
+            selection.options = GenerationOptions::default();
+            cx.emit(crate::chat::account_model_changed());
         }
         let fallback = if models.load.is_some() {
             &std::collections::HashSet::new()
