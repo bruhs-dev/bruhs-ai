@@ -434,6 +434,7 @@ pub struct Background {
     pub drop_list: Option<Key>,
     pub(crate) ring: Option<crate::Rgb>,
     pub(crate) square: SquareEdges,
+    pub(crate) header_of: Option<Key>,
 }
 
 /// Edges of a rounded fill that keep square corners, so stacked fills join
@@ -532,7 +533,7 @@ pub struct View<A> {
     drop_list: Option<Key>,
     radius: u16,
     square: SquareEdges,
-    header: Option<Box<View<A>>>,
+    header: Option<(Box<View<A>>, bool)>,
 }
 
 enum Kind<A> {
@@ -543,6 +544,8 @@ enum Kind<A> {
     },
     Leaf(Key, Control<A>),
 }
+
+const SCROLLING_HEADERS: bool = cfg!(all(feature = "native", target_os = "macos"));
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Placement {
@@ -891,21 +894,31 @@ impl<A> View<A> {
         self
     }
 
-    /// Show `header` above the first row, scrolling with the rows where the
-    /// host supports it (AppKit mounts its controls in the list). Other
-    /// hosts keep it at the top of the list while the rows scroll beneath.
-    /// The list reserves `height` points above its first row, and the header
-    /// precedes the list in keyboard order. Fills inside the header are not
-    /// drawn on AppKit, so use controls that draw their own surfaces.
+    /// Show `header` in a band of `height` points above the first row. On
+    /// AppKit the header scrolls with the rows: the list reserves the band
+    /// above its first row and mounts the header's controls and fills in
+    /// it. Other hosts keep the band fixed above the list, which takes the
+    /// remaining height. Either way the header precedes the list in
+    /// keyboard order.
     ///
     /// # Panics
     /// Unless this is a list with variable cells.
-    pub fn scroll_header(mut self, header: View<A>, height: u16) -> Self {
+    pub fn scroll_header(self, header: View<A>, height: u16) -> Self {
+        self.header_band(header, height, SCROLLING_HEADERS)
+    }
+
+    pub(crate) fn header_band(mut self, header: View<A>, height: u16, scrolls: bool) -> Self {
         let Kind::Leaf(_, Control::List { rows, .. }) = &mut self.kind else {
             panic!("scroll_header requires a list")
         };
-        *rows = rows.clone().with_leading(height);
-        self.header = Some(Box::new(header.height(height)));
+        assert!(
+            rows.has_variable_cells(),
+            "scroll_header needs variable cells"
+        );
+        if scrolls {
+            *rows = rows.clone().with_leading(height);
+        }
+        self.header = Some((Box::new(header.height(height)), scrolls));
         self
     }
 
@@ -1523,6 +1536,7 @@ impl<A> View<A> {
                 drop_list: self.drop_list,
                 ring: None,
                 square: self.square,
+                header_of: parent.header_of,
             });
         }
         let (x, y) = self.padding;
@@ -1599,19 +1613,27 @@ impl<A> View<A> {
         } = self.kind
         else {
             if let Kind::Leaf(key, control) = self.kind {
-                if let Some(header) = self.header {
+                let mut area = area;
+                if let Some((header, scrolls)) = self.header {
                     let height = header.height.unwrap_or_default().min(area.height);
                     header.place(
                         Rect { height, ..area },
                         backgrounds,
                         areas.as_deref_mut(),
                         Placement {
-                            header_of: Some(key),
+                            header_of: scrolls.then_some(key),
                             ..parent
                         },
                         targets,
                         emit,
                     );
+                    if !scrolls {
+                        area = Rect {
+                            y: area.y + height,
+                            height: area.height - height,
+                            ..area
+                        };
+                    }
                 }
                 let hit = if matches!(control, Control::Divider { .. }) {
                     Rect {
@@ -1694,5 +1716,94 @@ impl<A> View<A> {
             );
             cursor += size + gap;
         }
+    }
+}
+
+#[cfg(test)]
+mod header_band_tests {
+    use super::*;
+
+    type Placed = Vec<(Key, Rect, Option<Key>)>;
+
+    fn placed(scrolls: bool) -> (Placed, Vec<Background>, Rows) {
+        let rows = Rows::new([crate::Item::new(1, "Row")])
+            .expect("one row")
+            .with_variable_cells(20, |_| 20, |item, _| label("cell", item.label.as_ref()));
+        let header = row([label("search", "Search").height(30)]).background(crate::Rgb(1, 2, 3));
+        let view: View<()> =
+            list_box("list", "List", rows, |_| ()).header_band(header, 30, scrolls);
+        let mut placed = Vec::new();
+        let mut backgrounds = Vec::new();
+        let mut list = None;
+        view.place(
+            Rect {
+                x: 10.,
+                y: 20.,
+                width: 200.,
+                height: 100.,
+            },
+            &mut backgrounds,
+            None,
+            Placement::default(),
+            &mut Vec::new(),
+            &mut |key, control, bounds, parent| {
+                if let Control::List { rows, .. } = control {
+                    list = Some(rows);
+                }
+                placed.push((key, bounds, parent.header_of));
+            },
+        );
+        (placed, backgrounds, list.expect("list placed"))
+    }
+
+    #[test]
+    fn a_fixed_header_band_sits_above_the_rows_and_a_scrolling_one_inside_them() {
+        let band = Rect {
+            x: 10.,
+            y: 20.,
+            width: 200.,
+            height: 30.,
+        };
+        let (fixed, fills, rows) = placed(false);
+        assert_eq!(
+            fixed.iter().map(|(key, _, _)| *key).collect::<Vec<_>>(),
+            ["search", "list"],
+            "the header precedes the list"
+        );
+        assert_eq!(fixed[0], ("search", band, None));
+        assert_eq!(
+            fixed[1],
+            (
+                "list",
+                Rect {
+                    y: 50.,
+                    height: 70.,
+                    ..band
+                },
+                None
+            ),
+            "rows start below the band"
+        );
+        assert_eq!(rows.header_height_at(0), 0);
+        assert_eq!((fills[0].bounds, fills[0].header_of), (band, None));
+        let (scrolling, fills, rows) = placed(true);
+        assert_eq!(scrolling[0], ("search", band, Some("list")));
+        assert_eq!(
+            scrolling[1],
+            (
+                "list",
+                Rect {
+                    height: 100.,
+                    ..band
+                },
+                None
+            )
+        );
+        assert_eq!(
+            rows.header_height_at(0),
+            30,
+            "the first row reserves the band"
+        );
+        assert_eq!(fills[0].header_of, Some("list"), "the list paints the fill");
     }
 }

@@ -27,8 +27,8 @@ use objc2::{
 };
 use objc2_app_kit::*;
 use objc2_foundation::{
-    MainThreadMarker, NSIndexSet, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
-    NSSize, NSString,
+    MainThreadMarker, NSArray, NSIndexSet, NSNotification, NSObject, NSObjectProtocol, NSPoint,
+    NSRect, NSSize, NSString,
 };
 use std::{any::Any, cell::RefCell, collections::HashMap, io, rc::Rc};
 
@@ -334,7 +334,7 @@ define_class!(
                 window.backgroundColor().setFill();
                 NSRectFill(dirty);
             }
-            paint_fills(&self.ivars().fills.borrow(),self.bounds().size.height);
+            paint_fills(&self.ivars().fills.borrow(),Some(self.bounds().size.height));
         }
     }
 );
@@ -360,6 +360,28 @@ define_class!(
             });
             // SAFETY: Other points keep NSTableView's own hit testing.
             header.or_else(|| unsafe { msg_send![super(self), hitTest: point] })
+        }
+
+        #[unsafe(method(drawBackgroundInClipRect:))]
+        fn draw_background(&self, clip: NSRect) {
+            // SAFETY: NSTableView paints its own background first.
+            unsafe { let _: () = msg_send![super(self), drawBackgroundInClipRect: clip]; }
+            paint_fills(&self.ivars().ivars().header_fills.borrow(), None);
+        }
+
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<NSArray>> {
+            // SAFETY: NSTableView supplies its rows, columns and header view.
+            let rows: Option<Retained<NSArray>> = unsafe { msg_send![super(self), accessibilityChildren] };
+            self.header_controls_then(rows)
+        }
+
+        #[unsafe(method_id(accessibilityChildrenInNavigationOrder))]
+        fn accessibility_navigation(&self) -> Option<Retained<NSArray>> {
+            // SAFETY: NSTableView supplies its rows in navigation order.
+            let rows: Option<Retained<NSArray>> =
+                unsafe { msg_send![super(self), accessibilityChildrenInNavigationOrder] };
+            self.header_controls_then(rows)
         }
 
         #[unsafe(method(mouseDown:))]
@@ -488,6 +510,34 @@ impl ListView {
         Some((p.x, root.bounds().size.height - p.y))
     }
 
+    fn header_controls_then(&self, rows: Option<Retained<NSArray>>) -> Option<Retained<NSArray>> {
+        let mut header = self
+            .subviews()
+            .to_vec()
+            .into_iter()
+            .filter(|view| view.downcast_ref::<NSTableRowView>().is_none() && !view.isHidden())
+            .collect::<Vec<_>>();
+        if header.is_empty() {
+            return rows;
+        }
+        header.sort_by(|a, b| {
+            let (a, b) = (a.frame().origin, b.frame().origin);
+            a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))
+        });
+        let mut children = Vec::new();
+        for view in header {
+            if view.isAccessibilityElement() {
+                let object: Retained<objc2::runtime::AnyObject> =
+                    Retained::into_super(Retained::into_super(Retained::into_super(view)));
+                children.push(object);
+            } else if let Some(inner) = view.accessibilityChildren() {
+                children.extend(inner.to_vec());
+            }
+        }
+        children.extend(rows.iter().flat_map(|rows| rows.to_vec()));
+        Some(NSArray::from_retained_slice(&children))
+    }
+
     fn menu_mark_hit(&self, event: &NSEvent) -> Option<(isize, NSPoint)> {
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
         let index = self.rowAtPoint(point);
@@ -540,12 +590,19 @@ impl ListView {
     }
 }
 
-fn paint_fills(fills: &[crate::Background], height: f64) {
-    for fill in fills.iter().flat_map(crate::Background::layers) {
+fn paint_fills(fills: &[crate::Background], unflipped_height: Option<f64>) {
+    for fill in fills
+        .iter()
+        .filter(|fill| fill.header_of.is_none())
+        .flat_map(crate::Background::layers)
+    {
         let b = fill.bounds;
         style::color(fill.color).setFill();
         let rect = NSRect::new(
-            NSPoint::new(b.x, height - b.y - b.height),
+            NSPoint::new(
+                b.x,
+                unflipped_height.map_or(b.y, |height| height - b.y - b.height),
+            ),
             NSSize::new(b.width, b.height),
         );
         if fill.radius == 0 {
@@ -566,6 +623,7 @@ struct TargetState {
     rows: RefCell<Rows>,
     column_width: std::cell::Cell<f64>,
     wrap: std::cell::Cell<bool>,
+    header_fills: RefCell<Vec<crate::Background>>,
 }
 
 define_class!(
@@ -784,6 +842,7 @@ impl Target {
             transfer: Default::default(),
             wrap: Default::default(),
             press: Default::default(),
+            header_fills: RefCell::default(),
         });
         // SAFETY: The superclass initializer takes no arguments.
         unsafe { msg_send![super(this), init] }
@@ -1602,9 +1661,27 @@ impl Mounted {
                 self.target.ivars().transfer.set(transfer.is_some());
                 if resized || fills_changed {
                     let b = node.bounds;
+                    let header = fills
+                        .iter()
+                        .filter(|fill| fill.header_of == Some(node.key))
+                        .map(|fill| crate::Background {
+                            bounds: crate::Rect {
+                                x: fill.bounds.x - b.x,
+                                y: fill.bounds.y - b.y,
+                                ..fill.bounds
+                            },
+                            header_of: None,
+                            ..*fill
+                        })
+                        .collect::<Vec<_>>();
+                    if *self.target.ivars().header_fills.borrow() != header {
+                        self.target.ivars().header_fills.replace(header);
+                        NSView::setNeedsDisplay(table, true);
+                    }
                     let painted = fills.iter().rev().any(|fill| {
                         let r = fill.bounds;
-                        fill.scroll == node.scroll
+                        fill.header_of.is_none()
+                            && fill.scroll == node.scroll
                             && r.x <= b.x
                             && r.y <= b.y
                             && r.x + r.width >= b.x + b.width

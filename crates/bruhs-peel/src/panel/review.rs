@@ -364,32 +364,32 @@ impl Panel {
             let mut commands = vec![
                 RowCommand {
                     key: "open-with",
-                    label: "Open with…",
+                    label: "Open with…".into(),
                 },
                 RowCommand {
                     key: "open-editor",
-                    label: "Open in editor",
+                    label: "Open in editor".into(),
                 },
                 if mark == ViewedState::Viewed {
                     RowCommand {
                         key: "unview",
-                        label: "Mark unviewed",
+                        label: "Mark unviewed".into(),
                     }
                 } else {
                     RowCommand {
                         key: "view",
-                        label: "Mark viewed",
+                        label: "Mark viewed".into(),
                     }
                 },
                 if folded {
                     RowCommand {
                         key: "expand",
-                        label: "Expand",
+                        label: "Expand".into(),
                     }
                 } else {
                     RowCommand {
                         key: "collapse",
-                        label: "Collapse",
+                        label: "Collapse".into(),
                     }
                 },
             ];
@@ -397,12 +397,12 @@ impl Panel {
                 commands.push(if self.changes.raw_files.contains(&id) {
                     RowCommand {
                         key: "source",
-                        label: "Show changes",
+                        label: "Show changes".into(),
                     }
                 } else {
                     RowCommand {
                         key: "raw",
-                        label: "Show raw patch",
+                        label: "Show raw patch".into(),
                     }
                 });
             }

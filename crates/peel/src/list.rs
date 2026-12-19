@@ -16,11 +16,12 @@ pub struct SvgIcon {
 }
 
 /// Stable commands in a native list context menu. Use distinct keys for
-/// opposite operations, even when they occupy the same slot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// opposite operations, even when they occupy the same slot. Labels may be
+/// built per row, such as one naming the shortcut a command removes.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowCommand {
     pub key: crate::Key,
-    pub label: &'static str,
+    pub label: std::borrow::Cow<'static, str>,
 }
 
 /// Persistent identity is independent of position in a filtered list.
@@ -959,7 +960,7 @@ mod search_tests {
                 Item::new(5, "First"),
                 Item::new(9, "Second row").context_menu([RowCommand {
                     key: "act",
-                    label: "Act",
+                    label: "Act".into(),
                 }]),
             ],
             [button],

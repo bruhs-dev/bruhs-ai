@@ -18,10 +18,11 @@ fn row_menu(
     let commands = row.commands.as_ref()?;
     let id = row.id;
     let menu = gtk::Menu::builder().attach_widget(table).build();
-    for command in commands.iter().copied() {
-        let item = gtk::MenuItem::with_label(command.label);
+    for command in commands.iter() {
+        let item = gtk::MenuItem::with_label(&command.label);
+        let command = command.key;
         item.connect_activate(move |_| {
-            send(Event::Input(key, Input::ContextMenu(id, command.key)));
+            send(Event::Input(key, Input::ContextMenu(id, command)));
         });
         menu.append(&item);
     }

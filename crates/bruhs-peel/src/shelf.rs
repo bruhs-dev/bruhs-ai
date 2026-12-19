@@ -103,22 +103,22 @@ impl Menus {
                     };
                     RowCommand {
                         key,
-                        label: entry.label(),
+                        label: entry.label().into(),
                     }
                 })
                 .chain([
                     RowCommand {
                         key: "snooze",
-                        label: "Snooze",
+                        label: "Snooze".into(),
                     },
                     RowCommand {
                         key: "rename",
-                        label: ThreadMenuEntry::Rename.label(),
+                        label: ThreadMenuEntry::Rename.label().into(),
                     },
                 ])
                 .chain(archive.then_some(RowCommand {
                     key: "archive",
-                    label: ThreadMenuEntry::Archive { enabled: true }.label(),
+                    label: ThreadMenuEntry::Archive { enabled: true }.label().into(),
                 }))
                 .collect()
             })

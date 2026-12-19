@@ -12,10 +12,11 @@ use bruhs_ui::shortcuts::{
 };
 use peel::{input, CardStyle, Rgb, RowCommand, RowSearch, Shortcut, TextStyle};
 use std::{
+    borrow::Cow,
     cell::OnceCell,
     collections::BTreeMap,
-    sync::Arc,
-    time::{Duration, SystemTime},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 pub(super) const LINK: Key = "settings-keyboard";
@@ -46,18 +47,8 @@ const CAPTION_TEXT: u16 = 12;
 const CAPTION_DROP: u16 = 2;
 const CAPTION_OVERHANG: u16 = 4;
 const MENU_ADD: Key = "keyboard-menu-add";
-const MENU_RESET: [(Key, &str); 4] = [
-    ("keyboard-menu-reset-1", "Reset the first shortcut"),
-    ("keyboard-menu-reset-2", "Reset the second shortcut"),
-    ("keyboard-menu-reset-3", "Reset the third shortcut"),
-    ("keyboard-menu-reset-4", "Reset the fourth shortcut"),
-];
-const MENU_REMOVE: [(Key, &str); 4] = [
-    ("keyboard-menu-remove-1", "Remove the first shortcut"),
-    ("keyboard-menu-remove-2", "Remove the second shortcut"),
-    ("keyboard-menu-remove-3", "Remove the third shortcut"),
-    ("keyboard-menu-remove-4", "Remove the fourth shortcut"),
-];
+const MENU_RESET: &str = "keyboard-menu-reset-";
+const MENU_REMOVE: &str = "keyboard-menu-remove-";
 const UNSET: &str = "Set shortcut";
 const OR_SEPARATOR_WIDTH: u16 = 29;
 const FILE: Key = "keyboard-file";
@@ -65,6 +56,9 @@ const FILE_SYNC: Key = "keyboard-file-sync";
 const FILE_POLL: Key = "keyboard-file-poll";
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const FILE_LABEL: &str = "Open keybindings.json";
+const FILE_RELOAD: Key = "keyboard-file-reload";
+const FILE_RELOAD_LABEL: &str = "Load from disk";
+const CONFLICT: &str = "Keybindings changed on disk. Load the file to resolve the conflict.";
 const FIELD_HEIGHT: u16 = 32;
 const TOOL_GAP: u16 = 8;
 const FIELD_PADDING: (u16, u16) = (10, 8);
@@ -73,30 +67,44 @@ const CARD_MARGIN: u16 = 20;
 const WIDE_CARDS: bool = cfg!(target_os = "macos");
 pub(super) const COMMAND_BASE: u64 = 100;
 
-/// Rules read from `keybindings.json` after an edit outside the app.
+/// What a `keybindings.json` call found on disk.
 #[derive(Clone, Debug, PartialEq)]
-pub struct KeymapChange {
-    pub rules: Vec<Keybinding>,
-    /// When the file was written. The later of this write and the last
-    /// in-app edit wins.
-    pub modified: SystemTime,
+pub enum KeymapDisk {
+    /// The file holds what the app last read or wrote, or there is none.
+    Current,
+    /// The file was edited outside the app and holds these rules.
+    Changed(Vec<Keybinding>),
+    /// The file changed on disk since the app last read it, so the in-app
+    /// rules were not written.
+    Conflict,
 }
 
 /// The desktop's `keybindings.json`. Calls run on a worker thread, one at
-/// a time. A returned change has been read but not adopted: the app
-/// adopts it only when no in-app edit is newer, and otherwise writes its
-/// own rules over it with the next save.
+/// a time. The app adopts a changed file unless it holds an in-app edit
+/// not yet written; then it keeps both and asks to load the file.
 pub trait KeymapFile: Send + Sync {
     /// Open the file with the system, writing `rules` first when there is
-    /// no file or it is unchanged on disk. Returns the file's rules when it
-    /// was edited outside the app.
-    fn open(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String>;
-    /// Write an in-app edit to a file in use. Returns the file's rules
-    /// instead when it was edited outside the app since the last read.
-    fn save(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String>;
-    /// Returns the file's rules when it changed on disk since the last read
-    /// or write.
-    fn reload(&self) -> Result<Option<KeymapChange>, String>;
+    /// no file or it is unchanged on disk. A file edited outside the app is
+    /// read instead of written.
+    fn open(&self, rules: &[Keybinding]) -> Result<KeymapDisk, String>;
+    /// Open the file with the system as it is on disk.
+    fn show(&self) -> Result<(), String>;
+    /// Write an in-app edit to a file in use, unless the file changed on
+    /// disk since the last read or write.
+    fn save(&self, rules: &[Keybinding]) -> Result<KeymapDisk, String>;
+    /// Read the file when it changed on disk since the last read or write.
+    fn reload(&self) -> Result<KeymapDisk, String>;
+    /// Read the file as it is on disk, setting aside the last read.
+    fn load(&self) -> Result<KeymapDisk, String>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum KeymapJob {
+    Open,
+    Show,
+    Save,
+    Reload,
+    Load,
 }
 
 #[derive(Default)]
@@ -104,10 +112,37 @@ pub(crate) struct KeymapSync {
     busy: bool,
     again: bool,
     open: bool,
+    load: bool,
     dirty: bool,
+    conflict: bool,
     edits: u64,
-    edited: Option<SystemTime>,
     error: Option<String>,
+}
+
+fn menu_key(prefix: &'static str, n: usize) -> Key {
+    static KEYS: Mutex<BTreeMap<(&str, usize), Key>> = Mutex::new(BTreeMap::new());
+    let mut keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+    let key: &mut Key = keys
+        .entry((prefix, n))
+        .or_insert_with(|| Box::leak(format!("{prefix}{n}").into_boxed_str()));
+    key
+}
+
+fn menu_position(prefix: &str, command: Key) -> Option<usize> {
+    command
+        .strip_prefix(prefix)?
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)
+}
+
+fn key_text(raw: &str) -> Option<String> {
+    match caps(raw) {
+        Some((caps, _)) if cfg!(target_os = "macos") => Some(caps.concat()),
+        Some((caps, _)) => Some(caps.join("+")),
+        None if raw.is_empty() => None,
+        None => Some(raw.to_owned()),
+    }
 }
 
 pub(crate) struct Shortcuts {
@@ -263,7 +298,10 @@ fn row_height(item: &Item) -> u16 {
         }
 }
 
-fn options_mark(color: Rgb, theme: peel::Theme) -> View<()> {
+fn options_mark(color: Rgb, theme: peel::Theme, item: &Item) -> View<()> {
+    if item.commands.is_none() {
+        return spacer().width(OPTIONS_WIDTH).height(OPTIONS_WIDTH);
+    }
     label("keyboard-options", "")
         .control_style(ControlStyle {
             svg: Some(appearance::icon(icons::ELLIPSIS, "").bytes),
@@ -409,7 +447,11 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
     let width = widths.iter().sum::<u16>();
     let height = line_height(item);
     let title_top = (height - LABEL_LINE) / 2;
-    let options = options_mark(Rgb::from_hex(appearance::prose().palette.text[3]), theme);
+    let options = options_mark(
+        Rgb::from_hex(appearance::prose().palette.text[3]),
+        theme,
+        item,
+    );
     let line = row([
         spacer().width(ROW_LEADING_INSET),
         column([
@@ -495,11 +537,13 @@ pub(crate) enum Edit {
     Remove,
     Menu(u64, Key),
     OpenFile,
+    LoadFile,
     Poll,
     Synced {
+        job: KeymapJob,
         edits: u64,
-        wrote: bool,
-        result: Result<Option<KeymapChange>, String>,
+        local: Arc<Vec<Keybinding>>,
+        result: Result<KeymapDisk, String>,
     },
 }
 
@@ -531,25 +575,36 @@ impl Command {
         if !unassigned {
             commands.push(RowCommand {
                 key: MENU_ADD,
-                label: "Add another shortcut",
+                label: "Add another shortcut".into(),
             });
         }
         let mut originals = defaults
             .iter()
             .filter(|r| r.command == rules[self.index].command);
-        let single = self.indices.len() == 1;
-        for (n, &index) in self.indices.iter().enumerate().take(MENU_RESET.len()) {
+        for (n, &index) in self.indices.iter().enumerate() {
             let rule = &rules[index];
+            let suffix = if self.indices.len() > 1 {
+                let key = key_text(&rule.key).unwrap_or_else(|| "Unassigned".into());
+                let scope = rule
+                    .when
+                    .as_deref()
+                    .map(|when| format!(" ({})", condition_label(when)))
+                    .unwrap_or_default();
+                format!(" {key}{scope}")
+            } else {
+                String::new()
+            };
+            let label = |title: &str| -> Cow<'static, str> { format!("{title}{suffix}").into() };
             if originals.next().is_some_and(|default| default != rule) {
                 commands.push(RowCommand {
-                    key: MENU_RESET[n].0,
-                    label: if single { "Reset" } else { MENU_RESET[n].1 },
+                    key: menu_key(MENU_RESET, n + 1),
+                    label: label("Reset"),
                 });
             }
             if !unassigned {
                 commands.push(RowCommand {
-                    key: MENU_REMOVE[n].0,
-                    label: if single { "Remove" } else { MENU_REMOVE[n].1 },
+                    key: menu_key(MENU_REMOVE, n + 1),
+                    label: label("Remove"),
                 });
             }
         }
@@ -569,12 +624,7 @@ impl Command {
                         scopes.push(scope);
                     }
                 }
-                match caps(&rule.key) {
-                    Some((caps, _)) if cfg!(target_os = "macos") => caps.concat(),
-                    Some((caps, _)) => caps.join("+"),
-                    None if rule.key.is_empty() => UNSET.into(),
-                    None => rule.key.clone(),
-                }
+                key_text(&rule.key).unwrap_or_else(|| UNSET.into())
             })
             .collect::<Vec<_>>()
             .join(" or ");
@@ -882,59 +932,76 @@ impl Sidebar {
             sync.again = true;
             return;
         }
-        let open = std::mem::take(&mut sync.open);
-        let wrote = open || sync.dirty;
+        let job = if std::mem::take(&mut sync.load) {
+            sync.again |= sync.open;
+            KeymapJob::Load
+        } else if sync.conflict {
+            if !std::mem::take(&mut sync.open) {
+                return;
+            }
+            KeymapJob::Show
+        } else if std::mem::take(&mut sync.open) {
+            KeymapJob::Open
+        } else if sync.dirty {
+            KeymapJob::Save
+        } else {
+            KeymapJob::Reload
+        };
         let edits = sync.edits;
         let rules = self.keybindings.rules.clone();
         sync.busy = cx.submit(FILE_SYNC, move || {
-            let result = if open {
-                file.open(&rules)
-            } else if wrote {
-                file.save(&rules)
-            } else {
-                file.reload()
+            let result = match job {
+                KeymapJob::Open => file.open(&rules),
+                KeymapJob::Show => file.show().map(|()| KeymapDisk::Current),
+                KeymapJob::Save => file.save(&rules),
+                KeymapJob::Reload => file.reload(),
+                KeymapJob::Load => file.load(),
             };
             change(Edit::Synced {
+                job,
                 edits,
-                wrote,
+                local: rules,
                 result,
             })
         });
         if !sync.busy {
+            match job {
+                KeymapJob::Open | KeymapJob::Show => sync.open = true,
+                KeymapJob::Load => sync.load = true,
+                KeymapJob::Save | KeymapJob::Reload => {}
+            }
             sync.again = true;
         }
     }
 
     fn keymap_synced(
         &mut self,
+        job: KeymapJob,
         edits: u64,
-        wrote: bool,
-        result: Result<Option<KeymapChange>, String>,
+        local: &[Keybinding],
+        result: Result<KeymapDisk, String>,
         cx: &mut Context<Action>,
     ) {
         let sync = &mut self.dock.keymap_sync;
         sync.busy = false;
         let current = sync.edits == edits;
+        let wrote = matches!(job, KeymapJob::Open | KeymapJob::Save);
         match result {
             Err(error) => sync.error = Some(error),
-            Ok(None) => {
+            Ok(KeymapDisk::Current) => {
                 sync.error = None;
                 sync.dirty &= !(wrote && current);
             }
-            Ok(Some(disk)) if disk.rules == *self.keybindings.rules => {
+            Ok(KeymapDisk::Conflict) => sync.conflict = true,
+            Ok(KeymapDisk::Changed(rules)) if rules == *self.keybindings.rules => {
                 sync.error = None;
                 sync.dirty &= !current;
             }
-            Ok(Some(disk)) if sync.edited.is_some_and(|edited| edited > disk.modified) => {
-                sync.error = None;
-                sync.dirty = true;
-                sync.again = true;
-            }
-            Ok(Some(disk)) => {
+            Ok(KeymapDisk::Changed(rules)) if current && !sync.dirty => {
                 sync.error = None;
                 sync.dirty = false;
                 let removed = (0..self.keybindings.rules.len()).rev();
-                self.keybindings = Shortcuts::custom(disk.rules);
+                self.keybindings = Shortcuts::custom(rules);
                 if let Some(page) = &mut self.dock.keyboard {
                     let editing = page.draft.is_some() || page.choosing;
                     let query = if page.choosing {
@@ -953,6 +1020,10 @@ impl Sidebar {
                 }
                 self.shortcuts_saved(removed, false, cx);
             }
+            Ok(KeymapDisk::Changed(rules)) => {
+                sync.error = None;
+                sync.conflict |= rules != local;
+            }
         }
         if std::mem::take(&mut self.dock.keymap_sync.again) {
             self.sync_keymap(cx);
@@ -966,17 +1037,28 @@ impl Sidebar {
                 self.sync_keymap(cx);
                 return;
             }
+            Edit::LoadFile => {
+                let sync = &mut self.dock.keymap_sync;
+                if sync.conflict {
+                    sync.conflict = false;
+                    sync.dirty = false;
+                    sync.load = true;
+                    self.sync_keymap(cx);
+                }
+                return;
+            }
             Edit::Poll => {
                 self.sync_keymap(cx);
                 self.watch_keymap(cx);
                 return;
             }
             Edit::Synced {
+                job,
                 edits,
-                wrote,
+                local,
                 result,
             } => {
-                self.keymap_synced(edits, wrote, result, cx);
+                self.keymap_synced(job, edits, &local, result, cx);
                 return;
             }
             _ => {}
@@ -1019,18 +1101,16 @@ impl Sidebar {
                 else {
                     return;
                 };
-                let pick = |menu: &[(Key, &str)]| {
-                    menu.iter()
-                        .position(|(key, _)| *key == command)
-                        .and_then(|n| cmd.indices.get(n).copied())
+                let pick = |prefix| {
+                    menu_position(prefix, command).and_then(|n| cmd.indices.get(n).copied())
                 };
                 let (index, edit) = if command == MENU_ADD {
                     page.draft = Some(Draft::new(cmd.index, rules, true));
                     cx.focus(RECORD);
                     return;
-                } else if let Some(index) = pick(&MENU_RESET) {
+                } else if let Some(index) = pick(MENU_RESET) {
                     (index, Edit::Reset)
-                } else if let Some(index) = pick(&MENU_REMOVE) {
+                } else if let Some(index) = pick(MENU_REMOVE) {
                     (index, Edit::Remove)
                 } else {
                     return;
@@ -1164,7 +1244,6 @@ impl Sidebar {
             let sync = &mut self.dock.keymap_sync;
             sync.dirty = true;
             sync.edits += 1;
-            sync.edited = Some(SystemTime::now());
             self.sync_keymap(cx);
         }
     }
@@ -1330,7 +1409,32 @@ impl Sidebar {
             .height(TOOLBAR_HEIGHT);
         let mut parts = vec![toolbar];
         let mut above = TOOLBAR_HEIGHT;
-        if let Some(error) = &self.dock.keymap_sync.error {
+        let sync = &self.dock.keymap_sync;
+        if sync.conflict {
+            above += TOOL_GAP + TOOLBAR_HEIGHT;
+            parts.push(
+                row([
+                    label("keyboard-file-conflict", CONFLICT)
+                        .control_style(ControlStyle {
+                            text: appearance::small_label(),
+                            ..Default::default()
+                        })
+                        .height(LABEL_LINE),
+                    controls.small_button(
+                        FILE_RELOAD,
+                        FILE_RELOAD_LABEL,
+                        None,
+                        change(Edit::LoadFile),
+                        outline,
+                        surface,
+                    ),
+                ])
+                .center_items()
+                .gap(TOOL_GAP)
+                .height(TOOLBAR_HEIGHT),
+            );
+        }
+        if let Some(error) = &sync.error {
             above += TOOL_GAP + LABEL_LINE;
             parts.push(
                 label("keyboard-file-error", error.as_str())
@@ -1343,7 +1447,7 @@ impl Sidebar {
         }
         if !header {
             parts.push(list);
-            let gap = if !page.choosing && !empty && self.dock.keymap_sync.error.is_none() {
+            let gap = if !page.choosing && !empty && sync.error.is_none() && !sync.conflict {
                 0
             } else {
                 TOOL_GAP
@@ -1393,37 +1497,66 @@ mod tests {
 
     #[derive(Default)]
     struct Disk {
-        outside: std::sync::Mutex<Option<KeymapChange>>,
+        file: std::sync::Mutex<Option<Vec<Keybinding>>>,
+        unread: std::sync::atomic::AtomicBool,
         saved: std::sync::Mutex<Vec<Vec<Keybinding>>>,
         opened: std::sync::Mutex<Vec<usize>>,
+        shown: std::sync::atomic::AtomicUsize,
         broken: bool,
     }
 
     impl Disk {
-        fn edit(&self, rules: Vec<Keybinding>, modified: SystemTime) {
-            *self.outside.lock().unwrap() = Some(KeymapChange { rules, modified });
+        fn edit(&self, rules: Vec<Keybinding>) {
+            *self.file.lock().unwrap() = Some(rules);
+            self.unread.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn read(&self) -> KeymapDisk {
+            if self.unread.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                KeymapDisk::Changed(self.file.lock().unwrap().clone().unwrap_or_default())
+            } else {
+                KeymapDisk::Current
+            }
+        }
+
+        fn contents(&self) -> Option<Vec<Keybinding>> {
+            self.file.lock().unwrap().clone()
         }
     }
 
     impl KeymapFile for Disk {
-        fn open(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String> {
+        fn open(&self, rules: &[Keybinding]) -> Result<KeymapDisk, String> {
             if self.broken {
                 return Err("Couldn’t open keybindings.json.".into());
             }
             self.opened.lock().unwrap().push(rules.len());
-            Ok(self.outside.lock().unwrap().take())
+            Ok(self.read())
         }
 
-        fn save(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String> {
-            if let Some(change) = self.outside.lock().unwrap().take() {
-                return Ok(Some(change));
+        fn show(&self) -> Result<(), String> {
+            self.shown.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn save(&self, rules: &[Keybinding]) -> Result<KeymapDisk, String> {
+            if self.unread.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(KeymapDisk::Conflict);
             }
+            *self.file.lock().unwrap() = Some(rules.to_vec());
             self.saved.lock().unwrap().push(rules.to_vec());
-            Ok(None)
+            Ok(KeymapDisk::Current)
         }
 
-        fn reload(&self) -> Result<Option<KeymapChange>, String> {
-            Ok(self.outside.lock().unwrap().take())
+        fn reload(&self) -> Result<KeymapDisk, String> {
+            Ok(self.read())
+        }
+
+        fn load(&self) -> Result<KeymapDisk, String> {
+            self.unread
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            Ok(self
+                .contents()
+                .map_or(KeymapDisk::Current, KeymapDisk::Changed))
         }
     }
 
@@ -1459,10 +1592,6 @@ mod tests {
         rules
     }
 
-    fn later() -> SystemTime {
-        SystemTime::now() + Duration::from_secs(60)
-    }
-
     #[test]
     fn keybindings_file_opens_on_the_desktop_and_loads_outside_edits() {
         let mut ui = page();
@@ -1476,7 +1605,7 @@ mod tests {
         assert_eq!(*disk.opened.lock().unwrap(), [count]);
         assert!(ui.model().keybindings.saved().is_none());
         let edited = without("thread.pin");
-        disk.edit(edited.clone(), SystemTime::now());
+        disk.edit(edited.clone());
         assert!(ui.input(FILE, Input::Activate));
         settle(&mut ui);
         assert_eq!(ui.model().keybindings.saved().as_deref(), Some(&edited));
@@ -1510,7 +1639,7 @@ mod tests {
         let mut ui = Session::new(model, 1100., 720.);
         assert_eq!(timers(&mut ui), unwatched + 1, "the file is watched");
         let edited = without("thread.pin");
-        disk.edit(edited.clone(), later());
+        disk.edit(edited.clone());
         ui.dispatch(change(Edit::Poll));
         let requests = ui.take_requests();
         assert_eq!(
@@ -1541,11 +1670,79 @@ mod tests {
         assert_eq!(ui.model().keybindings.saved().as_deref(), Some(&edited));
     }
 
+    fn remove(ui: &mut Session<Sidebar>, command: &str) -> Vec<Keybinding> {
+        find(ui, command);
+        assert!(ui.input("keyboard-remove", Input::Activate));
+        ui.model().keybindings.rules.as_ref().clone()
+    }
+
     #[test]
-    fn keybindings_file_never_replaces_a_newer_in_app_edit() {
+    fn keybindings_file_adopts_any_outside_edit_once_in_app_edits_are_written() {
         let disk = Arc::new(Disk::default());
         let mut ui = with_disk(disk.clone());
-        let before = SystemTime::now() - Duration::from_secs(60);
+        let restored = without("chat.new");
+        let mine = remove(&mut ui, "Toggle sidebar");
+        settle(&mut ui);
+        assert_eq!(disk.contents().as_ref(), Some(&mine));
+        disk.edit(restored.clone());
+        ui.dispatch(change(Edit::Poll));
+        settle(&mut ui);
+        assert_eq!(
+            *ui.model().keybindings.rules,
+            restored,
+            "a file restored after an in-app edit is adopted"
+        );
+        assert_eq!(disk.saved.lock().unwrap().len(), 1, "and never overwritten");
+        assert!(ui.node("keyboard-file-conflict").is_none());
+    }
+
+    #[test]
+    fn keybindings_file_conflicts_instead_of_overwriting_and_loads_from_disk() {
+        let disk = Arc::new(Disk::default());
+        let mut ui = with_disk(disk.clone());
+        let outside = without("thread.pin");
+        disk.edit(outside.clone());
+        let mine = remove(&mut ui, "Toggle sidebar");
+        settle(&mut ui);
+        assert_eq!(*ui.model().keybindings.rules, mine, "the in-app edit stays");
+        assert_eq!(disk.contents().as_ref(), Some(&outside), "the file stays");
+        assert!(disk.saved.lock().unwrap().is_empty());
+        assert_eq!(
+            ui.node("keyboard-file-conflict").unwrap().control.name(),
+            CONFLICT
+        );
+        assert_eq!(
+            ui.node(FILE_RELOAD).unwrap().control.name(),
+            FILE_RELOAD_LABEL
+        );
+        ui.dispatch(change(Edit::Poll));
+        settle(&mut ui);
+        let mine = remove(&mut ui, "Pin thread");
+        settle(&mut ui);
+        assert_eq!(*ui.model().keybindings.rules, mine);
+        assert!(disk.saved.lock().unwrap().is_empty(), "nothing is written");
+        assert!(ui.input(FILE, Input::Activate));
+        settle(&mut ui);
+        assert_eq!(disk.shown.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            disk.opened.lock().unwrap().is_empty(),
+            "showing never writes"
+        );
+        assert!(ui.input(FILE_RELOAD, Input::Activate));
+        settle(&mut ui);
+        assert_eq!(*ui.model().keybindings.rules, outside, "the file wins");
+        assert!(ui.node("keyboard-file-conflict").is_none());
+        assert!(ui.node(FILE_RELOAD).is_none());
+        assert!(disk.saved.lock().unwrap().is_empty());
+        let next = remove(&mut ui, "Toggle sidebar");
+        settle(&mut ui);
+        assert_eq!(disk.saved.lock().unwrap().as_slice(), [next]);
+    }
+
+    #[test]
+    fn keybindings_file_conflicts_when_an_outside_edit_lands_during_an_in_app_edit() {
+        let disk = Arc::new(Disk::default());
+        let mut ui = with_disk(disk.clone());
         ui.dispatch(change(Edit::Poll));
         let reload: Vec<_> = ui
             .take_requests()
@@ -1553,30 +1750,18 @@ mod tests {
             .filter(|request| request.delay().is_none())
             .collect();
         assert_eq!(reload.len(), 1, "one file job at a time");
-        find(&mut ui, "Toggle sidebar");
-        assert!(ui.input("keyboard-remove", Input::Activate));
-        let mine = ui.model().keybindings.rules.as_ref().clone();
-        disk.edit(without("thread.pin"), before);
+        let mine = remove(&mut ui, "Toggle sidebar");
+        disk.edit(without("thread.pin"));
         for request in reload {
             assert!(ui.complete(request.run().unwrap()));
         }
-        assert_eq!(*ui.model().keybindings.rules, mine, "the older file waits");
         settle(&mut ui);
         assert_eq!(*ui.model().keybindings.rules, mine);
-        assert_eq!(*disk.saved.lock().unwrap(), std::slice::from_ref(&mine));
-        find(&mut ui, "Pin thread");
-        assert!(ui.input("keyboard-remove", Input::Activate));
-        let second = ui.model().keybindings.rules.as_ref().clone();
-        disk.edit(without("chat.new"), before);
+        assert!(disk.saved.lock().unwrap().is_empty());
+        assert!(ui.node("keyboard-file-conflict").is_some());
+        assert!(ui.input(FILE_RELOAD, Input::Activate));
         settle(&mut ui);
-        assert_eq!(*ui.model().keybindings.rules, second);
-        assert_eq!(disk.saved.lock().unwrap().last(), Some(&second));
-        let newer = without("thread.pin");
-        disk.edit(newer.clone(), later());
-        ui.dispatch(change(Edit::Poll));
-        settle(&mut ui);
-        assert_eq!(*ui.model().keybindings.rules, newer, "a later file wins");
-        assert_eq!(disk.saved.lock().unwrap().len(), 2);
+        assert_eq!(*ui.model().keybindings.rules, without("thread.pin"));
     }
 
     #[test]
@@ -1659,19 +1844,20 @@ mod tests {
                 .as_deref()
                 .unwrap_or_default()
                 .iter()
-                .map(|c| c.label)
+                .map(|c| c.label.to_string())
                 .collect::<Vec<_>>()
         };
         let close = item(&ui, "Close right panel");
+        let alt = key_text("alt+w").unwrap();
         assert_eq!(
             labels(&close),
             [
-                "Add another shortcut",
-                "Remove the first shortcut",
-                "Remove the second shortcut"
+                "Add another shortcut".to_owned(),
+                format!("Remove {}", key_text("mod+w").unwrap()),
+                format!("Remove {alt}"),
             ]
         );
-        assert!(ui.input(LIST, Input::ContextMenu(close.id, MENU_REMOVE[1].0)));
+        assert!(ui.input(LIST, Input::ContextMenu(close.id, "keyboard-menu-remove-2")));
         assert_eq!(ui.take_focus(), Some(LIST));
         let close = item(&ui, "Close right panel");
         assert_eq!(labels(&close), ["Add another shortcut", "Remove"]);
@@ -1685,7 +1871,7 @@ mod tests {
             ["Reset"],
             "an unassigned command can only be reset"
         );
-        assert!(ui.input(LIST, Input::ContextMenu(pin.id, MENU_RESET[0].0)));
+        assert!(ui.input(LIST, Input::ContextMenu(pin.id, "keyboard-menu-reset-1")));
         assert_ne!(item(&ui, "Pin thread").trailing.as_deref(), Some(UNSET));
         assert!(ui.input(LIST, Input::ContextMenu(pin.id, MENU_ADD)));
         assert_eq!(ui.take_focus(), Some(RECORD));
@@ -1694,6 +1880,101 @@ mod tests {
             "Pin thread"
         );
         assert!(ui.node("keyboard-remove").is_none(), "a new shortcut");
+    }
+
+    #[test]
+    fn keyboard_row_menu_names_every_shortcut_it_changes() {
+        let mut rules = default_keybindings();
+        rules.retain(|rule| rule.command != "thread.pin");
+        for (n, key) in ["mod+1", "mod+2", "mod+3", "mod+4", "mod+5"]
+            .iter()
+            .enumerate()
+        {
+            rules.push(Keybinding {
+                command: "thread.pin".into(),
+                key: (*key).into(),
+                when: (n == 4).then(|| "composerFocus".into()),
+            });
+        }
+        rules.push(Keybinding {
+            command: "chat.find".into(),
+            key: String::new(),
+            when: None,
+        });
+        let mut model = Sidebar::fixture();
+        model.keybindings = Shortcuts::custom(rules);
+        let mut ui = Session::new(model, 1100., 720.);
+        ui.take_requests();
+        assert!(ui.input("settings", Input::Activate));
+        assert!(ui.input(LINK, Input::Activate));
+        let peel::Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+            panic!("shortcut rows")
+        };
+        let pin = rows
+            .items()
+            .iter()
+            .find(|item| item.label.as_ref() == "Pin thread")
+            .unwrap()
+            .clone();
+        let removals = pin
+            .commands
+            .as_deref()
+            .unwrap()
+            .iter()
+            .filter(|c| c.key.starts_with(MENU_REMOVE))
+            .map(|c| c.label.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(removals.len(), 5, "every shortcut has its own command");
+        assert_eq!(
+            removals[4],
+            format!("Remove {} (In composer)", key_text("mod+5").unwrap())
+        );
+        assert!(ui.input(LIST, Input::ContextMenu(pin.id, "keyboard-menu-remove-5")));
+        let keys = ui
+            .model()
+            .keybindings
+            .rules
+            .iter()
+            .filter(|r| r.command == "thread.pin")
+            .map(|r| r.key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["mod+1", "mod+2", "mod+3", "mod+4"]);
+    }
+
+    struct Cell(Item);
+
+    impl peel::App for Cell {
+        type Action = ();
+        fn view(&self) -> View<()> {
+            let rules = [Keybinding {
+                command: "chat.find".into(),
+                key: String::new(),
+                when: None,
+            }];
+            command_shortcuts_cell(&self.0, appearance::theme(), &rules)
+        }
+        fn update(&mut self, (): (), _: &mut peel::Context<()>) {}
+    }
+
+    #[test]
+    fn keyboard_options_mark_leaves_its_space_without_a_menu() {
+        let item = Item::new(0, "Find in conversation");
+        let width = |ui: &Session<Cell>| {
+            let caps = ui.node("keyboard-unset").unwrap().bounds;
+            caps.x + caps.width
+        };
+        let plain = Session::new(Cell(item.clone()), 600., 80.);
+        assert!(plain.node("keyboard-options").is_none());
+        let marked = Session::new(
+            Cell(item.context_menu([RowCommand {
+                key: MENU_ADD,
+                label: "Add another shortcut".into(),
+            }])),
+            600.,
+            80.,
+        );
+        assert!(marked.node("keyboard-options").is_some());
+        assert_eq!(width(&plain), width(&marked), "the keys keep their place");
     }
 
     #[test]

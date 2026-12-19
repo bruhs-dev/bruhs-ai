@@ -363,7 +363,7 @@ fn sidebar_shelf_menu_targets_filtered_background_thread_and_rejects_stale_comma
             .as_ref()
             .unwrap()
             .iter()
-            .map(|entry| entry.label)
+            .map(|entry| entry.label.clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(

@@ -453,7 +453,7 @@ impl Target {
                 x += w + 6.;
                 button.setIdentifier(Some(&NSString::from_str(command.key)));
                 button.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
-                let title = NSString::from_str(command.label);
+                let title = NSString::from_str(&command.label);
                 button.setTitle(&title);
                 let image = spec.icon.and_then(style::template);
                 button.setImage(image.as_deref());
@@ -715,6 +715,7 @@ fn fill_flipped(bounds: crate::Rect, radius: u16, square: crate::SquareEdges, co
         drop_list: None,
         ring: None,
         square,
+        header_of: None,
     };
     for layer in fill.layers() {
         let b = layer.bounds;
@@ -805,7 +806,7 @@ impl Target {
             unsafe {
                 let target: Retained<CommandTarget> = objc2::msg_send![super(target), init];
                 let item = menu.addItemWithTitle_action_keyEquivalent(
-                    &NSString::from_str(command.label),
+                    &NSString::from_str(&command.label),
                     Some(objc2::sel!(peelRowCommand:)),
                     &NSString::new(),
                 );

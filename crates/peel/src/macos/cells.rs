@@ -10,7 +10,7 @@ define_class!(
     impl Cell {
         #[unsafe(method(drawRect:))]
         fn paint(&self,_dirty:NSRect){
-            paint_fills(&self.ivars().borrow(),self.bounds().size.height);
+            paint_fills(&self.ivars().borrow(),Some(self.bounds().size.height));
         }
     }
 );

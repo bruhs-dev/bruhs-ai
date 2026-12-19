@@ -165,6 +165,7 @@ impl Bar {
             drop_list: None,
             ring: None,
             square: crate::SquareEdges::default(),
+            header_of: None,
         }
     }
 

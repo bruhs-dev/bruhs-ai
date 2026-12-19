@@ -1915,6 +1915,37 @@ mod mac {
             .expect("keyboard commands");
         assert!(bindings.numberOfRows() > 0);
         save("keyboard");
+        let tree: Vec<*const objc2::runtime::AnyObject> = bindings
+            .accessibilityChildren()
+            .expect("bindings accessibility children")
+            .to_vec()
+            .iter()
+            .map(Retained::as_ptr)
+            .collect();
+        let order: Vec<*const objc2::runtime::AnyObject> = bindings
+            .accessibilityChildrenInNavigationOrder()
+            .expect("bindings navigation order")
+            .to_vec()
+            .iter()
+            .map(|child| Retained::as_ptr(child).cast())
+            .collect();
+        for children in [tree, order] {
+            let reachable = |object: &objc2::runtime::AnyObject| {
+                children.iter().any(|&child| std::ptr::eq(child, object))
+            };
+            for key in ["keyboard-search", "keyboard-new"] {
+                let view = control(&window, key);
+                let found = if view.isAccessibilityElement() {
+                    reachable(AsRef::<objc2::runtime::AnyObject>::as_ref(&*view))
+                } else {
+                    view.accessibilityChildren().is_some_and(|inner| {
+                        let inner = inner.to_vec();
+                        !inner.is_empty() && inner.iter().all(|child| reachable(child))
+                    })
+                };
+                assert!(found, "{key} is reachable from the bindings table");
+            }
+        }
         let toolbar = control(&window, "keyboard-search");
         let top = |view: &NSView| view.convertRect_toView(view.bounds(), None).origin.y;
         let resting = top(&toolbar);

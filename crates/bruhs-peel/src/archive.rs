@@ -240,11 +240,11 @@ impl Sidebar {
         let commands: Arc<[RowCommand]> = Arc::new([
             RowCommand {
                 key: "restore",
-                label: "Restore",
+                label: "Restore".into(),
             },
             RowCommand {
                 key: "delete",
-                label: "Delete archived thread",
+                label: "Delete archived thread".into(),
             },
         ]);
         let rows = Rows::with_buttons(

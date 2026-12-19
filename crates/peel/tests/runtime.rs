@@ -2158,7 +2158,7 @@ fn row_context_menu_targets_identity_without_changing_selection() {
                 Item::new(99, "Active"),
                 Item::new(4, "Other").context_menu([RowCommand {
                     key: command,
-                    label: command,
+                    label: command.into(),
                 }]),
             ];
             if !self.0.is_empty() {
@@ -2193,10 +2193,10 @@ fn row_edit_routes_f2_to_selection_and_double_click_to_active() {
         fn view(&self) -> View<Self::Action> {
             let edit = [RowCommand {
                 key: "edit",
-                label: "Edit title",
+                label: "Edit title".into(),
             }];
             let rows = Rows::new([
-                Item::new(91, "Open").context_menu(edit),
+                Item::new(91, "Open").context_menu(edit.clone()),
                 Item::new(42, "Other").context_menu(edit),
                 Item::new(2, "Locked"),
             ])

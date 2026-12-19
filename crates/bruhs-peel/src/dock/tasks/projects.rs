@@ -60,7 +60,7 @@ impl Projects {
         }
         let commands: Arc<[peel::RowCommand]> = Arc::from([peel::RowCommand {
             key: "delete-project",
-            label: "Delete project",
+            label: "Delete project".into(),
         }]);
         self.rows = Rows::new(
             self.keys
