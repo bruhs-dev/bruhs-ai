@@ -63,10 +63,24 @@ fn take_wanted() -> Vec<Source> {
     })
 }
 
+fn forget_pictures() {
+    PICTURES.with_borrow_mut(|pictures| {
+        pictures.retain(|_, state| match state {
+            Picture::Loading => true,
+            Picture::Shown(image) => {
+                image.release();
+                false
+            }
+            Picture::Wanted | Picture::Failed(_) => false,
+        });
+    });
+}
+
 #[derive(Default)]
 pub(crate) struct Pictures {
     pub(crate) host: Option<Arc<dyn MediaHost>>,
     busy: bool,
+    seen: Option<String>,
 }
 
 fn caption(media: &MediaBlock) -> &str {
@@ -182,6 +196,19 @@ impl Sidebar {
         let Some(host) = self.layout.pictures.host.clone() else {
             return;
         };
+        if self.layout.pictures.seen.as_deref() != Some(self.current.as_str())
+            && self
+                .layout
+                .pictures
+                .seen
+                .replace(self.current.clone())
+                .is_some()
+        {
+            forget_pictures();
+            for thread in self.threads.values_mut() {
+                thread.reply.refresh_pictures();
+            }
+        }
         if self.layout.pictures.busy || self.dock.page != crate::dock::Page::Chat {
             return;
         }

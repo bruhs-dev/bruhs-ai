@@ -1,5 +1,5 @@
 use bruhs_core::rich_responses::RichStore;
-use bruhs_models::logic::attachments::{kind_for_name, FileKind};
+use bruhs_models::logic::attachments::{kind_for_name, viewer_target, FileKind};
 use bruhs_peel::MediaHost;
 
 const LIMIT: u64 = 32 * 1024 * 1024;
@@ -13,18 +13,43 @@ impl MediaHost for Host {
     }
 }
 
+const NOT_IMAGE: &str = "This media is not an image.";
+const TOO_LARGE: &str = "This image is too large to show inline.";
+
+fn refuse_before_capture(src: &str, project: Option<&str>) -> Result<(), String> {
+    let Some(link) = viewer_target(src) else {
+        return Ok(());
+    };
+    if kind_for_name(&link.path) != FileKind::Image {
+        return Err(NOT_IMAGE.into());
+    }
+    let raw = std::path::Path::new(&link.path);
+    let input = if raw.is_absolute() {
+        Some(raw.to_path_buf())
+    } else {
+        project
+            .filter(|p| !p.is_empty())
+            .map(|p| std::path::Path::new(p).join(raw))
+    };
+    match input.and_then(|path| std::fs::metadata(path).ok()) {
+        Some(found) if found.len() > LIMIT => Err(TOO_LARGE.into()),
+        _ => Ok(()),
+    }
+}
+
 fn image_at(store: &RichStore, src: &str, project: Option<&str>) -> Result<Vec<u8>, String> {
+    refuse_before_capture(src, project)?;
     let asset = store
         .capture(src, project)
         .map_err(|error| error.to_string())?;
     if kind_for_name(&asset.src) != FileKind::Image {
-        return Err("This media is not an image.".into());
+        return Err(NOT_IMAGE.into());
     }
     let size = std::fs::metadata(&asset.src)
         .map_err(|error| error.to_string())?
         .len();
     if size > LIMIT {
-        return Err("This image is too large to show inline.".into());
+        return Err(TOO_LARGE.into());
     }
     std::fs::read(&asset.src).map_err(|error| error.to_string())
 }
@@ -51,5 +76,24 @@ mod tests {
         assert!(image_at(&store, outside.to_str().unwrap(), project).is_err());
         assert!(image_at(&store, "notes.txt", project).is_err());
         assert!(image_at(&store, "https://example.com/a.png", project).is_err());
+    }
+
+    #[test]
+    fn oversized_or_non_image_project_files_are_refused_before_any_copy() {
+        let root = bruhs_os::temp::tempdir().unwrap();
+        let project = root.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::File::create(project.join("huge.png"))
+            .unwrap()
+            .set_len(LIMIT + 1)
+            .unwrap();
+        std::fs::write(project.join("clip.mp4"), b"video-bytes").unwrap();
+        let store = RichStore::at(root.path().join("store"));
+        let project = project.to_str();
+        assert_eq!(image_at(&store, "huge.png", project), Err(TOO_LARGE.into()));
+        assert_eq!(image_at(&store, "clip.mp4", project), Err(NOT_IMAGE.into()));
+        let copied =
+            std::fs::read_dir(root.path().join("store").join("media")).map_or(0, Iterator::count);
+        assert_eq!(copied, 0, "nothing is copied into the media store");
     }
 }

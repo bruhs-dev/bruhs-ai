@@ -57,7 +57,10 @@ pub(super) fn work_open_by_default(streaming: bool, calls: usize, failed: bool) 
 
 impl History {
     pub(super) fn row_open(&self, key: RowKey, default: bool) -> bool {
-        self.expanded || self.rows.get(&key).copied().unwrap_or(default)
+        self.rows
+            .get(&key)
+            .copied()
+            .unwrap_or(self.expanded || default)
     }
 
     pub(super) fn row_default(&self, key: RowKey) -> bool {
@@ -83,7 +86,6 @@ impl History {
             return;
         }
         let next = !self.row_open(key, self.row_default(key));
-        self.expanded = false;
         self.rows.insert(key, next);
         self.invalidate();
     }

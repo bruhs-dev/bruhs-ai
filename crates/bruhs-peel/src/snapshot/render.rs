@@ -290,7 +290,7 @@ impl History {
                 previous = Some((role, message.has_meta()));
                 let turn_start = buffer.snapshot().utf16_len();
                 self.tail.set(turn_start);
-                starts.push(turn_start);
+                let mut body = turn_start..turn_start;
                 let mut wrote = true;
                 if role == Role::Assistant {
                     buffer.set_paragraph(Some(column));
@@ -319,12 +319,14 @@ impl History {
                             buffer.push_styled("\n", prose.body);
                         }
                         buffer.set_paragraph(Some(column));
+                        let before = buffer.snapshot().utf16_len();
                         if message.streaming || message.rendered.get().is_some() {
                             let rendered = message.rendered.get_or_init(|| prose.stream(answer));
                             buffer.push_snapshot(&rendered.snapshot());
                         } else {
                             self.append_answer(&mut buffer, &prose, answer, column, note);
                         }
+                        body = before..buffer.snapshot().utf16_len();
                         started = true;
                     } else if !message.streaming
                         && !activity
@@ -348,7 +350,7 @@ impl History {
                     }
                     wrote = started;
                 } else {
-                    let body = bruhs_models::logic::composer_text::without_uploaded_file_labels(
+                    let text = bruhs_models::logic::composer_text::without_uploaded_file_labels(
                         &message.content,
                         &message.files,
                     );
@@ -358,8 +360,10 @@ impl History {
                         user_bubble(&prose)
                     };
                     buffer.set_paragraph(Some(layout));
-                    buffer.push_styled(body, style);
-                    let mut any = !body.is_empty();
+                    let before = buffer.snapshot().utf16_len();
+                    buffer.push_styled(text, style);
+                    body = before..buffer.snapshot().utf16_len();
+                    let mut any = !text.is_empty();
                     for file in &message.files {
                         if any {
                             buffer.push_styled("\n", style);
@@ -413,6 +417,10 @@ impl History {
                     }
                     reveals.push(self.append_meta(&mut buffer, &mut actions, index, turn_start));
                 }
+                starts.push(super::find::Placed {
+                    start: turn_start,
+                    body,
+                });
             }
             let snapshot = buffer.snapshot();
             let _ = self.actions.set(actions.into());

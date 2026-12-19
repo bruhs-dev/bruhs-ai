@@ -1,7 +1,7 @@
 use super::super::{decode, prose};
 use super::*;
 use crate::EpochMs;
-use peel::{Control, Session};
+use peel::{Control, Input, Session};
 use serde_json::json;
 use std::sync::Mutex;
 
@@ -23,12 +23,21 @@ impl MediaHost for Host {
 }
 
 fn session(answer: Result<Vec<u8>, String>) -> (Session<Sidebar>, Asked) {
-    let bytes = serde_json::to_vec(&json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[
-        {"role":"user","content":"Chart it"},
-        {"role":"assistant","content":"Here is the chart.\n\n![Sales chart](/tmp/chart.png)\n\nThat is all."}
-    ]}]}))
-    .unwrap();
-    let mut model = decode(&bytes, EpochMs::now()).unwrap();
+    with_threads(
+        answer,
+        json!([{"id":"a","title":"One","project_name":"","messages":[
+            {"role":"user","content":"Chart it"},
+            {"role":"assistant","content":"Here is the chart.\n\n![Sales chart](/tmp/chart.png)\n\nThat is all."}
+        ]}]),
+    )
+}
+
+fn with_threads(
+    answer: Result<Vec<u8>, String>,
+    threads: serde_json::Value,
+) -> (Session<Sidebar>, Asked) {
+    let bytes = serde_json::to_vec(&json!({ "threads": threads })).unwrap();
+    let mut model = decode(&bytes, EpochMs::new(0).unwrap()).unwrap();
     let asked = Arc::default();
     model.layout.pictures.host = Some(Arc::new(Host {
         asked: Arc::clone(&asked),
@@ -111,6 +120,63 @@ fn a_refused_response_image_keeps_its_caption_and_says_why() {
         text.contains(&format!("Sales chart\n{reason}\nThat is all.")),
         "{text}"
     );
+}
+
+fn two_threads(answer: Result<Vec<u8>, String>) -> (Session<Sidebar>, Asked) {
+    with_threads(
+        answer,
+        json!([
+            {"id":"a","title":"One","project_name":"","messages":[
+                {"role":"user","content":"Chart it"},
+                {"role":"assistant","content":"![Sales chart](/tmp/chart.png)"}
+            ]},
+            {"id":"b","title":"Two","project_name":"","messages":[
+                {"role":"user","content":"Hello"},
+                {"role":"assistant","content":"Hi."}
+            ]}
+        ]),
+    )
+}
+
+fn shown(ui: &Session<Sidebar>) -> Option<DocumentImage> {
+    document(ui)
+        .runs()
+        .iter()
+        .find_map(|run| match run.paragraph?.decoration? {
+            TextDecoration::Image { image, .. } => Some(image),
+            _ => None,
+        })
+}
+
+#[test]
+fn reopening_a_thread_retries_an_image_that_failed_to_load() {
+    let (mut ui, asked) = two_threads(Err("This media is missing.".into()));
+    assert_eq!(load(&mut ui), 1);
+    assert!(transcript(&ui).contains("This media is missing."));
+    assert!(ui.input("threads", Input::Open(1)));
+    assert_eq!(load(&mut ui), 0);
+    assert!(ui.input("threads", Input::Open(0)));
+    assert_eq!(load(&mut ui), 1, "the failed image is read again");
+    assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn leaving_a_thread_frees_its_images_and_returning_reads_them_again() {
+    let (mut ui, asked) = two_threads(Ok(b"freed-when-the-thread-closes".to_vec()));
+    assert_eq!(load(&mut ui), 1);
+    let image = shown(&ui).expect("a drawn image");
+    assert!(image.bytes().is_some());
+    assert!(ui.input("threads", Input::Open(1)));
+    assert_eq!(image.bytes(), None, "the closed thread's image is released");
+    assert!(ui.input("threads", Input::Open(0)));
+    assert!(shown(&ui).is_none());
+    assert_eq!(load(&mut ui), 1);
+    let again = shown(&ui).expect("the image again");
+    assert_eq!(
+        again.bytes().as_deref(),
+        Some(&b"freed-when-the-thread-closes"[..])
+    );
+    assert_eq!(asked.lock().unwrap().len(), 2);
 }
 
 #[test]

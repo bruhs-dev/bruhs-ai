@@ -135,18 +135,8 @@ impl Anchors {
                         marks.push(mark);
                     }
                     let mark = &marks[marked];
-                    let picture = picture(image);
-                    let fits = picture.as_ref().is_some_and(|picture| {
-                        // SAFETY: Reading the size of an image this thread decoded.
-                        let size = unsafe { picture.size() };
-                        size.width <= w && size.height <= h
-                    });
-                    mark.setContentMode(if fits {
-                        UIViewContentMode::Center
-                    } else {
-                        UIViewContentMode::ScaleAspectFit
-                    });
-                    mark.setImage(picture.as_deref());
+                    mark.setContentMode(UIViewContentMode::ScaleAspectFit);
+                    mark.setImage(picture(image).as_deref());
                     mark.setBackgroundColor(fill.map(super::color).as_deref());
                     mark.layer().setCornerRadius(6.);
                     mark.setClipsToBounds(true);
@@ -295,13 +285,15 @@ fn picture(image: crate::DocumentImage) -> Option<Retained<UIImage>> {
             RefCell::default();
     }
     PICTURES.with_borrow_mut(|pictures| {
-        pictures
-            .entry(image.index())
-            .or_insert_with(|| {
-                let bytes = image.bytes()?;
-                UIImage::imageWithData_scale(&objc2_foundation::NSData::with_bytes(&bytes), 1.)
-            })
-            .clone()
+        if let Some(known) = pictures.get(&image.index()) {
+            return known.clone();
+        }
+        pictures.retain(|known, _| crate::DocumentImage::from_index(*known).is_some());
+        let decoded = image.bytes().and_then(|bytes| {
+            UIImage::imageWithData_scale(&objc2_foundation::NSData::with_bytes(&bytes), 1.)
+        });
+        pictures.insert(image.index(), decoded.clone());
+        decoded
     })
 }
 

@@ -113,11 +113,12 @@ pub enum TextDecoration {
     },
     /// An image in a box `height` points tall, `gap` points below the
     /// run's last line, spanning the paragraph from its inset to its end
-    /// inset. The image keeps its aspect ratio, is never enlarged, and is
-    /// centered in the box, which `fill` paints first when set. The
-    /// paragraph's `after` must leave room for the gap and box. It is not
-    /// part of the text, so the run's text names it for copies and
-    /// assistive technology. Hosts that draw no images leave the room empty.
+    /// inset. The image keeps its aspect ratio, is scaled up or down to fit
+    /// the box (CSS `object-fit: contain`), and is centered in it, which
+    /// `fill` paints first when set. The paragraph's `after` must leave room
+    /// for the gap and box. It is not part of the text, so the run's text
+    /// names it for copies and assistive technology. Hosts that draw no
+    /// images show only the run's text (Windows and GTK reserve no room).
     Image {
         image: DocumentImage,
         height: u16,
@@ -145,10 +146,11 @@ pub use copy::copied_without_reveals;
 /// over `hover`, as a row of actions that appears when its turn is hovered.
 /// Both ranges count UTF-16 units; `hover` includes its end, so the line
 /// break after the last line still counts. The text stays in the document
-/// for selection and assistive technology. Every host leaves it out of
-/// copies (see [`copied_without_reveals`]). A pointer host also draws it while
-/// keyboard focus or the selection is in `hover`. Hosts without pointer
-/// tracking draw it at all times.
+/// for selection and assistive technology. Hosts leave it out of copies
+/// (see [`copied_without_reveals`]); on Windows only the Ctrl+C and
+/// Ctrl+Insert keys do, so a `WM_COPY` message still copies it. A pointer
+/// host also draws it while keyboard focus or the selection is in `hover`.
+/// Hosts without pointer tracking draw it at all times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoverReveal {
     pub hover: Range<usize>,

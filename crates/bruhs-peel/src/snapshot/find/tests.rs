@@ -106,3 +106,36 @@ fn find_bar_buttons_are_named_for_assistive_technology() {
     assert!(ui.node("thread-find-close").is_none());
     let _ = ui.take_focus();
 }
+
+#[test]
+fn a_match_in_the_answer_is_selected_there_even_when_a_tool_row_above_holds_the_query() {
+    let bytes = serde_json::to_vec(
+        &json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[
+            {"role":"user","content":"Build it"},
+            {"role":"assistant","content":"Use cargo to build.","tool_calls":[
+                {"tool":"Bash","id":"b","input":{"command":"cargo build"},"output":"ok"}
+            ]}
+        ]}]}),
+    )
+    .unwrap();
+    let mut ui = Session::new(decode(&bytes, EpochMs::now()).unwrap(), 1024., 650.);
+    ui.dispatch(crate::Action::Find(FindEvent::Open(Some("reply"))));
+    assert!(ui.input(FIND_FIELD, Input::Edit("cargo".into())));
+    assert_eq!(count(&ui), "1 of 2");
+    let Some(Control::Document { text, style, .. }) = ui.node("reply").map(|n| &n.control) else {
+        panic!("expected transcript")
+    };
+    let all = text.text();
+    assert!(all.contains("Ran cargo\n"), "{all}");
+    let range = style
+        .as_ref()
+        .and_then(|s| s.search_match.clone())
+        .expect("a match");
+    let around: String = all
+        .chars()
+        .skip(range.start - 4)
+        .take(range.len() + 4)
+        .collect();
+    assert_eq!(around, "Use cargo");
+    let _ = ui.take_focus();
+}

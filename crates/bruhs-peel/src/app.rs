@@ -364,6 +364,7 @@ impl App for Sidebar {
             return self.agenda_view(compact, bounds);
         }
         let current = &self.threads[&self.current];
+        let found = self.thread_found();
         let composer = appearance::composer();
         let surface = composer.fill;
         let ring = composer.border;
@@ -571,7 +572,7 @@ impl App for Sidebar {
                 .control_style(ControlStyle {
                     fill: Some(appearance::theme().window),
                     text_padding: Some((TRANSCRIPT_SIDE_PADDING, TRANSCRIPT_TOP_PADDING)),
-                    search_match: self.find_match(),
+                    search_match: self.find_match(found.as_ref()),
                     ..ControlStyle::default()
                 });
                 body.push(if answering {
@@ -614,7 +615,7 @@ impl App for Sidebar {
                     body
                 }
             };
-        let body = match self.find_bar(pane_width) {
+        let body = match self.find_bar(pane_width, found.as_ref()) {
             Some(bar) => column([bar, body]).gap(0),
             None => body,
         };

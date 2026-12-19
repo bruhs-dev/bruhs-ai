@@ -1,17 +1,17 @@
 use std::sync::{Arc, Mutex};
 
-static IMAGES: Mutex<Vec<Arc<[u8]>>> = Mutex::new(Vec::new());
+static IMAGES: Mutex<Vec<Option<Arc<[u8]>>>> = Mutex::new(Vec::new());
 
-fn registry() -> std::sync::MutexGuard<'static, Vec<Arc<[u8]>>> {
+fn registry() -> std::sync::MutexGuard<'static, Vec<Option<Arc<[u8]>>>> {
     IMAGES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Encoded image bytes (PNG, JPEG, GIF, TIFF, HEIC or another format the
-/// host decodes) registered once for [`crate::TextDecoration::Image`]. A
-/// handle stays valid for the life of the process, and registering the
-/// same bytes again returns the same handle.
+/// host decodes) registered once for [`crate::TextDecoration::Image`].
+/// Registering the same bytes again returns the same handle until
+/// [`Self::release`] frees them; a released handle is never reused.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DocumentImage(u32);
 
@@ -19,14 +19,15 @@ impl DocumentImage {
     /// Register encoded image bytes. `None` when the registry is full.
     pub fn new(bytes: Arc<[u8]>) -> Option<Self> {
         let mut images = registry();
-        let index = match images
-            .iter()
-            .position(|known| Arc::ptr_eq(known, &bytes) || **known == *bytes)
-        {
+        let index = match images.iter().position(|known| {
+            known
+                .as_ref()
+                .is_some_and(|known| Arc::ptr_eq(known, &bytes) || **known == *bytes)
+        }) {
             Some(index) => index,
             None => {
                 u32::try_from(images.len()).ok()?;
-                images.push(bytes);
+                images.push(Some(bytes));
                 images.len() - 1
             }
         };
@@ -34,9 +35,19 @@ impl DocumentImage {
         u32::try_from(index).ok().map(Self)
     }
 
-    /// The registered bytes.
+    /// The registered bytes, or `None` once released.
     pub fn bytes(self) -> Option<Arc<[u8]>> {
-        registry().get(usize::try_from(self.0).ok()?).cloned()
+        registry().get(usize::try_from(self.0).ok()?)?.clone()
+    }
+
+    /// Free the bytes. Hosts drop their decoded copy the next time they
+    /// decode another image, and stop drawing this one once they do.
+    pub fn release(self) {
+        let Ok(index) = usize::try_from(self.0) else {
+            return;
+        };
+        let freed = registry().get_mut(index).and_then(Option::take);
+        drop(freed);
     }
 
     /// A stable number for hosts that key caches or attributes by image.
@@ -44,10 +55,13 @@ impl DocumentImage {
         self.0
     }
 
-    /// The handle a host decoded from [`Self::index`], if it was registered.
+    /// The handle a host decoded from [`Self::index`], if it is registered
+    /// and not released.
     pub fn from_index(index: u32) -> Option<Self> {
-        let known = registry().len();
-        (usize::try_from(index).ok()? < known).then_some(Self(index))
+        registry()
+            .get(usize::try_from(index).ok()?)?
+            .is_some()
+            .then_some(Self(index))
     }
 }
 
@@ -66,5 +80,16 @@ mod tests {
         assert_eq!(first.bytes().as_deref(), Some(&b"peel-image-a"[..]));
         assert_eq!(DocumentImage::from_index(other.index()), Some(other));
         assert_eq!(DocumentImage::from_index(u32::MAX), None);
+    }
+
+    #[test]
+    fn a_released_image_frees_its_bytes_and_new_bytes_get_a_new_handle() {
+        let image = DocumentImage::new(Arc::from(&b"peel-image-released"[..])).expect("registered");
+        image.release();
+        assert_eq!(image.bytes(), None);
+        assert_eq!(DocumentImage::from_index(image.index()), None);
+        let again = DocumentImage::new(Arc::from(&b"peel-image-released"[..])).expect("registered");
+        assert_ne!(again, image);
+        assert_eq!(again.bytes().as_deref(), Some(&b"peel-image-released"[..]));
     }
 }

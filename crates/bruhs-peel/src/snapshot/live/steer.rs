@@ -22,6 +22,7 @@ impl History {
             }
             .into(),
         );
+        self.forget_rows_from(index);
         self.invalidate();
         true
     }
@@ -35,12 +36,14 @@ impl History {
             return;
         };
         self.messages.remove(index);
+        self.forget_rows_from(index);
         self.invalidate();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::RowKey;
     use super::History;
 
     fn prompts(history: &History) -> Vec<&str> {
@@ -63,5 +66,20 @@ mod tests {
         assert!(history.steer("continue".into(), Vec::new()));
         assert_eq!(prompts(&history), ["continue", "next 🍊", "continue"]);
         assert!(history.messages.last().unwrap().streaming);
+    }
+
+    #[test]
+    fn a_steer_or_unsteer_forgets_the_rows_of_messages_it_moves() {
+        let mut history = History::default();
+        history.begin("first".into(), Vec::new());
+        history.rows.insert(RowKey::Fold(0), true);
+        history.rows.insert(RowKey::Work(1), true);
+        assert!(history.steer("more".into(), Vec::new()));
+        assert!(!history.rows.contains_key(&RowKey::Work(1)));
+        assert_eq!(history.rows.get(&RowKey::Fold(0)), Some(&true));
+        history.rows.insert(RowKey::Tool(2, 0), true);
+        history.unsteer("more");
+        assert!(!history.rows.contains_key(&RowKey::Tool(2, 0)));
+        assert_eq!(history.rows.get(&RowKey::Fold(0)), Some(&true));
     }
 }

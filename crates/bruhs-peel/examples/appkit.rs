@@ -4,6 +4,8 @@ mod board_fixture;
 #[cfg(target_os = "macos")]
 #[path = "appkit/boards.rs"]
 mod boards;
+#[path = "appkit/branch.rs"]
+mod branch;
 #[cfg(target_os = "macos")]
 #[path = "support/chat.rs"]
 mod chat;
@@ -29,11 +31,16 @@ mod folders;
 #[path = "appkit/library.rs"]
 mod library;
 #[cfg(target_os = "macos")]
+#[path = "appkit/media.rs"]
+mod media;
+#[cfg(target_os = "macos")]
 #[path = "appkit/mentions.rs"]
 mod mentions;
 #[cfg(target_os = "macos")]
 #[path = "appkit/native.rs"]
 mod native;
+#[path = "appkit/picker.rs"]
+mod picker;
 #[cfg(target_os = "macos")]
 #[path = "appkit/preview.rs"]
 mod preview;
@@ -52,10 +59,6 @@ mod reference;
 #[cfg(target_os = "macos")]
 #[path = "appkit/rename.rs"]
 mod rename;
-#[path = "appkit/picker.rs"]
-mod picker;
-#[path = "appkit/branch.rs"]
-mod branch;
 #[cfg(target_os = "macos")]
 #[path = "appkit/role.rs"]
 mod role;
@@ -214,6 +217,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--role" {
             return role::run(args.next().expect("capture directory").into());
+        }
+        if option == "--media" {
+            return media::run(args.next().expect("capture directory").into());
         }
         if option == "--rename" {
             return rename::run(args.next().expect("capture directory").into());

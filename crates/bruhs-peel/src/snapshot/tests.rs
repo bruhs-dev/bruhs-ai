@@ -234,3 +234,39 @@ fn sidebar_activity_rows_open_one_at_a_time_like_gpui() {
     assert!(!closed.contains("Think first."), "{closed}");
     assert!(closed.contains("Ran pwd"), "{closed}");
 }
+
+#[test]
+fn opening_one_row_after_expand_activity_keeps_the_others_open() {
+    let bytes = serde_json::to_vec(
+        &json!({"threads":[{"id":"a","title":"One","project_name":"","messages":[
+            {"role":"user","content":"Check"},
+            {"role":"assistant","content":"Checked","thinking":"Think first.","tool_calls":[
+                {"tool":"Bash","id":"ls","input":{"command":"ls"},"output":"Cargo.toml"}
+            ]},
+            {"role":"user","content":"More"},
+            {"role":"assistant","content":"Done","tool_calls":[
+                {"tool":"Bash","id":"a","input":{"command":"pwd"},"output":"/"},
+                {"tool":"Read","id":"b","input":{"file_path":"/a"}}
+            ]}
+        ]}]}),
+    )
+    .unwrap();
+    let mut ui = Session::new(decode(&bytes, EpochMs::now()).unwrap(), 1024., 650.);
+    assert!(toggle_activity(&mut ui));
+    let all = transcript(&ui);
+    assert!(all.contains("Think first."), "{all}");
+    assert!(all.contains("$ ls"), "{all}");
+    assert!(all.contains("Ran pwd"), "{all}");
+    assert!(toggle_row(&mut ui, RowKey::Tool(1, 0)));
+    let one = transcript(&ui);
+    assert!(!one.contains("$ ls"), "{one}");
+    assert!(one.contains("Think first."), "{one}");
+    assert!(one.contains("Ran pwd"), "{one}");
+    assert!(toggle_activity(&mut ui));
+    assert!(!transcript(&ui).contains("Think first."));
+    assert!(toggle_activity(&mut ui));
+    assert!(
+        transcript(&ui).contains("$ ls"),
+        "Expand activity opens every row again"
+    );
+}

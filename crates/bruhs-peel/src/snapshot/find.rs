@@ -36,17 +36,29 @@ const BAR_PADDING: u16 = 12;
 const STEP: u16 = 24;
 const CLOSE: u16 = 32;
 
-pub(super) fn searchable_text(message: &Message) -> String {
-    let mut out = String::new();
-    let text = if Role::parse_lossy(&message.role) == Role::Assistant
+pub(super) struct Placed {
+    pub(super) start: usize,
+    pub(super) body: Range<usize>,
+}
+
+pub(crate) struct Found(Vec<TextHit>);
+
+fn searched_content(message: &Message) -> &str {
+    if Role::parse_lossy(&message.role) == Role::Assistant
         && bruhs_models::logic::text::is_legacy_agent_error_text(
             &message.content,
             message.error.as_deref(),
-        ) {
+        )
+    {
         ""
     } else {
         &message.content
-    };
+    }
+}
+
+pub(super) fn searchable_text(message: &Message) -> String {
+    let mut out = String::new();
+    let text = searched_content(message);
     push_block(&mut out, text);
     push_block(&mut out, &message.thinking);
     if let Some(error) = &message.error {
@@ -110,43 +122,68 @@ impl History {
         search_texts(query, &pairs)
     }
 
-    fn find_range(&self, search: &Search) -> Option<Range<usize>> {
-        let hits = self.find_hits(&search.query);
+    fn find_range(&self, search: &Search, hits: &[TextHit]) -> Option<Range<usize>> {
         if hits.is_empty() {
             return None;
         }
         let current = search.index % hits.len();
         let hit = &hits[current];
-        let ordinal = hits[..current]
-            .iter()
-            .filter(|h| h.source_id == hit.source_id)
-            .count();
-        let message: usize = hit.source_id.parse().ok()?;
+        let index: usize = hit.source_id.parse().ok()?;
         let snapshot = self.text.get()?;
         let text = snapshot.text();
-        let starts = self.starts.borrow();
-        let start = *starts.get(message)?;
-        let end = starts
-            .get(message + 1)
-            .copied()
-            .unwrap_or(snapshot.utf16_len());
-        let (first, last) = (scalar_at(&text, start), scalar_at(&text, end));
+        let placed = self.starts.borrow();
+        let turn = placed.get(index)?;
+        let end = placed
+            .get(index + 1)
+            .map_or(snapshot.utf16_len(), |next| next.start);
+        let content = self
+            .messages
+            .get(index)
+            .map_or(0, |message| searched_content(message).chars().count());
+        let drawn = (hit.end <= content)
+            .then(|| {
+                let ordinal = hits[..current]
+                    .iter()
+                    .filter(|h| h.source_id == hit.source_id)
+                    .count();
+                self.drawn_hits(&text, &search.query, turn.body.clone())
+                    .into_iter()
+                    .nth(ordinal)
+            })
+            .flatten();
+        drawn.or_else(|| {
+            let (first, last) = (scalar_at(&text, turn.start), scalar_at(&text, end));
+            (first < last).then_some(first..last)
+        })
+    }
+
+    fn drawn_hits(&self, text: &str, query: &str, body: Range<usize>) -> Vec<Range<usize>> {
+        let first = scalar_at(text, body.start);
+        let mut units = body.start;
+        let local: String = text
+            .chars()
+            .skip(first)
+            .take_while(|ch| {
+                let inside = units < body.end;
+                units += ch.len_utf16();
+                inside
+            })
+            .collect();
         let hidden: Vec<_> = self
             .reveals
             .borrow()
             .iter()
-            .map(|r| scalar_at(&text, r.shown.start)..scalar_at(&text, r.shown.end))
+            .filter(|r| r.shown.start < body.end && r.shown.end > body.start)
+            .map(|r| {
+                scalar_at(&local, r.shown.start.saturating_sub(body.start))
+                    ..scalar_at(&local, r.shown.end.saturating_sub(body.start))
+            })
             .collect();
-        let body: String = text.chars().skip(first).take(last - first).collect();
-        let drawn: Vec<_> = search_texts(&search.query, &[("", body.as_str())])
+        search_texts(query, &[("", local.as_str())])
             .into_iter()
+            .filter(|h| !hidden.iter().any(|r| r.start <= h.start && h.end <= r.end))
             .map(|h| first + h.start..first + h.end)
-            .filter(|r| !hidden.iter().any(|h| h.start <= r.start && r.end <= h.end))
-            .collect();
-        drawn
-            .get(ordinal)
-            .cloned()
-            .or_else(|| (first < last).then(|| first..last.max(first + 1)))
+            .collect()
     }
 }
 
@@ -186,24 +223,27 @@ impl Sidebar {
         }
     }
 
-    pub(crate) fn find_match(&self) -> Option<Range<usize>> {
+    pub(crate) fn thread_found(&self) -> Option<Found> {
         let search = &self.layout.find;
         search
             .open
-            .then(|| self.threads[&self.current].reply.find_range(search))
-            .flatten()
+            .then(|| Found(self.threads[&self.current].reply.find_hits(&search.query)))
     }
 
-    pub(crate) fn find_bar(&self, width: f64) -> Option<View<crate::Action>> {
-        let search = &self.layout.find;
-        if !search.open {
-            return None;
-        }
-        let action = |event| crate::Action::Find(event);
-        let hits = self.threads[&self.current]
+    pub(crate) fn find_match(&self, found: Option<&Found>) -> Option<Range<usize>> {
+        self.threads[&self.current]
             .reply
-            .find_hits(&search.query)
-            .len();
+            .find_range(&self.layout.find, &found?.0)
+    }
+
+    pub(crate) fn find_bar(
+        &self,
+        width: f64,
+        found: Option<&Found>,
+    ) -> Option<View<crate::Action>> {
+        let search = &self.layout.find;
+        let hits = found?.0.len();
+        let action = |event| crate::Action::Find(event);
         let count = search.count(hits);
         let theme = appearance::theme();
         let field = peel::input(FIND_FIELD, "Find in thread", search.query.clone(), |q| {

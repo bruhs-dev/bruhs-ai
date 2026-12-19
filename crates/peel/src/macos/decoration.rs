@@ -650,15 +650,19 @@ thread_local! {
 
 fn picture(index: u32) -> Option<Retained<objc2_app_kit::NSImage>> {
     PICTURES.with_borrow_mut(|pictures| {
-        pictures
-            .entry(index)
-            .or_insert_with(|| {
-                let bytes = crate::DocumentImage::from_index(index)?.bytes()?;
+        if let Some(known) = pictures.get(&index) {
+            return known.clone();
+        }
+        pictures.retain(|known, _| crate::DocumentImage::from_index(*known).is_some());
+        let decoded = crate::DocumentImage::from_index(index)
+            .and_then(crate::DocumentImage::bytes)
+            .and_then(|bytes| {
                 let data = objc2_foundation::NSData::with_bytes(&bytes);
                 use objc2::AllocAnyThread;
                 objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data)
-            })
-            .clone()
+            });
+        pictures.insert(index, decoded.clone());
+        decoded
     })
 }
 
@@ -666,9 +670,7 @@ fn fitted(image: NSSize, frame: NSRect) -> Option<NSRect> {
     if image.width <= 0. || image.height <= 0. {
         return None;
     }
-    let scale = (frame.size.width / image.width)
-        .min(frame.size.height / image.height)
-        .min(1.);
+    let scale = (frame.size.width / image.width).min(frame.size.height / image.height);
     let size = NSSize::new(image.width * scale, image.height * scale);
     Some(NSRect::new(
         NSPoint::new(
@@ -869,7 +871,7 @@ mod tests {
     }
 
     #[test]
-    fn images_round_trip_and_fit_their_box_without_growing() {
+    fn images_round_trip_and_fit_their_box_like_object_fit_contain() {
         let image =
             crate::DocumentImage::new(std::sync::Arc::from(&b"macos-image"[..])).expect("image");
         let layout = Paragraph {
@@ -907,8 +909,23 @@ mod tests {
         );
         let small = fitted(NSSize::new(100., 50.), frame).expect("small");
         assert_eq!(
-            (small.origin.x, small.size.width, small.size.height),
-            (160., 100., 50.)
+            (
+                small.origin.x,
+                small.origin.y,
+                small.size.width,
+                small.size.height
+            ),
+            (10., 100., 400., 200.)
+        );
+        let tall = fitted(NSSize::new(10., 40.), frame).expect("tall");
+        assert_eq!(
+            (
+                tall.origin.x,
+                tall.origin.y,
+                tall.size.width,
+                tall.size.height
+            ),
+            (165., 20., 90., 360.)
         );
         assert!(fitted(NSSize::new(0., 10.), frame).is_none());
     }

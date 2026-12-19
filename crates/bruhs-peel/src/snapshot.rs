@@ -1,5 +1,5 @@
-mod find;
 mod export;
+mod find;
 mod fork;
 mod media;
 mod meta;
@@ -257,7 +257,7 @@ pub(super) struct History {
     fork: Option<Arc<ForkContext>>,
     copied: Option<usize>,
     tail: std::cell::Cell<usize>,
-    starts: std::cell::RefCell<Vec<usize>>,
+    starts: std::cell::RefCell<Vec<find::Placed>>,
     pictured: std::cell::Cell<bool>,
 }
 
@@ -499,6 +499,7 @@ impl History {
     pub(super) fn toggle_activity(&mut self) {
         if self.has_activity {
             self.expanded = !self.expanded;
+            self.rows.clear();
             self.invalidate();
         }
     }
