@@ -266,7 +266,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             }
             alert::MESSAGE => {
                 if let Some(target) = alert::clicked(hwnd, l) {
-                    send(Event::Alert(target));
+                    if send(Event::Alert(target)).is_some() {
+                        if IsIconic(hwnd) != 0 {
+                            ShowWindow(hwnd, SW_RESTORE);
+                        }
+                        SetForegroundWindow(hwnd);
+                    }
                 }
                 return 0;
             }
@@ -505,13 +510,6 @@ impl<M: App> Host<M> {
             Event::Alert(target) => {
                 if !self.session.activate_alert(&target) {
                     return None;
-                }
-                // SAFETY: The window belongs to this thread and is live.
-                unsafe {
-                    if IsIconic(self.window) != 0 {
-                        ShowWindow(self.window, SW_RESTORE);
-                    }
-                    SetForegroundWindow(self.window);
                 }
             }
             Event::Ready => {

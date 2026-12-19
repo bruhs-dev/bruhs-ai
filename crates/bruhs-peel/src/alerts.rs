@@ -227,7 +227,10 @@ impl Sidebar {
         let Some(key) = self.threads.get(id).map(|thread| thread.key) else {
             return;
         };
-        if self.dock.overlay_open() {
+        for _ in 0..8 {
+            if !self.dock.overlay_open() {
+                break;
+            }
             self.workspace_action(crate::dock::Event::Close, cx);
         }
         self.activate_thread(key, cx);

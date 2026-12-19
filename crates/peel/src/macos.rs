@@ -1928,6 +1928,7 @@ impl<M: App> Host<M> {
                 let opened = self.ui.activate_alert(&target);
                 if opened {
                     self.window.makeKeyAndOrderFront(None);
+                    self.ui.set_active(self.window.isKeyWindow());
                 }
                 opened
             }

@@ -1380,6 +1380,18 @@ mod tests {
     }
 
     #[test]
+    fn a_banner_click_closes_the_inbox_and_its_access_sheet_before_opening_the_thread() {
+        let mut ui = manage(InboxService::new(|_| async { access_data() }));
+        assert!(ui.input("inbox-access", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("inbox-bruhs"));
+        let thread = ui.model().current.clone();
+        assert!(ui.activate_alert(&thread));
+        assert!(!ui.model().dock.overlay_open());
+        assert!(ui.node("inbox-bruhs").is_none());
+        assert_eq!(ui.model().current, thread);
+    }
+
+    #[test]
     fn inbox_mailbox_access_rejects_delayed_clicks_and_restores_the_agent_after_reorder() {
         let requests = Rc::new(RefCell::new(Vec::new()));
         let record = requests.clone();
