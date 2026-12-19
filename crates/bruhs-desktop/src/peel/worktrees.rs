@@ -1,4 +1,7 @@
-use bruhs_core::worktrees::retention::{cleanup_results, CleanupResult, DeletedCheckout};
+use bruhs_core::{
+    text_generators,
+    worktrees::retention::{cleanup_results, CleanupResult, DeletedCheckout},
+};
 use bruhs_models::{
     agent::AgentProvider,
     logic::{
@@ -48,6 +51,7 @@ fn resolve(
     mut prefs: WorktreePreferences,
     mut naming: Naming,
     thread_model: &str,
+    generator_active: impl FnOnce(&str) -> Result<bool, String>,
 ) -> (WorktreePreferences, Naming, String) {
     let saved: Saved = bytes
         .and_then(|bytes| serde_json::from_slice(bytes).ok())
@@ -74,7 +78,12 @@ fn resolve(
     }
     let selected = scoped
         .and_then(|p| p.text_generation_model.as_deref())
-        .or(saved.text_generation_model.as_deref());
+        .or(saved.text_generation_model.as_deref())
+        .filter(|model| {
+            naming.mode == Mode::ThreadId
+                || text_generators::split_selection(model).is_none()
+                || !matches!(generator_active(model), Ok(false))
+        });
     let model = match selected {
         None | Some("automatic") => {
             default_suggestion_model(AgentProvider::for_model(thread_model)).to_owned()
@@ -96,6 +105,7 @@ impl Host {
             request.prefs,
             request.naming.clone(),
             &request.model,
+            |model| self.runtime.block_on(text_generators::active(model)),
         )
     }
 }
