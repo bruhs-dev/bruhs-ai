@@ -46,6 +46,7 @@ impl<A> View<A> {
     }
 
     /// Let navigation from a search field wrap at the ends of a menu.
+    /// Lists with section headers stop at the ends instead.
     pub fn wrap_navigation(mut self) -> Self {
         let Kind::Leaf(_, Control::List { wrap, .. }) = &mut self.kind else {
             panic!("wrap_navigation requires a list")

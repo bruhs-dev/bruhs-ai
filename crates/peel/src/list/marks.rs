@@ -1,11 +1,10 @@
 use super::{Item, Rows};
 use std::sync::Arc;
 
-/// Menu commands that destroy data, and the ink their menu rows use.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Danger {
-    pub ink: crate::Rgb,
-    pub keys: Arc<[crate::Key]>,
+pub(crate) struct Danger {
+    pub(crate) ink: crate::Rgb,
+    pub(crate) keys: Arc<[crate::Key]>,
 }
 
 impl Item {

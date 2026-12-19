@@ -295,7 +295,9 @@ impl Sidebar {
                 } else {
                     cx.select("threads", key);
                 }
-                cx.focus("threads");
+                if !self.task_threads.failing() {
+                    cx.focus("threads");
+                }
                 return;
             }
             _ => {}

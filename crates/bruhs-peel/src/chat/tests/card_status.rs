@@ -115,3 +115,24 @@ fn delete_reads_in_the_danger_color() {
     );
     assert_eq!(rows.danger_ink("archive"), None);
 }
+
+#[test]
+fn a_queued_turn_starting_in_the_background_reads_as_working_not_unread() {
+    let (model, log) = test_model(None);
+    let mut ui = Session::new(model, 1280., 740.);
+    send(&mut ui, "first");
+    send(&mut ui, "queued");
+    assert_eq!(log.borrow().len(), 1);
+    assert!(ui.input("new", Input::Activate));
+    deliver(&mut ui, &log, 0, Event::Done);
+    assert_eq!(log.borrow().len(), 2, "the queued prompt drains");
+    let card = row(&ui, 0);
+    assert_eq!(card.trailing.as_deref(), Some("Working"));
+    assert!(!card.emphasized, "a working title is not unread");
+    assert!(ui.model().unread.is_empty());
+    deliver(&mut ui, &log, 1, Event::Done);
+    assert!(
+        row(&ui, 0).emphasized,
+        "it is unread again once it finishes"
+    );
+}

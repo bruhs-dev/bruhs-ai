@@ -333,6 +333,18 @@ impl Sidebar {
         self.refresh();
     }
 
+    pub(super) fn reconcile_unread(&mut self, cx: &mut Context<Action>) {
+        let Some(live) = &self.live else { return };
+        let threads = &self.threads;
+        let before = self.unread.len();
+        self.unread
+            .retain(|id| threads.get(id).is_none_or(|t| !live.working(t.key)));
+        if self.unread.len() != before {
+            self.refresh_shelves();
+            cx.keep_selection("threads");
+        }
+    }
+
     pub(super) fn facts<'a>(&self, id: &'a str) -> SidebarFacts<'a> {
         let thread = &self.threads[id];
         let shelf = &thread.shelf;

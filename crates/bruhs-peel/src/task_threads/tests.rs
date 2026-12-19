@@ -25,6 +25,7 @@ fn session(host: Option<Result<(), String>>, tasks: &[(&str, &str)]) -> (Session
     let calls = Calls::default();
     let mut sidebar = Sidebar::fixture();
     sidebar.task_linked.insert("thread-1".into());
+    sidebar.task_linked.insert("thread-5".into());
     sidebar.task_threads.names.insert(
         "thread-1".into(),
         tasks
@@ -172,4 +173,24 @@ fn several_linked_tasks_grow_the_question() {
         "four lines: {}",
         detail.bounds.height
     );
+}
+
+#[test]
+fn a_refused_second_delete_puts_focus_on_its_message() {
+    let (mut ui, calls) = session(Some(Ok(())), &[("a", "Standup notes")]);
+    let other = ui.model().threads["thread-5"].key;
+    let key = ui.model().threads["thread-1"].key;
+    assert!(ui.input("threads", Input::ContextMenu(key, "delete-thread")));
+    assert!(ui.input("thread-delete-confirm", Input::Activate));
+    assert!(ui.take_focus().is_some());
+    assert!(ui.input("threads", Input::ContextMenu(other, "delete-thread")));
+    assert!(ui.input("thread-delete-confirm", Input::Activate));
+    assert_eq!(
+        shown(&ui, "task-thread-failed-reason").as_deref(),
+        Some("Another deletion is still running.")
+    );
+    assert_eq!(ui.take_focus(), Some("task-thread-failed-ok"));
+    settle(&mut ui);
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    assert!(ui.model().threads.contains_key("thread-5"));
 }

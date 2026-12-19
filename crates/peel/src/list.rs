@@ -15,7 +15,7 @@ mod search_tests;
 mod tests;
 
 pub use heights::Heights;
-pub use marks::Danger;
+use marks::Danger;
 pub use search::RowSearch;
 
 /// A template image compiled into the application. Empty alternative text
@@ -122,8 +122,9 @@ impl Item {
     /// list's activate handler with the header's id, so the app opens or
     /// closes the section; Shift never extends to it, and keyboard
     /// activation keeps it as the list's keyboard row. It has no checkbox,
-    /// menu, row actions or drag. Up and Down skip headers; AppKit's Tab
-    /// and Shift-Tab reach them. Hosts draw it with the
+    /// menu, row actions or drag. Up and Down skip headers and stop at the
+    /// ends, even with [`crate::View::wrap_navigation`]; AppKit's Tab and
+    /// Shift-Tab reach them. Hosts draw it with the
     /// list's [`DisclosureStyle`] where they support one and expose it as a
     /// button with its expanded state. Search never matches it.
     pub fn disclosure(mut self, open: bool) -> Self {

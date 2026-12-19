@@ -83,11 +83,18 @@ fn button_width(rows: &crate::Rows, item: &crate::Item) -> f64 {
         .sum()
 }
 
+fn shows_dot(item: &crate::Item, available: f64) -> bool {
+    item.status.is_some() && item.trailing.is_some() && !item.switch && available >= 64.
+}
+
 fn trailing_width(item: &crate::Item, available: f64) -> f64 {
     if let Some(note) = &item.trailing {
         if item.switch {
             let count = u8::try_from(note.chars().take(48).count()).expect("bounded length");
             return (6. + f64::from(count) * 8.).min((available - 84.).max(0.));
+        }
+        if shows_dot(item, available) {
+            return DOT + NOTE_GAP;
         }
         let count = u8::try_from(note.chars().take(10).count()).expect("bounded length");
         (4. + f64::from(count) * 8.).max(36.).min(available / 3.)
@@ -166,6 +173,7 @@ impl super::Mounted {
         let note_text = item
             .trailing
             .as_ref()
+            .filter(|_| !shows_dot(item, available))
             .and_then(|_| table.viewAtColumn_row_makeIfNecessary(0, row, false))
             .and_then(|cell| cell.subviews().to_vec().into_iter().nth(2))
             .and_then(|view| view.downcast::<NSTextField>().ok())
@@ -741,5 +749,24 @@ impl<M: crate::App> super::Host<M> {
             NSPoint::new(b.x, self.content.bounds().size.height - b.y - b.height),
             NSSize::new(b.width, b.height),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{trailing_width, DOT, NOTE_GAP};
+
+    #[test]
+    fn a_status_dot_leaves_the_title_everything_but_its_own_width() {
+        let red = crate::Rgb::from_hex(0x00ff_0000);
+        let status = crate::Item::new(1, "A long thread title").status(red, "Waiting for approval");
+        assert_eq!(trailing_width(&status, 300.), DOT + NOTE_GAP);
+        let text = crate::Item::new(2, "A long thread title").trailing("Waiting for approval");
+        assert_eq!(trailing_width(&text, 300.), 84.);
+        assert_eq!(
+            trailing_width(&status, 60.),
+            20.,
+            "too narrow for the dot, the note shows as text"
+        );
     }
 }

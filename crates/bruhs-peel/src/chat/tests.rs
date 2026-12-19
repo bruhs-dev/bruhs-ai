@@ -15,6 +15,7 @@ mod quota;
 mod roles;
 mod secret;
 mod steer;
+mod task_delete;
 mod turns;
 use super::*;
 use peel::{edit, Control, Input, Session, TextSnapshot};

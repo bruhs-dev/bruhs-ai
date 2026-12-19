@@ -871,6 +871,7 @@ impl App for Sidebar {
         self.reconcile_language();
         self.reconcile_trust(cx);
         self.reconcile_secret();
+        self.reconcile_unread(cx);
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
         }

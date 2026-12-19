@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 const WORK: peel::Key = "task-thread-delete";
 const FAILED_OK: peel::Key = "task-thread-failed-ok";
+const KEPT: &str =
+    "The conversation is still running, so it was kept. Delete it again when it finishes.";
 
 /// Deletes a thread that scheduled tasks reply in, with those tasks.
 pub trait TaskThreadHost: Send + Sync {
@@ -69,6 +71,12 @@ pub(crate) fn detail(tasks: Option<&BTreeMap<String, String>>) -> String {
     }
 }
 
+impl TaskThreads {
+    pub(crate) fn failing(&self) -> bool {
+        self.failed.is_some()
+    }
+}
+
 impl Sidebar {
     fn task_thread(&self, id: &str) -> bool {
         self.task_linked.contains(id) && bruhs_models::ids::ThreadId::try_from(id).is_ok()
@@ -114,10 +122,15 @@ impl Sidebar {
     pub(super) fn task_thread_event(&mut self, event: Event, cx: &mut Context<Action>) {
         match event {
             Event::Deleted(id, Ok(())) => {
-                self.task_linked.remove(&id);
-                self.task_threads.names.remove(&id);
                 if let Some(key) = self.threads.get(&id).map(|thread| thread.key) {
                     self.remove_thread(key, cx);
+                }
+                if self.threads.contains_key(&id) {
+                    self.task_threads.failed = Some(KEPT.to_owned());
+                    cx.focus(FAILED_OK);
+                } else {
+                    self.task_linked.remove(&id);
+                    self.task_threads.names.remove(&id);
                 }
             }
             Event::Deleted(_, Err(reason)) => {
