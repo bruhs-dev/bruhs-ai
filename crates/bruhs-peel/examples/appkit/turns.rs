@@ -45,7 +45,65 @@ fn script(state: &str) -> Vec<Event> {
             Event::Text("The build stopped before linking.".into()),
             Event::Failed("Provider error: the model is overloaded. Try again shortly.".into()),
         ],
+        "meta" => finished(84_000),
+        "ring-normal" => finished(84_000),
+        "ring-caution" => finished(160_000),
+        "ring-warning" => finished(190_000),
         _ => Vec::new(),
+    }
+}
+
+fn finished(context: u64) -> Vec<Event> {
+    let usage = bruhs_models::api::UsageInfo {
+        input_tokens: 12_400,
+        output_tokens: 860,
+        context_tokens: Some(context),
+        ..Default::default()
+    };
+    vec![
+        Event::Text("Committed as `4240f6bbf` on main.".into()),
+        Event::Usage(usage),
+        Event::Result {
+            answer: String::new(),
+            duration_ms: 3_000,
+            usage: Some(usage),
+        },
+        Event::Done,
+    ]
+}
+
+fn hover_reply(window: &objc2_app_kit::NSWindow, needle: &str) {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+    let reply = control(window, "reply")
+        .downcast::<NSTextView>()
+        .expect("transcript");
+    let text = reply.string().to_string();
+    let at = text.find(needle).expect("hover target");
+    let start = text[..at].encode_utf16().count();
+    // SAFETY: The range lies inside the transcript and a null actual range is allowed.
+    let screen = unsafe {
+        reply.firstRectForCharacterRange_actualRange(NSRange::new(start, 1), std::ptr::null_mut())
+    };
+    let rect = window.convertRectFromScreen(screen);
+    let point = objc2_foundation::NSPoint::new(
+        rect.origin.x + rect.size.width / 2.,
+        rect.origin.y + rect.size.height / 2.,
+    );
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::MouseMoved,
+        point,
+        NSEventModifierFlags::empty(),
+        0.,
+        window.windowNumber(),
+        None,
+        0,
+        0,
+        0.,
+    )
+    .expect("pointer event");
+    // SAFETY: A main-thread NSTextView answers mouseMoved: with an NSEvent.
+    unsafe {
+        let _: () = objc2::msg_send![&*reply, mouseMoved: &*event];
     }
 }
 
@@ -91,6 +149,12 @@ fn settle(directory: std::path::PathBuf, state: String, step: usize) {
     }
     let window = test_window();
     assert!(window.makeFirstResponder(None));
+    if state == "meta" {
+        save_window(&window, &directory.join("turn-meta-rest.png"));
+        hover_reply(&window, "Committed");
+        settle(directory, "meta-hover".into(), 24);
+        return;
+    }
     save_window(&window, &directory.join(format!("turn-{state}.png")));
     println!("AppKit {state} turn captured");
     std::process::exit(0);

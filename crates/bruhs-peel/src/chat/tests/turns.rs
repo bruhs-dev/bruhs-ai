@@ -153,7 +153,7 @@ fn live_thinking_and_tool_groups_follow_the_desktop_while_streaming() {
     let text = reply(&ui).text();
     assert!(text.contains("Thought process\n"), "{text}");
     deliver(&mut ui, &log, Event::Done);
-    let text = reply(&ui).text();
+    let text = shown(&ui);
     assert!(
         text.ends_with("Thought process\nRan 2 commands\nAnswer"),
         "{text}"

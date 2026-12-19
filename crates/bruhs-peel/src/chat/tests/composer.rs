@@ -32,7 +32,7 @@ fn stop_shows_beside_queue_while_typing_and_keeps_the_draft() {
     ui.resize(1280., 740.);
     assert!(ui.input("stop", Input::Activate));
     assert!(log.borrow()[0].borrow().dropped);
-    assert!(reply(&ui).text().ends_with("Stopped"));
+    assert!(shown(&ui).ends_with("Stopped"));
     assert_eq!(draft(&ui), "next 🍊");
     assert_eq!(ui.take_focus(), Some("draft"));
     assert!(ui.node("stop").is_none());

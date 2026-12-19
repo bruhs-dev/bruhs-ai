@@ -532,6 +532,7 @@ impl App for Sidebar {
                     reply.clone(),
                 )
                 .text_actions(current.reply.actions())
+                .hover_reveals(current.reply.reveals())
                 .control_style(ControlStyle {
                     fill: Some(appearance::theme().window),
                     text_padding: Some((TRANSCRIPT_SIDE_PADDING, TRANSCRIPT_TOP_PADDING)),

@@ -3,10 +3,11 @@ use peel::{Control, Input, Session};
 use serde_json::json;
 
 fn transcript(ui: &Session<Sidebar>) -> String {
-    let Control::Document { text, .. } = &ui.node("reply").expect("visible reply").control else {
+    let Control::Document { text, reveals, .. } = &ui.node("reply").expect("visible reply").control
+    else {
         panic!("expected transcript")
     };
-    text.text()
+    super::prose(text, reveals)
 }
 
 fn fold_open(ui: &Session<Sidebar>) -> Option<bool> {
@@ -113,7 +114,9 @@ fn panel_turn_diff_zen_hides_successful_edits_even_with_review_available() {
     let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
         panic!()
     };
-    assert!(actions.is_empty());
+    assert!(actions
+        .iter()
+        .all(|a| matches!(a.action, crate::Action::Meta(_))));
     assert!(ui.node("changed-files").is_none());
 }
 

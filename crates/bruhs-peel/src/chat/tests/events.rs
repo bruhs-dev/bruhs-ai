@@ -134,5 +134,5 @@ fn sidebar_completion_keeps_the_live_markdown_storage() {
     );
     assert_eq!(result.appended_since(&grown), Some(grown.text().len()));
     assert!(start.text().ends_with("intro\n\nlet a = 1;\n\nTail"));
-    assert!(done.text().ends_with("Tail café"));
+    assert!(shown(&ui).ends_with("Tail café"));
 }

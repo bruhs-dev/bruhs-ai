@@ -1,3 +1,4 @@
+mod meta;
 mod phone_transcript;
 mod render;
 use super::{
@@ -14,6 +15,9 @@ use bruhs_models::{
         },
     },
 };
+#[cfg(test)]
+pub(crate) use meta::prose;
+pub(crate) use meta::MetaEvent;
 use peel::{Paragraph, Rgb, TextDecoration, TextStyle};
 use serde::Deserialize;
 use std::{
@@ -232,6 +236,9 @@ pub(super) struct History {
     text: OnceCell<TextSnapshot>,
     stream: OnceCell<TextBuffer>,
     media: std::collections::BTreeMap<String, String>,
+    reveals: std::cell::RefCell<std::rc::Rc<[peel::HoverReveal]>>,
+    copied: Option<usize>,
+    tail: std::cell::Cell<usize>,
 }
 
 pub(super) fn saved_context(

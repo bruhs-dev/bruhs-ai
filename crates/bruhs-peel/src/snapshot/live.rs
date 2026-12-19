@@ -262,7 +262,9 @@ impl History {
             && current.rendered.get().is_some()
             && message.tool_calls.iter().all(|call| call.output.is_some())
         {
-            self.stream.take();
+            if let Some(buffer) = self.stream.take() {
+                self.close_turn(buffer);
+            }
         } else {
             self.invalidate();
         }
@@ -318,8 +320,7 @@ mod tests {
         );
         assert_eq!(measured.paragraphs, 2);
         assert_eq!(last.appended_since(&first), Some(first.text().len()));
-        assert!(last
-            .text()
+        assert!(crate::snapshot::prose(last, &history.reveals())
             .ends_with("Final paragraph\n\nMore café 🍊 with code.\n\nNext answer"));
     }
 
@@ -373,7 +374,11 @@ mod tests {
             }
             let stream = history.snapshot(None).clone();
             history.finish(false, None);
-            assert_eq!(stream.text(), history.snapshot(None).text());
+            let done = history.snapshot(None).clone();
+            assert_eq!(
+                stream.text(),
+                crate::snapshot::prose(&done, &history.reveals())
+            );
             history.begin("next".into(), Vec::new());
             assert!(!history.snapshot(None).same_document(&stream));
         }

@@ -308,8 +308,15 @@ impl Sidebar {
             .as_ref()
             .and_then(|live| live.access_for(thread).chip(height));
         let access_gap = 6;
+        let context = self.threads[&self.current]
+            .reply
+            .latest_context_reading()
+            .map(crate::chat::context_meter::ring);
         let reserved = left
             + access.as_ref().map_or(0, |(_, width)| width + access_gap)
+            + context
+                .as_ref()
+                .map_or(0, |_| crate::chat::context_meter::BOX + access_gap)
             + mic_width
             + trailing
             + stop_width
@@ -319,6 +326,10 @@ impl Sidebar {
         if let Some((chip, _)) = access {
             controls.push(spacer().width(access_gap));
             controls.push(chip);
+        }
+        if let Some(ring) = context {
+            controls.push(spacer().width(access_gap));
+            controls.push(ring);
         }
         if let Some((button, _)) = submit {
             controls.push(spacer().width(lead));

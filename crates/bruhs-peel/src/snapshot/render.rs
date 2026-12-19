@@ -254,18 +254,27 @@ impl History {
                 .iter()
                 .rposition(|m| Role::parse_lossy(&m.role) == Role::Assistant);
             let mut previous = None;
+            let mut reveals = Vec::new();
             for (index, message) in self.messages.iter().enumerate() {
                 let role = Role::parse_lossy(&message.role);
                 let activity = role == Role::Assistant && message.has_activity(self.visibility);
-                if let Some(before) = previous {
+                if let Some((before, meta)) = previous {
+                    let gap = message_gap(before, role, activity);
                     buffer.push_styled("\n", prose.body);
                     buffer.set_paragraph(Some(Paragraph {
-                        line_height: message_gap(before, role, activity),
+                        line_height: if meta {
+                            gap.saturating_sub(meta::META_HEIGHT + meta::META_BEFORE)
+                                .max(1)
+                        } else {
+                            gap
+                        },
                         ..Paragraph::default()
                     }));
                     buffer.push_styled("\n", prose.body);
                 }
-                previous = Some(role);
+                previous = Some((role, message.has_meta()));
+                let turn_start = buffer.snapshot().utf16_len();
+                self.tail.set(turn_start);
                 let mut wrote = true;
                 if role == Role::Assistant {
                     buffer.set_paragraph(Some(column));
@@ -385,9 +394,16 @@ impl History {
                     buffer.set_paragraph(Some(layout));
                     buffer.push_styled(error, style);
                 }
+                if message.has_meta() {
+                    if wrote {
+                        buffer.push_styled("\n", prose.body);
+                    }
+                    reveals.push(self.append_meta(&mut buffer, &mut actions, index, turn_start));
+                }
             }
             let snapshot = buffer.snapshot();
             let _ = self.actions.set(actions.into());
+            self.reveals.replace(reveals.into());
             if self.messages.last().is_some_and(|m| m.streaming) {
                 let _ = self.stream.set(buffer);
             }

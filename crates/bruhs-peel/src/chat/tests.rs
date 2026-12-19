@@ -7,6 +7,7 @@ mod events;
 mod languages;
 mod mentions;
 mod messaging;
+mod meta;
 mod turns;
 use super::*;
 use peel::{edit, Control, Input, Session, TextSnapshot};
@@ -90,6 +91,13 @@ fn reply(ui: &Session<impl App>) -> TextSnapshot {
         panic!()
     };
     text.clone()
+}
+
+fn shown(ui: &Session<impl App>) -> String {
+    let Control::Document { text, reveals, .. } = &ui.node("reply").unwrap().control else {
+        panic!()
+    };
+    crate::snapshot::prose(text, reveals)
 }
 
 #[test]
@@ -187,7 +195,7 @@ fn sidebar_pin_while_streaming_follows_the_thread_through_completion() {
     ui.poll_local(|| {});
     assert_eq!(order(&ui), [1, 0]);
     assert_eq!(ui.node("threads").unwrap().selected, Some(1));
-    assert!(reply(&ui).text().ends_with("done"));
+    assert!(shown(&ui).ends_with("done"));
     assert!(
         matches!(&ui.node("draft").unwrap().control, Control::Editor { value, .. } if value == "next 🍊")
     );
@@ -230,7 +238,7 @@ fn sidebar_streams_background_threads_independently_and_drops_interrupted_turns(
     first.borrow_mut().send(Event::Text("stale".into()));
     second.borrow_mut().send(Event::Done);
     ui.poll_local(|| {});
-    assert!(reply(&ui).text().ends_with("Stopped"));
+    assert!(shown(&ui).ends_with("Stopped"));
     assert_eq!(ui.node("send").unwrap().control.name(), "Resume");
     assert!(ui.input("send", Input::Activate));
     let third = log.borrow()[2].clone();
@@ -244,7 +252,7 @@ fn sidebar_streams_background_threads_independently_and_drops_interrupted_turns(
         .unwrap()
         .contains("first"));
     assert!(ui.input("threads", Input::Open(1)));
-    assert!(reply(&ui).text().ends_with("🍊"));
+    assert!(shown(&ui).ends_with("🍊"));
     assert!(second.borrow().dropped);
     drop(ui);
     assert!(third.borrow().dropped);
@@ -621,7 +629,7 @@ fn sidebar_navigation_palette_keeps_the_live_turn_and_draft_until_completion() {
     assert_eq!(draft(&ui), "Next 🍊");
     let done = reply(&ui);
     assert_eq!(done.appended_since(&initial), Some(initial.text().len()));
-    assert!(done.text().ends_with("Example\n\nTail continues"));
+    assert!(shown(&ui).ends_with("Example\n\nTail continues"));
 }
 
 #[test]

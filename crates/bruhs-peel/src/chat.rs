@@ -2,6 +2,7 @@
 //! never supply an executable path, project directory or session to a turn.
 use super::{Action, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, Thread};
 mod composer;
+pub(crate) mod context_meter;
 mod dictation;
 mod voice;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
