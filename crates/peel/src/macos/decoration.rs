@@ -51,6 +51,14 @@ enum Shape {
         size: u16,
         gap: f64,
     },
+    Image {
+        index: u32,
+        height: f64,
+        gap: f64,
+        fill: Option<Rgb>,
+        inset: f64,
+        end_inset: f64,
+    },
 }
 
 thread_local! {
@@ -99,6 +107,18 @@ fn encode(layout: &Paragraph) -> Option<String> {
             open,
         } => format!("d,{},{gap},{size},{}", hex(color), u8::from(open)),
         TextDecoration::Icon { svg, size, gap } => format!("i,{},{size},{gap}", icon_index(svg)),
+        TextDecoration::Image {
+            image,
+            height,
+            gap,
+            fill,
+        } => format!(
+            "m,{},{height},{gap},{},{},{}",
+            image.index(),
+            fill.map_or(-1, |c| i64::from(hex(c))),
+            layout.inset,
+            layout.end_inset,
+        ),
     })
 }
 
@@ -154,6 +174,22 @@ fn decode(value: &str) -> Option<Shape> {
             let size = u16::try_from(number()?).ok()?;
             let gap = float(number()?);
             Some(Shape::Icon { index, size, gap })
+        }
+        "m" => {
+            let index = u32::try_from(number()?).ok()?;
+            let height = float(number()?);
+            let gap = float(number()?);
+            let fill = rgb(number()?);
+            let inset = float(number()?);
+            let end_inset = float(number()?);
+            Some(Shape::Image {
+                index,
+                height,
+                gap,
+                fill,
+                inset,
+                end_inset,
+            })
         }
         _ => None,
     }
@@ -417,6 +453,17 @@ impl Geometry<'_> {
                     .unwrap_or(first.origin.y + before + (first.size.height - before) * 0.5);
                 (left, middle - size * 0.5, size, size, 0.)
             }
+            Shape::Image {
+                height,
+                gap,
+                inset,
+                end_inset,
+                ..
+            } => {
+                let left = padding + inset;
+                let top = used.origin.y + used.size.height + gap;
+                (left, top, width - padding - end_inset - left, height, 6.)
+            }
         };
         (w > 0. && h > 0.).then(|| {
             (
@@ -491,6 +538,15 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
         if range.location + range.length < start_line {
             continue;
         }
+        if let Shape::Image { index, fill, .. } = shape {
+            let Some((rect, radius)) = geometry.rect(shape, content(&storage, range)) else {
+                continue;
+            };
+            if intersects(rect, dirty) {
+                draw_image(index, fill, rect, radius);
+            }
+            continue;
+        }
         if let Shape::Icon { index, size, .. } = shape {
             for line in paragraphs(&storage, content(&storage, range)) {
                 let Some((rect, _)) = geometry.rect(shape, line) else {
@@ -515,7 +571,7 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
                 stroke_lucide_chevron(rect, color, open);
                 continue;
             }
-            Shape::Icon { .. } => continue,
+            Shape::Icon { .. } | Shape::Image { .. } => continue,
         };
         color(ink).setFill();
         if radius > 0. {
@@ -578,6 +634,66 @@ fn draw_icon(index: usize, size: u16, rect: NSRect) {
     unsafe {
         image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
             rect,
+            NSRect::default(),
+            objc2_app_kit::NSCompositingOperation::SourceOver,
+            1.,
+            true,
+            None,
+        );
+    }
+}
+
+thread_local! {
+    static PICTURES: std::cell::RefCell<std::collections::HashMap<u32, Option<Retained<objc2_app_kit::NSImage>>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn picture(index: u32) -> Option<Retained<objc2_app_kit::NSImage>> {
+    PICTURES.with_borrow_mut(|pictures| {
+        pictures
+            .entry(index)
+            .or_insert_with(|| {
+                let bytes = crate::DocumentImage::from_index(index)?.bytes()?;
+                let data = objc2_foundation::NSData::with_bytes(&bytes);
+                use objc2::AllocAnyThread;
+                objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data)
+            })
+            .clone()
+    })
+}
+
+fn fitted(image: NSSize, frame: NSRect) -> Option<NSRect> {
+    if image.width <= 0. || image.height <= 0. {
+        return None;
+    }
+    let scale = (frame.size.width / image.width)
+        .min(frame.size.height / image.height)
+        .min(1.);
+    let size = NSSize::new(image.width * scale, image.height * scale);
+    Some(NSRect::new(
+        NSPoint::new(
+            frame.origin.x + (frame.size.width - size.width) * 0.5,
+            frame.origin.y + (frame.size.height - size.height) * 0.5,
+        ),
+        size,
+    ))
+}
+
+fn draw_image(index: u32, fill: Option<Rgb>, rect: NSRect, radius: f64) {
+    if let Some(fill) = fill {
+        color(fill).setFill();
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
+    }
+    let Some(image) = picture(index) else {
+        return;
+    };
+    let Some(target) = fitted(image.size(), rect) else {
+        return;
+    };
+    // SAFETY: Drawing takes place within the text view's flipped context.
+    unsafe {
+        image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
+            target,
             NSRect::default(),
             objc2_app_kit::NSCompositingOperation::SourceOver,
             1.,
@@ -750,5 +866,50 @@ mod tests {
         assert_eq!((size, gap), (14, 11.));
         assert!(ICONS.with_borrow(|icons| std::ptr::eq(icons[index], SVG)));
         assert_eq!(encode(&Paragraph::default()), None);
+    }
+
+    #[test]
+    fn images_round_trip_and_fit_their_box_without_growing() {
+        let image =
+            crate::DocumentImage::new(std::sync::Arc::from(&b"macos-image"[..])).expect("image");
+        let layout = Paragraph {
+            inset: 4,
+            end_inset: 8,
+            decoration: Some(TextDecoration::Image {
+                image,
+                height: 360,
+                gap: 6,
+                fill: Some(Rgb(1, 2, 3)),
+            }),
+            ..Paragraph::default()
+        };
+        assert_eq!(
+            decode(&encode(&layout).unwrap()),
+            Some(Shape::Image {
+                index: image.index(),
+                height: 360.,
+                gap: 6.,
+                fill: Some(Rgb(1, 2, 3)),
+                inset: 4.,
+                end_inset: 8.,
+            })
+        );
+        let frame = NSRect::new(NSPoint::new(10., 20.), NSSize::new(400., 360.));
+        let wide = fitted(NSSize::new(800., 400.), frame).expect("wide");
+        assert_eq!(
+            (
+                wide.origin.x,
+                wide.origin.y,
+                wide.size.width,
+                wide.size.height
+            ),
+            (10., 100., 400., 200.)
+        );
+        let small = fitted(NSSize::new(100., 50.), frame).expect("small");
+        assert_eq!(
+            (small.origin.x, small.size.width, small.size.height),
+            (160., 100., 50.)
+        );
+        assert!(fitted(NSSize::new(0., 10.), frame).is_none());
     }
 }

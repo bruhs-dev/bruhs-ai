@@ -111,7 +111,23 @@ pub enum TextDecoration {
         size: u16,
         gap: u16,
     },
+    /// An image in a box `height` points tall, `gap` points below the
+    /// run's last line, spanning the paragraph from its inset to its end
+    /// inset. The image keeps its aspect ratio, is never enlarged, and is
+    /// centered in the box, which `fill` paints first when set. The
+    /// paragraph's `after` must leave room for the gap and box. It is not
+    /// part of the text, so the run's text names it for copies and
+    /// assistive technology. Hosts that draw no images leave the room empty.
+    Image {
+        image: DocumentImage,
+        height: u16,
+        gap: u16,
+        fill: Option<crate::Rgb>,
+    },
 }
+
+mod image;
+pub use image::DocumentImage;
 
 /// Ranges in the displayed text. The platform coordinates count UTF-16 units.
 #[derive(Clone, PartialEq, Eq)]

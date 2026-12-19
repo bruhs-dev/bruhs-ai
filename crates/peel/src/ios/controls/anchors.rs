@@ -114,6 +114,46 @@ impl Anchors {
                 let (Some(first), Some(last)) = (caret(range.start), caret(end)) else {
                     continue;
                 };
+                if let TextDecoration::Image {
+                    image,
+                    height,
+                    gap,
+                    fill,
+                } = decoration
+                {
+                    let x = 5. + crate::text::least_inset(width - 10., p);
+                    let w = (width - 5. - f64::from(p.end_inset) - x).max(0.);
+                    let h = f64::from(height);
+                    let frame = CGRect::new(
+                        CGPoint::new(x, last.origin.y + last.size.height + f64::from(gap)),
+                        CGSize::new(w, h),
+                    );
+                    if marked == marks.len() {
+                        let mark = UIImageView::new(view.mtm());
+                        mark.setUserInteractionEnabled(false);
+                        view.addSubview(&mark);
+                        marks.push(mark);
+                    }
+                    let mark = &marks[marked];
+                    let picture = picture(image);
+                    let fits = picture.as_ref().is_some_and(|picture| {
+                        // SAFETY: Reading the size of an image this thread decoded.
+                        let size = unsafe { picture.size() };
+                        size.width <= w && size.height <= h
+                    });
+                    mark.setContentMode(if fits {
+                        UIViewContentMode::Center
+                    } else {
+                        UIViewContentMode::ScaleAspectFit
+                    });
+                    mark.setImage(picture.as_deref());
+                    mark.setBackgroundColor(fill.map(super::color).as_deref());
+                    mark.layer().setCornerRadius(6.);
+                    mark.setClipsToBounds(true);
+                    mark.setFrame(frame);
+                    marked += 1;
+                    continue;
+                }
                 if let TextDecoration::Disclosure {
                     color,
                     gap,
@@ -137,6 +177,9 @@ impl Anchors {
                         marks.push(mark);
                     }
                     let mark = &marks[marked];
+                    mark.setContentMode(UIViewContentMode::ScaleAspectFit);
+                    mark.setBackgroundColor(None);
+                    mark.layer().setCornerRadius(0.);
                     let name = if open {
                         "chevron.down"
                     } else {
@@ -190,7 +233,9 @@ impl Anchors {
                             border,
                         )
                     }
-                    TextDecoration::Disclosure { .. } | TextDecoration::Icon { .. } => continue,
+                    TextDecoration::Disclosure { .. }
+                    | TextDecoration::Icon { .. }
+                    | TextDecoration::Image { .. } => continue,
                 };
                 if used == fills.len() {
                     let fill = UIView::new(view.mtm());
@@ -242,6 +287,22 @@ impl Anchors {
             button.setFrame(frame);
         }
     }
+}
+
+fn picture(image: crate::DocumentImage) -> Option<Retained<UIImage>> {
+    thread_local! {
+        static PICTURES: RefCell<std::collections::HashMap<u32, Option<Retained<UIImage>>>> =
+            RefCell::default();
+    }
+    PICTURES.with_borrow_mut(|pictures| {
+        pictures
+            .entry(image.index())
+            .or_insert_with(|| {
+                let bytes = image.bytes()?;
+                UIImage::imageWithData_scale(&objc2_foundation::NSData::with_bytes(&bytes), 1.)
+            })
+            .clone()
+    })
 }
 
 fn text_end(source: &NSString, range: std::ops::Range<usize>) -> usize {

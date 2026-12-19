@@ -61,6 +61,7 @@ pub(super) struct Layout {
     pub(super) inline: bool,
     children: std::collections::HashMap<String, Vec<u64>>,
     pub(super) find: crate::snapshot::Search,
+    pub(super) pictures: crate::snapshot::Pictures,
 }
 
 impl Layout {

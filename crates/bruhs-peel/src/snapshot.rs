@@ -1,5 +1,6 @@
 mod find;
 mod fork;
+mod media;
 mod meta;
 mod phone_transcript;
 mod render;
@@ -20,6 +21,8 @@ use bruhs_models::{
 };
 pub(crate) use find::{FindEvent, Search};
 pub(crate) use fork::ForkContext;
+pub use media::MediaHost;
+pub(crate) use media::{Loaded, Pictures};
 #[cfg(test)]
 pub(crate) use meta::prose;
 pub(crate) use meta::MetaEvent;
@@ -254,6 +257,7 @@ pub(super) struct History {
     copied: Option<usize>,
     tail: std::cell::Cell<usize>,
     starts: std::cell::RefCell<Vec<usize>>,
+    pictured: std::cell::Cell<bool>,
 }
 
 pub(super) fn saved_context(

@@ -323,10 +323,7 @@ impl History {
                             let rendered = message.rendered.get_or_init(|| prose.stream(answer));
                             buffer.push_snapshot(&rendered.snapshot());
                         } else {
-                            prose.append(
-                                &mut buffer,
-                                &bruhs_ui::text::document::parse_markdown(answer),
-                            );
+                            self.append_answer(&mut buffer, &prose, answer, column, note);
                         }
                         started = true;
                     } else if !message.streaming

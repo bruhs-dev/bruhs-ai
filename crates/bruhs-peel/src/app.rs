@@ -30,6 +30,7 @@ impl App for Sidebar {
         self.reconcile_trust(cx);
         self.arm_quota(cx);
         self.resume_cleanup(cx);
+        self.reconcile_pictures(cx);
         if self.live.is_some() {
             cx.focus("draft");
         }
@@ -880,6 +881,7 @@ impl App for Sidebar {
         self.reconcile_trust(cx);
         self.reconcile_secret();
         self.reconcile_unread(cx);
+        self.reconcile_pictures(cx);
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
         }

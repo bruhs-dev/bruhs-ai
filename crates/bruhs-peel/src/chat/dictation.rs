@@ -133,6 +133,7 @@ pub struct DesktopServices {
     pub(crate) task_threads: Option<std::sync::Arc<dyn super::TaskThreadHost>>,
     pub(crate) setup: Option<std::sync::Arc<dyn super::SetupHost>>,
     pub(crate) claude_api_key: bool,
+    pub(crate) media: Option<std::sync::Arc<dyn crate::MediaHost>>,
 }
 
 impl DesktopServices {
@@ -209,6 +210,7 @@ impl DesktopServices {
             task_threads: None,
             setup: None,
             claude_api_key: false,
+            media: None,
         }
     }
 
@@ -372,6 +374,7 @@ impl From<FileStore> for DesktopServices {
             task_threads: None,
             setup: None,
             claude_api_key: false,
+            media: None,
         }
     }
 }
