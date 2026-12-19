@@ -59,19 +59,24 @@ fn check(folder: Option<&std::path::Path>) {
     let cell = bindings
         .viewAtColumn_row_makeIfNecessary(0, 0, true)
         .expect("command row");
-    let labels = cell.subviews().to_vec();
+    let views = cell.subviews().to_vec();
     assert!(
         bindings.rectOfRow(0).size.height > bindings.rectOfRow(1).size.height,
         "missing space for the first shortcut section"
     );
+    let labels = views
+        .iter()
+        .filter(|v| v.downcast_ref::<NSTextField>().is_some())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        views.len(),
+        labels.len() + 1,
+        "shortcut cell holds its labels and the options mark"
+    );
     let titles = labels
         .iter()
-        .map(|v| {
-            v.downcast_ref::<NSTextField>()
-                .expect("shortcut cell holds only labels")
-                .stringValue()
-                .to_string()
-        })
+        .filter_map(|v| v.downcast_ref::<NSTextField>())
+        .map(|field| field.stringValue().to_string())
         .collect::<Vec<_>>();
     assert_eq!(titles, ["Navigation", "Open command palette", "⌘", "K"]);
     let bounds = labels.last().expect("shortcut keycap").frame();
@@ -96,7 +101,9 @@ fn check(folder: Option<&std::path::Path>) {
         let trailing = row
             .subviews()
             .to_vec()
-            .last()
+            .iter()
+            .rev()
+            .find(|v| v.downcast_ref::<NSTextField>().is_some())
             .expect("resized shortcut keycap")
             .frame();
         let width = bindings.visibleRect().size.width;

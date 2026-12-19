@@ -10,8 +10,13 @@ use bruhs_ui::controls::overlay;
 use bruhs_ui::shortcuts::{
     chord_caps, command_group, command_label, condition_label, GROUP_TITLES,
 };
-use peel::{input, CardStyle, Rgb, RowSearch, Shortcut, TextStyle};
-use std::{cell::OnceCell, collections::BTreeMap, sync::Arc};
+use peel::{input, CardStyle, Rgb, RowCommand, RowSearch, Shortcut, TextStyle};
+use std::{
+    cell::OnceCell,
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 pub(super) const LINK: Key = "settings-keyboard";
 pub(super) const TITLE: &str = "Keyboard shortcuts";
@@ -22,9 +27,9 @@ const SHORTCUT_ROW_HEIGHT: u16 = 36;
 const CARD_RULE: u16 = 1;
 const CARD_RADIUS: u16 = 14;
 const CONDITION_CAPTION_HEIGHT: u16 = 18;
-const SECTION_GAP: u16 = 26;
+const SECTION_GAP: u16 = 25;
 const SECTION_TITLE_LINE: u16 = 20;
-const SECTION_TITLE_GAP: u16 = 5;
+const SECTION_TITLE_GAP: u16 = 6;
 const LABEL_LINE: u16 = 16;
 const SECTION_TITLE_HEIGHT: u16 = SECTION_GAP + SECTION_TITLE_LINE + SECTION_TITLE_GAP;
 const SECTION_TITLE_INSET: u16 = 14;
@@ -32,19 +37,33 @@ const ROW_LEADING_INSET: u16 = 11;
 const ROW_TRAILING_INSET: u16 = 15;
 const OPTIONS_WIDTH: u16 = 24;
 const OPTIONS_GAP: u16 = 13;
-const OPTIONS_DOT: u16 = 2;
-const OPTIONS_DOT_GAP: u16 = 3;
+const OPTIONS_ICON: u16 = 16;
 const KEYCAP_TOP: u16 = 6;
 const TOOLBAR_HEIGHT: u16 = 32;
 const OR_TOP_INSET: u16 = 4;
 const CAPTION_CHAR_WIDTH: u16 = 8;
 const CAPTION_TEXT: u16 = 12;
 const CAPTION_DROP: u16 = 2;
+const CAPTION_OVERHANG: u16 = 4;
+const MENU_ADD: Key = "keyboard-menu-add";
+const MENU_RESET: [(Key, &str); 4] = [
+    ("keyboard-menu-reset-1", "Reset the first shortcut"),
+    ("keyboard-menu-reset-2", "Reset the second shortcut"),
+    ("keyboard-menu-reset-3", "Reset the third shortcut"),
+    ("keyboard-menu-reset-4", "Reset the fourth shortcut"),
+];
+const MENU_REMOVE: [(Key, &str); 4] = [
+    ("keyboard-menu-remove-1", "Remove the first shortcut"),
+    ("keyboard-menu-remove-2", "Remove the second shortcut"),
+    ("keyboard-menu-remove-3", "Remove the third shortcut"),
+    ("keyboard-menu-remove-4", "Remove the fourth shortcut"),
+];
 const UNSET: &str = "Set shortcut";
 const OR_SEPARATOR_WIDTH: u16 = 29;
 const FILE: Key = "keyboard-file";
-const FILE_OPEN: Key = "keyboard-file-open";
-const FILE_SAVE: Key = "keyboard-file-save";
+const FILE_SYNC: Key = "keyboard-file-sync";
+const FILE_POLL: Key = "keyboard-file-poll";
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const FILE_LABEL: &str = "Open keybindings.json";
 const FIELD_HEIGHT: u16 = 32;
 const TOOL_GAP: u16 = 8;
@@ -54,13 +73,41 @@ const CARD_MARGIN: u16 = 20;
 const WIDE_CARDS: bool = cfg!(target_os = "macos");
 pub(super) const COMMAND_BASE: u64 = 100;
 
-/// The desktop's `keybindings.json`. Calls run on a worker thread.
+/// Rules read from `keybindings.json` after an edit outside the app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeymapChange {
+    pub rules: Vec<Keybinding>,
+    /// When the file was written. The later of this write and the last
+    /// in-app edit wins.
+    pub modified: SystemTime,
+}
+
+/// The desktop's `keybindings.json`. Calls run on a worker thread, one at
+/// a time. A returned change has been read but not adopted: the app
+/// adopts it only when no in-app edit is newer, and otherwise writes its
+/// own rules over it with the next save.
 pub trait KeymapFile: Send + Sync {
     /// Open the file with the system, writing `rules` first when there is
-    /// no file. Returns the file's rules when it was edited outside the app.
-    fn open(&self, rules: &[Keybinding]) -> Result<Option<Vec<Keybinding>>, String>;
-    /// Write an in-app edit to a file in use that is unchanged on disk.
-    fn save(&self, rules: &[Keybinding]) -> Result<(), String>;
+    /// no file or it is unchanged on disk. Returns the file's rules when it
+    /// was edited outside the app.
+    fn open(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String>;
+    /// Write an in-app edit to a file in use. Returns the file's rules
+    /// instead when it was edited outside the app since the last read.
+    fn save(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String>;
+    /// Returns the file's rules when it changed on disk since the last read
+    /// or write.
+    fn reload(&self) -> Result<Option<KeymapChange>, String>;
+}
+
+#[derive(Default)]
+pub(crate) struct KeymapSync {
+    busy: bool,
+    again: bool,
+    open: bool,
+    dirty: bool,
+    edits: u64,
+    edited: Option<SystemTime>,
+    error: Option<String>,
 }
 
 pub(crate) struct Shortcuts {
@@ -216,32 +263,19 @@ fn row_height(item: &Item) -> u16 {
         }
 }
 
-fn options_dots(color: Rgb) -> View<()> {
-    let dot = || {
-        spacer()
-            .width(OPTIONS_DOT)
-            .height(OPTIONS_DOT)
-            .background(color)
-            .corner_radius(OPTIONS_DOT / 2)
-    };
-    let gap = || spacer().width(OPTIONS_DOT_GAP);
-    let inset = (OPTIONS_WIDTH - 3 * OPTIONS_DOT - 2 * OPTIONS_DOT_GAP) / 2;
-    column([
-        spacer().height((24 - OPTIONS_DOT) / 2),
-        row([
-            spacer().width(inset),
-            dot(),
-            gap(),
-            dot(),
-            gap(),
-            dot(),
-            spacer(),
-        ])
-        .gap(0)
-        .height(OPTIONS_DOT),
-    ])
-    .gap(0)
-    .height(24)
+fn options_mark(color: Rgb, theme: peel::Theme) -> View<()> {
+    label("keyboard-options", "")
+        .control_style(ControlStyle {
+            svg: Some(appearance::icon(icons::ELLIPSIS, "").bytes),
+            svg_size: Some(OPTIONS_ICON),
+            text: TextStyle {
+                foreground: Some(color),
+                ..theme.body
+            },
+            ..Default::default()
+        })
+        .width(OPTIONS_WIDTH)
+        .height(OPTIONS_WIDTH)
 }
 
 pub(super) fn section_cards() -> CardStyle {
@@ -276,6 +310,7 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
         .map(|rule| rule.command.as_str());
     let mut keys = Vec::new();
     let mut widths = Vec::new();
+    let mut overhang = 0;
     for (n, rule) in rules
         .iter()
         .filter(|rule| Some(rule.command.as_str()) == command)
@@ -287,12 +322,18 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
                 centered: true,
                 ..Default::default()
             });
+            let width = OR_SEPARATOR_WIDTH - overhang;
             keys.push(
-                column([spacer().height(OR_TOP_INSET), or.height(24 - OR_TOP_INSET)])
-                    .gap(0)
-                    .width(OR_SEPARATOR_WIDTH),
+                row([
+                    column([spacer().height(OR_TOP_INSET), or.height(24 - OR_TOP_INSET)])
+                        .gap(0)
+                        .width(width - overhang),
+                    spacer(),
+                ])
+                .gap(0)
+                .width(width),
             );
-            widths.push(OR_SEPARATOR_WIDTH);
+            widths.push(width);
         }
         let (group, group_width) = match caps(&rule.key) {
             Some((caps, _)) => {
@@ -337,7 +378,8 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
             let scope_width = scope.map_or(0, |s| {
                 u16::try_from(s.chars().count()).unwrap_or(48) * CAPTION_CHAR_WIDTH + 4
             });
-            let w = group_width.max(scope_width);
+            overhang = if scope.is_some() { CAPTION_OVERHANG } else { 0 };
+            let w = group_width.max(scope_width) + overhang;
             let under = match scope {
                 Some(scope) => label("keyboard-when", scope).control_style(ControlStyle {
                     text: caption,
@@ -348,7 +390,9 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
             };
             keys.push(
                 column([
-                    row([spacer(), group]).height(24),
+                    row([spacer(), group, spacer().width(overhang)])
+                        .gap(0)
+                        .height(24),
                     spacer().height(CAPTION_DROP),
                     under.height(CONDITION_CAPTION_HEIGHT - CAPTION_DROP),
                 ])
@@ -357,6 +401,7 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
             );
             w
         } else {
+            overhang = 0;
             keys.push(group);
             group_width
         });
@@ -364,7 +409,7 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
     let width = widths.iter().sum::<u16>();
     let height = line_height(item);
     let title_top = (height - LABEL_LINE) / 2;
-    let options = options_dots(Rgb::from_hex(appearance::prose().palette.text[3]));
+    let options = options_mark(Rgb::from_hex(appearance::prose().palette.text[3]), theme);
     let line = row([
         spacer().width(ROW_LEADING_INSET),
         column([
@@ -383,7 +428,7 @@ fn command_shortcuts_cell(item: &Item, theme: peel::Theme, rules: &[Keybinding])
         ])
         .gap(0)
         .width(width),
-        spacer().width(OPTIONS_GAP),
+        spacer().width(OPTIONS_GAP - overhang),
         column([spacer().height((height - 24) / 2), options])
             .gap(0)
             .width(OPTIONS_WIDTH),
@@ -448,9 +493,14 @@ pub(crate) enum Edit {
     Cancel,
     Reset,
     Remove,
+    Menu(u64, Key),
     OpenFile,
-    FileOpened(Result<Option<Vec<Keybinding>>, String>),
-    FileSaved(Result<(), String>),
+    Poll,
+    Synced {
+        edits: u64,
+        wrote: bool,
+        result: Result<Option<KeymapChange>, String>,
+    },
 }
 
 fn change(edit: Edit) -> Action {
@@ -475,7 +525,38 @@ impl Command {
             .unwrap_or(self.index)
     }
 
-    fn row(&self, rules: &[Keybinding]) -> Item {
+    fn commands(&self, rules: &[Keybinding], defaults: &[Keybinding]) -> Vec<RowCommand> {
+        let unassigned = self.indices.len() == 1 && rules[self.index].key.is_empty();
+        let mut commands = Vec::new();
+        if !unassigned {
+            commands.push(RowCommand {
+                key: MENU_ADD,
+                label: "Add another shortcut",
+            });
+        }
+        let mut originals = defaults
+            .iter()
+            .filter(|r| r.command == rules[self.index].command);
+        let single = self.indices.len() == 1;
+        for (n, &index) in self.indices.iter().enumerate().take(MENU_RESET.len()) {
+            let rule = &rules[index];
+            if originals.next().is_some_and(|default| default != rule) {
+                commands.push(RowCommand {
+                    key: MENU_RESET[n].0,
+                    label: if single { "Reset" } else { MENU_RESET[n].1 },
+                });
+            }
+            if !unassigned {
+                commands.push(RowCommand {
+                    key: MENU_REMOVE[n].0,
+                    label: if single { "Remove" } else { MENU_REMOVE[n].1 },
+                });
+            }
+        }
+        commands
+    }
+
+    fn row(&self, rules: &[Keybinding], defaults: &[Keybinding]) -> Item {
         let mut scopes = Vec::new();
         let keys = self
             .indices
@@ -497,7 +578,9 @@ impl Command {
             })
             .collect::<Vec<_>>()
             .join(" or ");
-        let item = Item::new(self.index as u64, self.title.as_str()).trailing(keys);
+        let item = Item::new(self.index as u64, self.title.as_str())
+            .trailing(keys)
+            .context_menu(self.commands(rules, defaults));
         if scopes.is_empty() {
             item
         } else {
@@ -661,7 +744,6 @@ pub(super) struct Keyboard {
     rules: Arc<Vec<Keybinding>>,
     choosing: bool,
     draft: Option<Draft>,
-    file_error: Option<String>,
 }
 
 impl Keyboard {
@@ -670,11 +752,12 @@ impl Keyboard {
         if choosing {
             commands.sort_by_key(|cmd| &cmd.title);
         }
+        let defaults = default_keybindings();
         let rows = Rows::new(commands.iter().map(|cmd| {
             if choosing {
                 Item::new(cmd.index as u64, cmd.title.as_str())
             } else {
-                cmd.row(&bindings.rules)
+                cmd.row(&bindings.rules, &defaults)
             }
         }))
         .expect("distinct keyboard rows");
@@ -693,6 +776,7 @@ impl Keyboard {
                 }
             })
             .with_cards(section_cards())
+            .with_menu_mark(ROW_TRAILING_INSET, OPTIONS_WIDTH)
         };
         let mut commands = commands.into_iter();
         let mut list = rows.searchable(normalize_search, |_| {
@@ -707,7 +791,6 @@ impl Keyboard {
             rules: bindings.rules.clone(),
             choosing,
             draft: None,
-            file_error: None,
         };
         page.title_first_row_of_each_group();
         page
@@ -784,35 +867,126 @@ impl Sidebar {
         self.dock.keyboard = Some(keyboard);
     }
 
-    pub(super) fn keyboard_event(&mut self, edit: Edit, cx: &mut Context<Action>) {
-        let edit = match edit {
-            Edit::OpenFile => {
-                if let Some(file) = self.dock.keymap.clone() {
-                    let rules = self.keybindings.rules.clone();
-                    cx.latest(FILE_OPEN, move || {
-                        change(Edit::FileOpened(file.open(&rules)))
-                    });
-                }
-                return;
+    pub(crate) fn watch_keymap(&mut self, cx: &mut Context<Action>) {
+        if self.dock.keymap.is_some() {
+            cx.after(FILE_POLL, POLL_INTERVAL, change(Edit::Poll));
+        }
+    }
+
+    fn sync_keymap(&mut self, cx: &mut Context<Action>) {
+        let Some(file) = self.dock.keymap.clone() else {
+            return;
+        };
+        let sync = &mut self.dock.keymap_sync;
+        if sync.busy {
+            sync.again = true;
+            return;
+        }
+        let open = std::mem::take(&mut sync.open);
+        let wrote = open || sync.dirty;
+        let edits = sync.edits;
+        let rules = self.keybindings.rules.clone();
+        sync.busy = cx.submit(FILE_SYNC, move || {
+            let result = if open {
+                file.open(&rules)
+            } else if wrote {
+                file.save(&rules)
+            } else {
+                file.reload()
+            };
+            change(Edit::Synced {
+                edits,
+                wrote,
+                result,
+            })
+        });
+        if !sync.busy {
+            sync.again = true;
+        }
+    }
+
+    fn keymap_synced(
+        &mut self,
+        edits: u64,
+        wrote: bool,
+        result: Result<Option<KeymapChange>, String>,
+        cx: &mut Context<Action>,
+    ) {
+        let sync = &mut self.dock.keymap_sync;
+        sync.busy = false;
+        let current = sync.edits == edits;
+        match result {
+            Err(error) => sync.error = Some(error),
+            Ok(None) => {
+                sync.error = None;
+                sync.dirty &= !(wrote && current);
             }
-            Edit::FileOpened(Ok(Some(rules))) => {
+            Ok(Some(disk)) if disk.rules == *self.keybindings.rules => {
+                sync.error = None;
+                sync.dirty &= !current;
+            }
+            Ok(Some(disk)) if sync.edited.is_some_and(|edited| edited > disk.modified) => {
+                sync.error = None;
+                sync.dirty = true;
+                sync.again = true;
+            }
+            Ok(Some(disk)) => {
+                sync.error = None;
+                sync.dirty = false;
                 let removed = (0..self.keybindings.rules.len()).rev();
-                self.keybindings = Shortcuts::custom(rules);
+                self.keybindings = Shortcuts::custom(disk.rules);
                 if let Some(page) = &mut self.dock.keyboard {
-                    let query = std::mem::take(&mut page.query);
+                    let editing = page.draft.is_some() || page.choosing;
+                    let query = if page.choosing {
+                        String::new()
+                    } else {
+                        std::mem::take(&mut page.query)
+                    };
                     *page = Keyboard::new(&self.keybindings, query, false);
+                    if editing {
+                        cx.focus(if page.rows().items().is_empty() {
+                            FILTER
+                        } else {
+                            LIST
+                        });
+                    }
                 }
                 self.shortcuts_saved(removed, false, cx);
+            }
+        }
+        if std::mem::take(&mut self.dock.keymap_sync.again) {
+            self.sync_keymap(cx);
+        }
+    }
+
+    pub(super) fn keyboard_event(&mut self, edit: Edit, cx: &mut Context<Action>) {
+        match edit {
+            Edit::OpenFile => {
+                self.dock.keymap_sync.open = true;
+                self.sync_keymap(cx);
                 return;
             }
-            Edit::FileOpened(result) => Edit::FileSaved(result.map(|_| ())),
-            edit => edit,
-        };
+            Edit::Poll => {
+                self.sync_keymap(cx);
+                self.watch_keymap(cx);
+                return;
+            }
+            Edit::Synced {
+                edits,
+                wrote,
+                result,
+            } => {
+                self.keymap_synced(edits, wrote, result, cx);
+                return;
+            }
+            _ => {}
+        }
         let Some(page) = &mut self.dock.keyboard else {
             return;
         };
         let rules = &self.keybindings.rules;
         let mut replacement = None;
+        let mut follow = None;
         match edit {
             Edit::Filter(query) if page.draft.is_none() => {
                 page.filter(&query);
@@ -836,7 +1010,34 @@ impl Sidebar {
                 page.draft = Some(Draft::new(index, rules, page.choosing));
                 cx.focus(RECORD);
             }
-            Edit::FileSaved(result) => page.file_error = result.err(),
+            Edit::Menu(id, command) if page.draft.is_none() && !page.choosing => {
+                let Some(cmd) = self
+                    .keybindings
+                    .commands()
+                    .iter()
+                    .find(|cmd| cmd.index as u64 == id)
+                else {
+                    return;
+                };
+                let pick = |menu: &[(Key, &str)]| {
+                    menu.iter()
+                        .position(|(key, _)| *key == command)
+                        .and_then(|n| cmd.indices.get(n).copied())
+                };
+                let (index, edit) = if command == MENU_ADD {
+                    page.draft = Some(Draft::new(cmd.index, rules, true));
+                    cx.focus(RECORD);
+                    return;
+                } else if let Some(index) = pick(&MENU_RESET) {
+                    (index, Edit::Reset)
+                } else if let Some(index) = pick(&MENU_REMOVE) {
+                    (index, Edit::Remove)
+                } else {
+                    return;
+                };
+                page.draft = Some(Draft::new(index, rules, false));
+                follow = Some(edit);
+            }
             Edit::Cancel => {
                 if let Some(draft) = page.draft.take() {
                     cx.select(
@@ -939,6 +1140,14 @@ impl Sidebar {
             });
             self.shortcuts_saved(removed, true, cx);
         }
+        if let Some(edit) = follow {
+            self.keyboard_event(edit, cx);
+            if let Some(page) = &mut self.dock.keyboard {
+                if page.draft.take().is_some() {
+                    cx.focus(LIST);
+                }
+            }
+        }
     }
 
     pub(super) fn shortcuts_saved(
@@ -951,15 +1160,16 @@ impl Sidebar {
             copy.save_shortcuts(self.keybindings.rules.clone(), removed, cx);
         }
         self.schedule_checkpoint(cx, false);
-        if let Some(keymap) = self.dock.keymap.clone().filter(|_| file) {
-            let rules = self.keybindings.rules.clone();
-            cx.latest(FILE_SAVE, move || {
-                change(Edit::FileSaved(keymap.save(&rules)))
-            });
+        if file && self.dock.keymap.is_some() {
+            let sync = &mut self.dock.keymap_sync;
+            sync.dirty = true;
+            sync.edits += 1;
+            sync.edited = Some(SystemTime::now());
+            self.sync_keymap(cx);
         }
     }
 
-    pub(super) fn keyboard_page(&self, height: f64, inset: u16) -> View<Action> {
+    pub(super) fn keyboard_page(&self, height: f64, inset: u16, top: u16) -> View<Action> {
         let page = self.dock.keyboard.as_ref().expect("open keyboard settings");
         let rules = &self.keybindings.rules;
         if let Some(draft) = &page.draft {
@@ -1034,7 +1244,11 @@ impl Sidebar {
                     .height(34),
                 );
             }
-            return centered(column(content).gap(8), inset);
+            return column([
+                spacer().height(top),
+                centered(column(content).gap(8), inset),
+            ])
+            .gap(0);
         }
         let mut field = input(
             FILTER,
@@ -1051,12 +1265,17 @@ impl Sidebar {
             field = field.on_cancel(change(Edit::Filter(String::new())));
         }
         let rows = page.rows();
-        let list = if rows.items().is_empty() {
+        let empty = rows.items().is_empty();
+        let header = WIDE_CARDS && !page.choosing;
+        let list = if empty && !header {
             label("keyboard-empty", "No matching commands")
         } else {
-            field = field.navigates(LIST);
+            if !empty {
+                field = field.navigates(LIST);
+            }
             let list = list_box(LIST, TITLE, rows.clone(), |key| change(Edit::Select(key)))
-                .wrap_navigation();
+                .wrap_navigation()
+                .on_context_menu(|id, command| change(Edit::Menu(id, command)));
             if page.query.is_empty() && !page.choosing {
                 list.without_default_selection()
             } else {
@@ -1111,7 +1330,7 @@ impl Sidebar {
             .height(TOOLBAR_HEIGHT);
         let mut parts = vec![toolbar];
         let mut above = TOOLBAR_HEIGHT;
-        if let Some(error) = &page.file_error {
+        if let Some(error) = &self.dock.keymap_sync.error {
             above += TOOL_GAP + LABEL_LINE;
             parts.push(
                 label("keyboard-file-error", error.as_str())
@@ -1122,23 +1341,34 @@ impl Sidebar {
                     .height(LABEL_LINE),
             );
         }
-        let sectioned = !page.choosing && !rows.items().is_empty();
-        if !(sectioned && WIDE_CARDS) {
+        if !header {
             parts.push(list);
-            let gap = if sectioned && page.file_error.is_none() {
+            let gap = if !page.choosing && !empty && self.dock.keymap_sync.error.is_none() {
                 0
             } else {
                 TOOL_GAP
             };
-            return centered(column(parts).gap(gap), inset);
+            return column([
+                spacer().height(top),
+                centered(column(parts).gap(gap), inset),
+            ])
+            .gap(0);
         }
-        let room = (height - f64::from(above)).max(1.) - 1.;
-        let list = row([list.height(room.to_u16_saturating())]).center_items();
-        column([
+        if empty {
+            above += TOOL_GAP + LABEL_LINE;
+            parts.push(label("keyboard-empty", "No matching commands").height(LABEL_LINE));
+        }
+        let lead = top + above;
+        let header = column([
+            spacer().height(top),
             centered(column(parts).gap(TOOL_GAP), inset).height(above),
-            list,
         ])
-        .gap(0)
+        .gap(0);
+        let room = (height - 1.).max(f64::from(lead) + 1.);
+        row([list
+            .height(room.to_u16_saturating())
+            .scroll_header(header, lead)])
+        .center_items()
     }
 }
 #[cfg(test)]
@@ -1163,24 +1393,37 @@ mod tests {
 
     #[derive(Default)]
     struct Disk {
-        edited: std::sync::Mutex<Option<Vec<Keybinding>>>,
+        outside: std::sync::Mutex<Option<KeymapChange>>,
         saved: std::sync::Mutex<Vec<Vec<Keybinding>>>,
         opened: std::sync::Mutex<Vec<usize>>,
         broken: bool,
     }
 
+    impl Disk {
+        fn edit(&self, rules: Vec<Keybinding>, modified: SystemTime) {
+            *self.outside.lock().unwrap() = Some(KeymapChange { rules, modified });
+        }
+    }
+
     impl KeymapFile for Disk {
-        fn open(&self, rules: &[Keybinding]) -> Result<Option<Vec<Keybinding>>, String> {
+        fn open(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String> {
             if self.broken {
                 return Err("Couldn’t open keybindings.json.".into());
             }
             self.opened.lock().unwrap().push(rules.len());
-            Ok(self.edited.lock().unwrap().take())
+            Ok(self.outside.lock().unwrap().take())
         }
 
-        fn save(&self, rules: &[Keybinding]) -> Result<(), String> {
+        fn save(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String> {
+            if let Some(change) = self.outside.lock().unwrap().take() {
+                return Ok(Some(change));
+            }
             self.saved.lock().unwrap().push(rules.to_vec());
-            Ok(())
+            Ok(None)
+        }
+
+        fn reload(&self) -> Result<Option<KeymapChange>, String> {
+            Ok(self.outside.lock().unwrap().take())
         }
     }
 
@@ -1195,11 +1438,29 @@ mod tests {
     }
 
     fn settle(ui: &mut Session<Sidebar>) {
-        for request in ui.take_requests() {
-            if request.delay().is_none() {
+        loop {
+            let ready: Vec<_> = ui
+                .take_requests()
+                .into_iter()
+                .filter(|request| request.delay().is_none())
+                .collect();
+            if ready.is_empty() {
+                return;
+            }
+            for request in ready {
                 assert!(ui.complete(request.run().unwrap()));
             }
         }
+    }
+
+    fn without(command: &str) -> Vec<Keybinding> {
+        let mut rules = default_keybindings();
+        rules.retain(|rule| rule.command != command);
+        rules
+    }
+
+    fn later() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(60)
     }
 
     #[test]
@@ -1214,9 +1475,8 @@ mod tests {
         settle(&mut ui);
         assert_eq!(*disk.opened.lock().unwrap(), [count]);
         assert!(ui.model().keybindings.saved().is_none());
-        let mut edited = default_keybindings();
-        edited.retain(|rule| rule.command != "thread.pin");
-        *disk.edited.lock().unwrap() = Some(edited.clone());
+        let edited = without("thread.pin");
+        disk.edit(edited.clone(), SystemTime::now());
         assert!(ui.input(FILE, Input::Activate));
         settle(&mut ui);
         assert_eq!(ui.model().keybindings.saved().as_deref(), Some(&edited));
@@ -1232,6 +1492,91 @@ mod tests {
         assert_eq!(saved.len(), 1, "an in-app edit keeps the file in step");
         assert_eq!(Some(&saved[0]), ui.model().keybindings.saved().as_deref());
         assert_ne!(saved[0], edited);
+    }
+
+    #[test]
+    fn keybindings_file_is_polled_and_outside_edits_load_without_the_button() {
+        let timers = |ui: &mut Session<Sidebar>| {
+            ui.take_requests()
+                .iter()
+                .filter(|request| request.delay() == Some(POLL_INTERVAL))
+                .count()
+        };
+        let mut plain = Session::new(Sidebar::fixture(), 1100., 720.);
+        let unwatched = timers(&mut plain);
+        let disk = Arc::new(Disk::default());
+        let mut model = Sidebar::fixture();
+        model.dock.keymap = Some(disk.clone());
+        let mut ui = Session::new(model, 1100., 720.);
+        assert_eq!(timers(&mut ui), unwatched + 1, "the file is watched");
+        let edited = without("thread.pin");
+        disk.edit(edited.clone(), later());
+        ui.dispatch(change(Edit::Poll));
+        let requests = ui.take_requests();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| request.delay() == Some(POLL_INTERVAL))
+                .count(),
+            1,
+            "each poll arms the next"
+        );
+        for request in requests {
+            if request.delay().is_none() {
+                assert!(ui.complete(request.run().unwrap()));
+            }
+        }
+        settle(&mut ui);
+        assert_eq!(ui.model().keybindings.saved().as_deref(), Some(&edited));
+        assert!(
+            disk.opened.lock().unwrap().is_empty(),
+            "polling never opens"
+        );
+        assert!(
+            disk.saved.lock().unwrap().is_empty(),
+            "loading never writes"
+        );
+        ui.dispatch(change(Edit::Poll));
+        settle(&mut ui);
+        assert_eq!(ui.model().keybindings.saved().as_deref(), Some(&edited));
+    }
+
+    #[test]
+    fn keybindings_file_never_replaces_a_newer_in_app_edit() {
+        let disk = Arc::new(Disk::default());
+        let mut ui = with_disk(disk.clone());
+        let before = SystemTime::now() - Duration::from_secs(60);
+        ui.dispatch(change(Edit::Poll));
+        let reload: Vec<_> = ui
+            .take_requests()
+            .into_iter()
+            .filter(|request| request.delay().is_none())
+            .collect();
+        assert_eq!(reload.len(), 1, "one file job at a time");
+        find(&mut ui, "Toggle sidebar");
+        assert!(ui.input("keyboard-remove", Input::Activate));
+        let mine = ui.model().keybindings.rules.as_ref().clone();
+        disk.edit(without("thread.pin"), before);
+        for request in reload {
+            assert!(ui.complete(request.run().unwrap()));
+        }
+        assert_eq!(*ui.model().keybindings.rules, mine, "the older file waits");
+        settle(&mut ui);
+        assert_eq!(*ui.model().keybindings.rules, mine);
+        assert_eq!(*disk.saved.lock().unwrap(), std::slice::from_ref(&mine));
+        find(&mut ui, "Pin thread");
+        assert!(ui.input("keyboard-remove", Input::Activate));
+        let second = ui.model().keybindings.rules.as_ref().clone();
+        disk.edit(without("chat.new"), before);
+        settle(&mut ui);
+        assert_eq!(*ui.model().keybindings.rules, second);
+        assert_eq!(disk.saved.lock().unwrap().last(), Some(&second));
+        let newer = without("thread.pin");
+        disk.edit(newer.clone(), later());
+        ui.dispatch(change(Edit::Poll));
+        settle(&mut ui);
+        assert_eq!(*ui.model().keybindings.rules, newer, "a later file wins");
+        assert_eq!(disk.saved.lock().unwrap().len(), 2);
     }
 
     #[test]
@@ -1251,6 +1596,104 @@ mod tests {
             ui.node(FILE).unwrap().control.accessibility_label(),
             Some(FILE_LABEL)
         );
+    }
+
+    #[test]
+    fn keyboard_toolbar_scrolls_with_the_shortcuts_and_keeps_keyboard_order() {
+        let mut ui = page();
+        let order = |ui: &Session<Sidebar>, key: &str| {
+            ui.nodes().iter().position(|node| node.key == key).unwrap()
+        };
+        for key in [FILTER, "keyboard-new", FILE] {
+            assert!(
+                order(&ui, key) < order(&ui, LIST),
+                "{key} precedes the rows"
+            );
+            let node = ui.node(key).unwrap();
+            assert_eq!(node.header_of, WIDE_CARDS.then_some(LIST), "{key}");
+            let list = ui.node(LIST).unwrap().bounds;
+            let rows = |ui: &Session<Sidebar>| {
+                let peel::Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+                    panic!("shortcut rows")
+                };
+                rows.clone()
+            };
+            if WIDE_CARDS {
+                let band = f64::from(rows(&ui).header_height_at(0) - SECTION_TITLE_HEIGHT);
+                assert!(
+                    node.bounds.y >= list.y && node.bounds.y + node.bounds.height <= list.y + band
+                );
+            }
+        }
+        assert!(ui.input(FILTER, Input::Edit("no command has this name".into())));
+        assert!(ui.node("keyboard-empty").is_some());
+        assert_eq!(
+            ui.node(FILTER).unwrap().header_of,
+            WIDE_CARDS.then_some(LIST),
+            "typing that empties the list keeps the field in place"
+        );
+        assert!(ui.input(FILTER, Input::Edit(String::new())));
+        assert!(ui.input("keyboard-new", Input::Activate));
+        assert_eq!(
+            ui.node(FILTER).unwrap().header_of,
+            None,
+            "the chooser has plain rows"
+        );
+    }
+
+    #[test]
+    fn keyboard_row_menu_adds_resets_and_removes_each_shortcut() {
+        let mut ui = page();
+        let item = |ui: &Session<Sidebar>, title: &str| {
+            let peel::Control::List { rows, .. } = &ui.node(LIST).unwrap().control else {
+                panic!("shortcut rows")
+            };
+            rows.items()
+                .iter()
+                .find(|item| item.label.as_ref() == title)
+                .cloned()
+                .unwrap()
+        };
+        let labels = |item: &Item| {
+            item.commands
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|c| c.label)
+                .collect::<Vec<_>>()
+        };
+        let close = item(&ui, "Close right panel");
+        assert_eq!(
+            labels(&close),
+            [
+                "Add another shortcut",
+                "Remove the first shortcut",
+                "Remove the second shortcut"
+            ]
+        );
+        assert!(ui.input(LIST, Input::ContextMenu(close.id, MENU_REMOVE[1].0)));
+        assert_eq!(ui.take_focus(), Some(LIST));
+        let close = item(&ui, "Close right panel");
+        assert_eq!(labels(&close), ["Add another shortcut", "Remove"]);
+        assert!(!close.trailing.as_deref().unwrap().contains(" or "));
+        let pin = item(&ui, "Pin thread");
+        assert!(ui.input(LIST, Input::ContextMenu(pin.id, "keyboard-menu-remove-1")));
+        let pin = item(&ui, "Pin thread");
+        assert_eq!(pin.trailing.as_deref(), Some(UNSET));
+        assert_eq!(
+            labels(&pin),
+            ["Reset"],
+            "an unassigned command can only be reset"
+        );
+        assert!(ui.input(LIST, Input::ContextMenu(pin.id, MENU_RESET[0].0)));
+        assert_ne!(item(&ui, "Pin thread").trailing.as_deref(), Some(UNSET));
+        assert!(ui.input(LIST, Input::ContextMenu(pin.id, MENU_ADD)));
+        assert_eq!(ui.take_focus(), Some(RECORD));
+        assert_eq!(
+            ui.node("keyboard-title").unwrap().control.name(),
+            "Pin thread"
+        );
+        assert!(ui.node("keyboard-remove").is_none(), "a new shortcut");
     }
 
     #[test]
@@ -1308,7 +1751,8 @@ mod tests {
             "shortcut section headings missing"
         );
         assert!(full.cell_height_at(0) > full.cell_height_at(1));
-        assert_eq!(full.header_height_at(0), SECTION_TITLE_HEIGHT);
+        let lead = full.header_height_at(0) - SECTION_TITLE_HEIGHT;
+        assert_eq!(lead > 0, WIDE_CARDS, "the toolbar scrolls with the rows");
         assert_eq!(full.header_height_at(1), 0);
         let edges = |r: &Rows| {
             (0..r.items().len())

@@ -1915,6 +1915,17 @@ mod mac {
             .expect("keyboard commands");
         assert!(bindings.numberOfRows() > 0);
         save("keyboard");
+        let toolbar = control(&window, "keyboard-search");
+        let top = |view: &NSView| view.convertRect_toView(view.bounds(), None).origin.y;
+        let resting = top(&toolbar);
+        bindings.scrollRowToVisible(bindings.numberOfRows() - 1);
+        assert!(
+            top(&toolbar) > resting + 100.,
+            "the shortcut toolbar scrolls with the rows"
+        );
+        save("keyboard-scrolled");
+        bindings.scrollRowToVisible(0);
+        assert_eq!(top(&toolbar), resting, "the first row reveals the toolbar");
         for page in ["notifications", "voice", "providers"] {
             let key = format!("settings-{page}");
             if find_control(&window, &key).is_some() {

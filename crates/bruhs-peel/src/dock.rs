@@ -72,6 +72,7 @@ pub(super) struct Dock {
     pub(crate) runtimes: settings::providers::Runtimes,
     pub(crate) about: Option<settings::About>,
     pub(crate) keymap: Option<std::sync::Arc<dyn keyboard::KeymapFile>>,
+    keymap_sync: keyboard::KeymapSync,
     settings: settings::Settings,
     keyboard: Option<keyboard::Keyboard>,
     pub(crate) voice: settings::voice::Voice,

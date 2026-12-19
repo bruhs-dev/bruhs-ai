@@ -5,7 +5,7 @@ mod dictation;
 mod voice;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
 pub use crate::dock::inbox::{CalendarUpdates, InboxData, InboxRequest, InboxService};
-pub use crate::dock::keyboard::KeymapFile;
+pub use crate::dock::keyboard::{KeymapChange, KeymapFile};
 pub use crate::dock::settings::diagnostics::{Process, Resources};
 pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeState};
 pub use crate::dock::settings::{About, Component};

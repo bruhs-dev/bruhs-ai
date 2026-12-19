@@ -961,12 +961,8 @@ impl Sidebar {
                 (width - 2. - f64::from(rail) - 2. * f64::from(horizontal)).clamp(0., 704.);
             let page_height = height - 2. - f64::from(HEADER_HEIGHT) - 1. - 2. * f64::from(padding);
             let page = if keyboard.is_some() {
-                let area = height - 2. - f64::from(HEADER_HEIGHT) - 1. - f64::from(padding);
-                column([
-                    spacer().height(padding),
-                    self.keyboard_page(area, horizontal),
-                ])
-                .gap(0)
+                let area = height - 2. - f64::from(HEADER_HEIGHT) - 1.;
+                self.keyboard_page(area, horizontal, padding)
             } else if archived {
                 self.archive_view()
             } else if inbox {

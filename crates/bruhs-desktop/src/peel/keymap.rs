@@ -1,9 +1,10 @@
 use bruhs_core::keybinding_file::{sync, ResultState};
 use bruhs_models::logic::keybindings::Keybinding;
-use bruhs_peel::chat;
+use bruhs_peel::chat::{self, KeymapChange};
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
+    time::SystemTime,
 };
 
 type Opener = Box<dyn Fn(&Path) -> bool + Send + Sync>;
@@ -37,8 +38,30 @@ impl File {
 
 const CHANGED: &str = "Keybindings changed on disk. Open the file to load it.";
 
+impl File {
+    fn change(&self, known: &mut Option<[u8; 32]>) -> Result<Option<KeymapChange>, String> {
+        match sync(&self.path, *known, None, false).map_err(|e| e.to_string())? {
+            ResultState::Data(file) => {
+                *known = Some(file.revision);
+                let modified = std::fs::metadata(&self.path)
+                    .and_then(|meta| meta.modified())
+                    .unwrap_or_else(|_| SystemTime::now());
+                Ok(Some(KeymapChange {
+                    rules: file.rules,
+                    modified,
+                }))
+            }
+            ResultState::NoFile => {
+                *known = None;
+                Ok(None)
+            }
+            ResultState::Unchanged | ResultState::Conflict => Ok(None),
+        }
+    }
+}
+
 impl chat::KeymapFile for File {
-    fn open(&self, rules: &[Keybinding]) -> Result<Option<Vec<Keybinding>>, String> {
+    fn open(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String> {
         let mut known = self.known()?;
         let disk = match sync(&self.path, None, None, false) {
             Ok(disk) => disk,
@@ -53,7 +76,13 @@ impl chat::KeymapFile for File {
         let adopted = match disk {
             ResultState::Data(file) if Some(file.revision) != *known => {
                 *known = Some(file.revision);
-                (file.rules != rules).then_some(file.rules)
+                let modified = std::fs::metadata(&self.path)
+                    .and_then(|meta| meta.modified())
+                    .unwrap_or_else(|_| SystemTime::now());
+                (file.rules != rules).then_some(KeymapChange {
+                    rules: file.rules,
+                    modified,
+                })
             }
             ResultState::Data(file) if file.rules == rules => None,
             disk => {
@@ -79,20 +108,27 @@ impl chat::KeymapFile for File {
         Ok(adopted)
     }
 
-    fn save(&self, rules: &[Keybinding]) -> Result<(), String> {
+    fn save(&self, rules: &[Keybinding]) -> Result<Option<KeymapChange>, String> {
         let mut known = self.known()?;
         let Some(revision) = *known else {
-            return Ok(());
+            return self.change(&mut known);
         };
-        match sync(&self.path, Some(revision), Some(rules.to_vec()), false)
+        let outcome = match sync(&self.path, Some(revision), Some(rules.to_vec()), false)
             .map_err(|e| e.to_string())?
         {
-            ResultState::Data(written) => *known = Some(written.revision),
-            ResultState::Conflict => return Err(CHANGED.into()),
-            ResultState::NoFile | ResultState::Unchanged => {}
-        }
+            ResultState::Data(written) => {
+                *known = Some(written.revision);
+                Ok(None)
+            }
+            ResultState::Conflict => self.change(&mut known),
+            ResultState::NoFile | ResultState::Unchanged => Ok(None),
+        };
         drop(known);
-        Ok(())
+        outcome
+    }
+
+    fn reload(&self) -> Result<Option<KeymapChange>, String> {
+        self.change(&mut *self.known()?)
     }
 }
 
@@ -154,23 +190,65 @@ mod tests {
         assert_eq!(reloaded, Some(pinned("mod+u")));
     }
 
+    fn stamp(path: &Path, rules: &[Keybinding], at: SystemTime) {
+        write(path, rules);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    fn read(path: &Path) -> Vec<Keybinding> {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
     #[test]
-    fn opening_loads_outside_edits_and_an_edit_never_overwrites_them() {
+    fn opening_loads_outside_edits_and_an_edit_never_overwrites_them_unread() {
         let dir = bruhs_os::temp::tempdir().unwrap();
         let path = dir.path().join("keybindings.json");
         write(&path, &pinned("mod+r"));
         let (keymap, loaded, _) = file(path.clone());
         assert_eq!(loaded, Some(pinned("mod+r")));
         write(&path, &pinned("mod+t"));
-        assert_eq!(keymap.save(&pinned("mod+u")), Err(CHANGED.into()));
-        assert_eq!(
-            keymap.open(&pinned("mod+u")).unwrap(),
-            Some(pinned("mod+t"))
-        );
+        let change = keymap.save(&pinned("mod+u")).unwrap().unwrap();
+        assert_eq!(change.rules, pinned("mod+t"));
+        assert_eq!(read(&path), pinned("mod+t"), "an unread edit stays");
+        write(&path, &pinned("mod+v"));
+        let opened = keymap.open(&pinned("mod+u")).unwrap().unwrap();
+        assert_eq!(opened.rules, pinned("mod+v"));
         keymap.save(&pinned("mod+y")).unwrap();
         assert_eq!(keymap.open(&pinned("mod+y")).unwrap(), None);
         let (_, reloaded, _) = file(path);
         assert_eq!(reloaded, Some(pinned("mod+y")));
+    }
+
+    #[test]
+    fn reloading_reports_each_outside_write_once_with_its_time() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = dir.path().join("keybindings.json");
+        let (keymap, _, opened) = file(path.clone());
+        assert_eq!(keymap.reload().unwrap(), None, "no file yet");
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+        stamp(&path, &pinned("mod+r"), at);
+        assert_eq!(
+            keymap.reload().unwrap(),
+            Some(KeymapChange {
+                rules: pinned("mod+r"),
+                modified: at,
+            }),
+            "a file created outside the app is read"
+        );
+        assert_eq!(keymap.reload().unwrap(), None);
+        keymap.save(&pinned("mod+u")).unwrap();
+        assert_eq!(keymap.reload().unwrap(), None, "the app's own write");
+        assert_eq!(read(&path), pinned("mod+u"));
+        std::fs::write(&path, b"[{").unwrap();
+        assert!(keymap.reload().is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(keymap.reload().unwrap(), None);
+        assert_eq!(opened.load(Ordering::SeqCst), 0, "polling never opens");
     }
 
     #[test]
