@@ -262,13 +262,10 @@ fn no_try_outlives_the_start() {
     let journal_pid = dir.path().join("journal-pid");
     let applying_server = server(
         "applying.sh",
-        &format!(
-            "mkdir -p '{}'\n: > '{}'\necho $$ > '{}'\nexec sleep 30",
-            backups.display(),
-            backups.join("apply.json").display(),
-            journal_pid.display()
-        ),
+        &format!("echo $$ > '{}'\nexec sleep 30", journal_pid.display()),
     );
+    std::fs::create_dir_all(&backups).unwrap();
+    std::fs::write(backups.join("apply.json"), "").unwrap();
     assert_eq!(
         apply_bundled(
             &fixture.roots,
@@ -278,6 +275,12 @@ fn no_try_outlives_the_start() {
         ),
         Try::Running
     );
+    let begun = Instant::now();
+    while !std::fs::read_to_string(&journal_pid).is_ok_and(|pid| pid.ends_with('\n'))
+        && begun.elapsed() < Duration::from_secs(30)
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let pid = std::fs::read_to_string(&journal_pid).unwrap();
     let signal = |signal: &str| {
         std::process::Command::new("kill")
