@@ -18,6 +18,8 @@ const TEXT_INSET: u16 = 13;
 const ROW_INSET: u16 = 15;
 const MIN_ROW: u16 = 44;
 const PATH_ROW: u16 = 44;
+const PATH_PITCH: u16 = 30;
+const PATH_LEADING: u16 = 9;
 const REVOKE_WIDTH: u16 = 112;
 const CONTENT: u16 = 672;
 
@@ -125,10 +127,7 @@ impl Folders {
                 s.fill,
             )
         }
-        .control_style(ControlStyle {
-            accessibility_label: Some("Refresh trusted folders".into()),
-            ..Default::default()
-        });
+        .accessibility("Refresh trusted folders");
         let title = if self.paths.is_empty() && self.notice.is_empty() {
             "No trusted folders"
         } else {
@@ -161,9 +160,11 @@ impl Folders {
             label: "Revoke trust".into(),
         }]);
         let rows = Rows::with_buttons(
-            (0u64..)
-                .zip(&self.paths)
-                .map(|(id, path)| Item::new(id, path.as_str()).context_menu(commands.clone())),
+            (0u64..).zip(&self.paths).map(|(id, path)| {
+                Item::new(id, path.as_str())
+                    .indent(TEXT_INSET - PATH_LEADING)
+                    .context_menu(commands.clone())
+            }),
             [RowButton {
                 key: REVOKE,
                 width: REVOKE_WIDTH,
@@ -172,12 +173,17 @@ impl Folders {
         )
         .expect("one row per trusted folder");
         let count = u16::try_from(self.paths.len()).unwrap_or(u16::MAX);
-        let height = PATH_ROW.saturating_mul(count);
+        let rows_height = PATH_PITCH.saturating_mul(count);
+        let inset = (PATH_ROW - PATH_PITCH) / 2;
+        let height = rows_height.saturating_add(2 * inset);
         let list = list_box(LIST, TITLE, rows, |_| change(Change::Row))
             .without_default_selection()
             .on_context_menu(|id, _| change(Change::Revoke(id)))
+            .height(rows_height);
+        let band = column([spacer().height(inset), list, spacer().height(inset)])
+            .gap(0)
             .height(height);
-        (list, height)
+        (band, height)
     }
 }
 

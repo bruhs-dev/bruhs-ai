@@ -214,6 +214,25 @@ fn the_terminal_command_is_read_off_the_ui_thread() {
 }
 
 #[test]
+fn a_new_terminal_from_a_setup_tab_opens_a_plain_shell() {
+    let mut w = window(
+        "grok/fast",
+        AgentProvider::Grok,
+        needs(CliSetupStep::Install),
+        true,
+    );
+    assert!(w.ui.input("setup-terminal", Input::Activate));
+    assert_eq!(run(&mut w.ui, TERMINAL), 1);
+    assert!(w.ui.input("terminal-new", Input::Activate));
+    let opened = w.opened.borrow();
+    assert_eq!(opened.len(), 2);
+    assert_eq!(opened[0].prefill.as_deref(), Some("install grok"));
+    assert_eq!(opened[1].prefill, None, "the setup command is typed once");
+    assert_eq!(opened[1].title, None);
+    assert_eq!(opened[1].cwd, opened[0].cwd);
+}
+
+#[test]
 fn terminal_setup_opens_a_sign_in_terminal_without_watching() {
     let mut w = window(
         "cursor/auto",

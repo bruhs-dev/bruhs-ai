@@ -186,3 +186,50 @@ fn without_a_trust_service_settings_offers_no_trusted_folders_page() {
     assert!(ui.input("settings", Input::Activate));
     assert!(ui.node("settings-trusted-folders").is_none());
 }
+
+#[test]
+fn refresh_keeps_the_small_outline_button_style_and_its_name() {
+    let host = trusted(&["/repo"]);
+    let mut ui = session(&host);
+    open(&mut ui);
+    run_work(&mut ui);
+    let node = ui
+        .node("settings-refresh-trusted-folders")
+        .expect("refresh");
+    let Control::Button { style, .. } = &node.control else {
+        panic!("refresh is a button");
+    };
+    let style = style.as_deref().expect("small button style");
+    assert_eq!(
+        style.accessibility_label.as_deref(),
+        Some("Refresh trusted folders")
+    );
+    assert!(style.border.is_some(), "the outline ring stays");
+    assert!(style.radius > 0, "the small button radius stays");
+    assert!(
+        style.text != peel::TextStyle::default(),
+        "the mono small text stays"
+    );
+}
+
+#[test]
+fn trusted_paths_start_at_the_header_text_and_centre_in_their_row() {
+    const ROW_LEADING: f64 = 9.;
+    const ROW_PITCH: f64 = 30.;
+    const ROW_BAND: f64 = 44.;
+    let host = trusted(&["/repo", "/work/site"]);
+    let mut ui = session(&host);
+    open(&mut ui);
+    run_work(&mut ui);
+    let title = ui.node("settings-trusted-folders-title").unwrap().bounds;
+    let detail = ui.node("settings-trusted-folders-detail").unwrap().bounds;
+    let list = ui.node(LIST).unwrap();
+    let Control::List { rows, .. } = &list.control else {
+        panic!("trusted folders are a list");
+    };
+    let indent = rows.items()[0].indent;
+    assert_eq!(list.bounds.x + ROW_LEADING + f64::from(indent), title.x);
+    assert_eq!(list.bounds.height, 2. * ROW_PITCH);
+    let band = detail.y + detail.height + 12. + 1.;
+    assert_eq!(list.bounds.y - band, (ROW_BAND - ROW_PITCH) / 2.);
+}

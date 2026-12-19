@@ -179,7 +179,11 @@ impl Drawer {
                 let mut location = if matches!(event, Event::Repeat) {
                     self.tabs
                         .get(self.active)
-                        .map_or_else(location, |t| t.location.clone())
+                        .map_or_else(location, |t| Location {
+                            title: None,
+                            prefill: None,
+                            ..t.location.clone()
+                        })
                 } else {
                     location()
                 };
