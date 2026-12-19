@@ -168,6 +168,11 @@ pub(super) fn restore(initial: &mut Sidebar, doc: &[u8]) -> io::Result<(Sidebar,
     }
     sidebar.compact_detail = true;
     sidebar.live = Some(live);
+    if let Some(id) = &injected {
+        let access = sidebar.project_default_access(sidebar.threads[id].project);
+        let thread = sidebar.threads.get_mut(id).expect("injected thread");
+        thread.access_override = access;
+    }
     sidebar.refresh_shelves();
     Ok((sidebar, injected))
 }

@@ -478,6 +478,49 @@ fn an_empty_store_gets_the_first_thread_on_the_first_save() {
 }
 
 #[test]
+fn a_project_launch_uses_the_saved_permissions_for_its_first_turn() {
+    use bruhs_models::agent::PermissionMode;
+
+    for threads in [
+        json!([]),
+        json!([{"id": "general", "title": "General", "project_name": "", "messages": []}]),
+    ] {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let folder = Project::from_directory(&project).unwrap();
+        let path = dir.path().join("desktop-state.json");
+        let state = json!({
+            "permission_mode": "acceptEdits",
+            "project_defaults": {(folder.path): {"permissions": "plan"}},
+            "threads": threads
+        });
+        fs::write(&path, state.to_string()).unwrap();
+        let sent = Sent::default();
+        let mut ui = launch(dir.path(), &path, Some(&project), &sent).unwrap();
+        send(&mut ui, "first question");
+        drop(ui);
+        let sent = sent.borrow();
+        let request = sent.first().unwrap();
+        assert_eq!(
+            request.permission_mode,
+            PermissionMode::Plan,
+            "the first project turn must use the saved project permissions"
+        );
+        let saved = read(&path);
+        assert_eq!(saved["permission_mode"], "acceptEdits");
+        let thread = saved["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|thread| thread["id"] == request.thread_id.as_str())
+            .unwrap();
+        assert_eq!(thread["project_permission_override"], true);
+        assert_eq!(thread["permission_mode"], "plan");
+    }
+}
+
+#[test]
 fn a_project_launch_opens_that_folders_thread_and_shares_the_file() {
     let dir = bruhs_os::temp::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -649,6 +692,8 @@ fn a_threads_own_access_round_trips_through_gpuis_permission_keys() {
     let dir = bruhs_os::temp::tempdir().unwrap();
     let path = dir.path().join("desktop-state.json");
     let mut state: Value = serde_json::from_slice(FIXTURE).unwrap();
+    let project = state["threads"][1]["project_path"].as_str().unwrap();
+    state["project_defaults"] = json!({project: {"permissions": "plan"}});
     state["threads"][1]["project_permission_override"] = json!(true);
     state["threads"][1]["permission_mode"] = json!("bypassPermissions");
     state["threads"][0]["project_permission_override"] = json!(true);
