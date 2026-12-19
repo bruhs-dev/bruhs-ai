@@ -100,6 +100,7 @@ pub(crate) struct Draft {
 pub(crate) struct Place {
     pub(crate) settings_root: Option<String>,
     pub(crate) worktree: Option<String>,
+    pub(crate) cleanup_busy: bool,
     pub(crate) locked: bool,
     pub(crate) draft: Option<Draft>,
 }
@@ -108,12 +109,14 @@ impl Place {
     pub(crate) fn saved(
         settings_root: Option<String>,
         worktree: Option<String>,
+        cleanup_busy: bool,
         locked: bool,
         draft: Option<serde_json::Value>,
     ) -> Self {
         Self {
             settings_root: settings_root.filter(|root| !root.is_empty()),
             worktree: worktree.filter(|path| !path.trim().is_empty()),
+            cleanup_busy,
             locked,
             draft: draft.and_then(|value| serde_json::from_value(value).ok()),
         }

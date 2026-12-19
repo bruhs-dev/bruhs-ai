@@ -103,6 +103,9 @@ impl Sidebar {
             return;
         };
         let place = thread.reply.place();
+        if place.cleanup_busy || !live.can_archive(thread.key) {
+            return;
+        }
         let (Some(path), Some(branch)) = (place.worktree.clone(), thread.reply.branch()) else {
             return;
         };

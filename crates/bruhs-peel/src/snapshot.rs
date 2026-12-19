@@ -156,6 +156,8 @@ struct SavedThread {
     branch: Option<String>,
     worktree_path: Option<String>,
     #[serde(default)]
+    cleanup_busy: bool,
+    #[serde(default)]
     run_locked: bool,
     draft_placement: Option<serde_json::Value>,
     fork: Option<Box<serde_json::value::RawValue>>,
@@ -760,6 +762,7 @@ pub(super) fn decode_selecting(
             place: crate::chat::Place::saved(
                 t.project_settings_root.take(),
                 t.worktree_path.take(),
+                t.cleanup_busy,
                 t.run_locked,
                 t.draft_placement.take(),
             ),

@@ -438,6 +438,114 @@ fn deleting_an_archived_worktree_thread_cleans_it_up_behind_a_danger_delete() {
 }
 
 #[test]
+fn archived_worktree_cleanup_skips_pending_decisions_and_queued_prompts() {
+    use serde_json::json;
+
+    let (initial, _, calls) = model(None, Ok(()));
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let archived = |id: &str| {
+        let tree = format!("/worktrees/app/{id}");
+        json!({"thread": {
+            "id": id, "title": id, "project_name": "App", "project_path": tree,
+            "project_settings_root": ROOT, "worktree_path": tree, "branch": format!("bruhs/{id}"),
+            "model_id": "codex/test", "messages": []
+        }})
+    };
+    let mut busy = archived("busy");
+    busy["thread"]["cleanup_busy"] = json!(true);
+    let mut queued = archived("queued");
+    queued["thread"]["prompt_queue"] = json!([{
+        "id": "next", "thread_id": "queued", "text": "check the fix", "at_ms": 1
+    }]);
+    let saved = json!({
+        "cleanup_deleted_worktrees": true,
+        "threads": [{"id": "current", "title": "Current", "project_name": "App",
+            "project_path": ROOT, "model_id": "codex/test", "messages": []}],
+        "archived_threads": [busy, queued, archived("idle")]
+    });
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let sidebar = recovery::open_store(initial, dir.path(), &path).unwrap();
+    let queued_key = sidebar.archive.threads["queued"].key;
+    assert!(sidebar.live.as_ref().unwrap().conversations[&queued_key]
+        .queue
+        .has_for("queued"));
+    let mut ui = Session::new(sidebar, 1280., 740.);
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("settings-archived", Input::Activate));
+    for id in ["idle", "busy", "queued"] {
+        let key = ui.model().archive.threads[id].key;
+        assert!(ui.input("archive-list", Input::ContextMenu(key, "delete")));
+        assert!(ui.input("archive-confirm", Input::Activate));
+        assert!(!ui.model().archive.threads.contains_key(id));
+    }
+    let captured = calls.lock().unwrap().captured.clone();
+    assert_eq!(
+        captured
+            .iter()
+            .map(|r| r.thread_id.as_str())
+            .collect::<Vec<_>>(),
+        ["idle"],
+        "only the idle archived worktree should reach cleanup"
+    );
+    assert_eq!(captured[0].path, Path::new("/worktrees/app/idle"));
+}
+
+#[test]
+fn worktree_cleanup_checks_the_deleted_threads_permission_even_when_idle() {
+    struct Cleanup(Sidebar);
+
+    impl App for Cleanup {
+        type Action = Action;
+
+        fn start(&mut self, cx: &mut Context<Action>) {
+            let sidebar = &mut self.0;
+            let key = sidebar.insert_thread(
+                sidebar.threads[&sidebar.current].project,
+                crate::ThreadStart::Placeholder,
+                sidebar.models.initial.clone(),
+                cx,
+            );
+            let id = sidebar.id(key).to_owned();
+            let mut thread = sidebar.threads.remove(&id).unwrap();
+            thread.reply.place_on(TREE.into(), Some("bruhs/fix".into()));
+            let live = sidebar.live.as_mut().unwrap();
+            let permission = Permission::new(
+                "approval".into(),
+                "Read",
+                &serde_json::json!({"file_path": "src/main.rs"}),
+                |_| std::future::ready(true),
+            );
+            live.conversations
+                .entry(key)
+                .or_default()
+                .request(key, permission, cx);
+            assert!(!live.working(key));
+            assert!(live.waiting(key));
+            sidebar.clean_deleted(&id, &thread, cx);
+        }
+
+        fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+            self.0.update(action, cx);
+        }
+
+        fn view(&self) -> View<Action> {
+            peel::label("cleanup", "Cleanup")
+        }
+    }
+
+    let (mut sidebar, _, calls) = model(None, Ok(()));
+    sidebar.dock.code.worktrees.cleanup_deleted = true;
+    let ui = Session::new(Cleanup(sidebar), 1280., 740.);
+    assert!(
+        calls.lock().unwrap().captured.is_empty(),
+        "a pending permission must protect its worktree"
+    );
+    let live = ui.model().0.live.as_ref().unwrap();
+    assert!(live.places.cleanup.pending.is_empty());
+}
+
+#[test]
 fn the_account_check_keys_on_the_project_after_the_thread_moves_to_a_worktree() {
     let (mut model, log, _) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
     let seen = Rc::new(RefCell::new(Vec::new()));
