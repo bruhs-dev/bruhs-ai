@@ -1,8 +1,23 @@
 use objc2::{rc::Retained, runtime::AnyObject, sel};
-use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSText};
-use objc2_foundation::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSResponder, NSText, NSWindow};
+use objc2_foundation::{MainThreadMarker, NSObjectProtocol};
 
-pub(super) fn forward(sender: Option<&AnyObject>) {
+fn pastes(responder: &NSResponder) -> bool {
+    responder.respondsToSelector(sel!(paste:))
+        && responder
+            .downcast_ref::<NSText>()
+            .is_none_or(NSText::isEditable)
+}
+
+pub(super) fn forward(window: &NSWindow, sender: Option<&AnyObject>) {
+    if window.isKeyWindow() {
+        if let Some(first) = window.firstResponder() {
+            // SAFETY: paste: takes one sender, and the chain starts at this
+            // window's own first responder on the main thread.
+            unsafe { first.tryToPerform_with(sel!(paste:), sender) };
+            return;
+        }
+    }
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -13,7 +28,10 @@ pub(super) fn forward(sender: Option<&AnyObject>) {
     }
 }
 
-pub(super) fn enabled() -> bool {
+pub(super) fn enabled(window: &NSWindow) -> bool {
+    if window.isKeyWindow() {
+        return window.firstResponder().is_some_and(|first| pastes(&first));
+    }
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };

@@ -273,14 +273,18 @@ define_class!(
         #[unsafe(method(peelPaste:))]
         fn paste(&self, sender: Option<&AnyObject>) {
             if !(self.isKeyWindow() && send(Event::Paste)) {
-                paste::forward(sender);
+                paste::forward(self, sender);
             }
         }
 
         #[unsafe(method(validateMenuItem:))]
         fn validate(&self, item: &NSMenuItem) -> bool {
-            // SAFETY: Forward the same menu item to NSWindow's validation.
-            paste::is_paste(item).then(paste::enabled).unwrap_or_else(|| unsafe { msg_send![super(self), validateMenuItem: item] })
+            if paste::is_paste(item) {
+                paste::enabled(self)
+            } else {
+                // SAFETY: Forward the same menu item to NSWindow's validation.
+                unsafe { msg_send![super(self), validateMenuItem: item] }
+            }
         }
 
         #[unsafe(method(sendEvent:))]

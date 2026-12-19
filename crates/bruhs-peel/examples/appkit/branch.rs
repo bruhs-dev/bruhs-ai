@@ -3,7 +3,7 @@ use bruhs_peel::chat::{
     desktop_with_files, ComposerHints, DesktopServices, FileStore, GitHost, GitSummary,
     PullRequest, PullRequests, Skill,
 };
-use objc2::{rc::Retained, sel};
+use objc2::{msg_send, rc::Retained, sel};
 use objc2_app_kit::{NSAccessibility, NSApplication, NSTextInputClient, NSTextView, NSWindow};
 use objc2_foundation::{MainThreadMarker, NSRange, NSString};
 use std::path::{Path, PathBuf};
@@ -69,20 +69,19 @@ fn paste_enabled(window: &NSWindow) -> bool {
     let menu = NSApplication::sharedApplication(mtm)
         .mainMenu()
         .expect("main menu");
-    menu.update();
     let edit = menu
         .itemAtIndex(1)
         .and_then(|item| item.submenu())
         .expect("edit menu");
-    edit.update();
     let paste = edit
         .itemArray()
         .iter()
         .find(|item| item.title().to_string() == "Paste")
         .expect("paste item");
     assert_eq!(paste.action(), Some(sel!(peelPaste:)));
-    assert!(window.isKeyWindow());
-    paste.isEnabled()
+    // SAFETY: The window implements NSMenuItemValidation and the item is a
+    // live main-menu item on the main thread.
+    unsafe { msg_send![window, validateMenuItem: &*paste] }
 }
 
 fn chip(step: usize, directory: PathBuf) {
