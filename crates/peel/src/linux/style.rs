@@ -1,4 +1,5 @@
 mod copy;
+mod images;
 
 use crate::{Font, Rgb, TextSnapshot, TextStyle, Theme};
 use gtk::{gdk, pango, prelude::*};
@@ -197,6 +198,7 @@ pub fn appearance(window: &gtk::Window, t: Theme) -> io::Result<()> {
 pub struct Document {
     links: std::rc::Rc<RefCell<Vec<Link>>>,
     reveals: copy::Reveals,
+    images: images::Images,
     shown: Option<TextSnapshot>,
     search: crate::search::Selection,
     gutter: Option<gtk::glib::SignalHandlerId>,
@@ -221,6 +223,7 @@ impl Document {
     pub fn connect(&self, view: &gtk::TextView, key: crate::Key) {
         use std::{cell::Cell, rc::Rc};
         copy::connect(view, self.reveals.clone());
+        self.images.connect(view);
         let links = self.links.clone();
         let hit = move |view: &gtk::TextView, (x, y): (f64, f64)| {
             let links = links.borrow();
@@ -410,7 +413,19 @@ impl Document {
                 && view
                     .vadjustment()
                     .is_none_or(|a| a.value() + a.page_size() >= a.upper() - 1.));
-        let mut selection = None;
+        let directed = |left: &gtk::TextIter, a, b| {
+            if buffer.cursor_position() == left.offset() {
+                (a, b)
+            } else {
+                (b, a)
+            }
+        };
+        let mut selection = delta.and_then(|_| {
+            let (left, right) = buffer.selection_bounds()?;
+            right
+                .is_end()
+                .then(|| directed(&left, left.offset(), right.offset()))
+        });
         let mut top = None;
         if let Some(old) = same.filter(|_| delta.is_none() && !follow) {
             let units = |at: &gtk::TextIter| {
@@ -426,12 +441,7 @@ impl Document {
             };
             selection = buffer.selection_bounds().and_then(|(left, right)| {
                 let range = next.remap_utf16(old, units(&left)..units(&right))?;
-                let (a, b) = (scalar(range.start), scalar(range.end));
-                Some(if buffer.cursor_position() == left.offset() {
-                    (a, b)
-                } else {
-                    (b, a)
-                })
+                Some(directed(&left, scalar(range.start), scalar(range.end)))
             });
             let visible = view.visible_rect();
             top = view
@@ -443,6 +453,7 @@ impl Document {
                 });
         }
         if delta.is_none() {
+            self.images.reset(replacement);
             buffer.set_text("");
         }
         let mut chars = buffer.char_count();
@@ -456,7 +467,12 @@ impl Document {
             let begin = buffer.iter_at_offset(chars);
             chars += count(&text[first..last]);
             let tag = self.tag(&buffer, run.style);
-            buffer.apply_tag(&tag, &begin, &buffer.iter_at_offset(chars));
+            let end = buffer.iter_at_offset(chars);
+            buffer.apply_tag(&tag, &begin, &end);
+            if let Some(paragraph) = run.paragraph {
+                self.images
+                    .append(&buffer, paragraph, &text[first..last], end);
+            }
             previous = last;
         }
         if let Some(index) = next.line_numbers().filter(|n| !n.dividers.is_empty()) {
