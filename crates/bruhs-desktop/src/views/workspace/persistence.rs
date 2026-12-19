@@ -119,14 +119,17 @@ pub(super) fn desktop_state_backup_path(path: &Path) -> PathBuf {
 pub(super) fn write_desktop_state_atomically(
     path: &Path,
     state: &PersistedWorkspaceState,
-    _generation: u64,
 ) -> io::Result<()> {
     let contents = serde_json::to_vec_pretty(state).map_err(io::Error::other)?;
-    write_desktop_state_bytes(path, &contents)
+    write_desktop_state_bytes(path, &contents, false)
 }
 
-pub(super) fn write_desktop_state_bytes(path: &Path, contents: &[u8]) -> io::Result<()> {
-    state_file::install_with_backup(path, contents, false)
+pub(super) fn write_desktop_state_bytes(
+    path: &Path,
+    contents: &[u8],
+    fresh: bool,
+) -> io::Result<()> {
+    state_file::install_with_backup(path, contents, fresh)
 }
 
 #[derive(Default)]
@@ -231,8 +234,12 @@ pub(super) fn save_desktop_state(
         *cached = Some(previous);
         return Ok(());
     }
+    let fresh = *expected == DiskVersion::Missing;
+    let mut raced = false;
     let result = state_file::guarded_write(&path, &mut expected, &contents, |bytes| {
-        write_desktop_state_bytes(&path, bytes)?;
+        write_desktop_state_bytes(&path, bytes, fresh).inspect_err(|error| {
+            raced = fresh && error.kind() == io::ErrorKind::AlreadyExists;
+        })?;
         previous.retire_after_save(&mut next, &state.live_question_files);
         let ack = bruhs_core::linked_projects::names::acknowledge(&path, |p| {
             state.project_list.saved_title(p).or_else(|| {
@@ -262,7 +269,8 @@ pub(super) fn save_desktop_state(
     if result.is_ok() {
         *cached = Some(next);
     }
-    result
+    drop(cached);
+    result.map_err(|error| if raced { SaveError::Conflict } else { error })
 }
 
 pub(super) fn parse_persisted_datetime(value: &str) -> Option<DateTime> {

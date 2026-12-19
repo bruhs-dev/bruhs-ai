@@ -109,7 +109,7 @@ fn native_availability_plan_apply_restore_undo_and_changed_hours_keep_the_meetin
         assert_eq!(workspace.work_items[0].source, Some(source.clone()));
         let directory = bruhs_os::temp::tempdir().unwrap();
         let path = directory.path().join("desktop-state.json");
-        write_desktop_state_atomically(&path, &workspace.snapshot(cx), 1).unwrap();
+        write_desktop_state_atomically(&path, &workspace.snapshot(cx)).unwrap();
         let mut restored = load_desktop_state_from_path(&path).unwrap().unwrap();
         workspace.day_plan_undo = restored.day_plan_undo.clone();
         let records = RestoredRecords::take_from_persisted(Some(&mut restored));
@@ -205,5 +205,24 @@ fn native_availability_plan_apply_restore_undo_and_changed_hours_keep_the_meetin
             .unwrap()
             .blocks
             .is_empty());
+    });
+}
+
+#[gpui::test]
+async fn a_changed_day_plan_source_keeps_a_read_only_window_read_only(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::views::workspace::save_status::SaveStatus;
+    use crate::views::workspace::shared_store::Owner;
+    use crate::views::workspace::tests::launch::{init, launch_as};
+    init(cx);
+    let files = bruhs_os::temp::tempdir().expect("a temporary directory");
+    let path = files.path().join("desktop-state.json");
+    let (workspace, cx) = launch_as(cx, &path, Owner::Busy);
+    workspace.update_in(cx, |workspace, _window, cx| {
+        assert_eq!(workspace.save_status, SaveStatus::ReadOnly);
+        workspace.finish_day_plan_refresh(super::SavedSources::Changed, cx);
+        assert_eq!(workspace.save_status, SaveStatus::ReadOnly);
+        assert!(workspace.day_plan_error.is_some());
     });
 }

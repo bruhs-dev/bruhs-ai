@@ -126,7 +126,7 @@ fn a_kept_suggestion_preserves_its_own_meeting_through_restore_and_both_navigati
         assert_eq!(next.source, workspace.work_items[0].source);
         let directory = bruhs_os::temp::tempdir().unwrap();
         let path = directory.path().join("desktop-state.json");
-        write_desktop_state_atomically(&path, &workspace.snapshot(cx), 1).unwrap();
+        write_desktop_state_atomically(&path, &workspace.snapshot(cx)).unwrap();
         let mut restored = load_desktop_state_from_path(&path).unwrap().unwrap();
         let records = RestoredRecords::take_from_persisted(Some(&mut restored));
         workspace.work_items = records.work_items;

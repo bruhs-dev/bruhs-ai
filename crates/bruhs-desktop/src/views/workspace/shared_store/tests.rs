@@ -345,3 +345,21 @@ fn a_read_only_status_outlasts_saves_already_running() {
     status.finish(Ok(()));
     assert_eq!(status, SaveStatus::ReadOnly);
 }
+
+#[test]
+fn a_first_save_never_replaces_a_file_another_writer_just_created() {
+    use crate::views::workspace::persistence::write_desktop_state_bytes;
+    let files = bruhs_os::temp::tempdir().expect("a temporary directory");
+    let path = files.path().join("desktop-state.json");
+    std::fs::write(&path, shared_file()).expect("Peel created the file");
+    let error = write_desktop_state_bytes(&path, b"{}", true).expect_err("the file exists");
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("the shared file"),
+        shared_file()
+    );
+    assert!(!desktop_state_backup_path(&path).exists());
+    write_desktop_state_bytes(&path, b"{}", false).expect("a replace keeps a backup");
+    assert_eq!(std::fs::read(&path).expect("the new file"), b"{}");
+    assert!(desktop_state_backup_path(&path).is_file());
+}

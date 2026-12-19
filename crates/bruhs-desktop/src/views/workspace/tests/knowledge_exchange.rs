@@ -64,7 +64,7 @@ async fn knowledge_peel_and_gpui_exchange_revisions_and_source_metadata(
         knowledge_documents: vec![doc],
         ..Default::default()
     };
-    write_desktop_state_atomically(&path, &state, 1).unwrap();
+    write_desktop_state_atomically(&path, &state).unwrap();
 
     let mut ui = open(&path);
     assert!(ui.input("knowledge-edit", Input::Activate));
@@ -157,7 +157,7 @@ async fn knowledge_peel_and_gpui_exchange_citations_and_restore(cx: &mut gpui::T
         source_clips: vec![first, second],
         ..Default::default()
     };
-    write_desktop_state_atomically(&path, &state, 1).unwrap();
+    write_desktop_state_atomically(&path, &state).unwrap();
 
     init(cx);
     let mut restart = cx.clone();
@@ -235,7 +235,7 @@ async fn knowledge_peel_and_gpui_exchange_links(cx: &mut gpui::TestAppContext) {
         knowledge_documents: vec![doc, record],
         ..Default::default()
     };
-    write_desktop_state_atomically(&path, &state, 1).unwrap();
+    write_desktop_state_atomically(&path, &state).unwrap();
     let mut ui = open(&path);
     assert!(ui.input("knowledge-links", Input::Activate));
     finish(&mut ui);
@@ -313,7 +313,7 @@ async fn knowledge_peel_and_gpui_exchange_files_and_deletion(cx: &mut gpui::Test
         source_clips: vec![source],
         ..Default::default()
     };
-    write_desktop_state_atomically(&path, &state, 1).unwrap();
+    write_desktop_state_atomically(&path, &state).unwrap();
 
     let mut ui = open(&path);
     assert!(ui.input("knowledge-files", Input::Activate));
@@ -398,7 +398,7 @@ async fn people_peel_and_gpui_exchange_details_and_activity(cx: &mut gpui::TestA
     let id = person.id.clone();
     let mut state = PersistedWorkspaceState::default();
     state.people_cache.records.push(std::sync::Arc::new(person));
-    write_desktop_state_atomically(&path, &state, 1).unwrap();
+    write_desktop_state_atomically(&path, &state).unwrap();
     let mut ui = open_record(&path, 6, "people-list");
     assert!(ui.input("people-contact", Input::Activate));
     assert_eq!(ui.take_focus(), Some("contact-company"));
@@ -474,7 +474,7 @@ async fn life_peel_and_gpui_exchange_private_entries_and_csv(cx: &mut gpui::Test
         )],
         ..Default::default()
     };
-    write_desktop_state_atomically(&path, &state, 1).unwrap();
+    write_desktop_state_atomically(&path, &state).unwrap();
     let mut ui = open_workspace_page(&path, 7);
     for (section, first, second) in [
         ("life-account", "Orchard", "90071992547409.93"),

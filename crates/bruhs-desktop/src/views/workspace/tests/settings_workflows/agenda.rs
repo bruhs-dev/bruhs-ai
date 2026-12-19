@@ -46,7 +46,7 @@ fn agenda_peel_project_delete_and_checkout_match_shipping_state(cx: &mut gpui::T
     cx.run_until_parked();
     let source = dir.path().join("shipping.json");
     let copy = dir.path().join("peel.json");
-    super::super::super::write_desktop_state_atomically(&source, &state, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &state).unwrap();
     let original = std::fs::read(&source).unwrap();
     let mut ui = Session::new(
         bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),
@@ -229,7 +229,7 @@ fn agenda_peel_board_drag_matches_shipping_repeating_task(cx: &mut gpui::TestApp
     let dir = bruhs_os::temp::tempdir().unwrap();
     let source = dir.path().join("board.json");
     let copy = dir.path().join("copy.json");
-    super::super::super::write_desktop_state_atomically(&source, &state, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &state).unwrap();
     let mut ui = Session::new(
         bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),
         1280.,
@@ -315,7 +315,7 @@ fn agenda_find_time_matches_shipping_slot_and_task_link(cx: &mut gpui::TestAppCo
     let dir = bruhs_os::temp::tempdir().unwrap();
     let source = dir.path().join("original");
     let copy = dir.path().join("copy");
-    super::super::super::write_desktop_state_atomically(&source, &state, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &state).unwrap();
     let original = std::fs::read(&source).unwrap();
     workspace.update_in(cx, |ws, _, cx| ws.adjust_availability(true, 30, cx));
     cx.run_until_parked();
@@ -397,7 +397,7 @@ fn agenda_booking_matches_the_shipping_calendar_and_buffers(cx: &mut gpui::TestA
     let dir = bruhs_os::temp::tempdir().unwrap();
     let source = dir.path().join("original");
     let copy = dir.path().join("copy");
-    super::super::super::write_desktop_state_atomically(&source, &snapshot, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &snapshot).unwrap();
     let original = std::fs::read(&source).unwrap();
     click_debug_selector(cx, "desktop-scheduling-link-open-0");
     cx.run_until_parked();

@@ -282,7 +282,7 @@ fn compact_state_save_reads_legacy_json_and_preserves_its_recovery_backup() {
     };
     let original = serde_json::to_value(&state).unwrap();
     // This fixture deliberately uses the former writer's pretty format.
-    write_desktop_state_atomically(&path, &state, 1).unwrap();
+    write_desktop_state_atomically(&path, &state).unwrap();
     let original_bytes = std::fs::read(&path).unwrap();
     assert!(original_bytes.starts_with(b"{\n"));
     let (loaded, version) = read_desktop_state_snapshot(&path).unwrap();

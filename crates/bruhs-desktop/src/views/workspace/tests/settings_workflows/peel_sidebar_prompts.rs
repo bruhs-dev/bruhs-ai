@@ -147,7 +147,7 @@ fn sidebar_pin_peel_copy_matches_shipping_transitions(cx: &mut gpui::TestAppCont
     let dir = bruhs_os::temp::tempdir().unwrap();
     let source = dir.path().join("desktop.json");
     let copy = dir.path().join("peel.json");
-    super::super::super::write_desktop_state_atomically(&source, &state, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &state).unwrap();
     let original = std::fs::read(&source).unwrap();
     let mut ui = Session::new(
         bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),
@@ -196,7 +196,7 @@ fn sidebar_rename_peel_matches_saved_inactive_thread(cx: &mut gpui::TestAppConte
     let dir = bruhs_os::temp::tempdir().unwrap();
     let source = dir.path().join("desktop.json");
     let copy = dir.path().join("peel.json");
-    super::super::super::write_desktop_state_atomically(&source, &state, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &state).unwrap();
     let original = std::fs::read(&source).unwrap();
     let mut ui = Session::new(
         bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),
@@ -281,7 +281,7 @@ fn sidebar_snooze_peel_matches_saved_choice_calendar_and_undo(cx: &mut gpui::Tes
     let dir = bruhs_os::temp::tempdir().unwrap();
     let source = dir.path().join("desktop.json");
     let copy = dir.path().join("peel.json");
-    super::super::super::write_desktop_state_atomically(&source, &state, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &state).unwrap();
     let original = std::fs::read(&source).unwrap();
     let mut ui = Session::new(
         bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),
@@ -374,7 +374,7 @@ fn sidebar_shelf_peel_row_menu_matches_shipping_inactive_thread(cx: &mut gpui::T
     let dir = bruhs_os::temp::tempdir().unwrap();
     let source = dir.path().join("desktop.json");
     let copy = dir.path().join("peel.json");
-    super::super::super::write_desktop_state_atomically(&source, &state, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &state).unwrap();
     let original = std::fs::read(&source).unwrap();
     let mut ui = Session::new(
         bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),
@@ -443,7 +443,7 @@ fn saved_prompts_round_trip_through_peel_and_the_desktop_loader(cx: &mut gpui::T
     let dir = bruhs_os::temp::tempdir().unwrap();
     let source = dir.path().join("desktop.json");
     let copy = dir.path().join("peel.json");
-    super::super::super::write_desktop_state_atomically(&source, &state, 1).unwrap();
+    super::super::super::write_desktop_state_atomically(&source, &state).unwrap();
     let original = std::fs::read(&source).unwrap();
     let mut ui = Session::new(
         bruhs_peel::open_workspace_copy(&source, &copy).unwrap(),

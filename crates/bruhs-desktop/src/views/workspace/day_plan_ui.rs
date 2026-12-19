@@ -423,7 +423,7 @@ impl Workspace {
             }
             SavedSources::Changed => {
                 self.day_plan_error = Some(SaveError::Conflict.to_string());
-                self.save_status = SaveStatus::Conflict;
+                self.save_status.finish(Err(SaveError::Conflict));
             }
             SavedSources::Unreadable => {
                 self.day_plan_error = Some(DAY_PLAN_SOURCES_UNREADABLE.into());

@@ -9,8 +9,8 @@ fn desktop_state_and_backup_are_owner_only() {
         bruhs_models::Uuid::new_v4()
     ));
     let path = dir.join("desktop-state.json");
-    write_desktop_state_atomically(&path, &PersistedWorkspaceState::default(), 1).unwrap();
-    write_desktop_state_atomically(&path, &PersistedWorkspaceState::default(), 2).unwrap();
+    write_desktop_state_atomically(&path, &PersistedWorkspaceState::default()).unwrap();
+    write_desktop_state_atomically(&path, &PersistedWorkspaceState::default()).unwrap();
     for file in [&path, &desktop_state_backup_path(&path)] {
         assert_eq!(
             fs::metadata(file).unwrap().permissions().mode() & 0o777,
@@ -30,7 +30,7 @@ fn desktop_state_write_preserves_crash_leftovers() {
     let path = dir.join("desktop-state.json");
     let orphan = dir.join(".desktop-state.json.1.tmp");
     fs::write(&orphan, "recoverable orphan").unwrap();
-    write_desktop_state_atomically(&path, &PersistedWorkspaceState::default(), 1).unwrap();
+    write_desktop_state_atomically(&path, &PersistedWorkspaceState::default()).unwrap();
     assert_eq!(fs::read_to_string(&orphan).unwrap(), "recoverable orphan");
     fs::remove_dir_all(dir).unwrap();
 }
@@ -94,8 +94,8 @@ fn desktop_state_writes_should_be_atomic_and_keep_one_backup() {
         ..PersistedWorkspaceState::default()
     };
 
-    write_desktop_state_atomically(&path, &first, 1).expect("first state should write atomically");
-    write_desktop_state_atomically(&path, &second, 2)
+    write_desktop_state_atomically(&path, &first).expect("first state should write atomically");
+    write_desktop_state_atomically(&path, &second)
         .expect("second state should replace the first atomically");
 
     let current = load_desktop_state_from_path(&path)
@@ -135,8 +135,8 @@ fn desktop_state_load_should_recover_from_valid_backup() {
         current_model: Some("newer-model".to_string()),
         ..PersistedWorkspaceState::default()
     };
-    write_desktop_state_atomically(&path, &first, 1).expect("first state should write atomically");
-    write_desktop_state_atomically(&path, &second, 2).expect("second state should create a backup");
+    write_desktop_state_atomically(&path, &first).expect("first state should write atomically");
+    write_desktop_state_atomically(&path, &second).expect("second state should create a backup");
     fs::write(&path, "{ invalid json")
         .expect("current state should be corruptible for recovery test");
 
