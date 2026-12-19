@@ -91,6 +91,10 @@ impl Menu {
 }
 
 impl Sidebar {
+    pub(crate) fn mention_open(&self) -> bool {
+        self.mention_menu().is_some()
+    }
+
     fn mention_menu(&self) -> Option<&Menu> {
         let menu = self.mentions.menu.as_ref()?;
         (!self.prompts.is_open() && menu.current(&self.threads[&self.current])).then_some(menu)

@@ -105,6 +105,12 @@ impl Conversation {
         }
     }
 
+    pub(super) fn edit_latest(&mut self, thread_id: &str, thread: &mut Thread) {
+        if let Some(key) = self.panel.rows.items().last().map(|item| item.id) {
+            self.edit_row(thread_id, thread, key);
+        }
+    }
+
     fn edit_row(&mut self, thread_id: &str, thread: &mut Thread, key: u64) {
         let Some(index) = self.panel.rows.position(key) else {
             return;

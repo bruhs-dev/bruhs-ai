@@ -2132,6 +2132,40 @@ fn shortcut_focus_follows_the_mounted_control_and_document_input_handler() {
 }
 
 #[test]
+fn option_arrows_reach_the_app_from_text_while_option_letters_stay_text() {
+    struct Keys(Vec<ShortcutKey>);
+    impl App for Keys {
+        type Action = ShortcutKey;
+        fn view(&self) -> View<Self::Action> {
+            editor("draft", "Draft", 1, "", |_| ShortcutKey::Tab)
+        }
+        fn shortcut_press(
+            &self,
+            key: Shortcut,
+            _: Option<ShortcutFocus>,
+            _: &dyn Fn(Key) -> Option<std::ops::Range<usize>>,
+        ) -> Option<ShortcutPress<Self::Action>> {
+            Some(ShortcutPress::Action(key.key))
+        }
+        fn update(&mut self, key: Self::Action, _: &mut Context<Self::Action>) {
+            self.0.push(key);
+        }
+    }
+    let mut ui = Session::new(Keys(Vec::new()), 320., 100.);
+    let alt = |key| Shortcut {
+        primary: false,
+        shift: false,
+        alt: true,
+        key,
+    };
+    assert!(!ui.shortcut(alt(ShortcutKey::Character('r')), Some("draft")));
+    assert!(!ui.shortcut(alt(ShortcutKey::Left), Some("draft")));
+    assert!(ui.shortcut(alt(ShortcutKey::Up), Some("draft")));
+    assert!(ui.shortcut(alt(ShortcutKey::Down), Some("draft")));
+    assert_eq!(ui.model().0, [ShortcutKey::Up, ShortcutKey::Down]);
+}
+
+#[test]
 fn held_shortcut_tracks_physical_release_without_swallowing_ordinary_repeats() {
     struct Keys(Vec<u8>);
     impl App for Keys {

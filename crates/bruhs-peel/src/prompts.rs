@@ -275,11 +275,16 @@ impl Sidebar {
         } else {
             None
         };
+        let mut stop = None;
         let submit = match &self.live {
             Some(live) => Some(
                 self.mention_button(height)
                     .or_else(|| self.local_button(height))
-                    .unwrap_or_else(|| live.button(&self.threads[&self.current], height, tight)),
+                    .unwrap_or_else(|| {
+                        let thread = &self.threads[&self.current];
+                        stop = live.stop_button(thread, height).filter(|_| !compact);
+                        live.button(thread, height, tight)
+                    }),
             ),
             None if chip => Some((crate::chat::disabled_send_button(height), height)),
             None => None,
@@ -289,9 +294,28 @@ impl Sidebar {
         let trailing = u16::from(native_files && mic_width != 0);
         let offline = self.live.is_none() && submit.is_some();
         let lead = if offline { 9 + height + 6 } else { gap };
-        let reserved =
-            left + mic_width + trailing + submit.as_ref().map_or(0, |(_, width)| width + lead);
+        let stop_gap = if native_files { 6 } else { 4 };
+        let stop_width = stop.as_ref().map_or(0, |_| {
+            if cfg!(target_os = "macos") {
+                height
+            } else {
+                72
+            }
+        });
+        let access = self.live.as_ref().and_then(|live| live.access.chip(height));
+        let access_gap = 6;
+        let reserved = left
+            + access.as_ref().map_or(0, |(_, width)| width + access_gap)
+            + mic_width
+            + trailing
+            + stop_width
+            + if stop.is_some() { stop_gap } else { 0 }
+            + submit.as_ref().map_or(0, |(_, width)| width + lead);
         self.model_controls(&mut controls, height, pane_width, reserved);
+        if let Some((chip, _)) = access {
+            controls.push(spacer().width(access_gap));
+            controls.push(chip);
+        }
         if let Some((button, _)) = submit {
             controls.push(spacer().width(lead));
             if let Some((title, compact_title, enabled)) = self.dictation_button() {
@@ -318,6 +342,10 @@ impl Sidebar {
                     .height(height),
                 );
                 controls.push(spacer().width(mic_gap));
+            }
+            if let Some(stop) = stop {
+                controls.push(stop);
+                controls.push(spacer().width(stop_gap));
             }
             controls.push(button);
             controls.push(spacer().width(if offline { 12 } else { 11 + trailing }));

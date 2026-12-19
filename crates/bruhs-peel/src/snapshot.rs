@@ -314,6 +314,18 @@ impl History {
         };
     }
 
+    pub(super) fn sent_prompts(&self) -> Vec<bruhs_models::logic::recall::SentPrompt> {
+        bruhs_models::logic::recall::sent_prompts(self.messages.iter().enumerate().map(
+            |(index, message)| {
+                (
+                    index.to_string(),
+                    Role::parse_lossy(&message.role) == Role::User,
+                    message.content.as_str(),
+                )
+            },
+        ))
+    }
+
     pub(super) fn matches_message(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
         self.messages
             .iter()

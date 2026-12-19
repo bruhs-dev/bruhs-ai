@@ -1,6 +1,7 @@
 //! The live desktop is a separate entry point. An imported workspace can
 //! never supply an executable path, project directory or session to a turn.
 use super::{Action, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, Thread};
+mod composer;
 mod dictation;
 mod voice;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
@@ -12,6 +13,7 @@ pub use crate::dock::settings::providers::{RuntimeCheck, RuntimeHost, RuntimeSta
 pub use crate::dock::settings::{About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
 pub use crate::titles::{TitleHost, TitleRequest, TitleTurn};
+pub(crate) use composer::{limit_hint, Command as ComposerCommand, LIMIT_HINT_HEIGHT};
 pub(crate) use dictation::Command as DictationCommand;
 pub use dictation::{DesktopServices, Dictation, DictationInput, Recording, Speech};
 pub use voice::{
@@ -76,6 +78,8 @@ pub struct Request {
     pub retry_prompt: Option<String>,
     /// What this thread lets its agent do with the app's other threads.
     pub thread_access: bruhs_models::thread_link::ThreadAccess,
+    /// The access mode chosen in the composer when this turn starts.
+    pub permission_mode: bruhs_models::agent::PermissionMode,
 }
 
 #[derive(Clone)]
@@ -165,6 +169,8 @@ pub(super) struct Live {
     pub(super) general_home: Option<String>,
     conversations: HashMap<u64, Conversation>,
     last_queue_key: u64,
+    recall: Option<(u64, bruhs_models::logic::recall::RecallCursor)>,
+    pub(crate) access: crate::model_picker::Access,
 }
 
 pub(crate) fn disabled_send_button(height: u16) -> View<Action> {
@@ -453,6 +459,8 @@ pub(crate) fn build(
         general_home,
         conversations: HashMap::new(),
         last_queue_key: 0,
+        recall: None,
+        access: Default::default(),
     });
     sidebar.compact_detail = true;
     sidebar
@@ -642,10 +650,9 @@ impl Live {
         } else {
             String::new()
         };
-        let mode = match AgentProvider::for_model(&thread.model.id) {
-            AgentProvider::Claude => "Default permissions",
-            _ => "Read only",
-        };
+        let mode = self
+            .access
+            .notice(AgentProvider::for_model(&thread.model.id));
         label(
             "notice",
             format!("{}, {mode}, {status}{suffix}", thread.model.label()),
@@ -774,6 +781,7 @@ impl Live {
             prompt: sent,
             retry_prompt,
             thread_access: thread.access,
+            permission_mode: self.access.mode(),
         };
         conversation.desktop_history = false;
         conversation.missing_retry_file = false;
@@ -904,11 +912,7 @@ impl Sidebar {
             }
             ComposerAction::Interrupt => {
                 stopped = Some((thread.key, state.generation));
-                cx.cancel_local_for(STREAM, thread.key);
-                state.running.take();
-                state.clear_reviews(thread.key, cx);
-                state.held = !state.queue.is_empty();
-                thread.reply.finish(true, None);
+                state.interrupt(thread, cx);
             }
             ComposerAction::Resume => {
                 state.held = false;

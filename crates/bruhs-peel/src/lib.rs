@@ -127,6 +127,7 @@ enum Action {
     Mention(chat::mentions::Event),
     Slash(chat::slash::Event),
     Submit,
+    Composer(chat::ComposerCommand),
     Files(chat::FileEvent),
     Dictate(chat::DictationCommand),
     Setup(chat::SetupEvent),
@@ -1022,6 +1023,7 @@ impl App for Sidebar {
         }
         self.mention_cancel(focus)
             .or_else(|| self.slash_cancel(focus))
+            .or_else(|| self.queue_cancel(focus))
             .or_else(|| self.panel.cancel_find(focus))
     }
 
@@ -1072,6 +1074,9 @@ impl App for Sidebar {
         }
         let editable = focus.is_some_and(|f| f.accepts_text);
         let focus = focus.map(|f| f.key);
+        if let Some(action) = self.edit_latest_key(shortcut, focus, selection) {
+            return Some(ShortcutPress::Action(action));
+        }
         let ctx = self.binding_context(focus, editable);
         let command = self.keybindings.map.modified(
             shortcut.key.name(&mut [0; 4])?,
@@ -1332,10 +1337,13 @@ impl App for Sidebar {
             text_padding: Some((inset, inset + 2)),
             ..ControlStyle::default()
         });
-        let input = if self.live.is_some() {
-            self.mention_input(
-                self.slash_input(input.on_command(chat_edit).on_submit(Action::Submit)),
-            )
+        let input = if let Some(live) = &self.live {
+            let input = input.on_command(chat_edit).on_submit(Action::Submit);
+            let input = match live.recall_arrows(current) {
+                Some((older, newer)) => input.on_arrows(older, newer),
+                None => input,
+            };
+            self.mention_input(self.slash_input(input))
         } else {
             input.on_command(markdown_edit)
         };
@@ -1370,18 +1378,30 @@ impl App for Sidebar {
         let panel = current.files.panel();
         let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
         let language = self.languages.trigger(&current.draft);
+        let limit = self.live.as_ref().and_then(|_| chat::limit_hint(current));
         let draft_height = if compact { 112 } else { 101 }
             + extra_height
             + if language.is_some() {
                 tokens::CONTROL_HEIGHT
             } else {
                 0
+            }
+            + if limit.is_some() {
+                chat::LIMIT_HINT_HEIGHT
+            } else {
+                0
             };
-        let draft = column([column(panel.into_iter().chain(language).chain([
-            input,
-            self.prompt_footer(compact, content_width),
-            spacer().height(if compact { 11 } else { 12 }),
-        ]))
+        let draft = column([column(
+            panel
+                .into_iter()
+                .chain(language)
+                .chain([input])
+                .chain(limit)
+                .chain([
+                    self.prompt_footer(compact, content_width),
+                    spacer().height(if compact { 11 } else { 12 }),
+                ]),
+        )
         .gap(0)
         .background(surface)
         .corner_radius(radius - 1)])
@@ -1758,6 +1778,7 @@ impl App for Sidebar {
                 Action::Received { .. }
                     | Action::Slash(chat::slash::Event::Confirm(_))
                     | Action::Submit
+                    | Action::Composer(_)
                     | Action::Queue(_)
                     | Action::RetryTurn(_)
                     | Action::Archive(_)
@@ -1842,6 +1863,7 @@ impl Sidebar {
             Action::Mention(event) => return self.mention_event(event, cx),
             Action::Slash(event) => return self.slash_event(event, cx),
             Action::Submit => return self.submit(cx),
+            Action::Composer(command) => return self.composer_command(command, cx),
             Action::Permission(command) => return self.permission_command(command, cx),
             Action::Setup(event) => return self.setup_event(event, cx),
             Action::Navigate(event) => return self.navigate(event, cx),

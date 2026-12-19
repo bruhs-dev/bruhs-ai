@@ -4,7 +4,6 @@ use bruhs_models::{
     agent::{AgentProvider, ModelId},
     ids::ThreadId,
     logic::transcript::ToolCall,
-    PermissionMode,
 };
 use bruhs_peel::chat::{self, Event, Request, Turn};
 use std::{
@@ -541,7 +540,7 @@ fn desktop_with_preferences(
                     request.project_path.as_deref().expect("project launcher"),
                     request.model.as_str(),
                     provider,
-                    PermissionMode::Default,
+                    request.permission_mode,
                 )
                 .interactive_questions(true)
                 .thread_access(request.thread_access)

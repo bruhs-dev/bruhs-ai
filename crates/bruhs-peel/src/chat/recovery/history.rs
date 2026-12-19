@@ -7,6 +7,7 @@ struct Desktop {
     #[serde(default)]
     archived_threads: Vec<Archived>,
     health_interval: Option<u32>,
+    permission_mode: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +57,11 @@ pub(super) fn read(
     workspace.health_interval = desktop
         .health_interval
         .map(crate::dock::settings::providers::normalize);
+    if let Some(mode) = desktop.permission_mode.as_deref() {
+        workspace.peel_access = crate::model_picker::Access::from_mode(
+            bruhs_models::agent::PermissionMode::parse_lossy(mode),
+        );
+    }
     if !desktop.threads.is_empty() {
         workspace.threads.clear();
     }
@@ -312,5 +318,31 @@ mod tests {
         );
         let saved = fs::read_to_string(super::super::tests::saved_file(data.path())).unwrap();
         assert!(saved.contains("\"health_interval\":30"));
+    }
+
+    #[test]
+    fn desktop_history_imports_the_access_mode() {
+        use bruhs_models::agent::PermissionMode;
+        for (saved, mode, chosen) in [
+            ("plan", PermissionMode::Plan, PermissionMode::Default),
+            (
+                "acceptEdits",
+                PermissionMode::AcceptEdits,
+                PermissionMode::AcceptEdits,
+            ),
+            ("unknown", PermissionMode::Default, PermissionMode::Default),
+        ] {
+            let data = bruhs_os::temp::tempdir().unwrap();
+            let path = data.path().join("workspace.json");
+            let bytes = serde_json::to_vec(&json!({
+                "threads":[{"id":"a","title":"One","messages":[]}],
+                "permission_mode": saved
+            }))
+            .unwrap();
+            fs::write(&path, &bytes).unwrap();
+            let sidebar = window(data.path(), &path).unwrap();
+            let access = sidebar.live.as_ref().unwrap().access;
+            assert_eq!((access.mode(), access.chosen()), (mode, chosen), "{saved}");
+        }
     }
 }

@@ -1,4 +1,4 @@
-use super::{App, Control, Key, Session, Shortcut};
+use super::{App, Control, Key, Session, Shortcut, ShortcutKey};
 use std::{
     ops::Range,
     time::{Duration, Instant},
@@ -68,8 +68,9 @@ impl<M: App> Session<M> {
         selection: &dyn Fn(Key) -> Option<Range<usize>>,
     ) -> Option<ShortcutPress<M::Action>> {
         let focus = key.and_then(|key| self.node(key)).map(ShortcutFocus::from);
+        let vertical = matches!(shortcut.key, ShortcutKey::Up | ShortcutKey::Down);
         if !shortcut.primary
-            && (!shortcut.alt || key.is_some() && focus.is_none_or(|f| f.accepts_text))
+            && (!shortcut.alt || !vertical && key.is_some() && focus.is_none_or(|f| f.accepts_text))
         {
             return None;
         }

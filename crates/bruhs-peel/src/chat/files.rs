@@ -239,6 +239,10 @@ impl Attachments {
         }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.items
             .iter()

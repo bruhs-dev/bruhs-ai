@@ -64,6 +64,11 @@ struct Workspace {
     peel_shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peel_voice: Option<super::VoiceSettings>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model_picker::Access::is_default"
+    )]
+    peel_access: crate::model_picker::Access,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peel_code: Option<super::CodePreferences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,6 +226,7 @@ impl Workspace {
             peel_shortcuts: sidebar.keybindings.saved(),
             peel_voice: sidebar.dock.voice.saved(),
             peel_code: sidebar.dock.code.saved_preferences(),
+            peel_access: live.access,
             chat_width: (sidebar.layout.width != crate::details::ChatWidth::default())
                 .then_some(sidebar.layout.width),
             thread_notifications: sidebar.alerts.saved.then_some(sidebar.alerts.prefs),
@@ -392,6 +398,7 @@ impl Workspace {
         }
         sidebar.dock.voice.restore(self.peel_voice);
         sidebar.dock.code.restore(self.peel_code);
+        live.access = self.peel_access.sanitized();
         sidebar.dock.board.load(
             self.project_list,
             self.projects,
@@ -1236,6 +1243,60 @@ mod tests {
         let voice = &ui.model().dock.voice.settings;
         assert_eq!(voice.shortcut_mode, ShortcutMode::Hold);
         assert_eq!(voice.language.as_deref(), Some("de"));
+    }
+
+    #[test]
+    fn access_mode_reopens_and_old_files_start_at_default() {
+        use bruhs_models::agent::PermissionMode;
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let open_window = || {
+            let initial = super::super::with_setup(
+                Some(dir.path()),
+                "codex/fixture".into(),
+                |_| {
+                    Ok(
+                        bruhs_models::delivery::writer_catalog::WriterCatalog::saved_model_metadata(
+                        ),
+                    )
+                },
+                None,
+                |_| panic!("no submission expected"),
+            )
+            .unwrap();
+            Session::new(open(initial, dir.path()).unwrap(), 1280., 740.)
+        };
+        let mut ui = open_window();
+        assert!(ui.input("draft", Input::Edit("keep".into())));
+        drop(ui);
+        let bytes = fs::read(saved_file(dir.path())).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(saved.get("peel_access").is_none());
+        let mut ui = open_window();
+        assert!(ui.input("model", Input::Activate));
+        let listed = ui.take_requests().pop().unwrap().run().unwrap();
+        assert!(ui.complete(listed));
+        let Control::List { rows, .. } = &ui.node("model-options").unwrap().control else {
+            panic!()
+        };
+        let id = rows
+            .items()
+            .iter()
+            .find(|item| &*item.label == "Accept edits")
+            .unwrap()
+            .id;
+        assert!(ui.input("model-options", Input::Open(id)));
+        assert!(ui.dismiss_dialog());
+        drop(ui);
+        let bytes = fs::read(saved_file(dir.path())).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(saved["peel_access"]["mode"], "acceptEdits");
+        let ui = open_window();
+        let live = ui.model().live.as_ref().unwrap();
+        assert_eq!(live.access.mode(), PermissionMode::AcceptEdits);
+        assert_eq!(
+            ui.node("access-mode").unwrap().control.name(),
+            "Accept edits"
+        );
     }
 
     #[test]

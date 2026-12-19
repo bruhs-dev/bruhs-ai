@@ -164,6 +164,10 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn slash_open(&self) -> bool {
+        self.slash_menu().is_some()
+    }
+
     fn slash_menu(&self) -> Option<&Menu> {
         let menu = self.slash.menu.as_ref()?;
         let thread = &self.threads[&self.current];

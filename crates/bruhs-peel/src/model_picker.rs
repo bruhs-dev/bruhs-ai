@@ -20,8 +20,10 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+mod access;
 mod phone;
 mod view;
+pub(crate) use access::{Access, Choice};
 
 const LIST: &str = "model-catalog";
 static SAVED: LazyLock<WriterCatalog> = LazyLock::new(WriterCatalog::saved_model_metadata);
@@ -159,6 +161,7 @@ struct Picker {
     targets: Vec<Entry>,
     options: Rows,
     choices: Vec<(usize, usize)>,
+    access: Vec<Choice>,
     favorite: bool,
     current: String,
 }
@@ -176,6 +179,7 @@ impl Picker {
         favorites: &BTreeSet<String>,
         provider: Option<AgentProvider>,
         hidden: &std::collections::HashSet<AgentProvider>,
+        access: Option<Access>,
         cx: &mut Context<Action>,
     ) {
         let Some(catalog) = &self.catalog else { return };
@@ -272,6 +276,20 @@ impl Picker {
                     self.choices.push((s, c));
                 }
             }
+        }
+        self.access.clear();
+        for choice in access
+            .into_iter()
+            .flat_map(|access| Choice::all().map(move |choice| (choice, access.selected(choice))))
+        {
+            let id = row_id();
+            let mut item = Item::new(id, choice.0.label()).detail(choice.0.group());
+            if choice.1 {
+                item = item.trailing("✓");
+                selected.get_or_insert(id);
+            }
+            rows.push(item);
+            self.access.push(choice.0);
         }
         if let Some(id) = selected {
             cx.select("model-options", id);
@@ -402,24 +420,40 @@ impl Sidebar {
                 let Some(i) = picker.options.position(id) else {
                     return;
                 };
-                let (s, c) = picker.choices[i];
-                let Some(spec) = selection.spec().and_then(|m| m.options.get(s)).cloned() else {
-                    return;
-                };
-                if !selection.options.set_choice(&spec, &spec.choices[c].value) {
-                    return;
+                if let Some(choice) = i
+                    .checked_sub(picker.choices.len())
+                    .and_then(|row| picker.access.get(row).copied())
+                {
+                    if !self
+                        .live
+                        .as_mut()
+                        .is_some_and(|live| live.access.apply(choice))
+                    {
+                        return;
+                    }
+                    chosen = Some(i);
+                    focus_options = true;
+                } else {
+                    let (s, c) = picker.choices[i];
+                    let Some(spec) = selection.spec().and_then(|m| m.options.get(s)).cloned()
+                    else {
+                        return;
+                    };
+                    if !selection.options.set_choice(&spec, &spec.choices[c].value) {
+                        return;
+                    }
+                    if let Some(writer) = &mut self.workspace_copy {
+                        writer.save_option(
+                            thread.key,
+                            &self.current,
+                            spec.kind.key(),
+                            &spec.choices[c].value,
+                            cx,
+                        );
+                    }
+                    chosen = Some(i);
+                    focus_options = true;
                 }
-                if let Some(writer) = &mut self.workspace_copy {
-                    writer.save_option(
-                        thread.key,
-                        &self.current,
-                        spec.kind.key(),
-                        &spec.choices[c].value,
-                        cx,
-                    );
-                }
-                chosen = Some(i);
-                focus_options = true;
             }
         }
         let provider = self
@@ -431,7 +465,8 @@ impl Sidebar {
         } else {
             &self.dock.runtimes.disabled
         };
-        picker.refresh(selection, &models.favorites, provider, hidden, cx);
+        let access = self.live.as_ref().map(|live| live.access);
+        picker.refresh(selection, &models.favorites, provider, hidden, access, cx);
         if let Some(i) = chosen {
             cx.select("model-options", picker.options.items()[i].id);
         }

@@ -161,7 +161,7 @@ fn main() -> std::io::Result<()> {
             return shelves::run(directory, &workspace);
         }
         if option == "--queue" {
-            return mac::queue();
+            return mac::queue(args.next().map(Into::into));
         }
         if option == "--recover" {
             return recovery::run();
@@ -539,7 +539,7 @@ mod mac {
         peel::run("Peel checks", 1280, 740, model)
     }
 
-    pub fn queue() -> std::io::Result<()> {
+    pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
         use bruhs_peel::chat::{desktop, Event, Turn};
         struct Pending;
         impl Turn for Pending {
@@ -551,7 +551,7 @@ mod mac {
             assert_eq!(request.prompt, "running");
             Box::new(Pending)
         });
-        dispatch2::DispatchQueue::main().exec_async(|| {
+        dispatch2::DispatchQueue::main().exec_async(move || {
             if std::panic::catch_unwind(|| {
                 let window = test_window();
                 let type_text = |text: &str| {
@@ -580,6 +580,25 @@ mod mac {
                                 .to_string(),
                             "Queue message (Enter). Sends when this turn ends"
                         );
+                        let stop = control(&window, "stop")
+                            .downcast::<NSButton>()
+                            .expect("separate stop");
+                        assert_eq!(stop.image().expect("stop icon").size().width, 12.);
+                        assert_eq!(
+                            NSAccessibility::accessibilityLabel(&*stop)
+                                .expect("stop label")
+                                .to_string(),
+                            "Stop generation"
+                        );
+                        let rect = |view: &NSView| view.convertRect_toView(view.bounds(), None);
+                        assert!(
+                            rect(&stop).origin.x + rect(&stop).size.width <= rect(&button).origin.x,
+                            "stop overlaps queue"
+                        );
+                        if let Some(dir) = &folder {
+                            std::fs::create_dir_all(dir).expect("capture folder");
+                            save_view(&window.contentView().expect("content"), &dir.join("composer-stop.png"));
+                        }
                     }
                     enter(&window);
                     assert_eq!(draft(&window).string().length(), 0);

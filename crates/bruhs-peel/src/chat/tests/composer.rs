@@ -1,0 +1,317 @@
+use super::*;
+use bruhs_models::agent::PermissionMode;
+
+fn finish(log: &Log, index: usize, ui: &mut Session<impl App>) {
+    log.borrow()[index].borrow_mut().send(Event::Done);
+    ui.poll_local(|| {});
+}
+
+#[test]
+fn stop_shows_beside_queue_while_typing_and_keeps_the_draft() {
+    let (mut ui, log) = window();
+    send(&mut ui, "first");
+    assert!(ui.node("stop").is_none(), "an empty draft keeps one Stop");
+    assert_eq!(ui.node("send").unwrap().control.name(), "Interrupt");
+    assert!(ui.input("draft", Input::Edit("next 🍊".into())));
+    assert_eq!(ui.node("send").unwrap().control.name(), "Queue");
+    let stop = ui.node("stop").expect("separate stop while typing");
+    assert_eq!(stop.control.accessibility_label(), Some("Stop generation"));
+    for width in [640., 700., 860., 1280.] {
+        ui.resize(width, 740.);
+        let [model, stop, send] = ["model", "stop", "send"].map(|key| ui.node(key).unwrap().bounds);
+        assert!(
+            model.x + model.width <= stop.x
+                && stop.x + stop.width <= send.x
+                && stop.width >= 32.
+                && send.x + send.width <= width - 12.,
+            "{width} {model:?} {stop:?} {send:?}"
+        );
+    }
+    ui.resize(400., 740.);
+    assert!(ui.node("stop").is_none(), "compact keeps one control");
+    ui.resize(1280., 740.);
+    assert!(ui.input("stop", Input::Activate));
+    assert!(log.borrow()[0].borrow().dropped);
+    assert!(reply(&ui).text().ends_with("Stopped"));
+    assert_eq!(draft(&ui), "next 🍊");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.node("stop").is_none());
+    assert_eq!(ui.node("send").unwrap().control.name(), "Send");
+    assert!(ui.input("send", Input::Activate));
+    assert_eq!(log.borrow()[1].borrow().request.prompt, "next 🍊");
+}
+
+#[test]
+fn stop_while_typing_holds_the_queue_until_resumed() {
+    let (mut ui, log) = window();
+    send(&mut ui, "first");
+    send(&mut ui, "queued");
+    assert!(ui.input("draft", Input::Edit("draft".into())));
+    assert!(ui.input("stop", Input::Activate));
+    assert_eq!(log.borrow().len(), 1);
+    assert_eq!(queued(&ui).len(), 1);
+    assert!(ui.node("stop").is_none());
+    assert!(ui.input("draft", Input::Edit(String::new())));
+    assert_eq!(ui.node("send").unwrap().control.name(), "Resume");
+}
+
+#[test]
+fn up_and_down_walk_sent_prompts_from_an_empty_draft() {
+    let (mut ui, log) = window();
+    assert!(!ui.input("draft", Input::Up), "no history yet");
+    send(&mut ui, "one");
+    finish(&log, 0, &mut ui);
+    send(&mut ui, "two 🍊");
+    finish(&log, 1, &mut ui);
+    ui.input("draft", Input::Down);
+    assert_eq!(draft(&ui), "", "nothing newer to walk to");
+    assert!(ui.input("draft", Input::Up));
+    assert_eq!(draft(&ui), "two 🍊");
+    assert!(ui.input("draft", Input::Up));
+    assert_eq!(draft(&ui), "one");
+    assert!(ui.input("draft", Input::Up));
+    assert_eq!(draft(&ui), "one", "the oldest prompt stays put");
+    assert!(ui.input("draft", Input::Down));
+    assert_eq!(draft(&ui), "two 🍊");
+    assert!(ui.input("draft", Input::Down));
+    assert_eq!(draft(&ui), "");
+    assert!(ui.input("draft", Input::Up));
+    assert!(ui.input("draft", Input::Edit("two 🍊 edited".into())));
+    assert!(
+        !ui.input("draft", Input::Up),
+        "an edited draft keeps its caret"
+    );
+    assert!(ui.input("draft", Input::Edit("line\nbreak".into())));
+    assert!(!ui.input("draft", Input::Up));
+}
+
+#[test]
+fn recall_leaves_multiline_and_queue_edits_to_the_caret() {
+    let (mut ui, log) = window();
+    send(&mut ui, "first\nsecond line");
+    finish(&log, 0, &mut ui);
+    assert!(ui.input("draft", Input::Up));
+    assert_eq!(draft(&ui), "first\nsecond line");
+    assert!(
+        !ui.input("draft", Input::Up),
+        "a multi-line prompt keeps the caret"
+    );
+    assert!(ui.input("draft", Input::Edit(String::new())));
+    send(&mut ui, "active");
+    send(&mut ui, "queued");
+    let id = queued(&ui)[0].0;
+    assert!(ui.input("queued", Input::Open(id)));
+    assert!(ui.input("draft", Input::Edit(String::new())));
+    assert!(!ui.input("draft", Input::Up), "editing a queued message");
+}
+
+#[test]
+fn escape_in_the_draft_cancels_a_queued_edit() {
+    let (mut ui, _log) = window();
+    send(&mut ui, "active");
+    send(&mut ui, "queued");
+    assert!(ui.input("draft", Input::Edit("mine".into())));
+    let id = queued(&ui)[0].0;
+    assert!(ui.input("queued", Input::Open(id)));
+    assert_eq!(draft(&ui), "queued");
+    assert!(ui.input("draft", Input::Edit("changed".into())));
+    assert!(ui.input("draft", Input::Cancel));
+    assert_eq!(draft(&ui), "mine");
+    assert_eq!(queued(&ui)[0].1, "queued");
+    assert_eq!(ui.node("send").unwrap().control.name(), "Queue");
+}
+
+#[test]
+fn option_up_at_the_start_edits_the_newest_queued_message() {
+    let alt_up = peel::Shortcut {
+        primary: false,
+        shift: false,
+        alt: true,
+        key: peel::ShortcutKey::Up,
+    };
+    let (mut ui, _log) = window();
+    assert!(!ui.shortcut(alt_up, Some("draft")), "nothing queued");
+    send(&mut ui, "active");
+    send(&mut ui, "older");
+    send(&mut ui, "newest");
+    assert!(!ui.shortcut(alt_up, Some("reply")));
+    assert!(ui.input("draft", Input::Edit("typed".into())));
+    assert!(
+        !ui.shortcut(alt_up, Some("draft")),
+        "caret is after the text"
+    );
+    assert!(
+        ui.press_shortcut(alt_up, Some("draft"), 126, false, |_| Some((
+            "typed".into(),
+            0..0
+        )))
+    );
+    assert_eq!(draft(&ui), "newest");
+    assert_eq!(ui.node("send").unwrap().control.name(), "Save");
+    assert!(ui.input("queue-cancel", Input::Activate));
+    assert_eq!(draft(&ui), "typed");
+}
+
+#[test]
+fn a_long_draft_counts_characters_before_the_limit() {
+    let (mut ui, _log) = window();
+    assert!(ui.input("draft", Input::Edit("a".repeat(95_999))));
+    assert!(ui.node("message-limit").is_none());
+    assert!(ui.input("draft", Input::Edit("🍊".repeat(100_000))));
+    let Control::Label { text, .. } = &ui.node("message-limit").unwrap().control else {
+        panic!("expected the limit hint")
+    };
+    assert_eq!(text.as_str(), "100,000 of 120,000 characters");
+    assert!(matches!(
+        ui.node("send").unwrap().control,
+        Control::Button { enabled: true, .. }
+    ));
+    assert!(ui.input("draft", Input::Edit("a".repeat(120_001))));
+    assert!(ui.node("message-limit").is_none());
+    assert!(matches!(
+        ui.node("send").unwrap().control,
+        Control::Button { enabled: false, .. }
+    ));
+}
+
+fn settings(ui: &Session<impl App>) -> Vec<(u64, String, bool)> {
+    let Control::List { rows, .. } = &ui.node("model-options").unwrap().control else {
+        panic!("expected model settings")
+    };
+    rows.items()
+        .iter()
+        .filter(|item| matches!(item.detail.as_deref(), Some("Mode" | "Access")))
+        .map(|item| {
+            (
+                item.id,
+                item.label.to_string(),
+                item.trailing.as_deref() == Some("✓"),
+            )
+        })
+        .collect()
+}
+
+fn choose(ui: &mut Session<impl App>, label: &str) {
+    let id = settings(ui)
+        .into_iter()
+        .find(|(_, l, _)| l == label)
+        .unwrap()
+        .0;
+    assert!(ui.input("model-options", Input::Open(id)));
+}
+
+fn checked(ui: &Session<impl App>) -> Vec<String> {
+    settings(ui)
+        .into_iter()
+        .filter(|(_, _, on)| *on)
+        .map(|(_, label, _)| label)
+        .collect()
+}
+
+#[test]
+fn access_mode_is_chosen_in_the_picker_shown_in_the_footer_and_sent() {
+    let (mut ui, log) = window();
+    assert!(ui.node("access-mode").is_none());
+    assert!(ui.input("model", Input::Activate));
+    let labels: Vec<_> = settings(&ui).into_iter().map(|(_, l, _)| l).collect();
+    assert_eq!(
+        labels,
+        ["Build", "Plan", "Default", "Accept edits", "Full access"]
+    );
+    assert_eq!(checked(&ui), ["Build", "Default"]);
+    choose(&mut ui, "Accept edits");
+    assert_eq!(checked(&ui), ["Build", "Accept edits"]);
+    assert_eq!(ui.take_focus(), Some("model-options"));
+    choose(&mut ui, "Plan");
+    assert_eq!(checked(&ui), ["Plan", "Accept edits"]);
+    assert!(ui.dismiss_dialog());
+    let chip = ui.node("access-mode").expect("plan chip");
+    assert_eq!(chip.control.name(), "Plan");
+    assert_eq!(
+        chip.control.accessibility_label(),
+        Some("Plan mode is active. Change mode or access")
+    );
+    send(&mut ui, "plan it");
+    assert_eq!(
+        log.borrow()[0].borrow().request.permission_mode,
+        PermissionMode::Plan
+    );
+    finish(&log, 0, &mut ui);
+    assert!(ui.input("access-mode", Input::Activate));
+    choose(&mut ui, "Build");
+    assert_eq!(checked(&ui), ["Build", "Accept edits"]);
+    assert!(ui.dismiss_dialog());
+    assert_eq!(
+        ui.node("access-mode").unwrap().control.name(),
+        "Accept edits"
+    );
+    send(&mut ui, "build it");
+    assert_eq!(
+        log.borrow()[1].borrow().request.permission_mode,
+        PermissionMode::AcceptEdits
+    );
+    let Control::Label { text, .. } = &ui.node("notice").unwrap().control else {
+        panic!()
+    };
+    assert!(text.as_str().contains("Accept edits"), "{}", text.as_str());
+}
+
+#[test]
+fn choosing_access_while_planning_waits_for_build() {
+    let (mut ui, log) = window();
+    assert!(ui.input("model", Input::Activate));
+    choose(&mut ui, "Plan");
+    choose(&mut ui, "Full access");
+    assert_eq!(checked(&ui), ["Plan", "Full access"]);
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.node("access-mode").unwrap().control.name(), "Plan");
+    send(&mut ui, "first");
+    assert_eq!(
+        log.borrow()[0].borrow().request.permission_mode,
+        PermissionMode::Plan
+    );
+    finish(&log, 0, &mut ui);
+    assert!(ui.input("access-mode", Input::Activate));
+    choose(&mut ui, "Build");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(
+        ui.node("access-mode").unwrap().control.name(),
+        "Full access"
+    );
+    send(&mut ui, "second");
+    assert_eq!(
+        log.borrow()[1].borrow().request.permission_mode,
+        PermissionMode::BypassPermissions
+    );
+    assert!(ui.input("access-mode", Input::Activate));
+    choose(&mut ui, "Default");
+    assert!(ui.dismiss_dialog());
+    assert!(ui.node("access-mode").is_none());
+}
+
+#[test]
+fn saved_access_restores_safely() {
+    use crate::model_picker::{Access, Choice};
+    let mut access = Access::default();
+    assert!(access.apply(Choice::Mode(PermissionMode::AcceptEdits)));
+    assert!(!access.apply(Choice::Mode(PermissionMode::AcceptEdits)));
+    assert!(!access.apply(Choice::Mode(PermissionMode::Plan)));
+    assert!(access.apply(Choice::Plan(true)));
+    let saved: Access = serde_json::from_value(serde_json::to_value(access).unwrap()).unwrap();
+    assert_eq!(saved, access);
+    assert_eq!(saved.mode(), PermissionMode::Plan);
+    assert_eq!(saved.chosen(), PermissionMode::AcceptEdits);
+    let odd: Access =
+        serde_json::from_str(r#"{"mode":"acceptEdits","plan_return":"plan"}"#).unwrap();
+    assert_eq!(odd.sanitized().chosen(), PermissionMode::AcceptEdits);
+    let mut back = odd.sanitized();
+    back.apply(Choice::Plan(true));
+    back.apply(Choice::Plan(false));
+    assert_eq!(back.mode(), PermissionMode::AcceptEdits);
+    assert!(serde_json::from_str::<Access>(r#"{"mode":"sudo"}"#).is_err());
+    assert_eq!(
+        Access::from_mode(PermissionMode::Plan).chosen(),
+        PermissionMode::Default
+    );
+    assert!(Access::default().is_default());
+}

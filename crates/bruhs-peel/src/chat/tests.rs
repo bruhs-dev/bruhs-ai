@@ -1,4 +1,5 @@
 mod alerts;
+mod composer;
 mod dictation;
 mod languages;
 mod mentions;
@@ -364,6 +365,7 @@ fn sidebar_missing_folder_notice_names_what_blocks_a_folder_change() {
                 prompt: String::new(),
                 retry_prompt: None,
                 thread_access: Default::default(),
+                permission_mode: Default::default(),
             },
             events: VecDeque::new(),
             waker: None,
