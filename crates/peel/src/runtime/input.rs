@@ -281,8 +281,8 @@ impl<M: App> Session<M> {
     }
 
     /// Deliver a quick row action with the bounds of its row and of the
-    /// pressed button, read through [`Context::menu_anchor`] and
-    /// [`Context::button_anchor`].
+    /// pressed button, read through [`Context::menu_anchor`](super::Context::menu_anchor) and
+    /// [`Context::button_anchor`](super::Context::button_anchor).
     pub fn row_action_at(
         &mut self,
         key: &str,
