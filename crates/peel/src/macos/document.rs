@@ -45,7 +45,7 @@ define_class!(
         #[unsafe(method(copy:))]
         fn copy(&self, sender: Option<&objc2::runtime::AnyObject>) {
             if let Some(text) = super::reveal::copied(self) {
-                super::copy_text(&objc2_app_kit::NSPasteboard::generalPasteboard(), &text);
+                super::transfer::copy_text(&objc2_app_kit::NSPasteboard::generalPasteboard(), &text);
                 return;
             }
             // SAFETY: Forward the copy to the superclass exactly once.
