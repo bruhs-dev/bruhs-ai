@@ -302,11 +302,10 @@ impl Sidebar {
                 72
             }
         });
-        let thread = &self.threads[&self.current];
         let access = self
             .live
             .as_ref()
-            .and_then(|live| live.access_for(thread).chip(height));
+            .and_then(|live| live.access_for(&self.threads[&self.current]).chip(height));
         let access_gap = 6;
         let context = self.threads[&self.current]
             .reply

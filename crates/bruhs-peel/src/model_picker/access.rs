@@ -96,6 +96,9 @@ impl Access {
 
     pub fn notice(self, provider: AgentProvider) -> &'static str {
         match (self.mode, provider) {
+            (mode, AgentProvider::Antigravity) if mode != PermissionMode::BypassPermissions => {
+                "Needs Full access"
+            }
             (PermissionMode::Plan, _) => "Plan mode",
             (PermissionMode::AcceptEdits, _) => "Accept edits",
             (PermissionMode::BypassPermissions, _) => "Full access",
@@ -170,17 +173,14 @@ impl crate::chat::Live {
         thread.access_override.unwrap_or(self.access)
     }
 
-    pub(crate) fn choose_access(
-        &mut self,
-        own: &mut Option<Access>,
-        choice: Choice,
-    ) -> Option<Applied> {
+    fn choose_access(&mut self, own: &mut Option<Access>, choice: Choice) -> Option<Applied> {
         let mut access = own.unwrap_or(self.access);
         let mode = access.mode();
-        if !access.apply(choice) {
+        let adopt = !access.plan() && matches!(choice, Choice::Mode(m) if MODES.contains(&m));
+        if !access.apply(choice) && !adopt {
             return None;
         }
-        if access.mode() == mode {
+        if access.mode() == mode && !adopt {
             match own {
                 Some(saved) => *saved = access,
                 None => self.access = access,
@@ -193,9 +193,17 @@ impl crate::chat::Live {
     }
 }
 
-pub(crate) fn follow_window<'a>(threads: impl IntoIterator<Item = &'a mut crate::Thread>) {
-    for thread in threads {
-        thread.access_override = None;
+impl crate::Sidebar {
+    pub(crate) fn choose_access(&mut self, choice: Choice) -> Option<Applied> {
+        let live = self.live.as_mut()?;
+        let thread = self.threads.get_mut(&self.current)?;
+        let applied = live.choose_access(&mut thread.access_override, choice)?;
+        if applied == Applied::EveryThread {
+            for thread in self.threads.values_mut() {
+                thread.access_override = None;
+            }
+        }
+        Some(applied)
     }
 }
 

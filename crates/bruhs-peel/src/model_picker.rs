@@ -188,6 +188,12 @@ impl Picker {
         *self.ids.entry(key).or_insert_with(row_id)
     }
 
+    fn access_row(&self, id: u64) -> Option<(usize, Choice)> {
+        let i = self.options.position(id)?;
+        let row = i.checked_sub(self.choices.len())?;
+        self.access.get(row).map(|&choice| (i, choice))
+    }
+
     fn refresh(
         &mut self,
         selection: &Selection,
@@ -349,6 +355,15 @@ impl Models {
 
 impl Sidebar {
     pub(super) fn model_event(&mut self, event: Event, cx: &mut Context<Action>) {
+        let access_row = match event {
+            Event::Set(id) => self.models.picker.as_ref().and_then(|p| p.access_row(id)),
+            _ => None,
+        };
+        if let Some((_, choice)) = access_row {
+            if self.choose_access(choice).is_none() {
+                return;
+            }
+        }
         let thread = self.threads.get_mut(&self.current).expect("current thread");
         let models = &mut self.models;
         let selection = &mut thread.model;
@@ -397,7 +412,6 @@ impl Sidebar {
             picker.ids.clear();
         }
         let mut chosen = None;
-        let mut spread = false;
         match event {
             Event::Open(_) | Event::Close => unreachable!(),
             Event::Available(availability) => picker.runtimes.available(
@@ -463,18 +477,7 @@ impl Sidebar {
                 let Some(i) = picker.options.position(id) else {
                     return;
                 };
-                if let Some(choice) = i
-                    .checked_sub(picker.choices.len())
-                    .and_then(|row| picker.access.get(row).copied())
-                {
-                    let Some(applied) = self
-                        .live
-                        .as_mut()
-                        .and_then(|live| live.choose_access(&mut thread.access_override, choice))
-                    else {
-                        return;
-                    };
-                    spread = applied == access::Applied::EveryThread;
+                if access_row.is_some() {
                     chosen = Some(i);
                     focus_options = true;
                 } else {
@@ -510,9 +513,6 @@ impl Sidebar {
             .as_ref()
             .map(|live| thread.access_override.unwrap_or(live.access));
         picker.refresh(selection, &models.favorites, fallback, access, keep, cx);
-        if spread {
-            access::follow_window(self.threads.values_mut());
-        }
         if let Some(i) = chosen {
             cx.select("model-options", picker.options.items()[i].id);
         }

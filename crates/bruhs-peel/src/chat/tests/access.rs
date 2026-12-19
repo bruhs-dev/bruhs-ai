@@ -93,11 +93,7 @@ fn a_project_override_runs_its_own_mode_until_the_menu_changes_every_thread() {
         modes(&ui),
         [PermissionMode::AcceptEdits, PermissionMode::AcceptEdits]
     );
-    assert!(ui
-        .model()
-        .threads
-        .values()
-        .all(|t| t.access_override.is_none()));
+    assert!(no_overrides(&ui));
     assert!(ui.input("threads", Input::Open(0)));
     assert_eq!(ui.model().current, first);
     assert_eq!(chip(&ui).as_deref(), Some("Accept edits"));
@@ -134,6 +130,72 @@ fn planning_in_an_override_thread_keeps_the_others_until_build() {
     );
     send(&mut ui, "built");
     assert_eq!(sent(&log, 0), PermissionMode::BypassPermissions);
+}
+
+fn no_overrides(ui: &Session<Sidebar>) -> bool {
+    ui.model()
+        .threads
+        .values()
+        .all(|t| t.access_override.is_none())
+}
+
+#[test]
+fn picking_the_checked_mode_makes_it_the_window_mode_for_every_thread() {
+    let (mut model, _) = test_model(None);
+    let first = model.current.clone();
+    model.threads.get_mut(&first).unwrap().access_override =
+        Some(Access::from_mode(PermissionMode::BypassPermissions));
+    let mut ui = Session::new(model, 1280., 740.);
+    ui.dispatch(Action::NewThread {
+        inherit_project: false,
+    });
+    assert!(ui.input("threads", Input::Open(0)));
+    assert_eq!(ui.model().current, first);
+    pick(&mut ui, "Full access");
+    assert_eq!(
+        modes(&ui),
+        [
+            PermissionMode::BypassPermissions,
+            PermissionMode::BypassPermissions
+        ]
+    );
+    assert!(no_overrides(&ui));
+
+    let (mut model, _) = test_model(None);
+    let first = model.current.clone();
+    model.threads.get_mut(&first).unwrap().access_override =
+        Some(Access::from_mode(PermissionMode::BypassPermissions));
+    let mut ui = Session::new(model, 1280., 740.);
+    ui.dispatch(Action::NewThread {
+        inherit_project: false,
+    });
+    assert_ne!(ui.model().current, first);
+    pick(&mut ui, "Default");
+    assert_eq!(
+        modes(&ui),
+        [PermissionMode::Default, PermissionMode::Default],
+        "a window thread's checked mode also clears the other threads' overrides"
+    );
+    assert!(no_overrides(&ui));
+}
+
+#[test]
+fn antigravity_says_it_needs_full_access_until_it_has_it() {
+    let (mut model, _) = test_model(None);
+    let current = model.current.clone();
+    let id = AgentProvider::Antigravity.default_model().unwrap();
+    model.threads.get_mut(&current).unwrap().model = crate::model_picker::Selection::new(id.into());
+    let mut ui = Session::new(model, 1280., 740.);
+    let notice = |ui: &Session<Sidebar>| ui.node("notice").unwrap().control.name().to_owned();
+    for label in ["Default", "Accept edits", "Plan"] {
+        pick(&mut ui, label);
+        let text = notice(&ui);
+        assert!(text.contains("Needs Full access"), "{label}: {text}");
+    }
+    pick(&mut ui, "Build");
+    pick(&mut ui, "Full access");
+    let text = notice(&ui);
+    assert!(text.contains(", Full access,"), "{text}");
 }
 
 #[test]

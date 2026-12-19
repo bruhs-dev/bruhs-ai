@@ -686,6 +686,7 @@ impl Live {
         cx: &mut Context<Action>,
     ) {
         let prompt = append_uploaded_files(&visible, &files);
+        let permission_mode = self.access_for(thread).mode();
         let conversation = self.conversations.entry(thread.key).or_default();
         let route = conversation.route(&thread.model.id);
         let retry_prompt = route
@@ -712,7 +713,7 @@ impl Live {
             prompt: sent,
             retry_prompt,
             thread_access: thread.access,
-            permission_mode: thread.access_override.unwrap_or(self.access).mode(),
+            permission_mode,
         };
         conversation.desktop_history = false;
         conversation.missing_retry_file = false;
