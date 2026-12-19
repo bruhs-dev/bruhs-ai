@@ -344,7 +344,9 @@ fn disclosure(open: bool, s: &Style) -> (View<Action>, u16) {
             svg_size: Some(14),
             svg_spacing: 7,
             text_padding: Some((ROW_INSET + 2, 0)),
-            accessibility_label: Some(format!("Advanced writing settings, {state}")),
+            accessibility_label: Some(format!(
+                "Advanced commit and pull request settings, {state}"
+            )),
             ..Default::default()
         }),
         DISCLOSURE,

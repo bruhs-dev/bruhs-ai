@@ -488,7 +488,10 @@ fn delivery_preferences_load_then_save_every_change_through_the_host() {
     assert_eq!(spoken(&ui, MERGE), "Preferred merge method, Rebase");
     assert!(ui.node(TEMPLATES).is_none());
     assert!(ui.input(ADVANCED, Input::Activate));
-    assert_eq!(spoken(&ui, ADVANCED), "Advanced writing settings, expanded");
+    assert_eq!(
+        spoken(&ui, ADVANCED),
+        "Advanced commit and pull request settings, expanded"
+    );
     assert!(ui.input(TEMPLATES, Input::Activate));
     assert!(!enabled(&ui, TEMPLATES) && !enabled(&ui, GUIDES));
     run(&mut ui);
