@@ -96,6 +96,9 @@ mod quota_tests;
 #[path = "peel/routing_tests.rs"]
 mod routing_tests;
 #[cfg(all(test, unix))]
+#[path = "peel/steer_tests.rs"]
+mod steer_tests;
+#[cfg(all(test, unix))]
 #[path = "peel/store_tests.rs"]
 mod store_tests;
 #[cfg(all(test, unix))]
@@ -110,6 +113,16 @@ impl Drop for ProviderTurn {
 }
 
 impl Turn for ProviderTurn {
+    fn steer(&mut self, prompt: String) -> Option<chat::SteerDelivery> {
+        let thread = self.thread.clone()?;
+        let (app, runtime) = (self.app.clone(), self.runtime.clone());
+        Some(Box::new(move || {
+            runtime
+                .block_on(app.steer(&thread, &prompt))
+                .map_err(|error| error.to_string())
+        }))
+    }
+
     fn poll_event(&mut self, cx: &mut task::Context<'_>) -> Poll<Event> {
         use AgentUiEvent as Source;
         let event = match self.pending.take() {

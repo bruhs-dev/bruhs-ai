@@ -383,6 +383,14 @@ impl<M: App> Host<M> {
                 true
             }
             Event::Local => true,
+            Event::Focus => {
+                let first = self.window.firstResponder();
+                let focus = self
+                    .mounted
+                    .iter()
+                    .find_map(|(&key, control)| control.focused(first.as_deref()).then_some(key));
+                self.ui.set_focus(focus)
+            }
             Event::Dismiss => self.ui.dismiss_dialog(),
             Event::Alert(target) => {
                 let opened = self.ui.activate_alert(&target);

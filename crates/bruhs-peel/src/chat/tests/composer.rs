@@ -143,16 +143,22 @@ fn option_up_at_the_start_edits_the_newest_queued_message() {
         key: peel::ShortcutKey::Up,
     };
     let (mut ui, _log) = window();
-    assert!(!ui.shortcut(alt_up, Some("draft")), "nothing queued");
+    assert!(
+        ui.shortcut(alt_up, Some("draft")),
+        "the composer keeps the key with nothing queued"
+    );
+    assert_eq!(draft(&ui), "");
     send(&mut ui, "active");
     send(&mut ui, "older");
     send(&mut ui, "newest");
     assert!(!ui.shortcut(alt_up, Some("reply")));
     assert!(ui.input("draft", Input::Edit("typed".into())));
     assert!(
-        !ui.shortcut(alt_up, Some("draft")),
-        "caret is after the text"
+        ui.shortcut(alt_up, Some("draft")),
+        "away from the start the key does not move the caret"
     );
+    assert_eq!(draft(&ui), "typed");
+    assert_eq!(ui.node("send").unwrap().control.name(), "Queue");
     assert!(
         ui.press_shortcut(alt_up, Some("draft"), 126, false, |_| Some((
             "typed".into(),
@@ -161,6 +167,21 @@ fn option_up_at_the_start_edits_the_newest_queued_message() {
     );
     assert_eq!(draft(&ui), "newest");
     assert_eq!(ui.node("send").unwrap().control.name(), "Save");
+    assert!(ui.input("queue-cancel", Input::Activate));
+    assert_eq!(draft(&ui), "typed");
+    let Control::List { rows, .. } = &ui.node("queued").unwrap().control else {
+        panic!("expected queued rows")
+    };
+    let older = rows.items()[0].id;
+    assert!(ui.input("queued", Input::Open(older)));
+    assert_eq!(draft(&ui), "older");
+    assert!(
+        ui.press_shortcut(alt_up, Some("draft"), 126, false, |_| Some((
+            "older".into(),
+            0..0
+        )))
+    );
+    assert_eq!(draft(&ui), "newest", "editing moves to the newest message");
     assert!(ui.input("queue-cancel", Input::Activate));
     assert_eq!(draft(&ui), "typed");
 }
@@ -385,6 +406,13 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
                 && save.y + save.height <= draft.y,
             "{width} {list:?} {banner:?} {save:?} {draft:?}"
         );
+        assert!(
+            ui.backgrounds().iter().any(|fill| fill.bounds.height == 1.
+                && fill.bounds.y >= save.y + save.height
+                && fill.bounds.y + 1. <= draft.y
+                && fill.bounds.width > save.x + save.width - banner.x),
+            "the banner keeps GPUI's blueberry bottom border"
+        );
     }
     ui.resize(400., 740.);
     assert!(
@@ -398,4 +426,38 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
     assert_eq!(queued(&ui)[1].1, "newer 🍊");
     assert!(ui.node("queue-editing").is_none());
     assert_eq!(ui.take_focus(), Some("draft"));
+}
+
+#[test]
+fn the_composer_rings_persimmon_while_focus_is_inside_it() {
+    let (mut ui, _log) = window();
+    let ring = crate::appearance::focus_ring(crate::appearance::composer().fill);
+    let rings = |ui: &Session<_>| {
+        ui.backgrounds()
+            .iter()
+            .filter(|fill| fill.color == ring)
+            .map(|fill| fill.bounds)
+            .collect::<Vec<_>>()
+    };
+    assert!(rings(&ui).is_empty());
+    assert!(ui.set_focus(Some("draft")));
+    let [bounds] = rings(&ui)[..] else {
+        panic!("one composer ring")
+    };
+    let draft = ui.node("draft").unwrap().bounds;
+    assert!(
+        bounds.x < draft.x
+            && bounds.y < draft.y
+            && bounds.x + bounds.width > draft.x + draft.width
+            && bounds.y + bounds.height > draft.y + draft.height,
+        "{bounds:?} {draft:?}"
+    );
+    assert!(
+        !ui.set_focus(Some("send")),
+        "the send button is inside the ring"
+    );
+    assert!(ui.input("draft", Input::Edit("typing 🍊".into())));
+    assert_eq!(rings(&ui).len(), 1, "a new layout keeps the ring");
+    assert!(ui.set_focus(Some("new")));
+    assert!(rings(&ui).is_empty());
 }

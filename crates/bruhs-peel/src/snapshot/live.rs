@@ -304,6 +304,7 @@ fn rewrite_media(message: &mut StoredMessage, media: &BTreeMap<String, String>) 
 
 #[cfg(test)]
 mod event_tests;
+mod steer;
 #[cfg(test)]
 mod tests {
     use super::*;

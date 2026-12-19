@@ -20,6 +20,7 @@ pub use alert::{Alert, Delivery};
 pub use shortcut::{ShortcutFocus, ShortcutPress, ShortcutRelease};
 mod commit;
 mod context;
+mod focus;
 mod input;
 #[cfg(test)]
 mod tests;
@@ -298,6 +299,7 @@ pub struct Node<A> {
     pub control: Control<A>,
     pub selected: Option<u64>,
     retained: Option<u64>,
+    focus_group: Option<u32>,
     /// Keep a mounted list's viewport when selection changes externally.
     pub preserve_scroll: bool,
     /// Last commit that changed this control's native presentation.
@@ -541,6 +543,7 @@ pub struct Session<M: App> {
     system_dark: Option<bool>,
     dialog: Option<(Rect, M::Action)>,
     covered_selections: HashMap<Key, u64>,
+    focused: Option<Key>,
 }
 
 #[cfg(all(
@@ -702,6 +705,7 @@ impl<M: App> Session<M> {
             system_dark: None,
             dialog: None,
             covered_selections: HashMap::new(),
+            focused: None,
             bounds: Rect {
                 width: width.max(0.),
                 height: height.max(0.),

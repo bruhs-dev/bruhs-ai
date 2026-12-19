@@ -58,6 +58,7 @@ enum Event {
     Drawing(Key, crate::DrawEvent),
     Resize,
     Active(bool),
+    Focus,
     Local,
     Dismiss,
     Alert(String),
@@ -252,6 +253,9 @@ define_class!(
             let made: bool = unsafe { msg_send![super(self), makeFirstResponder: responder] };
             if let Some(responder) = responder.filter(|_| made) {
                 area::reveal(responder);
+            }
+            if made {
+                dispatch2::DispatchQueue::main().exec_async(|| { send(Event::Focus); });
             }
             made
         }

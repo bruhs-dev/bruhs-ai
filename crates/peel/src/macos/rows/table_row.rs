@@ -167,6 +167,7 @@ fn fill_flipped(bounds: crate::Rect, radius: u16, square: crate::SquareEdges, co
         ring: None,
         square,
         header_of: None,
+        focus: None,
     };
     for layer in fill.layers() {
         let b = layer.bounds;

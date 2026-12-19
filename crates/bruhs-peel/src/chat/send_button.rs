@@ -46,7 +46,8 @@ impl Live {
                 text_width,
             );
         }
-        let (command, available) = action(state, thread);
+        let follow_up = super::steer::follow_up(self.follow_up_steer, thread);
+        let (command, available) = action(state, thread, follow_up, false);
         let enabled = available
             && invalid(thread).is_none()
             && (command == ComposerAction::Interrupt || self.can_send(thread));

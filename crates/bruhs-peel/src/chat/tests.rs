@@ -12,6 +12,7 @@ mod placement;
 mod quota;
 mod roles;
 mod secret;
+mod steer;
 mod turns;
 use super::*;
 use peel::{edit, Control, Input, Session, TextSnapshot};

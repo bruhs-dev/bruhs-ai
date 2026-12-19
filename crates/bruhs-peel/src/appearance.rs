@@ -275,6 +275,10 @@ pub(crate) fn composer() -> FieldColors {
     CURRENT.get().composer
 }
 
+pub(crate) fn focus_ring(base: Rgb) -> Rgb {
+    overlay(base, Rgb::from_hex(prose().palette.accent[3]), 50)
+}
+
 pub(crate) fn field_style(multiline: bool, background: Option<Rgb>) -> peel::ControlStyle {
     let colors = CURRENT.get();
     let base = background.unwrap_or_else(|| Rgb::from_hex(colors.palette.surface[0]));

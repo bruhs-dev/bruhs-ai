@@ -38,6 +38,7 @@ fn view<A>(kind: Kind<A>) -> View<A> {
         padding: (0., 0.),
         background: None,
         background_inset: 0,
+        focus_fill: None,
         drop_list: None,
         radius: 0,
         square: SquareEdges::default(),

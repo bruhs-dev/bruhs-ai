@@ -52,6 +52,7 @@ pub(crate) use secret::Command as SecretCommand;
 pub use secret::{Outcome as SecretOutcome, Secret};
 mod send_button;
 mod setup;
+mod steer;
 mod thread_calls;
 mod working;
 #[cfg(test)]
@@ -71,7 +72,9 @@ use bruhs_models::{
         commands::{classify_command, CommandKind},
         composer_text::{exceeds_message_limit_with, MESSAGE_LIMIT_HINT},
         context_chip::{expand_prompt, extra_limit_chars},
-        follow_up::{action_enabled_for, composer_action, ComposerAction, FollowUp},
+        follow_up::{
+            action_enabled_for, composer_action, ComposerAction, FollowUp, STEER_UNAVAILABLE,
+        },
         queue::PromptQueue,
         transcript::ToolCall,
     },
@@ -163,7 +166,15 @@ pub enum Event {
 /// Pending polls register a wakeup, so idle conversations need no timer.
 pub trait Turn {
     fn poll_event(&mut self, cx: &mut task::Context<'_>) -> Poll<Event>;
+    /// Write a follow-up into this running turn. Returns the delivery to
+    /// run off the UI thread, or None when this runtime cannot steer.
+    fn steer(&mut self, _prompt: String) -> Option<SteerDelivery> {
+        None
+    }
 }
+
+/// Delivers a steered prompt to a running turn and reports a failure.
+pub type SteerDelivery = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
 type Running = Rc<RefCell<Box<dyn Turn>>>;
 type Launch = Box<dyn FnMut(Request) -> Box<dyn Turn>>;
@@ -186,6 +197,7 @@ struct Conversation {
     secret: secret::Slot,
     quota: quota::Limit,
     role: roles::Assigned,
+    steer: steer::Pending,
 }
 
 type ResourceSampler = std::sync::Arc<dyn Fn(&str, Option<&str>) -> String + Send + Sync>;
@@ -210,6 +222,7 @@ pub(super) struct Live {
     quota: quota::Service,
     pub(crate) places: placement::Service,
     pub(crate) roles: roles::Settings,
+    pub(crate) follow_up_steer: bool,
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -487,6 +500,7 @@ pub(crate) fn build(
         quota: Default::default(),
         places: Default::default(),
         roles: Default::default(),
+        follow_up_steer: false,
     });
     sidebar.compact_detail = true;
     sidebar
@@ -514,16 +528,21 @@ fn listen(key: u64, conversation: &Conversation, cx: &mut Context<Action>) {
     );
 }
 
-fn action(conversation: Option<&Conversation>, thread: &Thread) -> (ComposerAction, bool) {
+fn action(
+    conversation: Option<&Conversation>,
+    thread: &Thread,
+    follow_up: FollowUp,
+    opposite: bool,
+) -> (ComposerAction, bool) {
     let running = conversation.is_some_and(|c| c.running.is_some());
     let empty = thread.draft.trim().is_empty() && (running || !thread.files.ready());
     let command = composer_action(
         running,
         empty,
-        false,
+        opposite,
         conversation.is_some_and(|c| c.held),
         conversation.is_some_and(|c| !c.queue.is_empty()),
-        FollowUp::default(),
+        follow_up,
     );
     (
         command,
@@ -626,7 +645,7 @@ impl Live {
             || self
                 .conversations
                 .get(&thread.key)
-                .is_some_and(|c| c.missing_retry_file)
+                .is_some_and(|c| c.missing_retry_file || c.steer_error().is_some())
     }
 
     pub fn notice(&self, thread: &Thread) -> View<Action> {
@@ -658,6 +677,9 @@ impl Live {
             return label("notice", message);
         }
         let state = self.conversations.get(&thread.key);
+        if let Some(error) = state.and_then(Conversation::steer_error) {
+            return label("notice", error.to_owned());
+        }
         if state.is_some_and(|c| c.missing_retry_file) {
             return label(
                 "notice",
@@ -822,7 +844,13 @@ impl Sidebar {
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Action>) {
-        if self.accept_mention(cx) || self.submit_local(cx) || self.submit_role(cx) {
+        if !self.accept_mention(cx) {
+            self.send_draft(false, cx);
+        }
+    }
+
+    pub(super) fn send_draft(&mut self, opposite: bool, cx: &mut Context<Action>) {
+        if self.submit_local(cx) || self.submit_role(cx) {
             return;
         }
         let Some(live) = &mut self.live else { return };
@@ -831,14 +859,21 @@ impl Sidebar {
         let ready = live.can_send(thread);
         let state = live.conversations.entry(thread.key).or_default();
         if state.editing() {
-            if invalid(thread).is_none() {
+            if !opposite && invalid(thread).is_none() {
                 state.save_edit(id, thread);
                 cx.focus("draft");
             }
             return;
         }
         let mut stopped = None;
-        let (command, available) = action(Some(state), thread);
+        let follow_up = steer::follow_up(live.follow_up_steer, thread);
+        let state = live.conversations.entry(thread.key).or_default();
+        state.steer.error = None;
+        let (command, available) = action(Some(state), thread, follow_up, opposite);
+        if command == ComposerAction::SteerUnavailable && opposite {
+            state.steer.error = Some(STEER_UNAVAILABLE.into());
+            return;
+        }
         if (!ready && command != ComposerAction::Interrupt)
             || !available
             || invalid(thread).is_some()
@@ -882,7 +917,12 @@ impl Sidebar {
                 thread.chips.clear();
                 live.place_and_launch(id, thread, prompt, files, &self.dock.code.worktrees, cx);
             }
-            ComposerAction::Steer | ComposerAction::SteerUnavailable => return,
+            ComposerAction::Steer => {
+                if !state.steer(thread, live.store.as_ref(), cx) {
+                    return;
+                }
+            }
+            ComposerAction::SteerUnavailable => return,
         }
         if let Some((key, generation)) = stopped {
             self.settle_thread_waits(key, generation, crate::messaging::Ended::Stopped);

@@ -67,6 +67,14 @@ impl<A> View<A> {
         parent.scroll = scroll;
         if let Some(color) = self.background {
             parent.background = Some(color);
+            let focus = self.focus_fill.map(|focused| super::FocusFill {
+                focused,
+                rest: color,
+                parent: parent.focus,
+            });
+            if focus.is_some() {
+                parent.focus = u32::try_from(backgrounds.len()).ok();
+            }
             backgrounds.push(Background {
                 scroll,
                 bounds: bounds.inset(self.background_inset.into()),
@@ -76,6 +84,7 @@ impl<A> View<A> {
                 ring: None,
                 square: self.square,
                 header_of: parent.header_of,
+                focus,
             });
         }
         let (x, y) = self.padding;

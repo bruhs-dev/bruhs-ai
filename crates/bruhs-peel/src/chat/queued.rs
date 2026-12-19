@@ -304,15 +304,21 @@ impl Live {
         }
         items.push(spacer().width(inset - 6));
         let height = control + 12;
+        let border = appearance::overlay(fill, super::composer::tone(0x5b9adf, 0x225b96), 20);
         Some((
-            row(items)
-                .gap(0)
-                .padding(6)
-                .height(height)
-                .background(fill)
-                .corner_radius(tokens::CHAT_COMPOSER_RADIUS - 1)
-                .square_corners(false, true),
-            height,
+            peel::column([
+                row(items)
+                    .gap(0)
+                    .padding(6)
+                    .height(height)
+                    .background(fill)
+                    .corner_radius(tokens::CHAT_COMPOSER_RADIUS - 1)
+                    .square_corners(false, true),
+                spacer().height(1).background(border),
+            ])
+            .gap(0)
+            .height(height + 1),
+            height + 1,
         ))
     }
 }

@@ -93,6 +93,7 @@ pub(super) fn restore(initial: &mut Sidebar, doc: &[u8]) -> io::Result<(Sidebar,
     let root = Object::parse(&text).map_err(invalid)?;
     let saved = shared::threads(&text).map_err(invalid)?;
     let mut live = initial.live.take().expect("live");
+    live.follow_up_steer = field::<String>(&root, "follow_up").as_deref() == Some("steer");
     sidebar.models.initial = initial.models.initial.clone();
     sidebar.models.load = initial.models.load.take();
     if live.general_home.is_none() {

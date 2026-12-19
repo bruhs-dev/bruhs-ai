@@ -50,6 +50,7 @@ enum Event<'a> {
     Document(&'a MSG, &'a mut document::Decoder),
     Layout,
     Local,
+    Focus(HWND),
     Active(bool),
     Alert(String),
     Command(HWND, u32),
@@ -396,6 +397,16 @@ impl<M: App> Host<M> {
                 );
             }
             Event::Local => {}
+            Event::Focus(hwnd) => {
+                let focus = self
+                    .controls
+                    .iter()
+                    .find_map(|(&key, control)| (control.hwnd == hwnd).then_some(key));
+                if self.session.set_focus(focus) {
+                    self.sync_fills();
+                }
+                return Some(0);
+            }
             Event::Active(active) => self.session.set_active(active),
             Event::Alert(target) => {
                 if !self.session.activate_alert(&target) {
@@ -746,7 +757,13 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         ShowWindow(window, SW_SHOW);
         let mut msg = MSG::default();
         let mut decoder = document::Decoder::default();
+        let mut focused = null_mut();
         loop {
+            let focus = GetFocus();
+            if focus != focused {
+                focused = focus;
+                send(Event::Focus(focus));
+            }
             let prompt = host.borrow_mut().session.take_file_prompt();
             if let Some(prompt) = prompt {
                 let paths = choose_files(window, prompt.title, prompt.suggested_name);

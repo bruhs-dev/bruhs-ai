@@ -7,12 +7,16 @@ use bruhs_models::logic::{
 use peel::{button, label, Context, ControlStyle, View};
 
 pub(crate) const LIMIT_HINT_HEIGHT: u16 = 20;
+const STOP_GLYPH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="3" fill="black"/></svg>"#;
 
 #[derive(Clone)]
 pub(crate) enum Command {
     Stop,
     Recall(RecallDirection),
     EditLatestQueued,
+    KeepCaret,
+    Opposite,
+    Steered(u64, Result<(), String>),
 }
 
 impl Conversation {
@@ -38,7 +42,7 @@ impl Live {
                 ..Default::default()
             }));
         }
-        use crate::{appearance, icons};
+        use crate::appearance;
         Some(
             control
                 .width(height)
@@ -50,7 +54,7 @@ impl Live {
                         ..appearance::small_action()
                     },
                     icon_only: true,
-                    svg: Some(appearance::icon(icons::SQUARE, "").bytes),
+                    svg: Some(STOP_GLYPH),
                     svg_size: Some(12),
                     accessibility_label: Some("Stop generation".into()),
                     ..Default::default()
@@ -131,6 +135,11 @@ pub(crate) fn tone(dark: u32, light: u32) -> peel::Rgb {
 
 impl Sidebar {
     pub(crate) fn composer_command(&mut self, command: Command, cx: &mut Context<Action>) {
+        match command {
+            Command::Opposite => return self.send_draft(true, cx),
+            Command::Steered(key, outcome) => return self.steered(key, outcome),
+            _ => {}
+        }
         let Some(live) = &mut self.live else { return };
         let thread = self.threads.get_mut(&self.current).expect("active thread");
         match command {
@@ -166,6 +175,7 @@ impl Sidebar {
                     self.edit_draft(text, Some(end), cx);
                 }
             }
+            Command::KeepCaret | Command::Opposite | Command::Steered(..) => {}
             Command::EditLatestQueued => {
                 let Some(state) = live.conversations.get_mut(&thread.key) else {
                     return;
@@ -187,7 +197,25 @@ impl Sidebar {
         .then_some(Action::Queue(super::QueueCommand::Cancel))
     }
 
-    pub(crate) fn edit_latest_key(
+    pub(crate) fn composer_key(
+        &self,
+        shortcut: peel::Shortcut,
+        focus: Option<&str>,
+        selection: &dyn Fn(peel::Key) -> Option<std::ops::Range<usize>>,
+    ) -> Option<Action> {
+        let opposite = peel::Shortcut {
+            primary: true,
+            shift: false,
+            alt: false,
+            key: peel::ShortcutKey::Enter,
+        };
+        if shortcut == opposite && focus == Some("draft") && self.live.is_some() {
+            return Some(Action::Composer(Command::Opposite));
+        }
+        self.edit_latest_key(shortcut, focus, selection)
+    }
+
+    fn edit_latest_key(
         &self,
         shortcut: peel::Shortcut,
         focus: Option<&str>,
@@ -209,9 +237,16 @@ impl Sidebar {
         }
         let live = self.live.as_ref()?;
         let thread = &self.threads[&self.current];
-        live.conversations
+        let queued = live
+            .conversations
             .get(&thread.key)
-            .filter(|state| !state.queue.is_empty() && !state.editing())?;
-        (selection("draft") == Some(0..0)).then_some(Action::Composer(Command::EditLatestQueued))
+            .is_some_and(|state| !state.queue.is_empty());
+        Some(Action::Composer(
+            if queued && selection("draft") == Some(0..0) {
+                Command::EditLatestQueued
+            } else {
+                Command::KeepCaret
+            },
+        ))
     }
 }

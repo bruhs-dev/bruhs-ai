@@ -25,6 +25,7 @@ enum Event {
     Resize(i32, i32),
     Input(Key, Input),
     Local,
+    Focus,
     Active(bool),
     Alert(String),
     Ready(Box<dyn Any>),
@@ -347,6 +348,15 @@ impl<M: App> Host<M> {
                 }
             }
             Event::Local => {}
+            Event::Focus => {
+                let focus = self
+                    .mounted
+                    .iter()
+                    .find_map(|(&key, control)| control.responder().is_focus().then_some(key));
+                if !self.session.set_focus(focus) {
+                    return false;
+                }
+            }
             Event::Active(active) => self.session.set_active(active),
             Event::Alert(target) => {
                 if !self.session.activate_alert(&target) {
@@ -579,6 +589,11 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
             _ => ShortcutRelease::Key(event.hardware_keycode()),
         }));
         glib::Propagation::Proceed
+    });
+    window.connect_set_focus(|_, _| {
+        glib::idle_add_local_once(|| {
+            send(Event::Focus);
+        });
     });
     let reset = held.clone();
     window.connect_focus_out_event(move |_, _| {

@@ -104,7 +104,7 @@ impl App for Sidebar {
         }
         let editable = focus.is_some_and(|f| f.accepts_text);
         let focus = focus.map(|f| f.key);
-        if let Some(action) = self.edit_latest_key(shortcut, focus, selection) {
+        if let Some(action) = self.composer_key(shortcut, focus, selection) {
             return Some(ShortcutPress::Action(action));
         }
         let ctx = self.binding_context(focus, editable);
@@ -446,6 +446,7 @@ impl App for Sidebar {
         .padding(1)
         .height(draft_height)
         .background(ring)
+        .focus_background(appearance::focus_ring(surface))
         .corner_radius(radius);
         let (draft, draft_height) = self.with_placement_strip(current, draft, draft_height);
         let (draft, menu_height) = self.mention_view(draft, draft_height, compact);

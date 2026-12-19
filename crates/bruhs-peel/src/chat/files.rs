@@ -196,6 +196,17 @@ impl Attachments {
         result
     }
 
+    pub(super) fn uploaded(files: &[UploadedFile], store: Option<&FileStore>) -> Self {
+        let saved = files
+            .iter()
+            .map(|file| Saved {
+                name: file.name.clone(),
+                path: Some(file.path.clone()),
+            })
+            .collect();
+        Self::restore(saved, store)
+    }
+
     fn offer(&mut self, name: String, source: Source) -> bool {
         if self.items.len() >= MAX_FILES_PER_MESSAGE {
             self.notice = Some(TOO_MANY_FILES.into());
