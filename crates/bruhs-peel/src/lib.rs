@@ -1379,6 +1379,10 @@ impl App for Sidebar {
         let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
         let language = self.languages.trigger(&current.draft);
         let limit = self.live.as_ref().and_then(|_| chat::limit_hint(current));
+        let editing = self
+            .live
+            .as_ref()
+            .and_then(|live| live.queue_banner(current.key, compact, content_width));
         let draft_height = if compact { 112 } else { 101 }
             + extra_height
             + if language.is_some() {
@@ -1390,10 +1394,13 @@ impl App for Sidebar {
                 chat::LIMIT_HINT_HEIGHT
             } else {
                 0
-            };
+            }
+            + editing.as_ref().map_or(0, |(_, height)| *height);
         let draft = column([column(
-            panel
+            editing
+                .map(|(banner, _)| banner)
                 .into_iter()
+                .chain(panel)
                 .chain(language)
                 .chain([input])
                 .chain(limit)

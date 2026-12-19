@@ -157,19 +157,163 @@ impl Live {
             list = list.initial_selection(state.panel.keys[&edit.id]);
         }
         body.push(list.height(height * count + 6));
-        if let Some(edit) = edit {
-            body.push(
-                row([
-                    button("queue-earlier", "Earlier", Action::Queue(Command::Earlier))
-                        .enabled(state.queue.can_nudge(&edit.id, true)),
-                    button("queue-later", "Later", Action::Queue(Command::Later))
-                        .enabled(state.queue.can_nudge(&edit.id, false)),
-                    button("queue-cancel", "Cancel", Action::Queue(Command::Cancel)),
-                    button("queue-remove", "Remove", Action::Queue(Command::Remove)),
-                ])
-                .height(height),
-            );
+    }
+
+    pub(crate) fn queue_banner(
+        &self,
+        key: u64,
+        compact: bool,
+        width: f64,
+    ) -> Option<(View<Action>, u16)> {
+        use crate::appearance;
+        use bruhs_ui::{controls::Controls, icons, tokens};
+        use peel::{label, spacer, ControlStyle, Rgb, TextStyle};
+        let state = self.conversations.get(&key)?;
+        let edit = state.panel.edit.as_ref()?;
+        let control = if compact { 44 } else { 24 };
+        let surface = appearance::composer().fill;
+        let fill = appearance::overlay(surface, Rgb::from_hex(0x3a7fcb), 10);
+        let palette = appearance::prose().palette;
+        let muted = Rgb::from_hex(palette.text[3]);
+        let text = |ink| ControlStyle {
+            text: TextStyle {
+                foreground: Some(ink),
+                ..appearance::small_label()
+            },
+            ..Default::default()
+        };
+        let ink_width = |title: &str| Controls::small_width(title, false) - 16;
+        let plain = |key, title: &'static str, spoken: &'static str, action, ink| {
+            button(key, title, Action::Queue(action))
+                .control_style(ControlStyle {
+                    accessibility_label: Some(spoken.into()),
+                    ..text(ink)
+                })
+                .width(Controls::small_width(title, false))
+                .height(control)
+                .background(fill)
+                .corner_radius(4)
+        };
+        let nudge = |key, title, spoken, action, earlier| {
+            let enabled = state.queue.can_nudge(&edit.id, earlier);
+            plain(
+                key,
+                title,
+                spoken,
+                action,
+                if enabled {
+                    muted
+                } else {
+                    appearance::overlay(fill, muted, 30)
+                },
+            )
+            .width(control)
+            .enabled(enabled)
+        };
+        let title = "Editing queued message";
+        let hint = "Enter to save  Esc to cancel";
+        let blue = super::composer::tone(0xbfddff, 0x20385d);
+        let mut buttons = vec![
+            nudge(
+                "queue-earlier",
+                "↑",
+                "Move queued message earlier",
+                Command::Earlier,
+                true,
+            ),
+            nudge(
+                "queue-later",
+                "↓",
+                "Move queued message later",
+                Command::Later,
+                false,
+            ),
+            plain(
+                "queue-remove",
+                "Remove",
+                "Remove queued message",
+                Command::Remove,
+                muted,
+            ),
+            plain(
+                "queue-cancel",
+                "Cancel",
+                "Cancel editing queued message",
+                Command::Cancel,
+                Rgb::from_hex(palette.text[2]),
+            ),
+            button("queue-save", "Save", Action::Submit)
+                .control_style(ControlStyle {
+                    accessibility_label: Some("Save queued message".into()),
+                    ..text(blue)
+                })
+                .width(Controls::small_width("Save", false))
+                .height(control)
+                .background(appearance::overlay(fill, Rgb::from_hex(0x3a7fcb), 20))
+                .corner_radius(4),
+        ];
+        let inset = tokens::CHAT_COMPOSER_INPUT_INSET;
+        let used = 2 * inset
+            + 12
+            + 8
+            + ink_width(title)
+            + 2 * control
+            + ["Remove", "Cancel", "Save"]
+                .into_iter()
+                .map(|title| Controls::small_width(title, false))
+                .sum::<u16>()
+            + 4 * 4;
+        let middle = |view: View<Action>, height: u16, width: u16| {
+            peel::column([spacer().height((control - height) / 2), view.height(height)])
+                .gap(0)
+                .width(width)
+        };
+        let mut items = vec![
+            spacer().width(inset - 6),
+            middle(
+                label("queue-editing-icon", "").control_style(ControlStyle {
+                    svg: Some(appearance::icon(icons::PENCIL, "").bytes),
+                    svg_size: Some(12),
+                    centered: true,
+                    ..text(super::composer::tone(0xa1cbff, 0x214d7c))
+                }),
+                12,
+                12,
+            ),
+            spacer().width(8),
+            middle(
+                label("queue-editing", title).control_style(text(blue)),
+                16,
+                ink_width(title),
+            ),
+        ];
+        if !compact && f64::from(used + 8 + ink_width(hint)) <= width {
+            items.push(spacer().width(8));
+            items.push(middle(
+                label("queue-editing-hint", hint).control_style(text(muted)),
+                16,
+                ink_width(hint),
+            ));
         }
+        items.push(spacer());
+        for (index, item) in buttons.drain(..).enumerate() {
+            if index > 0 {
+                items.push(spacer().width(4));
+            }
+            items.push(item);
+        }
+        items.push(spacer().width(inset - 6));
+        let height = control + 12;
+        Some((
+            row(items)
+                .gap(0)
+                .padding(6)
+                .height(height)
+                .background(fill)
+                .corner_radius(tokens::CHAT_COMPOSER_RADIUS - 1)
+                .square_corners(false, true),
+            height,
+        ))
     }
 }
 

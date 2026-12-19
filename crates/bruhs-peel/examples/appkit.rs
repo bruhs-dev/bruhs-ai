@@ -615,6 +615,18 @@ mod mac {
                 };
                 open();
                 assert_eq!(draft(&window).string().to_string(), "queued 🍊");
+                let save = control(&window, "queue-save")
+                    .downcast::<NSButton>()
+                    .expect("banner save");
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*save)
+                        .expect("save label")
+                        .to_string(),
+                    "Save queued message"
+                );
+                if let Some(dir) = &folder {
+                    save_view(&window.contentView().expect("content"), &dir.join("composer-edit.png"));
+                }
                 type_text("edited 🍊");
                 enter(&window);
                 assert_eq!(draft(&window).string().to_string(), "prior draft");

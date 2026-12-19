@@ -315,3 +315,61 @@ fn saved_access_restores_safely() {
     );
     assert!(Access::default().is_default());
 }
+
+#[test]
+fn a_queued_edit_shows_its_banner_inside_the_composer() {
+    let (mut ui, _log) = window();
+    send(&mut ui, "active");
+    send(&mut ui, "older");
+    send(&mut ui, "newer");
+    assert!(ui.node("queue-editing").is_none());
+    let id = queued(&ui)[1].0;
+    assert!(ui.input("queued", Input::Open(id)));
+    let text = |ui: &Session<_>, key| match &ui.node(key).expect("banner text").control {
+        Control::Label { text, .. } => text.as_str().to_owned(),
+        _ => panic!("{key} is a label"),
+    };
+    assert_eq!(text(&ui, "queue-editing"), "Editing queued message");
+    assert_eq!(text(&ui, "queue-editing-hint"), "Enter to save  Esc to cancel");
+    for (key, spoken) in [
+        ("queue-earlier", "Move queued message earlier"),
+        ("queue-later", "Move queued message later"),
+        ("queue-remove", "Remove queued message"),
+        ("queue-cancel", "Cancel editing queued message"),
+        ("queue-save", "Save queued message"),
+    ] {
+        assert_eq!(
+            ui.node(key).unwrap().control.accessibility_label(),
+            Some(spoken)
+        );
+    }
+    let enabled = |ui: &Session<_>, key| {
+        matches!(
+            ui.node(key).unwrap().control,
+            Control::Button { enabled: true, .. }
+        )
+    };
+    assert!(enabled(&ui, "queue-earlier"));
+    assert!(!enabled(&ui, "queue-later"), "the newest cannot move later");
+    for width in [640., 860., 1280.] {
+        ui.resize(width, 740.);
+        let [banner, draft, list, save] =
+            ["queue-editing", "draft", "queued", "queue-save"].map(|key| ui.node(key).unwrap().bounds);
+        assert!(
+            list.y + list.height <= banner.y
+                && banner.y + banner.height <= draft.y
+                && save.x + save.width <= width
+                && save.y + save.height <= draft.y,
+            "{width} {list:?} {banner:?} {save:?} {draft:?}"
+        );
+    }
+    ui.resize(400., 740.);
+    assert!(ui.node("queue-editing-hint").is_none(), "compact drops the hint");
+    assert!(ui.node("queue-save").is_some());
+    ui.resize(1280., 740.);
+    assert!(ui.input("draft", Input::Edit("newer 🍊".into())));
+    assert!(ui.input("queue-save", Input::Activate));
+    assert_eq!(queued(&ui)[1].1, "newer 🍊");
+    assert!(ui.node("queue-editing").is_none());
+    assert_eq!(ui.take_focus(), Some("draft"));
+}
