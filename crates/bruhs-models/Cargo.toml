@@ -27,7 +27,8 @@ unicode-segmentation = "1"
 serde = { workspace = true, features = ["rc"] }
 # v4 UUIDs (`uuid::Uuid::new_v4`), natively and in the browser.
 bruhs-random = { workspace = true }
-serde_json = { workspace = true }
+# `RawValue` keeps unknown records byte-for-byte (`logic::desktop_store`).
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror = { workspace = true }
 pulldown-cmark = { version = "0.13.3", default-features = false }
 percent-encoding = "2"

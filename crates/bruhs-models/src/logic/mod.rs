@@ -16,6 +16,7 @@ pub mod composer_text;
 pub mod context_chip;
 pub mod context_meter;
 pub mod control_value;
+pub mod desktop_store;
 pub mod diff;
 pub mod dither;
 pub mod editor;
