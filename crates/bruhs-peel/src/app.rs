@@ -1,0 +1,865 @@
+use super::*;
+
+impl App for Sidebar {
+    type Action = Action;
+    fn title_bar(&self) -> Option<peel::TitleBar> {
+        Some(peel::TitleBar {
+            buttons: (12, 15),
+            leading: 88,
+        })
+    }
+
+    fn set_title_bar_inset(&mut self, leading: u16) {
+        self.title_inset = leading;
+    }
+
+    fn suspended_editor(&self) -> Option<(Key, u64)> {
+        self.dock
+            .page
+            .away()
+            .then(|| ("draft", self.threads[&self.current].key))
+    }
+    fn start(&mut self, cx: &mut Context<Action>) {
+        let _appearance = self.appearance.enter();
+        self.arm_snooze(cx);
+        self.panel_project_changed(cx);
+        self.check_account(cx);
+        self.start_runtime_checks(cx);
+        self.start_checkout_refresh(cx);
+        self.watch_keymap(cx);
+        if self.live.is_some() {
+            cx.focus("draft");
+        }
+    }
+
+    fn activation_changed(&mut self, active: bool, _: &mut Context<Action>) {
+        self.alerts.set_active(active);
+    }
+
+    fn alert_activated(&self, target: &str) -> Option<Action> {
+        self.alert_target(target)
+    }
+
+    fn cancel(&self, focus: Key) -> Option<Action> {
+        if self.dock.open() {
+            return None;
+        }
+        if self.dock.page.away() {
+            return self.library_cancel();
+        }
+        self.mention_cancel(focus)
+            .or_else(|| self.slash_cancel(focus))
+            .or_else(|| self.queue_cancel(focus))
+            .or_else(|| self.panel.cancel_find(focus))
+    }
+
+    fn dialog_key(&self, ch: char, _: Option<Key>) -> Option<Action> {
+        self.dock.settings_find(ch == '/')
+    }
+
+    fn page_key(&self, ch: char, focus: Option<Key>) -> Option<Action> {
+        if !self.calendar_keys_live() {
+            return None;
+        }
+        let ctx = self.binding_context(focus, false);
+        Self::calendar_key(self.keybindings.map.unmodified(ch, &ctx)?)
+    }
+
+    fn shortcut_press(
+        &self,
+        shortcut: Shortcut,
+        focus: Option<ShortcutFocus>,
+        selection: &dyn Fn(Key) -> Option<std::ops::Range<usize>>,
+    ) -> Option<ShortcutPress<Action>> {
+        if self.dock.open() {
+            if self.dock.boards.editing() {
+                return self
+                    .dock
+                    .boards
+                    .shortcut(shortcut)
+                    .map(ShortcutPress::Action);
+            }
+            if self.dock.library.editing() {
+                return self
+                    .dock
+                    .library
+                    .shortcut(shortcut)
+                    .map(ShortcutPress::Action);
+            }
+            if let Some(press) = self.dock.record_key(shortcut) {
+                return Some(ShortcutPress::Action(press));
+            }
+            let find = shortcut == Shortcut::character('f', false, false);
+            return self.dock.settings_find(find).map(ShortcutPress::Action);
+        }
+        if self.snooze.open() || self.details_modal() || self.panel.choosing_editor() {
+            return None;
+        }
+        if self.dictation().is_some_and(chat::Dictation::visible) {
+            return self.press_dictation(shortcut, selection);
+        }
+        let editable = focus.is_some_and(|f| f.accepts_text);
+        let focus = focus.map(|f| f.key);
+        if let Some(action) = self.edit_latest_key(shortcut, focus, selection) {
+            return Some(ShortcutPress::Action(action));
+        }
+        let ctx = self.binding_context(focus, editable);
+        let command = self.keybindings.map.modified(
+            shortcut.key.name(&mut [0; 4])?,
+            shortcut.primary,
+            shortcut.shift,
+            shortcut.alt,
+            &ctx,
+        );
+        if self.models.is_open() {
+            return self
+                .models
+                .shortcut(shortcut, command)
+                .map(ShortcutPress::Action);
+        }
+        let command = command?;
+        if self.picker.is_some() {
+            return (command == "command.palette")
+                .then_some(ShortcutPress::Action(Action::CloseProjects));
+        }
+        if self.menu.is_some() {
+            return (command == "command.palette").then_some(ShortcutPress::Action(
+                Action::Navigate(navigation::Event::Close),
+            ));
+        }
+        if ctx.calendar_page_open {
+            if let Some(action) = Self::calendar_key(command) {
+                return Some(ShortcutPress::Action(action));
+            }
+        }
+        if self.dock.page.away()
+            && !matches!(
+                command,
+                "command.palette"
+                    | "calendar.planDay"
+                    | "chat.new"
+                    | "sidebar.toggle"
+                    | "settings.open"
+                    | "thread.previous"
+                    | "thread.next"
+            )
+            && !command.starts_with("thread.jump.")
+        {
+            return None;
+        }
+        match command {
+            "mention.file"
+                if self.live.is_some() && !self.prompts.is_open() && self.slash.dialog_closed() =>
+            {
+                Some(Action::Mention(chat::mentions::Event::Start))
+            }
+            "calendar.planDay" => Some(Action::Dock(dock::Event::PlanDay)),
+            "settings.open" => Some(Action::Dock(dock::Event::Settings(
+                focus.unwrap_or(self.dock.page.focus()),
+            ))),
+            "voice.dictate" if matches!(focus, Some("draft" | "reply" | "dictate")) => {
+                return self.press_dictation(shortcut, selection);
+            }
+            "command.palette" => Some(Action::Navigate(navigation::Event::Open(
+                navigation::Page::Commands,
+                focus.unwrap_or(self.dock.page.focus()),
+            ))),
+            "snapshot.capture"
+                if self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.store.as_ref())
+                    .is_some_and(chat::FileStore::can_capture) =>
+            {
+                Some(Action::Files(chat::FileEvent::Capture))
+            }
+            "draft.stash" if ctx.composer_focus => Some(Action::Prompt(prompts::Command::Stash)),
+            "model.picker" => Some(model_picker::open(false)),
+            "effort.menu" => Some(model_picker::open(true)),
+            "thread.undo" if self.undo_shelf.is_some() => Some(Action::UndoShelf),
+            "thread.pin" => Some(Action::Shelf(
+                self.threads[&self.current].key,
+                shelf::Change::Pin,
+            )),
+            "thread.settle" => Some(Action::Shelf(
+                self.threads[&self.current].key,
+                shelf::Change::Settle,
+            )),
+            "rightPanel.toggle" if self.panel.available() => {
+                Some(Action::Panel(panel::Event::Toggle(None)))
+            }
+            "rightPanel.close" if self.panel.open => Some(Action::Panel(panel::Event::Close)),
+            "chat.find" => self.panel.find_action(focus),
+            "preview.toggle" if self.panel.available() => Some(Action::Panel(
+                panel::Event::Toggle(Some(panel::Tool::Preview)),
+            )),
+            "diff.toggle" if self.panel.available() => {
+                Some(Action::Panel(panel::Event::Toggle(Some(panel::Tool::Diff))))
+            }
+            "tasks.toggle" if self.panel.available() => Some(Action::Panel(panel::Event::Toggle(
+                Some(panel::Tool::Tasks),
+            ))),
+            "terminal.toggle" if self.terminal.available() => {
+                Some(Action::Terminal(terminal::Event::Toggle))
+            }
+            "sidebar.toggle" => Some(Action::ToggleSidebar),
+            "chat.new" => Some(Action::NewThread {
+                inherit_project: true,
+            }),
+            "thread.previous" => Some(Action::Step(-1)),
+            "thread.next" => Some(Action::Step(1)),
+            command => {
+                let [digit @ b'1'..=b'9'] = command.strip_prefix("thread.jump.")?.as_bytes() else {
+                    return None;
+                };
+                let row = self.thread_rows().nth(usize::from(digit - b'1'))?;
+                Some(Action::Open(row.id))
+            }
+        }
+        .map(ShortcutPress::Action)
+    }
+
+    fn prepare_view(&mut self, bounds: Rect) {
+        let _appearance = self.appearance.enter();
+        if self.dock.page == dock::Page::Boards {
+            self.dock.boards.title_inset = self.title_inset;
+            self.dock.boards.prepare(bounds);
+            return;
+        }
+        self.prepare_calendar(bounds);
+        if self.dock.page == dock::Page::Tasks {
+            self.prepare_tasks(bounds);
+        }
+        self.prepare_panel(bounds);
+        self.prepare_details(self.terminal.chat_bounds(bounds));
+    }
+
+    fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
+        let _appearance = self.appearance.enter();
+        if self.picker.is_some() && self.dock.page == dock::Page::Tasks {
+            return self.project_dialog(bounds);
+        }
+        if self.dock.open() {
+            return self.dock_dialog(bounds);
+        }
+        self.remove_dialog(bounds)
+            .or_else(|| self.language_dialog(bounds))
+            .or_else(|| self.slash_dialog(bounds))
+            .or_else(|| self.dictation_dialog(bounds))
+            .or_else(|| self.models.dialog(bounds))
+            .or_else(|| self.project_dialog(bounds))
+            .or_else(|| self.navigation_dialog(bounds))
+            .or_else(|| self.snooze_dialog(bounds))
+            .or_else(|| self.details_dialog(bounds))
+            .or_else(|| {
+                if self.dock.page.away() {
+                    None
+                } else {
+                    self.panel_overlay(bounds)
+                }
+            })
+    }
+
+    fn dialog_row(&self) -> Option<(Key, u64)> {
+        if self.dock.open() {
+            return None;
+        }
+        self.snooze.anchored_row().map(|id| ("threads", id))
+    }
+
+    fn dialog_backdrop(&self) -> Option<(peel::Rgb, u8)> {
+        let _appearance = self.appearance.enter();
+        if self.dock.apps()
+            || self.languages.is_open()
+            || self.dock.agenda.drawer
+            || self.dock.board.calendar_open()
+            || (self.snooze.open() && !self.snooze.custom())
+            || self.details_modal()
+            || self.panel.adding
+            || self.panel.scopes_visible()
+        {
+            return Some((appearance::theme().window, 0));
+        }
+        (self.dock.open() || self.snooze.custom() || self.removing().is_some())
+            .then(|| appearance::controls().modal_backdrop())
+    }
+
+    fn input_style(&self, multiline: bool, background: Option<peel::Rgb>) -> Option<ControlStyle> {
+        let _appearance = self.appearance.enter();
+        Some(appearance::field_style(multiline, background))
+    }
+
+    fn scrollbar_style(&self) -> Option<peel::ScrollbarStyle> {
+        let _appearance = self.appearance.enter();
+        let palette = appearance::prose().palette;
+        Some(peel::ScrollbarStyle {
+            thumb: peel::Rgb::from_hex(palette.text[4]),
+            active: peel::Rgb::from_hex(palette.text[3]),
+        })
+    }
+
+    fn theme(&self) -> Option<peel::Theme> {
+        let _appearance = self.appearance.enter();
+        let mut theme = appearance::theme();
+        theme.heading.size = tokens::CHAT_HERO_SIZE;
+        theme.secondary = appearance::small_label();
+        Some(theme)
+    }
+
+    fn view(&self) -> View<Action> {
+        self.view_for(Rect {
+            width: 1280.,
+            height: 640.,
+            ..Rect::default()
+        })
+    }
+
+    fn view_for(&self, bounds: Rect) -> View<Action> {
+        let _appearance = self.appearance.enter();
+        let compact = bounds.width < bruhs_models::logic::layout::SM_BREAKPOINT;
+        if compact && !self.compact_detail {
+            return self.sidebar(true).padding(12);
+        }
+        if self.dock.page == dock::Page::Tasks {
+            return self.tasks_view(compact, bounds);
+        }
+        if self.dock.page == dock::Page::Life {
+            return self.life_view(compact, bounds);
+        }
+        if self.dock.page == dock::Page::Boards {
+            return self.dock.boards.view(bounds);
+        }
+        if self.dock.page.library() {
+            return self.library_view(compact, bounds);
+        }
+        if self.dock.page.agenda() {
+            return self.agenda_view(compact, bounds);
+        }
+        let current = &self.threads[&self.current];
+        let composer = appearance::composer();
+        let surface = composer.fill;
+        let ring = composer.border;
+        let radius = tokens::CHAT_COMPOSER_RADIUS;
+        let inset = tokens::CHAT_COMPOSER_INPUT_INSET - 1;
+        let input = editor(
+            "draft",
+            bruhs_models::logic::commands::COMPOSER_PLACEHOLDER,
+            current.key,
+            &current.draft,
+            Action::Draft,
+        )
+        .control_style(ControlStyle {
+            radius: radius - 1,
+            fill: Some(surface),
+            placeholder: Some(composer.placeholder),
+            caret: Some(composer.caret),
+            selection: Some(composer.selection),
+            text: TextStyle {
+                foreground: Some(composer.value),
+                font: appearance::prose().code,
+                size: tokens::APP_INPUT_TEXT_SIZE,
+                ..appearance::theme().body
+            },
+            text_padding: Some((inset, inset + 2)),
+            ..ControlStyle::default()
+        });
+        let input = if let Some(live) = &self.live {
+            let input = input.on_command(chat_edit).on_submit(Action::Submit);
+            let input = match live.recall_arrows(current) {
+                Some((older, newer)) => input.on_arrows(older, newer),
+                None => input,
+            };
+            self.mention_input(self.slash_input(input))
+        } else {
+            input.on_command(markdown_edit)
+        };
+        let extra_height = current
+            .draft
+            .matches('\n')
+            .take(3)
+            .map(|_| 20u16)
+            .sum::<u16>();
+        let pane_width = self.pane_width(bounds);
+        let desktop_min = if cfg!(target_os = "macos") && self.live.is_some() {
+            392.
+        } else {
+            480.
+        };
+        let gutter = if !compact && pane_width >= desktop_min {
+            8
+        } else {
+            0
+        };
+        let content_width = pane_width - f64::from(2 * gutter);
+        let extra_height = extra_height
+            + if self.split_footer(compact, content_width) {
+                if compact {
+                    48
+                } else {
+                    36
+                }
+            } else {
+                0
+            };
+        let panel = current.files.panel();
+        let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
+        let language = self.languages.trigger(&current.draft);
+        let limit = self.live.as_ref().and_then(|_| chat::limit_hint(current));
+        let editing = self
+            .live
+            .as_ref()
+            .and_then(|live| live.queue_banner(current.key, compact, content_width));
+        let draft_height = if compact { 112 } else { 101 }
+            + extra_height
+            + if language.is_some() {
+                tokens::CONTROL_HEIGHT
+            } else {
+                0
+            }
+            + if limit.is_some() {
+                chat::LIMIT_HINT_HEIGHT
+            } else {
+                0
+            }
+            + editing.as_ref().map_or(0, |(_, height)| *height);
+        let draft = column([column(
+            editing
+                .map(|(banner, _)| banner)
+                .into_iter()
+                .chain(panel)
+                .chain(language)
+                .chain([input])
+                .chain(limit)
+                .chain([
+                    self.prompt_footer(compact, content_width),
+                    spacer().height(if compact { 11 } else { 12 }),
+                ]),
+        )
+        .gap(0)
+        .background(surface)
+        .corner_radius(radius - 1)])
+        .padding(1)
+        .height(draft_height)
+        .background(ring)
+        .corner_radius(radius);
+        let (draft, menu_height) = self.mention_view(draft, draft_height, compact);
+        let reply = current
+            .reply
+            .snapshot(self.panel.available().then_some(current.key));
+        let notice = if let Some(live) = &self.live {
+            live.notice(current)
+        } else {
+            self.workspace_copy.as_ref().map_or_else(
+                || label("notice", "Offline. Drafts stay in memory"),
+                workspace_copy::CopyWriter::notice,
+            )
+        };
+        let setup = self
+            .live
+            .as_ref()
+            .filter(|live| !live.missing_project(current) && !live.failed_save())
+            .and_then(|live| live.account.as_ref())
+            .and_then(|account| {
+                account.banner(
+                    bruhs_models::agent::AgentProvider::for_model(&current.model.id),
+                    content_width,
+                )
+            });
+        let answering = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.needs_answer(current.key));
+        let offline = self.live.is_none() && self.workspace_copy.is_none();
+        let card = self.live.as_ref().is_none_or(|live| live.alert(current));
+        let banner = |notice: View<Action>, compact_notice: bool| {
+            if compact_notice || !card {
+                notice.height(20)
+            } else if offline {
+                notice_card(
+                    icons::PLUG,
+                    label("notice", "Offline").control_style(ControlStyle {
+                        text: peel::TextStyle {
+                            font: appearance::prose().strong,
+                            ..appearance::theme().body
+                        },
+                        ..Default::default()
+                    }),
+                    Some("Messages can’t be sent here. Drafts last until you quit."),
+                )
+            } else if self.live.is_none() {
+                notice_card(icons::PLUG, notice, None)
+            } else {
+                notice_card(icons::INFO, notice, None)
+            }
+        };
+        let body =
+            if self.prompts.is_open() {
+                column([
+                    self.prompts
+                        .panel(!current.draft.trim().is_empty(), compact),
+                    draft,
+                ])
+            } else if reply.utf16_len() == 0 {
+                column([
+                    spacer(),
+                    self.hero(current, content_width),
+                    setup.unwrap_or_else(|| banner(notice, false)),
+                    draft,
+                    spacer().flex_basis(menu_height),
+                ])
+            } else {
+                let mut body = Vec::new();
+                if let Some(title) = current
+                    .reply
+                    .activity_label()
+                    .filter(|_| !cfg!(any(target_os = "macos", target_os = "ios")))
+                {
+                    body.push(
+                        button("activity", title, Action::ToggleActivity).height(if compact {
+                            44
+                        } else {
+                            32
+                        }),
+                    );
+                }
+                let transcript = document(
+                    "reply",
+                    if self.live.is_some() {
+                        "Conversation"
+                    } else {
+                        "Saved conversation"
+                    },
+                    reply.clone(),
+                )
+                .text_actions(current.reply.actions())
+                .control_style(ControlStyle {
+                    fill: Some(appearance::theme().window),
+                    text_padding: Some((TRANSCRIPT_SIDE_PADDING, TRANSCRIPT_TOP_PADDING)),
+                    ..ControlStyle::default()
+                });
+                body.push(if answering {
+                    transcript.flex_basis(48)
+                } else {
+                    transcript
+                });
+                body.extend(
+                    self.live
+                        .as_ref()
+                        .and_then(|live| live.working_row(current, compact)),
+                );
+                if self
+                    .live
+                    .as_ref()
+                    .is_some_and(|live| live.can_send(current))
+                    && current.reply.can_retry()
+                {
+                    body.push(
+                        button("retry", "Retry", Action::RetryTurn(current.key))
+                            .height(if compact { 44 } else { 32 }),
+                    );
+                }
+                body.push(setup.unwrap_or_else(|| banner(notice, answering)));
+                if let Some(live) = &self.live {
+                    body.extend(live.permission(
+                        current.key,
+                        compact,
+                        self.terminal.chat_bounds(bounds).height,
+                    ));
+                    live.queue_controls(current.key, compact, &mut body);
+                }
+                body.push(draft);
+                let body = column(body);
+                if answering {
+                    body.gap(4)
+                } else {
+                    body
+                }
+            };
+        let body = match self.alerts.view() {
+            Some(notice) => column([notice, body]).gap(8),
+            None => body,
+        };
+        let leading = if self.visible && !compact {
+            0
+        } else {
+            self.title_inset
+        };
+        let pane_width = pane_width - f64::from(leading);
+        let tight = cfg!(target_os = "macos") && pane_width < 360.;
+        let mut controls = vec![if compact {
+            let back = button("back", "Threads", Action::Back)
+                .width(if pane_width < 400. { 74 } else { 88 })
+                .height(44);
+            if tight {
+                back.icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
+            } else {
+                back
+            }
+        } else {
+            button(
+                "toggle",
+                if self.visible {
+                    "Hide sidebar"
+                } else {
+                    "Show sidebar"
+                },
+                Action::ToggleSidebar,
+            )
+            .width(122)
+            .icon(appearance::icon(icons::PANEL_LEFT, "").bytes)
+        }];
+        let crumbs = [
+            self.project_crumb(
+                current,
+                pane_width
+                    < if cfg!(target_os = "macos") {
+                        desktop_min
+                    } else {
+                        620.
+                    },
+            ),
+            label("crumb-slash", "/")
+                .width(8)
+                .height(16)
+                .control_style(ControlStyle {
+                    text: TextStyle {
+                        foreground: Some(Rgb::from_hex(appearance::prose().palette.text[5])),
+                        ..appearance::theme().body
+                    },
+                    ..ControlStyle::default()
+                }),
+            label("title", &current.title).height(15),
+        ];
+        let stacked = if cfg!(target_os = "macos") {
+            leading > 0 && pane_width < 280.
+        } else {
+            pane_width < 590.
+        };
+        let second_row = if stacked {
+            controls.push(spacer());
+            Some(row(crumbs).center_items().padding(6).height(44))
+        } else {
+            controls.extend(crumbs);
+            None
+        };
+        let can_step = self.thread_rows().next().is_some();
+        let narrow = pane_width < 790.;
+        let small = pane_width < 400.;
+        let icon_group = cfg!(target_os = "macos") && !compact;
+        let height = if compact { 44 } else { 32 };
+        let mut details = button(
+            "details-toggle",
+            if cfg!(target_os = "macos") || !narrow {
+                "Thread details"
+            } else {
+                "Details"
+            },
+            Action::Details(details::Event::Open),
+        )
+        .width(if narrow { 76 } else { 144 })
+        .height(if tight { 32 } else { height })
+        .icon(appearance::icon(icons::SQUARE_MENU, "").bytes);
+        if icon_group && self.layout.inline && self.details.is_some() {
+            let theme = appearance::theme();
+            let accent = Rgb::from_hex(appearance::prose().palette.accent[4]);
+            details = details
+                .background(appearance::overlay(theme.window, accent, 24))
+                .background_inset(2)
+                .corner_radius(8)
+                .control_style(ControlStyle {
+                    text: theme.body,
+                    ..Default::default()
+                });
+        }
+        let steps = [
+            if self.terminal.available() {
+                let mut toggle = button(
+                    "terminal-toggle",
+                    "Toggle terminal",
+                    Action::Terminal(terminal::Event::Toggle),
+                )
+                .width(if narrow { 82 } else { 150 })
+                .height(height)
+                .icon(appearance::icon(icons::PANEL_BOTTOM, "").bytes);
+                if icon_group && self.terminal.open {
+                    toggle = toggle
+                        .background(appearance::overlay(
+                            appearance::theme().window,
+                            Rgb::from_hex(appearance::prose().palette.accent[4]),
+                            24,
+                        ))
+                        .background_inset(2)
+                        .corner_radius(8)
+                        .control_style(ControlStyle {
+                            text: appearance::theme().body,
+                            ..Default::default()
+                        });
+                }
+                toggle
+            } else {
+                button(
+                    "previous",
+                    if narrow {
+                        "Previous"
+                    } else {
+                        "Previous thread"
+                    },
+                    Action::Step(-1),
+                )
+                .enabled(can_step)
+                .width(if small {
+                    82
+                } else if narrow {
+                    88
+                } else {
+                    150
+                })
+                .height(height)
+                .icon(appearance::icon(icons::CHEVRON_LEFT, "").bytes)
+            },
+            if self.panel.available() {
+                let mut toggle = button(
+                    "panel-toggle",
+                    if narrow && !cfg!(target_os = "macos") {
+                        "Panel"
+                    } else {
+                        "Toggle right panel"
+                    },
+                    Action::Panel(panel::Event::Toggle(None)),
+                )
+                .width(if narrow { 60 } else { 120 })
+                .height(height)
+                .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes);
+                if icon_group && self.panel.open {
+                    toggle = toggle
+                        .background(appearance::overlay(
+                            appearance::theme().window,
+                            Rgb::from_hex(appearance::prose().palette.accent[4]),
+                            24,
+                        ))
+                        .background_inset(2)
+                        .corner_radius(8);
+                }
+                toggle
+            } else {
+                button(
+                    "next",
+                    if narrow { "Next" } else { "Next thread" },
+                    Action::Step(1),
+                )
+                .enabled(can_step)
+                .width(if narrow { 60 } else { 120 })
+                .height(height)
+                .icon(appearance::icon(icons::CHEVRON_RIGHT, "").bytes)
+            },
+        ];
+        if icon_group {
+            let [previous, next] = steps;
+            controls.push(
+                row([details, previous, next])
+                    .gap(0)
+                    .width(100)
+                    .center_items(),
+            );
+        } else {
+            controls.push(details);
+            controls.extend(steps);
+        }
+        let header = row([
+            spacer().width(if leading > 0 {
+                leading.saturating_sub(if compact { 6 } else { 8 })
+            } else if compact {
+                0
+            } else {
+                4
+            }),
+            row(controls).gap(if small { 3 } else { 8 }).center_items(),
+        ])
+        .gap(0);
+        let header = if compact {
+            header.padding(6).height(56)
+        } else {
+            column([spacer().height(1), header.padding_xy(6, 5).height(42)])
+                .gap(0)
+                .height(43)
+        };
+        let rule = appearance::pane_border(appearance::theme().window);
+        let pane = column(
+            std::iter::once(header)
+                .chain(second_row)
+                .chain([
+                    spacer().height(1).background(rule),
+                    self.conversation(body, gutter),
+                ])
+                .chain(if self.panel.side_terminal() {
+                    None
+                } else {
+                    self.terminal.panel(bounds, pane_width)
+                }),
+        )
+        .gap(0);
+        row((self.visible && !compact)
+            .then(|| self.sidebar(false))
+            .into_iter()
+            .chain([pane])
+            .chain(
+                (self.panel.docked() > 0).then(|| self.panel_view(bounds).width(self.panel.width)),
+            ))
+        .gap(0)
+    }
+
+    fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+        let _appearance = self.appearance.enter();
+        let notify = self.dock.phone.running
+            && matches!(
+                action,
+                Action::Received { .. }
+                    | Action::Slash(chat::slash::Event::Confirm(_))
+                    | Action::Submit
+                    | Action::Composer(_)
+                    | Action::Queue(_)
+                    | Action::RetryTurn(_)
+                    | Action::Archive(_)
+                    | Action::SetProject(_)
+                    | Action::CommitTitle { .. }
+                    | Action::Permission(_)
+                    | Action::Folder(_)
+                    | Action::Model(_)
+                    | Action::NewThread { .. }
+            );
+        let in_meetings = self.dock.page == dock::Page::Meetings;
+        let in_library = self.dock.page.library();
+        let in_boards = self.dock.page == dock::Page::Boards;
+        let in_life = self.dock.page == dock::Page::Life;
+        let drafted = self.drafted();
+        self.apply_action(action, cx);
+        if let (Some(before), Some(after)) = (drafted, self.drafted()) {
+            if before.0 == after.0 && before.1 != after.1 {
+                self.refresh();
+                cx.keep_selection("threads");
+            }
+        }
+        self.reconcile_mentions(cx);
+        self.reconcile_language();
+        if in_boards && self.dock.page != dock::Page::Boards {
+            self.dock.boards.leave(cx);
+        }
+        if in_life && self.dock.page != dock::Page::Life {
+            self.dock.life.leave(cx);
+        }
+        if in_meetings && self.dock.page != dock::Page::Meetings {
+            self.dock.agenda.leave_history(cx);
+        }
+        if in_library && !self.dock.page.library() {
+            self.dock.library.leave(cx);
+        }
+        if self.dock.phone.offering && !self.sharing_open() {
+            self.control_phone(phone::Command::Cancel, cx);
+        }
+        if notify {
+            if let Some(host) = &self.dock.host {
+                host.borrow_mut().changed();
+            }
+        }
+    }
+}

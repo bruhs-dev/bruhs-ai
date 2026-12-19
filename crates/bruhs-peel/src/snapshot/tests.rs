@@ -1,0 +1,185 @@
+use super::*;
+use peel::{Control, Input, Session};
+use serde_json::json;
+
+fn transcript(ui: &Session<Sidebar>) -> String {
+    let Control::Document { text, .. } = &ui.node("reply").expect("visible reply").control else {
+        panic!("expected transcript")
+    };
+    text.text()
+}
+
+fn fold_open(ui: &Session<Sidebar>) -> Option<bool> {
+    let Control::Document { text, .. } = &ui.node("reply").expect("visible reply").control else {
+        panic!("expected transcript")
+    };
+    text.runs()
+        .iter()
+        .find_map(|run| match run.paragraph?.decoration? {
+            TextDecoration::Disclosure { open, .. } => Some(open),
+            _ => None,
+        })
+}
+
+#[test]
+fn sidebar_loads_the_desktop_compatibility_fixture_and_restores_message_states() {
+    let bytes =
+        include_bytes!("../../../bruhs-desktop/tests/fixtures/workspace-state-2026-10-03.json");
+    let now = EpochMs::new(1_757_000_001_600).unwrap();
+    let model = decode(bytes, now).unwrap();
+    assert_eq!(model.current, "thread-a");
+    assert_eq!(model.groups.pinned, ["thread-a"]);
+    assert_eq!(model.groups.settled, ["thread-b"]);
+    assert!(model.threads.values().all(|t| t.reply.text.get().is_none()));
+    let mut ui = Session::new(model, 1280., 800.);
+    let original = transcript(&ui);
+    assert_eq!(
+        original,
+        "hello\n\nWorked for 1.5s\nHi! Running a command.\n\npartial\nStopped\nProvider error"
+    );
+    assert_eq!(fold_open(&ui), Some(false));
+    assert!(toggle_activity(&mut ui));
+    assert_eq!(fold_open(&ui), Some(true));
+    let expanded = transcript(&ui);
+    assert!(
+        expanded.contains(
+            "Thought process\nThink first.\nRan ls\n$ ls\n\nCargo.toml\nHi! Running a command."
+        ),
+        "{expanded}"
+    );
+    assert!(
+        expanded.starts_with("hello\n\nWorked for 1.5s\nThought process"),
+        "{expanded}"
+    );
+    assert!(toggle_activity(&mut ui));
+    assert_eq!(transcript(&ui), original);
+    assert!(ui.model().threads["thread-b"].reply.text.get().is_none());
+    assert!(ui.input("filter", Input::Edit("bruhs-ai".into())));
+    assert_eq!(ui.model().order(), ["thread-b"]);
+    assert!(ui.input("threads", Input::Open(1)));
+    assert!(ui.node("reply").is_none());
+    assert!(ui.input("filter", Input::Cancel));
+    assert!(ui.input("threads", Input::Open(0)));
+    assert_eq!(transcript(&ui), original);
+}
+
+#[test]
+fn sidebar_snapshot_uses_project_preferences_and_keeps_new_draft_ids_distinct() {
+    let model = decode(
+        &serde_json::to_vec(&json!({
+            "project_defaults": {"/a": {"idle_settle_days": 0}},
+            "threads": [
+                {"id":"local-2", "title":"One", "project_name":"A", "project_path":"/a",
+                 "updated_at_ms":"now", "messages":[
+                     {"role":"user","content":"**literal**"},
+                     {"role":"assistant","content":"**café 👩🏽‍💻**"},
+                     {"role":"tool","content":"output"}
+                 ]},
+                {"id":"other", "title":"Two", "project_name":"B", "messages":[]}
+            ]
+        }))
+        .unwrap(),
+        EpochMs::new(172_800_000).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(model.order(), ["local-2"]);
+    let mut ui = Session::new(model, 1024., 640.);
+    assert_eq!(transcript(&ui), "**literal**\n\ncafé 👩🏽‍💻\n\noutput");
+    assert!(ui.input("new", Input::Activate));
+    assert_eq!(ui.model().current, "local-2");
+    assert_eq!(ui.take_focus(), Some("command-query"));
+    assert!(ui.input("command-query", Input::Activate));
+    assert_ne!(ui.model().current, "local-2");
+    assert_eq!(ui.model().threads["local-2"].title, "One");
+}
+
+#[test]
+fn panel_turn_diff_zen_hides_successful_edits_even_with_review_available() {
+    let bytes = serde_json::to_vec(&json!({
+        "tool_visibility":"zen",
+        "threads":[{"id":"a","title":"One","project_name":"Project","project_path":"/root",
+            "messages":[
+                {"role":"user","content":"Fix"},
+                {"role":"assistant","content":"Done","tool_calls":[
+                    {"tool":"Edit","id":"ok","input":{"file_path":"/root/hidden","old_string":"before","new_string":"after"},"output":"ok"}
+                ]}
+            ]}]
+    })).unwrap();
+    let mut model = decode(&bytes, EpochMs::now()).unwrap();
+    model.panel.service = Some(Arc::new(crate::panel::tests::TestPanel));
+    assert_eq!(model.threads["a"].reply.changes().len(), 1);
+    let ui = Session::new(model, 1024., 650.);
+    assert_eq!(transcript(&ui), "Fix\n\nDone");
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!()
+    };
+    assert!(actions.is_empty());
+    assert!(ui.node("changed-files").is_none());
+}
+
+#[test]
+fn sidebar_zen_preserves_only_the_final_answer_and_failed_tools() {
+    let bytes = serde_json::to_vec(&json!({
+        "tool_visibility":"zen",
+        "threads":[{"id":"a","title":"One","project_name":"Project","project_path":"/root",
+            "messages":[
+                {"role":"user","content":"Inspect", "files":[{"name":"notes.md","path":"/ignored/private"}]},
+                {"role":"assistant","content":"前**Answer**","thinking":"hidden",
+                 "tool_calls":[
+                     {"tool":"Bash","id":"ok","input":{"command":"hidden"},"output":"hidden","text_offset":0},
+                     {"tool":"Read","id":"fail","input":{"file_path":"/root/a"},"output":"denied","is_error":true,"text_offset":3}
+                 ]},
+                {"role":"assistant","content":"Agent error: unavailable","error":"unavailable"}
+            ]}]
+    })).unwrap();
+    let mut ui = Session::new(decode(&bytes, EpochMs::now()).unwrap(), 1024., 650.);
+    assert_eq!(
+        transcript(&ui),
+        "Inspect\nnotes.md\n\nRead a (failed)\nAnswer\n\nunavailable"
+    );
+    assert!(toggle_activity(&mut ui));
+    assert_eq!(
+        transcript(&ui),
+        "Inspect\nnotes.md\n\nRead a (failed)\n/root/a\n\ndenied\nAnswer\n\nunavailable"
+    );
+}
+
+#[test]
+fn sidebar_activity_keeps_omitted_outputs_interrupted_and_isolated_per_thread() {
+    let message = json!({"role":"assistant","content":"","tool_calls":[
+        {"tool":"Bash","id":"one","input":{"command":"echo hello"}}
+    ]});
+    let bytes = serde_json::to_vec(&json!({"threads":[
+        {"id":"a","title":"One","project_name":"","messages":[message]},
+        {"id":"b","title":"Two","project_name":"","messages":[message]}
+    ]}))
+    .unwrap();
+    let mut ui = Session::new(
+        decode(&bytes, EpochMs::new(0).unwrap()).unwrap(),
+        1024.,
+        650.,
+    );
+    let collapsed = "Ran echo (interrupted)";
+    assert_eq!(transcript(&ui), collapsed);
+    assert!(toggle_activity(&mut ui));
+    assert!(transcript(&ui).ends_with("$ echo hello"));
+    assert!(ui.input("threads", Input::Open(1)));
+    assert_eq!(transcript(&ui), collapsed);
+    assert!(ui.input("threads", Input::Open(0)));
+    assert!(transcript(&ui).ends_with("$ echo hello"));
+}
+
+#[test]
+fn sidebar_snapshot_fails_cleanly_on_ambiguous_or_damaged_input() {
+    let row = json!({"id":"a","title":"One","project_name":"","messages":[]});
+    for bytes in [
+        vec![0xff],
+        b"{}".to_vec(),
+        b"{\"threads\":[]}".to_vec(),
+        serde_json::to_vec(&json!({"threads":[row,row]})).unwrap(),
+    ] {
+        assert!(
+            matches!(decode(&bytes, EpochMs::now()), Err(e) if e.kind() == ErrorKind::InvalidData)
+        );
+    }
+}
