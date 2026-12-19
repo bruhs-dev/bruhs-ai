@@ -86,7 +86,7 @@ pub struct ScrollToEnd {
 
 /// Native presentation hints for UIKit. Desktop hosts support centered labels.
 /// AppKit also supports editor padding, corner radius and border.
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct ControlStyle {
     pub text: TextStyle,
     pub centered: bool,

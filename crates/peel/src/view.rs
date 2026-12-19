@@ -6,6 +6,8 @@ mod editing;
 #[cfg(test)]
 mod header_band_tests;
 mod layout;
+#[cfg(test)]
+mod reveal_tests;
 mod rows;
 #[path = "viewport_scrollbar.rs"]
 pub(crate) mod scrollbar;
@@ -214,6 +216,7 @@ pub enum Control<A> {
         name: String,
         text: TextSnapshot,
         actions: Rc<[TextAction<A>]>,
+        reveals: Rc<[crate::HoverReveal]>,
         key_input: Option<fn(crate::DocumentKey) -> A>,
         scroll_input: Option<DocumentScroll<A>>,
     },
@@ -605,6 +608,21 @@ impl<A> View<A> {
             .iter()
             .all(|a| !a.utf16.is_empty() && a.utf16.end <= text.utf16_len()));
         *actions = value;
+        self
+    }
+
+    /// Hide ranges of a document until the pointer is over their hover
+    /// ranges. See [`crate::HoverReveal`].
+    pub fn hover_reveals(mut self, value: Rc<[crate::HoverReveal]>) -> Self {
+        let Kind::Leaf(_, Control::Document { reveals, text, .. }) = &mut self.kind else {
+            panic!("hover_reveals requires a document")
+        };
+        let len = text.utf16_len();
+        assert!(value.iter().all(|r| r.hover.start <= r.hover.end
+            && r.hover.end <= len
+            && r.shown.start <= r.shown.end
+            && r.shown.end <= len));
+        *reveals = value;
         self
     }
 

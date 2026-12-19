@@ -74,6 +74,7 @@ pub fn document<A>(key: Key, name: impl Into<String>, text: TextSnapshot) -> Vie
             name: name.into(),
             text,
             actions: Rc::default(),
+            reveals: Rc::default(),
             key_input: None,
             scroll_input: None,
         },

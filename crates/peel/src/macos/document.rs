@@ -20,6 +20,28 @@ define_class!(
             super::decoration::draw(self, rect);
         }
 
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &objc2_app_kit::NSEvent) {
+            // SAFETY: Forward the event to the superclass exactly once.
+            unsafe { let _: () = msg_send![super(self), mouseMoved: event]; }
+            let at = self.convertPoint_fromView(event.locationInWindow(), None);
+            super::reveal::moved(self, Some(at));
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, event: &objc2_app_kit::NSEvent) {
+            // SAFETY: Forward the event to the superclass exactly once.
+            unsafe { let _: () = msg_send![super(self), mouseExited: event]; }
+            super::reveal::follow(self);
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &objc2_app_kit::NSEvent) {
+            // SAFETY: Forward the event to the superclass exactly once.
+            unsafe { let _: () = msg_send![super(self), scrollWheel: event]; }
+            super::reveal::follow(self);
+        }
+
         #[unsafe(method(setFrameSize:))]
         fn resize(&self, size: NSSize) {
             let pin_top = self.frame().size.width != size.width && {
@@ -77,6 +99,12 @@ pub(super) fn key_input(event: &objc2_app_kit::NSEvent) -> Option<crate::Documen
     })
 }
 
+impl Drop for Document {
+    fn drop(&mut self) {
+        super::reveal::forget(&self.view);
+    }
+}
+
 pub(super) struct Document {
     pub scroll: Retained<NSScrollView>,
     overlay: bool,
@@ -126,6 +154,10 @@ impl Document {
             padding: Cell::new((12, 10)),
             line_height: Cell::default(),
         }
+    }
+
+    pub fn set_reveals(&self, reveals: &std::rc::Rc<[crate::HoverReveal]>) {
+        super::reveal::set(&self.view, reveals);
     }
 
     fn line_y(&self, at: usize) -> Option<f64> {

@@ -360,6 +360,7 @@ impl Mounted {
                 text,
                 style,
                 actions,
+                reveals,
                 ..
             },
         ) = (&self.widget, &node.control)
@@ -372,6 +373,7 @@ impl Mounted {
                 style.as_deref(),
                 frame,
             );
+            d.set_reveals(reveals);
             return;
         }
         #[cfg(feature = "webview")]

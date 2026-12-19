@@ -16,6 +16,7 @@ mod host;
 mod list;
 mod metal;
 mod mounted;
+mod reveal;
 mod rows;
 mod scrollbar;
 mod style;

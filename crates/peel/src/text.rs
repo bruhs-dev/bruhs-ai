@@ -6,7 +6,9 @@ use std::{
 };
 
 /// A tappable range in a document. IDs belong to the mounted actions, so a
-/// delayed tap can never activate the next occupant of a text range.
+/// delayed tap can never activate the next occupant of a text range. A
+/// clone keeps the ID: it is the same action, for a list that grows.
+#[derive(Clone)]
 pub struct TextAction<A> {
     id: u64,
     pub utf16: Range<usize>,
@@ -17,6 +19,7 @@ pub struct TextAction<A> {
 
 /// Position a 44-point-high button at the start of an anchor line.
 /// An offset of zero puts it at the chosen edge of the text column.
+#[derive(Clone)]
 pub struct InlineButton {
     pub trailing: bool,
     pub offset: u16,
@@ -117,6 +120,26 @@ pub struct TextRun {
     pub utf16: Range<usize>,
     pub style: TextStyle,
     pub paragraph: Option<Paragraph>,
+}
+
+/// Text in a document that a pointer host draws only while the pointer is
+/// over `hover`, as a row of actions that appears when its turn is hovered.
+/// Both ranges count UTF-16 units; `hover` includes its end, so the line
+/// break after the last line still counts. The text stays in the document
+/// for selection, copying and assistive technology. Hosts without pointer
+/// tracking draw it at all times.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoverReveal {
+    pub hover: Range<usize>,
+    pub shown: Range<usize>,
+}
+
+/// The reveal whose hover range holds the character at `at`.
+pub fn hovered_reveal(reveals: &[HoverReveal], at: Option<usize>) -> Option<usize> {
+    let at = at?;
+    reveals
+        .iter()
+        .position(|r| r.hover.start <= at && at <= r.hover.end)
 }
 
 #[cfg(any(all(target_os = "ios", feature = "native"), test))]
