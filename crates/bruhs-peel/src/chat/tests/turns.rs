@@ -199,3 +199,19 @@ fn failed_turns_and_tools_use_the_desktop_lychee_tones() {
     assert_eq!(ui.node("retry").unwrap().control.name(), "Retry");
     assert!(status(&ui).is_none());
 }
+
+#[test]
+fn a_turn_bumps_its_thread_when_it_starts_and_when_it_finishes() {
+    let (mut model, log) = test_model(None);
+    let id = model.current.clone();
+    model.threads.get_mut(&id).unwrap().updated_at_ms = 10;
+    let mut ui = Session::new(model, 1280., 740.);
+    let before = EpochMs::now().as_millis();
+    send(&mut ui, "Question");
+    let started = ui.model().threads[&id].updated_at_ms;
+    assert!(started >= before, "{started} < {before}");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    deliver(&mut ui, &log, Event::Done);
+    let finished = ui.model().threads[&id].updated_at_ms;
+    assert!(finished > started, "{finished} <= {started}");
+}

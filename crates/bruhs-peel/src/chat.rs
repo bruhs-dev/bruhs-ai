@@ -717,6 +717,7 @@ impl Live {
         conversation.desktop_history = false;
         conversation.missing_retry_file = false;
         conversation.turn_provider = Some(route.provider);
+        thread.updated_at_ms = EpochMs::now().as_millis();
         thread.reply.begin(visible, files);
         thread.reply.answering_with(&thread.model.id);
         conversation.generation += 1;
@@ -900,6 +901,7 @@ impl Sidebar {
                     None => crate::messaging::Ended::Replied(thread.reply.last_answer()),
                 };
                 thread.reply.finish(false, error);
+                thread.updated_at_ms = EpochMs::now().as_millis();
                 live.drain_unless_limited(&id, thread, cx);
                 live.stop_clock_when_idle(cx);
                 self.settle_thread_waits(key, generation, ended);

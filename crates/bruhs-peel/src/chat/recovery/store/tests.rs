@@ -251,8 +251,30 @@ fn a_second_window_opens_read_only_and_never_writes() {
     assert!(second.node("notice").unwrap().control.name().contains(BUSY));
     assert!(second.input("draft", Input::Edit("lost".into())));
     assert!(second.take_requests().is_empty());
+    let phone = |ui: &Session<Sidebar>| {
+        ui.model()
+            .live
+            .as_ref()
+            .and_then(|live| live.recovery.as_ref())
+            .and_then(Recovery::phone_directory)
+    };
+    assert_eq!(phone(&first), Some(dir.path().join("peel/desktop.connect")));
+    assert_eq!(phone(&second), None);
     drop(second);
     drop(first);
+    assert_eq!(fs::read(&path).unwrap(), FIXTURE);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_peel_folder_is_refused() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let elsewhere = dir.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.path().join("peel")).unwrap();
+    let error = window(dir.path(), &path).err().expect("refused");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(fs::read(&path).unwrap(), FIXTURE);
 }
 
@@ -299,6 +321,71 @@ fn an_outside_write_between_saves_is_kept() {
     assert_eq!(saved["meeting_prefs"]["whisper_model"], "large");
     assert_eq!(saved["threads"][1]["role"], "reviewer");
     assert_eq!(saved["threads"][0]["peel"]["draft"], "second");
+}
+
+#[test]
+fn a_save_waits_out_another_writers_brief_lock() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut ui = window(dir.path(), &path).unwrap();
+    open_thread(&mut ui, "thread-a");
+    assert!(ui.input("draft", Input::Edit("after the dock save".into())));
+    let lock = state_file::acquire_lock(&path).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        drop(lock);
+    });
+    save(&mut ui);
+    release.join().unwrap();
+    assert!(ui.node("retry-save").is_none());
+    drop(ui);
+    assert_eq!(
+        read(&path)["threads"][0]["peel"]["draft"],
+        "after the dock save"
+    );
+}
+
+#[test]
+fn a_recorded_migration_stays_done_after_its_chat_is_deleted() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let checkpoints = dir.path().join("peel");
+    fs::create_dir_all(&checkpoints).unwrap();
+    fs::write(
+        checkpoints.join("claude-0.json"),
+        serde_json::to_vec(&json!({
+            "peel_chat_version": 1, "launch_project": "general:/nowhere", "provider": "claude",
+            "current_model": "claude/fixture", "active_thread_id": "native-1",
+            "threads": [{
+                "id": "native-1", "title": "Native", "updated_at_ms": 5, "project_name": "",
+                "project_path": "/nowhere", "model_id": "claude/fixture", "model_options": {},
+                "messages": [{"role": "user", "content": "question"}],
+                "session_id": null, "fresh_session": false, "prompt_queue": [],
+                "peel_draft": "", "peel_chips": []
+            }],
+            "peel_archive": [], "saved_prompts": [], "favorite_models": [], "recent_projects": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    drop(window(dir.path(), &path).unwrap());
+    let mut saved = read(&path);
+    assert_eq!(saved["peel"]["migrated"][0]["file"], "claude-0.json");
+    let threads = saved["threads"].as_array_mut().unwrap();
+    let before = threads.len();
+    threads.retain(|thread| thread["id"] != "native-1");
+    assert_eq!(threads.len(), before - 1);
+    fs::write(&path, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+    let ui = window(dir.path(), &path).unwrap();
+    assert!(!ui.model().threads.contains_key("native-1"));
+    drop(ui);
+    let after = read(&path);
+    assert!(after["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|thread| thread["id"] != "native-1"));
+    assert_eq!(after["peel"]["migrated"], saved["peel"]["migrated"]);
 }
 
 #[test]
@@ -588,4 +675,40 @@ fn a_threads_own_access_round_trips_through_gpuis_permission_keys() {
     assert_eq!(after["permission_mode"], "acceptEdits");
     let ui = window(dir.path(), &path).unwrap();
     assert_eq!(own(&ui, "thread-b"), None);
+}
+
+#[test]
+fn a_rewound_prompt_without_a_start_time_drops_the_old_prompts_keys() {
+    let message = |value: Value| -> Arc<crate::snapshot::StoredMessage> {
+        Arc::new(serde_json::from_value(value).unwrap())
+    };
+    let view = |messages| view::View {
+        threads: vec![view::Thread {
+            id: "t".into(),
+            fields: serde_json::Map::new(),
+            messages,
+            archived: None,
+        }],
+        ..view::View::default()
+    };
+    let doc = json!({"threads": [{"id": "t", "messages": [
+        {"role": "user", "content": "", "started_at_ms": null, "checkpoint": "old-tree",
+         "usage": {"input_tokens": 1, "output_tokens": 2}},
+        {"role": "assistant", "content": "grown", "started_at_ms": 7, "checkpoint": "kept"}
+    ]}]})
+    .to_string();
+    let before = view(vec![
+        message(json!({"role": "user", "content": ""})),
+        message(json!({"role": "assistant", "content": "grow", "started_at_ms": 7})),
+    ]);
+    let after = view(vec![
+        message(json!({"role": "user", "content": "a different prompt"})),
+        message(json!({"role": "assistant", "content": "grown", "started_at_ms": 7})),
+    ]);
+    let saved: Value = serde_json::from_str(&diff::apply(&doc, &before, &after).unwrap()).unwrap();
+    let messages = &saved["threads"][0]["messages"];
+    assert_eq!(messages[0]["content"], "a different prompt");
+    assert!(messages[0].get("checkpoint").is_none(), "{messages}");
+    assert!(messages[0].get("usage").is_none(), "{messages}");
+    assert_eq!(messages[1]["checkpoint"], "kept");
 }

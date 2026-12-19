@@ -144,6 +144,7 @@ fn same_message(old: &Map<String, Value>, next: &Map<String, Value>) -> bool {
             .to_owned()
     };
     old.get("role") == next.get("role")
+        && old.get("started_at_ms").is_some_and(|at| !at.is_null())
         && old.get("started_at_ms") == next.get("started_at_ms")
         && text(next).starts_with(&text(old))
 }

@@ -54,20 +54,34 @@ impl Writer {
             ..CommitOptions::default()
         };
         let baseline = &self.baseline;
-        commit_patch(&self.path, &options, |bytes| {
-            let doc = std::str::from_utf8(bytes)
-                .map_err(|_| SaveError::from("The saved workspace is not UTF-8."))?;
-            diff::apply(doc, baseline, &next)
-                .map(String::into_bytes)
-                .map_err(|error| SaveError::Io(error.to_string()))
-        })
-        .map_err(io::Error::other)?;
+        let mut waits = 0;
+        loop {
+            let result = commit_patch(&self.path, &options, |bytes| {
+                let doc = std::str::from_utf8(bytes)
+                    .map_err(|_| SaveError::from("The saved workspace is not UTF-8."))?;
+                diff::apply(doc, baseline, &next)
+                    .map(String::into_bytes)
+                    .map_err(|error| SaveError::Io(error.to_string()))
+            });
+            match result {
+                Err(SaveError::Busy) if waits < BUSY_WAITS => {
+                    waits += 1;
+                    std::thread::sleep(BUSY_WAIT);
+                }
+                other => {
+                    other.map_err(io::Error::other)?;
+                    break;
+                }
+            }
+        }
         self.baseline = next;
         self.written = generation;
         Ok(())
     }
 }
 
+const BUSY_WAITS: u32 = 10;
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(25);
 const BUSY: &str = "Read only, another window owns this workspace";
 const RECOVERED: &str = "Read only, recovered from the backup";
 
@@ -89,6 +103,12 @@ pub(in crate::chat) fn open(
         builder.mode(0o700);
     }
     builder.recursive(true).create(&directory)?;
+    if !fs::symlink_metadata(&directory)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The Peel data folder is not a directory.",
+        ));
+    }
     if lease.is_some() {
         migrate::run(path, &directory).log();
     }

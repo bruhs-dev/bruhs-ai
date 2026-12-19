@@ -616,6 +616,9 @@ impl Recovery {
     }
 
     pub(super) fn phone_directory(&self) -> Option<PathBuf> {
+        if self.read_only.is_some() {
+            return None;
+        }
         match &*self.disk.lock().ok()? {
             Disk::Checkpoint(file) => Some(file.path.with_extension("connect")),
             Disk::Store(writer) => Some(writer.phone_directory()),
