@@ -197,6 +197,15 @@ fn check(folder: Option<&std::path::Path>) {
     println!("AppKit keyboard recording, conflict and cancellation passed");
     press(&window, "settings-keyboard");
     send_key(&window, "\u{f701}", 125, Mod::Function);
+    let projects = control(&window, "settings-projects");
+    assert!(window.firstResponder().as_deref() == Some(&*projects));
+    send_key(&window, "\u{f701}", 125, Mod::Function);
+    for key in ["settings-source-control", "settings-worktrees"] {
+        if let Some(link) = find_control(&window, key) {
+            assert!(window.firstResponder().as_deref() == Some(&*link));
+            send_key(&window, "\u{f701}", 125, Mod::Function);
+        }
+    }
     assert!(window.firstResponder().as_deref() == Some(&*inbox));
     send_key(&window, "\u{f729}", 115, Mod::Function);
     let notifications = control(&window, "settings-notifications");
