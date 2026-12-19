@@ -33,6 +33,9 @@ mod phone_prompt;
 mod queued;
 mod recovery;
 mod setup;
+mod working;
+#[cfg(test)]
+pub(crate) use working::work;
 pub(crate) mod slash;
 pub(crate) use setup::Event as SetupEvent;
 pub use setup::{Account, Operation as AccountOperation, Status as AccountStatus};
@@ -171,6 +174,7 @@ pub(super) struct Live {
     last_queue_key: u64,
     recall: Option<(u64, bruhs_models::logic::recall::RecallCursor)>,
     pub(crate) access: crate::model_picker::Access,
+    clock: EpochMs,
 }
 
 pub(crate) fn disabled_send_button(height: u16) -> View<Action> {
@@ -461,6 +465,7 @@ pub(crate) fn build(
         last_queue_key: 0,
         recall: None,
         access: Default::default(),
+        clock: now,
     });
     sidebar.compact_detail = true;
     sidebar
@@ -790,6 +795,7 @@ impl Live {
         conversation.generation += 1;
         conversation.running = Some(Rc::new(RefCell::new((self.launch)(request))));
         listen(thread.key, conversation, cx);
+        self.tick(thread.reply.live_turn().and_then(|(at, _)| at), cx);
     }
 
     pub(crate) fn queued(&self, key: u64) -> usize {
@@ -848,6 +854,16 @@ impl Live {
 }
 
 impl Sidebar {
+    pub(super) fn working_tick(&mut self, cx: &mut Context<Action>) {
+        let started = self.threads[&self.current]
+            .reply
+            .live_turn()
+            .and_then(|(at, _)| at);
+        if let Some(live) = &mut self.live {
+            live.tick(started, cx);
+        }
+    }
+
     pub(super) fn retry_turn(&mut self, key: u64, cx: &mut Context<Action>) {
         let Some(live) = &mut self.live else { return };
         let thread = self.threads.get_mut(&self.current).expect("active thread");
@@ -913,6 +929,7 @@ impl Sidebar {
             ComposerAction::Interrupt => {
                 stopped = Some((thread.key, state.generation));
                 state.interrupt(thread, cx);
+                live.stop_clock_when_idle(cx);
             }
             ComposerAction::Resume => {
                 state.held = false;
@@ -993,6 +1010,7 @@ impl Sidebar {
                 };
                 thread.reply.finish(false, error);
                 live.drain(&id, thread, cx);
+                live.stop_clock_when_idle(cx);
                 self.settle_thread_waits(key, generation, ended);
                 self.refresh_shelves();
                 self.thread_attention(&id, reason, cx);

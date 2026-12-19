@@ -43,7 +43,7 @@ fn project() -> (Session<Sidebar>, Log) {
 }
 
 fn request(ui: &mut Session<Sidebar>) -> peel::Request<Action> {
-    let mut requests = ui.take_requests();
+    let mut requests = crate::chat::work(ui);
     assert_eq!(requests.len(), 1);
     requests.pop().unwrap()
 }

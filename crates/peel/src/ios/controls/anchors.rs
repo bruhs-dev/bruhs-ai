@@ -190,7 +190,7 @@ impl Anchors {
                             border,
                         )
                     }
-                    TextDecoration::Disclosure { .. } => continue,
+                    TextDecoration::Disclosure { .. } | TextDecoration::Icon { .. } => continue,
                 };
                 if used == fills.len() {
                     let fill = UIView::new(view.mtm());

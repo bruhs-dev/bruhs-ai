@@ -36,7 +36,7 @@ fn draft(ui: &Session<impl App>) -> &str {
 fn launch(ui: &mut Session<impl App>) {
     assert!(ui.input("apps", Input::Activate));
     assert!(ui.input("apps-list", Input::Open(5)));
-    let mut jobs = ui.take_requests();
+    let mut jobs = crate::chat::work(ui);
     assert_eq!(jobs.len(), 1);
     assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
 }

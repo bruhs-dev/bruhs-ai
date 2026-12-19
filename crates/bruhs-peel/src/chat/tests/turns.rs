@@ -1,0 +1,201 @@
+use super::*;
+use peel::TextDecoration;
+
+fn status(ui: &Session<impl App>) -> Option<String> {
+    Some(ui.node("working-status")?.control.name().to_owned())
+}
+
+fn deliver(ui: &mut Session<impl App>, log: &Log, event: Event) {
+    log.borrow()[0].borrow_mut().send(event);
+    ui.poll_local(|| {});
+}
+
+fn tool(id: &str, command: &str) -> Event {
+    Event::Tool(ToolCall {
+        id: id.into(),
+        tool: "Bash".into(),
+        input: serde_json::json!({ "command": command }),
+        text_offset: None,
+        output: None,
+        is_error: false,
+    })
+}
+
+fn paragraph_at(text: &TextSnapshot, needle: &str) -> Option<peel::Paragraph> {
+    let start = text.text().find(needle)?;
+    text.runs()
+        .into_iter()
+        .find(|run| run.bytes.contains(&start))
+        .and_then(|run| run.paragraph)
+}
+
+fn foreground_at(text: &TextSnapshot, needle: &str) -> Option<peel::Rgb> {
+    let start = text.text().find(needle)?;
+    text.runs()
+        .into_iter()
+        .find(|run| run.bytes.contains(&start))
+        .and_then(|run| run.style.foreground)
+}
+
+#[test]
+fn working_label_counts_whole_seconds_then_the_shared_duration() {
+    assert_eq!(working::working_label(-5), "Working for 0s");
+    assert_eq!(working::working_label(999), "Working for 0s");
+    assert_eq!(working::working_label(12_400), "Working for 12s");
+    assert_eq!(working::working_label(59_999), "Working for 59s");
+    assert_eq!(working::working_label(222_000), "Working for 3m 42s");
+}
+
+#[test]
+fn live_turn_shows_thinking_then_working_and_ticks_only_while_running() {
+    let (model, log) = test_model(None);
+    let mut ui = Session::new(model, 1280., 740.);
+    assert!(status(&ui).is_none());
+    send(&mut ui, "Question");
+    assert_eq!(status(&ui).as_deref(), Some("Working for 0s"));
+    assert_eq!(
+        ui.node("working-thinking").map(|n| n.control.name()),
+        Some("Thinking")
+    );
+    let ticks: Vec<_> = ui
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| request.delay())
+        .collect();
+    assert!(
+        ticks
+            .iter()
+            .any(|delay| *delay <= std::time::Duration::from_secs(1)),
+        "{ticks:?}"
+    );
+    deliver(&mut ui, &log, Event::Text("Partial".into()));
+    assert!(ui.node("working-thinking").is_none());
+    assert!(status(&ui).is_some_and(|s| s.starts_with("Working for ")));
+    deliver(&mut ui, &log, Event::Done);
+    assert!(status(&ui).is_none());
+    ui.dispatch(Action::WorkingTick);
+    assert!(ui
+        .take_requests()
+        .into_iter()
+        .all(|request| request.delay().is_none()));
+}
+
+#[test]
+fn finishing_or_stopping_the_turn_drops_the_pending_tick() {
+    for stop in [false, true] {
+        let (model, log) = test_model(None);
+        let mut ui = Session::new(model, 1280., 740.);
+        send(&mut ui, "Question");
+        if stop {
+            assert!(ui.input("send", Input::Activate));
+        } else {
+            deliver(&mut ui, &log, Event::Done);
+        }
+        assert!(status(&ui).is_none());
+        assert!(
+            ui.take_requests()
+                .iter()
+                .all(|request| request.delay().is_none()),
+            "stop: {stop}"
+        );
+    }
+}
+
+#[test]
+fn live_turn_waits_for_approval_and_answers_in_durian() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Review");
+    deliver(
+        &mut ui,
+        &log,
+        Event::Permission(Permission::new(
+            "first".into(),
+            "Bash",
+            &serde_json::json!({"command":"ls"}),
+            |_| std::future::ready(true),
+        )),
+    );
+    assert_eq!(status(&ui).as_deref(), Some("Waiting for your approval"));
+    deliver(&mut ui, &log, Event::PermissionCancelled("first".into()));
+    assert!(status(&ui).is_some_and(|s| s.starts_with("Working for ")));
+    deliver(
+        &mut ui,
+        &log,
+        Event::Permission(
+            Permission::question(
+                "ask".into(),
+                serde_json::json!({"questions":[
+                    {"question":"Which?","options":[{"label":"A"},{"label":"B"}]}
+                ]}),
+                |_| std::future::ready(true),
+            )
+            .unwrap(),
+        ),
+    );
+    assert_eq!(status(&ui).as_deref(), Some("Waiting for your answer"));
+}
+
+#[test]
+fn live_thinking_and_tool_groups_follow_the_desktop_while_streaming() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Question");
+    deliver(&mut ui, &log, Event::Thinking("Plan".into()));
+    let text = reply(&ui).text();
+    assert!(text.ends_with("Thinking"), "{text}");
+    deliver(&mut ui, &log, tool("one", "ls"));
+    deliver(&mut ui, &log, tool("two", "pwd"));
+    let text = reply(&ui).text();
+    assert!(
+        text.ends_with("Ran 2 commands\nRunning ls\nRunning pwd"),
+        "{text}"
+    );
+    deliver(&mut ui, &log, Event::Text("Answer".into()));
+    let text = reply(&ui).text();
+    assert!(text.contains("Thought process\n"), "{text}");
+    deliver(&mut ui, &log, Event::Done);
+    let text = reply(&ui).text();
+    assert!(
+        text.ends_with("Thought process\nRan 2 commands\nAnswer"),
+        "{text}"
+    );
+}
+
+#[test]
+fn failed_turns_and_tools_use_the_desktop_lychee_tones() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Question");
+    deliver(
+        &mut ui,
+        &log,
+        Event::Tool(ToolCall {
+            id: "bad".into(),
+            tool: "Bash".into(),
+            input: serde_json::json!({"command":"false"}),
+            text_offset: None,
+            output: Some("exit 1".into()),
+            is_error: true,
+        }),
+    );
+    deliver(&mut ui, &log, Event::Failed("Provider error 🍊".into()));
+    let text = reply(&ui);
+    assert!(
+        text.text().ends_with("Provider error 🍊"),
+        "{}",
+        text.text()
+    );
+    let danger = foreground_at(&text, "(failed)").expect("failed row");
+    assert_eq!(danger, crate::appearance::danger_text());
+    let error = paragraph_at(&text, "Provider error").expect("error paragraph");
+    assert!(matches!(
+        error.decoration,
+        Some(TextDecoration::Background {
+            radius: 8,
+            padding_x: 13,
+            padding_y: 9,
+            border: Some(_),
+            ..
+        })
+    ));
+    assert_eq!(ui.node("retry").unwrap().control.name(), "Retry");
+    assert!(status(&ui).is_none());
+}

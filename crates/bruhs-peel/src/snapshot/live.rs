@@ -104,6 +104,16 @@ impl History {
         }
     }
 
+    pub(crate) fn live_turn(&self) -> Option<(Option<i64>, bool)> {
+        let message = self.messages.last().filter(|m| m.streaming)?;
+        Some((
+            message.started_at_ms,
+            message.content.is_empty()
+                && message.thinking.is_empty()
+                && message.tool_calls.is_empty(),
+        ))
+    }
+
     pub(crate) fn answering_with(&mut self, model: &str) {
         if let Some(message) = self.messages.last_mut() {
             Arc::make_mut(&mut message.data).model = Some(model.to_owned());

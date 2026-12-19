@@ -46,6 +46,32 @@ enum Shape {
         size: f64,
         open: bool,
     },
+    Icon {
+        index: usize,
+        size: u16,
+        gap: f64,
+    },
+}
+
+thread_local! {
+    static ICONS: std::cell::RefCell<Vec<&'static [u8]>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn icon_index(svg: &'static [u8]) -> usize {
+    ICONS.with_borrow_mut(|icons| {
+        icons
+            .iter()
+            .position(|known| std::ptr::eq(*known, svg))
+            .unwrap_or_else(|| {
+                icons.push(svg);
+                icons.len() - 1
+            })
+    })
+}
+
+fn icon_image(index: usize, size: u16) -> Option<Retained<objc2_app_kit::NSImage>> {
+    let bytes = ICONS.with_borrow(|icons| icons.get(index).copied())?;
+    super::style::svg(bytes, false, size, 0, 0)
 }
 
 fn encode(layout: &Paragraph) -> Option<String> {
@@ -72,6 +98,7 @@ fn encode(layout: &Paragraph) -> Option<String> {
             size,
             open,
         } => format!("d,{},{gap},{size},{}", hex(color), u8::from(open)),
+        TextDecoration::Icon { svg, size, gap } => format!("i,{},{size},{gap}", icon_index(svg)),
     })
 }
 
@@ -121,6 +148,12 @@ fn decode(value: &str) -> Option<Shape> {
                 size,
                 open,
             })
+        }
+        "i" => {
+            let index = usize::try_from(number()?).ok()?;
+            let size = u16::try_from(number()?).ok()?;
+            let gap = float(number()?);
+            Some(Shape::Icon { index, size, gap })
         }
         _ => None,
     }
@@ -316,7 +349,10 @@ impl Geometry<'_> {
     }
 
     fn cap_middle(&self, chars: NSRange, line: NSRect) -> Option<f64> {
-        let at = chars.location + chars.length.checked_sub(1)?;
+        self.cap_middle_at(chars.location + chars.length.checked_sub(1)?, line)
+    }
+
+    fn cap_middle_at(&self, at: usize, line: NSRect) -> Option<f64> {
         // SAFETY: Read the font attribute at an index inside the storage.
         let font = unsafe {
             self.storage.attribute_atIndex_effectiveRange(
@@ -353,7 +389,9 @@ impl Geometry<'_> {
                     padding + inset - px
                 };
                 let end = width - padding - end_inset + px;
-                let top = first.origin.y - py;
+                let before = style_at(self.storage, chars.location)
+                    .map_or(0., |style| style.paragraphSpacingBefore());
+                let top = first.origin.y + before - py;
                 let bottom = last.origin.y + last.size.height + py;
                 (left, top, end - left, bottom - top, radius)
             }
@@ -367,6 +405,16 @@ impl Geometry<'_> {
                 let middle = self
                     .cap_middle(chars, last)
                     .unwrap_or(used.origin.y + used.size.height * 0.5);
+                (left, middle - size * 0.5, size, size, 0.)
+            }
+            Shape::Icon { size, gap, .. } => {
+                let size = f64::from(size);
+                let before = style_at(self.storage, chars.location)
+                    .map_or(0., |style| style.paragraphSpacingBefore());
+                let left = padding + head_indent(self.storage, chars.location) - gap - size;
+                let middle = self
+                    .cap_middle_at(chars.location, first)
+                    .unwrap_or(first.origin.y + before + (first.size.height - before) * 0.5);
                 (left, middle - size * 0.5, size, size, 0.)
             }
         };
@@ -443,6 +491,17 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
         if range.location + range.length < start_line {
             continue;
         }
+        if let Shape::Icon { index, size, .. } = shape {
+            for line in paragraphs(&storage, content(&storage, range)) {
+                let Some((rect, _)) = geometry.rect(shape, line) else {
+                    continue;
+                };
+                if intersects(rect, dirty) {
+                    draw_icon(index, size, rect);
+                }
+            }
+            continue;
+        }
         let Some((rect, radius)) = geometry.rect(shape, content(&storage, range)) else {
             continue;
         };
@@ -456,6 +515,7 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
                 stroke_lucide_chevron(rect, color, open);
                 continue;
             }
+            Shape::Icon { .. } => continue,
         };
         color(ink).setFill();
         if radius > 0. {
@@ -488,6 +548,42 @@ pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
                 NSBezierPath::fillRect(rect);
             }
         }
+    }
+}
+
+fn paragraphs(storage: &NSTextStorage, range: NSRange) -> Vec<NSRange> {
+    let text = storage.string();
+    let end = range.location + range.length;
+    let mut found = Vec::new();
+    let mut start = range.location;
+    for at in range.location..end {
+        if text.characterAtIndex(at) == u16::from(b'\n') {
+            if at > start {
+                found.push(NSRange::new(start, at - start));
+            }
+            start = at + 1;
+        }
+    }
+    if end > start {
+        found.push(NSRange::new(start, end - start));
+    }
+    found
+}
+
+fn draw_icon(index: usize, size: u16, rect: NSRect) {
+    let Some(image) = icon_image(index, size) else {
+        return;
+    };
+    // SAFETY: Drawing takes place within the text view's flipped context.
+    unsafe {
+        image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
+            rect,
+            NSRect::default(),
+            objc2_app_kit::NSCompositingOperation::SourceOver,
+            1.,
+            true,
+            None,
+        );
     }
 }
 
@@ -637,6 +733,22 @@ mod tests {
                 open: true,
             })
         );
+        static SVG: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg'/>";
+        let icon = Paragraph {
+            decoration: Some(TextDecoration::Icon {
+                svg: SVG,
+                size: 14,
+                gap: 11,
+            }),
+            ..Paragraph::default()
+        };
+        let encoded = encode(&icon).unwrap();
+        assert_eq!(encode(&icon).unwrap(), encoded, "one registry slot per SVG");
+        let Some(Shape::Icon { index, size, gap }) = decode(&encoded) else {
+            panic!("icon round trip")
+        };
+        assert_eq!((size, gap), (14, 11.));
+        assert!(ICONS.with_borrow(|icons| std::ptr::eq(icons[index], SVG)));
         assert_eq!(encode(&Paragraph::default()), None);
     }
 }

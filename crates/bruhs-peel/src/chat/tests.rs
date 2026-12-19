@@ -4,6 +4,7 @@ mod dictation;
 mod languages;
 mod mentions;
 mod messaging;
+mod turns;
 use super::*;
 use peel::{edit, Control, Input, Session, TextSnapshot};
 use std::{collections::VecDeque, task::Waker};
@@ -1657,7 +1658,7 @@ fn sidebar_question_keeps_long_previews_and_rejects_incomplete_or_oversize_text(
     assert!(ui.node("question-error").is_none());
     assert!(ui.digit('2', None));
     assert!(ui.digit('2', None));
-    assert!(ui.take_requests().is_empty());
+    assert!(work(&mut ui).is_empty());
     assert!(ui.input("send", Input::Activate));
     ui.poll_local(|| {});
     assert!(turn.borrow().dropped);
@@ -1671,7 +1672,7 @@ fn choose(ui: &mut Session<impl App>, paths: Vec<std::path::PathBuf>) {
 }
 
 fn copy_next(ui: &mut Session<impl App>) {
-    let mut jobs = ui.take_requests();
+    let mut jobs = work(ui);
     assert_eq!(jobs.len(), 1);
     assert!(ui.complete(jobs.pop().unwrap().run().unwrap()));
 }

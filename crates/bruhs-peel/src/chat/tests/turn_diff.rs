@@ -42,7 +42,7 @@ fn deliver(ui: &mut Session<Sidebar>, log: &Log, events: impl IntoIterator<Item 
 }
 
 fn patch(ui: &mut Session<Sidebar>) -> String {
-    let mut jobs = ui.take_requests();
+    let mut jobs = crate::chat::work(ui);
     let job = jobs.pop().expect("one turn read");
     assert!(jobs.is_empty());
     assert!(ui.complete(job.run().unwrap()));
@@ -129,7 +129,7 @@ fn panel_turn_diff_find_cycles_folded_files_without_marking_them() {
         "0 of 2 viewed"
     );
     assert_eq!(content(&ui), original);
-    assert!(ui.take_requests().is_empty());
+    assert!(crate::chat::work(&mut ui).is_empty());
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn panel_turn_diff_wrap_does_not_rebuild_the_patch() {
             "missing line-wrap toggle"
         );
         assert!(
-            ui.take_requests().is_empty(),
+            crate::chat::work(&mut ui).is_empty(),
             "wrap should not load another patch"
         );
         assert_eq!(unwrapped(&ui), index % 2 == 0);
@@ -258,7 +258,7 @@ fn panel_turn_diff_open_in_editor_preserves_review() {
         ui.input("panel-open-editor", Input::Activate),
         "missing Open in editor"
     );
-    let job = ui.take_requests().pop().expect("editor discovery");
+    let job = crate::chat::work(&mut ui).pop().expect("editor discovery");
     assert!(ui.complete(job.run().unwrap()));
     assert_eq!(
         ui.node("panel-editor-status").unwrap().control.name(),
@@ -306,7 +306,7 @@ fn panel_turn_diff_file_header_folds_without_marking_viewed() {
     assert!(ui.input("panel-review", Input::ToggleCheck));
     assert_eq!(review_row(&ui).checked, Some(false));
     assert_eq!(content(&ui), body);
-    assert!(ui.take_requests().is_empty());
+    assert!(crate::chat::work(&mut ui).is_empty());
 }
 
 #[test]
@@ -372,7 +372,7 @@ fn panel_turn_diff_follows_successful_changes_only_and_retains_a_pinned_turn() {
     );
     deliver(&mut ui, &log, [Event::Text("done".into()), Event::Done]);
     assert!(
-        ui.take_requests().is_empty(),
+        crate::chat::work(&mut ui).is_empty(),
         "text and finish must leave the patch alone"
     );
     send(&mut ui, "Next change");
@@ -385,7 +385,7 @@ fn panel_turn_diff_follows_successful_changes_only_and_retains_a_pinned_turn() {
             Event::Done,
         ],
     );
-    assert!(ui.take_requests().is_empty(), "keep pinned scope");
+    assert!(crate::chat::work(&mut ui).is_empty(), "keep pinned scope");
     assert!(ui.input("panel-scope", Input::Activate));
     let Control::List { rows, .. } = &ui.node("panel-scopes").unwrap().control else {
         panic!()
@@ -415,7 +415,7 @@ fn panel_turn_diff_refreshes_the_visible_turn_without_reloading_on_tokens_or_oth
         [edit("a", "src/a.rs", "same", " same "), output("a", false)],
     );
     assert!(ui.shortcut(peel::Shortcut::character('d', false, false), Some("draft")));
-    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    let stale = crate::chat::work(&mut ui).pop().unwrap().run().unwrap();
     deliver(
         &mut ui,
         &log,
@@ -444,7 +444,7 @@ fn panel_turn_diff_refreshes_the_visible_turn_without_reloading_on_tokens_or_oth
             Event::Done,
         ],
     );
-    assert!(ui.take_requests().is_empty());
+    assert!(crate::chat::work(&mut ui).is_empty());
     send(&mut ui, "Only whitespace");
     deliver(
         &mut ui,
@@ -455,7 +455,7 @@ fn panel_turn_diff_refreshes_the_visible_turn_without_reloading_on_tokens_or_oth
         ui.node("panel-scope").unwrap().control.name(),
         "Turn: Only whitespace"
     );
-    let job = ui.take_requests().pop().unwrap().run().unwrap();
+    let job = crate::chat::work(&mut ui).pop().unwrap().run().unwrap();
     assert!(ui.complete(job));
     assert!(ui.node("panel-content").is_none());
     assert_eq!(
@@ -480,7 +480,7 @@ fn panel_turn_diff_never_leaks_into_another_conversation_in_the_same_project() {
         ],
     );
     assert!(open_latest(&mut ui));
-    let stale = ui.take_requests().pop().unwrap().run().unwrap();
+    let stale = crate::chat::work(&mut ui).pop().unwrap().run().unwrap();
     assert!(ui.input("new", Input::Activate));
     assert!(!ui.complete(stale));
     assert_eq!(
@@ -488,7 +488,7 @@ fn panel_turn_diff_never_leaks_into_another_conversation_in_the_same_project() {
         "Uncommitted"
     );
     assert!(ui.node("panel-content").is_none() && file_action(&ui, "Open diff").is_none());
-    let _ = ui.take_requests();
+    let _ = crate::chat::work(&mut ui);
     send(&mut ui, "Second");
     deliver(
         &mut ui,
@@ -517,7 +517,7 @@ fn panel_turn_diff_never_leaks_into_another_conversation_in_the_same_project() {
             Event::Done,
         ],
     );
-    assert!(ui.take_requests().is_empty());
+    assert!(crate::chat::work(&mut ui).is_empty());
 }
 
 #[test]
@@ -541,7 +541,7 @@ fn panel_turn_diff_retry_drops_the_failed_reply_before_reusing_its_index() {
         ui.node("panel-scope").unwrap().control.name(),
         "Uncommitted"
     );
-    let _ = ui.take_requests();
+    let _ = crate::chat::work(&mut ui);
     deliver(
         &mut ui,
         &log,
@@ -660,7 +660,7 @@ fn panel_turn_diff_review_limits_folds_and_marks_to_filtered_paths() {
     assert!(ui.input("panel-review", Input::ExtendOpen(code)));
     assert_eq!(content(&ui), original);
     assert!(
-        ui.take_requests().is_empty(),
+        crate::chat::work(&mut ui).is_empty(),
         "local review should not re-read"
     );
 }
@@ -876,7 +876,7 @@ fn panel_turn_diff_inline_cards_follow_their_own_reply() {
     assert!(ui.input("reply", Input::Open(toggle)));
     assert!(file_action(&ui, "Open diff for src/file-0.rs").is_none());
     assert!(file_action(&ui, "Show 2 more").is_none());
-    assert!(ui.take_requests().is_empty());
+    assert!(crate::chat::work(&mut ui).is_empty());
     let next = file_action(&ui, "Open diff for next.rs").unwrap();
     assert!(ui.input("reply", Input::Open(next)));
     let body = patch(&mut ui);

@@ -651,6 +651,7 @@ impl Sidebar {
             | Action::Terminal(_)
             | Action::Panel(_)
             | Action::ToggleActivity
+            | Action::WorkingTick
             | Action::ToggleSidebar
             | Action::Back => return,
             _ => false,

@@ -367,6 +367,15 @@ impl<A> Request<A> {
         self.delay
     }
 
+    /// The key a read, timer or submission was scheduled under, so a test
+    /// can tell a recurring timer from the work it is checking.
+    pub fn key(&self) -> Option<Key> {
+        match self.key {
+            Slot::Read(key) | Slot::Submission(key) => Some(key),
+            Slot::FilePrompt => None,
+        }
+    }
+
     #[cfg(any(
         test,
         all(feature = "native", any(target_os = "linux", target_os = "windows"))
@@ -458,6 +467,7 @@ fn cancelling_a_timer_releases_the_sleeping_worker() {
     }
     let mut ui = Session::new(Clock, 100., 100.);
     let timer = ui.take_requests().pop().unwrap();
+    assert_eq!(timer.key(), Some("deadline"));
     let (tx, rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
         tx.send(false).unwrap();

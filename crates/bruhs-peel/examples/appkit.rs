@@ -68,6 +68,9 @@ mod task_scroll;
 #[path = "appkit/turn_diff.rs"]
 mod turn_diff;
 #[cfg(target_os = "macos")]
+#[path = "appkit/turns.rs"]
+mod turns;
+#[cfg(target_os = "macos")]
 #[path = "appkit/voice.rs"]
 mod voice;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
@@ -174,6 +177,15 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--question" {
             return question::run(args.next().map(Into::into));
+        }
+        if option == "--turn" {
+            return turns::run(
+                args.next().expect("capture directory").into(),
+                args.next()
+                    .expect("turn state")
+                    .into_string()
+                    .expect("state name"),
+            );
         }
         if option == "--permission" {
             return mac::permission(args.next().map(Into::into));

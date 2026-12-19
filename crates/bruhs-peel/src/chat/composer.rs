@@ -143,6 +143,7 @@ impl Sidebar {
                 let generation = state.generation;
                 let key = thread.key;
                 state.interrupt(thread, cx);
+                live.stop_clock_when_idle(cx);
                 self.settle_thread_waits(key, generation, crate::messaging::Ended::Stopped);
                 self.refresh_shelves();
                 cx.focus("draft");

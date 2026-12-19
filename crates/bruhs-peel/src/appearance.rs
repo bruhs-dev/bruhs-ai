@@ -199,6 +199,18 @@ pub fn prose_for(mode: ThemeMode) -> Prose {
     themed_prose(*ThemeFamily::Bruhs.palette(mode))
 }
 
+pub(crate) fn fruit(dark: u32, light: u32) -> Rgb {
+    Rgb::from_hex(if CURRENT.get().mode == ThemeMode::Dark {
+        dark
+    } else {
+        light
+    })
+}
+
+pub(crate) fn danger_text() -> Rgb {
+    fruit(bruhs_ui::tokens::LYCHEE_300_DARK, 0x8f2930)
+}
+
 pub(crate) fn sidebar() -> Rgb {
     let colors = CURRENT.get();
     colors
@@ -399,6 +411,7 @@ pub fn transcript() -> Prose {
 /// Prose sits this far inside the transcript column; bubbles and panels
 /// reach its edges.
 pub const TRANSCRIPT_PROSE_INSET: u16 = 4;
+pub(crate) const TRANSCRIPT_TEXT_X: u16 = 11 + 5 + TRANSCRIPT_PROSE_INSET;
 
 pub fn theme() -> Theme {
     colors(CURRENT.get().mode, prose())

@@ -98,6 +98,16 @@ pub enum TextDecoration {
         size: u16,
         open: bool,
     },
+    /// An SVG in a square of `size` points before the run's first line,
+    /// ending `gap` points before its text and centered on the line. The
+    /// paragraph's inset must leave room for it. It is drawn in the SVG's
+    /// own colors and is not part of the text, so it is never copied or
+    /// read aloud. Hosts without vector images leave the room empty.
+    Icon {
+        svg: &'static [u8],
+        size: u16,
+        gap: u16,
+    },
 }
 
 /// Ranges in the displayed text. The platform coordinates count UTF-16 units.

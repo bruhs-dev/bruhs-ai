@@ -137,6 +137,7 @@ enum Action {
     Details(details::Event),
     Queue(chat::QueueCommand),
     RetryTurn(u64),
+    WorkingTick,
     Received {
         key: u64,
         generation: u64,
@@ -1516,6 +1517,11 @@ impl App for Sidebar {
                 } else {
                     transcript
                 });
+                body.extend(
+                    self.live
+                        .as_ref()
+                        .and_then(|live| live.working_row(current, compact)),
+                );
                 if self
                     .live
                     .as_ref()
@@ -1877,6 +1883,7 @@ impl Sidebar {
             Action::Details(event) => return self.details_event(event, cx),
             Action::Queue(command) => return self.queue_command(command, cx),
             Action::RetryTurn(key) => return self.retry_turn(key, cx),
+            Action::WorkingTick => return self.working_tick(cx),
             Action::Received {
                 key,
                 generation,
