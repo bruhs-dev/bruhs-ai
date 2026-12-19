@@ -15,7 +15,7 @@ from local_checks import passed_tests, workspace
 
 
 GATE = Path("target/gate")
-COMMON = "architecture hakari fmt rust-comments clippy test feature-tests wasm-check node-install site-test site-types crate-node-tests mobile mobile-targets bench-check bench-integrity script-tests bench-extra".split()
+COMMON = "architecture hakari fmt rust-comments clippy clippy-peel test feature-tests wasm-check node-install site-test site-types crate-node-tests mobile mobile-targets bench-check bench-integrity script-tests bench-extra".split()
 EXTRA = "shellcheck actionlint regressions inventory perf-models perf-peel bench-projects workbench-flow desktop-release rustdoc deny npm-audit".split()
 
 

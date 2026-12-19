@@ -54,6 +54,8 @@ step hakari sh -c 'cargo hakari generate --diff && cargo hakari manage-deps --dr
 step fmt cargo fmt --all --check
 step rust-comments "${comments[@]}"
 step clippy cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+# --all-features builds the GPUI client, and the Peel binary skips its tests, so lint the default client's tests too.
+step clippy-peel cargo clippy -p bruhs-desktop --bin bruhs-desktop --tests --locked -- -D warnings
 # Keep the desktop fixtures independent of a running Bruhs server or capture daemon.
 step test env BRUHS_SERVER_URL=http://127.0.0.1:0 BRUHS_CAPTURE_URL=http://127.0.0.1:0 \
   cargo test --workspace --locked --no-fail-fast

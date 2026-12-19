@@ -589,7 +589,7 @@ Missing required checks fail the gate.
 
 | Both modes | Coverage |
 |---|---|
-| `architecture`, `hakari`, `fmt`, `rust-comments`, `clippy`, `test` | Dependency boundaries, the workspace-hack's feature list (`cargo hakari generate && cargo hakari manage-deps` after changing dependencies), workspace formatting, new Rust comments, all-target/all-feature Clippy with warnings denied, locked default-feature tests across the workspace |
+| `architecture`, `hakari`, `fmt`, `rust-comments`, `clippy`, `clippy-peel`, `test` | Dependency boundaries, the workspace-hack's feature list (`cargo hakari generate && cargo hakari manage-deps` after changing dependencies), workspace formatting, new Rust comments, all-target/all-feature Clippy with warnings denied, plus Clippy on the default (Peel) desktop client's tests, locked default-feature tests across the workspace |
 | `feature-tests` | Alternative Rust targets and portable UI tests, with each feature combination isolated |
 | `wasm-check` | Models and backup on wasm32-unknown-unknown |
 | `node-install`, `site-test`, `site-types`, `mobile` | Installed versions against both lockfiles, site build and tests, Expo reference tests, TypeScript checks for both |
