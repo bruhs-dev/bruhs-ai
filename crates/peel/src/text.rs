@@ -109,13 +109,13 @@ pub struct TextRun {
     pub paragraph: Option<Paragraph>,
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(all(target_os = "ios", feature = "native"), test))]
 pub(crate) fn hug_inset(width: f64, p: Paragraph, natural: f64) -> f64 {
     let room = width - f64::from(p.end_inset) - natural;
     room.max(least_inset(width, p))
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(all(target_os = "ios", feature = "native"), test))]
 pub(crate) fn least_inset(width: f64, p: Paragraph) -> f64 {
     f64::from(p.inset) + width * f64::from(p.inset_percent) / 100.
 }
@@ -136,7 +136,7 @@ fn a_right_aligned_run_that_fits_sits_flush_right_with_left_aligned_lines() {
     assert_eq!(hug_inset(400., p(12, 15), 120.), 268.);
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(all(target_os = "ios", feature = "native"), test))]
 pub(crate) fn decorated_spans(runs: &[TextRun]) -> Vec<(Range<usize>, Paragraph)> {
     let mut spans: Vec<(Range<usize>, Paragraph)> = Vec::new();
     for run in runs {
