@@ -115,6 +115,8 @@ impl Sidebar {
                 voice::TITLE
             } else if settings.providers {
                 providers::TITLE
+            } else if settings.trusted {
+                trusted::TITLE
             } else if let Some(page) = settings.code {
                 page.title()
             } else {
@@ -213,6 +215,8 @@ impl Sidebar {
                 self.voice_page()
             } else if settings.providers {
                 self.dock.runtimes.view(page_width)
+            } else if settings.trusted {
+                self.dock.trusted.view()
             } else if let Some(page) = settings.code {
                 self.code_page(page)
             } else {

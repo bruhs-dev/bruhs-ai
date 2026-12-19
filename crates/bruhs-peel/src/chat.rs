@@ -380,6 +380,7 @@ pub fn desktop_with_files(
         sidebar.titles.host = services.titles;
         sidebar.refresh();
     }
+    sidebar.dock.trusted.host.clone_from(&services.workspace_trust);
     sidebar.trust.host = services.workspace_trust;
     sidebar.dock.inbox.service = services.inbox;
     if let Some(prefs) = services

@@ -77,6 +77,7 @@ pub(super) struct Dock {
     keyboard: Option<keyboard::Keyboard>,
     pub(crate) voice: settings::voice::Voice,
     pub(crate) code: settings::code::Code,
+    pub(crate) trusted: settings::trusted::Folders,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]

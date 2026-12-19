@@ -8,6 +8,7 @@ pub(crate) mod providers;
 mod restore;
 pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
+pub(crate) mod trusted;
 pub(crate) mod voice;
 use super::*;
 use bruhs_models::logic::settings_search;
@@ -53,6 +54,7 @@ const PROVIDERS: u64 = 12;
 const PROJECTS: u64 = 13;
 const SOURCE_CONTROL: u64 = 14;
 const WORKTREES: u64 = 15;
+const TRUSTED: u64 = 16;
 const NOTICES: Key = "settings-notices";
 const SITE: Key = "settings-site";
 
@@ -107,6 +109,7 @@ pub(crate) enum Edit {
     CancelRestore,
     Notifications(notifications::Change),
     Code(Box<code::Change>),
+    Trusted(trusted::Change),
 }
 
 fn edit(change: Edit) -> Action {
@@ -120,6 +123,7 @@ struct Offered {
     voice: bool,
     runtimes: bool,
     code: bool,
+    trusted: bool,
 }
 
 impl Offered {
@@ -130,6 +134,7 @@ impl Offered {
             voice: dock.voice.available(),
             runtimes: dock.runtimes.available(),
             code: dock.code.available(),
+            trusted: dock.trusted.available(),
         }
     }
 
@@ -140,6 +145,7 @@ impl Offered {
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
             SOURCE_CONTROL | WORKTREES => self.code,
+            TRUSTED => self.trusted,
             _ => true,
         }
     }
@@ -158,6 +164,7 @@ pub(super) struct Settings {
     notifications: Option<notifications::Page>,
     pub(super) voice: bool,
     code: Option<code::Page>,
+    trusted: bool,
 }
 
 impl AboutPage {
@@ -227,6 +234,7 @@ impl Settings {
             source,
             worktrees,
             notifications::search_entry(),
+            trusted::search_entry(),
             (
                 ABOUT,
                 "About",
@@ -412,6 +420,7 @@ impl Settings {
                     && self.about.is_none()
                     && self.notifications.is_none()
                     && !self.providers
+                    && !self.trusted
                     && self.code.is_none(),
             ));
             content.push(link(
@@ -485,6 +494,15 @@ impl Settings {
                     icons::SMARTPHONE,
                     SHARING,
                     self.sharing.is_some(),
+                ));
+            }
+            if dock.trusted.available() {
+                content.push(link(
+                    trusted::LINK,
+                    trusted::TITLE,
+                    icons::SHIELD_CHECK,
+                    TRUSTED,
+                    self.trusted,
                 ));
             }
             if !rail && height >= 410. {
@@ -610,6 +628,9 @@ impl Sidebar {
         if let Edit::Code(event) = change {
             return self.code_edit(*event, cx);
         }
+        if let Edit::Trusted(event) = change {
+            return self.trusted_edit(event, cx);
+        }
         let (origin, inbox) = match self.dock.overlay {
             Overlay::Settings(key) | Overlay::Archived(key) | Overlay::Keyboard(key) => {
                 (key, false)
@@ -669,8 +690,11 @@ impl Sidebar {
                     cx.focus(restore::CANCEL);
                 }
             }
-            Edit::CancelRestore | Edit::ConfirmRestore | Edit::Notifications(_) | Edit::Code(_) => {
-            }
+            Edit::CancelRestore
+            | Edit::ConfirmRestore
+            | Edit::Notifications(_)
+            | Edit::Code(_)
+            | Edit::Trusted(_) => {}
             Edit::Sharing(event) => {
                 if let Some(page) = &mut settings.sharing {
                     if phone.available && matches!(self.dock.overlay, Overlay::Settings(_)) {
@@ -765,6 +789,12 @@ impl Sidebar {
                             self.dock.inbox.back(cx);
                         }
                         self.open_providers(origin, cx);
+                    }
+                    TRUSTED => {
+                        if inbox {
+                            self.dock.inbox.back(cx);
+                        }
+                        self.open_trusted_folders(origin, cx);
                     }
                     PROJECTS | SOURCE_CONTROL | WORKTREES => {
                         if inbox {

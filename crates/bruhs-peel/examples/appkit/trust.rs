@@ -8,6 +8,7 @@ use std::{
 };
 
 const FAILURE: &str = "Permission denied (os error 13)";
+const FOLDER: &str = "/Users/example/Orchard";
 
 #[derive(Default)]
 struct Host {
@@ -39,6 +40,21 @@ impl WorkspaceTrustHost for Host {
         }
         self.trusted.store(true, Ordering::SeqCst);
         Ok(self.inspect(path))
+    }
+
+    fn trusted(&self) -> Result<Vec<String>, String> {
+        Ok(if self.trusted.load(Ordering::SeqCst) {
+            vec![FOLDER.into()]
+        } else {
+            Vec::new()
+        })
+    }
+
+    fn revoke(&self, path: &str) -> Result<Vec<String>, String> {
+        if path == FOLDER {
+            self.trusted.store(false, Ordering::SeqCst);
+        }
+        self.trusted()
     }
 }
 
@@ -143,6 +159,46 @@ fn trusted(directory: PathBuf) {
     assert!(find_control(&window, "trust-folder").is_none());
     assert!(window.firstResponder().as_deref() == Some(&*draft(&window)));
     save_window(&window, &directory.join("trust-trusted.png"));
+    press(&window, "settings");
+    wait(0, settings, open_folders, directory);
+}
+
+fn settings(window: &NSWindow) -> bool {
+    find_control(window, "settings-trusted-folders").is_some()
+}
+
+fn listed(window: &NSWindow) -> bool {
+    find_control(window, "settings-trusted-folder-list").is_some()
+}
+
+fn open_folders(directory: PathBuf) {
+    let window = test_window();
+    press(&window, "settings-trusted-folders");
+    wait(0, listed, folders, directory);
+}
+
+fn folders(directory: PathBuf) {
+    let window = test_window();
+    assert_eq!(text(&window, "dock-title"), "Trusted folders");
+    assert_eq!(
+        text(&window, "settings-folder-permissions"),
+        "Folder permissions"
+    );
+    assert_eq!(
+        text(&window, "settings-trusted-folders-title"),
+        "Trusted folders"
+    );
+    let refresh = control(&window, "settings-refresh-trusted-folders")
+        .downcast::<NSButton>()
+        .expect("native refresh button");
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*refresh)
+            .expect("refresh label")
+            .to_string(),
+        "Refresh trusted folders"
+    );
+    assert!(window.makeFirstResponder(None));
+    save_window(&window, &directory.join("trust-settings.png"));
     println!("AppKit workspace trust passed");
     std::process::exit(0);
 }

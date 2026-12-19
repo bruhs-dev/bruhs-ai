@@ -29,6 +29,11 @@ pub trait WorkspaceTrustHost: Send + Sync {
     /// Trust a folder and return its refreshed status. Runs on a worker.
     /// The error is a sentence shown after "Could not trust folder: ".
     fn trust(&self, path: &Path) -> Result<WorkspaceTrustStatus, String>;
+    /// Every trusted folder, as saved. Runs on a worker.
+    fn trusted(&self) -> Result<Vec<String>, String>;
+    /// Remove `path` from the trusted folders and return the rest. Runs on a
+    /// worker.
+    fn revoke(&self, path: &str) -> Result<Vec<String>, String>;
 }
 
 impl crate::chat::DesktopServices {
@@ -182,6 +187,23 @@ impl Sidebar {
                 }
             }
         }
+    }
+
+    pub(crate) fn invalidate_trust(&mut self, cx: &mut Context<Action>) {
+        if self.trust.saving {
+            return;
+        }
+        let (Some(host), Some(path)) = (
+            self.trust.host.clone(),
+            self.trust.path().map(str::to_owned),
+        ) else {
+            return;
+        };
+        self.trust.error = None;
+        cx.latest(INSPECT, move || {
+            let status = host.inspect(Path::new(&path));
+            Action::Trust(Event::Inspected { path, status })
+        });
     }
 
     fn trust_warns(&self) -> bool {

@@ -13,6 +13,14 @@ impl WorkspaceTrustHost for Host {
     fn trust(&self, path: &Path) -> Result<WorkspaceTrustStatus, String> {
         workspace_trust::set_trusted(path, true).map_err(|error| error.to_string())
     }
+
+    fn trusted(&self) -> Result<Vec<String>, String> {
+        workspace_trust::list_trusted().map_err(|error| error.to_string())
+    }
+
+    fn revoke(&self, path: &str) -> Result<Vec<String>, String> {
+        workspace_trust::revoke_trusted(path).map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -82,5 +90,21 @@ mod tests {
         let error = Host.trust(&project).unwrap_err();
         assert!(!error.is_empty());
         assert!(!workspace_trust::is_trusted(&project));
+    }
+
+    #[test]
+    fn trusted_folders_list_and_revoke_from_the_shared_store() {
+        if !in_child("trusted_folders_list_and_revoke_from_the_shared_store") {
+            return;
+        }
+        let home = env::current_dir().unwrap();
+        let project = home.join("repo");
+        fs::create_dir(&project).unwrap();
+        assert_eq!(Host.trusted().unwrap(), Vec::<String>::new());
+        let saved = Host.trust(&project).unwrap();
+        assert_eq!(Host.trusted().unwrap(), std::slice::from_ref(&saved.path));
+        assert_eq!(Host.revoke(&saved.path).unwrap(), Vec::<String>::new());
+        assert!(!workspace_trust::is_trusted(&project));
+        assert_eq!(Host.trusted().unwrap(), Vec::<String>::new());
     }
 }

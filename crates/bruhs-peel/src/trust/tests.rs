@@ -1,3 +1,5 @@
+mod folders;
+
 use super::{Event, WorkspaceTrustHost};
 use crate::{projects::Project, Action, Sidebar};
 use bruhs_models::workspace_trust::{
@@ -58,6 +60,22 @@ impl WorkspaceTrustHost for Host {
             trusted: true,
             risks: hooks(),
         })
+    }
+    fn trusted(&self) -> Result<Vec<String>, String> {
+        let calls = self.0.lock().unwrap();
+        match calls.fail.clone() {
+            Some(error) => Err(error),
+            None => Ok(calls.trusted_paths.clone()),
+        }
+    }
+
+    fn revoke(&self, path: &str) -> Result<Vec<String>, String> {
+        let mut calls = self.0.lock().unwrap();
+        if let Some(error) = calls.fail.clone() {
+            return Err(error);
+        }
+        calls.trusted_paths.retain(|trusted| trusted != path);
+        Ok(calls.trusted_paths.clone())
     }
 }
 
