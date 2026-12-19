@@ -129,9 +129,8 @@ pub use copy::copied_without_reveals;
 /// over `hover`, as a row of actions that appears when its turn is hovered.
 /// Both ranges count UTF-16 units; `hover` includes its end, so the line
 /// break after the last line still counts. The text stays in the document
-/// for selection and assistive technology. Hosts leave it out of copies
-/// (see [`copied_without_reveals`]); the macOS host does today, and the iOS,
-/// Windows and GTK hosts still copy it. A pointer host also draws it while
+/// for selection and assistive technology. Every host leaves it out of
+/// copies (see [`copied_without_reveals`]). A pointer host also draws it while
 /// keyboard focus or the selection is in `hover`. Hosts without pointer
 /// tracking draw it at all times.
 #[derive(Clone, Debug, PartialEq, Eq)]

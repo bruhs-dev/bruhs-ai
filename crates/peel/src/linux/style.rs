@@ -1,3 +1,5 @@
+mod copy;
+
 use crate::{Font, Rgb, TextSnapshot, TextStyle, Theme};
 use gtk::{gdk, pango, prelude::*};
 use std::{
@@ -194,6 +196,7 @@ pub fn appearance(window: &gtk::Window, t: Theme) -> io::Result<()> {
 #[derive(Default)]
 pub struct Document {
     links: std::rc::Rc<RefCell<Vec<Link>>>,
+    reveals: copy::Reveals,
     shown: Option<TextSnapshot>,
     search: crate::search::Selection,
     gutter: Option<gtk::glib::SignalHandlerId>,
@@ -208,8 +211,16 @@ struct Link {
 }
 
 impl Document {
+    /// Leave `reveals`' shown text out of the view's copies.
+    pub fn set_reveals(&self, reveals: &std::rc::Rc<[crate::HoverReveal]>) {
+        if !std::rc::Rc::ptr_eq(&self.reveals.borrow(), reveals) {
+            self.reveals.replace(reveals.clone());
+        }
+    }
+
     pub fn connect(&self, view: &gtk::TextView, key: crate::Key) {
         use std::{cell::Cell, rc::Rc};
+        copy::connect(view, self.reveals.clone());
         let links = self.links.clone();
         let hit = move |view: &gtk::TextView, (x, y): (f64, f64)| {
             let links = links.borrow();

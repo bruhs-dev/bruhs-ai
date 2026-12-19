@@ -14,6 +14,7 @@ use objc2_foundation::{NSArray, NSRange, NSValue};
 use objc2_ui_kit::*;
 use std::cell::{Cell, RefCell};
 mod anchors;
+mod copy;
 mod jump;
 
 fn padding(
@@ -500,7 +501,7 @@ impl Mounted {
                 Widget::List(view)
             }
             Control::Document { .. } => {
-                let view = UITextView::new(mtm);
+                let view = copy::DocumentView::create(mtm);
                 // SAFETY: Mounted retains the delegate while the document is live.
                 unsafe { view.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
                 view.setEditable(false);
@@ -764,9 +765,11 @@ impl Mounted {
                     text,
                     style,
                     actions,
+                    reveals,
                     ..
                 },
             ) => {
+                copy::set_reveals(v, reveals);
                 if let Some(style) = style {
                     super::style::surface(v, style);
                 } else if let Some(t) = theme {

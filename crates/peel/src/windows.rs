@@ -1,6 +1,7 @@
 mod alert;
 mod clipboard;
 mod controls;
+mod copy;
 mod document;
 mod drawing;
 mod dropped;
@@ -49,6 +50,7 @@ enum Event<'a> {
     Wheel(HWND, POINT, i16),
     Character(HWND, char),
     Document(&'a MSG, &'a mut document::Decoder),
+    Copy(HWND),
     Layout,
     Local,
     Focus(HWND),
@@ -350,6 +352,19 @@ impl<M: App> Host<M> {
                         return None;
                     }
                 }
+            }
+            Event::Copy(hwnd) => {
+                let key = self
+                    .controls
+                    .iter()
+                    .find_map(|(&key, c)| (c.hwnd == hwnd).then_some(key))?;
+                let crate::Control::Document { text, reveals, .. } =
+                    &self.session.node(key)?.control
+                else {
+                    return None;
+                };
+                let copied = copy::without_reveals(hwnd, text, reveals)?;
+                return copy_text(self.window, &copied).then_some(0);
             }
             Event::Document(msg, decoder) => {
                 let key = self
@@ -896,6 +911,12 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
                         }) {
                             continue;
                         }
+                    }
+                    if copy::is_copy(&msg)
+                        && GetFocus() == msg.hwnd
+                        && send(Event::Copy(msg.hwnd)).is_some()
+                    {
+                        continue;
                     }
                     if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR)
                         && GetFocus() == msg.hwnd

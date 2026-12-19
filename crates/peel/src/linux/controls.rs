@@ -656,9 +656,11 @@ impl Mounted {
                     text,
                     style,
                     actions,
+                    reveals,
                     ..
                 },
             ) => {
+                shown.set_reveals(reveals);
                 let horizontal = style.as_ref().is_some_and(|s| s.horizontal_scroll);
                 if horizontal != (v.wrap_mode() == gtk::WrapMode::None) {
                     let scroll = self.scroll.as_ref().expect("document scroll view");
