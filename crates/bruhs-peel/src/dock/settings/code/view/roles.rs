@@ -66,7 +66,8 @@ fn field_label(key: Key, title: &str, s: &Style) -> View<Action> {
 fn field_row(label: (Key, &str), control: View<Action>, s: &Style) -> (View<Action>, u16) {
     (
         row([
-            vcenter(field_label(label.0, label.1, s), LINE, FIELD_ROW),
+            vcenter(field_label(label.0, label.1, s), LINE, FIELD_ROW)
+                .width(text_width_of(label.1)),
             spacer(),
             vcenter(control.width(CONTROL_WIDTH), SELECT_HEIGHT, FIELD_ROW),
         ])

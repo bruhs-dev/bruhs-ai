@@ -113,6 +113,10 @@ fn providers_lists_roles_after_the_runtimes_and_new_role_opens_its_name() {
     let name = ui.node(role::NAME).unwrap().bounds;
     let delete = ui.node(role::DELETE).unwrap().bounds;
     assert!(delete.y > name.y);
+    let label = ui.node("settings-role-access-label").unwrap().bounds;
+    let access = ui.node(role::ACCESS).unwrap().bounds;
+    assert!(label.width >= 240., "the access label is not cut short");
+    assert!(label.x + label.width <= access.x);
 }
 
 #[test]
