@@ -141,7 +141,7 @@ impl Offered {
     fn has(self, id: u64) -> bool {
         match id {
             ABOUT | LICENSES => self.about,
-            SHARING => self.phone,
+            SHARING => self.phone || self.trusted,
             VOICE => self.voice,
             PROVIDERS => self.runtimes,
             SOURCE_CONTROL | WORKTREES => self.code,
@@ -164,7 +164,6 @@ pub(super) struct Settings {
     notifications: Option<notifications::Page>,
     pub(super) voice: bool,
     code: Option<code::Page>,
-    trusted: bool,
 }
 
 impl AboutPage {
@@ -420,7 +419,6 @@ impl Settings {
                     && self.about.is_none()
                     && self.notifications.is_none()
                     && !self.providers
-                    && !self.trusted
                     && self.code.is_none(),
             ));
             content.push(link(
@@ -487,22 +485,13 @@ impl Settings {
                 content.push(group("settings-connections", "Connections"));
             }
             content.push(link("settings-inbox", "Inbox", icons::INBOX, INBOX, inbox));
-            if phone {
+            if phone || dock.trusted.available() {
                 content.push(link(
                     sharing::LINK,
                     sharing::TITLE,
                     icons::SMARTPHONE,
                     SHARING,
                     self.sharing.is_some(),
-                ));
-            }
-            if dock.trusted.available() {
-                content.push(link(
-                    trusted::LINK,
-                    trusted::TITLE,
-                    icons::SHIELD_CHECK,
-                    TRUSTED,
-                    self.trusted,
                 ));
             }
             if !rail && height >= 410. {
@@ -750,7 +739,7 @@ impl Sidebar {
                         };
                         self.dock.overlay = Overlay::Settings(origin);
                     }
-                    SHARING if phone.available => {
+                    SHARING | TRUSTED => {
                         if inbox {
                             self.dock.inbox.back(cx);
                         }
@@ -759,6 +748,7 @@ impl Sidebar {
                             ..Default::default()
                         };
                         self.dock.overlay = Overlay::Settings(origin);
+                        self.dock.trusted.update(None, cx);
                         cx.focus(sharing::LINK);
                     }
                     NOTIFICATIONS => {
@@ -789,12 +779,6 @@ impl Sidebar {
                             self.dock.inbox.back(cx);
                         }
                         self.open_providers(origin, cx);
-                    }
-                    TRUSTED => {
-                        if inbox {
-                            self.dock.inbox.back(cx);
-                        }
-                        self.open_trusted_folders(origin, cx);
                     }
                     PROJECTS | SOURCE_CONTROL | WORKTREES => {
                         if inbox {

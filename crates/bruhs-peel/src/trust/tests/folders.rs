@@ -1,10 +1,10 @@
 use super::{model, settle, summary, Host};
+use crate::dock::settings::trusted::{path_key, revoke_key};
 use crate::Sidebar;
 use peel::{Control, Input, Session};
 use std::sync::Arc;
 
 const WORK: &str = "settings-trusted-folders-work";
-const LIST: &str = "settings-trusted-folder-list";
 const NOTICE: &str = "settings-trusted-folders-notice";
 
 fn trusted(paths: &[&str]) -> Host {
@@ -36,7 +36,7 @@ fn run_work(ui: &mut Session<Sidebar>) -> usize {
 
 fn open(ui: &mut Session<Sidebar>) {
     assert!(ui.input("settings", Input::Activate));
-    assert!(ui.input("settings-trusted-folders", Input::Activate));
+    assert!(ui.input("settings-sharing", Input::Activate));
 }
 
 fn notice(ui: &Session<Sidebar>) -> Option<String> {
@@ -62,16 +62,14 @@ fn refresh_enabled(ui: &Session<Sidebar>) -> bool {
 }
 
 fn rows(ui: &Session<Sidebar>) -> Vec<String> {
-    let Some(node) = ui.node(LIST) else {
-        return Vec::new();
-    };
-    let Control::List { rows, .. } = &node.control else {
-        panic!("trusted folders are a list");
-    };
-    rows.items()
-        .iter()
-        .map(|item| item.label.to_string())
+    (0..)
+        .map_while(|n| ui.node(path_key(n)))
+        .map(|node| node.control.name().to_owned())
         .collect()
+}
+
+fn revoke(ui: &mut Session<Sidebar>, n: usize) -> bool {
+    ui.input(revoke_key(n), Input::Activate)
 }
 
 #[test]
@@ -81,7 +79,14 @@ fn trusted_folders_load_when_the_page_opens_and_refresh_waits_for_the_read() {
     open(&mut ui);
     assert_eq!(
         ui.node("dock-title").unwrap().control.name(),
-        "Trusted folders"
+        "Sharing & access"
+    );
+    assert_eq!(
+        ui.node("settings-folder-permissions")
+            .unwrap()
+            .control
+            .name(),
+        "Folder permissions"
     );
     assert_eq!(notice(&ui).as_deref(), Some("Loading trusted folders…"));
     assert!(!refresh_enabled(&ui), "Refresh waits for the running read");
@@ -105,7 +110,7 @@ fn revoking_a_folder_updates_the_list_and_warns_in_its_chat_again() {
     open(&mut ui);
     run_work(&mut ui);
     ui.take_announcements();
-    assert!(ui.input(LIST, Input::ContextMenu(0, "revoke-trust")));
+    assert!(revoke(&mut ui, 0));
     assert_eq!(notice(&ui).as_deref(), Some("Revoking trust…"));
     assert_eq!(run_work(&mut ui), 1);
     assert!(host.0.lock().unwrap().trusted_paths.is_empty());
@@ -130,7 +135,7 @@ fn revoking_another_folder_keeps_the_rest_listed() {
     let mut ui = session(&host);
     open(&mut ui);
     run_work(&mut ui);
-    assert!(ui.input(LIST, Input::ContextMenu(1, "revoke-trust")));
+    assert!(revoke(&mut ui, 1));
     run_work(&mut ui);
     assert_eq!(rows(&ui), ["/repo"]);
     assert_eq!(notice(&ui).as_deref(), Some("Trust revoked."));
@@ -159,7 +164,7 @@ fn failed_reads_and_revokes_say_so_and_keep_the_list() {
     run_work(&mut ui);
     assert_eq!(rows(&ui), ["/repo"]);
     host.0.lock().unwrap().fail = Some("disk full".into());
-    assert!(ui.input(LIST, Input::ContextMenu(0, "revoke-trust")));
+    assert!(revoke(&mut ui, 0));
     run_work(&mut ui);
     assert_eq!(
         notice(&ui).as_deref(),
@@ -176,14 +181,16 @@ fn an_empty_list_says_no_trusted_folders() {
     open(&mut ui);
     run_work(&mut ui);
     assert_eq!(title(&ui), "No trusted folders");
-    assert!(ui.node(LIST).is_none());
+    assert!(ui.node(path_key(0)).is_none());
+    assert!(ui.node(revoke_key(0)).is_none());
 }
 
 #[test]
-fn without_a_trust_service_settings_offers_no_trusted_folders_page() {
+fn without_a_trust_service_or_phone_settings_offers_no_sharing_page() {
     let host = Host::default();
     let mut ui = Session::new(model("Repo", "/repo", &host), 1280., 760.);
     assert!(ui.input("settings", Input::Activate));
+    assert!(ui.node("settings-sharing").is_none());
     assert!(ui.node("settings-trusted-folders").is_none());
 }
 
@@ -213,23 +220,83 @@ fn refresh_keeps_the_small_outline_button_style_and_its_name() {
 }
 
 #[test]
-fn trusted_paths_start_at_the_header_text_and_centre_in_their_row() {
-    const ROW_LEADING: f64 = 9.;
-    const ROW_PITCH: f64 = 30.;
-    const ROW_BAND: f64 = 44.;
+fn trusted_paths_start_at_the_header_text_and_each_has_a_named_revoke_button() {
     let host = trusted(&["/repo", "/work/site"]);
     let mut ui = session(&host);
     open(&mut ui);
     run_work(&mut ui);
     let title = ui.node("settings-trusted-folders-title").unwrap().bounds;
-    let detail = ui.node("settings-trusted-folders-detail").unwrap().bounds;
-    let list = ui.node(LIST).unwrap();
-    let Control::List { rows, .. } = &list.control else {
-        panic!("trusted folders are a list");
+    let first = ui.node(path_key(0)).unwrap().bounds;
+    let second = ui.node(path_key(1)).unwrap().bounds;
+    assert_eq!(first.x, title.x);
+    assert!(second.y > first.y + first.height);
+    for (n, path) in ["/repo", "/work/site"].into_iter().enumerate() {
+        let node = ui.node(revoke_key(n)).unwrap();
+        assert_eq!(node.control.name(), "Revoke trust");
+        assert_eq!(
+            node.control.accessibility_label(),
+            Some(format!("Revoke trust for {path}").as_str())
+        );
+    }
+    assert!(!ui.input("settings-trusted-folders", Input::Activate));
+}
+
+#[test]
+fn a_revoke_keeps_keyboard_focus_on_the_card_and_busy_rows_wait() {
+    let host = trusted(&["/repo", "/work/site"]);
+    let mut ui = session(&host);
+    open(&mut ui);
+    run_work(&mut ui);
+    assert!(revoke(&mut ui, 1));
+    let Control::Button { enabled, .. } = &ui.node(revoke_key(0)).unwrap().control else {
+        panic!("revoke is a button");
     };
-    let indent = rows.items()[0].indent;
-    assert_eq!(list.bounds.x + ROW_LEADING + f64::from(indent), title.x);
-    assert_eq!(list.bounds.height, 2. * ROW_PITCH);
-    let band = detail.y + detail.height + 12. + 1.;
-    assert_eq!(list.bounds.y - band, (ROW_BAND - ROW_PITCH) / 2.);
+    assert!(!enabled, "rows wait while a revoke runs");
+    assert!(!revoke(&mut ui, 0));
+    run_work(&mut ui);
+    assert_eq!(rows(&ui), ["/repo"]);
+    assert_eq!(ui.take_focus(), Some("settings-refresh-trusted-folders"));
+}
+
+#[test]
+fn search_finds_trusted_folders_under_sharing_and_access() {
+    let host = trusted(&["/repo"]);
+    let mut ui = session(&host);
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("settings-search", Input::Edit("trusted folders".into())));
+    let Control::List { rows: hits, .. } = &ui.node("settings-results").unwrap().control else {
+        panic!("results are a list");
+    };
+    let hit = hits
+        .items()
+        .iter()
+        .find(|item| item.label.as_ref() == "Trusted folders")
+        .expect("a trusted folders result")
+        .id;
+    assert!(ui.input("settings-results", Input::Open(hit)));
+    assert_eq!(
+        ui.node("dock-title").unwrap().control.name(),
+        "Sharing & access"
+    );
+    assert_eq!(run_work(&mut ui), 1);
+    assert_eq!(rows(&ui), ["/repo"]);
+}
+
+#[test]
+fn phone_access_and_folder_permissions_share_one_page_in_gpui_order() {
+    let host = trusted(&["/repo"]);
+    let mut model = model("Repo", "/repo", &host);
+    model.dock.trusted.host = Some(Arc::new(host));
+    model.dock.phone = crate::phone::Status {
+        available: true,
+        ..Default::default()
+    };
+    let mut ui = Session::new(model, 1280., 760.);
+    settle(&mut ui);
+    open(&mut ui);
+    run_work(&mut ui);
+    let start = ui.node("sharing-start").expect("phone access").bounds;
+    let card = ui.node("settings-folder-permissions").unwrap().bounds;
+    assert!(card.y > start.y + start.height, "{start:?} {card:?}");
+    assert_eq!(rows(&ui), ["/repo"]);
 }

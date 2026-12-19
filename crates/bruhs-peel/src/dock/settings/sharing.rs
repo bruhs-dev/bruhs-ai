@@ -15,6 +15,8 @@ use review::{approvals, terminal};
 pub(super) const LINK: Key = "settings-sharing";
 pub(super) const TITLE: &str = "Sharing & access";
 const DEVICES: Key = "sharing-devices";
+const DEVICE_ROW: u16 = 52;
+const DEVICE_ROWS: usize = 5;
 const KEEP: Key = "sharing-keep";
 const TERMINAL: Key = "sharing-pair-terminal";
 const APPROVALS: Key = "sharing-pair-approvals";
@@ -202,6 +204,10 @@ impl Page {
         self.selected(status).is_some()
             || matches!(self.review, Some(Review::Switch(_)))
             || (self.review.is_some() && status.running && !status.offering)
+    }
+
+    pub(super) fn panel_open(&self, status: &Status) -> bool {
+        self.confirming(status) || (status.running && status.offering && self.code.is_some())
     }
 
     pub(super) fn update(&mut self, event: Change, status: &Status, cx: &mut Context<Action>) {
@@ -406,6 +412,15 @@ impl Page {
     }
 
     pub(super) fn view(&self, status: &Status, width: f64, height: f64) -> View<Action> {
+        self.view_sized(status, (width, height), false)
+    }
+
+    pub(super) fn view_sized(
+        &self,
+        status: &Status,
+        (width, height): (f64, f64),
+        sized_devices: bool,
+    ) -> View<Action> {
         let action = |key, name: &'static str, command| {
             button(key, name, change(Change::Send(command))).enabled(!status.busy)
         };
@@ -695,12 +710,18 @@ impl Page {
             if rows.items().is_empty() {
                 content.push(label("sharing-empty", "No paired devices").height(30));
             } else {
-                content.push(list_box(
+                let count = u16::try_from(rows.items().len().min(DEVICE_ROWS)).unwrap_or(1);
+                let list = list_box(
                     DEVICES,
                     "Paired devices, select to revoke access",
                     rows,
                     |key| change(Change::Device(key)),
-                ));
+                );
+                content.push(if sized_devices {
+                    list.height(DEVICE_ROW * count)
+                } else {
+                    list
+                });
             }
         }
         column(content).gap(if brief {

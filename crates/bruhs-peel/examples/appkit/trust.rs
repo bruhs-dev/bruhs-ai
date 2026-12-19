@@ -164,22 +164,33 @@ fn trusted(directory: PathBuf) {
 }
 
 fn settings(window: &NSWindow) -> bool {
-    find_control(window, "settings-trusted-folders").is_some()
+    find_control(window, "settings-sharing").is_some()
 }
 
 fn listed(window: &NSWindow) -> bool {
-    find_control(window, "settings-trusted-folder-list").is_some()
+    find_control(window, "settings-revoke-trust-0").is_some()
 }
 
 fn open_folders(directory: PathBuf) {
     let window = test_window();
-    press(&window, "settings-trusted-folders");
+    assert!(find_control(&window, "settings-trusted-folders").is_none());
+    press(&window, "settings-sharing");
     wait(0, listed, folders, directory);
 }
 
 fn folders(directory: PathBuf) {
     let window = test_window();
-    assert_eq!(text(&window, "dock-title"), "Trusted folders");
+    assert_eq!(text(&window, "dock-title"), "Sharing & access");
+    assert_eq!(text(&window, "settings-trusted-folder-0"), FOLDER);
+    let revoke = control(&window, "settings-revoke-trust-0")
+        .downcast::<NSButton>()
+        .expect("native revoke button");
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*revoke)
+            .expect("revoke label")
+            .to_string(),
+        format!("Revoke trust for {FOLDER}")
+    );
     assert_eq!(
         text(&window, "settings-folder-permissions"),
         "Folder permissions"

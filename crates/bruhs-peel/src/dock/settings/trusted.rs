@@ -1,33 +1,46 @@
 use super::*;
 use crate::dock::settings::voice::{card, section, style, Style};
 use crate::trust::WorkspaceTrustHost;
+use bruhs_models::num::ToIntSaturating;
 use bruhs_models::workspace_trust::{SETTINGS_DESCRIPTION, SETTINGS_TITLE};
 use bruhs_ui::controls::{ButtonStyle, Controls};
-use peel::{Item, RowButton, RowCommand, Rows};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, PoisonError},
+};
 
-pub(super) const LINK: Key = "settings-trusted-folders";
 pub(super) const TITLE: &str = SETTINGS_TITLE;
 const WORK: Key = "settings-trusted-folders-work";
 const REFRESH: Key = "settings-refresh-trusted-folders";
-const LIST: Key = "settings-trusted-folder-list";
-const REVOKE: Key = "revoke-trust";
 const LINE: u16 = 20;
 const TEXT_GAP: u16 = 4;
 const ROW_PADDING: u16 = 12;
 const TEXT_INSET: u16 = 13;
 const ROW_INSET: u16 = 15;
 const MIN_ROW: u16 = 44;
-const PATH_ROW: u16 = 44;
-const PATH_PITCH: u16 = 30;
-const PATH_LEADING: u16 = 9;
-const REVOKE_WIDTH: u16 = 112;
 const CONTENT: u16 = 672;
+const REVOKE: &str = "Revoke trust";
+const SECTION_GAP: u16 = 24;
+
+fn indexed(prefix: &'static str, n: usize) -> Key {
+    static KEYS: Mutex<BTreeMap<(&str, usize), Key>> = Mutex::new(BTreeMap::new());
+    let mut keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+    keys.entry((prefix, n))
+        .or_insert_with(|| Box::leak(format!("{prefix}{n}").into_boxed_str()))
+}
+
+pub(crate) fn revoke_key(n: usize) -> Key {
+    indexed("settings-revoke-trust-", n)
+}
+
+pub(crate) fn path_key(n: usize) -> Key {
+    indexed("settings-trusted-folder-", n)
+}
 
 #[derive(Clone)]
 pub(crate) enum Change {
     Refresh,
     Revoke(u64),
-    Row,
     Done {
         revoking: bool,
         result: Result<Vec<String>, String>,
@@ -42,7 +55,7 @@ pub(super) fn search_entry() -> (u64, &'static str, &'static str, &'static str) 
     (
         TRUSTED,
         TITLE,
-        TITLE,
+        sharing::TITLE,
         "workspace trust trusted folders revoke folder permissions untrusted repo configs",
     )
 }
@@ -106,7 +119,7 @@ impl Folders {
         }
     }
 
-    pub(super) fn view(&self) -> View<Action> {
+    pub(super) fn view(&self) -> (View<Action>, u16) {
         let s = style();
         let controls = appearance::controls();
         let refresh = if self.busy {
@@ -141,54 +154,55 @@ impl Folders {
             lines.push(("settings-trusted-folders-notice", self.notice));
         }
         let width = Controls::small_width("Refresh", false);
-        let mut rows = vec![header(title, &lines, refresh, width, &s)];
-        if !self.paths.is_empty() {
-            rows.push(self.list());
+        let mut rows = vec![header(
+            ("settings-trusted-folders-title", title),
+            &lines,
+            refresh,
+            width,
+            &s,
+        )];
+        let revoke_width = Controls::small_width(REVOKE, false);
+        for (index, path) in self.paths.iter().enumerate() {
+            let key = revoke_key(index);
+            let id = u64::try_from(index).unwrap_or(u64::MAX);
+            let button = if self.busy {
+                controls.small_button_disabled(
+                    key,
+                    REVOKE,
+                    change(Change::Revoke(id)),
+                    ButtonStyle::Outline,
+                    s.fill,
+                )
+            } else {
+                controls.small_button(
+                    key,
+                    REVOKE,
+                    None,
+                    change(Change::Revoke(id)),
+                    ButtonStyle::Outline,
+                    s.fill,
+                )
+            }
+            .accessibility(format!("Revoke trust for {path}"));
+            rows.push(header(
+                (path_key(index), path),
+                &[],
+                button,
+                revoke_width,
+                &s,
+            ));
         }
-        let page = section(
+        section(
             "settings-folder-permissions",
             "Folder permissions",
             card(rows, &s),
             &s,
-        );
-        column([spacer().height(1), page.0.height(page.1)]).gap(0)
-    }
-
-    fn list(&self) -> (View<Action>, u16) {
-        let commands: Arc<[RowCommand]> = Arc::new([RowCommand {
-            key: REVOKE,
-            label: "Revoke trust".into(),
-        }]);
-        let rows = Rows::with_buttons(
-            (0u64..).zip(&self.paths).map(|(id, path)| {
-                Item::new(id, path.as_str())
-                    .indent(TEXT_INSET - PATH_LEADING)
-                    .context_menu(commands.clone())
-            }),
-            [RowButton {
-                key: REVOKE,
-                width: REVOKE_WIDTH,
-                icon: None,
-            }],
         )
-        .expect("one row per trusted folder");
-        let count = u16::try_from(self.paths.len()).unwrap_or(u16::MAX);
-        let rows_height = PATH_PITCH.saturating_mul(count);
-        let inset = (PATH_ROW - PATH_PITCH) / 2;
-        let height = rows_height.saturating_add(2 * inset);
-        let list = list_box(LIST, TITLE, rows, |_| change(Change::Row))
-            .without_default_selection()
-            .on_context_menu(|id, _| change(Change::Revoke(id)))
-            .height(rows_height);
-        let band = column([spacer().height(inset), list, spacer().height(inset)])
-            .gap(0)
-            .height(height);
-        (band, height)
     }
 }
 
 fn header(
-    title: &str,
+    (title_key, title): (Key, &str),
     lines: &[(Key, &str)],
     control: View<Action>,
     control_width: u16,
@@ -205,7 +219,7 @@ fn header(
             .height(LINE)
     };
     let text_width = CONTENT - control_width - 32;
-    let mut left = vec![text("settings-trusted-folders-title", title, s.title)];
+    let mut left = vec![text(title_key, title, s.title)];
     let mut text_height = LINE;
     for &(key, value) in lines {
         let chars = u16::try_from(value.chars().count()).unwrap_or(u16::MAX);
@@ -240,18 +254,41 @@ fn header(
 }
 
 impl Sidebar {
-    pub(super) fn open_trusted_folders(&mut self, origin: Key, cx: &mut Context<Action>) {
-        self.dock.settings = Settings {
-            trusted: true,
-            ..Default::default()
+    pub(super) fn access_page(
+        &self,
+        page: &sharing::Page,
+        width: f64,
+        height: f64,
+    ) -> View<Action> {
+        let phone = &self.dock.phone;
+        let folders = self
+            .dock
+            .trusted
+            .available()
+            .then(|| self.dock.trusted.view());
+        if !phone.available {
+            let (card, card_height) = folders.unwrap_or((spacer(), 0));
+            return column([spacer().height(1), card.height(card_height)]).gap(0);
+        }
+        let Some((card, card_height)) = folders.filter(|_| !page.panel_open(phone)) else {
+            return page.view(phone, width, height);
         };
-        self.dock.overlay = Overlay::Settings(origin);
-        self.dock.trusted.update(None, cx);
-        cx.focus(LINK);
+        let shared = page.view_sized(phone, (width, height), true);
+        let shared_height = shared.natural_height().ceil().to_u16_saturating();
+        column([
+            shared.height(shared_height),
+            spacer().height(SECTION_GAP),
+            card.height(card_height),
+        ])
+        .gap(0)
+        .scroll_y_fit("settings-sharing-scroll")
+        .scroll_label(sharing::TITLE)
     }
 
     pub(super) fn trusted_edit(&mut self, event: Change, cx: &mut Context<Action>) {
-        if !self.dock.settings.trusted || !matches!(self.dock.overlay, Overlay::Settings(_)) {
+        if self.dock.settings.sharing.is_none()
+            || !matches!(self.dock.overlay, Overlay::Settings(_))
+        {
             if let Change::Done { revoking, result } = event {
                 if self.dock.trusted.finished(revoking, result) {
                     self.invalidate_trust(cx);
@@ -271,10 +308,12 @@ impl Sidebar {
                     folders.update(Some(path), cx);
                 }
             }
-            Change::Row => {}
             Change::Done { revoking, result } => {
                 if folders.finished(revoking, result) {
                     self.invalidate_trust(cx);
+                }
+                if revoking {
+                    cx.focus(REFRESH);
                 }
                 let notice = self.dock.trusted.notice;
                 if !notice.is_empty() {

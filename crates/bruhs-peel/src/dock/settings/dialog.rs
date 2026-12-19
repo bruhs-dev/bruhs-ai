@@ -70,7 +70,10 @@ impl Sidebar {
         let archived = self.dock.archived();
         let keyboard = self.dock.keyboard.as_ref();
         let phone = &self.dock.phone;
-        let sharing = settings.sharing.as_ref().filter(|_| phone.available);
+        let sharing = settings
+            .sharing
+            .as_ref()
+            .filter(|_| phone.available || self.dock.trusted.available());
         let nav = settings.navigation(compact, &self.dock, height);
         let about = settings.about.as_ref().zip(self.dock.about.as_ref());
         let browsing = about.is_some_and(|(page, _)| page.browser.is_some());
@@ -115,8 +118,6 @@ impl Sidebar {
                 voice::TITLE
             } else if settings.providers {
                 providers::TITLE
-            } else if settings.trusted {
-                trusted::TITLE
             } else if let Some(page) = settings.code {
                 page.title()
             } else {
@@ -191,7 +192,7 @@ impl Sidebar {
             } else if inbox {
                 self.dock.inbox.view(page_height)
             } else if let Some(page) = sharing {
-                page.view(phone, page_width, page_height)
+                self.access_page(page, page_width, page_height)
             } else if let Some((page, service)) = about {
                 let narrow = page_width < 440.;
                 let content = if let Some(browser) = &page.browser {
@@ -215,8 +216,6 @@ impl Sidebar {
                 self.voice_page()
             } else if settings.providers {
                 self.dock.runtimes.view(page_width)
-            } else if settings.trusted {
-                self.dock.trusted.view()
             } else if let Some(page) = settings.code {
                 self.code_page(page)
             } else {
