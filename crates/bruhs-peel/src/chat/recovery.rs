@@ -173,7 +173,9 @@ impl Workspace {
                     .get(id)
                     .unwrap_or_else(|| &sidebar.archive.threads[id]);
                 let state = live.conversations.get(&t.key);
-                let session_id = state.and_then(|c| c.session.clone());
+                let (session_id, session_provider) = state
+                    .and_then(|c| c.session.clone().zip(c.session_provider))
+                    .unzip();
                 if let Some(parent) = &t.parent {
                     thread_origins.insert(id.clone(), Origin::SideChat(parent.clone()));
                 }
@@ -195,7 +197,7 @@ impl Workspace {
                     model_options: t.model.options.clone(),
                     peel_model: t.model.metadata.clone(),
                     messages: t.reply.checkpoint(),
-                    session_provider: session_id.as_ref().map(|_| provider),
+                    session_provider,
                     session_id,
                     fresh_session: state.is_some_and(|c| c.import_history),
                     prompt_queue: state.map(|c| c.queue.for_thread(id)).unwrap_or_default(),
@@ -311,11 +313,8 @@ impl Workspace {
                     .is_some_and(|parent| parent == &t.id || !ids.contains(parent))
                 || (t.import_context.is_some()
                     && (t.side_chat_parent.is_none() || t.session_id.is_some()))
-                || !t
-                    .model_id
-                    .parse::<ModelId>()
-                    .is_ok_and(|m| m.provider() == self.provider)
-                || t.session_provider != t.session_id.as_ref().map(|_| self.provider)
+                || t.model_id.parse::<ModelId>().is_err()
+                || t.session_provider.is_some() != t.session_id.is_some()
                 || (t.fresh_session && t.session_id.is_some())
                 || t.peel_files.len() > bruhs_models::logic::attachments::MAX_FILES_PER_MESSAGE
                 || !valid_chips(&t.peel_draft, &t.peel_chips)
@@ -445,6 +444,7 @@ impl Workspace {
             thread.model.metadata = t.peel_model;
             let mut state = Conversation {
                 session: t.session_id,
+                session_provider: t.session_provider,
                 import_history: t.fresh_session,
                 desktop_history: t.desktop_history,
                 inherited: t.import_context,

@@ -78,6 +78,9 @@ struct ProviderTurn {
 }
 
 #[cfg(all(test, unix))]
+#[path = "peel/routing_tests.rs"]
+mod routing_tests;
+#[cfg(all(test, unix))]
 #[path = "peel/tests.rs"]
 mod tests;
 
@@ -390,12 +393,6 @@ fn desktop_with_preferences(
     history: Option<std::path::PathBuf>,
 ) -> io::Result<impl peel::App> {
     let provider = model.provider();
-    if !matches!(provider, AgentProvider::Codex | AgentProvider::Claude) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Select a Claude Code or Codex model",
-        ));
-    }
     let mut tasks = HashMap::<String, JoinHandle<()>>::new();
     let metadata = runtime.clone();
     let account = account(runtime.clone(), provider);
@@ -529,35 +526,12 @@ fn desktop_with_preferences(
                 let thread = ThreadId::try_from(id).ok();
                 bruhs_desktop::resources::thread_usage(&resources, thread.as_ref(), folder)
             }),
-        move |request: Request| {
+        move |mut request: Request| {
             tasks.retain(|_, task| !task.is_finished());
-            let id = request.thread_id;
+            let id = request.thread_id.clone();
             let previous = tasks.remove(&id);
-            let turn = ThreadId::try_from(id.clone()).map(|thread| {
-                let mut turn = AgentTurn::new(
-                    thread,
-                    request.prompt,
-                    request.project_path.as_deref().expect("project launcher"),
-                    request.model.as_str(),
-                    provider,
-                    request.permission_mode,
-                )
-                .interactive_questions(true)
-                .thread_access(request.thread_access)
-                .lean(!request.project_scoped)
-                .effort(
-                    request
-                        .model_options
-                        .configured(bruhs_models::delivery::generation::OptionKind::Effort),
-                )
-                .resume(request.session);
-                turn.model_options = request.model_options;
-                if request.fresh_session {
-                    turn.fresh()
-                } else {
-                    turn
-                }
-            });
+            let retry_prompt = request.retry_prompt.take();
+            let turn = agent_turn(request);
             let (tx, rx) = mpsc::unbounded_channel();
             let run = restart::Run::new(0);
             let thread = turn.as_ref().ok().map(|turn| turn.thread_id.clone());
@@ -565,7 +539,7 @@ fn desktop_with_preferences(
                 app.clone(),
                 previous,
                 turn,
-                request.retry_prompt,
+                retry_prompt,
                 None,
                 run.clone(),
                 tx,
@@ -585,11 +559,41 @@ fn desktop_with_preferences(
     )
 }
 
+fn agent_turn(request: Request) -> Result<AgentTurn, bruhs_models::ids::IdError> {
+    let provider = AgentProvider::for_model(&request.model);
+    ThreadId::try_from(request.thread_id).map(|thread| {
+        let mut turn = AgentTurn::new(
+            thread,
+            request.prompt,
+            request.project_path.as_deref().expect("project launcher"),
+            request.model.as_str(),
+            provider,
+            request.permission_mode,
+        )
+        .interactive_questions(true)
+        .thread_access(request.thread_access)
+        .lean(!request.project_scoped)
+        .effort(
+            request
+                .model_options
+                .configured(bruhs_models::delivery::generation::OptionKind::Effort),
+        )
+        .resume(request.session);
+        turn.model_options = request.model_options;
+        if request.fresh_session {
+            turn.fresh()
+        } else {
+            turn
+        }
+    })
+}
+
 fn launch_options<'a>(
     args: &'a [std::ffi::OsString],
     saved: Option<&str>,
 ) -> Result<(Option<&'a Path>, ModelId), &'static str> {
-    const USAGE: &str = "Usage: bruhs-desktop [--general | --project <directory>] [--model <codex/model or claude/model>]";
+    const USAGE: &str =
+        "Usage: bruhs-desktop [--general | --project <directory>] [--model <runtime/model>]";
     let (args, model) = match args {
         [args @ .., flag, value] if flag == "--model" => {
             let model = value.to_str().ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
@@ -599,7 +603,6 @@ fn launch_options<'a>(
             args,
             saved
                 .and_then(|s| s.parse::<ModelId>().ok())
-                .filter(|m| matches!(m.provider(), AgentProvider::Codex | AgentProvider::Claude))
                 .unwrap_or_else(ModelId::default_agent_model),
         ),
     };
@@ -627,6 +630,47 @@ fn peel_launch_uses_saved_model_without_a_folder_and_honors_explicit_choices() {
     );
     assert!(launch_options(&["--model".into()], None).is_err());
     assert!(launch_options(&["--project".into(), "".into()], None).is_err());
+    for model in ["grok/default", "opencode/xai/foo", "cursor/default"] {
+        let args = ["--model", model].map(Into::into);
+        assert_eq!(launch_options(&args, None).unwrap().1.as_str(), model);
+        assert_eq!(launch_options(&[], Some(model)).unwrap().1.as_str(), model);
+    }
+}
+
+#[test]
+fn peel_turns_run_on_the_runtime_that_owns_each_request_model() {
+    let request = |model: &str, session: Option<&str>, fresh_session| Request {
+        model: model.into(),
+        model_options: Default::default(),
+        project_path: Some("/project".into()),
+        project_scoped: true,
+        fresh_session,
+        thread_id: bruhs_models::Uuid::new_v4().to_string(),
+        prompt: "hello".into(),
+        session: session.map(Into::into),
+        retry_prompt: None,
+        thread_access: Default::default(),
+        permission_mode: bruhs_models::agent::PermissionMode::Plan,
+    };
+    for (model, provider) in [
+        ("codex/fixture", AgentProvider::Codex),
+        ("claude/test", AgentProvider::Claude),
+        ("cursor/default", AgentProvider::Cursor),
+        ("grok/default", AgentProvider::Grok),
+        ("opencode/xai/foo", AgentProvider::OpenCode),
+        ("antigravity/default", AgentProvider::Antigravity),
+    ] {
+        let turn = agent_turn(request(model, Some("owned"), false)).unwrap();
+        assert_eq!(turn.provider, provider, "{model}");
+        assert_eq!(turn.model, model);
+        assert_eq!(turn.session_id.as_deref(), Some("owned"));
+        assert!(!turn.fresh_session);
+        let fresh = agent_turn(request(model, None, true)).unwrap();
+        assert!(fresh.fresh_session && fresh.session_id.is_none());
+    }
+    let mut bad = request("cursor/default", None, false);
+    bad.thread_id = String::new();
+    assert!(agent_turn(bad).is_err());
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

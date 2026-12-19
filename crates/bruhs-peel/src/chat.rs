@@ -32,6 +32,7 @@ pub(crate) mod mentions;
 mod phone_prompt;
 mod queued;
 mod recovery;
+mod routing;
 mod send_button;
 mod setup;
 mod thread_calls;
@@ -129,6 +130,8 @@ struct Conversation {
     reviews: std::collections::VecDeque<permission::Review>,
     generation: u64,
     session: Option<String>,
+    session_provider: Option<AgentProvider>,
+    turn_provider: Option<AgentProvider>,
     import_history: bool,
     desktop_history: bool,
     inherited: Option<std::sync::Arc<str>>,
@@ -541,6 +544,7 @@ impl Live {
     pub(super) fn change_project(&mut self, key: u64) {
         if let Some(state) = self.conversations.get_mut(&key) {
             state.session = None;
+            state.session_provider = None;
             state.import_history = true;
         }
     }
@@ -640,12 +644,12 @@ impl Live {
     ) {
         let prompt = append_uploaded_files(&visible, &files);
         let conversation = self.conversations.entry(thread.key).or_default();
-        let retry_prompt = conversation
+        let route = conversation.route(&thread.model.id);
+        let retry_prompt = route
             .session
             .as_ref()
             .and_then(|_| thread.reply.retry_prompt(&thread.title, &prompt));
-        let history = conversation
-            .import_history
+        let history = (conversation.import_history || route.carry)
             .then(|| thread.reply.conversation_context(&thread.title))
             .flatten();
         let sent = match history.as_deref().or(conversation.inherited.as_deref()) {
@@ -655,13 +659,13 @@ impl Live {
         let request = Request {
             model: thread.model.id.clone(),
             model_options: thread.model.options.clone(),
-            fresh_session: conversation.import_history || conversation.desktop_history,
+            fresh_session: route.fresh,
             project_scoped: thread.project.is_some(),
             project_path: self
                 .switchable
                 .then(|| thread.reply.project_path().to_owned()),
             thread_id: id.to_owned(),
-            session: conversation.session.clone(),
+            session: route.session,
             prompt: sent,
             retry_prompt,
             thread_access: thread.access,
@@ -669,6 +673,7 @@ impl Live {
         };
         conversation.desktop_history = false;
         conversation.missing_retry_file = false;
+        conversation.turn_provider = Some(route.provider);
         thread.reply.begin(visible, files);
         thread.reply.answering_with(&thread.model.id);
         conversation.generation += 1;
@@ -826,13 +831,7 @@ impl Sidebar {
                 state.request(key, request, cx);
             }
             Event::PermissionCancelled(id) => state.withdraw(key, &id, cx),
-            Event::Session(session) => {
-                if session.is_some() {
-                    state.import_history = false;
-                    state.inherited = None;
-                }
-                state.session = session;
-            }
+            Event::Session(session) => state.record_session(session),
             Event::Done | Event::Failed(_) | Event::Blocked(_) => {
                 state.running.take();
                 state.clear_reviews(key, cx);

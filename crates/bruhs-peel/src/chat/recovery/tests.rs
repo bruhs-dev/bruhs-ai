@@ -1131,7 +1131,7 @@ fn live_peel_recovery_rejects_a_different_provider_or_untrusted_workspace() {
     let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     for (pointer, value) in [
         ("/provider", serde_json::json!("claude")),
-        ("/threads/0/model_id", serde_json::json!("claude/other")),
+        ("/threads/0/model_id", serde_json::json!("-bad")),
         ("/launch_project", serde_json::json!("unrelated")),
         ("/peel_chat_version", serde_json::json!(1234)),
         (
@@ -1193,4 +1193,155 @@ fn provider_health_interval_survives_restart_and_old_checkpoints_load() {
     saved.as_object_mut().unwrap().remove("health_interval");
     fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
     assert_eq!(interval(&window(dir.path()).unwrap()), DEFAULT_INTERVAL);
+}
+
+struct Scripted(std::collections::VecDeque<super::super::Event>);
+impl super::super::Turn for Scripted {
+    fn poll_event(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<super::super::Event> {
+        self.0
+            .pop_front()
+            .map_or(std::task::Poll::Pending, std::task::Poll::Ready)
+    }
+}
+
+type Sent = std::rc::Rc<std::cell::RefCell<Vec<super::super::Request>>>;
+
+fn routed_window(root: &Path, model: Option<&str>, sent: &Sent, session: &str) -> Session<Sidebar> {
+    use super::super::Event;
+    let log = sent.clone();
+    let session = session.to_owned();
+    let initial = super::super::with_setup(
+        Some(root),
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        move |request| {
+            let answer = format!("answer to {}", request.prompt.lines().last().unwrap_or(""));
+            log.borrow_mut().push(request);
+            Box::new(Scripted(
+                [
+                    Event::Session(Some(session.clone())),
+                    Event::Text(answer),
+                    Event::Done,
+                ]
+                .into(),
+            ))
+        },
+    )
+    .unwrap();
+    let mut sidebar = open(initial, root).unwrap();
+    if let Some(model) = model {
+        let current = sidebar.current.clone();
+        sidebar.threads.get_mut(&current).unwrap().model = Selection::new(model.into());
+    }
+    sidebar.panel.service = Some(Arc::new(crate::panel::tests::TestPanel));
+    Session::new(sidebar, 1280., 740.)
+}
+
+fn send_routed(ui: &mut Session<Sidebar>, text: &str) {
+    assert!(ui.input("draft", Input::Edit(text.into())));
+    assert!(ui.input("send", Input::Activate));
+    for _ in 0..3 {
+        ui.poll_local(|| {});
+    }
+    assert!(!ui
+        .model()
+        .live
+        .as_ref()
+        .unwrap()
+        .working(ui.model().threads[&ui.model().current].key));
+}
+
+fn saved_thread(dir: &Path) -> serde_json::Value {
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(saved_file(dir)).unwrap()).unwrap();
+    saved["threads"][0].clone()
+}
+
+#[test]
+fn a_thread_moved_to_another_runtime_survives_restart_and_never_resumes_a_foreign_session() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let sent = Sent::default();
+    let mut ui = routed_window(dir.path(), None, &sent, "codex-1");
+    send_routed(&mut ui, "first question");
+    drop(ui);
+    let thread = saved_thread(dir.path());
+    assert_eq!(thread["session_id"], "codex-1");
+    assert_eq!(thread["session_provider"], "codex");
+
+    let mut ui = routed_window(dir.path(), Some("cursor/default"), &sent, "cursor-1");
+    send_routed(&mut ui, "second question");
+    {
+        let sent = sent.borrow();
+        let request = sent.last().unwrap();
+        assert_eq!(request.model, "cursor/default");
+        assert!(request.session.is_none() && request.retry_prompt.is_none());
+        assert!(!request.fresh_session);
+        assert!(request.prompt.contains("first question"));
+        assert!(
+            request.prompt.contains("answer to first question"),
+            "{}",
+            request.prompt
+        );
+        assert!(request.prompt.ends_with("second question"));
+    }
+    drop(ui);
+    let thread = saved_thread(dir.path());
+    assert_eq!(thread["model_id"], "cursor/default");
+    assert_eq!(thread["session_id"], "cursor-1");
+    assert_eq!(thread["session_provider"], "cursor");
+
+    let mut ui = routed_window(dir.path(), Some("cursor/other"), &sent, "cursor-1");
+    send_routed(&mut ui, "third question");
+    {
+        let sent = sent.borrow();
+        let request = sent.last().unwrap();
+        assert_eq!(request.session.as_deref(), Some("cursor-1"));
+        assert_eq!(request.prompt, "third question");
+        assert!(request.retry_prompt.is_some());
+    }
+    drop(ui);
+
+    let mut ui = routed_window(dir.path(), Some("codex/fixture"), &sent, "codex-2");
+    send_routed(&mut ui, "fourth question");
+    {
+        let sent = sent.borrow();
+        let request = sent.last().unwrap();
+        assert!(request.session.is_none());
+        assert!(request.prompt.contains("answer to third question"));
+        assert!(request.prompt.ends_with("fourth question"));
+    }
+    drop(ui);
+    assert_eq!(saved_thread(dir.path())["session_provider"], "codex");
+    assert_eq!(sent.borrow().len(), 4);
+}
+
+#[test]
+fn live_peel_recovery_rejects_a_session_without_its_owner() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let sent = Sent::default();
+    let mut ui = routed_window(dir.path(), Some("grok/default"), &sent, "grok-1");
+    send_routed(&mut ui, "hello");
+    drop(ui);
+    let file = saved_file(dir.path());
+    let bytes = fs::read(&file).unwrap();
+    let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(original["threads"][0]["session_provider"], "grok");
+    for (pointer, value) in [
+        ("/threads/0/session_provider", serde_json::Value::Null),
+        ("/threads/0/session_id", serde_json::Value::Null),
+        ("/threads/0/model_id", serde_json::json!("")),
+    ] {
+        let mut changed = original.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        let tampered = serde_json::to_vec(&changed).unwrap();
+        fs::write(&file, &tampered).unwrap();
+        assert!(window(dir.path()).is_err(), "{pointer}");
+        assert_eq!(fs::read(&file).unwrap(), tampered);
+    }
+    fs::write(&file, bytes).unwrap();
+    assert!(window(dir.path()).is_ok());
 }
