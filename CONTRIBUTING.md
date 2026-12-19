@@ -225,6 +225,14 @@ Keep a test that changes process-wide state, such as environment variables,
 in its own `tests/NAME.rs`. Crates without doctests set `doctest = false`;
 `scripts/architecture.py` reports a doc example that would then not run.
 
+For compile feedback on a debug build, `scripts/cranelift.sh build -p
+bruhs-desktop` builds with the Cranelift code generator on nightly, in
+`target/cranelift`. An edit to bruhs-models or bruhs-core then rebuilds the
+desktop about twice as fast (16–18 s against 41 s, measured side by side on a
+busy machine). Use it to see whether code builds, not to run tests or the app:
+a caught panic is not caught under Cranelift on macOS, so tests that recover
+from a panic fail.
+
 Fast runs keep the offline lockfile, isolated server URLs, source checks
 and zero-test failure. The report records skipped steps and Cargo's elapsed
 time, including compilation. The same options work with
