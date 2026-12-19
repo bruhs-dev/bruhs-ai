@@ -87,6 +87,41 @@ fn root(places: &Service, settings: &Settings) -> Map<String, Value> {
     root
 }
 
+const PROJECT_KEYS: [&str; 10] = [
+    "placement",
+    "cleanup_mode",
+    "cleanup_deleted_worktrees",
+    "cleanup_keep_when",
+    "worktree_retention",
+    "start_from_remote",
+    "submodules",
+    "branch_mode",
+    "branch_prefix",
+    "branch_instructions",
+];
+
+fn lenient<T: DeserializeOwned>(entry: &Value, name: &str) -> Option<T> {
+    entry
+        .get(name)
+        .filter(|value| !value.is_null())
+        .and_then(|value| T::deserialize(value).ok())
+}
+
+fn project_defaults(entry: &Value) -> ProjectDefaults {
+    ProjectDefaults {
+        placement: lenient(entry, "placement"),
+        cleanup_mode: lenient(entry, "cleanup_mode"),
+        cleanup_deleted_worktrees: lenient(entry, "cleanup_deleted_worktrees"),
+        cleanup_keep_when: lenient(entry, "cleanup_keep_when"),
+        worktree_retention: lenient(entry, "worktree_retention"),
+        start_from_remote: lenient(entry, "start_from_remote"),
+        submodules: lenient(entry, "submodules"),
+        branch_mode: lenient(entry, "branch_mode"),
+        branch_prefix: lenient(entry, "branch_prefix"),
+        branch_instructions: lenient(entry, "branch_instructions"),
+    }
+}
+
 fn project(defaults: &ProjectDefaults) -> Value {
     let mut fields = Map::new();
     let mut put = |name: &str, value: Value| {
@@ -123,8 +158,10 @@ pub(crate) fn load(root: &Object<'_>, places: &mut Service, settings: &mut Setti
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(path, entry)| {
-            let defaults: ProjectDefaults = serde_json::from_value(entry).ok()?;
-            (defaults != ProjectDefaults::default()).then_some((path, defaults))
+            let modeled = PROJECT_KEYS
+                .iter()
+                .any(|name| entry.get(name).is_some_and(|value| !value.is_null()));
+            modeled.then(|| (path, project_defaults(&entry)))
         })
         .collect();
     *settings = Settings {

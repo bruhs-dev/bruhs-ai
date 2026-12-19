@@ -53,7 +53,10 @@ impl RuntimeHost for Runtimes {
 }
 
 fn window() -> Session<Sidebar> {
-    let mut model = Sidebar::fixture();
+    window_with(Sidebar::fixture())
+}
+
+fn window_with(mut model: Sidebar) -> Session<Sidebar> {
     model.dock.code.host = Some(Arc::new(Host));
     model.dock.runtimes.host = Some(Arc::new(Runtimes));
     let mut ui = Session::new(model, 1280., 1400.);
@@ -156,4 +159,25 @@ fn roles_are_found_only_where_the_role_editor_can_show() {
             .all(|(_, label)| label != "Roles"),
         "a window without live threads has no role book"
     );
+}
+
+#[test]
+fn searching_a_cleanup_row_from_an_inheriting_project_scope_shows_the_environment_rules() {
+    let mut model = Sidebar::fixture();
+    model.dock.code.worktree_page.scope = "/work/app".into();
+    let mut ui = window_with(model);
+    open(
+        &mut ui,
+        "unique commits",
+        "Remove worktrees with no unique commits",
+    );
+    assert_eq!(ui.take_focus(), Some(worktree::UNCHANGED));
+    assert!(ui.node(worktree::UNCHANGED).is_some());
+    assert!(ui.model().dock.code.worktree_page.scope.is_empty());
+    let mut model = Sidebar::fixture();
+    model.dock.code.worktree_page.scope = "/work/app".into();
+    let mut ui = window_with(model);
+    open(&mut ui, "submodules", "Submodules");
+    assert_eq!(ui.take_focus(), Some(worktree::SUBMODULES));
+    assert_eq!(ui.model().dock.code.worktree_page.scope, "/work/app");
 }

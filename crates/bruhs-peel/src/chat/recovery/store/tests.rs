@@ -874,6 +874,41 @@ fn worktree_settings_write_the_desktop_root_keys_and_reload() {
 }
 
 #[test]
+fn a_project_default_peel_cannot_read_survives_an_edit_to_its_other_worktree_keys() {
+    use crate::chat::placement::settings::{edit, Choice, Edit};
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let original = json!({
+        "active_thread_id": "fresh",
+        "project_defaults": {"/work/app": {"cleanup_mode": "someday", "start_from_remote": true,
+            "model": "codex/x"}},
+        "threads": [
+            {"id": "fresh", "title": "Fresh", "project_name": "app", "project_path": "/work/app",
+             "model_id": "codex/fixture", "updated_at_ms": 20, "messages": []}
+        ]
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let project = &ui.model().live.as_ref().unwrap().places.projects["/work/app"];
+    assert_eq!(project.start_from_remote, Some(true));
+    assert_eq!(project.cleanup_mode, None);
+    for change in [
+        Edit::Choose(Choice::Scope),
+        Edit::Pick(1),
+        Edit::Choose(Choice::Naming),
+        Edit::Pick(3),
+    ] {
+        ui.dispatch(edit(change));
+    }
+    drop(ui);
+    let saved = read(&path)["project_defaults"]["/work/app"].clone();
+    assert_eq!(saved["branch_mode"], json!("thread_id"));
+    assert_eq!(saved["start_from_remote"], json!(true));
+    assert_eq!(saved["cleanup_mode"], json!("someday"));
+    assert_eq!(saved["model"], json!("codex/x"));
+}
+
+#[test]
 fn the_desktop_role_book_reaches_turns_and_a_thread_role_saves_under_gpui_keys() {
     let dir = bruhs_os::temp::tempdir().unwrap();
     let path = dir.path().join("desktop-state.json");

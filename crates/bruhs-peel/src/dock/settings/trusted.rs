@@ -268,7 +268,10 @@ impl Sidebar {
             .then(|| self.dock.trusted.view());
         if !phone.available {
             let (card, card_height) = folders.unwrap_or((spacer(), 0));
-            return column([spacer().height(1), card.height(card_height)]).gap(0);
+            return column([spacer().height(1), card.height(card_height)])
+                .gap(0)
+                .scroll_y_fit("settings-sharing-scroll")
+                .scroll_label(sharing::TITLE);
         }
         let Some((card, card_height)) = folders.filter(|_| !page.panel_open(phone)) else {
             return page.view(phone, width, height);

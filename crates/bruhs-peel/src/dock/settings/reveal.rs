@@ -1,5 +1,7 @@
 use super::*;
 use crate::chat::placement::settings::{self as worktree, Days};
+use crate::chat::placement::ProjectDefaults;
+use bruhs_models::coordination::worktree::CleanupMode;
 
 pub(super) const ROLES: u64 = 40;
 const INTERVAL: u64 = 41;
@@ -89,6 +91,13 @@ impl Sidebar {
             }
             _ => {
                 self.open_code(code::Page::Worktrees, origin, cx);
+                let custom = self
+                    .worktree_project()
+                    .and_then(ProjectDefaults::mode)
+                    .is_some_and(|mode| mode == CleanupMode::Custom);
+                if id != SUBMODULES && !custom {
+                    self.set_worktree_scope(String::new(), cx);
+                }
                 let page = &mut self.dock.code.worktree_page;
                 let key = match id {
                     SUBMODULES => {

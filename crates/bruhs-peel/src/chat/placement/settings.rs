@@ -598,18 +598,15 @@ impl Sidebar {
                 let index = usize::try_from(id).unwrap_or(usize::MAX);
                 if choice == Some(Choice::Scope) {
                     cx.focus(SCOPE);
-                    let scopes = self.worktree_scopes();
-                    let page = &mut self.dock.code.worktree_page;
                     let next = match index {
                         0 => Some(String::new()),
-                        i => scopes.get(i - 1).map(|(path, _)| path.clone()),
+                        i => self
+                            .worktree_scopes()
+                            .get(i - 1)
+                            .map(|(path, _)| path.clone()),
                     };
                     if let Some(next) = next {
-                        page.scope = next;
-                        page.prefix = None;
-                        page.rules = None;
-                        page.days = Default::default();
-                        cx.cancel(RULES_TIMER);
+                        self.set_worktree_scope(next, cx);
                     }
                 } else {
                     cx.focus(CLEANUP_MODE);
@@ -658,6 +655,24 @@ impl Sidebar {
         if clear {
             live.places.cleanup.status = None;
         }
+    }
+
+    pub(crate) fn set_worktree_scope(&mut self, next: String, cx: &mut Context<Action>) {
+        if self.dock.code.worktree_page.scope == next {
+            return;
+        }
+        if self.dock.code.worktree_page.prefix.is_some() {
+            self.worktree_settings(Edit::CommitPrefix, cx);
+        }
+        if self.dock.code.worktree_page.rules.is_some() {
+            self.worktree_settings(Edit::CommitRules, cx);
+        }
+        cx.cancel(RULES_TIMER);
+        let page = &mut self.dock.code.worktree_page;
+        page.scope = next;
+        page.prefix = None;
+        page.rules = None;
+        page.days = Default::default();
     }
 
     fn choose_cleanup_mode(&mut self, scope: &str, mode: Option<CleanupMode>) {

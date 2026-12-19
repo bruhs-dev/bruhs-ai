@@ -200,3 +200,23 @@ fn project_worktree_overrides_reach_the_desktop_project_defaults() {
     assert_eq!(defaults["submodules"], serde_json::Value::Null);
     assert_eq!(defaults["branch_mode"], serde_json::Value::Null);
 }
+
+#[test]
+fn changing_the_scope_saves_typed_branch_rules_to_the_scope_they_were_typed_for() {
+    let mut ui = worktrees();
+    pick(&mut ui, worktree::SCOPE, "App");
+    pick(&mut ui, worktree::NAMING, "Custom instructions");
+    assert!(ui.input(worktree::RULES, Input::Edit(" ticket first ".into())));
+    pick(&mut ui, worktree::SCOPE, "This environment");
+    assert_eq!(
+        project(&ui).branch_instructions.as_deref(),
+        Some("ticket first")
+    );
+    assert_eq!(environment(&ui).naming.instructions, "");
+    for request in ui.take_requests() {
+        if let Some(done) = request.run() {
+            ui.complete(done);
+        }
+    }
+    assert_eq!(environment(&ui).naming.instructions, "");
+}

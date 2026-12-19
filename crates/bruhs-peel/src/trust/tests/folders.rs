@@ -175,6 +175,29 @@ fn failed_reads_and_revokes_say_so_and_keep_the_list() {
 }
 
 #[test]
+fn a_long_folder_list_scrolls_without_phone_sharing() {
+    let paths: Vec<String> = (0..30).map(|n| format!("/work/project-{n}")).collect();
+    let host = trusted(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut model = model("Repo", "/repo", &host);
+    model.dock.trusted.host = Some(Arc::new(host));
+    let mut ui = Session::with_scroll_areas(model, 1280., 760.);
+    settle(&mut ui);
+    assert!(!ui.model().dock.phone.available);
+    open(&mut ui);
+    run_work(&mut ui);
+    assert_eq!(rows(&ui).len(), 30);
+    let area = ui
+        .scroll_areas()
+        .iter()
+        .find(|area| area.key == "settings-sharing-scroll")
+        .expect("the folder card scrolls");
+    assert_eq!(area.label, "Sharing & access");
+    assert!(area.content_height > area.viewport.height);
+    let last = ui.node(revoke_key(29)).expect("the last folder is drawn");
+    assert_eq!(last.scroll, Some("settings-sharing-scroll"));
+}
+
+#[test]
 fn an_empty_list_says_no_trusted_folders() {
     let host = trusted(&[]);
     let mut ui = session(&host);
