@@ -12,6 +12,7 @@ pub(crate) enum MetaEvent {
     Cite(usize),
     Copy(usize),
     Copied(u64, usize),
+    Export(usize),
     Fork(usize),
     OpenForkSource,
     Row(super::RowKey),
@@ -131,6 +132,19 @@ impl History {
                 range,
                 if copied { "Copied" } else { "Copy response" },
                 crate::Action::Meta(MetaEvent::Copy(index)),
+            ));
+        }
+        if cfg!(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux"
+        )) && self.exportable(index)
+        {
+            let range = item(buffer, "Export", muted, "  ");
+            actions.push(TextAction::new(
+                range,
+                "Export reply",
+                crate::Action::Meta(MetaEvent::Export(index)),
             ));
         }
         if self.can_fork(index) {
@@ -276,6 +290,9 @@ impl Sidebar {
                         crate::Action::Meta(MetaEvent::Copied(key, index)),
                     );
                 }
+            }
+            MetaEvent::Export(index) => {
+                self.export_event(crate::chat::export::Event::Open(index), cx);
             }
             MetaEvent::Fork(index) => self.fork_from_reply(index, cx),
             MetaEvent::OpenForkSource => self.open_fork_source(cx),

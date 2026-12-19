@@ -2,6 +2,8 @@ use super::*;
 use bruhs_models::api::UsageInfo;
 
 mod context;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod export;
 mod fork;
 
 fn window() -> (Session<Sidebar>, Log) {
@@ -92,7 +94,7 @@ fn a_settled_reply_ends_with_gpui_meta_hidden_until_its_turn_is_hovered() {
     let text = text.as_str();
     let meta = text.lines().last().expect("meta line");
     assert!(
-        meta.starts_with("Cite in composer  Copy  Fork  codex/test 42s 1.2k in, 56k out "),
+        meta.starts_with("Cite in composer  Copy  Export  Fork  codex/test 42s 1.2k in, 56k out "),
         "{meta:?}"
     );
     let names: Vec<_> = actions.iter().map(|(name, _)| name.as_str()).collect();
@@ -101,6 +103,7 @@ fn a_settled_reply_ends_with_gpui_meta_hidden_until_its_turn_is_hovered() {
         [
             "Cite in composer",
             "Copy response",
+            "Export reply",
             "Fork from this response"
         ]
     );

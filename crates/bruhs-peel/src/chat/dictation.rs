@@ -134,6 +134,7 @@ pub struct DesktopServices {
     pub(crate) setup: Option<std::sync::Arc<dyn super::SetupHost>>,
     pub(crate) claude_api_key: bool,
     pub(crate) media: Option<std::sync::Arc<dyn crate::MediaHost>>,
+    pub(crate) export: Option<std::sync::Arc<dyn super::ExportHost>>,
 }
 
 impl DesktopServices {
@@ -211,6 +212,7 @@ impl DesktopServices {
             setup: None,
             claude_api_key: false,
             media: None,
+            export: None,
         }
     }
 
@@ -375,6 +377,7 @@ impl From<FileStore> for DesktopServices {
             setup: None,
             claude_api_key: false,
             media: None,
+            export: None,
         }
     }
 }

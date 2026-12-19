@@ -30,6 +30,8 @@ mod code;
 #[path = "peel/dictation.rs"]
 mod dictation;
 mod editors;
+#[path = "peel/export.rs"]
+mod export;
 #[path = "peel/inbox.rs"]
 mod inbox;
 #[cfg(unix)]
@@ -349,6 +351,9 @@ fn desktop_with_preferences(
         workspace: history.clone(),
     });
     services = services.with_workspace_trust(trust::Host);
+    services = services.with_export(export::Host {
+        runtime: runtime.clone(),
+    });
     services = services.with_task_threads(task_threads::Host {
         runtime: runtime.clone(),
     });

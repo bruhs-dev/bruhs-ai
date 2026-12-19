@@ -56,7 +56,7 @@ fn script(state: &str) -> Vec<Event> {
             )),
             Event::Failed("Claude AI usage limit reached".into()),
         ],
-        "meta" | "fork" | "copy" => finished(84_000),
+        "meta" | "fork" | "copy" | "export" => finished(84_000),
         "context" => finished(160_000),
         "ring-normal" => finished(84_000),
         "ring-caution" => finished(160_000),
@@ -238,6 +238,14 @@ fn settle(
         settle(directory, "forked".into(), pending, 0);
         return;
     }
+    if state == "export" {
+        super::mac::press_text(&window, "reply", "Export reply");
+        settle(directory, "export-open".into(), pending, 0);
+        return;
+    }
+    if state == "export-open" {
+        export_check(&window);
+    }
     if state == "copy" {
         copy_check(&window);
         println!("AppKit select-all copy leaves the meta row out and focus reveals it");
@@ -252,4 +260,23 @@ fn settle(
     save_window(&window, &directory.join(format!("turn-{state}.png")));
     println!("AppKit {state} turn captured");
     std::process::exit(0);
+}
+
+fn export_check(window: &objc2_app_kit::NSWindow) {
+    use objc2_app_kit::NSAccessibility;
+    let label = |key: &str| {
+        let view = control(window, key);
+        NSAccessibility::accessibilityLabel(&*view)
+            .or_else(|| super::mac::drawn_button(&view).accessibilityLabel())
+            .map(|label| label.to_string())
+    };
+    for (key, name) in [
+        ("export-remote", "Include external media"),
+        ("export-state", "Include saved widget values"),
+        ("export-save", "Save ZIP"),
+        ("export-close", "Close export options"),
+    ] {
+        assert_eq!(label(key).as_deref(), Some(name), "{key}");
+    }
+    println!("AppKit Export reply panel opened with its labelled controls");
 }

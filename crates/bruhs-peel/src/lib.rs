@@ -194,6 +194,7 @@ enum Action {
     Find(snapshot::FindEvent),
     Pictures(snapshot::Loaded),
     Context(chat::context_meter::Event),
+    Export(chat::export::Event),
     Back,
 }
 
@@ -473,6 +474,7 @@ impl Sidebar {
             Action::Find(event) => return self.find_event(event, cx),
             Action::Pictures(loaded) => return self.pictures_loaded(loaded, cx),
             Action::Context(event) => return self.context_event(event, cx),
+            Action::Export(event) => return self.export_event(event, cx),
             Action::StartRename(key) => {
                 if self.rename.is_none() && self.rows.position(key).is_some() {
                     self.rename = Some((key, self.threads[self.id(key)].title.clone()));

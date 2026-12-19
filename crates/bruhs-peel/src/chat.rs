@@ -4,6 +4,7 @@ use super::{Action, App, EpochMs, FoldOpen, Sidebar, SidebarFacts, Thread};
 mod composer;
 pub(crate) mod context_meter;
 mod dictation;
+pub(crate) mod export;
 mod voice;
 pub use crate::dock::boards::{BoardSave, BoardStorage, OpenedBoard};
 pub use crate::dock::inbox::{CalendarUpdates, InboxData, InboxRequest, InboxService};
@@ -20,6 +21,7 @@ pub use crate::trust::WorkspaceTrustHost;
 pub(crate) use composer::{limit_hint, Command as ComposerCommand, LIMIT_HINT_HEIGHT};
 pub(crate) use dictation::Command as DictationCommand;
 pub use dictation::{DesktopServices, Dictation, DictationInput, Recording, Speech};
+pub use export::{ExportHost, ExportRequest, ExportWidget, WidgetSource};
 pub use voice::{
     Cleanup as VoiceCleanup, Destination as VoiceDestination, MicrophoneLevel, ShortcutMode,
     TestRecording, VoiceDevices, VoiceSettings,
@@ -226,6 +228,7 @@ pub(super) struct Live {
     pub(crate) roles: roles::Settings,
     pub(crate) follow_up_steer: bool,
     pub(crate) context: context_meter::Menu,
+    pub(crate) export: export::Panel,
 }
 
 /// Create a fresh, in-memory desktop project. The launcher is bound to the
@@ -338,6 +341,7 @@ pub fn desktop_with_files(
         account.host = services.setup;
     }
     live.context.api_key = services.claude_api_key;
+    live.export.host = services.export;
     if let Some(dir) = data_dir {
         sidebar = match &services.live_store {
             Some(path) => recovery::open_store(sidebar, dir, path)?,
@@ -516,6 +520,7 @@ pub(crate) fn build(
         roles: Default::default(),
         follow_up_steer: false,
         context: Default::default(),
+        export: Default::default(),
     });
     sidebar.compact_detail = true;
     sidebar

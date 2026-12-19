@@ -264,6 +264,7 @@ impl App for Sidebar {
             .or_else(|| self.slash_dialog(bounds))
             .or_else(|| self.dictation_dialog(bounds))
             .or_else(|| self.models.dialog(bounds))
+            .or_else(|| self.export_dialog(bounds))
             .or_else(|| self.context_dialog(bounds))
             .or_else(|| self.project_dialog(bounds))
             .or_else(|| self.navigation_dialog(bounds))
