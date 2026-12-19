@@ -311,24 +311,53 @@ struct ParagraphFormat {
     alignment: u16,
     tab_count: i16,
     tabs: [i32; 32],
+    before: i32,
+    after: i32,
+    line_spacing: i32,
+    style: i16,
+    spacing_rule: u8,
+    outline_level: u8,
+    shading_numbering_and_borders: [u16; 8],
 }
 
 fn align(hwnd: HWND, start: usize, end: isize, centered: bool) {
-    const EM_SETPARAFORMAT: u32 = WM_USER + 71;
     const PFM_ALIGNMENT: u32 = 8;
     const PFA_LEFT: u16 = 1;
     const PFA_CENTER: u16 = 3;
-    let format = ParagraphFormat {
-        size: u32::try_from(size_of::<ParagraphFormat>()).expect("PARAFORMAT"),
-        mask: PFM_ALIGNMENT,
-        alignment: if centered { PFA_CENTER } else { PFA_LEFT },
-        ..Default::default()
-    };
-    // SAFETY: Both messages are synchronous and the buffer is a complete
-    // PARAFORMAT. An empty selection changes only its current paragraph.
+    paragraph(
+        hwnd,
+        start,
+        end,
+        ParagraphFormat {
+            mask: PFM_ALIGNMENT,
+            alignment: if centered { PFA_CENTER } else { PFA_LEFT },
+            ..Default::default()
+        },
+    );
+}
+
+pub(super) fn space_after(hwnd: HWND, start: usize, end: isize, points: u16) -> bool {
+    const PFM_SPACEAFTER: u32 = 0x80;
+    paragraph(
+        hwnd,
+        start,
+        end,
+        ParagraphFormat {
+            mask: PFM_SPACEAFTER,
+            after: i32::from(points) * 15,
+            ..Default::default()
+        },
+    )
+}
+
+fn paragraph(hwnd: HWND, start: usize, end: isize, mut format: ParagraphFormat) -> bool {
+    const EM_SETPARAFORMAT: u32 = WM_USER + 71;
+    format.size = u32::try_from(size_of::<ParagraphFormat>()).expect("PARAFORMAT2");
+    // SAFETY: The control copies this PARAFORMAT2 synchronously. An empty
+    // selection changes only the paragraph containing the UTF-16 offset.
     unsafe {
         SendMessageW(hwnd, EM_SETSEL, start, end);
-        SendMessageW(hwnd, EM_SETPARAFORMAT, 0, (&raw const format) as isize);
+        SendMessageW(hwnd, EM_SETPARAFORMAT, 0, (&raw const format) as isize) != 0
     }
 }
 
@@ -382,6 +411,7 @@ pub fn document(
                 isize::try_from(rgb(t.surface)).expect("COLORREF"),
             );
         }
+        super::pictures::before_insert(hwnd, units);
         SendMessageW(hwnd, EM_SETSEL, units, -1);
         SendMessageW(hwnd, EM_REPLACESEL, 0, insert.as_ptr() as isize);
     }
@@ -408,6 +438,7 @@ pub fn document(
             align(hwnd, start, isize::try_from(start).expect("divider"), true);
         }
     }
+    super::pictures::sync(hwnd, next, start, units);
     // SAFETY: The mapped range and anchor are UTF-16 offsets inside the
     // inserted content. These messages only access our own control.
     unsafe {

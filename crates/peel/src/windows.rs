@@ -7,6 +7,7 @@ mod drawing;
 mod dropped;
 mod files;
 mod gutter;
+mod pictures;
 mod style;
 
 use crate::{App, Completion, Key, Session, Shortcut, ShortcutKey, ShortcutRelease};

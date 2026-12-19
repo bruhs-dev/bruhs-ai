@@ -10,13 +10,14 @@ use windows_sys::{
     },
 };
 
-struct Engine(usize);
+pub(super) struct Engine(usize);
 
 impl Engine {
-    fn start() -> Option<Self> {
+    pub(super) fn start(builtin_codecs_only: bool) -> Option<Self> {
         let mut token = 0;
         let input = gp::GdiplusStartupInput {
             GdiplusVersion: 1,
+            SuppressExternalCodecs: builtin_codecs_only.into(),
             ..Default::default()
         };
         // SAFETY: GDI+ receives a version-one input and writes its token before returning.
@@ -31,12 +32,43 @@ impl Drop for Engine {
     }
 }
 
-struct Bitmap {
+pub(super) struct Bitmap {
     image: *mut gp::GpImage,
     stream: *mut c_void,
 }
 impl Bitmap {
-    fn decode(bytes: &[u8]) -> Option<Self> {
+    pub(super) fn dimensions(&self) -> Option<(u32, u32)> {
+        let (mut width, mut height) = (0, 0);
+        // SAFETY: The loaded image and writable outputs live through both queries.
+        unsafe {
+            (gp::GdipGetImageWidth(self.image, &mut width) == gp::Ok
+                && gp::GdipGetImageHeight(self.image, &mut height) == gp::Ok)
+                .then_some((width, height))
+        }
+    }
+
+    pub(super) fn draw(&self, dc: HDC, rect: RECT) {
+        let mut graphics = null_mut();
+        // SAFETY: The caller owns the DC through this draw. The engine, image
+        // and its stream remain live until after the graphics object is deleted.
+        unsafe {
+            if gp::GdipCreateFromHDC(dc, &mut graphics) == gp::Ok {
+                gp::GdipSetPageUnit(graphics, gp::UnitPixel);
+                gp::GdipSetInterpolationMode(graphics, gp::InterpolationModeHighQualityBicubic);
+                gp::GdipDrawImageRectI(
+                    graphics,
+                    self.image,
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                );
+                gp::GdipDeleteGraphics(graphics);
+            }
+        }
+    }
+
+    pub(super) fn decode(bytes: &[u8]) -> Option<Self> {
         let count = u32::try_from(bytes.len()).ok()?;
         if count == 0 {
             return None;
@@ -81,7 +113,7 @@ pub(super) struct Layer {
 }
 impl Layer {
     pub(super) fn new(drawing: &Drawing) -> std::io::Result<Self> {
-        let engine = Engine::start()
+        let engine = Engine::start(false)
             .ok_or_else(|| std::io::Error::other("Windows drawing services unavailable"))?;
         Ok(Self {
             drawing: drawing.clone(),

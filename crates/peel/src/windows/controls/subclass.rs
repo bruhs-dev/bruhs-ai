@@ -1,3 +1,4 @@
+use super::super::{gutter, pictures};
 use super::*;
 
 pub(super) unsafe extern "system" fn subclass(
@@ -150,15 +151,21 @@ pub(super) unsafe extern "system" fn subclass(
                 }
                 return result;
             }
-            (DOCUMENT, WM_NCDESTROY) => super::super::gutter::remove(hwnd),
+            (DOCUMENT, WM_NCDESTROY) => {
+                gutter::remove(hwnd);
+                pictures::remove(hwnd);
+            }
             (DOCUMENT, WM_SIZE) => {
                 let result = DefSubclassProc(hwnd, msg, w, l);
-                super::super::gutter::resize(hwnd);
+                gutter::resize(hwnd);
+                pictures::resize(hwnd);
                 return result;
             }
             (DOCUMENT, WM_PAINT | WM_PRINTCLIENT) => {
                 let result = DefSubclassProc(hwnd, msg, w, l);
-                super::super::gutter::paint(hwnd, (msg == WM_PRINTCLIENT).then_some(w as _));
+                let target = (msg == WM_PRINTCLIENT).then_some(w as _);
+                gutter::paint(hwnd, target);
+                pictures::paint(hwnd, target);
                 return result;
             }
             (DIVIDER, WM_NCHITTEST) => {
