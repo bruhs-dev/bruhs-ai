@@ -687,8 +687,8 @@ fn replace_field(
             .iter()
             .rposition(|b| *b == b'}')
             .expect("validated object");
-        let mut insertion = format!(",\"{name}\":").into_bytes();
-        insertion.extend(value);
+        let comma = if fields.is_empty() { "" } else { "," };
+        let insertion = [format!("{comma}\"{name}\":").into_bytes(), value].concat();
         edits.push((end, end, insertion));
     }
 }

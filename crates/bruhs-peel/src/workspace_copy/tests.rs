@@ -1357,3 +1357,20 @@ fn the_working_fold_starts_closed_and_its_choice_survives_a_reopen() {
     );
     assert_eq!(fs::read_to_string(source).unwrap(), original);
 }
+
+#[test]
+fn a_field_added_to_an_empty_record_stays_valid_json() {
+    for record in [&b"{}"[..], b"{ }", br#"{"a":1}"#] {
+        let fields: HashMap<String, &RawValue> = serde_json::from_slice(record).unwrap();
+        let mut edits = Vec::new();
+        replace_field(&mut edits, record, &fields, "title", br#""New""#.to_vec());
+        let patched = apply_edits(record, edits);
+        let value: serde_json::Value = serde_json::from_slice(&patched).unwrap();
+        assert_eq!(
+            value["title"],
+            "New",
+            "{}",
+            String::from_utf8_lossy(&patched)
+        );
+    }
+}
