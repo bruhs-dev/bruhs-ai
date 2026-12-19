@@ -42,11 +42,12 @@ impl Live {
         id: &str,
         thread: &mut Thread,
         prompt: String,
+        settings: &super::placement::Settings,
         cx: &mut Context<Action>,
     ) -> bool {
         if self.idle(thread.key) && self.can_send(thread) {
-            self.launch(id, thread, prompt, Vec::new(), cx);
-            return true;
+            self.place_and_launch(id, thread, prompt, Vec::new(), settings, cx);
+            return self.working(thread.key);
         }
         let state = self.conversations.entry(thread.key).or_default();
         if let Some(queued) = state

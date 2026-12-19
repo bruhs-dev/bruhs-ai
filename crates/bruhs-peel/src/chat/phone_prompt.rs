@@ -38,7 +38,11 @@ impl Sidebar {
         if state.inherited.is_some() || (state.import_history && thread.reply.phone_len() != 0) {
             return Err("Start this conversation on your computer before replying here.");
         }
-        let outcome = if state.running.is_some() || state.held || !state.queue.is_empty() {
+        let outcome = if state.running.is_some()
+            || state.held
+            || !state.queue.is_empty()
+            || live.places.placing(thread.key)
+        {
             let queued = state
                 .queue
                 .push(id, text, EpochMs::now().as_f64())
@@ -47,7 +51,8 @@ impl Sidebar {
             state.add_row(id, queued, live.last_queue_key);
             Dispatch::Queued
         } else {
-            live.launch(id, thread, text.to_owned(), Vec::new(), cx);
+            let settings = &self.dock.code.worktrees;
+            live.place_and_launch(id, thread, text.to_owned(), Vec::new(), settings, cx);
             Dispatch::Applied
         };
         self.refresh_shelves();

@@ -556,6 +556,12 @@ fn source_range(body: &str, first: u32, last: u32) -> Option<std::ops::Range<usi
     (start < end).then_some(start..end)
 }
 
+fn diff_root<'a>(reply: &'a crate::snapshot::History, project: &'a str) -> &'a str {
+    Some(reply.project_path())
+        .filter(|path| !path.is_empty())
+        .unwrap_or(project)
+}
+
 impl Sidebar {
     pub(super) fn preview_file(
         &mut self,
@@ -612,11 +618,9 @@ impl Sidebar {
             Tool::Files => Read::Folder(p.directory.clone()),
             Tool::File => Read::File(p.file.clone().expect("opened file")),
             Tool::Diff => {
-                if p.read_turn(
-                    &self.threads[&self.current].reply,
-                    p.root.map(|i| self.projects[i].path.as_str()),
-                    cx,
-                ) {
+                let reply = &self.threads[&self.current].reply;
+                let root = p.root.map(|i| diff_root(reply, &self.projects[i].path));
+                if p.read_turn(reply, root, cx) {
                     return;
                 }
                 Read::Diff {
@@ -636,7 +640,14 @@ impl Sidebar {
             );
             return;
         };
-        let path = self.projects[index].path.clone();
+        let path = match p.active {
+            Tool::Diff => diff_root(
+                &self.threads[&self.current].reply,
+                &self.projects[index].path,
+            )
+            .to_owned(),
+            _ => self.projects[index].path.clone(),
+        };
         p.busy = true;
         cx.latest(READ, move || {
             let result = service.read(&path, request);

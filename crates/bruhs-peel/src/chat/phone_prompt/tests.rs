@@ -1,6 +1,9 @@
 use super::*;
 use bruhs_models::{
-    logic::context_chip::{ChipKind, ContextChip},
+    logic::{
+        context_chip::{ChipKind, ContextChip},
+        run_place::WorkspaceChoice,
+    },
     mobile::RESPONSE_BYTES,
 };
 use peel::Session;
@@ -220,4 +223,57 @@ fn phone_rejects_pending_setup_and_undisclosed_parent_or_imported_context() {
         assert_eq!(app.live.as_ref().unwrap().phone_state(key), (true, 0));
     });
     assert!(log.is_empty());
+}
+
+struct Trees;
+
+impl WorktreeHost for Trees {
+    fn repo_placement(&self, _: &std::path::Path) -> Option<WorkspaceChoice> {
+        Some(WorkspaceChoice::NewWorktree)
+    }
+    fn current_branch(&self, _: &std::path::Path) -> Option<String> {
+        None
+    }
+    fn create(&self, _: &WorktreeRequest) -> Result<CreatedWorktree, String> {
+        Err("unused".into())
+    }
+    fn reuse(&self, _: &std::path::Path, _: &std::path::Path) -> Result<Option<String>, String> {
+        Err("unused".into())
+    }
+    fn capture_cleanup(&self, _: &CleanupRequest) -> Option<serde_json::Value> {
+        None
+    }
+    fn cleanup_results(&self) -> Vec<CleanupOutcome> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn a_phone_prompt_waits_for_the_threads_worktree_and_queues_behind_it() {
+    let (_, log) = run(|app, cx| {
+        let id = app.current.clone();
+        let key = app.threads[&id].key;
+        app.live.as_mut().unwrap().places.host = Some(std::sync::Arc::new(Trees));
+        assert_eq!(app.phone_prompt(&id, "first", cx), Ok(Dispatch::Applied));
+        let live = app.live.as_ref().unwrap();
+        assert!(live.places.placing(key) && !live.working(key));
+        assert_eq!(app.phone_prompt(&id, "second", cx), Ok(Dispatch::Queued));
+        let worktree = placement::Placed::Worktree {
+            path: "/worktrees/project/bruhs-1".into(),
+            branch: Some("bruhs/first".into()),
+            created: true,
+            notice: None,
+        };
+        app.placement_event(placement::Event::Placed(key, Ok(worktree)), cx);
+        let thread = &app.threads[&id];
+        assert!(thread.reply.place().locked);
+        assert_eq!(thread.reply.project_path(), "/worktrees/project/bruhs-1");
+        app.receive(key, 1, Event::Done, cx);
+    });
+    assert_eq!(log.len(), 2, "one turn per prompt");
+    assert_eq!(log[0].prompt, "first");
+    assert_eq!(log[1].prompt, "second");
+    assert!(log
+        .iter()
+        .all(|turn| turn.project_path.as_deref() == Some("/worktrees/project/bruhs-1")));
 }

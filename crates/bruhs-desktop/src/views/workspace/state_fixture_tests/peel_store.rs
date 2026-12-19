@@ -37,3 +37,16 @@ fn a_store_peel_wrote_loads_with_its_threads_sessions_and_messages() {
     assert_eq!(state.projects.len(), 1);
     assert_eq!(state.work_items.len(), 2);
 }
+
+const PEEL_STORE_2026_12_19_PLACED: &[u8] =
+    include_bytes!("../../../../tests/fixtures/peel-store-2026-12-19-placed.json");
+
+#[test]
+fn a_store_peel_wrote_after_a_first_send_loads_with_the_thread_locked() {
+    let state = decode_desktop_state(PEEL_STORE_2026_12_19_PLACED).expect("Peel's store loads");
+    assert_eq!(state.threads.len(), 2);
+    assert_eq!(state.threads[0].id, "thread-a");
+    assert!(state.threads[0].run_locked);
+    assert!(!state.threads[1].run_locked);
+    assert_eq!(state.threads[0].worktree_path, None);
+}

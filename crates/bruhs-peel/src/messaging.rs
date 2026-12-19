@@ -176,7 +176,9 @@ impl Sidebar {
         let ready = match &existing {
             Some(id) => {
                 let thread = &self.threads[id];
-                live.idle(thread.key) && live.can_send(thread)
+                live.idle(thread.key)
+                    && live.can_send(thread)
+                    && live.places.worktree_choice(thread).is_none()
             }
             None => live.can_send(caller),
         };
@@ -196,6 +198,8 @@ impl Sidebar {
             Recipient::Existing(id) => (id, None),
             Recipient::New { title } => {
                 let project = caller.project;
+                let place = caller.reply.place().clone();
+                let branch = caller.reply.branch().map(str::to_owned);
                 let model = match role.as_ref().and_then(|role| role.model.clone()) {
                     Some(model) => crate::model_picker::Selection::new(model),
                     None => caller.model.clone(),
@@ -206,6 +210,14 @@ impl Sidebar {
                 thread.title = title;
                 thread.access = ThreadAccess::Message;
                 thread.access_override = None;
+                if let Some(path) = place.worktree {
+                    thread.reply.place_on(path, branch);
+                    if place.settings_root.is_some() {
+                        thread.reply.place_mut().settings_root = place.settings_root;
+                    }
+                } else if place.locked {
+                    thread.reply.place_mut().lock();
+                }
                 self.assign_role(key, role.clone());
                 (id, Some(()))
             }
@@ -213,7 +225,8 @@ impl Sidebar {
         let live = self.live.as_mut().expect("live chat");
         let thread = self.threads.get_mut(&recipient).expect("recipient thread");
         let recipient_key = thread.key;
-        let started = live.deliver_or_queue(&recipient, thread, delivery.prompt, cx);
+        let settings = &self.dock.code.worktrees;
+        let started = live.deliver_or_queue(&recipient, thread, delivery.prompt, settings, cx);
         let generation = live.generation(recipient_key);
         self.refresh_shelves();
         self.schedule_checkpoint(cx, false);

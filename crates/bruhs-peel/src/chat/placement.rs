@@ -229,6 +229,20 @@ impl Service {
         })
     }
 
+    pub(crate) fn worktree_choice(&self, thread: &Thread) -> Option<WorkspaceChoice> {
+        if thread.reply.place().has_place() || !self.available() || !Self::scoped(thread) {
+            return None;
+        }
+        self.explicit(thread)
+            .or_else(|| {
+                let path = thread.reply.settings_path();
+                let cached = self.repo.get(path).map(|repo| repo.placement);
+                let host = self.host.as_ref()?;
+                cached.unwrap_or_else(|| host.repo_placement(Path::new(path)))
+            })
+            .filter(|choice| *choice != WorkspaceChoice::Checkout)
+    }
+
     pub(crate) fn choice(&self, thread: &Thread) -> WorkspaceChoice {
         self.explicit(thread)
             .or_else(|| {
@@ -339,26 +353,14 @@ impl Live {
     ) {
         let places = &mut self.places;
         places.menu = None;
-        let place = thread.reply.place();
-        let scoped = places.available() && Service::scoped(thread);
-        let choice = places.explicit(thread).or_else(|| {
-            let path = thread.reply.settings_path();
-            let cached = places.repo.get(path).map(|repo| repo.placement);
-            let host = places
-                .host
-                .as_ref()
-                .filter(|_| scoped && !place.has_place())?;
-            cached.unwrap_or_else(|| host.repo_placement(Path::new(path)))
-        });
-        if place.has_place() || !scoped || matches!(choice, None | Some(WorkspaceChoice::Checkout))
-        {
+        let Some(choice) = places.worktree_choice(thread) else {
             thread.reply.place_mut().lock();
             return self.launch(id, thread, visible, files, cx);
-        }
+        };
         let previous = places.previous_for(thread);
         places.queue.push_back(Job {
             key: thread.key,
-            choice: choice.unwrap_or_default(),
+            choice,
             project: PathBuf::from(thread.reply.settings_path()),
             previous,
             thread_id: id.to_owned(),

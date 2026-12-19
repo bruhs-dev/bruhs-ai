@@ -426,3 +426,157 @@ fn a_folder_another_thread_uses_is_kept() {
         "Another thread uses this folder. It was kept."
     );
 }
+
+type Replies = Arc<Mutex<Vec<bruhs_models::thread_link::ThreadReply>>>;
+
+fn message(
+    ui: &mut Session<Sidebar>,
+    caller: &Rc<RefCell<Producer>>,
+    thread_id: Option<String>,
+    wait: bool,
+) -> Replies {
+    let replies = Replies::default();
+    let sink = replies.clone();
+    let operation = bruhs_models::thread_link::ThreadOperation::Message {
+        thread_id,
+        title: Some("Helper".into()),
+        message: "Check the tests".into(),
+        wait,
+        role: None,
+    };
+    caller
+        .borrow_mut()
+        .send(Event::Threads(ThreadCall::new(operation, move |reply| {
+            sink.lock().unwrap().push(reply);
+        })));
+    ui.poll_local(|| {});
+    replies
+}
+
+fn placed_sender(ui: &mut Session<Sidebar>) -> u64 {
+    run(ui, "worktree-repo-defaults");
+    send(ui, "fix the login");
+    run(ui, "worktree-place");
+    let key = ui.model().threads[&ui.model().current].key;
+    ui.dispatch(Action::Messaging(key));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].access,
+        bruhs_models::thread_link::ThreadAccess::Message
+    );
+    key
+}
+
+#[test]
+fn an_agent_started_thread_runs_in_its_senders_worktree() {
+    let (model, log, calls) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
+    let mut ui = Session::new(model, 1280., 740.);
+    placed_sender(&mut ui);
+    let caller = log.borrow()[0].clone();
+    let replies = message(&mut ui, &caller, None, false);
+    let text = replies.lock().unwrap()[0].text.clone();
+    assert!(text.starts_with("Started a new thread"), "{text}");
+    assert_eq!(log.borrow().len(), 2);
+    assert_eq!(
+        log.borrow()[1].borrow().request.project_path.as_deref(),
+        Some(TREE)
+    );
+    let helper = ui
+        .model()
+        .threads
+        .values()
+        .find(|t| t.title == "Helper")
+        .unwrap();
+    let place = helper.reply.place();
+    assert!(place.locked);
+    assert_eq!(place.worktree.as_deref(), Some(TREE));
+    assert_eq!(helper.reply.project_path(), TREE);
+    assert_eq!(helper.reply.settings_path(), ROOT);
+    assert_eq!(helper.reply.branch(), Some("bruhs/fix-login"));
+    assert_eq!(calls.lock().unwrap().created.len(), 1);
+}
+
+#[test]
+fn a_message_to_an_unplaced_idle_thread_places_it_before_the_turn() {
+    let (model, log, calls) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
+    let recipient = model.current.clone();
+    let mut ui = Session::new(model, 1280., 740.);
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    placed_sender(&mut ui);
+    let caller = log.borrow()[0].clone();
+    let replies = message(&mut ui, &caller, Some(recipient.clone()), true);
+    let text = replies.lock().unwrap()[0].text.clone();
+    assert!(text.contains("could not wait"), "{text}");
+    assert_eq!(log.borrow().len(), 1, "the message waits for its worktree");
+    run(&mut ui, "worktree-place");
+    assert_eq!(calls.lock().unwrap().created.len(), 2);
+    let turn = log.borrow()[1].clone();
+    assert_eq!(turn.borrow().request.thread_id, recipient);
+    assert_eq!(turn.borrow().request.project_path.as_deref(), Some(TREE));
+    assert!(ui.model().threads[&recipient].reply.place().locked);
+}
+
+#[test]
+fn a_placing_thread_keeps_its_project_and_cannot_be_deleted() {
+    let (model, log, _) = model(None, Ok(()));
+    let id = model.current.clone();
+    let mut ui = Session::new(model, 1280., 740.);
+    choose(&mut ui, WorkspaceChoice::NewWorktree);
+    send(&mut ui, "try it");
+    let key = ui.model().threads[&id].key;
+    let live = ui.model().live.as_ref().unwrap();
+    assert!(live.places.placing(key));
+    assert!(!live.can_change_project(key));
+    assert!(!live.can_archive(key));
+    ui.dispatch(Action::Archive(crate::archive::Event::AskRemove(key)));
+    ui.dispatch(Action::Archive(crate::archive::Event::Remove));
+    assert!(ui.model().threads.contains_key(&id));
+    run(&mut ui, "worktree-place");
+    assert_eq!(
+        log.borrow()[0].borrow().request.project_path.as_deref(),
+        Some(TREE)
+    );
+}
+
+struct Diffs(Arc<Mutex<Vec<String>>>);
+
+impl crate::panel::Backend for Diffs {
+    fn read(&self, root: &str, request: crate::panel::Read) -> Result<crate::panel::Page, String> {
+        assert!(matches!(request, crate::panel::Read::Diff { .. }));
+        self.0.lock().unwrap().push(root.into());
+        Ok(crate::panel::Page::Diff {
+            body: String::new(),
+            files: 0,
+            truncated: false,
+        })
+    }
+    fn tasks(
+        &self,
+        _: Option<u64>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::panel::Snapshot>>> {
+        Box::pin(std::future::pending())
+    }
+    fn stop(&self, _: &str) -> Result<(), String> {
+        panic!("unexpected stop")
+    }
+    fn dismiss(&self, _: &str) -> Result<(), String> {
+        panic!("unexpected dismissal")
+    }
+}
+
+#[test]
+fn the_diff_panel_reads_the_threads_worktree() {
+    let (mut model, log, _) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
+    let roots = Arc::new(Mutex::new(Vec::new()));
+    model.panel.service = Some(Arc::new(Diffs(roots.clone())));
+    let mut ui = Session::new(model, 1280., 740.);
+    run(&mut ui, "worktree-repo-defaults");
+    send(&mut ui, "fix the login");
+    run(&mut ui, "worktree-place");
+    deliver_done(&mut ui, &log, 0);
+    assert!(ui.input("panel-toggle", Input::Activate));
+    assert!(ui.input("panel-diff", Input::Activate));
+    run(&mut ui, "panel-read");
+    assert_eq!(*roots.lock().unwrap(), vec![TREE.to_owned()]);
+}
