@@ -62,7 +62,7 @@ async fn fixture(
     let peers = Arc::new(Mutex::new(Vec::new()));
     let host =
         Host::new_with_peers(directory.path(), Some(store.clone()), Some(peers.clone())).await;
-    let mut builder = reqwest::Client::builder()
+    let mut builder = bruhs_core::http_client::builder()
         .no_proxy()
         .http1_only()
         .timeout(std::time::Duration::from_secs(5));

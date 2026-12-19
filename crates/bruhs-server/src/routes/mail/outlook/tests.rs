@@ -62,7 +62,7 @@ impl Fixture {
             directory,
             runtime,
             native,
-            http: reqwest::Client::new(),
+            http: bruhs_core::http_client::client(),
             base,
             provider,
             server,

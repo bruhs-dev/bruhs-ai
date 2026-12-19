@@ -51,7 +51,7 @@ async fn http_generation_commits_together_and_provider_failure_retains_exact_pri
     speech.meeting_id = meeting.id.clone();
     speech.speaker_id = Some("them".into());
     store.append_segment(speech).await.unwrap();
-    let client = Client::new();
+    let client = bruhs_core::http_client::client();
     provider(directory.path(), true);
     let mut server = Server::start_with_provider(
         &database,

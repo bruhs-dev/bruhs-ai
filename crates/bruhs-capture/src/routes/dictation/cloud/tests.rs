@@ -12,6 +12,10 @@ async fn cloud_audio_accepts_legacy_wav_and_scoped_hints_without_query_parameter
         }),
     );
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "bruhs-capture does not depend on bruhs-core"
+    )]
     let client = reqwest::Client::new();
     let plain = client
         .post(&url)

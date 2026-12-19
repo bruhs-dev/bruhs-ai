@@ -123,7 +123,10 @@ async fn api_client_native_http_and_mcp_require_one_shot_review_and_redact_resul
     assert!(response.body.contains("Ada"));
     assert!(response.body.contains("[redacted]"));
     assert!(!serde_json::to_string(&response).unwrap().contains(secret));
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let http = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     let denied = http
         .post(format!("{base}/api/api-client/send"))
         .header("Origin", "https://unrelated.example")

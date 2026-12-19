@@ -710,7 +710,7 @@ fn helper(get: impl Fn(&str) -> Option<String>, client: reqwest::Client) -> io::
         thread: env("BRUHS_WORKBENCH_THREAD")?,
         mode: bruhs_models::PermissionMode::parse_lossy(&env("BRUHS_WORKBENCH_MODE")?),
         read_only: env("BRUHS_WORKBENCH_READ_ONLY")? != "0",
-        wait_client: reqwest::Client::builder()
+        wait_client: crate::http_client::builder()
             .no_proxy()
             .connect_timeout(crate::capture_client::CONNECT_TIMEOUT)
             .build()
@@ -720,7 +720,7 @@ fn helper(get: impl Fn(&str) -> Option<String>, client: reqwest::Client) -> io::
 }
 
 pub async fn run_mcp_helper() -> io::Result<()> {
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .no_proxy()
         .connect_timeout(crate::capture_client::CONNECT_TIMEOUT)
         .timeout(crate::capture_client::REQUEST_TIMEOUT)

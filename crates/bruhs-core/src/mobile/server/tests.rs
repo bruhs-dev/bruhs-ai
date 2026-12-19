@@ -35,9 +35,8 @@ impl Fixture {
         let ca =
             reqwest::Certificate::from_pem(include_bytes!("../../../tests/fixtures/mobile/ca.pem"))
                 .unwrap();
-        let client = Client::builder()
+        let client = crate::http_client::pinned_builder()
             .no_proxy()
-            .tls_built_in_root_certs(false)
             .add_root_certificate(ca)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)
@@ -131,7 +130,7 @@ async fn shutdown_releases_the_phone_listener_before_returning() {
 async fn mobile_real_https_trust_pairing_headers_and_isolated_routes() {
     let f = Fixture::new().await;
     assert!(
-        Client::builder()
+        crate::http_client::builder()
             .no_proxy()
             .build()
             .unwrap()

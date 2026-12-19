@@ -7,10 +7,20 @@ use tokio::process::{Child, Command};
 struct Server {
     child: Child,
     url: String,
+    log: bruhs_os::temp::NamedTempFile,
 }
 
 impl Server {
     async fn start(database: &Path, client: &Client) -> Self {
+        for _ in 0..4 {
+            if let Some(server) = Self::try_start(database, client).await {
+                return server;
+            }
+        }
+        panic!("Disposable server lost its reserved port on every attempt");
+    }
+
+    async fn try_start(database: &Path, client: &Client) -> Option<Self> {
         let listener =
             std::net::TcpListener::bind("127.0.0.1:0").expect("reserve an isolated port");
         let port = listener
@@ -18,6 +28,7 @@ impl Server {
             .expect("read the reserved port")
             .port();
         drop(listener);
+        let log = bruhs_os::temp::NamedTempFile::new().expect("create the server log");
         let child = Command::new(env!("CARGO_BIN_EXE_bruhs-server"))
             .env("BRUHS_SERVER_PORT", port.to_string())
             .env("BRUHS_MEETING_DB", database)
@@ -38,39 +49,47 @@ impl Server {
             .env_remove("BRUHS_GOOGLE_CLIENT_ID")
             .env_remove("BRUHS_GOOGLE_CLIENT_SECRET")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(
+                log.as_file()
+                    .try_clone()
+                    .expect("open the server stdout log"),
+            )
+            .stderr(
+                log.as_file()
+                    .try_clone()
+                    .expect("open the server stderr log"),
+            )
             .kill_on_drop(true)
             .spawn()
             .expect("spawn the disposable server");
         let mut server = Self {
             child,
             url: format!("http://127.0.0.1:{port}"),
+            log,
         };
-        tokio::time::timeout(Duration::from_secs(15), async {
+        let started = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                assert!(
-                    server
-                        .child
-                        .try_wait()
-                        .expect("check server liveness")
-                        .is_none(),
-                    "Disposable server exited during startup"
-                );
+                if let Some(status) = server.child.try_wait().expect("check server liveness") {
+                    let log = std::fs::read_to_string(server.log.path()).unwrap_or_default();
+                    if log.contains("AddrInUse") {
+                        return false;
+                    }
+                    panic!("Disposable server exited during startup with {status}: {log}");
+                }
                 if client
                     .get(format!("{}/api/people", server.url))
                     .send()
                     .await
                     .is_ok()
                 {
-                    break;
+                    return true;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         })
         .await
         .expect("Disposable server did not become ready");
-        server
+        started.then_some(server)
     }
 
     async fn kill(&mut self) {
@@ -97,7 +116,7 @@ async fn create(client: &Client, server: &Server, id: &str, name: &str) -> Value
 async fn acknowledged_merge_survives_process_kill_and_replay_without_resurrecting_source() {
     let directory = bruhs_os::temp::tempdir().unwrap();
     let database = directory.path().join("server.sqlite3");
-    let client = Client::builder()
+    let client = bruhs_core::http_client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()

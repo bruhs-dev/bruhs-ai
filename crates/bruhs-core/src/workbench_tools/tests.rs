@@ -46,8 +46,8 @@ async fn delivery_preparation_binds_host_tasks_but_preserves_ordinary_chat_scope
         thread: "host-task".into(),
         read_only: false,
         mode: bruhs_models::PermissionMode::AcceptEdits,
-        client: reqwest::Client::new(),
-        wait_client: reqwest::Client::new(),
+        client: crate::http_client::client(),
+        wait_client: crate::http_client::client(),
     };
     let args = json!({"action":{"type":"comment","number":42,"body":"Owner must review"},"timeout_seconds":5});
     scope.call("prepare_delivery", &args).await.unwrap();
@@ -345,7 +345,7 @@ fn bruh_scope(endpoint: String) -> BruhScope {
             browser: true,
             ..BruhToolSet::default()
         },
-        client: reqwest::Client::new(),
+        client: crate::http_client::client(),
     }
 }
 
@@ -481,14 +481,17 @@ fn the_helper_serves_a_bruh_when_its_id_is_set() {
         ("BRUHS_WORKBENCH_READ_ONLY", "1"),
     ];
     // The endpoint and the bruh's id alone are enough.
-    let bruh = helper(helper_env(&[url, (BRUH_ENV, "a")]), reqwest::Client::new());
+    let bruh = helper(
+        helper_env(&[url, (BRUH_ENV, "a")]),
+        crate::http_client::client(),
+    );
     assert!(
         matches!(bruh, Ok(Helper::Bruh(scope)) if scope.agent_id == "a" && scope.tools == BruhToolSet::default())
     );
     // Its tools come from its own variable; unknown words are ignored.
     let tools = helper(
         helper_env(&[url, (BRUH_ENV, "a"), (BRUH_TOOLS_ENV, "apps,shell")]),
-        reqwest::Client::new(),
+        crate::http_client::client(),
     );
     assert!(
         matches!(tools, Ok(Helper::Bruh(scope)) if scope.tools == BruhToolSet {
@@ -499,20 +502,20 @@ fn the_helper_serves_a_bruh_when_its_id_is_set() {
     // The bruh's id wins over any thread scope beside it.
     let both = helper(
         helper_env(&[thread.as_slice(), &[(BRUH_ENV, "a")]].concat()),
-        reqwest::Client::new(),
+        crate::http_client::client(),
     );
     assert!(matches!(both, Ok(Helper::Bruh(_))));
-    let turn = helper(helper_env(&thread), reqwest::Client::new());
+    let turn = helper(helper_env(&thread), crate::http_client::client());
     assert!(matches!(turn, Ok(Helper::Thread(scope)) if scope.read_only && scope.thread == "t"));
     // A thread helper still needs its whole scope.
-    let Err(missing) = helper(helper_env(&[url]), reqwest::Client::new()) else {
+    let Err(missing) = helper(helper_env(&[url]), crate::http_client::client()) else {
         panic!("a thread helper without its scope starts");
     };
     assert_eq!(
         missing.to_string(),
         "Missing workbench scope BRUHS_WORKBENCH_PROJECT."
     );
-    let Err(no_url) = helper(helper_env(&[(BRUH_ENV, "a")]), reqwest::Client::new()) else {
+    let Err(no_url) = helper(helper_env(&[(BRUH_ENV, "a")]), crate::http_client::client()) else {
         panic!("a helper without an endpoint starts");
     };
     assert_eq!(
@@ -548,8 +551,8 @@ fn delegation_scope_follows_lineage_across_worktrees_and_rejects_siblings() {
         thread: "parent".into(),
         read_only: false,
         mode: bruhs_models::PermissionMode::Default,
-        client: reqwest::Client::new(),
-        wait_client: reqwest::Client::new(),
+        client: crate::http_client::client(),
+        wait_client: crate::http_client::client(),
     };
     let snapshot = json!({"tasks":[{"id":"parent","project_path":root.path(),"working_path":worktree.path()},{"id":"child","parent_id":"parent","project_path":root.path(),"working_path":child.path()},{"id":"sibling","project_path":root.path(),"working_path":root.path()}]});
     assert!(scope.scoped_task(&snapshot, "child").is_ok());

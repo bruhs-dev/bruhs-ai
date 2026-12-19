@@ -76,6 +76,10 @@ async fn matches_methods_headers_queries_and_bodies() {
         )
         .mount(&server)
         .await;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "bruhs-mock-http does not depend on bruhs-core"
+    )]
     let client = reqwest::Client::new();
     let response = client
         .post(format!("{}/items?q=a%20b", server.uri()))

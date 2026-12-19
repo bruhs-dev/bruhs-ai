@@ -37,7 +37,7 @@ async fn token_lookup_targets_the_fixed_api_and_bounds_the_response() {
             stream.write_all(header.as_bytes()).await.unwrap();
             let _ = stream.write_all(body.as_bytes()).await;
         });
-        let request = reqwest::Client::builder()
+        let request = crate::http_client::builder()
             .no_proxy()
             .build()
             .unwrap()

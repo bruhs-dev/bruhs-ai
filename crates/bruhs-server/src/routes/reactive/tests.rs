@@ -53,7 +53,7 @@ impl Fixture {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let client = reqwest::Client::builder()
+        let client = bruhs_core::http_client::builder()
             .default_headers(owner_headers)
             .no_proxy()
             .timeout(std::time::Duration::from_secs(5))

@@ -110,7 +110,7 @@ impl Host {
         Self {
             state,
             // Match the existing HTTP integration fixture's liveness deadline.
-            client: reqwest::Client::builder()
+            client: bruhs_core::http_client::builder()
                 .no_proxy()
                 .timeout(std::time::Duration::from_secs(5))
                 .build()

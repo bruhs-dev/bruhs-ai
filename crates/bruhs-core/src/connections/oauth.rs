@@ -156,7 +156,7 @@ fn client() -> Result<&'static reqwest::Client, Error> {
     static CLIENT: OnceLock<Result<reqwest::Client, reqwest::Error>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            crate::http_client::builder()
                 .user_agent("bruhs-ai")
                 .redirect(reqwest::redirect::Policy::none())
                 // Same total request policy as the existing Calendar HTTP client.

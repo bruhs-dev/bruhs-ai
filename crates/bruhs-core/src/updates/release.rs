@@ -185,7 +185,7 @@ pub(crate) fn parse_latest(
 }
 
 fn client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::http_client::builder()
         .timeout(timeout)
         .user_agent(USER_AGENT)
         .build()

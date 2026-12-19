@@ -91,7 +91,7 @@ const MAX_SUBJECT_BYTES: usize = 1_000_000;
 /// An environment token also works on installations without the GitHub CLI.
 /// Keep it on the fixed API origin, including when a repository has moved.
 fn github_request(endpoint: &str, token: &str) -> Option<reqwest::RequestBuilder> {
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("bruhs/", env!("CARGO_PKG_VERSION")))
         .build()

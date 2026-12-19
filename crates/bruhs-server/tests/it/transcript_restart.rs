@@ -71,6 +71,22 @@ impl Server {
         client: &Client,
         provider_directory: Option<&Path>,
     ) -> Self {
+        for _ in 0..4 {
+            if let Some(server) =
+                Self::try_start(database, capture_url, client, provider_directory).await
+            {
+                return server;
+            }
+        }
+        panic!("isolated server lost its reserved port on every attempt");
+    }
+
+    async fn try_start(
+        database: &Path,
+        capture_url: &str,
+        client: &Client,
+        provider_directory: Option<&Path>,
+    ) -> Option<Self> {
         let listener =
             std::net::TcpListener::bind("127.0.0.1:0").expect("reserve isolated server port");
         let port = listener.local_addr().expect("server address").port();
@@ -115,10 +131,14 @@ impl Server {
             url: format!("http://127.0.0.1:{port}"),
             log,
         };
-        tokio::time::timeout(Duration::from_secs(15), async {
+        let started = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 if let Some(status) = server.child.try_wait().expect("inspect server process") {
-                    panic!("isolated server exited {status}: {}", server.diagnostics());
+                    let diagnostics = server.diagnostics();
+                    if diagnostics.contains("AddrInUse") {
+                        return false;
+                    }
+                    panic!("isolated server exited {status}: {diagnostics}");
                 }
                 if client
                     .get(format!("{}/api/meetings", server.url))
@@ -126,7 +146,7 @@ impl Server {
                     .await
                     .is_ok()
                 {
-                    break;
+                    return true;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
@@ -138,7 +158,7 @@ impl Server {
                 server.diagnostics()
             )
         });
-        server
+        started.then_some(server)
     }
 
     fn diagnostics(&self) -> String {
@@ -178,7 +198,7 @@ fn segment() -> TranscriptSegment {
 async fn foreign_browser_requests_cannot_read_or_mutate_the_local_workspace() {
     let directory = bruhs_os::temp::tempdir().unwrap();
     let database = directory.path().join("origin-boundary.sqlite3");
-    let client = Client::builder()
+    let client = bruhs_core::http_client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()
@@ -283,7 +303,7 @@ async fn failed_summary_regeneration_preserves_existing_observations() {
         created_at: 1,
     });
     let person = store.upsert_person(person).await.unwrap();
-    let client = Client::new();
+    let client = bruhs_core::http_client::client();
     let mut server = Server::start(&database, "http://127.0.0.1:0", &client).await;
     let response = client
         .post(format!(
@@ -310,7 +330,7 @@ async fn saved_transcript_is_returned_after_restart_without_capture_daemon() {
     store.create_meeting(meeting).await.unwrap();
     store.append_segment(segment()).await.unwrap();
     drop(store);
-    let client = Client::builder()
+    let client = bruhs_core::http_client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()
@@ -341,7 +361,7 @@ async fn captured_transcript_is_committed_before_http_success_and_survives_captu
     meeting.id = "saved-meeting".into();
     store.create_meeting(meeting).await.unwrap();
     let capture = Capture::start(vec![segment()]).await;
-    let client = Client::builder()
+    let client = bruhs_core::http_client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()
@@ -410,7 +430,7 @@ async fn unavailable_uncached_transcript_and_unknown_meeting_are_not_successful_
     let mut meeting = Meeting::new("Uncached fixture", 1.0);
     meeting.id = "saved-meeting".into();
     store.create_meeting(meeting).await.unwrap();
-    let client = Client::builder()
+    let client = bruhs_core::http_client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()

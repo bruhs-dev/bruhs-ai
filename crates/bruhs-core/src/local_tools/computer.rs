@@ -1966,7 +1966,7 @@ mod fake {
             refusal: Option<&'static str>,
         ) -> (Arc<Self>, FakePages) {
             let pages = FakePages::default();
-            let client = reqwest::Client::new();
+            let client = crate::http_client::client();
             let host = Self::with_parts(
                 ProcessPolicy::default(),
                 client,

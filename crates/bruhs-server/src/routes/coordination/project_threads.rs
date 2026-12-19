@@ -381,7 +381,7 @@ fi
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let projects = format!("http://{}/api/projects", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let client = reqwest::Client::new();
+        let client = bruhs_core::http_client::client();
         let context = |token: &str, path: &str| {
             client
                 .get(format!("{projects}/thread-checkout"))

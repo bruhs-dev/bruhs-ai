@@ -2035,7 +2035,7 @@ async fn live_a_filled_page_takes_no_screenshot_or_probe_even_after_back() {
     use crate::local_tools::{network::Upstream, tests::vault_sites, ProcessPolicy};
     use bruhs_models::local_tools::BrowserStart;
     let (sites, _seen, server) = vault_sites().await;
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = crate::http_client::builder().no_proxy().build().unwrap();
     // A bruh launch, with the fixture sites as its proxy in place of the
     // guard.
     let launcher: Launcher = {

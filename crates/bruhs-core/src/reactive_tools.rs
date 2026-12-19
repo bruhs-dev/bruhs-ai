@@ -80,7 +80,7 @@ pub(crate) fn configure(options: &mut ProviderQueryOptions, read_only: bool) -> 
 pub async fn run_mcp_helper() -> io::Result<()> {
     let address = endpoint()?;
     let read_only = std::env::var(READ_ONLY_ENV).as_deref() != Ok("0");
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(20))

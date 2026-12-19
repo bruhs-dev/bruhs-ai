@@ -45,7 +45,7 @@ fn conversational_setup_exposes_one_complete_automatic_read_only_proposal() {
 #[tokio::test]
 async fn no_tool_can_submit_an_apply_command() {
     let response = call(
-        &reqwest::Client::new(),
+        &crate::http_client::client(),
         "http://127.0.0.1:1",
         false,
         &json!({"name":"reactive_apply","arguments":{}}),
@@ -74,7 +74,7 @@ async fn validation_messages_return_to_the_agent_without_an_opaque_status() {
         )
         .mount(&server)
         .await;
-    let error=call(&reqwest::Client::new(),&server.uri(),false,&json!({"name":"reactive_propose","arguments":{"change":{"type":"save_agent","agent":{"id":"a","name":"Agent","instructions":"Draft","memory":"","model":"sonnet","project_path":"missing","enabled":false}}}})).await.unwrap_err();
+    let error=call(&crate::http_client::client(),&server.uri(),false,&json!({"name":"reactive_propose","arguments":{"change":{"type":"save_agent","agent":{"id":"a","name":"Agent","instructions":"Draft","memory":"","model":"sonnet","project_path":"missing","enabled":false}}}})).await.unwrap_err();
     assert!(error
         .to_string()
         .contains("Choose an existing absolute folder path"));
@@ -86,7 +86,7 @@ async fn proposal_acknowledgment_does_not_dump_other_pending_changes() {
     let change = json!({"type":"set_memory","agent_id":"a","memory":"Owner-approved preference"});
     bruhs_mock_http::Mock::given(bruhs_mock_http::matchers::method("POST")).respond_with(bruhs_mock_http::ResponseTemplate::new(200).set_body_json(json!({"proposals":[{"id":"new","status":"pending","change":change.clone()},{"id":"old","status":"pending","change":{"type":"set_memory","agent_id":"b","memory":"x".repeat(16_000)}}]}))).mount(&server).await;
     let result = call(
-        &reqwest::Client::new(),
+        &crate::http_client::client(),
         &server.uri(),
         false,
         &json!({"name":"reactive_propose","arguments":{"change":change}}),

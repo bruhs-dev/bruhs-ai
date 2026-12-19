@@ -300,7 +300,7 @@ fn parse(bytes: &[u8], target: &str, npm: bool, uv: bool) -> io::Result<Vec<Agen
 }
 
 fn client(timeout: Duration) -> io::Result<reqwest::Client> {
-    reqwest::Client::builder()
+    crate::http_client::builder()
         .https_only(true)
         .timeout(timeout)
         .user_agent("bruhs-acp-registry")

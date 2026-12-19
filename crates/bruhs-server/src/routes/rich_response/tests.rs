@@ -121,7 +121,10 @@ async fn only_rich_documents_can_be_framed_and_origin_guards_still_apply() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     let response = client
         .get(format!("{base}/api/agent/rich-response"))
         .send()
@@ -222,7 +225,10 @@ async fn agent_written_svg_from_media_stays_sandboxed_behind_the_guard() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     let response = client
         .get(format!("{base}/api/agent/media"))
         .query(&[

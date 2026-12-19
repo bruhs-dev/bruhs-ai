@@ -75,6 +75,10 @@ async fn models() -> Result<Vec<SpeechModel>, Error> {
             "Could not read the OpenRouter transcription model list.".into(),
         )
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "bruhs-capture does not depend on bruhs-core"
+    )]
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())

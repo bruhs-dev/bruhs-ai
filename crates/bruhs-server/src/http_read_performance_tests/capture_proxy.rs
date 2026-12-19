@@ -231,7 +231,7 @@ async fn measure(
         let owned;
         let client = if usage == "fresh" {
             let start = Instant::now();
-            owned = reqwest::Client::builder()
+            owned = bruhs_core::http_client::builder()
                 .no_proxy()
                 .timeout(std::time::Duration::from_secs(5))
                 .build()

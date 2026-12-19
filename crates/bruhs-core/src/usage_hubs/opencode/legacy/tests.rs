@@ -21,7 +21,7 @@ async fn go(endpoint: &str, keys: &[(&str, Option<&str>)]) -> io::Result<Option<
             issued_for_workspace: org.map(str::to_owned),
         })
         .collect();
-    first_accepted_key_usage(&Client::new(), endpoint, keys).await
+    first_accepted_key_usage(&crate::http_client::client(), endpoint, keys).await
 }
 
 #[test]

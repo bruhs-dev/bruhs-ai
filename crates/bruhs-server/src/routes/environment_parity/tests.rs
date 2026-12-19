@@ -53,7 +53,10 @@ async fn relay_and_simlock_http_routes_work_end_to_end() {
         .await
         .unwrap();
     let (base, server) = start_server(mailbox.clone(), pool.clone()).await;
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
 
     // 1. Relay config, then a held webhook flushes.
     let resp = client

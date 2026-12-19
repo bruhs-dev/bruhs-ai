@@ -503,7 +503,7 @@ async fn dropped_waiter_keeps_real_provider_attempt_and_receipt_owned() {
 #[tokio::test]
 async fn lost_response_is_persisted_uncertain_and_same_operation_is_not_replayed() {
     let mut f = Fixture::new().await;
-    f.client.http = reqwest::Client::builder()
+    f.client.http = crate::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .timeout(Duration::from_millis(500))

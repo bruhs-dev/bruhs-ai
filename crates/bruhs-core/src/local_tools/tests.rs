@@ -1460,7 +1460,7 @@ async fn live_bruh_profile_keeps_a_cookie_across_a_graceful_close() {
         headless: true,
         proxy: None,
     };
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = crate::http_client::builder().no_proxy().build().unwrap();
     let start = |path: &str| BrowserStart {
         grant_id: "live".into(),
         url: format!("http://{addr}{path}"),
@@ -1522,7 +1522,7 @@ async fn live_a_launch_whose_traffic_misses_the_guard_is_refused() {
     use browser::{Browser, LaunchOptions};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let home = bruhs_os::temp::tempdir().unwrap();
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = crate::http_client::builder().no_proxy().build().unwrap();
     let start = || BrowserStart {
         grant_id: "live".into(),
         url: "about:blank".into(),
@@ -1587,7 +1587,7 @@ async fn live_a_page_that_closes_itself_is_known_gone() {
         headless: true,
         proxy: None,
     };
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = crate::http_client::builder().no_proxy().build().unwrap();
     let start = BrowserStart {
         grant_id: "live".into(),
         url: "about:blank".into(),
@@ -1636,7 +1636,7 @@ async fn live_browser_clicks_types_presses_and_scrolls_with_real_input() {
     let fixture = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = crate::http_client::builder().no_proxy().build().unwrap();
     let options = LaunchOptions {
         profile: None,
         headless: true,
@@ -1841,7 +1841,7 @@ async fn live_cookies_survive_opening_and_closing_a_window() {
         headless,
         proxy: None,
     };
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = crate::http_client::builder().no_proxy().build().unwrap();
     let policy = ProcessPolicy::default();
     let grace = std::time::Duration::from_millis(bruhs_models::crew::CLOSE_GRACE_MS);
     let open = |path: &str, headless| {
@@ -1903,7 +1903,7 @@ async fn live_window_is_measured_by_the_browser_and_goes_back_through_history() 
     let fixture = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = crate::http_client::builder().no_proxy().build().unwrap();
     let policy = ProcessPolicy::default();
     let mut browser = Browser::start(
         &client,
@@ -2152,7 +2152,7 @@ async fn live_a_vault_fill_lands_and_a_navigation_mid_fill_types_nothing() {
     use serde_json::json;
     let (sites, seen, server) = vault_sites().await;
     let home = bruhs_os::temp::tempdir().unwrap();
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = crate::http_client::builder().no_proxy().build().unwrap();
     let options = LaunchOptions {
         profile: Some(home.path().join("bruhs").join("a").join("browser")),
         headless: true,

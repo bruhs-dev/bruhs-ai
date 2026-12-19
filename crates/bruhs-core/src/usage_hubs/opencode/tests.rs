@@ -370,7 +370,13 @@ async fn an_opencode_that_cannot_serve_shows_the_older_reading_or_why_it_failed(
 
 async fn answer(server: &MockServer, password: &str, location: &str) -> io::Result<Answer> {
     let base = Url::parse(&server.uri()).unwrap();
-    ask(&Client::new(), &base, password, Path::new(location)).await
+    ask(
+        &crate::http_client::client(),
+        &base,
+        password,
+        Path::new(location),
+    )
+    .await
 }
 
 fn limits_request() -> bruhs_mock_http::MockBuilder {

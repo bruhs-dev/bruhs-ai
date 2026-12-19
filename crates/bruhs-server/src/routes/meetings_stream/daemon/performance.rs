@@ -220,7 +220,10 @@ async fn network_rows(warmups: usize, samples: usize, reverse: bool) -> Network 
     let upstream_task = Abort(upstream_task);
     let peers = Arc::new(std::sync::Mutex::new(Vec::new()));
     let host = Host::new_with_peers(directory.path(), None, Some(peers.clone())).await;
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = bruhs_core::http_client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
     let start = Instant::now();
     let response = tokio::time::timeout(
         std::time::Duration::from_secs(5),

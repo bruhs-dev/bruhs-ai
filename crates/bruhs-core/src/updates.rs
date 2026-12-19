@@ -573,7 +573,7 @@ async fn http_version(url: &str, json: bool) -> Result<String, String> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     let client = CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            crate::http_client::builder()
                 .timeout(HTTP_TIMEOUT)
                 .build()
                 .map_err(|error| error.to_string())

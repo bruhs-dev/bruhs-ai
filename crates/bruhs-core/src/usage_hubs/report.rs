@@ -166,7 +166,7 @@ pub async fn report(hub: &Hub) -> io::Result<Vec<AccountUsage>> {
     fetch(normalize_url(&hub.url)?, &key).await
 }
 pub(super) fn client() -> io::Result<Client> {
-    Client::builder()
+    crate::http_client::builder()
         .timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()

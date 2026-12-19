@@ -57,7 +57,7 @@ fn body(thread_id: &str, permission_mode: Option<&str>) -> Value {
 }
 
 async fn post(url: &str, body: &Value) -> reqwest::Response {
-    reqwest::Client::new()
+    bruhs_core::http_client::client()
         .post(url)
         .json(body)
         .timeout(std::time::Duration::from_secs(5))

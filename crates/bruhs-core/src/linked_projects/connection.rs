@@ -70,7 +70,7 @@ fn build_client(
     tunnel: Option<(&str, Option<PathBuf>)>,
     stream: bool,
 ) -> Result<reqwest::Client, String> {
-    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let builder = crate::http_client::builder().redirect(reqwest::redirect::Policy::none());
     let builder = if stream {
         builder.connect_timeout(Duration::from_secs(10))
     } else {

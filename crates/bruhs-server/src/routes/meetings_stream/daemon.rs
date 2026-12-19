@@ -33,7 +33,7 @@ pub(super) fn events(daemon: DaemonEndpoint, retry: RetryPolicy) -> impl Stream<
                 return;
             }
         };
-        let client = match reqwest::Client::builder()
+        let client = match bruhs_core::http_client::builder()
             .timeout(Duration::from_secs(60 * 60))
             .build()
         {

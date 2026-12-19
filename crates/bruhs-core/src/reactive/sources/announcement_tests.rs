@@ -168,7 +168,7 @@ async fn a_github_routine_keeps_its_timing_while_mail_is_announced() {
     let worker = tokio::spawn(drive(
         runtime.clone(),
         source.clone(),
-        reqwest::Client::new(),
+        crate::http_client::client(),
     ));
     eventually(async || polls.has_changed().unwrap()).await;
     polls.borrow_and_update();
@@ -325,7 +325,7 @@ async fn routine_events(nudged: bool, now: i64) -> Vec<(String, Value)> {
     let worker = tokio::spawn(drive(
         runtime.clone(),
         source.clone(),
-        reqwest::Client::new(),
+        crate::http_client::client(),
     ));
     // The baseline poll.
     eventually(async || {

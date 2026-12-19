@@ -35,8 +35,8 @@ pub use computer::Screencast;
 pub use computer::ScreencastEvent;
 pub use reactive::ReactiveHookToken;
 
-use std::sync::Arc;
-use std::time::Duration;
+use bruhs_core::http_client;
+use std::{sync::Arc, time::Duration};
 
 use bruhs_models::{
     Calendar, GoogleCalendarSyncState, Meeting, MeetingSummary, PersonProfile, TranscriptSegment,
@@ -248,7 +248,7 @@ impl ServerClient {
         let client = self
             .local_context_http
             .get_or_try_init(|| async {
-                reqwest::Client::builder()
+                http_client::builder()
                     .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(REQUEST_TIMEOUT)
@@ -383,7 +383,7 @@ impl ServerClient {
     fn build_http() -> Result<reqwest::Client, reqwest::Error> {
         #[cfg(test)]
         HTTP_BUILDS.set(HTTP_BUILDS.get() + 1);
-        reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build()
+        http_client::builder().timeout(REQUEST_TIMEOUT).build()
     }
 
     fn with_http(
