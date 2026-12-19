@@ -160,8 +160,25 @@ fn peel_limited_claude_turn_holds_the_queue_and_arms_the_desktop_resume() {
         "the limited turn",
     );
     let lookup = take(&mut jobs, "quota-lookup").unwrap();
+    let before = bruhs_models::EpochMs::now().as_millis();
     assert!(ui.complete(lookup.run().unwrap()));
     jobs.extend(ui.take_requests());
+    let wake = take(&mut jobs, "next-snooze").expect("the global setting snoozed the thread");
+    let wake = i64::try_from(wake.delay().unwrap().as_millis()).unwrap();
+    let until = reset_s * 1000;
+    assert!(
+        (until - before - 1000..=until - before).contains(&wake),
+        "snoozed until the reset: {wake} ms"
+    );
+    let Some(Control::List { rows, .. }) = ui.node("threads").map(|n| &n.control) else {
+        panic!("thread list")
+    };
+    assert!(
+        rows.items()
+            .iter()
+            .any(|row| row.label.starts_with("Snoozed (1)")),
+        "the thread moved to Snoozed"
+    );
     let timer = take(&mut jobs, "quota-resume").expect("the desktop settings armed a resume");
     assert_eq!(timer.delay(), Some(Duration::from_secs(60)));
     drop(timer);

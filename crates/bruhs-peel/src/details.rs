@@ -499,7 +499,11 @@ impl Sidebar {
                     height += 32;
                 }
                 if let Some(text) = limit {
-                    items.push(limit_row(text, secondary));
+                    let icon = peel::TextStyle {
+                        foreground: Some(peel::Rgb::from_hex(palette.text[4])),
+                        ..secondary
+                    };
+                    items.push(limit_row(text, secondary, icon));
                     height += 30;
                 }
             }
@@ -523,12 +527,12 @@ impl Sidebar {
     }
 }
 
-fn limit_row(text: String, style: peel::TextStyle) -> View<Action> {
+fn limit_row(text: String, style: peel::TextStyle, icon: peel::TextStyle) -> View<Action> {
     row([
         spacer().width(8),
         label("detail-turn-limit-icon", "")
             .control_style(ControlStyle {
-                text: style,
+                text: icon,
                 svg: Some(appearance::icon(icons::CIRCLE_ALERT, "").bytes),
                 ..Default::default()
             })

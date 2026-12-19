@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::quota::{QuotaHost, QuotaPreferences, RESUME_PROMPT};
+use bruhs_models::agent::PermissionMode;
 use std::{
     cell::Cell,
     fs,
@@ -200,8 +201,89 @@ fn quota_limit_folds_repeated_reports_and_looks_up_a_missing_reset() {
     deliver(&mut ui, &log, 1, limited(None));
     assert_eq!(limit_row(&mut ui).as_deref(), Some("Usage limit reached"));
     assert!(jobs.run(&mut ui, "quota-lookup"));
+    assert_eq!(resets.load(Ordering::SeqCst), 0, "settings come first");
+    assert!(jobs.run(&mut ui, "quota-reset"));
     assert_eq!(resets.load(Ordering::SeqCst), 1);
     assert_eq!(snoozed_until(&ui), Some(now + 7_200_000));
+}
+
+#[test]
+fn quota_limit_on_a_finished_turn_asks_no_provider_for_its_reset() {
+    let (mut model, log) = test_model(None);
+    let (_, resets) = Clock::attach(&mut model, SNOOZE, Some(i64::MAX));
+    let mut ui = Session::new(model, 1280., 740.);
+    let mut jobs = Jobs::default();
+    send(&mut ui, "First");
+    send(&mut ui, "Queued");
+    deliver(
+        &mut ui,
+        &log,
+        0,
+        vec![
+            Event::Session(Some("session-1".into())),
+            Event::Text("Done anyway".into()),
+            Event::Limited(None),
+            Event::Done,
+        ],
+    );
+    assert!(jobs.run(&mut ui, "quota-lookup"));
+    assert!(jobs.take(&mut ui, "quota-reset").is_none());
+    assert_eq!(resets.load(Ordering::SeqCst), 0);
+    assert_eq!(snoozed_until(&ui), None);
+}
+
+#[test]
+fn quota_settings_answers_never_wait_behind_a_provider_reset_lookup() {
+    let (mut model, log) = test_model(None);
+    let (clock, resets) = Clock::attach(&mut model, SNOOZE, Some(i64::MAX));
+    let mut ui = Session::new(model, 1280., 740.);
+    let mut jobs = Jobs::default();
+    send(&mut ui, "First");
+    deliver(&mut ui, &log, 0, limited(None));
+    assert!(jobs.run(&mut ui, "quota-lookup"));
+    let lookup = jobs.take(&mut ui, "quota-reset").expect("provider lookup");
+    send(&mut ui, "Again");
+    let reset = clock.at(600_000);
+    deliver(&mut ui, &log, 1, limited(Some(reset)));
+    assert!(jobs.run(&mut ui, "quota-lookup"));
+    assert_eq!(snoozed_until(&ui), Some(reset));
+    assert_eq!(resets.load(Ordering::SeqCst), 0);
+    assert!(ui.complete(lookup.run().unwrap()));
+    assert_eq!(resets.load(Ordering::SeqCst), 1);
+    assert_eq!(snoozed_until(&ui), Some(reset), "a stale reset is ignored");
+}
+
+fn foreground(ui: &Session<impl App>, key: &str) -> Option<peel::Rgb> {
+    match &ui.node(key)?.control {
+        Control::Label {
+            style: Some(style), ..
+        }
+        | Control::Button {
+            style: Some(style), ..
+        } => style.text.foreground,
+        _ => None,
+    }
+}
+
+#[test]
+fn quota_limit_row_uses_the_muted_detail_tones() {
+    let (mut model, log) = test_model(None);
+    let (clock, _) = Clock::attach(&mut model, SNOOZE, None);
+    let mut ui = Session::new(model, 1280., 740.);
+    let mut jobs = Jobs::default();
+    send(&mut ui, "First");
+    deliver(&mut ui, &log, 0, limited(Some(clock.at(3_600_000))));
+    assert!(jobs.run(&mut ui, "quota-lookup"));
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(ui.input("detail-activity", Input::Activate));
+    let text = crate::appearance::prose().palette.text;
+    let activity = foreground(&ui, "detail-activity");
+    assert_eq!(activity, Some(peel::Rgb::from_hex(text[3])));
+    assert_eq!(foreground(&ui, "detail-turn-limit"), activity);
+    assert_eq!(
+        foreground(&ui, "detail-turn-limit-icon"),
+        Some(peel::Rgb::from_hex(text[4]))
+    );
 }
 
 #[test]
@@ -313,6 +395,15 @@ fn quota_resume_needs_an_owned_claude_or_codex_session_and_enabled_resume() {
 }
 
 fn recovered_window(dir: &Path, log: &Log, prefs: QuotaPreferences) -> (Session<Sidebar>, Clock) {
+    recovered_with(dir, log, prefs, |_| {})
+}
+
+fn recovered_with(
+    dir: &Path,
+    log: &Log,
+    prefs: QuotaPreferences,
+    edit: impl FnOnce(&mut Sidebar),
+) -> (Session<Sidebar>, Clock) {
     let calls = log.clone();
     let initial = with_setup(
         Some(dir),
@@ -332,6 +423,7 @@ fn recovered_window(dir: &Path, log: &Log, prefs: QuotaPreferences) -> (Session<
     )
     .unwrap();
     let mut sidebar = recovery::open(initial, dir).unwrap();
+    edit(&mut sidebar);
     let (clock, _) = Clock::attach(&mut sidebar, prefs, None);
     (Session::new(sidebar, 1280., 740.), clock)
 }
@@ -447,7 +539,9 @@ fn quota_recoveries_from_the_desktop_shape_load_and_mismatched_ones_are_dropped(
         "a different session is dropped"
     );
     drop(ui);
-    saved["quota_recoveries"] = serde_json::json!({ id: entry("session-1") });
+    let mut broken = entry("session-1");
+    broken["permission"] = "bogus".into();
+    saved["quota_recoveries"] = serde_json::json!({ id: entry("session-1"), "gone": broken });
     fs::write(&path, saved.to_string()).unwrap();
     let (mut ui, _) = recovered_window(&root, &log, RESUME);
     assert!(
@@ -477,4 +571,40 @@ fn quota_drain_after_disabled_settings_saves_the_started_turn() {
         .as_array()
         .is_none_or(Vec::is_empty));
     assert_eq!(saved["threads"][0]["messages"][2]["content"], "Queued");
+}
+
+#[test]
+fn quota_resume_records_and_restores_the_thread_own_access_mode() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let log = Log::default();
+    let mut jobs = Jobs::default();
+    {
+        let (mut ui, clock) = recovered_with(&root, &log, RESUME, |sidebar| {
+            let current = sidebar.current.clone();
+            sidebar.threads.get_mut(&current).unwrap().access_override = Some(
+                crate::model_picker::Access::from_mode(PermissionMode::AcceptEdits),
+            );
+        });
+        send(&mut ui, "Long task");
+        assert_eq!(
+            log.borrow()[0].borrow().request.permission_mode,
+            PermissionMode::AcceptEdits
+        );
+        deliver(&mut ui, &log, 0, limited(Some(clock.at(600_000))));
+        assert!(jobs.run(&mut ui, "quota-lookup"));
+        save(&mut ui, &mut jobs);
+        let saved = fs::read_to_string(saved_file(&root)).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        let entry = &saved["quota_recoveries"][&ui.model().current];
+        let mode = serde_json::to_value(PermissionMode::AcceptEdits).unwrap();
+        assert_eq!(entry["permission"], mode);
+        assert_eq!(entry["effective_permission"], mode);
+    }
+    let mut jobs = Jobs::default();
+    let (mut ui, _) = recovered_window(&root, &log, RESUME);
+    assert!(
+        jobs.take(&mut ui, "quota-resume").is_some(),
+        "the thread's own mode re-arms at launch"
+    );
 }

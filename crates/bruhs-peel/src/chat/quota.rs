@@ -16,6 +16,7 @@ use std::{
 
 pub(super) const RESUME_PROMPT: &str = "Continue the interrupted task after the provider usage reset. Check what already completed before taking the next step.";
 const LOOKUP: &str = "quota-lookup";
+const RESET: &str = "quota-reset";
 const TIMER: &str = "quota-resume";
 const MAX_SLEEP_MS: i64 = 60_000;
 const MISSED_MS: i64 = 86_400_000;
@@ -81,6 +82,8 @@ pub(super) struct Service {
     pub(super) host: Option<Arc<dyn QuotaHost>>,
     asks: Vec<Ask>,
     busy: bool,
+    resets: Vec<Answer>,
+    resetting: bool,
     pub(super) clock: Option<Rc<dyn Fn() -> i64>>,
 }
 
@@ -104,12 +107,27 @@ pub(crate) struct Answer {
     ask: Ask,
     preferences: QuotaPreferences,
     reset: Option<i64>,
+    looked: bool,
 }
 
 #[derive(Clone)]
 pub(crate) enum Event {
     Looked(Vec<Answer>),
+    Reset(Vec<Answer>),
     Due,
+}
+
+pub(super) fn decode_recoveries<'de, D>(input: D) -> Result<BTreeMap<String, Recovery>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let serde_json::Value::Object(entries) = serde_json::Value::deserialize(input)? else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|(id, entry)| Some((id, serde_json::from_value(entry).ok()?)))
+        .collect())
 }
 
 fn resumable(provider: AgentProvider) -> bool {
@@ -118,19 +136,21 @@ fn resumable(provider: AgentProvider) -> bool {
 
 impl Ask {
     fn answer(self, host: &dyn QuotaHost) -> Answer {
-        let preferences = host.preferences(&self.project);
-        let reset = match self.purpose {
-            Purpose::Finished { reset: None, .. }
-                if preferences != QuotaPreferences::default() && resumable(self.provider) =>
-            {
-                host.reset(self.provider)
-            }
-            _ => None,
-        };
         Answer {
+            preferences: host.preferences(&self.project),
             ask: self,
-            preferences,
-            reset,
+            reset: None,
+            looked: false,
+        }
+    }
+}
+
+impl Answer {
+    fn looked_up(self, host: &dyn QuotaHost) -> Self {
+        Self {
+            reset: host.reset(self.ask.provider),
+            looked: true,
+            ..self
         }
     }
 }
@@ -143,18 +163,30 @@ impl Service {
     }
 
     fn pump(&mut self, cx: &mut Context<Action>) {
-        if self.busy || self.asks.is_empty() {
-            return;
-        }
         let Some(host) = self.host.clone() else {
-            return self.asks.clear();
+            self.asks.clear();
+            return self.resets.clear();
         };
-        let asks = std::mem::take(&mut self.asks);
-        self.busy = cx.submit(LOOKUP, move || {
-            Action::Quota(Event::Looked(
-                asks.into_iter().map(|ask| ask.answer(&*host)).collect(),
-            ))
-        });
+        if !self.busy && !self.asks.is_empty() {
+            let asks = std::mem::take(&mut self.asks);
+            let host = host.clone();
+            self.busy = cx.submit(LOOKUP, move || {
+                Action::Quota(Event::Looked(
+                    asks.into_iter().map(|ask| ask.answer(&*host)).collect(),
+                ))
+            });
+        }
+        if !self.resetting && !self.resets.is_empty() {
+            let pending = std::mem::take(&mut self.resets);
+            self.resetting = cx.submit(RESET, move || {
+                Action::Quota(Event::Reset(
+                    pending
+                        .into_iter()
+                        .map(|answer| answer.looked_up(&*host))
+                        .collect(),
+                ))
+            });
+        }
     }
 }
 
@@ -351,7 +383,8 @@ impl Live {
 
     fn may_resume(&self, recovery: &Recovery, thread: &Thread) -> bool {
         self.conversations.get(&thread.key).is_some_and(|state| {
-            recovery.matches(state, thread, self.access.mode()) && state.composer_clear(thread)
+            recovery.matches(state, thread, self.access_for(thread).mode())
+                && state.composer_clear(thread)
         }) && self.can_send(thread)
     }
 }
@@ -363,21 +396,31 @@ impl Sidebar {
                 if let Some(live) = &mut self.live {
                     live.quota.busy = false;
                 }
-                for answer in answers {
-                    match answer.ask.purpose.clone() {
-                        Purpose::Finished { model, reset } => {
-                            self.quota_finished(&answer, &model, reset, cx);
-                        }
-                        Purpose::Claim(request) => self.quota_claimed(&answer, request, cx),
-                    }
-                }
+                self.quota_answers(answers, cx);
+            }
+            Event::Reset(answers) => {
                 if let Some(live) = &mut self.live {
-                    live.quota.pump(cx);
+                    live.quota.resetting = false;
                 }
+                self.quota_answers(answers, cx);
             }
             Event::Due => self.quota_due(cx),
         }
         self.refresh_shelves();
+    }
+
+    fn quota_answers(&mut self, answers: Vec<Answer>, cx: &mut Context<Action>) {
+        for answer in answers {
+            match answer.ask.purpose.clone() {
+                Purpose::Finished { model, reset } => {
+                    self.quota_finished(answer, &model, reset, cx);
+                }
+                Purpose::Claim(request) => self.quota_claimed(&answer, request, cx),
+            }
+        }
+        if let Some(live) = &mut self.live {
+            live.quota.pump(cx);
+        }
     }
 
     pub(crate) fn arm_quota(&self, cx: &mut Context<Action>) {
@@ -388,7 +431,7 @@ impl Sidebar {
 
     fn quota_finished(
         &mut self,
-        answer: &Answer,
+        answer: Answer,
         model: &str,
         reported: Option<i64>,
         cx: &mut Context<Action>,
@@ -415,17 +458,21 @@ impl Sidebar {
         }
         if thread.reply.failed_turn().is_none()
             || !resumable(AgentProvider::for_model(&thread.model.id))
+            || thread.model.id != model
         {
             return;
         }
         let Some(at) = reported.or(answer.reset) else {
+            if !answer.looked {
+                live.quota.resets.push(answer);
+            }
             return;
         };
         let delay = at.saturating_sub(live.quota.now());
-        if delay < -MISSED_MS || thread.shelf.settled || thread.model.id != model {
+        if delay < -MISSED_MS || thread.shelf.settled {
             return;
         }
-        let permission = live.access.mode();
+        let permission = live.access_for(thread).mode();
         let state = live.conversations.get_mut(&key).expect("limited thread");
         let recovery = prefs
             .resume

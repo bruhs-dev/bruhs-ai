@@ -105,7 +105,11 @@ struct Workspace {
     recent_projects: Vec<Project>,
     #[serde(skip)]
     store: Option<store::Extras>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "super::quota::decode_recoveries",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     quota_recoveries: BTreeMap<String, super::quota::Recovery>,
 }
 
