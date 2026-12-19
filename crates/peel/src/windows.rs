@@ -1,3 +1,4 @@
+mod alert;
 mod controls;
 mod document;
 mod drawing;
@@ -45,6 +46,8 @@ enum Event<'a> {
     Document(&'a MSG, &'a mut document::Decoder),
     Layout,
     Local,
+    Active(bool),
+    Alert(String),
     Command(HWND, u32),
     Key(HWND, u32),
     Move(HWND, u16),
@@ -258,6 +261,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     // registered window. The suggested DPI rectangle lives through this call.
     unsafe {
         match msg {
+            WM_ACTIVATEAPP => {
+                send(Event::Active(w != 0));
+            }
+            alert::MESSAGE => {
+                if let Some(target) = alert::clicked(hwnd, l) {
+                    send(Event::Alert(target));
+                }
+                return 0;
+            }
             WM_ACTIVATE if w & 0xffff == 0 => {
                 send(Event::Range(crate::ViewportPointer::Cancel));
                 send(Event::Row(crate::RowPointer::Cancel));
@@ -316,6 +328,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 return 0;
             }
             WM_DESTROY => {
+                alert::remove(hwnd);
                 PostQuitMessage(0);
                 return 0;
             }
@@ -488,6 +501,19 @@ impl<M: App> Host<M> {
                 );
             }
             Event::Local => {}
+            Event::Active(active) => self.session.set_active(active),
+            Event::Alert(target) => {
+                if !self.session.activate_alert(&target) {
+                    return None;
+                }
+                // SAFETY: The window belongs to this thread and is live.
+                unsafe {
+                    if IsIconic(self.window) != 0 {
+                        ShowWindow(self.window, SW_RESTORE);
+                    }
+                    SetForegroundWindow(self.window);
+                }
+            }
             Event::Ready => {
                 let mut changed = false;
                 for completed in self.rx.try_iter() {
@@ -794,7 +820,8 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     let (tx, rx) = mpsc::channel();
     let mut session = Session::new(model, width.into(), height.into());
     session.set_clipboard_reader(move || document::paste(window));
-    session.set_alert_sink(|_| crate::Delivery::Unsupported);
+    let name = title.to_owned();
+    session.set_alert_sink(move |alert| alert::post(window, &name, alert));
     session.set_announcer(|_| {});
     session.set_clipboard_writer(move |text| copy_text(window, text));
     let host = Rc::new(RefCell::new(Host {

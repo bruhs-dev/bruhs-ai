@@ -119,6 +119,9 @@ impl Dock {
             || self.library.editing()
             || self.boards.editing()
     }
+    pub(crate) fn overlay_open(&self) -> bool {
+        self.overlay != Overlay::Closed
+    }
     pub fn apps(&self) -> bool {
         self.overlay == Overlay::Apps
     }

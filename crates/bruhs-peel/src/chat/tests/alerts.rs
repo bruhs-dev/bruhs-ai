@@ -100,7 +100,8 @@ fn an_inactive_window_posts_banners_with_the_chosen_sound_once_per_request() {
         in_app: true,
     });
     send(&mut ui, "first");
-    let title = ui.model().threads[&ui.model().current].title.clone();
+    let id = ui.model().current.clone();
+    let title = ui.model().threads[&id].title.clone();
     ui.set_active(false);
     finish(&mut ui, &log, 0, approval("read"));
     finish(&mut ui, &log, 0, approval("read"));
@@ -110,6 +111,7 @@ fn an_inactive_window_posts_banners_with_the_chosen_sound_once_per_request() {
         body: title.clone(),
         banner: true,
         sound: true,
+        target: Some(id.clone()),
     };
     assert_eq!(
         ui.take_alerts(),
@@ -144,4 +146,40 @@ fn questions_ask_for_input_and_notifications_only_skip_the_sound() {
         ui.take_alerts().is_empty(),
         "no sound in Notifications mode"
     );
+}
+
+#[test]
+fn clicking_a_banner_opens_its_thread_and_closes_settings() {
+    let (mut ui, log) = alerting(Preferences {
+        mode: Mode::Notifications,
+        in_app: true,
+    });
+    send(&mut ui, "first");
+    let first = ui.model().current.clone();
+    assert!(ui.input("new", Input::Activate));
+    let second = ui.model().current.clone();
+    assert_ne!(first, second);
+    assert!(ui.input("settings", Input::Activate));
+    ui.set_active(false);
+    finish(&mut ui, &log, 0, Event::Done);
+    let alerts = ui.take_alerts();
+    assert_eq!(alerts.len(), 1);
+    let target = alerts[0]
+        .target
+        .clone()
+        .expect("the banner names its thread");
+    assert_eq!(target, first);
+    assert!(!ui.activate_alert("missing-thread"));
+    assert_eq!(ui.model().current, second);
+    assert!(
+        ui.model().dock.open(),
+        "an unknown target leaves settings open"
+    );
+    ui.set_active(true);
+    assert!(ui.activate_alert(&target));
+    assert_eq!(ui.model().current, first);
+    assert!(!ui.model().dock.open());
+    assert!(ui.node("settings-close").is_none());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(notice(&ui).is_none());
 }

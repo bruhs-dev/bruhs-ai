@@ -946,6 +946,10 @@ impl App for Sidebar {
         self.alerts.set_active(active);
     }
 
+    fn alert_activated(&self, target: &str) -> Option<Action> {
+        self.alert_target(target)
+    }
+
     fn cancel(&self, focus: Key) -> Option<Action> {
         if self.dock.open() {
             return None;
@@ -1731,6 +1735,7 @@ impl Sidebar {
                         dock::Event::Apps | dock::Event::Usage(_) | dock::Event::Settings(_)
                     )
                     | Action::Open(_)
+                    | Action::Alert(alerts::Event::Banner(_))
                     | Action::Details(details::Event::Open)
                     | Action::NewThread { .. }
                     | Action::Search(_)

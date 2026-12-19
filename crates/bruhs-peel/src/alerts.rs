@@ -101,6 +101,7 @@ impl Default for State {
 pub(crate) enum Event {
     Open,
     Dismiss,
+    Banner(String),
 }
 
 impl State {
@@ -211,23 +212,45 @@ impl Sidebar {
                 body: thread.title.clone(),
                 banner: prefs.mode.banner(),
                 sound: prefs.mode.sound(),
+                target: Some(id.to_owned()),
             });
         }
     }
 
-    pub(crate) fn alert_event(&mut self, event: Event, cx: &mut Context<Action>) {
-        let Some(notice) = self.alerts.notice.take() else {
+    pub(crate) fn alert_target(&self, target: &str) -> Option<Action> {
+        self.threads
+            .contains_key(target)
+            .then(|| Action::Alert(Event::Banner(target.to_owned())))
+    }
+
+    fn open_from_banner(&mut self, id: &str, cx: &mut Context<Action>) {
+        let Some(key) = self.threads.get(id).map(|thread| thread.key) else {
             return;
         };
+        if self.dock.overlay_open() {
+            self.workspace_action(crate::dock::Event::Close, cx);
+        }
+        self.activate_thread(key, cx);
+    }
+
+    pub(crate) fn alert_event(&mut self, event: Event, cx: &mut Context<Action>) {
         match event {
+            Event::Banner(id) => self.open_from_banner(&id, cx),
             Event::Open => {
+                let Some(notice) = self.alerts.notice.take() else {
+                    return;
+                };
                 if let Some(key) = self.threads.get(&notice.thread).map(|t| t.key) {
                     self.activate_thread(key, cx);
                 } else {
                     cx.focus("draft");
                 }
             }
-            Event::Dismiss => cx.focus("draft"),
+            Event::Dismiss => {
+                if self.alerts.notice.take().is_some() {
+                    cx.focus("draft");
+                }
+            }
         }
     }
 

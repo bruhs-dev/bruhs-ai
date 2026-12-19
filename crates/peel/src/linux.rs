@@ -1,3 +1,4 @@
+mod alert;
 mod controls;
 mod drawing;
 mod style;
@@ -24,6 +25,8 @@ enum Event {
     Resize(i32, i32),
     Input(Key, Input),
     Local,
+    Active(bool),
+    Alert(String),
     Ready(Box<dyn Any>),
 }
 type Handler = Rc<dyn Fn(Event) -> bool>;
@@ -344,6 +347,13 @@ impl<M: App> Host<M> {
                 }
             }
             Event::Local => {}
+            Event::Active(active) => self.session.set_active(active),
+            Event::Alert(target) => {
+                if !self.session.activate_alert(&target) {
+                    return false;
+                }
+                self.window.present();
+            }
             Event::Ready(result) => {
                 if !result.downcast::<Completion<M::Action>>().is_ok_and(|r| {
                     self.session.complete_with_focus(*r, |key| {
@@ -621,9 +631,16 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     layout.connect_size_allocate(|_, allocation| {
         send(Event::Resize(allocation.width(), allocation.height()));
     });
+    window.connect_is_active_notify(|window| {
+        send(Event::Active(window.is_active()));
+    });
     window.connect_destroy(|_| gtk::main_quit());
     let mut session = Session::new(model, width.into(), height.into());
-    session.set_alert_sink(|_| crate::Delivery::Unsupported);
+    let name = title.to_owned();
+    session.set_alert_sink(move |alert| alert::post(&name, alert));
+    alert::listen(|target| {
+        send(Event::Alert(target));
+    });
     session.set_announcer(|_| {});
     session.set_clipboard_reader(|| {
         gtk::Clipboard::default(&gdk::Display::default()?)?

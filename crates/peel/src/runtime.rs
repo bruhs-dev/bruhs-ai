@@ -170,10 +170,16 @@ pub trait App: 'static {
     /// Run once before the first view. Queue work here instead of starting
     /// background jobs from a view that can be rebuilt on each resize.
     fn start(&mut self, _cx: &mut Context<Self::Action>) {}
-    /// UIKit scene activation. Release capture sessions when leaving the foreground.
+    /// Window or UIKit scene activation. Release capture sessions when
+    /// leaving the foreground.
     fn activation_changed(&mut self, _active: bool, _cx: &mut Context<Self::Action>) {}
     /// Turn an incoming platform URL into a review action. Unknown links are ignored.
     fn open_url(&self, _url: &str) -> Option<Self::Action> {
+        None
+    }
+    /// Turn a clicked banner's [`crate::Alert::target`] into an action.
+    /// Unknown targets are ignored.
+    fn alert_activated(&self, _target: &str) -> Option<Self::Action> {
         None
     }
     /// Choose the window's initial appearance. By default use the system theme.

@@ -21,6 +21,7 @@ enum Event {
     Ready(Box<dyn Any>),
     Active(bool),
     OpenUrl(String),
+    Alert(String),
     Disconnect,
 }
 type Handler = Rc<dyn Fn(Event) -> bool>;
@@ -176,6 +177,11 @@ impl<M: App> Host<M> {
             Event::Active(active) => self.ui.set_active(active),
             Event::OpenUrl(url) => {
                 if !self.ui.open_url(&url) {
+                    return false;
+                }
+            }
+            Event::Alert(target) => {
+                if !self.ui.activate_alert(&target) {
                     return false;
                 }
             }
@@ -409,6 +415,9 @@ pub(super) fn run<M: App>(_: &str, width: u16, height: u16, model: M) -> io::Res
     HANDLER.replace(Some(Rc::new(move |event| {
         host.try_borrow_mut().is_ok_and(|mut h| h.handle(event))
     })));
+    crate::apple_alert::listen(|target| {
+        send(Event::Alert(target));
+    });
     Application::class();
     SceneDelegate::class();
     UIApplication::main(

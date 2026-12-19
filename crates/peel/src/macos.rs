@@ -51,6 +51,7 @@ enum Event {
     Active(bool),
     Local,
     Dismiss,
+    Alert(String),
     Ready(Box<dyn Any>),
 }
 enum DialogKey {
@@ -1923,6 +1924,13 @@ impl<M: App> Host<M> {
             }
             Event::Local => true,
             Event::Dismiss => self.ui.dismiss_dialog(),
+            Event::Alert(target) => {
+                let opened = self.ui.activate_alert(&target);
+                if opened {
+                    self.window.makeKeyAndOrderFront(None);
+                }
+                opened
+            }
             Event::Ready(result) => result.downcast::<Completion<M::Action>>().is_ok_and(|v| {
                 self.ui.complete_with_focus(*v, |key| {
                     self.mounted.get(key).is_some_and(|control| {
@@ -2382,6 +2390,9 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     });
     ui.set_clipboard_writer(|value| copy_text(&NSPasteboard::generalPasteboard(), value));
     ui.set_alert_sink(crate::apple_alert::post);
+    crate::apple_alert::listen(|target| {
+        send(Event::Alert(target));
+    });
     ui.set_announcer(announce);
     let mut host = Host {
         scrollbars,

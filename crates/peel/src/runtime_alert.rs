@@ -3,7 +3,11 @@ use super::{App, Context, Session};
 const RECORDED: usize = 32;
 
 /// A notice for someone who is not looking at the window: a banner in the
-/// system notification center, the system alert sound, or both.
+/// system notification center, the system alert sound, or both. macOS and
+/// iOS post through `UNUserNotificationCenter`, Windows through a
+/// notification area icon (a toast on Windows 10 and later), and Linux
+/// through `org.freedesktop.Notifications` on the session bus. Each host
+/// reports a click on the banner through [`Session::activate_alert`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Alert {
     pub title: String,
@@ -12,6 +16,9 @@ pub struct Alert {
     pub banner: bool,
     /// Play the system alert sound with the banner, or alone.
     pub sound: bool,
+    /// An app-chosen value the host hands back to [`App::alert_activated`]
+    /// when the user clicks the delivered banner.
+    pub target: Option<String>,
 }
 
 /// What a host did with an [`Alert`].
@@ -20,8 +27,12 @@ pub enum Delivery {
     /// The notification center accepted the request. The system still
     /// holds it back until the user allows notifications for the app.
     Banner,
-    /// Only the alert sound played. Banners need a bundled app with a
-    /// bundle identifier, so unbundled builds fall back to sound.
+    /// Only the alert sound played, or the host asked the system for it.
+    /// Banners need a bundled app with a bundle identifier on Apple
+    /// platforms, so unbundled builds fall back to sound. macOS plays
+    /// `NSBeep`; iOS, which has no public alert-sound call, asks the
+    /// notification center for a sound with no banner; Windows plays
+    /// `MessageBeep` and Linux the display bell.
     Sound,
     /// The host cannot deliver this alert.
     Unsupported,
@@ -84,6 +95,17 @@ impl<M: App> Session<M> {
         self.context.alerts.announcer = Some(Box::new(speak));
     }
 
+    /// Report that the user clicked a delivered banner. Hosts call this
+    /// with the alert's [`Alert::target`]; tests call it to simulate the
+    /// click. Returns false when the app ignores the target.
+    pub fn activate_alert(&mut self, target: &str) -> bool {
+        let Some(action) = self.model.alert_activated(target) else {
+            return false;
+        };
+        self.dispatch(action);
+        true
+    }
+
     /// Alerts a headless session recorded, oldest first.
     pub fn take_alerts(&mut self) -> Vec<Alert> {
         std::mem::take(&mut self.context.alerts.alerts)
@@ -114,6 +136,7 @@ mod tests {
                 body: "Thread".into(),
                 banner,
                 sound: false,
+                target: Some("thread".into()),
             });
             assert_eq!(delivery, Delivery::Unsupported);
             cx.announce("Done: Thread");
@@ -133,6 +156,34 @@ mod tests {
             assert!(ui.input("ping", Input::Activate));
         }
         assert_eq!(ui.take_alerts().len(), super::RECORDED);
+    }
+
+    struct Opener(Vec<String>);
+    impl App for Opener {
+        type Action = String;
+        fn view(&self) -> View<String> {
+            column([label("opened", self.0.join(","))])
+        }
+        fn update(&mut self, target: String, cx: &mut Context<String>) {
+            self.0.push(target);
+            cx.focus("opened");
+        }
+        fn alert_activated(&self, target: &str) -> Option<String> {
+            target.starts_with("thread-").then(|| target.to_owned())
+        }
+    }
+
+    #[test]
+    fn activating_a_banner_dispatches_the_apps_action_for_its_target() {
+        let mut ui = Session::new(Opener(Vec::new()), 200., 100.);
+        assert!(!ui.activate_alert("unknown"));
+        assert!(ui.model().0.is_empty());
+        assert!(ui.activate_alert("thread-2"));
+        assert_eq!(ui.model().0, ["thread-2"]);
+        assert_eq!(ui.node("opened").unwrap().control.name(), "thread-2");
+        assert_eq!(ui.take_focus(), Some("opened"));
+        let mut plain = Session::new(Ping, 200., 100.);
+        assert!(!plain.activate_alert("thread-2"));
     }
 
     #[test]
