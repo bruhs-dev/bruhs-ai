@@ -6,6 +6,7 @@ use std::{collections::BTreeSet, sync::Arc};
 #[derive(Default)]
 pub(super) struct View {
     pub(super) root: Map<String, Value>,
+    pub(super) shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
     pub(super) origins: BTreeSet<String>,
     pub(super) threads: Vec<Thread>,
 }
@@ -33,6 +34,7 @@ impl View {
             .collect::<serde_json::Result<_>>()?;
         Ok(Self {
             root: root(state)?,
+            shortcuts: state.peel_shortcuts.clone(),
             origins: state.thread_origins.keys().cloned().collect(),
             threads,
         })
@@ -104,7 +106,7 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
         "peel",
         json!({
             "store_version": bruhs_models::logic::desktop_store::STORE_VERSION,
-            "shortcuts": to(&state.peel_shortcuts)?,
+            "shortcuts": null,
             "voice": to(&state.peel_voice)?,
             "access": to(&state.peel_access)?,
             "code": to(&state.peel_code)?,

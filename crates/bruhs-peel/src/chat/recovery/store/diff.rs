@@ -9,6 +9,8 @@ use std::{
     sync::Arc,
 };
 
+mod shortcuts;
+
 pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, StoreError> {
     let before: HashMap<&str, &Thread> = base.threads.iter().map(|t| (t.id.as_str(), t)).collect();
     let mut doc = upserts(doc, &before, next)?;
@@ -30,6 +32,13 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
     let mut edit = ObjectEdit::new();
     let root = Object::parse(&doc)?;
     merge(Some(&base.root), &next.root, Some(&root), &mut edit)?;
+    if let Some(rules) = next
+        .shortcuts
+        .as_deref()
+        .filter(|_| base.shortcuts != next.shortcuts)
+    {
+        shortcuts::write(&root, rules, &mut edit)?;
+    }
     let dropped: Vec<&String> = base.origins.difference(&next.origins).collect();
     if !dropped.is_empty() && present(root.get("thread_origins")).is_some() {
         let origins = edit.merge("thread_origins");

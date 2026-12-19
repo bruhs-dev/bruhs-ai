@@ -205,7 +205,10 @@ impl RootBlob {
 
     fn apply(self, sidebar: &mut Sidebar) {
         if let Some(saved) = self.shortcuts {
-            let rules = bruhs_models::logic::keybindings::rules_from_saved(saved, 1);
+            let rules = bruhs_models::logic::keybindings::fill_new_defaults(
+                &saved,
+                sidebar.keybindings.rules(),
+            );
             sidebar.keybindings = crate::dock::keyboard::Shortcuts::custom(rules);
         }
         if self.voice.is_some() {

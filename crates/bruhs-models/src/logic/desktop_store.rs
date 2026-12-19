@@ -25,8 +25,8 @@
 //! - Top level, `peel` ([`keys::root`]): `store_version` (`u32`,
 //!   [`STORE_VERSION`]; absent until Peel first writes this file as its live
 //!   store), `migrated` (the Peel checkpoints folded in, a list of
-//!   [`MigratedCheckpoint`]), and Peel window preferences that GPUI has no
-//!   field for: `shortcuts`, `voice`, `access`, `code`, `diff_viewed`,
+//!   [`MigratedCheckpoint`]), legacy `shortcuts` and Peel window preferences
+//!   such as `voice`, `access`, `code`, `diff_viewed`,
 //!   `diff_collapsed`, `task_linked`, `calendar_sources`. Their values keep
 //!   the shapes of the checkpoint fields they replace (`peel_shortcuts`,
 //!   `peel_voice`, `peel_access`, `peel_code` and the unprefixed rest).
@@ -56,9 +56,10 @@
 //! - `maintenance` is only merged (its `auto_pull` key), never set whole: GPUI
 //!   keeps other maintenance settings there. `project_defaults` is only
 //!   merged too: Peel sets a project's `placement` and leaves its other
-//!   keys. `peel.shortcuts` and `peel.code` are Peel's source of truth;
-//!   `keybindings`, `keybinding_schema` and `project_start_folder` are
-//!   written only to mirror a change made in Peel. `roles` is GPUI's role
+//!   keys. A shortcut edit writes `keybindings` and `keybinding_schema`
+//!   together and retires the legacy `peel.shortcuts` override. Other saves
+//!   leave these fields alone. `project_start_folder` mirrors changes to
+//!   `peel.code`. `roles` is GPUI's role
 //!   book; Peel writes every field of a role, null when unset, and an empty
 //!   list for a project whose overrides it removed, so a merge never keeps a
 //!   value Peel cleared.

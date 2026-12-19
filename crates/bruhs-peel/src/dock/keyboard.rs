@@ -177,7 +177,7 @@ impl Shortcuts {
         }
     }
 
-    pub(super) fn rules(&self) -> &Arc<Vec<Keybinding>> {
+    pub(crate) fn rules(&self) -> &Arc<Vec<Keybinding>> {
         &self.rules
     }
 

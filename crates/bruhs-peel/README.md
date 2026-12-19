@@ -193,13 +193,14 @@ rule wins. **Add another** preserves the original key. **Remove** on the final
 binding leaves the action unassigned. **Reset** restores a shipped binding
 when one exists for that position.
 
-A writable workspace copy stores edits in that copy. A live workspace with
-recovery enabled saves a private set of bindings after your first edit.
-It then uses that set in place of future changes to the desktop’s preferences.
+A writable workspace copy stores edits in that copy. Live desktop edits use
+the same shortcut rules as the GPUI fallback. If you have older Peel-only
+shortcuts, they still take precedence for those commands. Your next shortcut
+edit saves the combined list in the shared workspace. A draft or chat save
+alone leaves the original lists intact.
 Read-only sessions keep changes in memory. The editor can display rules
 for commands that Peel cannot run yet. Plain keys have limited support
-outside Calendar. Editing a linked environment or a desktop shortcuts file
-still requires the shipping client.
+outside Calendar. Linked environment edits still require the GPUI fallback.
 
 In the experimental desktop client, **Connect Google Calendar** opens
 **Settings → Inbox**. Choose **Add account** for Google or Microsoft mail.

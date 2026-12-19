@@ -1016,3 +1016,95 @@ fn every_key_peel_writes_is_in_the_shared_store_contract() {
         );
     }
 }
+
+#[test]
+fn editing_a_live_shortcut_updates_the_shared_rules_and_survives_fallback_edits() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["keybinding_schema"] = json!(0);
+    state["keybindings"] = json!([
+        {"command":"thread.pin","key":"mod+r","context_id":"preserve"},
+        {"command":"future.action","key":"mod+shift+9","when":"previewOpen","tag":"future"}
+    ]);
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(ui.input("draft", Input::Edit("Unsent 🍊".into())));
+    save(&mut ui);
+    let before = read(&path);
+    assert_eq!(before["keybindings"], state["keybindings"]);
+    assert_eq!(before["keybinding_schema"], 0);
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("settings-keyboard", Input::Activate));
+    assert!(ui.input("keyboard-search", Input::Edit("Pin thread".into())));
+    assert!(ui.input("keyboard-search", Input::Activate));
+    assert!(ui.input("keyboard-key", Input::Edit("mod+alt+g".into())));
+    assert!(ui.input("keyboard-when", Input::Edit("composerFocus".into())));
+    assert!(ui.input("keyboard-save", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let mut saved = read(&path);
+    assert_eq!(
+        saved["keybindings"][0]["key"], "mod+alt+g",
+        "fallback still has the old shortcut"
+    );
+    assert_eq!(saved["keybinding_schema"], 1);
+    assert_eq!(saved["keybindings"][0]["when"], "composerFocus");
+    assert_eq!(saved["keybindings"][0]["context_id"], "preserve");
+    assert_eq!(saved["keybindings"][1], state["keybindings"][1]);
+    let mut ui = window(dir.path(), &path).unwrap();
+    let replacement = peel::Shortcut::character('g', false, true);
+    assert_eq!(draft(&ui), "Unsent 🍊");
+    assert!(!ui.shortcut(replacement, Some("filter")));
+    assert!(ui.shortcut(replacement, Some("draft")));
+    drop(ui);
+    saved = read(&path);
+    saved["keybindings"][0]["key"] = json!("mod+alt+j");
+    fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(!ui.shortcut(replacement, Some("draft")));
+    assert!(ui.shortcut(peel::Shortcut::character('j', false, true), Some("draft")));
+}
+
+#[test]
+fn legacy_shortcuts_keep_other_desktop_commands_when_the_first_edit_unassigns_a_key() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let mut state = read(&path);
+    state["keybindings"] = json!([
+        {"command":"thread.pin","key":"mod+shift+p"},
+        {"command":"future.action","key":"mod+shift+9","tag":"keep"}
+    ]);
+    state["peel"] = json!({
+        "shortcuts": [{"command":"thread.pin","key":"mod+r"}],
+        "future": {"value":17}
+    });
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let rules = ui.model().keybindings.saved().expect("legacy rules");
+    assert_eq!(rules[0].key, "mod+r");
+    assert!(
+        rules.iter().any(|r| r.command == "future.action"),
+        "legacy shortcuts hid a desktop command"
+    );
+    assert!(ui.input("draft", Input::Edit("before shortcut edit".into())));
+    save(&mut ui);
+    let before = read(&path);
+    assert_eq!(before["peel"]["shortcuts"], state["peel"]["shortcuts"]);
+    assert_eq!(before["keybindings"], state["keybindings"]);
+    assert!(ui.input("settings", Input::Activate));
+    assert!(ui.input("settings-keyboard", Input::Activate));
+    assert!(ui.input("keyboard-search", Input::Edit("Pin thread".into())));
+    assert!(ui.input("keyboard-search", Input::Activate));
+    assert!(ui.input("keyboard-remove", Input::Activate));
+    save(&mut ui);
+    drop(ui);
+    let saved = read(&path);
+    assert!(saved["peel"].get("shortcuts").is_none());
+    assert_eq!(saved["peel"]["future"], state["peel"]["future"]);
+    assert_eq!(saved["keybindings"][0]["key"], "");
+    assert_eq!(saved["keybindings"][1], state["keybindings"][1]);
+    let mut ui = window(dir.path(), &path).unwrap();
+    assert!(!ui.shortcut(peel::Shortcut::character('r', false, false), Some("draft")));
+    assert!(!ui.shortcut(peel::Shortcut::character('p', true, false), Some("draft")));
+}
