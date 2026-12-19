@@ -50,6 +50,15 @@ fn persimmon() -> Rgb {
     Rgb::from_hex(appearance::prose().palette.accent[3])
 }
 
+fn chosen() -> Rgb {
+    let palette = appearance::prose().palette;
+    appearance::overlay(
+        Rgb::from_hex(palette.surface[1]),
+        Rgb::from_hex(palette.accent[4]),
+        48,
+    )
+}
+
 fn leak(svg: String) -> &'static [u8] {
     Box::leak(svg.into_bytes().into_boxed_slice())
 }
@@ -179,30 +188,31 @@ pub(super) fn rail(rows: Rows, marks: HashMap<u64, Mark>) -> Rows {
             bar
         };
         let mut lines = vec![row([
-            spacer().width(12),
+            spacer(),
             marks
                 .get(&item.id)
                 .map_or_else(|| spacer().width(20), |&mark| image("rail-mark", mark, 20)),
-            spacer().width(5),
-            bar,
             spacer(),
+            bar,
         ])
         .center_items()
+        .gap(0)
         .height(RAIL_ROW - 1)];
         if divided && Some(item.id) == first {
             lines.push(
                 row([
-                    spacer().width(8),
+                    spacer(),
                     spacer()
                         .width(28)
                         .height(1)
                         .background(appearance::shelf_rule()),
                     spacer(),
                 ])
+                .gap(0)
                 .height(1),
             );
         }
-        column(lines)
+        column(lines).gap(0)
     })
     .with_full_width_cells()
     .with_tooltips()
@@ -210,12 +220,11 @@ pub(super) fn rail(rows: Rows, marks: HashMap<u64, Mark>) -> Rows {
 
 fn chip_width(text: &str) -> u16 {
     let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
-    chars.saturating_mul(7).saturating_add(9)
+    chars.saturating_mul(8).saturating_add(10)
 }
 
-fn chip(key: peel::Key, text: &str, fill: Rgb, ink: Rgb) -> View<()> {
-    let mut style = appearance::small_label();
-    style.size = 12;
+fn chip(key: peel::Key, text: &str, fill: Rgb, ink: Rgb, theme: Theme) -> View<()> {
+    let mut style = theme.secondary;
     style.foreground = Some(ink);
     label(key, text.to_owned())
         .control_style(ControlStyle {
@@ -235,7 +244,6 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
     let mut parts = Vec::new();
     if let Some(look) = look {
         parts.push(image("model-mark", look.mark, 16));
-        parts.push(spacer().width(8));
     }
     parts.push(
         label("model-name", item.label.as_ref()).control_style(ControlStyle {
@@ -246,24 +254,22 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
     if let Some(look) = look {
         for (key, (effort, selected)) in CHIPS.into_iter().zip(&look.variants) {
             let fill = if *selected {
-                theme.selection
+                chosen()
             } else {
                 Rgb::from_hex(appearance::prose().palette.surface[1])
             };
-            parts.push(spacer().width(4));
-            parts.push(chip(key, effort, fill, ink(0)));
+            parts.push(chip(key, effort, fill, ink(0), theme));
         }
         if let Some(effort) = look.effort {
-            parts.push(spacer().width(8));
             parts.push(chip(
                 "model-effort",
                 effort,
                 Rgb::from_hex(appearance::prose().palette.surface[2]),
                 ink(2),
+                theme,
             ));
         }
         if look.current {
-            parts.push(spacer().width(8));
             parts.push(image(
                 "model-current",
                 Mark {
@@ -274,7 +280,6 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
             ));
         }
         if look.favorite {
-            parts.push(spacer().width(8));
             parts.push(image(
                 "model-favorite",
                 Mark {
@@ -285,7 +290,7 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
             ));
         }
     }
-    row(parts).center_items().padding_xy(8, 0)
+    row(parts).center_items().gap(6).padding_xy(4, 0)
 }
 
 pub(super) fn models(rows: Rows, looks: HashMap<u64, Look>) -> Rows {

@@ -109,7 +109,7 @@ fn cell(rows: &Rows, label: &str) -> Session<Probe> {
         .position(|item| &*item.label == label)
         .unwrap_or_else(|| panic!("{label} row"));
     let height = f64::from(rows.cell_height().expect("template rows"));
-    Session::new(Probe(rows.clone(), index), 610., height)
+    Session::new(Probe(rows.clone(), index), 270., height)
 }
 
 fn svg(probe: &Session<Probe>, key: &str) -> String {
@@ -156,6 +156,8 @@ fn provider_rail_draws_marks_names_them_in_tooltips_and_bars_the_open_tab() {
             .count()
     };
     assert_eq!(bars(&codex), 1);
+    let mark = codex.node("rail-mark").unwrap().bounds;
+    assert!(mark.x > 0. && mark.y > 0., "{mark:?}");
     let kiro = cell(&rail, "Kiro");
     assert_eq!(bars(&kiro), 0);
     assert!(svg(&kiro, "rail-mark").contains("#3366CC"));
@@ -181,6 +183,7 @@ fn cursor_variants_show_as_chips_and_fill_the_chosen_effort() {
     assert!(ui.input(RAIL, Input::Open(tab)));
     let models = list(&ui, "models");
     let row = cell(&models, "GPT-5.5");
+    assert!(row.node("model-name").unwrap().bounds.width >= 60.);
     let chips: Vec<_> = ["model-variant-0", "model-variant-1", "model-variant-2"]
         .into_iter()
         .map(|key| row.node(key).unwrap().control.name().to_owned())
@@ -188,7 +191,7 @@ fn cursor_variants_show_as_chips_and_fill_the_chosen_effort() {
     assert_eq!(chips, ["Low", "Medium", "High"]);
     assert!(row.node("model-variant-3").is_none());
     assert!(row.node("model-current").is_none());
-    let selection = appearance::theme().selection;
+    let selection = super::chosen();
     assert_ne!(fill_under(&row, "model-variant-0"), Some(selection));
     let id = models
         .items()
