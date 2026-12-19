@@ -454,6 +454,46 @@ define_class!(
             unsafe { let _: () = msg_send![super(self), mouseUp: event]; }
         }
 
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.ivars().track_hover(self, Some(event));
+            // SAFETY: Forward the same event to NSTableView's own handling.
+            unsafe { let _: () = msg_send![super(self), mouseMoved: event]; }
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, event: &NSEvent) {
+            self.ivars().track_hover(self, None);
+            // SAFETY: Forward the same event to NSTableView's own handling.
+            unsafe { let _: () = msg_send![super(self), mouseExited: event]; }
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            // SAFETY: Forward the same event so the enclosing scroll view scrolls.
+            unsafe { let _: () = msg_send![super(self), scrollWheel: event]; }
+            if self.ivars().ivars().hover.get().is_some() {
+                self.ivars().track_hover(self, Some(event));
+            }
+        }
+
+        #[unsafe(method(willOpenMenu:withEvent:))]
+        fn will_open_menu(&self, menu: &NSMenu, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            if let Some(id) = self.ivars().id_at(self.rowAtPoint(point)) {
+                self.ivars().set_menu_open(self, Some(id));
+            }
+            // SAFETY: Forward to NSTableView, which outlines the clicked row.
+            unsafe { let _: () = msg_send![super(self), willOpenMenu: menu, withEvent: event]; }
+        }
+
+        #[unsafe(method(didCloseMenu:withEvent:))]
+        fn did_close_menu(&self, menu: &NSMenu, event: Option<&NSEvent>) {
+            self.ivars().set_menu_open(self, None);
+            // SAFETY: Forward to NSTableView, which clears its clicked-row outline.
+            unsafe { let _: () = msg_send![super(self), didCloseMenu: menu, withEvent: event]; }
+        }
+
         #[unsafe(method_id(menuForEvent:))]
         fn row_menu(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
             let point = self.convertPoint_fromView(event.locationInWindow(), None);
@@ -486,7 +526,10 @@ define_class!(
                 let row = self.selectedRow();
                 if let Some(menu) = self.ivars().menu_at(row) {
                     let rect = self.rectOfRow(row);
+                    let id = self.ivars().id_at(row);
+                    self.ivars().set_menu_open(self, id);
                     menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(12., rect.origin.y + rect.size.height), Some(self));
+                    self.ivars().set_menu_open(self, None);
                     return;
                 }
             }
@@ -616,6 +659,9 @@ fn paint_fills(fills: &[crate::Background], unflipped_height: Option<f64>) {
 
 struct TargetState {
     field_caret: std::cell::Cell<Option<crate::Rgb>>,
+    field_selection: std::cell::Cell<Option<crate::Rgb>>,
+    hover: std::cell::Cell<Option<(u64, Option<usize>)>>,
+    menu_open: std::cell::Cell<Option<u64>>,
     transfer: std::cell::Cell<bool>,
     press: std::cell::Cell<Option<Input>>,
     theme: Option<Theme>,
@@ -729,7 +775,12 @@ define_class!(
             let header = position.map_or(0, |i| rows.header_height_at(i));
             let card = position.and_then(|i| rows.card_at(i));
             let flat = rows.selection_style();
-            self.ivars().theme.map(|theme| rows::row(table, theme.selection, outlined, header, card, flat))
+            let hover = position.and_then(|i| self.hover_fill(&rows, i));
+            self.ivars().theme.map(|theme| {
+                let row = rows::row(table, theme.selection, outlined, header, card, flat);
+                rows::set_hover_fill(&row, hover);
+                row
+            })
         }
 
         #[unsafe(method(tableView:heightOfRow:))]
@@ -790,6 +841,25 @@ define_class!(
             send(Event::Input(self.ivars().key, Input::Check(id, button.state() == NSControlStateValueOn)));
         }
 
+        #[unsafe(method(peelRowAction:))]
+        fn row_action(&self, button: &NSButton) {
+            let Some(key) = button.identifier() else { return };
+            let id = u64::from_ne_bytes(button.tag().to_ne_bytes());
+            if key.to_string() == "peel-row-menu" {
+                let Some(table) = rows::table_of(button) else { return };
+                self.pop_up_row_menu(&table, id, button);
+                return;
+            }
+            let key = key.to_string();
+            let command = self.ivars().rows.borrow().items().iter()
+                .find(|item| item.id == id)
+                .and_then(|item| item.commands.as_ref()?.iter().find(|c| c.key == key))
+                .map(|c| c.key);
+            if let Some(key) = command {
+                send(Event::Input(self.ivars().key, Input::ContextMenu(id, key)));
+            }
+        }
+
         #[unsafe(method(peelInline:))]
         fn inline(&self,button:&NSButton){
             let Some(key)=button.identifier() else{return};
@@ -835,6 +905,9 @@ impl Target {
     fn make(mtm: MainThreadMarker, key: Key, theme: Option<Theme>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(TargetState {
             field_caret: Default::default(),
+            field_selection: Default::default(),
+            hover: Default::default(),
+            menu_open: Default::default(),
             theme,
             key,
             rows: RefCell::default(),
@@ -859,6 +932,10 @@ impl Target {
                 .map(style::color)
                 .or_else(|| field.textColor());
             editor.setInsertionPointColor(color.as_deref());
+            if let (Some(fill), Some(ink)) = (self.ivars().field_selection.get(), field.textColor())
+            {
+                style::select_with(&editor, fill, &ink);
+            }
         }
     }
 
@@ -1058,6 +1135,7 @@ impl Mounted {
                 }
                 scroll.setHasVerticalScroller(scrollbars.is_none());
                 scroll.setDocumentView(Some(&table));
+                rows::track_rows(&table);
                 Widget::List(scroll, table)
             }
         };
@@ -1575,6 +1653,10 @@ impl Mounted {
                         .ivars()
                         .field_caret
                         .set(hints.as_ref().and_then(|s| s.caret));
+                    self.target
+                        .ivars()
+                        .field_selection
+                        .set(hints.as_ref().and_then(|s| s.selection));
                     self.target.sync_caret(widget);
                 }
                 if let (Some(style), Some(wrapper)) = (hints, wrapper) {
@@ -1740,12 +1822,14 @@ impl Mounted {
 struct Covered {
     content: Retained<Content>,
     controls: HashMap<Key, Mounted>,
+    held_menu: Option<Key>,
 }
 
 struct Host<M: App> {
     preview: Option<(Retained<NSView>, f64)>,
     suspended: crate::runtime::SuspendedEditors<Mounted>,
     covered: Option<Covered>,
+    row_menu: Option<(Key, u64)>,
     theme: Option<Theme>,
     scrollbars: Option<crate::ScrollbarStyle>,
     window: Retained<NSWindow>,
@@ -1993,6 +2077,7 @@ impl<M: App> Host<M> {
                 }
             }
             Event::Input(key, Input::ContextMenu(id, command)) => {
+                self.row_menu = Some((key, id));
                 if let Some(anchor) = self.menu_anchor(key, id) {
                     self.ui.context_menu_at(key, id, command, anchor)
                 } else {
@@ -2082,10 +2167,19 @@ impl<M: App> Host<M> {
                 for control in self.mounted.values() {
                     control.view().setAccessibilityHidden(true);
                 }
+                let held_menu = self.row_menu.and_then(|(key, id)| {
+                    let control = self.mounted.get(key)?;
+                    let Widget::List(_, table) = &control.widget else {
+                        return None;
+                    };
+                    control.target.set_menu_open(table, Some(id));
+                    Some(key)
+                });
                 self.content.addSubview(&layer);
                 self.covered = Some(Covered {
                     content: std::mem::replace(&mut self.content, layer),
                     controls: std::mem::take(&mut self.mounted),
+                    held_menu,
                 });
             }
             self.content.ivars().dialog.set(Some(bounds));
@@ -2099,6 +2193,14 @@ impl<M: App> Host<M> {
                 self.content.setNeedsDisplay(true);
             }
         } else if let Some(previous) = self.covered.take() {
+            if let Some(control) = previous
+                .held_menu
+                .and_then(|key| previous.controls.get(key))
+            {
+                if let Widget::List(_, table) = &control.widget {
+                    control.target.set_menu_open(table, None);
+                }
+            }
             self.content.removeFromSuperview();
             self.content = previous.content;
             self.mounted = previous.controls;
@@ -2132,6 +2234,7 @@ impl<M: App> Host<M> {
             });
         });
         self.sync_dialog();
+        self.row_menu = None;
         self.sync_preview();
         let mtm = self.window.mtm();
         let fills_changed = self.sync_fills();
@@ -2547,6 +2650,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         preview: None,
         suspended: Default::default(),
         covered: None,
+        row_menu: None,
         theme,
         window: window.clone(),
         content,

@@ -18,6 +18,24 @@ pub fn color(Rgb(r, g, b): Rgb) -> Retained<NSColor> {
     )
 }
 
+pub fn select_with(view: &objc2_app_kit::NSTextView, fill: Rgb, ink: &NSColor) {
+    use objc2_app_kit::{NSBackgroundColorAttributeName, NSForegroundColorAttributeName};
+    let fill = color(fill);
+    let values: [&objc2::runtime::AnyObject; 2] = [fill.as_ref(), ink.as_ref()];
+    // SAFETY: AppKit's attribute keys are process-lifetime constants, and
+    // selected text takes colors for both of them.
+    unsafe {
+        let attributes = objc2_foundation::NSDictionary::from_slices(
+            &[
+                NSBackgroundColorAttributeName,
+                NSForegroundColorAttributeName,
+            ],
+            &values,
+        );
+        view.setSelectedTextAttributes(&attributes);
+    }
+}
+
 pub fn font(style: TextStyle) -> Retained<NSFont> {
     let size = f64::from(style.size.max(1));
     match style.font {

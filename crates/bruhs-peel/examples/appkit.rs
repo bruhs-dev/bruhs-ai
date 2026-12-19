@@ -43,6 +43,9 @@ mod recovery;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
 #[path = "appkit/reference.rs"]
 mod reference;
+#[cfg(target_os = "macos")]
+#[path = "appkit/row_actions.rs"]
+mod row_actions;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
 #[path = "appkit/runtimes.rs"]
 mod runtimes;
@@ -2038,6 +2041,10 @@ mod mac {
             "Snooze first option is {inset} points from the card's right edge and {below} below its top"
         );
         save("snooze-options");
+        assert!(
+            super::row_actions::revealed(&table, 1),
+            "a picker opened from the row menu keeps its menu button open"
+        );
         for _ in 1..times.numberOfRows() {
             send_key(&window, "\u{f701}", 125, NSEventModifierFlags::Function);
         }
@@ -2047,6 +2054,7 @@ mod mac {
         assert_eq!(table.numberOfRows(), 512);
         save("snooze-custom");
         press(&window, "snooze-close");
+        assert!(!super::row_actions::revealed(&table, 1));
         table.scrollRowToVisible(511);
         let offset = table.visibleRect().origin.y;
         assert_eq!(
@@ -2082,6 +2090,7 @@ mod mac {
         assert_eq!(table.visibleRect().origin.y, offset);
         println!("AppKit Snooze opened below the second row and above the last visible row after scrolling");
         table.scrollRowToVisible(0);
+        super::row_actions::check(&window, &table);
         press(&window, "apps");
         send_key(&window, "\u{f701}", 125, NSEventModifierFlags::Function);
         enter(&window);

@@ -130,6 +130,7 @@ struct SavedThread {
     pin_rank: Option<i64>,
     active_rank: Option<i64>,
     snoozed_until_ms: Option<i64>,
+    branch: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -203,6 +204,7 @@ pub(super) struct History {
     actions: OnceCell<std::rc::Rc<[peel::TextAction<super::Action>]>>,
     document: peel::DocumentId,
     root: Option<String>,
+    branch: Option<String>,
     visibility: Visibility,
     expanded: bool,
     has_activity: bool,
@@ -301,6 +303,7 @@ impl History {
     pub(super) fn clear(&mut self) {
         *self = Self {
             root: self.root.take(),
+            branch: self.branch.take(),
             ..Default::default()
         };
     }
@@ -333,6 +336,10 @@ impl History {
                 .find_map(|m| m.model.as_deref())
                 .unwrap_or(fallback),
         )
+    }
+
+    pub(super) fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
     }
 
     pub(super) fn project_path(&self) -> &str {
@@ -937,6 +944,7 @@ pub(super) fn decode_with_metadata(
                 .project_path
                 .take()
                 .filter(|path| !path.is_empty() && !t.project_name.is_empty()),
+            branch: t.branch.take().filter(|branch| !branch.trim().is_empty()),
             visibility: tool_visibility,
             has_activity: t.messages.iter().any(|m| m.has_activity(tool_visibility)),
             messages: std::mem::take(&mut t.messages),

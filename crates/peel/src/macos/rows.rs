@@ -7,7 +7,7 @@ pub(super) const SCROLLER_INSET: f64 = crate::view::scrollbar::TRACK - 2.;
 pub(super) const LEADING: f64 = 9.;
 pub(super) const CHECK: f64 = 24.;
 const FOOTER: f64 = 20.;
-const FIELDS: usize = 4;
+const FIELDS: usize = 5;
 const IMAGES: usize = 3;
 const CONTROLS: usize = FIELDS + IMAGES;
 
@@ -50,7 +50,10 @@ const DETAIL_TOP: f64 = 35.5;
 const LABEL_INSET: f64 = 2.;
 const NOTE_GAP: f64 = 8.;
 const FOOTER_TOP: f64 = 57.5;
-const FOOTER_GAP: f64 = 2.;
+const FOOTER_GAP: f64 = 4.;
+const FOOTER_MARK: f64 = 12.;
+const FOOTER_LEAD_GAP: f64 = 6.;
+const FOOTER_TRAILING_SHIFT: f64 = 1.;
 
 fn buttons<'a>(
     rows: &'a crate::Rows,
@@ -199,6 +202,25 @@ fn refresh_visible(table: &NSTableView, include: impl Fn(usize) -> bool) {
     }
 }
 
+fn grown_footer(previous: &crate::Rows, next: &crate::Rows) -> Option<isize> {
+    let index = next.items().iter().position(|item| {
+        item.footer.is_some()
+            && previous
+                .position(item.id)
+                .is_some_and(|i| previous.items()[i].footer.is_none())
+    })?;
+    isize::try_from(index).ok()
+}
+
+fn reveal_bottom_edge(table: &NSTableView, row: isize) {
+    let rect = table.rectOfRow(row);
+    let visible = table.visibleRect();
+    let bottom = visible.origin.y + visible.size.height;
+    if rect.origin.y < bottom && rect.origin.y + rect.size.height > bottom {
+        table.scrollRowToVisible(row);
+    }
+}
+
 impl Target {
     pub(super) fn resize_rows(&self, table: &NSTableView) {
         let width = table.tableColumns().objectAtIndex(0).width();
@@ -243,6 +265,9 @@ impl Target {
                     || previous.check_style.is_some() != next.check_style.is_some()))
         {
             table.reloadData();
+            if let Some(row) = grown_footer(&previous, next) {
+                reveal_bottom_edge(table, row);
+            }
             return;
         }
         if prior != count {
@@ -270,6 +295,15 @@ impl Target {
         refresh_visible(table, |i| {
             i < common && (refresh_all || previous.items()[i] != next.items()[i])
         });
+        if previous.row_actions() != next.row_actions() {
+            let state = self.ivars();
+            for id in [state.menu_open.get(), state.hover.get().map(|(id, _)| id)]
+                .into_iter()
+                .flatten()
+            {
+                self.refresh_row(table, id);
+            }
+        }
     }
 
     pub(super) fn make_check(
@@ -382,7 +416,7 @@ impl Target {
                 label.setUsesSingleLineMode(true);
                 label.setMaximumNumberOfLines(1);
                 label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-                if idx >= 2 {
+                if idx == 2 || idx == 3 {
                     label.setAlignment(NSTextAlignment::Right);
                     label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
                 } else {
@@ -578,27 +612,313 @@ impl Target {
         }
         set_line(2, item.trailing.as_deref().unwrap_or(""), top, detail);
         let footer = item.footer.as_deref().unwrap_or("");
+        let lead = item
+            .footer
+            .as_ref()
+            .and(item.footer_lead.as_deref())
+            .unwrap_or("");
         set_line(3, footer, FOOTER_TOP, detail);
-        let text = if footer.is_empty() {
-            0.
-        } else {
+        set_line(4, lead, FOOTER_TOP, detail);
+        let measure = |idx: usize, text: &str| {
+            if text.is_empty() {
+                return 0.;
+            }
             fields
-                .objectAtIndex(3)
+                .objectAtIndex(idx)
                 .downcast::<NSTextField>()
                 .ok()
                 .and_then(|label| label.cell())
-                .map_or(0., |cell| cell.cellSize().width.ceil())
+                .map_or(0., |cell| {
+                    (cell.cellSize().width - 2. * LABEL_INSET).max(0.).ceil()
+                })
         };
-        let mark = item.footer_icon.filter(|_| text + 16. <= available);
+        let layout = FooterLayout::new(item, available, measure(3, footer), measure(4, lead));
+        let end = leading + layout.end;
+        let label = |idx| {
+            fields
+                .objectAtIndex(idx)
+                .downcast::<NSTextField>()
+                .expect("row label")
+        };
+        if !footer.is_empty() {
+            let field = label(3);
+            field.setHidden(!layout.text);
+            field.setFrame(NSRect::new(
+                NSPoint::new(end + LABEL_INSET - available, height - FOOTER_TOP - 20.),
+                NSSize::new(available, 20.),
+            ));
+        }
+        if !lead.is_empty() {
+            label(4).setFrame(NSRect::new(
+                NSPoint::new(leading, height - FOOTER_TOP - 20.),
+                NSSize::new(layout.lead + 2. * LABEL_INSET, 20.),
+            ));
+        }
         set_image(
             FIELDS + 2,
-            mark,
-            leading + available - text - FOOTER_GAP - 12.,
+            item.footer_icon.filter(|_| layout.mark),
+            end - layout.group,
             FOOTER_TOP + 8.5,
-            12.,
+            FOOTER_MARK,
             0.,
         );
+        let reveal = self.reveal(&rows, item);
+        self.layout_actions(
+            &cell,
+            &rows,
+            item,
+            reveal,
+            ActionBounds {
+                width,
+                height,
+                end: leading + available - LABEL_INSET,
+            },
+        );
+        if reveal.is_some() {
+            label(2).setHidden(true);
+            fields.objectAtIndex(FIELDS + 1).setHidden(true);
+        }
         Some(cell)
+    }
+
+    fn reveal(&self, rows: &crate::Rows, item: &crate::Item) -> Option<Reveal> {
+        rows.row_actions()?;
+        item.commands.as_ref()?;
+        let state = self.ivars();
+        if state.menu_open.get() == Some(item.id) {
+            return Some(Reveal {
+                open: true,
+                hovered: None,
+            });
+        }
+        let (id, hovered) = state.hover.get()?;
+        (id == item.id).then_some(Reveal {
+            open: false,
+            hovered,
+        })
+    }
+
+    fn layout_actions(
+        &self,
+        cell: &NSView,
+        rows: &crate::Rows,
+        item: &crate::Item,
+        reveal: Option<Reveal>,
+        bounds: ActionBounds,
+    ) {
+        let subviews = cell.subviews();
+        let existing = (0..subviews.count())
+            .map(|i| subviews.objectAtIndex(i))
+            .find(|view| {
+                view.identifier()
+                    .is_some_and(|id| &*id == ns_string!("PeelRowActions"))
+            });
+        let (Some(reveal), Some(style)) = (reveal, rows.row_actions()) else {
+            if let Some(view) = existing {
+                view.setHidden(true);
+            }
+            return;
+        };
+        let container = existing.unwrap_or_else(|| {
+            let view = NSView::new(self.mtm());
+            view.setIdentifier(Some(ns_string!("PeelRowActions")));
+            view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+            cell.addSubview(&view);
+            view
+        });
+        container.setHidden(false);
+        let quick = if reveal.open {
+            Vec::new()
+        } else {
+            quick_actions(item)
+        };
+        let size = f64::from(style.size);
+        let top = f64::from(style.inset);
+        let (frame, widths) = if quick.is_empty() {
+            let x = bounds.width - SCROLLER_INSET - f64::from(style.inset) - 1. - size;
+            (
+                NSRect::new(
+                    NSPoint::new(x, bounds.height - top - size),
+                    NSSize::new(size, size),
+                ),
+                vec![size],
+            )
+        } else {
+            let widths: Vec<f64> = quick.iter().map(|(a, _)| f64::from(a.width)).collect();
+            let total = widths.iter().sum::<f64>()
+                + ACTION_GAP * f64::from(u8::try_from(widths.len() - 1).unwrap_or(u8::MAX));
+            (
+                NSRect::new(
+                    NSPoint::new(bounds.end - total, bounds.height - top - size),
+                    NSSize::new(total, size),
+                ),
+                widths,
+            )
+        };
+        container.setFrame(frame);
+        let buttons = container.subviews();
+        let mut x = 0.;
+        for (index, width) in widths.iter().copied().enumerate() {
+            let button = if index < buttons.count() {
+                buttons
+                    .objectAtIndex(index)
+                    .downcast::<NSButton>()
+                    .expect("row action button")
+            } else {
+                // SAFETY: The table retains the main-thread target implementing peelRowAction:.
+                let button = unsafe {
+                    NSButton::buttonWithTitle_target_action(
+                        &NSString::new(),
+                        Some(self),
+                        Some(objc2::sel!(peelRowAction:)),
+                        self.mtm(),
+                    )
+                };
+                button.setBordered(false);
+                button.setWantsLayer(true);
+                container.addSubview(&button);
+                button
+            };
+            button.setHidden(false);
+            button.setFrame(NSRect::new(NSPoint::new(x, 0.), NSSize::new(width, size)));
+            x += width + ACTION_GAP;
+            let lit = reveal.open || reveal.hovered == Some(index);
+            if let Some(layer) = button.layer() {
+                layer.setCornerRadius(f64::from(style.radius));
+                let fill = lit.then(|| style::color(style.button_fill).CGColor());
+                layer.setBackgroundColor(fill.as_deref());
+            }
+            button.setTag(isize::from_ne_bytes(item.id.to_ne_bytes()));
+            match quick.get(index) {
+                None => {
+                    button.setIdentifier(Some(ns_string!("peel-row-menu")));
+                    button.setTitle(&NSString::new());
+                    let image = style::svg(style.menu.bytes, true, style.image, 0, 0);
+                    button.setImage(image.as_deref());
+                    button.setImagePosition(NSCellImagePosition::ImageOnly);
+                    let name = NSString::from_str(style.menu.alt);
+                    button.setToolTip(Some(&name));
+                    button.setAccessibilityLabel(Some(&name));
+                    button.setContentTintColor(Some(&style::color(if lit {
+                        style.hover_ink
+                    } else {
+                        style.menu_ink
+                    })));
+                }
+                Some((action, command)) => {
+                    button.setIdentifier(Some(&NSString::from_str(action.key)));
+                    let image = style::svg(action.icon, true, style.caption.size, 0, 0);
+                    button.setImage(image.as_deref());
+                    let ink = style::color(if lit {
+                        style.hover_ink
+                    } else {
+                        style.action_ink
+                    });
+                    if action.caption {
+                        button.setImagePosition(NSCellImagePosition::ImageLeading);
+                        button.setAttributedTitle(&caption(command.label, style.caption, &ink));
+                        button.setToolTip(None);
+                    } else {
+                        button.setTitle(&NSString::new());
+                        button.setImagePosition(NSCellImagePosition::ImageOnly);
+                        button.setToolTip(Some(&NSString::from_str(command.label)));
+                    }
+                    button.setContentTintColor(Some(&ink));
+                    button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                        "{} {}",
+                        command.label, item.label
+                    ))));
+                }
+            }
+        }
+        for index in widths.len()..buttons.count() {
+            buttons.objectAtIndex(index).setHidden(true);
+        }
+    }
+}
+
+fn caption(
+    text: &str,
+    font: crate::TextStyle,
+    ink: &NSColor,
+) -> Retained<objc2_foundation::NSAttributedString> {
+    use objc2::AllocAnyThread;
+    let title = objc2_foundation::NSMutableAttributedString::initWithString(
+        objc2_foundation::NSMutableAttributedString::alloc(),
+        &NSString::from_str(text),
+    );
+    let range = objc2_foundation::NSRange::new(0, title.length());
+    // SAFETY: AppKit's attribute keys are process-lifetime constants and
+    // take a font and a color respectively.
+    unsafe {
+        title.addAttribute_value_range(NSFontAttributeName, &style::font(font), range);
+        title.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
+    }
+    title.into_super()
+}
+
+const ACTION_GAP: f64 = 2.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Reveal {
+    open: bool,
+    hovered: Option<usize>,
+}
+
+struct ActionBounds {
+    width: f64,
+    height: f64,
+    end: f64,
+}
+
+fn quick_actions(item: &crate::Item) -> Vec<(crate::RowAction, &crate::RowCommand)> {
+    let (Some(actions), Some(commands)) = (&item.actions, &item.commands) else {
+        return Vec::new();
+    };
+    actions
+        .iter()
+        .filter_map(|action| {
+            let command = commands.iter().find(|c| c.key == action.key)?;
+            Some((*action, command))
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+struct FooterLayout {
+    end: f64,
+    group: f64,
+    lead: f64,
+    text: bool,
+    mark: bool,
+}
+
+impl FooterLayout {
+    fn new(item: &crate::Item, available: f64, width: f64, lead: f64) -> Self {
+        let content = (available - 2. * LABEL_INSET).max(0.);
+        let room = content - lead - FOOTER_LEAD_GAP;
+        let limit = match item.footer_max {
+            0 => room,
+            max => room.min(f64::from(max)),
+        };
+        let image = FOOTER_MARK + FOOTER_GAP;
+        let (text, mark) = match item.footer_icon {
+            None => (true, false),
+            Some(_) if width + image <= limit => (true, true),
+            Some(_) => (false, FOOTER_MARK <= content),
+        };
+        let group = match (text, mark) {
+            (true, true) => width + image,
+            (true, false) => width,
+            (false, _) => FOOTER_MARK,
+        };
+        Self {
+            end: LABEL_INSET + content + FOOTER_TRAILING_SHIFT,
+            group,
+            lead: (content + FOOTER_TRAILING_SHIFT - group - FOOTER_LEAD_GAP).max(0.),
+            text,
+            mark,
+        }
     }
 }
 
@@ -614,6 +934,7 @@ objc2::define_class!(
         std::cell::Cell<f64>,
         std::cell::Cell<Option<crate::CardSegment>>,
         std::cell::Cell<Option<crate::SelectionStyle>>,
+        std::cell::Cell<Option<crate::Rgb>>,
     )]
     struct TableRow;
     impl TableRow {
@@ -622,6 +943,9 @@ objc2::define_class!(
             let Some(card) = self.ivars().3.get() else {
                 // SAFETY: Forwards the same rectangle to NSTableRowView's own drawing.
                 unsafe { objc2::msg_send![super(self), drawBackgroundInRect: dirty] }
+                if let Some(fill) = self.ivars().5.get().filter(|_| !self.isSelected()) {
+                    self.fill_row(fill);
+                }
                 return;
             };
             let outer = self.card_bounds();
@@ -652,6 +976,15 @@ objc2::define_class!(
                 fill_flipped(self.card_bounds(), flat.radius, crate::SquareEdges::default(), flat.fill);
                 return;
             }
+            if !self.ivars().1 {
+                self.fill_row(self.ivars().0);
+                let (rect, radius) = self.inset_selection();
+                let ring = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius - 0.5, radius - 0.5);
+                NSColor::whiteColor().colorWithAlphaComponent(0.1).setStroke();
+                ring.setLineWidth(1.);
+                ring.stroke();
+                return;
+            }
             let size = self.bounds().size;
             let bottom = if self.ivars().1 { 1. } else { 5. };
             let flipped_section_band = self.ivars().2.get();
@@ -679,6 +1012,38 @@ objc2::define_class!(
 );
 
 impl TableRow {
+    fn inset_selection(&self) -> (NSRect, f64) {
+        let size = self.bounds().size;
+        let band = self.ivars().2.get();
+        let rect = NSRect::new(
+            NSPoint::new(0.5, 0.5 + band),
+            NSSize::new(
+                (size.width - SCROLLER_INSET - 1.).max(0.),
+                (size.height - 5. - band).max(0.),
+            ),
+        );
+        (rect, 14_f64.min((rect.size.height + 1.) / 2.))
+    }
+
+    fn fill_row(&self, fill: crate::Rgb) {
+        if let Some(flat) = self.ivars().4.get() {
+            fill_flipped(
+                self.card_bounds(),
+                flat.radius,
+                crate::SquareEdges::default(),
+                fill,
+            );
+            return;
+        }
+        let (rect, radius) = self.inset_selection();
+        let outer = NSRect::new(
+            NSPoint::new(0., rect.origin.y - 0.5),
+            NSSize::new(rect.size.width + 1., rect.size.height + 1.),
+        );
+        style::color(fill).setFill();
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(outer, radius, radius).fill();
+    }
+
     fn card_bounds(&self) -> crate::Rect {
         let size = self.bounds().size;
         let band = self.ivars().2.get();
@@ -758,12 +1123,159 @@ pub(super) fn row(
         std::cell::Cell::new(f64::from(header)),
         std::cell::Cell::new(card),
         std::cell::Cell::new(flat),
+        std::cell::Cell::new(None),
     ));
     // SAFETY: TableRow inherits NSTableRowView's designated initializer.
     let view: Retained<TableRow> =
         unsafe { objc2::msg_send![super(view), initWithFrame: NSRect::default()] };
     view.setIdentifier(Some(id));
     view.into_super()
+}
+
+pub(super) fn set_hover_fill(row: &NSTableRowView, fill: Option<crate::Rgb>) {
+    if let Some(row) = row.downcast_ref::<TableRow>() {
+        if row.ivars().5.replace(fill) != fill {
+            row.setNeedsDisplay(true);
+        }
+    }
+}
+
+pub(super) fn table_of(view: &NSView) -> Option<Retained<NSTableView>> {
+    // SAFETY: AppKit keeps each superview alive while its subview is in the
+    // window, and a row button only acts while its cell is in the table.
+    let mut next = unsafe { view.superview() };
+    while let Some(view) = next {
+        match view.downcast::<NSTableView>() {
+            Ok(table) => return Some(table),
+            // SAFETY: As above, for each ancestor up to the table.
+            Err(view) => next = unsafe { view.superview() },
+        }
+    }
+    None
+}
+
+pub(super) fn track_rows(table: &NSTableView) {
+    use objc2::AllocAnyThread;
+    use NSTrackingAreaOptions as Options;
+    // SAFETY: The table owns the area and implements mouseMoved: and
+    // mouseExited:, so the owner outlives every event the area sends.
+    let area = unsafe {
+        NSTrackingArea::initWithRect_options_owner_userInfo(
+            NSTrackingArea::alloc(),
+            NSRect::default(),
+            Options::ActiveAlways
+                | Options::MouseMoved
+                | Options::MouseEnteredAndExited
+                | Options::InVisibleRect,
+            Some(table),
+            None,
+        )
+    };
+    table.addTrackingArea(&area);
+}
+
+fn action_at(table: &NSTableView, row: isize, event: &NSEvent) -> Option<usize> {
+    let cell = table.viewAtColumn_row_makeIfNecessary(0, row, false)?;
+    let subviews = cell.subviews();
+    let container = (0..subviews.count())
+        .map(|i| subviews.objectAtIndex(i))
+        .find(|view| {
+            view.identifier()
+                .is_some_and(|id| &*id == ns_string!("PeelRowActions"))
+        })
+        .filter(|view| !view.isHidden())?;
+    let point = container.convertPoint_fromView(event.locationInWindow(), None);
+    let buttons = container.subviews();
+    (0..buttons.count()).find(|&i| {
+        let button = buttons.objectAtIndex(i);
+        !button.isHidden() && container.mouse_inRect(point, button.frame())
+    })
+}
+
+impl Target {
+    pub(super) fn hover_fill(&self, rows: &crate::Rows, index: usize) -> Option<crate::Rgb> {
+        let fill = rows.row_actions()?.row_fill?;
+        let item = rows.items().get(index)?;
+        let state = self.ivars();
+        let hovered = state.hover.get().is_some_and(|(id, _)| id == item.id);
+        (hovered && state.menu_open.get().is_none()).then_some(fill)
+    }
+
+    fn refresh_row(&self, table: &NSTableView, id: u64) {
+        use objc2_foundation::NSIndexSet;
+        let rows = self.ivars().rows.borrow();
+        let Some(index) = rows.position(id) else {
+            return;
+        };
+        let Ok(row) = isize::try_from(index) else {
+            return;
+        };
+        if let Some(view) = table.rowViewAtRow_makeIfNecessary(row, false) {
+            set_hover_fill(&view, self.hover_fill(&rows, index));
+        }
+        drop(rows);
+        table.reloadDataForRowIndexes_columnIndexes(
+            &NSIndexSet::indexSetWithIndex(index),
+            &NSIndexSet::indexSetWithIndex(0),
+        );
+    }
+
+    pub(super) fn track_hover(&self, table: &NSTableView, event: Option<&NSEvent>) {
+        let next = event.and_then(|event| {
+            let rows = self.ivars().rows.borrow();
+            rows.row_actions()?;
+            let point = table.convertPoint_fromView(event.locationInWindow(), None);
+            let row = table.rowAtPoint(point);
+            let item = rows.items().get(usize::try_from(row).ok()?)?;
+            item.commands.as_ref()?;
+            Some((item.id, action_at(table, row, event)))
+        });
+        let previous = self.ivars().hover.replace(next);
+        if previous == next {
+            return;
+        }
+        let ids = [previous.map(|(id, _)| id), next.map(|(id, _)| id)];
+        for id in ids.iter().flatten() {
+            self.refresh_row(table, *id);
+        }
+    }
+
+    pub(super) fn set_menu_open(&self, table: &NSTableView, id: Option<u64>) {
+        let previous = self.ivars().menu_open.replace(id);
+        if previous == id || self.ivars().rows.borrow().row_actions().is_none() {
+            return;
+        }
+        for id in [previous, id].iter().flatten() {
+            self.refresh_row(table, *id);
+        }
+    }
+
+    pub(super) fn pop_up_row_menu(&self, table: &NSTableView, id: u64, anchor: &NSView) {
+        let Some(row) = self
+            .ivars()
+            .rows
+            .borrow()
+            .position(id)
+            .and_then(|index| isize::try_from(index).ok())
+        else {
+            return;
+        };
+        let Some(menu) = self.menu_at(row) else {
+            return;
+        };
+        self.set_menu_open(table, Some(id));
+        let below = if anchor.isFlipped() {
+            anchor.bounds().size.height + 4.
+        } else {
+            -4.
+        };
+        menu.popUpMenuPositioningItem_atLocation_inView(
+            None,
+            NSPoint::new(0., below),
+            Some(anchor),
+        );
+        self.set_menu_open(table, None);
+    }
 }
 
 struct Command {
@@ -871,5 +1383,43 @@ impl<M: crate::App> super::Host<M> {
             NSPoint::new(b.x, self.content.bounds().size.height - b.y - b.height),
             NSSize::new(b.width, b.height),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FooterLayout;
+
+    static MARK: crate::SvgIcon = crate::SvgIcon {
+        bytes: b"<svg/>",
+        alt: "Claude",
+    };
+
+    #[test]
+    fn list_footer_keeps_the_mark_and_drops_a_name_that_does_not_fit() {
+        let item = crate::Item::new(1, "Title")
+            .footer("Sonnet 4.6", Some(&MARK))
+            .footer_max(138);
+        let wide = FooterLayout::new(&item, 200., 72., 0.);
+        assert!(wide.text && wide.mark);
+        assert_eq!((wide.end, wide.group), (199., 88.));
+        let capped = FooterLayout::new(&item, 400., 130., 0.);
+        assert!(
+            !capped.text && capped.mark,
+            "past the cap only the mark stays"
+        );
+        assert_eq!(capped.group, 12.);
+        let branch = FooterLayout::new(&item, 200., 72., 120.);
+        assert!(
+            !branch.text && branch.mark,
+            "a long branch takes the name's room"
+        );
+        assert_eq!(branch.lead, 200. - 4. + 1. - 12. - 6.);
+        let plain = crate::Item::new(2, "Title").footer("Sonnet 4.6", None);
+        let narrow = FooterLayout::new(&plain, 40., 72., 0.);
+        assert!(
+            narrow.text && !narrow.mark,
+            "text without a mark always shows"
+        );
     }
 }

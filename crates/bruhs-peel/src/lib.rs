@@ -41,6 +41,8 @@ use std::collections::HashMap;
 
 const TRANSCRIPT_SIDE_PADDING: u16 = 11;
 const TRANSCRIPT_TOP_PADDING: u16 = 11;
+const MODEL_LINE_MAX: u16 = 138;
+const SETTLE_WIDTH: u16 = 76;
 
 const NOW: i64 = 4_000_000_000_000;
 
@@ -504,12 +506,35 @@ impl Sidebar {
         static PIN: std::sync::LazyLock<peel::SvgIcon> =
             std::sync::LazyLock::new(|| appearance::icon(bruhs_ui::icons::PIN, "Pinned"));
         let (folder, pin) = (&*FOLDER, &*PIN);
+        static QUICK: std::sync::LazyLock<[peel::RowAction; 2]> = std::sync::LazyLock::new(|| {
+            [
+                peel::RowAction {
+                    key: "snooze",
+                    width: 24,
+                    icon: appearance::icon(bruhs_ui::icons::CLOCK, "").bytes,
+                    caption: false,
+                },
+                peel::RowAction {
+                    key: "settle",
+                    width: SETTLE_WIDTH,
+                    icon: appearance::icon(bruhs_ui::icons::CHECK, "").bytes,
+                    caption: true,
+                },
+            ]
+        });
+        let quick: std::sync::Arc<[peel::RowAction]> = std::sync::Arc::new(*QUICK);
         let mut menus = shelf::Menus::default();
         let current = self.current.as_str();
         self.rows = Rows::new(ordered.iter().map(|id| {
             let t = &self.threads[id];
             let open = id == current;
-            let model = open.then(|| t.reply.answer_model(&t.model.id)).flatten();
+            let model = open
+                .then(|| {
+                    t.reply
+                        .answer_model(&t.model.id)
+                        .or_else(|| t.reply.branch().map(|_| t.model.id.as_str()))
+                })
+                .flatten();
             let footer = model.map(|id| {
                 let label = bruhs_models::agent::model_label(id);
                 let compact = label.strip_prefix("Claude ").unwrap_or(&label).to_owned();
@@ -526,6 +551,11 @@ impl Sidebar {
                 )
                 .detail_icons(folder, t.shelf.pinned.then_some(pin))
                 .context_menu(menus.for_thread(self, id))
+                .actions(if self.quick_actions(id) {
+                    quick.clone()
+                } else {
+                    std::sync::Arc::from([])
+                })
                 .trailing(
                     if self.live.as_ref().is_some_and(|live| live.waiting(t.key)) {
                         "Review".to_owned()
@@ -540,11 +570,25 @@ impl Sidebar {
                     },
                 );
             match footer {
-                Some((text, mark)) => item.footer(text, Some(mark)),
+                Some((text, mark)) => item
+                    .footer(text, Some(mark))
+                    .footer_lead(t.reply.branch().unwrap_or_default())
+                    .footer_max(MODEL_LINE_MAX),
                 None => item,
             }
         }))
-        .expect("each thread belongs to exactly one shelf");
+        .expect("each thread belongs to exactly one shelf")
+        .with_actions(appearance::thread_actions());
+    }
+
+    fn quick_actions(&self, id: &str) -> bool {
+        let t = &self.threads[id];
+        let idle = !self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.waiting(t.key) || live.working(t.key));
+        idle && (t.reply.branch().is_some() || t.reply.answer_model("").is_some())
+            && self.groups.active.iter().any(|active| active == id)
     }
 
     fn order(&self) -> Vec<&str> {
@@ -705,6 +749,7 @@ impl Sidebar {
             .gap(0)
         } else if let Some((key, value)) = &self.rename {
             let colors = appearance::prose().palette;
+            let fill = appearance::overlay(appearance::sidebar(), Rgb(255, 255, 255), 5);
             let edit = input("rename", "Thread title", value, Action::EditTitle)
                 .row_title("threads", *key)
                 .on_cancel(Action::CancelRename)
@@ -720,10 +765,11 @@ impl Sidebar {
                         size: tokens::APP_INPUT_TEXT_SIZE,
                         ..appearance::theme().body
                     },
-                    fill: Some(appearance::overlay(
-                        appearance::sidebar(),
-                        Rgb(255, 255, 255),
-                        5,
+                    fill: Some(fill),
+                    selection: Some(appearance::overlay(
+                        fill,
+                        Rgb::from_hex(colors.accent[4]),
+                        24,
                     )),
                     border: Some(Rgb::from_hex(colors.accent[3])),
                     radius: 8,
@@ -1251,6 +1297,7 @@ impl App for Sidebar {
             fill: Some(surface),
             placeholder: Some(composer.placeholder),
             caret: Some(composer.caret),
+            selection: Some(composer.selection),
             text: TextStyle {
                 foreground: Some(composer.value),
                 font: appearance::prose().code,
@@ -2264,6 +2311,71 @@ mod tests {
         );
         let left = row(&ui, "a");
         assert!(!left.emphasized && left.footer.is_none());
+    }
+
+    #[test]
+    fn sidebar_open_thread_shows_its_branch_before_the_model() {
+        let snapshot = serde_json::json!({
+            "current_model": "claude-sonnet-4-6",
+            "threads": [
+                {"id":"a","title":"Asked","project_name":"","model_id":"claude-sonnet-4-6","updated_at_ms":4102444800000_u64,"branch":"peel/sidebar","messages":[
+                    {"role":"user","content":"Hi"},
+                    {"role":"assistant","content":"Hello","model":"claude-sonnet-4-6"}
+                ]},
+                {"id":"b","title":"Fresh","project_name":"","model_id":"claude-opus-4-1","updated_at_ms":4102444700000_u64,"branch":"main","messages":[]},
+                {"id":"c","title":"Blank","project_name":"","updated_at_ms":4102444600000_u64,"branch":" ","messages":[]}
+            ],
+            "active_thread_id": "a"
+        });
+        let model =
+            snapshot::decode(&serde_json::to_vec(&snapshot).unwrap(), EpochMs::now()).unwrap();
+        let mut ui = Session::new(model, 1280., 640.);
+        let row = |ui: &Session<Sidebar>, id: &str| {
+            let rows = &ui.model().rows;
+            let key = ui.model().threads[id].key;
+            rows.items()[rows.position(key).unwrap()].clone()
+        };
+        let open = row(&ui, "a");
+        assert_eq!(open.footer_lead.as_deref(), Some("peel/sidebar"));
+        assert_eq!(open.footer_max, MODEL_LINE_MAX);
+        assert_eq!(
+            open.secondary_text().as_deref(),
+            Some("No project, peel/sidebar, Claude, Sonnet 4.6")
+        );
+        assert!(row(&ui, "b").footer.is_none() && row(&ui, "b").footer_lead.is_none());
+        let key = ui.model().threads["b"].key;
+        ui.dispatch(Action::Open(key));
+        let fresh = row(&ui, "b");
+        assert_eq!(fresh.footer_lead.as_deref(), Some("main"));
+        assert!(
+            fresh.footer.is_some(),
+            "a branch shows the model line before any reply"
+        );
+        let key = ui.model().threads["c"].key;
+        ui.dispatch(Action::Open(key));
+        assert!(
+            row(&ui, "c").footer.is_none(),
+            "a blank branch is no branch"
+        );
+        let quick = |ui: &Session<Sidebar>, id: &str| {
+            row(ui, id)
+                .actions
+                .map(|actions| actions.iter().map(|a| a.key).collect::<Vec<_>>())
+        };
+        assert_eq!(quick(&ui, "a"), Some(vec!["snooze", "settle"]));
+        assert_eq!(quick(&ui, "b"), Some(vec!["snooze", "settle"]));
+        assert_eq!(
+            quick(&ui, "c"),
+            None,
+            "a thread without work keeps its menu"
+        );
+        let key = ui.model().threads["a"].key;
+        ui.dispatch(Action::Shelf(key, shelf::Change::Pin));
+        assert_eq!(
+            quick(&ui, "a"),
+            None,
+            "only active threads offer quick actions"
+        );
     }
 
     #[test]

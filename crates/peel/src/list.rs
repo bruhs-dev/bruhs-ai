@@ -45,9 +45,15 @@ pub struct Item {
     /// A short line below the detail, aligned with the trailing note.
     pub footer: Option<Arc<str>>,
     pub footer_icon: Option<&'static SvgIcon>,
+    /// Text at the leading edge of the footer line, such as a branch.
+    pub footer_lead: Option<Arc<str>>,
+    /// The widest the footer's image and text may grow, in points. Zero
+    /// leaves it unbounded.
+    pub footer_max: u16,
     /// Draw the title in the theme's heading ink where supported.
     pub emphasized: bool,
     pub commands: Option<Arc<[RowCommand]>>,
+    pub actions: Option<Arc<[RowAction]>>,
 }
 
 impl Item {
@@ -67,8 +73,11 @@ impl Item {
             badge: None,
             footer: None,
             footer_icon: None,
+            footer_lead: None,
+            footer_max: 0,
             emphasized: false,
             commands: None,
+            actions: None,
         }
     }
 
@@ -107,6 +116,15 @@ impl Item {
         self
     }
 
+    /// Quick commands the row reveals in place of its menu button while
+    /// the pointer rests on it, on lists with [`Rows::with_actions`].
+    /// Commands missing from the context menu are skipped.
+    pub fn actions(mut self, actions: impl Into<Arc<[RowAction]>>) -> Self {
+        let actions = actions.into();
+        self.actions = (!actions.is_empty()).then_some(actions);
+        self
+    }
+
     /// Additional context displayed below the primary label where supported.
     pub fn detail(mut self, text: impl Into<Arc<str>>) -> Self {
         self.detail = Some(text.into());
@@ -130,6 +148,22 @@ impl Item {
         self
     }
 
+    /// Add text at the leading edge of the footer line, such as the branch
+    /// a thread works on. AppKit truncates it before the trailing footer.
+    /// Other hosts read it before the footer.
+    pub fn footer_lead(mut self, text: impl Into<Arc<str>>) -> Self {
+        self.footer_lead = Some(text.into()).filter(|text| !text.is_empty());
+        self
+    }
+
+    /// Bound the footer's image and text to `points`. AppKit keeps the
+    /// image and drops the text when both would grow past it or no longer
+    /// fit beside the leading footer text.
+    pub fn footer_max(mut self, points: u16) -> Self {
+        self.footer_max = points;
+        self
+    }
+
     /// Mark the open or unread item. AppKit draws its title in the heading ink.
     pub fn emphasized(mut self, value: bool) -> Self {
         self.emphasized = value;
@@ -142,8 +176,9 @@ impl Item {
         };
         let alt = self.footer_icon.map_or("", |icon| icon.alt);
         let detail = self.detail_text();
+        let lead = self.footer_lead.as_deref().unwrap_or("");
         Some(
-            [detail.as_deref().unwrap_or(""), alt, footer]
+            [detail.as_deref().unwrap_or(""), lead, alt, footer]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
@@ -241,6 +276,56 @@ pub struct RowButton {
     pub icon: Option<&'static [u8]>,
 }
 
+/// A quick command shown on a hovered row. It names a context menu
+/// command, whose label is its accessible name and, with `caption`, its
+/// visible title beside the image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowAction {
+    pub key: crate::Key,
+    pub width: u16,
+    pub icon: &'static [u8],
+    pub caption: bool,
+}
+
+/// How rows reveal their actions while the pointer rests on them, or while
+/// their menu is open. A row shows its quick actions or else a button that
+/// opens its context menu, over its trailing note and badge. AppKit draws
+/// them; other hosts keep the context menu and its keyboard shortcut.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RowActions {
+    /// The menu button's image. Its alternative text names the button.
+    pub menu: &'static SvgIcon,
+    /// Side of the menu button and height of quick actions, in points.
+    pub size: u16,
+    /// Side of the menu button's image. Quick action images match the
+    /// caption's point size.
+    pub image: u16,
+    pub radius: u16,
+    /// Distance of the buttons from the row's top and trailing edges.
+    pub inset: u16,
+    /// Fill behind a hovered row that is not selected.
+    pub row_fill: Option<crate::Rgb>,
+    /// Fill behind a hovered button and an open menu button.
+    pub button_fill: crate::Rgb,
+    /// Ink of the menu button's image.
+    pub menu_ink: crate::Rgb,
+    /// Ink of quick actions.
+    pub action_ink: crate::Rgb,
+    /// Ink of a hovered button and an open menu button.
+    pub hover_ink: crate::Rgb,
+    pub caption: crate::TextStyle,
+}
+
+impl std::fmt::Debug for RowActions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RowActions")
+            .field("menu", &self.menu)
+            .field("size", &self.size)
+            .field("inset", &self.inset)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Default)]
 struct Data {
     buttons: Box<[RowButton]>,
@@ -267,6 +352,7 @@ pub struct Rows {
     pub(crate) check_style: Option<CheckStyle>,
     leading: u16,
     menu_mark: Option<(u16, u16)>,
+    actions: Option<Arc<RowActions>>,
 }
 
 type Layout = dyn Fn(&Item, crate::Theme) -> crate::View<()> + Send + Sync;
@@ -376,7 +462,18 @@ impl Rows {
             check_style: None,
             leading: 0,
             menu_mark: None,
+            actions: None,
         })
+    }
+
+    /// Reveal row actions on hover with this style. See [`RowActions`].
+    pub fn with_actions(mut self, style: RowActions) -> Self {
+        self.actions = Some(Arc::new(style));
+        self
+    }
+
+    pub fn row_actions(&self) -> Option<RowActions> {
+        self.actions.as_deref().copied()
     }
 
     pub(crate) fn inherit_checks(
@@ -724,6 +821,7 @@ impl Rows {
             && self.check_style == other.check_style
             && self.leading == other.leading
             && self.menu_mark == other.menu_mark
+            && self.actions == other.actions
             && match (&self.cells, &other.cells) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -778,6 +876,7 @@ impl Rows {
         rows.check_style = self.check_style;
         rows.leading = self.leading;
         rows.menu_mark = self.menu_mark;
+        rows.actions = self.actions.clone();
         rows.cells = self.cells.as_ref().map(|cells| match &cells.measure {
             Some(heights) => Arc::new(Cells {
                 height: cells.height,
@@ -813,6 +912,7 @@ impl Rows {
         rows.check_style = self.check_style;
         rows.leading = self.leading;
         rows.menu_mark = self.menu_mark;
+        rows.actions = self.actions.clone();
         rows.cells = self.cells.as_ref().map(|cells| {
             if let Some(heights) = &cells.measure {
                 Arc::new(Cells {
@@ -1259,6 +1359,14 @@ fn list_footer_follows_the_detail_in_text() {
             .footer("Sonnet", None)
             .display_text("\n"),
         "Title\nSonnet"
+    );
+    assert_eq!(
+        row.clone()
+            .footer("Sonnet 4.6", Some(&MARK))
+            .footer_lead("main")
+            .footer_max(138)
+            .display_text("\n"),
+        "Title\nProject, main, Claude, Sonnet 4.6"
     );
     let empty = row.footer("", Some(&MARK));
     assert!(empty.footer.is_none() && empty.footer_icon.is_none());

@@ -12,6 +12,9 @@ pub struct FieldColors {
     pub action: Rgb,
     pub placeholder: Rgb,
     pub caret: Rgb,
+    /// Selected text: persimmon-500 over the fill, as the desktop's
+    /// `selection` token (24% dark, 18% light).
+    pub selection: Rgb,
 }
 
 impl FieldColors {
@@ -45,6 +48,14 @@ impl FieldColors {
                 4.5,
             ),
             caret: readable(Rgb::from_hex(palette.accent[3]), 3.),
+            selection: overlay(
+                fill,
+                Rgb::from_hex(palette.accent[4]),
+                match mode {
+                    ThemeMode::Dark => 24,
+                    ThemeMode::Light => 18,
+                },
+            ),
         }
     }
 
@@ -57,6 +68,7 @@ impl FieldColors {
             },
             placeholder: Some(self.placeholder),
             caret: Some(self.caret),
+            selection: Some(self.selection),
             fill: Some(self.fill),
             border: Some(self.border),
             radius: 8,

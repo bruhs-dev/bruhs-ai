@@ -111,6 +111,9 @@ pub struct ControlStyle {
     pub placeholder: Option<Rgb>,
     /// Insertion point in an editable control.
     pub caret: Option<Rgb>,
+    /// Background of selected text in an editable control. AppKit draws it
+    /// whether or not the window is key and keeps the text's own ink.
+    pub selection: Option<Rgb>,
     /// A one-point outline on UIKit and on AppKit editors.
     pub border: Option<Rgb>,
     pub radius: u16,

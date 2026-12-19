@@ -179,6 +179,7 @@ struct Surface {
     text: Option<TextStyle>,
     fill: Option<crate::Rgb>,
     caret: Option<crate::Rgb>,
+    selection: Option<crate::Rgb>,
     placeholder: Option<crate::Rgb>,
     padding: Option<(u16, u16)>,
     radius: u16,
@@ -255,6 +256,7 @@ impl Editor {
             text: style.map(|s| s.text),
             fill: style.and_then(|s| s.fill).or(self.default_fill),
             caret: style.and_then(|s| s.caret),
+            selection: style.and_then(|s| s.selection),
             placeholder: style.and_then(|s| s.placeholder).or(self.default_hint),
             padding,
             radius,
@@ -290,6 +292,11 @@ impl Editor {
                 .map(style::color)
                 .or_else(|| self.view.textColor());
             self.view.setInsertionPointColor(caret.as_deref());
+        }
+        if previous.selection != next.selection || previous.text != next.text {
+            if let (Some(fill), Some(ink)) = (next.selection, self.view.textColor()) {
+                style::select_with(&self.view, fill, &ink);
+            }
         }
         if previous.placeholder != next.placeholder {
             let ink = next

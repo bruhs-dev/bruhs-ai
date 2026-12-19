@@ -274,6 +274,26 @@ pub(crate) fn field_style(multiline: bool, background: Option<Rgb>) -> peel::Con
         .style(prose().body, multiline)
 }
 
+pub(crate) fn thread_actions() -> peel::RowActions {
+    static MENU: std::sync::LazyLock<peel::SvgIcon> =
+        std::sync::LazyLock::new(|| icon(bruhs_ui::icons::ELLIPSIS, "Thread actions"));
+    let text = prose().palette.text;
+    let hover = overlay(sidebar(), Rgb::from_hex(text[0]), 10);
+    peel::RowActions {
+        menu: &MENU,
+        size: 24,
+        image: 16,
+        radius: 4,
+        inset: 8,
+        row_fill: Some(hover),
+        button_fill: hover,
+        menu_ink: Rgb::from_hex(text[4]),
+        action_ink: Rgb::from_hex(text[3]),
+        hover_ink: Rgb::from_hex(text[0]),
+        caption: theme().secondary,
+    }
+}
+
 pub(crate) fn sidebar_search() -> (peel::ControlStyle, Rgb) {
     let colors = CURRENT.get();
     let base = sidebar();
