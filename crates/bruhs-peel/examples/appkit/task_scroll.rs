@@ -1,8 +1,8 @@
 use super::mac::{control, enter, press, schedule_driver, send_key};
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSEventModifierFlags as Mod, NSScrollView, NSTextField, NSTextInputClient, NSTextView, NSView,
-    NSWindow,
+    NSAccessibility, NSEventModifierFlags as Mod, NSScrollView, NSTextField, NSTextInputClient,
+    NSTextView, NSView, NSWindow,
 };
 use objc2_foundation::{NSRange, NSRect, NSSize, NSString};
 
@@ -45,6 +45,25 @@ pub(super) fn check(window: &NSWindow, folder: Option<&std::path::Path>, tab: bo
         }
     };
     let (scroll, page) = area(window);
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*scroll).map(|label| label.to_string()),
+        Some("Task details".to_owned())
+    );
+    let content = window.contentView().expect("content view");
+    let order: Vec<String> = NSAccessibility::accessibilityChildren(&*content)
+        .expect("content children")
+        .to_vec()
+        .into_iter()
+        .filter_map(|child| {
+            let view = child.downcast::<NSView>().ok()?;
+            NSAccessibility::accessibilityIdentifier(&*view).map(|id| id.to_string())
+        })
+        .collect();
+    let at = |key: &str| order.iter().position(|id| id == key);
+    assert!(
+        at("task-list") < at(SCROLL) && at(SCROLL).is_some(),
+        "VoiceOver reaches the task list before its detail panel: {order:?}"
+    );
     let tall = scroll.frame().size.height;
     assert_eq!(
         page.frame().size.height,

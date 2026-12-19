@@ -206,6 +206,13 @@ struct Surface {
     fills: RefCell<Vec<crate::Background>>,
     dialog: std::cell::Cell<Option<crate::Rect>>,
     backdrop: std::cell::Cell<Option<(crate::Rgb, u8)>>,
+    reading: RefCell<Reading>,
+}
+
+#[derive(Default)]
+struct Reading {
+    order: Vec<Key>,
+    areas: Vec<Key>,
 }
 
 define_class!(
@@ -337,6 +344,13 @@ define_class!(
             // SAFETY: The event was supplied to this view by AppKit.
             unsafe {let _: ()=msg_send![super(self),mouseDown:event];}
         }
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<NSArray>> {
+            // SAFETY: NSView supplies its accessible subviews on the main thread.
+            let children: Option<Retained<NSArray>> = unsafe { msg_send![super(self), accessibilityChildren] };
+            in_reading_order(&self.ivars().reading.borrow(), children)
+        }
+
         #[unsafe(method(drawRect:))]
         fn draw(&self, dirty: NSRect) {
             if let Some((color, alpha)) = self.ivars().backdrop.get() {
@@ -350,6 +364,40 @@ define_class!(
         }
     }
 );
+
+fn in_reading_order(
+    reading: &Reading,
+    children: Option<Retained<NSArray>>,
+) -> Option<Retained<NSArray>> {
+    let children = children?;
+    if reading.areas.is_empty() {
+        return Some(children);
+    }
+    let id = |child: &objc2::runtime::AnyObject| {
+        let view = child.downcast_ref::<NSView>()?;
+        NSAccessibility::accessibilityIdentifier(view).map(|id| id.to_string())
+    };
+    let rank = |child: &objc2::runtime::AnyObject| {
+        let id = id(child)?;
+        reading.order.iter().position(|key| *key == id)
+    };
+    let (areas, mut ordered): (Vec<_>, Vec<_>) = children.to_vec().into_iter().partition(|child| {
+        child.downcast_ref::<NSScrollView>().is_some()
+            && id(child).is_some_and(|id| reading.areas.iter().any(|key| *key == id))
+    });
+    for area in areas {
+        let Some(place) = rank(&area) else {
+            ordered.push(area);
+            continue;
+        };
+        let at = ordered
+            .iter()
+            .position(|child| rank(child).is_some_and(|rank| rank > place))
+            .unwrap_or(ordered.len());
+        ordered.insert(at, area);
+    }
+    Some(NSArray::from_retained_slice(&ordered))
+}
 
 define_class!(
     // SAFETY: The key is immutable and AppKit delivers keyDown: on the main thread.
@@ -2346,10 +2394,29 @@ impl<M: App> Host<M> {
         let height = self.content.bounds().size.height;
         for area in areas {
             let view = self.areas.entry(area.key).or_insert_with(|| {
-                area::Area::new(self.window.mtm(), area.key, &self.content, self.scrollbars)
+                area::Area::new(
+                    self.window.mtm(),
+                    area.key,
+                    area.label,
+                    &self.content,
+                    self.scrollbars,
+                )
             });
             view.sync(area, height);
         }
+        let mut reading = Reading::default();
+        if !areas.is_empty() {
+            for node in self.ui.nodes() {
+                if let Some(area) = node.scroll.filter(|area| !reading.areas.contains(area)) {
+                    reading.areas.push(area);
+                    reading.order.push(area);
+                }
+                if node.scroll.is_none() {
+                    reading.order.push(node.key);
+                }
+            }
+        }
+        self.content.ivars().reading.replace(reading);
     }
 
     fn report_scroll_offsets(&mut self) {

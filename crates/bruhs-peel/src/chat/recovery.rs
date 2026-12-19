@@ -46,6 +46,8 @@ struct Workspace {
     thread_origins: BTreeMap<String, Origin>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     hidden_inline_thread_details: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    task_linked: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     right_panel_width: Option<f64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -205,6 +207,7 @@ impl Workspace {
             threads,
             thread_origins,
             hidden_inline_thread_details: sidebar.layout.hidden.clone(),
+            task_linked: sidebar.task_linked.clone(),
             right_panel_width: sidebar.panel.preferred_width,
             diff_viewed: sidebar.panel.viewed.clone(),
             diff_collapsed: sidebar.panel.collapsed,
@@ -410,6 +413,7 @@ impl Workspace {
         sidebar.models.favorites = self.favorite_models;
         sidebar.compact_detail = true;
         sidebar.layout.hidden = self.hidden_inline_thread_details;
+        sidebar.task_linked = self.task_linked;
         for t in self.threads {
             let thread = sidebar.threads.get_mut(&t.id).expect("validated thread");
             thread.shelf.settled_at_ms = t.settled_at_ms;
@@ -1565,6 +1569,41 @@ mod tests {
         assert!(ui.model().groups.snoozed.is_empty());
         assert_eq!(ui.model().threads[&first].draft, "background 🍊");
         assert_eq!(ui.model().threads[&active].draft, "still typing");
+    }
+
+    #[test]
+    fn undoing_a_discarded_draft_from_another_thread_survives_a_restart() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let mut ui = window(dir.path()).unwrap();
+        let first = ui.model().current.clone();
+        assert!(ui.input("draft", Input::Edit("keep me 🍊".into())));
+        assert!(ui.input("threads", Input::ContextMenu(0, "discard")));
+        assert!(ui.input("new", Input::Activate));
+        assert_ne!(ui.model().current, first);
+        let flush = |ui: &mut Session<Sidebar>| {
+            for _ in 0..8 {
+                let jobs: Vec<_> = ui
+                    .take_requests()
+                    .into_iter()
+                    .filter(|job| job.delay().is_none_or(|delay| delay.as_secs() < 1))
+                    .collect();
+                if jobs.is_empty() {
+                    return;
+                }
+                for job in jobs {
+                    if let Some(done) = job.run() {
+                        ui.complete(done);
+                    }
+                }
+            }
+        };
+        flush(&mut ui);
+        assert!(ui.input("undo-shelf", Input::Activate));
+
+        assert_eq!(ui.model().threads[&first].draft, "keep me 🍊");
+        drop(ui);
+        let ui = window(dir.path()).unwrap();
+        assert_eq!(ui.model().threads[&first].draft, "keep me 🍊");
     }
 
     #[test]

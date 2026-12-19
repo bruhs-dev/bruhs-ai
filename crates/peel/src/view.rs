@@ -421,6 +421,7 @@ pub struct ScrollArea {
     pub key: Key,
     pub viewport: Rect,
     pub content_height: f64,
+    pub label: &'static str,
 }
 
 /// A flat fill behind a layout subtree. Backgrounds follow the same
@@ -520,7 +521,7 @@ pub struct RowTransfer<A> {
 /// A layout tree. Rows and columns share remaining space between flexible children.
 pub struct View<A> {
     kind: Kind<A>,
-    scroll: Option<(Key, f64)>,
+    scroll: Option<(Key, f64, &'static str)>,
     width: Option<f64>,
     height: Option<f64>,
     flex_basis: u16,
@@ -1491,14 +1492,23 @@ impl<A> View<A> {
     /// viewport by key. Flat backends and nested areas use normal stack
     /// sizing.
     pub fn scroll_y(mut self, key: Key, content_height: u16) -> Self {
-        self.scroll = Some((key, content_height.into()));
+        self.scroll = Some((key, content_height.into(), ""));
         self
     }
 
     /// Scroll vertically like `scroll_y`, keeping this view's natural
     /// height as the content height.
     pub fn scroll_y_fit(mut self, key: Key) -> Self {
-        self.scroll = Some((key, self.natural_height()));
+        self.scroll = Some((key, self.natural_height(), ""));
+        self
+    }
+
+    /// Name a scroll area for assistive technologies. Has no effect on a
+    /// view that does not scroll.
+    pub fn scroll_label(mut self, label: &'static str) -> Self {
+        if let Some((_, _, name)) = &mut self.scroll {
+            *name = label;
+        }
         self
     }
 
@@ -1543,7 +1553,7 @@ impl<A> View<A> {
     ) {
         let mut bounds = bounds;
         let mut scroll = parent.scroll;
-        if let (Some((key, height)), Some(areas), None) =
+        if let (Some((key, height, label)), Some(areas), None) =
             (self.scroll, areas.as_deref_mut(), scroll)
         {
             assert!(
@@ -1555,6 +1565,7 @@ impl<A> View<A> {
                 key,
                 viewport: bounds,
                 content_height,
+                label,
             });
             scroll = Some(key);
             bounds = Rect {

@@ -36,6 +36,7 @@ impl Area {
     pub(super) fn new(
         mtm: MainThreadMarker,
         key: Key,
+        label: &str,
         parent: &NSView,
         style: Option<ScrollbarStyle>,
     ) -> Self {
@@ -50,6 +51,9 @@ impl Area {
         scroll.setAutohidesScrollers(true);
         scroll.setDocumentView(Some(&page));
         scroll.setAccessibilityIdentifier(Some(&NSString::from_str(key)));
+        if !label.is_empty() {
+            scroll.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        }
         if let Some(style) = style {
             scrollbar::install(&scroll, style, false);
         }

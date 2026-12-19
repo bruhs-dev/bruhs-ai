@@ -517,7 +517,8 @@ impl Board {
             column(body)
                 .gap(SECTION_GAP)
                 .padding_xy(PAD - TEXT_INSET, PAD)
-                .scroll_y_fit(SCROLL),
+                .scroll_y_fit(SCROLL)
+                .scroll_label("Task details"),
             line(tones.ring),
             column([delete]).padding_xy(PAD, 12).height(52),
         ])

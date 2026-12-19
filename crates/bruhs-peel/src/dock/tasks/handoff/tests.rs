@@ -349,7 +349,12 @@ fn panels_that_cannot_scroll_drop_the_handoff_before_planning() {
     let section = 120.;
     let short = panel::fit(false, true, panel::DOCKED_HEIGHT + section - 1., section);
     assert!(short.docked && !short.handoff && !short.inline_planning);
-    let tall = panel::fit(false, true, panel::INLINE_PLANNING_HEIGHT + section, section);
+    let tall = panel::fit(
+        false,
+        true,
+        panel::INLINE_PLANNING_HEIGHT + section,
+        section,
+    );
     assert!(tall.docked && tall.handoff && tall.inline_planning);
     let between = panel::fit(false, true, panel::INLINE_PLANNING_HEIGHT, section);
     assert!(between.handoff && !between.inline_planning);
@@ -374,5 +379,8 @@ fn the_handoff_keeps_its_place_while_its_task_stays_selected() {
     assert!(ui.node("task-agent-run").is_some());
     assert_eq!(fit(&ui), measured, "an error line keeps the measured room");
     ui.resize(1280., 1000.);
-    assert!(fit(&ui) > measured, "a new height measures the longer section");
+    assert!(
+        fit(&ui) > measured,
+        "a new height measures the longer section"
+    );
 }

@@ -87,6 +87,7 @@ struct ThreadMenu {
     snoozed: bool,
     draft: bool,
     removable: bool,
+    task_linked: bool,
 }
 
 impl ThreadMenu {
@@ -135,7 +136,9 @@ impl ThreadMenu {
                 "archive",
                 ThreadMenuEntry::Archive { enabled: true },
             ));
-            commands.push(command("delete-thread", ThreadMenuEntry::Delete));
+            if !self.task_linked {
+                commands.push(command("delete-thread", ThreadMenuEntry::Delete));
+            }
         }
         commands.into()
     }
@@ -155,6 +158,7 @@ impl Menus {
             snoozed,
             draft: id == sidebar.current && !thread.draft.is_empty(),
             removable: sidebar.can_archive(thread.key),
+            task_linked: sidebar.task_linked.contains(id),
         };
         self.0
             .entry(menu)

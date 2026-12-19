@@ -1661,6 +1661,43 @@ mod tests {
     }
 
     #[test]
+    fn threads_linked_to_scheduled_tasks_offer_no_delete() {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let source = dir.path().join("original");
+        let copy = dir.path().join("copy");
+        let original = json!({"idle_settle_days":0,"active_thread_id":"a","threads":[
+            {"id":"a","title":"Free","project_name":"","messages":[]},
+            {"id":"b","title":"Linked","project_name":"","messages":[{"role":"user","content":"Hi"}]}
+        ],"desktop_task_links":{"b":{"task-1":"Daily standup"},"gone":{"task-2":"Old"}}})
+        .to_string();
+        fs::write(&source, &original).unwrap();
+        let mut ui = Session::new(create_copy(&source, &copy).unwrap(), 1280., 900.);
+        let linked = ui.model().threads["b"].key;
+        let free = ui.model().threads["a"].key;
+        let commands = |ui: &Session<Sidebar>, key| -> Vec<&'static str> {
+            let peel::Control::List { rows, .. } = &ui.node("threads").unwrap().control else {
+                panic!("thread list");
+            };
+            rows.items()[rows.position(key).unwrap()]
+                .commands
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|c| c.key)
+                .collect()
+        };
+        assert!(commands(&ui, free).contains(&"delete-thread"));
+        assert!(!commands(&ui, linked).contains(&"delete-thread"));
+        assert!(commands(&ui, linked).contains(&"archive"));
+        assert!(!ui.input("threads", Input::ContextMenu(linked, "delete-thread")));
+        assert!(ui.dialog_bounds().is_none());
+        assert_eq!(ui.model().order().len(), 2);
+        assert!(ui.take_requests().is_empty());
+        drop(ui);
+        assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    }
+
+    #[test]
     fn archived_filter_delete_is_confirmed_and_never_overwrites_a_foreign_edit() {
         let dir = bruhs_os::temp::tempdir().unwrap();
         let source = dir.path().join("original");

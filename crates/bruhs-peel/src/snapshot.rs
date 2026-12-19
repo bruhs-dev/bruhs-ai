@@ -54,6 +54,8 @@ struct Workspace {
     dictation_prefs: Option<serde_json::Value>,
     #[serde(default)]
     hidden_inline_thread_details: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    desktop_task_links: HashMap<String, serde::de::IgnoredAny>,
     current_model: Option<String>,
     active_thread_id: Option<String>,
     permission_mode: Option<String>,
@@ -827,6 +829,7 @@ pub(super) fn decode_with_metadata(
         dictation_prefs,
         health_interval,
         hidden_inline_thread_details,
+        desktop_task_links,
         current_model,
         active_thread_id,
         permission_mode,
@@ -1000,6 +1003,10 @@ pub(super) fn decode_with_metadata(
     }
     sidebar.layout.hidden = hidden_inline_thread_details
         .into_iter()
+        .filter(|id| sidebar.threads.contains_key(id))
+        .collect();
+    sidebar.task_linked = desktop_task_links
+        .into_keys()
         .filter(|id| sidebar.threads.contains_key(id))
         .collect();
     sidebar

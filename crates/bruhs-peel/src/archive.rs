@@ -269,7 +269,11 @@ impl Sidebar {
                 return;
             }
             Event::AskRemove(key) => {
-                if !self.dock.open() && self.can_archive(key) && self.rows.position(key).is_some() {
+                if !self.dock.open()
+                    && self.can_archive(key)
+                    && self.rows.position(key).is_some()
+                    && !self.task_linked.contains(self.id(key))
+                {
                     self.archive.removing = Some(key);
                     cx.focus(REMOVE_CANCEL);
                 }
