@@ -61,7 +61,7 @@ pub fn run(directory: std::path::PathBuf, state: String) -> std::io::Result<()> 
             let window = test_window();
             let editor: objc2::rc::Retained<NSTextView> = draft(&window);
             assert!(window.makeFirstResponder(Some(&editor)));
-            // SAFETY: Insert into the empty fixture composer.
+            // SAFETY: The editor is a live NSTextView on the main thread and (0, 0) is a valid range in its empty storage.
             unsafe {
                 editor.insertText_replacementRange(
                     &NSString::from_str("Check the fixture and report back"),

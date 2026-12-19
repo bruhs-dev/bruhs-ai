@@ -1,5 +1,5 @@
 use super::*;
-use bruhs_models::agent::PermissionMode;
+use bruhs_models::agent::{AgentProvider, PermissionMode};
 
 fn finish(log: &Log, index: usize, ui: &mut Session<impl App>) {
     log.borrow()[index].borrow_mut().send(Event::Done);
@@ -122,6 +122,19 @@ fn escape_in_the_draft_cancels_a_queued_edit() {
 }
 
 #[test]
+fn stop_stays_beside_save_while_a_queued_message_is_edited() {
+    let (mut ui, log) = window();
+    send(&mut ui, "active");
+    send(&mut ui, "queued");
+    let id = queued(&ui)[0].0;
+    assert!(ui.input("queued", Input::Open(id)));
+    assert_eq!(ui.node("send").unwrap().control.name(), "Save");
+    assert!(ui.node("stop").is_some(), "the running turn can still stop");
+    assert!(ui.input("stop", Input::Activate));
+    assert!(log.borrow()[0].borrow().dropped);
+}
+
+#[test]
 fn option_up_at_the_start_edits_the_newest_queued_message() {
     let alt_up = peel::Shortcut {
         primary: false,
@@ -180,7 +193,14 @@ fn settings(ui: &Session<impl App>) -> Vec<(u64, String, bool)> {
     };
     rows.items()
         .iter()
-        .filter(|item| matches!(item.detail.as_deref(), Some("Mode" | "Access")))
+        .filter(|item| {
+            item.detail.as_deref() == Some("Mode")
+                || crate::model_picker::Choice::all().any(|choice| {
+                    matches!(choice, crate::model_picker::Choice::Mode(mode)
+                        if Some(mode.description(Some(AgentProvider::Codex))) == item.detail.as_deref()
+                            && *item.label == *mode.label())
+                })
+        })
         .map(|item| {
             (
                 item.id,
@@ -330,7 +350,10 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
         _ => panic!("{key} is a label"),
     };
     assert_eq!(text(&ui, "queue-editing"), "Editing queued message");
-    assert_eq!(text(&ui, "queue-editing-hint"), "Enter to save  Esc to cancel");
+    assert_eq!(
+        text(&ui, "queue-editing-hint"),
+        "Enter to save  Esc to cancel"
+    );
     for (key, spoken) in [
         ("queue-earlier", "Move queued message earlier"),
         ("queue-later", "Move queued message later"),
@@ -353,8 +376,8 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
     assert!(!enabled(&ui, "queue-later"), "the newest cannot move later");
     for width in [640., 860., 1280.] {
         ui.resize(width, 740.);
-        let [banner, draft, list, save] =
-            ["queue-editing", "draft", "queued", "queue-save"].map(|key| ui.node(key).unwrap().bounds);
+        let [banner, draft, list, save] = ["queue-editing", "draft", "queued", "queue-save"]
+            .map(|key| ui.node(key).unwrap().bounds);
         assert!(
             list.y + list.height <= banner.y
                 && banner.y + banner.height <= draft.y
@@ -364,7 +387,10 @@ fn a_queued_edit_shows_its_banner_inside_the_composer() {
         );
     }
     ui.resize(400., 740.);
-    assert!(ui.node("queue-editing-hint").is_none(), "compact drops the hint");
+    assert!(
+        ui.node("queue-editing-hint").is_none(),
+        "compact drops the hint"
+    );
     assert!(ui.node("queue-save").is_some());
     ui.resize(1280., 740.);
     assert!(ui.input("draft", Input::Edit("newer 🍊".into())));

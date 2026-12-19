@@ -59,6 +59,16 @@ impl Sidebar {
         call: ThreadCall,
         cx: &mut Context<Action>,
     ) {
+        let off = self
+            .threads
+            .get(self.id(key))
+            .is_none_or(|thread| thread.access == ThreadAccess::Off);
+        if off {
+            (call.answer)(ThreadReply::refused(
+                "Thread messaging is off. Enable it in the thread menu before sending a turn.",
+            ));
+            return;
+        }
         let reply = match &call.operation {
             ThreadOperation::List => Some(self.list_threads(key)),
             ThreadOperation::Read { thread_id, limit } => Some(self.read_thread(thread_id, *limit)),

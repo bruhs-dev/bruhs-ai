@@ -70,6 +70,7 @@ fn test_model(store: Option<FileStore>) -> (Sidebar, Log) {
         }),
     );
     model.live.as_mut().unwrap().store = store;
+    model.folds.working = true;
     (model, log)
 }
 

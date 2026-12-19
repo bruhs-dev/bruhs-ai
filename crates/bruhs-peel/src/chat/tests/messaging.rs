@@ -45,6 +45,11 @@ fn labels(ui: &Session<Sidebar>, key: u64) -> Vec<String> {
         .collect()
 }
 
+fn enable(ui: &mut Session<Sidebar>) {
+    let key = ui.model().threads[&ui.model().current].key;
+    assert!(ui.input("threads", Input::ContextMenu(key, "messaging-on")));
+}
+
 fn two_threads(ui: &mut Session<Sidebar>, log: &Log) -> (u64, String) {
     send(ui, "First question");
     finish(ui, &log.borrow()[0].clone(), "First answer");
@@ -53,6 +58,7 @@ fn two_threads(ui: &mut Session<Sidebar>, log: &Log) -> (u64, String) {
         inherit_project: true,
     });
     send(ui, "Second question");
+    enable(ui);
     let second = ui.model().current.clone();
     (first, second)
 }
@@ -240,6 +246,7 @@ fn a_message_to_a_busy_thread_queues_and_a_new_thread_starts_with_messaging() {
 fn unsupported_thread_requests_are_refused_without_stopping_the_turn() {
     let (mut ui, log) = session();
     send(&mut ui, "Hello");
+    enable(&mut ui);
     let caller = log.borrow()[0].clone();
     let role = ask(
         &mut ui,
@@ -271,4 +278,24 @@ fn unsupported_thread_requests_are_refused_without_stopping_the_turn() {
         .as_ref()
         .unwrap()
         .working(ui.model().threads[&ui.model().current].key));
+}
+
+#[test]
+fn turning_messaging_off_mid_turn_refuses_the_turns_thread_tools() {
+    let (mut ui, log) = session();
+    send(&mut ui, "Hello");
+    enable(&mut ui);
+    let caller = log.borrow()[0].clone();
+    assert!(ask(&mut ui, &caller, ThreadOperation::List).lock().unwrap()[0].ok);
+    let key = ui.model().threads[&ui.model().current].key;
+    assert!(ui.input("threads", Input::ContextMenu(key, "messaging-off")));
+    let refused = ask(&mut ui, &caller, ThreadOperation::List);
+    let reply = refused.lock().unwrap()[0].clone();
+    assert!(!reply.ok);
+    assert!(
+        reply.text.starts_with("Thread messaging is off"),
+        "{}",
+        reply.text
+    );
+    assert!(ui.model().live.as_ref().unwrap().working(key));
 }

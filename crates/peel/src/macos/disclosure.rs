@@ -74,7 +74,7 @@ impl Target {
         hovered: bool,
     ) -> Retained<NSView> {
         let id = ns_string!("PeelDisclosureCell");
-        // SAFETY: Only Header instances carry this identifier.
+        // SAFETY: Called from the table delegate on the main thread; a nil owner is allowed and the reused view is type-checked by downcast.
         let reused = unsafe { table.makeViewWithIdentifier_owner(id, None) };
         let cell = match reused.and_then(|view| view.downcast::<Header>().ok()) {
             Some(cell) => cell,

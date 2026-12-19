@@ -26,6 +26,7 @@ struct Transcript {
     pinned: bool,
     #[serde(default)]
     settled: bool,
+    permission_mode: Option<String>,
     messages: Vec<StoredMessage>,
 }
 
@@ -57,7 +58,14 @@ pub(super) fn read(
     workspace.health_interval = desktop
         .health_interval
         .map(crate::dock::settings::providers::normalize);
-    if let Some(mode) = desktop.permission_mode.as_deref() {
+    let thread_mode = || {
+        let active = desktop.active_thread_id.as_deref();
+        active
+            .and_then(|id| desktop.threads.iter().find(|thread| thread.id == id))
+            .or_else(|| desktop.threads.first())
+            .and_then(|thread| thread.permission_mode.as_deref())
+    };
+    if let Some(mode) = desktop.permission_mode.as_deref().or_else(thread_mode) {
         workspace.peel_access = crate::model_picker::Access::from_mode(
             bruhs_models::agent::PermissionMode::parse_lossy(mode),
         );
@@ -343,6 +351,33 @@ mod tests {
             let sidebar = window(data.path(), &path).unwrap();
             let access = sidebar.live.as_ref().unwrap().access;
             assert_eq!((access.mode(), access.chosen()), (mode, chosen), "{saved}");
+        }
+    }
+
+    #[test]
+    fn desktop_history_without_a_window_mode_uses_the_active_threads() {
+        use bruhs_models::agent::PermissionMode;
+        for (active, mode) in [
+            (Some("b"), PermissionMode::AcceptEdits),
+            (None, PermissionMode::Plan),
+        ] {
+            let data = bruhs_os::temp::tempdir().unwrap();
+            let path = data.path().join("workspace.json");
+            let bytes = serde_json::to_vec(&json!({
+                "active_thread_id": active,
+                "threads":[
+                    {"id":"a","title":"One","permission_mode":"plan","messages":[]},
+                    {"id":"b","title":"Two","permission_mode":"acceptEdits","messages":[]}
+                ]
+            }))
+            .unwrap();
+            fs::write(&path, &bytes).unwrap();
+            let sidebar = window(data.path(), &path).unwrap();
+            assert_eq!(
+                sidebar.live.as_ref().unwrap().access.mode(),
+                mode,
+                "{active:?}"
+            );
         }
     }
 }

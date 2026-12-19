@@ -28,7 +28,7 @@ impl Conversation {
 impl Live {
     pub(crate) fn stop_button(&self, thread: &Thread, height: u16) -> Option<View<Action>> {
         let state = self.conversations.get(&thread.key)?;
-        if state.running.is_none() || state.editing() || thread.draft.trim().is_empty() {
+        if state.running.is_none() || thread.draft.trim().is_empty() {
             return None;
         }
         let control = button("stop", "Stop", Action::Composer(Command::Stop)).height(height);
@@ -61,22 +61,22 @@ impl Live {
     fn recall_outcome(
         &self,
         thread: &Thread,
+        prompts: &[bruhs_models::logic::recall::SentPrompt],
         direction: RecallDirection,
     ) -> Option<(RecallAction, Option<RecallCursor>)> {
         if thread.draft.contains('\n') {
             return None;
         }
-        let prompts = thread.reply.sent_prompts();
         let cursor = self
             .recall
             .as_ref()
             .filter(|(key, _)| *key == thread.key)
             .map(|(_, cursor)| cursor);
         let outcome = recall_step(
-            &prompts,
+            prompts,
             cursor,
             &thread.draft,
-            !thread.files.is_empty() || !thread.chips.is_empty(),
+            !thread.files.is_empty(),
             direction,
             true,
         );
@@ -91,8 +91,9 @@ impl Live {
         {
             return None;
         }
-        let older = self.recall_outcome(thread, RecallDirection::Older);
-        let newer = self.recall_outcome(thread, RecallDirection::Newer);
+        let prompts = thread.reply.sent_prompts();
+        let older = self.recall_outcome(thread, &prompts, RecallDirection::Older);
+        let newer = self.recall_outcome(thread, &prompts, RecallDirection::Newer);
         (older.is_some() || newer.is_some()).then(|| {
             (
                 Action::Composer(Command::Recall(RecallDirection::Older)),
@@ -149,7 +150,8 @@ impl Sidebar {
                 cx.focus("draft");
             }
             Command::Recall(direction) => {
-                let Some((action, cursor)) = live.recall_outcome(thread, direction) else {
+                let prompts = thread.reply.sent_prompts();
+                let Some((action, cursor)) = live.recall_outcome(thread, &prompts, direction) else {
                     return;
                 };
                 live.recall = cursor.map(|cursor| (thread.key, cursor));

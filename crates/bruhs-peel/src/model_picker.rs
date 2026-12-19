@@ -283,7 +283,13 @@ impl Picker {
             .flat_map(|access| Choice::all().map(move |choice| (choice, access.selected(choice))))
         {
             let id = row_id();
-            let mut item = Item::new(id, choice.0.label()).detail(choice.0.group());
+            let detail = match choice.0 {
+                Choice::Mode(mode) => {
+                    mode.description(Some(AgentProvider::for_model(&selection.id)))
+                }
+                Choice::Plan(_) => choice.0.group(),
+            };
+            let mut item = Item::new(id, choice.0.label()).detail(detail);
             if choice.1 {
                 item = item.trailing("✓");
                 selected.get_or_insert(id);

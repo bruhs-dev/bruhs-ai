@@ -169,6 +169,9 @@ impl Sidebar {
                     writer.save_title(key, id, &title, cx);
                 }
                 thread.title = title;
+                if self.layout.inline {
+                    self.details = None;
+                }
                 self.schedule_checkpoint(cx, false);
             }
             Err(reason) => {

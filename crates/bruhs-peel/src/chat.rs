@@ -427,7 +427,7 @@ pub(crate) fn build(
         now,
         true,
         FoldOpen {
-            working: true,
+            working: false,
             snoozed: false,
             settled: false,
         },
