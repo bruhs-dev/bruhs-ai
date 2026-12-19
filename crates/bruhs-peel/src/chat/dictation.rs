@@ -126,6 +126,7 @@ pub struct DesktopServices {
     pub(crate) code_preferences: Option<super::CodePreferences>,
     pub(crate) project_auto_pull: Option<std::collections::HashMap<String, bool>>,
     pub(crate) titles: Option<std::sync::Arc<dyn crate::titles::TitleHost>>,
+    pub(crate) workspace_trust: Option<std::sync::Arc<dyn crate::trust::WorkspaceTrustHost>>,
 }
 
 impl DesktopServices {
@@ -195,6 +196,7 @@ impl DesktopServices {
             code_preferences: None,
             project_auto_pull: None,
             titles: None,
+            workspace_trust: None,
         }
     }
 
@@ -342,6 +344,7 @@ impl From<FileStore> for DesktopServices {
             code_preferences: None,
             project_auto_pull: None,
             titles: None,
+            workspace_trust: None,
         }
     }
 }

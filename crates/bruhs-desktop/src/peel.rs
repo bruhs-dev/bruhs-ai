@@ -61,6 +61,8 @@ mod shell_path;
 mod terminal;
 #[path = "peel/titles.rs"]
 mod titles;
+#[path = "peel/trust.rs"]
+mod trust;
 #[path = "peel/turn_events.rs"]
 mod turn_events;
 #[path = "peel/workbench.rs"]
@@ -320,6 +322,7 @@ fn desktop_with_preferences(
         runtime: runtime.clone(),
         workspace: history.clone(),
     });
+    services = services.with_workspace_trust(trust::Host);
     if let Some(path) = history {
         if let Some(dir) = paths::knowledge_attachments_dir() {
             services = services.with_knowledge_storage(knowledge::Storage(dir));

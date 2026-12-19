@@ -32,6 +32,7 @@ mod shelf;
 mod snooze;
 mod thread_list;
 mod titles;
+mod trust;
 use bruhs_models::logic::keybindings::{self, KeyContext};
 use bruhs_models::logic::sidebar::{
     group_threads, step_thread_index, thread_matches, FoldOpen, SidebarFacts, SidebarGroups,
@@ -103,6 +104,7 @@ struct Sidebar {
     working_section: bool,
     undo_shelf: Option<shelf::UndoShelf>,
     titles: titles::Titles,
+    trust: trust::Trust,
     thread_waits: messaging::Waits,
     snooze: snooze::State,
     rename: Option<(u64, String)>,
@@ -173,6 +175,7 @@ enum Action {
     Shelf(u64, shelf::Change),
     DiscardDraft(u64),
     Title(titles::Event),
+    Trust(trust::Event),
     Messaging(u64),
     UndoShelf,
     ExpireShelf,
@@ -477,6 +480,7 @@ impl Sidebar {
             Action::UndoShelf => self.undo_shelf(cx),
             Action::DiscardDraft(key) => self.discard_draft(key, cx),
             Action::Title(event) => return self.title_event(event, cx),
+            Action::Trust(event) => return self.trust_event(event, cx),
             Action::Messaging(key) => return self.toggle_messaging(key, cx),
             Action::ExpireShelf => {
                 self.undo_shelf = None;

@@ -27,6 +27,7 @@ impl App for Sidebar {
         self.start_runtime_checks(cx);
         self.start_checkout_refresh(cx);
         self.watch_keymap(cx);
+        self.reconcile_trust(cx);
         if self.live.is_some() {
             cx.focus("draft");
         }
@@ -460,6 +461,7 @@ impl App for Sidebar {
             .filter(|live| !live.missing_project(current) && !live.failed_save())
             .and_then(|live| live.account.as_ref())
             .and_then(|account| account.banner(current, content_width));
+        let trust = self.trust_banner(content_width);
         let answering = self
             .live
             .as_ref()
@@ -495,13 +497,16 @@ impl App for Sidebar {
                     draft,
                 ])
             } else if reply.utf16_len() == 0 {
-                column([
-                    spacer(),
-                    self.hero(current, content_width),
-                    setup.unwrap_or_else(|| banner(notice, false)),
-                    draft,
-                    spacer().flex_basis(menu_height),
-                ])
+                column(
+                    [
+                        spacer(),
+                        self.hero(current, content_width),
+                        setup.unwrap_or_else(|| banner(notice, false)),
+                    ]
+                    .into_iter()
+                    .chain(trust)
+                    .chain([draft, spacer().flex_basis(menu_height)]),
+                )
             } else {
                 let mut body = Vec::new();
                 if let Some(title) = current
@@ -562,6 +567,7 @@ impl App for Sidebar {
                     ));
                     live.queue_controls(current.key, compact, &mut body);
                 }
+                body.extend(trust);
                 body.push(draft);
                 let body = column(body);
                 if answering {
@@ -836,6 +842,7 @@ impl App for Sidebar {
         }
         self.reconcile_mentions(cx);
         self.reconcile_language();
+        self.reconcile_trust(cx);
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);
         }

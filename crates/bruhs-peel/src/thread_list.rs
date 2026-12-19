@@ -142,6 +142,7 @@ impl Sidebar {
             working_section,
             undo_shelf: None,
             titles: Default::default(),
+            trust: Default::default(),
             thread_waits: Default::default(),
             snooze: Default::default(),
             rename: None,

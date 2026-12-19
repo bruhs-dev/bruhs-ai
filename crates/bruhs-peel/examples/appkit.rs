@@ -65,6 +65,9 @@ mod shelves;
 #[path = "appkit/task_scroll.rs"]
 mod task_scroll;
 #[cfg(target_os = "macos")]
+#[path = "appkit/trust.rs"]
+mod trust;
+#[cfg(target_os = "macos")]
 #[path = "appkit/turn_diff.rs"]
 mod turn_diff;
 #[cfg(target_os = "macos")]
@@ -186,6 +189,9 @@ fn main() -> std::io::Result<()> {
                     .into_string()
                     .expect("state name"),
             );
+        }
+        if option == "--trust" {
+            return trust::run(args.next().expect("capture directory").into());
         }
         if option == "--permission" {
             return mac::permission(args.next().map(Into::into));

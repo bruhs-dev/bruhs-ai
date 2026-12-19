@@ -1,5 +1,8 @@
 use super::*;
+#[path = "tests/reads.rs"]
+mod reads;
 use peel::{edit, App, Control, Input, Session};
+use reads::{complete_folder_read, submit, take_work, wait_for, wait_setup};
 use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
@@ -44,58 +47,6 @@ fn reply(ui: &Session<impl App>) -> String {
         panic!("no transcript")
     };
     text.text()
-}
-
-fn wait_for(ui: &mut Session<impl App>, ready: impl Fn(&str, &str) -> bool) -> String {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        ui.poll_local(|| {});
-        let title = ui.node("send").expect("send button").control.name();
-        let text = reply(ui);
-        if ready(title, &text) {
-            return text;
-        }
-        assert!(Instant::now() < deadline, "{title}: {text}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-fn wait_setup(ui: &mut Session<impl App>, expected: Option<&str>) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        ui.poll_local(|| {});
-        let label = ui.node("setup-title").map(|n| n.control.name());
-        if label == expected
-            && !ui
-                .node("setup-check")
-                .is_some_and(|n| matches!(&n.control, Control::Button { enabled: false, .. }))
-        {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "found {label:?}, expected {expected:?}"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-#[track_caller]
-fn submit(ui: &mut Session<impl App>, case: &str) {
-    let text = format!("FIXTURE_CASE={case}");
-    let end = text.len();
-    assert!(ui.input("draft", Input::Edit(text)));
-    assert!(ui
-        .editor_command("draft", end..end, edit::Command::Enter)
-        .is_some());
-}
-
-#[track_caller]
-fn complete_folder_read(ui: &mut Session<impl App>) {
-    let mut reads = ui.take_requests();
-    assert_eq!(reads.len(), 1);
-    let read = reads.pop().expect("folder read request");
-    assert!(ui.complete(read.run().expect("folder read was cancelled")));
 }
 
 #[test]
@@ -280,8 +231,7 @@ fn peel_provider_lifecycle() {
     let picker = ui.take_file_prompt().unwrap();
     assert!(ui.complete(picker.finish(Ok(vec![original.clone()])).unwrap()));
     assert!(!ui.input("send", Input::Activate));
-    let upload = ui
-        .take_requests()
+    let upload = take_work(&mut ui)
         .into_iter()
         .find(|job| job.delay().is_none())
         .unwrap();
@@ -552,8 +502,7 @@ fn general_chat(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     wait_for(&mut ui, |title, _| title == "Send");
     assert!(ui.input("project-crumb", Input::Activate));
     assert!(ui.input("browse-project", Input::Activate));
-    let listing = ui
-        .take_requests()
+    let listing = take_work(&mut ui)
         .into_iter()
         .find(|request| request.delay().is_none())
         .expect("folder listing request");
@@ -574,8 +523,7 @@ fn general_chat(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     assert!(ui.input("details-toggle", Input::Activate));
     assert!(ui.input("detail-activity", Input::Activate));
     assert!(ui.input("measure-thread-usage", Input::Activate));
-    let sample = ui
-        .take_requests()
+    let sample = take_work(&mut ui)
         .into_iter()
         .find(|job| job.delay().is_none())
         .expect("resource request");
@@ -637,8 +585,7 @@ fn general_chat(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     assert!(ui.input("detail-activity", Input::Activate));
     assert!(ui.input("measure-thread-usage", Input::Activate));
     assert!(!ui.input("measure-thread-usage", Input::Activate));
-    let pending = ui
-        .take_requests()
+    let pending = take_work(&mut ui)
         .into_iter()
         .find(|job| job.delay().is_none())
         .expect("general resource request");
@@ -739,8 +686,7 @@ fn captured_window(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     assert!(ui.input("capture", Input::Activate));
     assert!(!ui.input("capture", Input::Activate));
     for step in 0..3 {
-        let request = ui
-            .take_requests()
+        let request = take_work(&mut ui)
             .into_iter()
             .find(|job| job.delay().is_none())
             .expect("pending capture or upload");

@@ -45,7 +45,7 @@ pub(super) enum ChatWidth {
 }
 
 impl ChatWidth {
-    fn limit(&self) -> Option<u16> {
+    pub(super) fn limit(&self) -> Option<u16> {
         match self {
             Self::Comfortable => Some(super::tokens::TRANSCRIPT_MAX_WIDTH),
             Self::Wide => Some(1152),

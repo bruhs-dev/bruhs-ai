@@ -14,6 +14,7 @@ pub use crate::dock::settings::{About, Component};
 pub use crate::dock::tasks::handoff::WorkbenchHost;
 pub use crate::model_picker::RuntimeModelHost;
 pub use crate::titles::{TitleHost, TitleRequest, TitleTurn};
+pub use crate::trust::WorkspaceTrustHost;
 pub(crate) use composer::{limit_hint, Command as ComposerCommand, LIMIT_HINT_HEIGHT};
 pub(crate) use dictation::Command as DictationCommand;
 pub use dictation::{DesktopServices, Dictation, DictationInput, Recording, Speech};
@@ -328,6 +329,7 @@ pub fn desktop_with_files(
         sidebar.titles.host = services.titles;
         sidebar.refresh();
     }
+    sidebar.trust.host = services.workspace_trust;
     sidebar.dock.inbox.service = services.inbox;
     if let Some(prefs) = services
         .thread_notifications
