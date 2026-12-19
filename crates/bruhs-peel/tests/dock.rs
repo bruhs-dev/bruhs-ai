@@ -44,6 +44,7 @@ fn dock_live_reply_finishes_behind_tasks_across_the_compact_breakpoint() {
                     Event::Result {
                         answer: result.clone(),
                         duration_ms: 42,
+                        usage: None,
                     },
                     Event::Done,
                 ]

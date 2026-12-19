@@ -1,10 +1,12 @@
 use super::{EpochMs, History, Message, Role, StoredMessage};
 use crate::chat::Event;
+use bruhs_models::api::UsageInfo;
 use bruhs_models::logic::attachments::UploadedFile;
 use bruhs_models::logic::portable::{
     thread_context, with_import_context, PortableMessage, PortablePart, PortableToolCall,
 };
-use std::sync::Arc;
+use bruhs_models::logic::rich_response::rewrite_response_media;
+use std::{collections::BTreeMap, sync::Arc};
 
 impl History {
     pub(crate) fn can_retry(&self) -> bool {
@@ -122,6 +124,7 @@ impl History {
 
     pub(crate) fn begin(&mut self, prompt: String, files: Vec<UploadedFile>) {
         self.document = Default::default();
+        self.media.clear();
         self.invalidate();
         self.messages.push(
             StoredMessage {
@@ -184,20 +187,47 @@ impl History {
                     edits_changed |= changes_file(call);
                 }
             }
-            Event::Result {
-                answer,
-                duration_ms,
-            } => {
-                message.duration_ms = Some(duration_ms);
-                if !message.content.trim().is_empty() || message.content == answer {
+            Event::Usage(usage) => {
+                message.usage = Some(keep_window(usage, message.usage));
+                return None;
+            }
+            Event::Media(bindings) => {
+                self.media.extend(bindings);
+                if !rewrite_media(message, &self.media) {
                     return None;
                 }
                 current.rendered.take();
-                message.content = answer;
+            }
+            Event::Files(files) => {
+                if files.is_empty() {
+                    return None;
+                }
+                message.files.extend(files);
+            }
+            Event::Result {
+                answer,
+                duration_ms,
+                usage,
+            } => {
+                message.duration_ms = Some(duration_ms);
+                if let Some(usage) = usage {
+                    message.usage = Some(keep_window(usage, message.usage));
+                }
+                let filled = message.content.trim().is_empty() && message.content != answer;
+                if filled {
+                    message.content = answer;
+                }
+                if !(rewrite_media(message, &self.media) | filled) {
+                    return None;
+                }
+                current.rendered.take();
             }
             Event::Permission(_)
             | Event::PermissionCancelled(_)
             | Event::Session(_)
+            | Event::Limited(_)
+            | Event::Secret(_)
+            | Event::SecretResolved(_)
             | Event::Done
             | Event::Failed(_)
             | Event::Threads(_)
@@ -239,6 +269,27 @@ impl History {
     }
 }
 
+fn keep_window(mut usage: UsageInfo, prior: Option<UsageInfo>) -> UsageInfo {
+    usage.context_tokens = usage
+        .context_tokens
+        .or_else(|| prior.and_then(|prior| prior.context_tokens));
+    usage
+}
+
+fn rewrite_media(message: &mut StoredMessage, media: &BTreeMap<String, String>) -> bool {
+    if media.is_empty() {
+        return false;
+    }
+    let content = rewrite_response_media(&message.content, media);
+    if content == message.content {
+        return false;
+    }
+    message.content = content;
+    true
+}
+
+#[cfg(test)]
+mod event_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

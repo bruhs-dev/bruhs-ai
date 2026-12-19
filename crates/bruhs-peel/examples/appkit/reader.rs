@@ -256,6 +256,7 @@ fn step(index: usize, trace: Trace) {
             5 => send(Event::Result {
                 answer: String::new(),
                 duration_ms: 100,
+                usage: None,
             }),
             6 => send(Event::Done),
             7 => {

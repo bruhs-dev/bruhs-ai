@@ -33,6 +33,8 @@ mod phone_prompt;
 mod queued;
 mod recovery;
 mod routing;
+mod secret;
+pub use secret::{Outcome as SecretOutcome, Secret};
 mod send_button;
 mod setup;
 mod thread_calls;
@@ -103,10 +105,25 @@ pub enum Event {
         text: String,
         error: bool,
     },
+    /// Tokens billed for one model request and how full the window is.
+    Usage(bruhs_models::api::UsageInfo),
     Result {
         answer: String,
         duration_ms: u64,
+        /// The turn's billed sum; its window size is usually unknown.
+        usage: Option<bruhs_models::api::UsageInfo>,
     },
+    /// Stored paths for media the answer names, keyed by the named path.
+    Media(std::collections::BTreeMap<String, String>),
+    /// Files the user sent with a question answer in this turn.
+    Files(Vec<UploadedFile>),
+    /// The provider refused the turn at its usage limit. Carries the reset
+    /// time in Unix milliseconds when the provider reported one.
+    Limited(Option<i64>),
+    /// The agent needs a credential or a connected account.
+    Secret(Secret),
+    /// A credential request was answered, possibly on another surface.
+    SecretResolved(String),
     Failed(String),
     /// Stop the turn and require explicit user action to release its queue.
     Blocked(String),
@@ -862,6 +879,11 @@ impl Sidebar {
                 listen(key, state, cx);
                 return self.answer_thread_call(key, call, cx);
             }
+            Event::Secret(_) => {
+                let blocked = Event::Blocked(secret::UNSUPPORTED.into());
+                return self.receive(key, generation, blocked, cx);
+            }
+            Event::SecretResolved(_) | Event::Limited(_) => {}
             other => changed = thread.reply.apply(other),
         }
         listen(key, state, cx);

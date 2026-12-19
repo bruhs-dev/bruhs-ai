@@ -189,6 +189,8 @@ pub(super) struct StoredMessage {
     interrupted_by_restart: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    usage: Option<bruhs_models::api::UsageInfo>,
 }
 
 impl StoredMessage {
@@ -220,6 +222,7 @@ pub(super) struct History {
     messages: Vec<Message>,
     text: OnceCell<TextSnapshot>,
     stream: OnceCell<TextBuffer>,
+    media: std::collections::BTreeMap<String, String>,
 }
 
 pub(super) fn saved_context(

@@ -2,6 +2,7 @@ mod alerts;
 mod attachments;
 mod composer;
 mod dictation;
+mod events;
 mod languages;
 mod mentions;
 mod messaging;
@@ -445,36 +446,6 @@ fn sidebar_enter_respects_markdown_and_keeps_unsupported_commands_local() {
         Some(0..0)
     );
     assert_eq!(log.borrow()[0].borrow().request.prompt, "hey");
-}
-
-#[test]
-fn sidebar_completion_keeps_the_live_markdown_storage() {
-    let (mut ui, log) = window();
-    send(&mut ui, "Explain");
-    let tx = log.borrow()[0].clone();
-    let mut deliver = |event| {
-        tx.borrow_mut().send(event);
-        ui.poll_local(|| {});
-        reply(&ui)
-    };
-    let start = deliver(Event::Text(
-        "**intro**\n\n```rust\nlet a = 1;\n```\n\nTail".into(),
-    ));
-    let grown = deliver(Event::Text(" café".into()));
-    assert_eq!(grown.appended_since(&start), Some(start.text().len()));
-    let result = deliver(Event::Result {
-        answer: String::new(),
-        duration_ms: 123,
-    });
-    let done = deliver(Event::Done);
-    assert_eq!(
-        done.appended_since(&grown),
-        Some(grown.text().len()),
-        "result and completion keep live text"
-    );
-    assert_eq!(result.appended_since(&grown), Some(grown.text().len()));
-    assert!(start.text().ends_with("intro\n\nlet a = 1;\n\nTail"));
-    assert!(done.text().ends_with("Tail café"));
 }
 
 #[test]

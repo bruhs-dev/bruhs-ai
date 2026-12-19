@@ -604,7 +604,7 @@ impl Sidebar {
         let stream = match action {
             Action::Received { event, .. } => matches!(
                 event.as_ref(),
-                super::Event::Thinking(_) | super::Event::Text(_)
+                super::Event::Thinking(_) | super::Event::Text(_) | super::Event::Usage(_)
             ),
             Action::Mention(
                 super::mentions::Event::Move(_)

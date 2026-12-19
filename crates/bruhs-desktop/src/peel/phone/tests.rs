@@ -53,6 +53,7 @@ impl chat::Turn for Reply {
             chat::Event::Result {
                 answer: "The fixture is ready.".into(),
                 duration_ms: 15,
+                usage: None,
             }
         } else {
             chat::Event::Done

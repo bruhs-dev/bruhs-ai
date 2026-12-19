@@ -1,4 +1,4 @@
-use bruhs_core::{AgentTurn, AppState, PermissionResolveError};
+use bruhs_core::{AgentTurn, AppState};
 use bruhs_desktop::turn::{queued_delta, restart, stream_agent_response, AgentUiEvent};
 use bruhs_models::{
     agent::{AgentProvider, ModelId},
@@ -57,6 +57,8 @@ mod shell_path;
 mod terminal;
 #[path = "peel/titles.rs"]
 mod titles;
+#[path = "peel/turn_events.rs"]
+mod turn_events;
 #[path = "peel/workbench.rs"]
 mod workbench;
 
@@ -94,156 +96,73 @@ impl Drop for ProviderTurn {
 impl Turn for ProviderTurn {
     fn poll_event(&mut self, cx: &mut task::Context<'_>) -> Poll<Event> {
         use AgentUiEvent as Source;
-        for _ in 0..64 {
-            let event = match self.pending.take() {
+        let event = match self.pending.take() {
+            Some(event) => event,
+            None => match task::ready!(self.rx.poll_recv(cx)) {
                 Some(event) => event,
-                None => match task::ready!(self.rx.poll_recv(cx)) {
-                    Some(event) => event,
-                    None => {
-                        return Poll::Ready(Event::Blocked(
-                            "Provider disconnected before completion".into(),
-                        ))
-                    }
-                },
-            };
-            return Poll::Ready(match queued_delta(event, &mut self.rx, &mut self.pending) {
-                Source::Session(session) => Event::Session(Some(session)),
-                Source::SessionRejected => Event::Session(None),
-                Source::Text(text) => Event::Text(text),
-                Source::Thinking(text) => Event::Thinking(text),
-                Source::ToolCall { id, tool, input } => Event::Tool(ToolCall {
-                    id,
-                    tool,
-                    input,
-                    output: None,
-                    text_offset: None,
-                    is_error: false,
-                }),
-                Source::ToolResult {
-                    tool_use_id,
-                    content,
-                    is_error,
-                } => Event::Output {
-                    id: tool_use_id,
-                    text: content,
-                    error: is_error,
-                },
-                Source::Result {
-                    result,
-                    duration_ms,
-                    ..
-                } => Event::Result {
-                    answer: result,
-                    duration_ms,
-                },
-                Source::Error(message) => Event::Failed(message),
-                Source::Done => Event::Done,
-                Source::PermissionRequest(request)
-                    if request.can_answer
-                        && request.tool == bruhs_models::logic::user_question::TOOL_NAME =>
-                {
-                    let Some(thread) = self.thread.clone() else {
-                        return Poll::Ready(Event::Blocked(
-                            "This conversation could not be identified.".into(),
-                        ));
-                    };
-                    let Some(ticket) = request.ticket else {
-                        return Poll::Ready(Event::Blocked(
-                            "This question needs the full Bruhs desktop.".into(),
-                        ));
-                    };
-                    let runtime = self.runtime.clone();
-                    let app = self.app.clone();
-                    let run = self.run.clone();
-                    let id = request.id;
-                    let question =
-                        chat::Permission::question(id.clone(), request.input, move |reply| {
-                            let thread = thread.clone();
-                            let id = id.clone();
-                            let ticket = ticket.clone();
-                            let run = run.clone();
-                            let app = app.clone();
-                            let task = runtime.spawn(async move {
-                                match app
-                                    .answer_reviewed_question(&thread, &id, &ticket, reply)
-                                    .await
-                                {
-                                    Ok(()) => {
-                                        run.answered(&id);
-                                        true
-                                    }
-                                    Err(PermissionResolveError::UnknownRequest) => true,
-                                    Err(_) => false,
-                                }
-                            });
-                            async move {
-                                let _cancel = Cancel(task.abort_handle());
-                                task.await.unwrap_or(false)
-                            }
-                        });
-                    question.map_or_else(
-                        || Event::Blocked("This question could not be opened.".into()),
-                        Event::Permission,
-                    )
-                }
-                Source::PermissionRequest(request)
-                    if !request.can_answer
-                        && request.ticket.is_some()
-                        && request.tool != bruhs_models::logic::user_question::TOOL_NAME =>
-                {
-                    let runtime = self.runtime.clone();
-                    let app = self.app.clone();
-                    let run = self.run.clone();
-                    let request = Arc::new(request);
-                    let delivery = request.clone();
-                    Event::Permission(chat::Permission::new(
-                        request.id.clone(),
-                        &request.tool,
-                        &request.input,
-                        move |approved| {
-                            let request = delivery.clone();
-                            let run = run.clone();
-                            let app = app.clone();
-                            let task = runtime.spawn(async move {
-                                if request.respond(&app, approved).await.is_err() {
-                                    return false;
-                                }
-                                run.answered(&request.id);
-                                true
-                            });
-                            async move {
-                                let _cancel = Cancel(task.abort_handle());
-                                task.await.unwrap_or(false)
-                            }
-                        },
+                None => {
+                    return Poll::Ready(Event::Blocked(
+                        "Provider disconnected before completion".into(),
                     ))
                 }
-                Source::PermissionCancelled(id) => Event::PermissionCancelled(id),
-                Source::ThreadRequest(request) => {
-                    let app = self.app.clone();
-                    let bruhs_models::thread_link::ThreadRequest {
-                        id,
-                        thread_id,
-                        operation,
-                    } = request;
-                    Event::Threads(chat::ThreadCall::new(operation, move |reply| {
-                        if let Err(error) = app.thread_links().resolve(&thread_id, &id, reply) {
-                            tracing::debug!("thread request answer was not delivered: {error}");
-                        }
-                    }))
-                }
-                Source::SecretRequest(_) | Source::PermissionRequest(_) => Event::Blocked(
-                    "This request needs the full Bruhs desktop. The turn was stopped.".into(),
-                ),
-                Source::Usage(_)
-                | Source::QuotaBlocked(_)
-                | Source::SecretResolved(_)
-                | Source::ResponseMedia(_)
-                | Source::QuestionFiles(_) => continue,
-            });
-        }
-        cx.waker().wake_by_ref();
-        Poll::Pending
+            },
+        };
+        Poll::Ready(match queued_delta(event, &mut self.rx, &mut self.pending) {
+            Source::Session(session) => Event::Session(Some(session)),
+            Source::SessionRejected => Event::Session(None),
+            Source::Text(text) => Event::Text(text),
+            Source::Thinking(text) => Event::Thinking(text),
+            Source::ToolCall { id, tool, input } => Event::Tool(ToolCall {
+                id,
+                tool,
+                input,
+                output: None,
+                text_offset: None,
+                is_error: false,
+            }),
+            Source::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } => Event::Output {
+                id: tool_use_id,
+                text: content,
+                error: is_error,
+            },
+            Source::Usage(usage) => Event::Usage(turn_events::usage(usage)),
+            Source::Result {
+                result,
+                duration_ms,
+                usage,
+            } => Event::Result {
+                answer: result,
+                duration_ms,
+                usage: Some(turn_events::usage(usage)),
+            },
+            Source::ResponseMedia(bindings) => Event::Media(bindings),
+            Source::QuestionFiles(files) => Event::Files(files),
+            Source::QuotaBlocked(reset) => Event::Limited(reset),
+            Source::Error(message) => Event::Failed(message),
+            Source::Done => Event::Done,
+            Source::PermissionRequest(request) if request.can_answer => self.question(request),
+            Source::PermissionRequest(request) => self.permission(request),
+            Source::PermissionCancelled(id) => Event::PermissionCancelled(id),
+            Source::SecretRequest(request) => self.secret(request),
+            Source::SecretResolved(id) => Event::SecretResolved(id),
+            Source::ThreadRequest(request) => {
+                let app = self.app.clone();
+                let bruhs_models::thread_link::ThreadRequest {
+                    id,
+                    thread_id,
+                    operation,
+                } = request;
+                Event::Threads(chat::ThreadCall::new(operation, move |reply| {
+                    if let Err(error) = app.thread_links().resolve(&thread_id, &id, reply) {
+                        tracing::debug!("thread request answer was not delivered: {error}");
+                    }
+                }))
+            }
+        })
     }
 }
 

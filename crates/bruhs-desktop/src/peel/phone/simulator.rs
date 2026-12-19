@@ -27,6 +27,7 @@ fn scenario(log: Arc<Mutex<Vec<&'static str>>>) -> reviews::Events {
                     .send(chat::Event::Result {
                         answer: "The fixture is ready.".into(),
                         duration_ms: 15,
+                        usage: None,
                     })
                     .unwrap();
                 finish.send(chat::Event::Done).unwrap();
