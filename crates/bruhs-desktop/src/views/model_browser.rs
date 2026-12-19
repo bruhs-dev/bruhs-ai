@@ -10,73 +10,32 @@ use gpui::*;
 use std::collections::BTreeSet;
 
 pub(super) const SEARCH_HINT: &str = "Search or enter model ID…";
-pub(super) const FAVORITES: &str = "favorites";
+pub(super) use bruhs_models::runtime_models::{
+    ModelBrowser as Browser, FAVORITES_TAB as FAVORITES,
+};
 pub(super) const HEADER_HEIGHT_PX: f32 = 42.0;
 pub(super) type Favorites = BTreeSet<String>;
 
 pub(super) use bruhs_models::runtime_models::favorite_key;
 
-fn route(id: &str) -> &str {
-    if let Some((instance, _)) = id.strip_prefix("acp/").and_then(|s| s.split_once('/')) {
-        &id[.."acp/".len() + instance.len()]
-    } else {
-        AgentProvider::for_model(id).as_str()
-    }
-}
-
-pub(super) struct Browser {
-    tabs: Vec<String>,
-    pub active: String,
-}
-
-impl Browser {
-    pub fn new<'a>(
-        ids: impl Iterator<Item = &'a str>,
-        selected: Option<&str>,
-        current: &str,
+pub(super) trait BrowserView {
+    fn filter_groups(
+        &self,
+        groups: &mut Vec<bruhs_ui::dropdown::DropdownGroup>,
         favorites: &Favorites,
-    ) -> Self {
-        let mut tabs = vec![FAVORITES.to_owned()];
-        let mut has_favorites = false;
-        for id in ids {
-            let tab = route(id);
-            if !tabs.iter().any(|name| name == tab) {
-                tabs.push(tab.to_owned());
-            }
-            has_favorites |= favorites.contains(&favorite_key(id));
-        }
-        let initial = if has_favorites {
-            FAVORITES
-        } else {
-            route(current)
-        };
-        let active = selected
-            .filter(|s| tabs.iter().any(|name| name == *s))
-            .or_else(|| tabs.iter().any(|name| name == initial).then_some(initial))
-            .unwrap_or_else(|| tabs.get(1).map_or(FAVORITES, String::as_str))
-            .to_owned();
-        Self { tabs, active }
-    }
+    );
+    fn rail(
+        &self,
+        prefix: &'static str,
+        rail_focus: &FocusHandle,
+        search_focus: FocusHandle,
+        instance: impl Fn(&str) -> (String, Option<u32>),
+        select: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+    ) -> AnyElement;
+}
 
-    pub fn includes(&self, id: &str, favorites: &Favorites) -> bool {
-        if self.active == FAVORITES {
-            favorites.contains(&favorite_key(id))
-        } else {
-            route(id) == self.active
-        }
-    }
-
-    pub fn adjacent_tab(&self, forward: bool) -> String {
-        let index = self
-            .tabs
-            .iter()
-            .position(|tab| tab == &self.active)
-            .unwrap_or_default();
-        let step = if forward { 1 } else { self.tabs.len() - 1 };
-        self.tabs[(index + step) % self.tabs.len()].clone()
-    }
-
-    pub fn filter_groups(
+impl BrowserView for Browser {
+    fn filter_groups(
         &self,
         groups: &mut Vec<bruhs_ui::dropdown::DropdownGroup>,
         favorites: &Favorites,
@@ -96,7 +55,7 @@ impl Browser {
         }
     }
 
-    pub fn rail(
+    fn rail(
         &self,
         prefix: &'static str,
         rail_focus: &FocusHandle,

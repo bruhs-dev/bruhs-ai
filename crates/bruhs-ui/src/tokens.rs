@@ -22,6 +22,7 @@ pub const BRUHS_LIGHT: Palette = Palette {
 /// Dark-mode status colors for the native clients.
 pub const PANDAN_400_DARK: u32 = 0x5ab44a;
 pub const LYCHEE_300_DARK: u32 = 0xf8a09c;
+pub const DURIAN_200_DARK: u32 = 0xf6dd8c;
 pub const DURIAN_300_DARK: u32 = 0xf0c450;
 pub const DURIAN_400_DARK: u32 = 0xe9aa1e;
 

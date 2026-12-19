@@ -11,75 +11,46 @@ pub struct Model {
 }
 
 pub use bruhs_models::agent_extensions::KiroSelection as Selection;
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Agent {
-    pub value: String,
-    pub name: String,
-    pub description: Option<String>,
-}
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub struct Agents {
-    pub choices: Vec<Agent>,
-    pub current: Option<String>,
-}
-impl Agents {
-    pub(crate) fn from_template(template: &serde_json::Value) -> Self {
-        let Some(mode) = template["configOptions"].as_array().and_then(|options| {
-            options
-                .iter()
-                .find(|o| o["id"] == "mode" && o["type"] == "select")
-        }) else {
-            return Self::default();
-        };
-        let text = |v: &serde_json::Value, max: usize| {
-            v.as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control))
-                .map(str::to_owned)
-        };
-        let mut seen = HashSet::new();
-        let choices = mode["options"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|o| {
-                let value = text(&o["value"], 256)?;
-                if !seen.insert(value.clone()) {
-                    return None;
-                }
-                Some(Agent {
-                    name: text(&o["name"], 256).unwrap_or_else(|| value.clone()),
-                    value,
-                    description: text(&o["description"], 1024),
-                })
+pub use bruhs_models::agent_extensions::{
+    kiro_effort_levels as effort_levels, KiroAgent as Agent, KiroAgents as Agents,
+};
+pub(crate) fn agents_from_template(template: &serde_json::Value) -> Agents {
+    let Some(mode) = template["configOptions"].as_array().and_then(|options| {
+        options
+            .iter()
+            .find(|o| o["id"] == "mode" && o["type"] == "select")
+    }) else {
+        return Agents::default();
+    };
+    let text = |v: &serde_json::Value, max: usize| {
+        v.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control))
+            .map(str::to_owned)
+    };
+    let mut seen = HashSet::new();
+    let choices = mode["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| {
+            let value = text(&o["value"], 256)?;
+            if !seen.insert(value.clone()) {
+                return None;
+            }
+            Some(Agent {
+                name: text(&o["name"], 256).unwrap_or_else(|| value.clone()),
+                value,
+                description: text(&o["description"], 1024),
             })
-            .take(128)
-            .collect::<Vec<_>>();
-        let current =
-            text(&mode["currentValue"], 256).filter(|v| choices.iter().any(|a| &a.value == v));
-        Self { choices, current }
-    }
+        })
+        .take(128)
+        .collect::<Vec<_>>();
+    let current =
+        text(&mode["currentValue"], 256).filter(|v| choices.iter().any(|a| &a.value == v));
+    Agents { choices, current }
 }
 
-/// Kiro's model listing omits reasoning capabilities. The session confirms each advertised level before use.
-pub fn effort_levels(model: &str) -> (&'static [&'static str], Option<&'static str>) {
-    const CLAUDE: &[&str] = &["low", "medium", "high", "xhigh", "max"];
-    match model {
-        "claude-opus-4.6" | "claude-sonnet-4.6" => {
-            (&["low", "medium", "high", "max"], Some("high"))
-        }
-        "claude-opus-4.7" => (CLAUDE, Some("xhigh")),
-        "claude-opus-5.5" => (CLAUDE, Some("medium")),
-        "claude-fable-5.1" | "claude-opus-5" | "claude-opus-4.8" | "claude-sonnet-5.5"
-        | "claude-sonnet-5" => (CLAUDE, Some("high")),
-        "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna" => (
-            &["none", "low", "medium", "high", "xhigh", "max"],
-            Some("high"),
-        ),
-        "kimi-k3" => (&["low", "high", "max"], Some("max")),
-        _ => (&[], None),
-    }
-}
 #[derive(Default, Serialize, Deserialize)]
 pub struct Catalog {
     #[serde(default)]

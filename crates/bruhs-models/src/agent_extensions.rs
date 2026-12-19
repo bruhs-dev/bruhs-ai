@@ -3,19 +3,11 @@ use crate::num::ToFloatLossy;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Per-thread Kiro session options. Older clients omit both values.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KiroSelection {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-}
-impl KiroSelection {
-    pub fn is_empty(&self) -> bool {
-        self.agent.is_none() && self.effort.is_none()
-    }
-}
+mod kiro;
+pub use kiro::{
+    kiro_effort_label, kiro_effort_levels, kiro_model, KiroAgent, KiroAgents, KiroChoices,
+    KiroSelection,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

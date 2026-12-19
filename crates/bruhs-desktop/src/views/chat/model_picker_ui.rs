@@ -1,7 +1,7 @@
 //! The model picker popover: filtering, grouping by provider, keyboard picking, and the provider mark.
 
 use super::*;
-use crate::views::model_browser::{self, Browser, Favorites, FAVORITES};
+use crate::views::model_browser::{self, Browser, BrowserView, Favorites, FAVORITES};
 use bruhs_models::delivery::writer_catalog::WriterCatalog;
 use bruhs_models::runtime_models::{
     cursor_effort_groups, highlighted_id, listed_models, model_variant_label, order_cursor_efforts,

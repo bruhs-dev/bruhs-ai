@@ -1,54 +1,8 @@
 use super::*;
 use bruhs_core::agent_extensions::kiro::{effort_levels, Agents, Catalog, Selection};
 use bruhs_ui::dropdown::{Dropdown, DropdownGroup, DropdownOption, Listbox};
-use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub(crate) struct KiroChoices {
-    agents: BTreeMap<String, String>,
-    efforts: BTreeMap<String, String>,
-}
-pub(crate) fn effort_label(level: &'static str) -> &'static str {
-    match level {
-        "none" => "None",
-        "low" => "Low",
-        "medium" => "Medium",
-        "high" => "High",
-        "xhigh" => "Extra High",
-        "max" => "Max",
-        _ => level,
-    }
-}
-impl KiroChoices {
-    pub(crate) fn selection(&self, model: &str) -> Selection {
-        let Some((id, _)) = model.strip_prefix("acp/").and_then(|m| m.split_once('/')) else {
-            return Selection::default();
-        };
-        Selection {
-            agent: self.agents.get(id).cloned(),
-            effort: self.efforts.get(model).cloned(),
-        }
-    }
-    pub(crate) fn set(&mut self, model: &str, agent: bool, value: Option<String>) {
-        let Some((id, _)) = model.strip_prefix("acp/").and_then(|m| m.split_once('/')) else {
-            return;
-        };
-        let (store, key) = if agent {
-            (&mut self.agents, id)
-        } else {
-            (&mut self.efforts, model)
-        };
-        if let Some(v) = value {
-            store.insert(key.into(), v);
-        } else {
-            store.remove(key);
-        }
-    }
-    pub(crate) fn is_empty(&self) -> bool {
-        self.agents.is_empty() && self.efforts.is_empty()
-    }
-}
+pub(crate) use bruhs_models::agent_extensions::{kiro_effort_label as effort_label, KiroChoices};
 
 impl ChatView {
     fn kiro_model(&self) -> Option<(&str, &str)> {

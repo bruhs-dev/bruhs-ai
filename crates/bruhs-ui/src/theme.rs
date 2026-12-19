@@ -200,7 +200,7 @@ color_tokens! {
     /// durian-100 — Strong warning text on dark
     durian_100 = palette_color(0xfbf0c8, 0x4a2f04);
     /// durian-200 — Muted warning text
-    durian_200 = palette_color(0xf6dd8c, 0x5c3c04);
+    durian_200 = palette_color(DURIAN_200_DARK, 0x5c3c04);
     /// durian-300 — Warning icon/text
     durian_300 = palette_color(DURIAN_300_DARK, 0x705009);
     /// durian-400 — Warning indicator

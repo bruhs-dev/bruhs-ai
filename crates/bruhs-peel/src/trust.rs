@@ -250,7 +250,7 @@ impl Sidebar {
                 0
             };
         let theme = appearance::theme();
-        let ink = appearance::fruit(0xf6dd8c, 0x5c3c04);
+        let ink = appearance::fruit(bruhs_ui::tokens::DURIAN_200_DARK, 0x5c3c04);
         let fill = appearance::overlay(theme.window, appearance::fruit(0xcd8e0d, 0x89600a), 16);
         let accent = appearance::fruit(bruhs_ui::tokens::DURIAN_400_DARK, 0x7f5707);
         let ring = appearance::overlay(fill, accent, 20);

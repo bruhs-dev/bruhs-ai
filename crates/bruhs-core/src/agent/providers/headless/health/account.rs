@@ -378,7 +378,7 @@ pub(super) async fn kiro_agents(
     let template = conn
         .request("_kiro/config/template", json!({}), None)
         .await?;
-    Ok(crate::agent_extensions::kiro::Agents::from_template(
+    Ok(crate::agent_extensions::kiro::agents_from_template(
         &template,
     ))
 }

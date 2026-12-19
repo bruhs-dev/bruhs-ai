@@ -1,6 +1,6 @@
 //! Projects and provider models for a scheduled task on the selected host.
 use super::*;
-use crate::views::model_browser::{self, Browser, Favorites, FAVORITES};
+use crate::views::model_browser::{self, Browser, BrowserView, Favorites, FAVORITES};
 pub(in crate::views) type ToggleFavorite = Rc<dyn Fn(&str, &mut App)>;
 use bruhs_models::agent::{model_label, AgentProvider, ModelId};
 use bruhs_models::delivery::writer_catalog::WriterCatalog;

@@ -285,6 +285,9 @@ pub fn order_cursor_efforts(models: Vec<ModelChoice>) -> Vec<ModelChoice> {
 #[cfg(test)]
 mod presentation_tests;
 
+mod browse;
+pub use browse::{adjacent_tab, model_route, ModelBrowser, FAVORITES_TAB};
+
 impl From<&ModelInfo> for ModelChoice {
     fn from(model: &ModelInfo) -> Self {
         Self {
