@@ -39,6 +39,7 @@ def compare_controls(directory, candidate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--branch", action="store_true", help="Check branch menu accessibility, paste routing and pull requests")
     parser.add_argument("--reader", action="store_true", help="Check live Markdown selection, reading position and tail following")
     parser.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Meetings, Life and license browsing with synthetic data")
     parser.add_argument("--boards", action="store_true", help="Exercise native whiteboard gestures and keyboard editing")
@@ -49,6 +50,8 @@ def main():
     parser.add_argument("--reference", type=Path, help="Compare CPU and native Bruhs controls and save paired PNGs")
     parser.add_argument("--require-match", action="store_true", help="Fail when a control pair exceeds the perceptual limits")
     options = parser.parse_args()
+    if options.branch and any((options.library, options.boards, options.preview, options.reference, options.hybrid, options.dock, options.fields, options.reader)):
+        parser.error("--branch needs a separate run")
     if options.reader and any((options.library, options.boards, options.preview, options.reference, options.hybrid, options.dock, options.fields)):
         parser.error("--reader needs a separate run")
     if options.fields and (options.library or options.boards or options.preview or options.reference or options.hybrid or options.dock):
@@ -73,6 +76,8 @@ def main():
     if options.reader:
         probes = [(f"--{mode}{scene}", "AppKit live Markdown, selection, position, focus, tool and completion passed")
                   for scene in ("", "-edit", "-inline") for mode in ("reader", "follow")]
+    if options.branch:
+        probes = [("--branch", "AppKit branch chip, switcher, Edit paste routing and # pull requests passed")]
     features = []
     if options.fields:
         probes = [(name, "AppKit field colors, selection and undo passed")
@@ -114,6 +119,8 @@ def main():
                 backend = "reference" if option.startswith("--drawn-") else "native"
                 renderer = ["--env", f"PEEL_RENDERER={backend}"]
             args = [str(options.reference.resolve() / option.rsplit("-", 1)[1])] if options.reference else []
+            if options.branch:
+                args = [str(root)]
             captures = options.fields or options.dock
             if isinstance(captures, Path):
                 args = [str(captures.resolve() / backend)]

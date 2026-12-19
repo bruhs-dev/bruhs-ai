@@ -106,7 +106,7 @@ fn caption(key: Key, text: &str, max: u16) -> View<Action> {
         .height(CHIP_HEIGHT)
 }
 
-fn branch_chip(chip: &branches::Chip<'_>) -> Vec<View<Action>> {
+fn branch_chip(chip: &branches::Chip<'_>, open: bool) -> Vec<View<Action>> {
     let count = (chip.dirty > 0).then(|| {
         let unit = if chip.dirty == 1 { "file" } else { "files" };
         format!("{} {unit}", chip.dirty)
@@ -124,7 +124,8 @@ fn branch_chip(chip: &branches::Chip<'_>) -> Vec<View<Action>> {
         name,
         true,
         Action::Placement(Event::Branch(branches::Event::Toggle)),
-    )];
+    )
+    .expanded(open)];
     parts.extend(count.as_deref().map(dirty_badge));
     parts
 }
@@ -230,6 +231,7 @@ impl Sidebar {
                     true,
                     Action::Placement(Event::Menu),
                 )
+                .expanded(places.menu == Some(thread.key))
                 .enabled(!places.placing(thread.key)),
             );
             parts.push(spacer().width(4));
@@ -239,7 +241,7 @@ impl Sidebar {
             parts.push(spacer().width(4));
         }
         if let Some(chip) = places.branch_chip(thread) {
-            parts.extend(branch_chip(&chip));
+            parts.extend(branch_chip(&chip, places.git.open(thread.key)));
         }
         parts.push(spacer().width(PADDING));
         let window = appearance::theme().window;

@@ -105,6 +105,10 @@ fn chip(step: usize, directory: PathBuf) {
         !paste_enabled(&window),
         "Edit > Paste needs an editable target"
     );
+    assert!(
+        !NSAccessibility::isAccessibilityExpanded(&*control(&window, "composer-branch")),
+        "branch menu should report collapsed"
+    );
     save_window(&window, &directory.join("composer-branch.png"));
     press(&window, "composer-branch");
     after(0, move |step| menu(step, directory));
@@ -118,6 +122,10 @@ fn menu(step: usize, directory: PathBuf) {
     assert!(
         find_control(&window, "branch-menu").is_some(),
         "the switcher opens"
+    );
+    assert!(
+        NSAccessibility::isAccessibilityExpanded(&*control(&window, "composer-branch")),
+        "branch menu should report expanded"
     );
     save_window(&window, &directory.join("composer-branch-menu.png"));
     press(&window, "composer-branch");
@@ -142,6 +150,10 @@ fn pulls(step: usize, directory: PathBuf) {
     assert!(
         find_control(&window, "draft-hints").is_some(),
         "# opens pull requests"
+    );
+    assert!(
+        !NSAccessibility::isAccessibilityExpanded(&*control(&window, "composer-branch")),
+        "branch menu should report collapsed"
     );
     save_window(&window, &directory.join("composer-pulls.png"));
     println!("AppKit branch chip, switcher, Edit paste routing and # pull requests passed");

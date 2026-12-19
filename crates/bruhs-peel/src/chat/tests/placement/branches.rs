@@ -173,3 +173,27 @@ fn a_previous_worktree_names_its_branch_without_a_switcher() {
     ui.shortcut(peel::Shortcut::character('g', true, false), Some("draft"));
     assert!(ui.node(branches::MENU).is_none());
 }
+
+#[test]
+fn placement_disclosures_report_which_menu_is_open() {
+    let (mut ui, _, _, _) = with_git(None);
+    let check = |ui: &Session<Sidebar>, open: Option<peel::Key>| {
+        for key in [strip::BRANCH, strip::CHIP] {
+            let control = &ui.node(key).expect("menu chip").control;
+            assert_eq!(control.expanded(), Some(open == Some(key)), "{key}");
+            assert_eq!(control.toggled(), None);
+        }
+    };
+    check(&ui, None);
+    let revision = ui.node(strip::BRANCH).unwrap().presentation_revision;
+    assert!(ui.input(strip::BRANCH, Input::Activate));
+    check(&ui, Some(strip::BRANCH));
+    assert_ne!(
+        ui.node(strip::BRANCH).unwrap().presentation_revision,
+        revision
+    );
+    assert!(ui.input(strip::CHIP, Input::Activate));
+    check(&ui, Some(strip::CHIP));
+    assert!(ui.input(strip::CHIP, Input::Activate));
+    check(&ui, None);
+}
