@@ -217,9 +217,20 @@ impl Turn for ProviderTurn {
                     ))
                 }
                 Source::PermissionCancelled(id) => Event::PermissionCancelled(id),
-                Source::SecretRequest(_)
-                | Source::ThreadRequest(_)
-                | Source::PermissionRequest(_) => Event::Blocked(
+                Source::ThreadRequest(request) => {
+                    let app = self.app.clone();
+                    let bruhs_models::thread_link::ThreadRequest {
+                        id,
+                        thread_id,
+                        operation,
+                    } = request;
+                    Event::Threads(chat::ThreadCall::new(operation, move |reply| {
+                        if let Err(error) = app.thread_links().resolve(&thread_id, &id, reply) {
+                            tracing::debug!("thread request answer was not delivered: {error}");
+                        }
+                    }))
+                }
+                Source::SecretRequest(_) | Source::PermissionRequest(_) => Event::Blocked(
                     "This request needs the full Bruhs desktop. The turn was stopped.".into(),
                 ),
                 Source::Usage(_)
@@ -533,6 +544,7 @@ fn desktop_with_preferences(
                     PermissionMode::Default,
                 )
                 .interactive_questions(true)
+                .thread_access(request.thread_access)
                 .lean(!request.project_scoped)
                 .effort(
                     request

@@ -143,6 +143,8 @@ struct Chat {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     peel_files: Vec<super::files::Saved>,
     peel_edit: Option<super::queued::SavedEdit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_access: Option<bruhs_models::thread_link::ThreadAccess>,
 }
 
 fn invalid() -> io::Error {
@@ -196,6 +198,8 @@ impl Workspace {
                     peel_chips: t.chips.clone(),
                     peel_files: t.files.save(),
                     peel_edit: state.and_then(Conversation::saved_edit),
+                    thread_access: (t.access != bruhs_models::thread_link::ThreadAccess::Off)
+                        .then_some(t.access),
                 }
             })
             .collect();
@@ -425,6 +429,9 @@ impl Workspace {
             sidebar.layout.link(thread, t.side_chat_parent);
             thread.draft = t.peel_draft;
             thread.chips = t.peel_chips;
+            thread.access = t
+                .thread_access
+                .unwrap_or(bruhs_models::thread_link::ThreadAccess::Off);
             thread.files = super::Attachments::restore(t.peel_files, live.store.as_ref());
             thread.model = Selection::new(t.model_id);
             thread.model.options = t.model_options;
@@ -1537,6 +1544,28 @@ mod tests {
         assert_eq!(ui.model().current, active);
         assert_eq!(ui.model().threads[&first].draft, "background 🍊");
         assert_eq!(ui.model().threads[&first].title, "Renamed 🍊");
+    }
+
+    #[test]
+    fn thread_messaging_reopens_only_where_it_was_enabled() {
+        use bruhs_models::thread_link::ThreadAccess;
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let mut ui = window(dir.path()).unwrap();
+        let first = ui.model().current.clone();
+        assert!(ui.input("draft", Input::Edit("background".into())));
+        assert!(ui.input("new", Input::Activate));
+        let second = ui.model().current.clone();
+        assert!(ui.input("threads", Input::ContextMenu(0, "messaging-on")));
+        drop(ui);
+        let raw = fs::read_to_string(saved_file(dir.path())).unwrap();
+        assert_eq!(raw.matches("\"thread_access\":\"message\"").count(), 1);
+        let mut ui = window(dir.path()).unwrap();
+        assert_eq!(ui.model().threads[&first].access, ThreadAccess::Message);
+        assert_eq!(ui.model().threads[&second].access, ThreadAccess::Off);
+        assert!(ui.input("threads", Input::ContextMenu(0, "messaging-off")));
+        drop(ui);
+        let ui = window(dir.path()).unwrap();
+        assert_eq!(ui.model().threads[&first].access, ThreadAccess::Off);
     }
 
     #[test]

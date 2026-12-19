@@ -190,6 +190,7 @@ impl History {
             | Event::Session(_)
             | Event::Done
             | Event::Failed(_)
+            | Event::Threads(_)
             | Event::Blocked(_) => {
                 unreachable!("turn lifecycle event")
             }

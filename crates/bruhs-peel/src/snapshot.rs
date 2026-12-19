@@ -344,6 +344,40 @@ impl History {
         )
     }
 
+    pub(super) fn thread_lines(&self) -> Vec<bruhs_models::thread_link::ThreadLine<'_>> {
+        self.messages
+            .iter()
+            .filter(|m| !m.streaming)
+            .filter_map(|m| {
+                let from_user = match Role::parse_lossy(&m.role) {
+                    Role::User => true,
+                    Role::Assistant => false,
+                    _ => return None,
+                };
+                Some(bruhs_models::thread_link::ThreadLine {
+                    from_user,
+                    text: m.content.as_str(),
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn last_prompt(&self) -> &str {
+        self.messages
+            .iter()
+            .rev()
+            .find(|m| Role::parse_lossy(&m.role) == Role::User)
+            .map_or("", |m| m.content.as_str())
+    }
+
+    pub(super) fn last_answer(&self) -> String {
+        self.messages
+            .last()
+            .filter(|m| Role::parse_lossy(&m.role) == Role::Assistant)
+            .map(|m| m.content.clone())
+            .unwrap_or_default()
+    }
+
     pub(super) fn title_turns(&self) -> Vec<crate::titles::TitleTurn> {
         self.messages
             .iter()

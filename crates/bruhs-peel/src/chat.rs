@@ -74,6 +74,8 @@ pub struct Request {
     pub prompt: String,
     pub session: Option<String>,
     pub retry_prompt: Option<String>,
+    /// What this thread lets its agent do with the app's other threads.
+    pub thread_access: bruhs_models::thread_link::ThreadAccess,
 }
 
 #[derive(Clone)]
@@ -96,7 +98,31 @@ pub enum Event {
     Failed(String),
     /// Stop the turn and require explicit user action to release its queue.
     Blocked(String),
+    /// The agent asked about the app's other threads.
+    Threads(ThreadCall),
     Done,
+}
+
+type ThreadAnswer = std::sync::Arc<dyn Fn(bruhs_models::thread_link::ThreadReply) + Send + Sync>;
+
+/// One `bruhs_threads` call from a running turn, answered once.
+#[derive(Clone)]
+pub struct ThreadCall {
+    pub(crate) operation: bruhs_models::thread_link::ThreadOperation,
+    pub(crate) answer: ThreadAnswer,
+}
+
+impl ThreadCall {
+    /// `answer` delivers the reply to the waiting tool call.
+    pub fn new(
+        operation: bruhs_models::thread_link::ThreadOperation,
+        answer: impl Fn(bruhs_models::thread_link::ThreadReply) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            operation,
+            answer: std::sync::Arc::new(answer),
+        }
+    }
 }
 
 /// Each handle owns one running turn. Dropping it must cancel the producer.
@@ -747,6 +773,7 @@ impl Live {
             session: conversation.session.clone(),
             prompt: sent,
             retry_prompt,
+            thread_access: thread.access,
         };
         conversation.desktop_history = false;
         conversation.missing_retry_file = false;
@@ -755,6 +782,42 @@ impl Live {
         conversation.generation += 1;
         conversation.running = Some(Rc::new(RefCell::new((self.launch)(request))));
         listen(thread.key, conversation, cx);
+    }
+
+    pub(crate) fn queued(&self, key: u64) -> usize {
+        self.conversations.get(&key).map_or(0, |c| c.queue.len())
+    }
+
+    pub(crate) fn idle(&self, key: u64) -> bool {
+        self.conversations
+            .get(&key)
+            .is_none_or(|c| c.running.is_none() && !c.held && c.queue.is_empty())
+    }
+
+    pub(crate) fn generation(&self, key: u64) -> u64 {
+        self.conversations.get(&key).map_or(0, |c| c.generation)
+    }
+
+    pub(crate) fn deliver_or_queue(
+        &mut self,
+        id: &str,
+        thread: &mut Thread,
+        prompt: String,
+        cx: &mut Context<Action>,
+    ) -> bool {
+        if self.idle(thread.key) && self.can_send(thread) {
+            self.launch(id, thread, prompt, Vec::new(), cx);
+            return true;
+        }
+        let state = self.conversations.entry(thread.key).or_default();
+        if let Some(queued) = state
+            .queue
+            .push_with_chips(id, &prompt, &[], EpochMs::now().as_f64())
+        {
+            self.last_queue_key += 1;
+            state.add_row(id, queued, self.last_queue_key);
+        }
+        false
     }
 
     fn drain(&mut self, id: &str, thread: &mut Thread, cx: &mut Context<Action>) {
@@ -816,6 +879,7 @@ impl Sidebar {
             }
             return;
         }
+        let mut stopped = None;
         let (command, available) = action(Some(state), thread);
         if (!ready && command != ComposerAction::Interrupt)
             || !available
@@ -839,6 +903,7 @@ impl Sidebar {
                 thread.chips.clear();
             }
             ComposerAction::Interrupt => {
+                stopped = Some((thread.key, state.generation));
                 cx.cancel_local_for(STREAM, thread.key);
                 state.running.take();
                 state.clear_reviews(thread.key, cx);
@@ -863,6 +928,9 @@ impl Sidebar {
                 live.launch(id, thread, prompt, files, cx);
             }
             ComposerAction::Steer | ComposerAction::SteerUnavailable => return,
+        }
+        if let Some((key, generation)) = stopped {
+            self.settle_thread_waits(key, generation, crate::messaging::Ended::Stopped);
         }
         self.prompts.close();
         self.refresh_shelves();
@@ -915,11 +983,20 @@ impl Sidebar {
                 } else {
                     crate::alerts::Reason::Completed
                 };
+                let ended = match &error {
+                    Some(message) => crate::messaging::Ended::Failed(message.clone()),
+                    None => crate::messaging::Ended::Replied(thread.reply.last_answer()),
+                };
                 thread.reply.finish(false, error);
                 live.drain(&id, thread, cx);
+                self.settle_thread_waits(key, generation, ended);
                 self.refresh_shelves();
                 self.thread_attention(&id, reason, cx);
                 return;
+            }
+            Event::Threads(call) => {
+                listen(key, state, cx);
+                return self.answer_thread_call(key, call, cx);
             }
             other => changed = thread.reply.apply(other),
         }

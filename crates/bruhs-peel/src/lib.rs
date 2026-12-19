@@ -22,6 +22,7 @@ pub mod companion;
 mod details;
 mod dock;
 mod folds;
+mod messaging;
 mod model_picker;
 mod month_picker;
 mod navigation;
@@ -66,6 +67,7 @@ struct Thread {
     chips: Vec<bruhs_models::logic::context_chip::ContextChip>,
     reply: snapshot::History,
     model: model_picker::Selection,
+    access: bruhs_models::thread_link::ThreadAccess,
 }
 
 struct Sidebar {
@@ -99,6 +101,7 @@ struct Sidebar {
     working_section: bool,
     undo_shelf: Option<shelf::UndoShelf>,
     titles: titles::Titles,
+    thread_waits: messaging::Waits,
     snooze: snooze::State,
     rename: Option<(u64, String)>,
     folds: FoldOpen,
@@ -166,6 +169,7 @@ enum Action {
     Shelf(u64, shelf::Change),
     DiscardDraft(u64),
     Title(titles::Event),
+    Messaging(u64),
     UndoShelf,
     ExpireShelf,
     ToggleActivity,
@@ -272,6 +276,7 @@ impl Sidebar {
                 files: Default::default(),
                 reply,
                 model: Default::default(),
+                access: bruhs_models::thread_link::ThreadAccess::Off,
             };
             assert!(
                 threads.insert(info.id.to_owned(), thread).is_none(),
@@ -313,6 +318,7 @@ impl Sidebar {
             working_section,
             undo_shelf: None,
             titles: Default::default(),
+            thread_waits: Default::default(),
             snooze: Default::default(),
             rename: None,
             now,
@@ -402,6 +408,7 @@ impl Sidebar {
             files: Default::default(),
             reply,
             model,
+            access: bruhs_models::thread_link::ThreadAccess::Off,
         };
         if let ThreadStart::SideChat(parent) = &start {
             self.layout.link(&mut thread, Some(parent.clone()));
@@ -1961,6 +1968,7 @@ impl Sidebar {
             Action::UndoShelf => self.undo_shelf(cx),
             Action::DiscardDraft(key) => self.discard_draft(key, cx),
             Action::Title(event) => return self.title_event(event, cx),
+            Action::Messaging(key) => return self.toggle_messaging(key, cx),
             Action::ExpireShelf => {
                 self.undo_shelf = None;
                 return;

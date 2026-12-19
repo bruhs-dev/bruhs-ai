@@ -2,6 +2,7 @@ use super::{group_threads, Action, Context, EpochMs, Sidebar, SidebarFacts};
 use bruhs_models::logic::sidebar::{
     section, SidebarSection, ThreadMenuEntry, ThreadMenuFacts, UNDO_MS,
 };
+use bruhs_models::thread_link::ThreadAccess;
 use peel::{Key, RowCommand};
 use std::{collections::HashMap, sync::Arc};
 
@@ -72,6 +73,7 @@ pub(super) fn command(key: u64, operation: Key) -> Action {
         "discard" => return Action::DiscardDraft(key),
         "rename" => return Action::StartRename(key),
         "regenerate-title" => return Action::Title(super::titles::Event::Regenerate(key)),
+        "messaging-on" | "messaging-off" => return Action::Messaging(key),
         "snooze" => return Action::Snooze(super::snooze::Event::Open(key)),
         _ => unreachable!("only mounted shelf commands are dispatched"),
     };
@@ -91,6 +93,7 @@ struct ThreadMenu {
     task_linked: bool,
     titles: bool,
     titling: bool,
+    messaging: Option<bool>,
 }
 
 impl ThreadMenu {
@@ -145,6 +148,17 @@ impl ThreadMenu {
                 _ => {}
             }
         }
+        match self.messaging {
+            Some(false) => commands.push(RowCommand {
+                key: "messaging-on",
+                label: "Enable thread messaging".into(),
+            }),
+            Some(true) => commands.push(RowCommand {
+                key: "messaging-off",
+                label: "Disable thread messaging".into(),
+            }),
+            None => {}
+        }
         if self.removable {
             commands.push(RowCommand::separator());
             commands.push(command(
@@ -176,6 +190,10 @@ impl Menus {
             task_linked: sidebar.task_linked.contains(id),
             titles: sidebar.titles.available(),
             titling: sidebar.titles.pending(id),
+            messaging: sidebar
+                .live
+                .is_some()
+                .then_some(thread.access != ThreadAccess::Off),
         };
         self.0
             .entry(menu)

@@ -2,6 +2,7 @@ mod alerts;
 mod dictation;
 mod languages;
 mod mentions;
+mod messaging;
 use super::*;
 use peel::{edit, Control, Input, Session, TextSnapshot};
 use std::{collections::VecDeque, task::Waker};
@@ -362,6 +363,7 @@ fn sidebar_missing_folder_notice_names_what_blocks_a_folder_change() {
                 session: None,
                 prompt: String::new(),
                 retry_prompt: None,
+                thread_access: Default::default(),
             },
             events: VecDeque::new(),
             waker: None,

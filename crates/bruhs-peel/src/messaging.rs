@@ -1,0 +1,258 @@
+use super::{Action, Context, Sidebar, ThreadStart};
+use crate::chat::ThreadCall;
+use bruhs_models::{
+    roles::RoleBook,
+    thread_link::{
+        answer_reply, delivered_reply, list_reply, pick_role, plan_message, read_reply,
+        recipient_waiting_reply, resolve_thread, Answer, Created, DeliveryState, Outgoing,
+        Recipient, ThreadAccess, ThreadCard, ThreadOperation, ThreadReply, MAX_HOPS,
+    },
+};
+
+pub(crate) enum Ended {
+    Replied(String),
+    Failed(String),
+    Stopped,
+}
+
+struct Wait {
+    caller: u64,
+    recipient: u64,
+    generation: u64,
+    call: ThreadCall,
+}
+
+#[derive(Default)]
+pub(crate) struct Waits(Vec<Wait>);
+
+impl Sidebar {
+    pub(crate) fn toggle_messaging(&mut self, key: u64, cx: &mut Context<Action>) {
+        if self.live.is_none() {
+            return;
+        }
+        let Some(id) = self.ids.get(usize::try_from(key).unwrap_or(usize::MAX)) else {
+            return;
+        };
+        let Some(thread) = self.threads.get_mut(id) else {
+            return;
+        };
+        thread.access = if thread.access == ThreadAccess::Off {
+            cx.announce("Thread messaging on");
+            ThreadAccess::Message
+        } else {
+            cx.announce("Thread messaging off");
+            ThreadAccess::Off
+        };
+        self.refresh();
+        self.schedule_checkpoint(cx, false);
+    }
+
+    fn ordered_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&String> = self.active_ids().collect();
+        ids.sort_by_key(|id| std::cmp::Reverse(self.threads[*id].updated_at_ms));
+        ids.into_iter().map(String::as_str).collect()
+    }
+
+    pub(crate) fn answer_thread_call(
+        &mut self,
+        key: u64,
+        call: ThreadCall,
+        cx: &mut Context<Action>,
+    ) {
+        let reply = match &call.operation {
+            ThreadOperation::List => Some(self.list_threads(key)),
+            ThreadOperation::Read { thread_id, limit } => Some(self.read_thread(thread_id, *limit)),
+            ThreadOperation::Message {
+                thread_id,
+                title,
+                message,
+                wait,
+                role,
+            } => {
+                let message = Message {
+                    thread_id: thread_id.as_deref(),
+                    title: title.as_deref(),
+                    message,
+                    wait: *wait,
+                    role: role.as_deref(),
+                };
+                match self.send_thread_message(key, &message, cx) {
+                    Ok(Sent::Now(reply)) | Err(reply) => Some(reply),
+                    Ok(Sent::Wait(recipient, generation)) => {
+                        self.thread_waits.0.push(Wait {
+                            caller: key,
+                            recipient,
+                            generation,
+                            call,
+                        });
+                        return;
+                    }
+                }
+            }
+            ThreadOperation::MessageBruh { .. } => Some(ThreadReply::refused(
+                "Bruhs are not available in this window. Message a thread instead.",
+            )),
+            ThreadOperation::Whiteboard { .. } => Some(ThreadReply::refused(
+                "Whiteboard tools are not available in this window yet.",
+            )),
+        };
+        if let Some(reply) = reply {
+            (call.answer)(reply);
+        }
+    }
+
+    fn list_threads(&self, key: u64) -> ThreadReply {
+        let live = self.live.as_ref();
+        let ids = self.ordered_ids();
+        let cards: Vec<ThreadCard<'_>> = ids
+            .iter()
+            .map(|id| {
+                let thread = &self.threads[*id];
+                let project = self.project_name(thread);
+                ThreadCard {
+                    id,
+                    title: &thread.title,
+                    project: (!project.is_empty()).then_some(project),
+                    running: live.is_some_and(|l| l.working(thread.key)),
+                    queued: live.map_or(0, |l| l.queued(thread.key)),
+                    model: thread.reply.answer_model(&thread.model.id),
+                    role: None,
+                }
+            })
+            .collect();
+        list_reply(&cards, self.id(key), &[], &[])
+    }
+
+    fn read_thread(&self, reference: &str, limit: Option<u32>) -> ThreadReply {
+        let ids = self.ordered_ids();
+        let id = match resolve_thread(reference, &ids) {
+            Ok(id) => id,
+            Err(reply) => return reply,
+        };
+        let thread = &self.threads[id];
+        let running = self.live.as_ref().is_some_and(|l| l.working(thread.key));
+        read_reply(&thread.title, running, &thread.reply.thread_lines(), limit)
+    }
+
+    fn send_thread_message(
+        &mut self,
+        key: u64,
+        message: &Message<'_>,
+        cx: &mut Context<Action>,
+    ) -> Result<Sent, ThreadReply> {
+        let caller_id = self.id(key).to_owned();
+        let caller = &self.threads[&caller_id];
+        if message.role.is_some() {
+            pick_role(
+                &RoleBook::default(),
+                caller.reply.project_path(),
+                message.role,
+            )?;
+        }
+        let ids = self.ordered_ids();
+        let existing = match message.thread_id {
+            Some(reference) => Some(resolve_thread(reference, &ids)?.to_owned()),
+            None => None,
+        };
+        let live = self.live.as_ref().expect("live chat");
+        let recipient_key = existing.as_ref().map(|id| self.threads[id].key);
+        if message.wait {
+            if let Some(recipient) = recipient_key {
+                if self.thread_waits.0.iter().any(|w| w.caller == recipient) {
+                    let id = existing.as_deref().unwrap_or_default();
+                    return Err(recipient_waiting_reply(id, &self.threads[id].title, &ids));
+                }
+            }
+        }
+        let ready = match &existing {
+            Some(id) => {
+                let thread = &self.threads[id];
+                live.idle(thread.key) && live.can_send(thread)
+            }
+            None => live.can_send(caller),
+        };
+        let wait = message.wait && ready;
+        let delivery = plan_message(&Outgoing {
+            caller_id: &caller_id,
+            caller_title: &caller.title,
+            caller_prompt: caller.reply.last_prompt(),
+            ids: &ids,
+            thread_id: existing.as_deref(),
+            title: message.title,
+            message: message.message,
+            wait,
+            max_hops: MAX_HOPS,
+        })?;
+        let (recipient, created) = match delivery.recipient {
+            Recipient::Existing(id) => (id, None),
+            Recipient::New { title } => {
+                let project = caller.project;
+                let model = caller.model.clone();
+                let key = self.insert_thread(project, ThreadStart::New, model, cx);
+                let id = self.id(key).to_owned();
+                let thread = self.threads.get_mut(&id).expect("new thread");
+                thread.title = title;
+                thread.access = ThreadAccess::Message;
+                (id, Some(Created { role: None }))
+            }
+        };
+        let live = self.live.as_mut().expect("live chat");
+        let thread = self.threads.get_mut(&recipient).expect("recipient thread");
+        let recipient_key = thread.key;
+        let started = live.deliver_or_queue(&recipient, thread, delivery.prompt, cx);
+        let generation = live.generation(recipient_key);
+        self.refresh_shelves();
+        self.schedule_checkpoint(cx, false);
+        if wait && started {
+            return Ok(Sent::Wait(recipient_key, generation));
+        }
+        let state = match (started, message.wait) {
+            (true, _) => DeliveryState::Started,
+            (false, false) => DeliveryState::Queued,
+            (false, true) => DeliveryState::QueuedNotAwaited,
+        };
+        let ids = self.ordered_ids();
+        Ok(Sent::Now(delivered_reply(
+            &recipient,
+            &self.threads[&recipient].title,
+            &ids,
+            created,
+            state,
+        )))
+    }
+
+    pub(crate) fn settle_thread_waits(&mut self, key: u64, generation: u64, ended: Ended) {
+        let (done, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.thread_waits.0)
+            .into_iter()
+            .filter(|w| w.caller != key)
+            .partition(|w| w.recipient == key && w.generation == generation);
+        self.thread_waits.0 = rest;
+        if done.is_empty() {
+            return;
+        }
+        let id = self.id(key).to_owned();
+        let ids = self.ordered_ids();
+        let title = self.threads.get(&id).map_or("", |t| t.title.as_str());
+        let answer = match &ended {
+            Ended::Replied(text) => Answer::Replied(text),
+            Ended::Failed(error) => Answer::Failed(error),
+            Ended::Stopped => Answer::Stopped,
+        };
+        for wait in done {
+            (wait.call.answer)(answer_reply(&id, title, &ids, answer));
+        }
+    }
+}
+
+enum Sent {
+    Now(ThreadReply),
+    Wait(u64, u64),
+}
+
+struct Message<'a> {
+    thread_id: Option<&'a str>,
+    title: Option<&'a str>,
+    message: &'a str,
+    wait: bool,
+    role: Option<&'a str>,
+}
