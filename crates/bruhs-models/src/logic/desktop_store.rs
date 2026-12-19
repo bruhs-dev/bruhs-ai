@@ -58,7 +58,10 @@
 //!   merged too: Peel sets a project's `placement` and leaves its other
 //!   keys. `peel.shortcuts` and `peel.code` are Peel's source of truth;
 //!   `keybindings`, `keybinding_schema` and `project_start_folder` are
-//!   written only to mirror a change made in Peel.
+//!   written only to mirror a change made in Peel. `roles` is GPUI's role
+//!   book; Peel writes every field of a role, null when unset, and an empty
+//!   list for a project whose overrides it removed, so a merge never keeps a
+//!   value Peel cleared.
 //!
 //! Peel never writes `retired_question_files`, a message's `checkpoint`, or
 //! any other key, and never drops a message's `files`: GPUI deletes question
@@ -246,6 +249,7 @@ pub mod keys {
         "run_choice",
         "previous_worktree",
         "project_defaults",
+        "roles",
         "worktree_prefs",
         "branch_naming",
         "cleanup_deleted_worktrees",

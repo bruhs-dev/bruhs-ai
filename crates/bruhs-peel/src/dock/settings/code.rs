@@ -14,6 +14,7 @@ mod view;
 pub(in crate::dock) const PROJECTS_LINK: Key = "settings-projects";
 pub(in crate::dock) const SOURCE_LINK: Key = "settings-source-control";
 pub(in crate::dock) const WORKTREES_LINK: Key = "settings-worktrees";
+pub(super) const TEMPLATES: Key = view::TEMPLATES;
 const READ: Key = "code-delivery-read";
 const WRITE: Key = "code-delivery-write";
 const FOLDER: Key = "code-worktree-folder";
@@ -273,6 +274,10 @@ impl Code {
         if let Some(prefs) = prefs.filter(|_| !self.saved) {
             self.prefs = prefs;
         }
+    }
+
+    pub(super) fn expand_writer(&mut self) {
+        self.advanced = true;
     }
 
     pub(super) fn choosing(&self) -> bool {
@@ -835,6 +840,8 @@ impl Sidebar {
     }
 }
 
+#[cfg(test)]
+mod reveal_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

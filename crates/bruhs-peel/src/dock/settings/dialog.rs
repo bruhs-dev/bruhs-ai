@@ -84,6 +84,8 @@ impl Sidebar {
             edit(Edit::Notifications(notifications::Change::Close))
         } else if settings.code.is_some() && self.dock.code.choosing() {
             code::change(code::Change::Dismiss)
+        } else if settings.providers && self.dock.roles.choosing.is_some() {
+            roles::change(roles::Change::Dismiss)
         } else if let Some(back) = self.dock.voice.back().filter(|_| voice_page) {
             back
         } else if sharing.is_some_and(|page| page.confirming(phone)) {
@@ -215,7 +217,7 @@ impl Sidebar {
             } else if voice_page {
                 self.voice_page()
             } else if settings.providers {
-                self.dock.runtimes.view(page_width)
+                self.providers_page(page_width)
             } else if let Some(page) = settings.code {
                 self.code_page(page)
             } else {

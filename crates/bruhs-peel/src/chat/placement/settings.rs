@@ -1,7 +1,7 @@
-use super::{Event, Settings};
+use super::{Event, ProjectDefaults, Settings};
 use crate::{Action, Sidebar};
 use bruhs_models::{
-    coordination::worktree::{KeepWhen, WorktreeRetention},
+    coordination::worktree::{CleanupMode, KeepWhen, WorktreeRetention},
     logic::run_place::{
         branch_naming::{Mode, Naming},
         WorktreeSubmodules as Submodules,
@@ -26,6 +26,10 @@ pub(crate) const KEEP_WHEN: Key = "settings-worktree-keep-when";
 pub(crate) const OPTIONS: Key = "settings-worktree-options";
 pub(crate) const CREATION_ADVANCED: Key = "worktree-creation-advanced";
 pub(crate) const CLEANUP_ADVANCED: Key = "worktree-cleanup-advanced";
+pub(crate) const SCOPE: Key = "settings-project-defaults-scope";
+pub(crate) const CLEANUP_MODE: Key = "settings-worktree-cleanup-mode";
+pub(crate) const RESET_REMOTE: Key = "settings-reset-worktree-remote";
+pub(crate) const RESET_SUBMODULES: Key = "settings-worktree-submodules-reset";
 const RULES_TIMER: Key = "settings-branch-instructions-timer";
 const RULES_DELAY: Duration = Duration::from_millis(800);
 const DEFAULT_DAYS: u16 = 8;
@@ -37,6 +41,12 @@ pub(crate) const SUBMODULE_CHOICES: [(Submodules, &str); 3] = [
     (Submodules::None, "None"),
 ];
 
+pub(crate) const CLEANUP_MODE_CHOICES: [(Option<CleanupMode>, &str); 3] = [
+    (None, "Inherit"),
+    (Some(CleanupMode::Off), "Off"),
+    (Some(CleanupMode::Custom), "Custom"),
+];
+
 pub(crate) const NAMING_CHOICES: [(Mode, &str); 4] = [
     (Mode::Static, "Static prefix"),
     (Mode::Semantic, "Semantic prefix"),
@@ -46,38 +56,47 @@ pub(crate) const NAMING_CHOICES: [(Mode, &str); 4] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
+    Scope,
     Submodules,
     Naming,
+    CleanupMode,
     KeepWhen,
 }
 
 impl Choice {
     pub(crate) fn key(self) -> Key {
         match self {
+            Self::Scope => SCOPE,
             Self::Submodules => SUBMODULES,
             Self::Naming => NAMING,
+            Self::CleanupMode => CLEANUP_MODE,
             Self::KeepWhen => KEEP_WHEN,
         }
     }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
+            Self::Scope => "Apply settings to",
             Self::Submodules => "Submodules",
             Self::Naming => "Branch naming",
+            Self::CleanupMode => "Project cleanup rules",
             Self::KeepWhen => "Files that prevent cleanup",
         }
     }
 
     pub(crate) fn labels(self) -> Vec<&'static str> {
         match self {
+            Self::Scope => Vec::new(),
             Self::Submodules => SUBMODULE_CHOICES.iter().map(|(_, l)| *l).collect(),
             Self::Naming => NAMING_CHOICES.iter().map(|(_, l)| *l).collect(),
+            Self::CleanupMode => CLEANUP_MODE_CHOICES.iter().map(|(_, l)| *l).collect(),
             Self::KeepWhen => KeepWhen::CHOICES.iter().map(|(_, _, l)| *l).collect(),
         }
     }
 
     pub(crate) fn selected(self, settings: &Settings) -> u64 {
         let index = match self {
+            Self::Scope | Self::CleanupMode => None,
             Self::Submodules => {
                 let current = submodules(settings);
                 SUBMODULE_CHOICES.iter().position(|(v, _)| *v == current)
@@ -171,6 +190,8 @@ pub(crate) enum Field {
     Mode,
     Prefix,
     Rules,
+    Remote,
+    Submodules,
 }
 
 #[derive(Clone, Debug)]
@@ -202,9 +223,22 @@ pub(crate) struct Page {
     pub(crate) choosing: Option<Choice>,
     pub(crate) creation_advanced: bool,
     pub(crate) cleanup_advanced: bool,
+    pub(crate) scope: String,
     prefix: Option<String>,
     rules: Option<String>,
     days: [Option<String>; 2],
+}
+
+impl Field {
+    pub(crate) fn key(self) -> Key {
+        match self {
+            Self::Mode => NAMING,
+            Self::Prefix => PREFIX,
+            Self::Rules => RULES,
+            Self::Remote => REMOTE,
+            Self::Submodules => SUBMODULES,
+        }
+    }
 }
 
 impl Page {
@@ -243,159 +277,407 @@ impl Page {
     }
 }
 
-pub(crate) fn resettable(field: Field, naming: &Naming) -> bool {
+pub(crate) fn resettable(
+    field: Field,
+    settings: &Settings,
+    project: Option<&ProjectDefaults>,
+) -> bool {
+    if let Some(project) = project {
+        return match field {
+            Field::Mode => project.branch_mode.is_some(),
+            Field::Prefix => project.branch_prefix.is_some(),
+            Field::Rules => project.branch_instructions.is_some(),
+            Field::Remote => project.start_from_remote.is_some(),
+            Field::Submodules => project.submodules.is_some(),
+        };
+    }
+    let naming = &settings.naming;
     let defaults = Naming::default();
     match field {
         Field::Mode => naming.mode != defaults.mode,
         Field::Prefix => naming.prefix != defaults.prefix,
         Field::Rules => !naming.instructions.is_empty(),
+        Field::Remote => settings.prefs.start_from_remote,
+        Field::Submodules => settings.prefs.submodules != Submodules::FromProject,
     }
 }
 
+pub(crate) fn effective(settings: &Settings, project: Option<&ProjectDefaults>) -> Settings {
+    let mut scoped = settings.clone();
+    let Some(project) = project else {
+        return scoped;
+    };
+    if let Some(on) = project.start_from_remote {
+        scoped.prefs.start_from_remote = on;
+    }
+    if let Some(value) = project.submodules {
+        scoped.prefs.submodules = value;
+    }
+    if let Some(mode) = project.branch_mode {
+        scoped.naming.mode = mode;
+    }
+    if let Some(prefix) = &project.branch_prefix {
+        scoped.naming.prefix.clone_from(prefix);
+    }
+    if let Some(rules) = &project.branch_instructions {
+        scoped.naming.instructions.clone_from(rules);
+    }
+    match project.mode() {
+        None => {}
+        Some(CleanupMode::Off) => scoped.cleanup_deleted = false,
+        Some(CleanupMode::Custom) => {
+            scoped.cleanup_deleted = project
+                .cleanup_deleted_worktrees
+                .unwrap_or(settings.cleanup_deleted);
+            scoped.keep_when = project.cleanup_keep_when.unwrap_or(settings.keep_when);
+            scoped.retention = project.worktree_retention.unwrap_or(settings.retention);
+        }
+    }
+    scoped
+}
+
+fn write_back(before: &Settings, after: &Settings, project: &mut ProjectDefaults) {
+    if after.prefs.start_from_remote != before.prefs.start_from_remote {
+        project.start_from_remote = Some(after.prefs.start_from_remote);
+    }
+    if after.prefs.submodules != before.prefs.submodules {
+        project.submodules = Some(after.prefs.submodules);
+    }
+    if after.naming.mode != before.naming.mode {
+        project.branch_mode = Some(after.naming.mode);
+    }
+    if after.naming.prefix != before.naming.prefix {
+        project.branch_prefix = Some(after.naming.prefix.clone());
+    }
+    if after.naming.instructions != before.naming.instructions {
+        project.branch_instructions = Some(after.naming.instructions.clone());
+    }
+    if project.mode() != Some(CleanupMode::Custom) {
+        return;
+    }
+    if after.cleanup_deleted != before.cleanup_deleted {
+        project.cleanup_deleted_worktrees = Some(after.cleanup_deleted);
+    }
+    if after.keep_when != before.keep_when {
+        project.cleanup_keep_when = Some(after.keep_when);
+    }
+    if after.retention != before.retention {
+        project.worktree_retention = Some(after.retention);
+    }
+}
+
+fn apply(edit: Edit, page: &mut Page, settings: &mut Settings, cx: &mut Context<Action>) -> bool {
+    let mut clear = false;
+    match edit {
+        Edit::Remote => {
+            settings.prefs.start_from_remote = !settings.prefs.start_from_remote;
+            cx.focus(REMOTE);
+        }
+        Edit::Advanced(section) => {
+            let (open, key) = match section {
+                Section::Creation => (&mut page.creation_advanced, CREATION_ADVANCED),
+                Section::Cleanup => (&mut page.cleanup_advanced, CLEANUP_ADVANCED),
+            };
+            *open = !*open;
+            page.choosing = None;
+            cx.focus(key);
+        }
+        Edit::Choose(_) => {}
+        Edit::Pick(id) => {
+            let Some(choice) = page.choosing.take() else {
+                return clear;
+            };
+            cx.focus(choice.key());
+            let index = usize::try_from(id).unwrap_or(usize::MAX);
+            match choice {
+                Choice::Scope | Choice::CleanupMode => {}
+                Choice::Submodules => {
+                    if let Some((value, _)) = SUBMODULE_CHOICES.get(index) {
+                        settings.prefs.submodules = *value;
+                    }
+                }
+                Choice::Naming => {
+                    if let Some((mode, _)) = NAMING_CHOICES.get(index) {
+                        page.commit_prefix(&mut settings.naming);
+                        settings.naming.mode = *mode;
+                    }
+                }
+                Choice::KeepWhen => {
+                    if let Some((keep, _, _)) = KeepWhen::CHOICES.get(index) {
+                        settings.keep_when = *keep;
+                        clear = true;
+                    }
+                }
+            }
+        }
+        Edit::Prefix(text) => page.prefix = Some(text),
+        Edit::CommitPrefix => page.commit_prefix(&mut settings.naming),
+        Edit::Rules(text) => {
+            page.rules = Some(text);
+            cx.after(RULES_TIMER, RULES_DELAY, self::edit(Edit::CommitRules));
+        }
+        Edit::CommitRules => page.commit_rules(&mut settings.naming),
+        Edit::Reset(field) => {
+            let defaults = Naming::default();
+            match field {
+                Field::Mode => settings.naming.mode = defaults.mode,
+                Field::Prefix => {
+                    page.prefix = None;
+                    settings.naming.prefix = defaults.prefix;
+                }
+                Field::Rules => {
+                    page.rules = None;
+                    cx.cancel(RULES_TIMER);
+                    settings.naming.instructions.clear();
+                }
+                Field::Remote => settings.prefs.start_from_remote = false,
+                Field::Submodules => settings.prefs.submodules = Submodules::FromProject,
+            }
+            cx.focus(field.key());
+        }
+        Edit::Deleted => {
+            settings.cleanup_deleted = !settings.cleanup_deleted;
+            cx.focus(DELETED);
+            clear = true;
+        }
+        Edit::Merged => {
+            settings.retention.merged = !settings.retention.merged;
+            cx.focus(MERGED);
+        }
+        Edit::Unchanged => {
+            settings.retention.unchanged = !settings.retention.unchanged;
+            cx.focus(UNCHANGED);
+        }
+        Edit::Days(rule) => {
+            let [switch, input, ..] = rule.keys();
+            if rule.value(&settings.retention).is_some() {
+                page.days[rule.index()] = None;
+                rule.set(&mut settings.retention, None);
+                cx.focus(switch);
+            } else {
+                page.days[rule.index()] = Some(DEFAULT_DAYS.to_string());
+                cx.focus(input);
+            }
+        }
+        Edit::DaysText(rule, text) => page.days[rule.index()] = Some(text),
+        Edit::CommitDays(rule, enter) => {
+            let Some(draft) = page.days[rule.index()].take() else {
+                return clear;
+            };
+            let Some(days) = draft
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .map(|n| rule.clamp(n))
+            else {
+                return clear;
+            };
+            let saved = rule.value(&settings.retention);
+            if enter || days != saved.unwrap_or(DEFAULT_DAYS) {
+                rule.set(&mut settings.retention, Some(days));
+            }
+        }
+        Edit::Step(rule, delta) => {
+            let draft = &mut page.days[rule.index()];
+            let saved = rule.value(&settings.retention);
+            let value = draft
+                .as_deref()
+                .and_then(|text| text.trim().parse::<u16>().ok())
+                .or(saved)
+                .unwrap_or(DEFAULT_DAYS);
+            let days = rule.clamp(f64::from(value) + f64::from(delta));
+            if draft.is_some() {
+                *draft = Some(days.to_string());
+                if saved.is_none() {
+                    return clear;
+                }
+                *draft = None;
+            }
+            rule.set(&mut settings.retention, Some(days));
+        }
+    }
+    clear
+}
+
 impl Sidebar {
+    pub(crate) fn worktree_project(&self) -> Option<&ProjectDefaults> {
+        let scope = &self.dock.code.worktree_page.scope;
+        if scope.is_empty() {
+            return None;
+        }
+        self.live.as_ref()?.places.projects.get(scope)
+    }
+
+    pub(crate) fn scoped_worktrees(&self) -> Settings {
+        effective(&self.dock.code.worktrees, self.worktree_project())
+    }
+
+    pub(crate) fn worktree_scopes(&self) -> Vec<(String, String)> {
+        let Some(live) = self.live.as_ref() else {
+            return Vec::new();
+        };
+        let mut projects = std::collections::BTreeMap::new();
+        for project in self
+            .projects
+            .iter()
+            .filter(|project| !project.path.is_empty())
+        {
+            projects.insert(project.path.clone(), project.name.clone());
+        }
+        let saved = live
+            .places
+            .projects
+            .keys()
+            .chain(std::iter::once(&self.dock.code.worktree_page.scope));
+        for path in saved.filter(|path| !path.is_empty()) {
+            projects.entry(path.clone()).or_insert_with(|| {
+                std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(path)
+                    .to_owned()
+            });
+        }
+        projects.into_iter().collect()
+    }
+
+    pub(crate) fn worktree_labels(&self, choice: Choice) -> Vec<String> {
+        match choice {
+            Choice::Scope => std::iter::once("This environment".to_owned())
+                .chain(self.worktree_scopes().into_iter().map(|(_, name)| name))
+                .collect(),
+            other => other.labels().into_iter().map(str::to_owned).collect(),
+        }
+    }
+
+    pub(crate) fn worktree_selected(&self, choice: Choice) -> u64 {
+        let index = match choice {
+            Choice::Scope => {
+                let scope = &self.dock.code.worktree_page.scope;
+                self.worktree_scopes()
+                    .iter()
+                    .position(|(path, _)| path == scope)
+                    .map_or(0, |index| index + 1)
+            }
+            Choice::CleanupMode => {
+                let mode = self.worktree_project().and_then(ProjectDefaults::mode);
+                CLEANUP_MODE_CHOICES
+                    .iter()
+                    .position(|(value, _)| *value == mode)
+                    .unwrap_or_default()
+            }
+            other => return other.selected(&self.scoped_worktrees()),
+        };
+        u64::try_from(index).unwrap_or_default()
+    }
+
     pub(crate) fn worktree_settings(&mut self, edit: Edit, cx: &mut Context<Action>) {
-        let code = &mut self.dock.code;
-        let page = &mut code.worktree_page;
-        let settings = &mut code.worktrees;
+        let scope = self.dock.code.worktree_page.scope.clone();
         match edit {
-            Edit::Remote => {
-                settings.prefs.start_from_remote = !settings.prefs.start_from_remote;
-                cx.focus(REMOTE);
-            }
-            Edit::Advanced(section) => {
-                let (open, key) = match section {
-                    Section::Creation => (&mut page.creation_advanced, CREATION_ADVANCED),
-                    Section::Cleanup => (&mut page.cleanup_advanced, CLEANUP_ADVANCED),
-                };
-                *open = !*open;
-                page.choosing = None;
-                cx.focus(key);
-            }
             Edit::Choose(choice) => {
+                let selected = self.worktree_selected(choice);
+                let page = &mut self.dock.code.worktree_page;
                 if page.choosing == Some(choice) {
                     page.choosing = None;
                     cx.focus(choice.key());
                 } else {
                     page.choosing = Some(choice);
-                    cx.select(OPTIONS, choice.selected(settings));
+                    cx.select(OPTIONS, selected);
                     cx.focus(OPTIONS);
                 }
+                return;
             }
-            Edit::Pick(id) => {
-                let Some(choice) = page.choosing.take() else {
-                    return;
-                };
-                cx.focus(choice.key());
+            Edit::Pick(id)
+                if matches!(
+                    self.dock.code.worktree_page.choosing,
+                    Some(Choice::Scope | Choice::CleanupMode)
+                ) =>
+            {
+                let choice = self.dock.code.worktree_page.choosing.take();
                 let index = usize::try_from(id).unwrap_or(usize::MAX);
-                match choice {
-                    Choice::Submodules => {
-                        if let Some((value, _)) = SUBMODULE_CHOICES.get(index) {
-                            settings.prefs.submodules = *value;
-                        }
-                    }
-                    Choice::Naming => {
-                        if let Some((mode, _)) = NAMING_CHOICES.get(index) {
-                            page.commit_prefix(&mut settings.naming);
-                            settings.naming.mode = *mode;
-                        }
-                    }
-                    Choice::KeepWhen => {
-                        if let Some((keep, _, _)) = KeepWhen::CHOICES.get(index) {
-                            settings.keep_when = *keep;
-                            self.clear_cleanup_status();
-                        }
-                    }
-                }
-            }
-            Edit::Prefix(text) => page.prefix = Some(text),
-            Edit::CommitPrefix => page.commit_prefix(&mut settings.naming),
-            Edit::Rules(text) => {
-                page.rules = Some(text);
-                cx.after(RULES_TIMER, RULES_DELAY, self::edit(Edit::CommitRules));
-            }
-            Edit::CommitRules => page.commit_rules(&mut settings.naming),
-            Edit::Reset(field) => {
-                let defaults = Naming::default();
-                match field {
-                    Field::Mode => {
-                        settings.naming.mode = defaults.mode;
-                        cx.focus(NAMING);
-                    }
-                    Field::Prefix => {
+                if choice == Some(Choice::Scope) {
+                    cx.focus(SCOPE);
+                    let scopes = self.worktree_scopes();
+                    let page = &mut self.dock.code.worktree_page;
+                    let next = match index {
+                        0 => Some(String::new()),
+                        i => scopes.get(i - 1).map(|(path, _)| path.clone()),
+                    };
+                    if let Some(next) = next {
+                        page.scope = next;
                         page.prefix = None;
-                        settings.naming.prefix = defaults.prefix;
-                        cx.focus(PREFIX);
-                    }
-                    Field::Rules => {
                         page.rules = None;
+                        page.days = Default::default();
                         cx.cancel(RULES_TIMER);
-                        settings.naming.instructions.clear();
-                        cx.focus(RULES);
+                    }
+                } else {
+                    cx.focus(CLEANUP_MODE);
+                    if let Some((mode, _)) = CLEANUP_MODE_CHOICES.get(index) {
+                        self.choose_cleanup_mode(&scope, *mode);
                     }
                 }
+                return;
             }
-            Edit::Deleted => {
-                settings.cleanup_deleted = !settings.cleanup_deleted;
-                cx.focus(DELETED);
+            _ => {}
+        }
+        if scope.is_empty() {
+            let code = &mut self.dock.code;
+            if apply(edit, &mut code.worktree_page, &mut code.worktrees, cx) {
                 self.clear_cleanup_status();
             }
-            Edit::Merged => {
-                settings.retention.merged = !settings.retention.merged;
-                cx.focus(MERGED);
-            }
-            Edit::Unchanged => {
-                settings.retention.unchanged = !settings.retention.unchanged;
-                cx.focus(UNCHANGED);
-            }
-            Edit::Days(rule) => {
-                let [switch, input, ..] = rule.keys();
-                if rule.value(&settings.retention).is_some() {
-                    page.days[rule.index()] = None;
-                    rule.set(&mut settings.retention, None);
-                    cx.focus(switch);
-                } else {
-                    page.days[rule.index()] = Some(DEFAULT_DAYS.to_string());
-                    cx.focus(input);
-                }
-            }
-            Edit::DaysText(rule, text) => page.days[rule.index()] = Some(text),
-            Edit::CommitDays(rule, enter) => {
-                let Some(draft) = page.days[rule.index()].take() else {
-                    return;
-                };
-                let Some(days) = draft
-                    .trim()
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|n| n.is_finite())
-                    .map(|n| rule.clamp(n))
-                else {
-                    return;
-                };
-                let saved = rule.value(&settings.retention);
-                if enter || days != saved.unwrap_or(DEFAULT_DAYS) {
-                    rule.set(&mut settings.retention, Some(days));
-                }
-            }
-            Edit::Step(rule, delta) => {
-                let draft = &mut page.days[rule.index()];
-                let saved = rule.value(&settings.retention);
-                let value = draft
-                    .as_deref()
-                    .and_then(|text| text.trim().parse::<u16>().ok())
-                    .or(saved)
-                    .unwrap_or(DEFAULT_DAYS);
-                let days = rule.clamp(f64::from(value) + f64::from(delta));
-                if draft.is_some() {
-                    *draft = Some(days.to_string());
-                    if saved.is_none() {
-                        return;
-                    }
-                    *draft = None;
-                }
-                rule.set(&mut settings.retention, Some(days));
-            }
+            return;
         }
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let code = &mut self.dock.code;
+        let project = live.places.projects.entry(scope).or_default();
+        if let Edit::Reset(field) = edit {
+            match field {
+                Field::Mode => project.branch_mode = None,
+                Field::Prefix => {
+                    code.worktree_page.prefix = None;
+                    project.branch_prefix = None;
+                }
+                Field::Rules => {
+                    code.worktree_page.rules = None;
+                    cx.cancel(RULES_TIMER);
+                    project.branch_instructions = None;
+                }
+                Field::Remote => project.start_from_remote = None,
+                Field::Submodules => project.submodules = None,
+            }
+            cx.focus(field.key());
+            return;
+        }
+        let before = effective(&code.worktrees, Some(project));
+        let mut after = before.clone();
+        let clear = apply(edit, &mut code.worktree_page, &mut after, cx);
+        write_back(&before, &after, project);
+        if clear {
+            live.places.cleanup.status = None;
+        }
+    }
+
+    fn choose_cleanup_mode(&mut self, scope: &str, mode: Option<CleanupMode>) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let code = &mut self.dock.code;
+        let project = live.places.projects.entry(scope.to_owned()).or_default();
+        if project.mode() == mode {
+            return;
+        }
+        let current = effective(&code.worktrees, Some(project));
+        let custom = mode == Some(CleanupMode::Custom);
+        code.worktree_page.cleanup_advanced = false;
+        code.worktree_page.days = Default::default();
+        project.cleanup_mode = mode;
+        project.worktree_retention = custom.then_some(current.retention);
+        project.cleanup_deleted_worktrees = custom.then_some(current.cleanup_deleted);
+        project.cleanup_keep_when = custom.then_some(current.keep_when);
+        live.places.cleanup.status = None;
     }
 
     fn clear_cleanup_status(&mut self) {

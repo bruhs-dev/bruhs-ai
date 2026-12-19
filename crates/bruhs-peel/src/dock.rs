@@ -78,6 +78,7 @@ pub(super) struct Dock {
     pub(crate) voice: settings::voice::Voice,
     pub(crate) code: settings::code::Code,
     pub(crate) trusted: settings::trusted::Folders,
+    pub(crate) roles: settings::roles::Editor,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]

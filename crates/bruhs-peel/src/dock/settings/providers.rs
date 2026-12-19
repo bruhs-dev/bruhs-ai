@@ -10,10 +10,10 @@ const TIMER: Key = "providers-timer";
 const SAVE: Key = "providers-save";
 const REFRESH: Key = "provider-health-check";
 const ADVANCED: Key = "provider-health-advanced";
-const INTERVAL: Key = "provider-health-interval";
+pub(super) const INTERVAL: Key = "provider-health-interval";
 const SWITCH: Key = "provider-enabled";
 const GROUP: Key = "provider-runtimes";
-const INTERVAL_LABEL: &str = "Provider health check interval (seconds)";
+pub(super) const INTERVAL_LABEL: &str = "Provider health check interval (seconds)";
 const CARD_RADIUS: u16 = 14;
 const LIST_WIDTH: u16 = 220;
 const LIST_HEIGHT: u16 = 270;
@@ -176,6 +176,10 @@ fn select_key(provider: AgentProvider) -> Key {
 impl Runtimes {
     pub(crate) fn available(&self) -> bool {
         self.host.is_some()
+    }
+
+    pub(super) fn expand(&mut self) {
+        self.advanced = true;
     }
 
     pub(crate) fn set_interval(&mut self, seconds: u32) {
@@ -581,6 +585,7 @@ impl Sidebar {
             ..Default::default()
         };
         self.dock.overlay = Overlay::Settings(origin);
+        self.dock.roles.reopen();
         self.dock.runtimes.check(cx);
         cx.focus(LINK);
     }

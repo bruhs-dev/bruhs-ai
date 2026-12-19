@@ -1,6 +1,11 @@
-use super::mac::{control, draft, enter, save_window, schedule_driver, test_window};
-use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
-use objc2_app_kit::{NSAccessibility, NSTextField, NSTextInputClient, NSTextView, NSWindow};
+use super::mac::{
+    control, draft, enter, find_control, press, save_window, schedule_driver, test_window,
+};
+use bruhs_models::agent::AgentProvider;
+use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore, RuntimeCheck, RuntimeHost};
+use objc2_app_kit::{
+    NSAccessibility, NSButton, NSTextField, NSTextInputClient, NSTextView, NSWindow,
+};
 use objc2_foundation::{NSRange, NSString};
 use std::path::PathBuf;
 
@@ -54,7 +59,92 @@ fn notice(step: usize, directory: PathBuf) {
     );
     assert!(window.makeFirstResponder(None));
     save_window(&window, &directory.join("role-notice.png"));
-    println!("AppKit role chip and /role notice passed");
+    press(&window, "settings");
+    wait(
+        0,
+        |window| find_control(window, "settings-providers").is_some(),
+        providers,
+        directory,
+    );
+}
+
+struct Runtimes;
+
+impl RuntimeHost for Runtimes {
+    fn disabled(&self) -> std::io::Result<std::collections::HashSet<AgentProvider>> {
+        Ok(Default::default())
+    }
+
+    fn set_enabled(&self, _: AgentProvider, _: bool) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn check(&self) -> Vec<RuntimeCheck> {
+        Vec::new()
+    }
+}
+
+fn wait(step: usize, ready: fn(&NSWindow) -> bool, then: fn(PathBuf), directory: PathBuf) {
+    if ready(&test_window()) {
+        return after(0, move |_| {
+            if std::panic::catch_unwind(|| then(directory)).is_err() {
+                std::process::exit(1);
+            }
+        });
+    }
+    assert!(step < 300, "the role settings did not settle");
+    after(step, move |step| wait(step, ready, then, directory));
+}
+
+fn spoken(window: &NSWindow, key: &str) -> String {
+    let button = control(window, key)
+        .downcast::<NSButton>()
+        .unwrap_or_else(|_| panic!("{key} button"));
+    NSAccessibility::accessibilityLabel(&*button)
+        .map(|label| label.to_string())
+        .unwrap_or_default()
+}
+
+fn providers(directory: PathBuf) {
+    let window = test_window();
+    press(&window, "settings-providers");
+    wait(
+        0,
+        |window| find_control(window, "settings-role").is_some(),
+        roles,
+        directory,
+    );
+}
+
+fn roles(directory: PathBuf) {
+    let window = test_window();
+    assert_eq!(label(&window, "settings-row-roles"), "Roles");
+    assert_eq!(
+        spoken(&window, "settings-role"),
+        "Role to edit, Choose a role"
+    );
+    assert!(window.makeFirstResponder(None));
+    save_window(&window, &directory.join("settings-roles.png"));
+    press(&window, "settings-role-new");
+    wait(
+        0,
+        |window| find_control(window, "settings-role-name").is_some(),
+        editor,
+        directory,
+    );
+}
+
+fn editor(directory: PathBuf) {
+    let window = test_window();
+    assert_eq!(spoken(&window, "settings-role"), "Role to edit, New role");
+    assert_eq!(
+        spoken(&window, "settings-role-model"),
+        "Role model, The sender's model"
+    );
+    assert!(find_control(&window, "settings-role-delete").is_some());
+    assert!(window.makeFirstResponder(None));
+    save_window(&window, &directory.join("settings-roles-editor.png"));
+    println!("AppKit role chip, /role notice and the Roles editor passed");
     std::process::exit(0);
 }
 
@@ -85,7 +175,8 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
         |_| panic!("unexpected catalog request"),
         None,
         DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false))
-            .with_live_store(store),
+            .with_live_store(store)
+            .with_runtimes(Runtimes),
         |_| panic!("unexpected submission"),
     )?;
     schedule_driver(true, move || header(0, directory));

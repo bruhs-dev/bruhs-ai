@@ -2,7 +2,7 @@ use super::{ProjectDefaults, Service, Settings};
 use crate::Sidebar;
 use bruhs_models::logic::{desktop_store::Object, run_place::WorkspaceChoice};
 use serde::de::DeserializeOwned;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 #[derive(Clone, Default)]
@@ -49,9 +49,7 @@ fn root(places: &Service, settings: &Settings) -> Map<String, Value> {
     let projects: Map<String, Value> = places
         .projects
         .iter()
-        .filter_map(|(path, defaults)| {
-            Some((path.clone(), json!({ "placement": defaults.placement? })))
-        })
+        .map(|(path, defaults)| (path.clone(), project(defaults)))
         .collect();
     let mut root = Map::new();
     let mut put = |name: &str, value: Value| {
@@ -87,6 +85,27 @@ fn root(places: &Service, settings: &Settings) -> Map<String, Value> {
         Value::Array(places.cleanup.pending.clone()),
     );
     root
+}
+
+fn project(defaults: &ProjectDefaults) -> Value {
+    let mut fields = Map::new();
+    let mut put = |name: &str, value: Value| {
+        fields.insert(name.to_owned(), value);
+    };
+    put("placement", value(&defaults.placement));
+    put("cleanup_mode", value(&defaults.cleanup_mode));
+    put(
+        "cleanup_deleted_worktrees",
+        value(&defaults.cleanup_deleted_worktrees),
+    );
+    put("cleanup_keep_when", value(&defaults.cleanup_keep_when));
+    put("worktree_retention", value(&defaults.worktree_retention));
+    put("start_from_remote", value(&defaults.start_from_remote));
+    put("submodules", value(&defaults.submodules));
+    put("branch_mode", value(&defaults.branch_mode));
+    put("branch_prefix", value(&defaults.branch_prefix));
+    put("branch_instructions", value(&defaults.branch_instructions));
+    Value::Object(fields)
 }
 
 fn field<T: DeserializeOwned>(root: &Object<'_>, name: &str) -> Option<T> {

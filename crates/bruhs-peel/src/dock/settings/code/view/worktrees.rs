@@ -1,8 +1,9 @@
 use super::*;
 use crate::chat::placement::settings::{
     self as worktree, edit as worktree_edit, resettable, submodules, Choice, Days, Edit, Field,
-    Section, NAMING_CHOICES, SUBMODULE_CHOICES,
+    Section, CLEANUP_MODE_CHOICES, NAMING_CHOICES, SUBMODULE_CHOICES,
 };
+use bruhs_models::coordination::worktree::CleanupMode;
 use bruhs_models::coordination::worktree::KeepWhen;
 use bruhs_models::logic::run_place::branch_naming::Mode;
 
@@ -75,16 +76,24 @@ fn toggle(key: Key, name: &str, on: bool, edit: Edit, s: &Style) -> Option<View<
     Some(switch(key, name, on, worktree_edit(edit), s))
 }
 
-fn reset(field: Field, show: bool, s: &Style) -> Option<View<Action>> {
+fn reset(field: Field, show: bool, scoped: bool, s: &Style) -> Option<View<Action>> {
     let (key, name) = match field {
         Field::Mode => (worktree::RESET_MODE, "branch naming mode"),
         Field::Prefix => (worktree::RESET_PREFIX, "branch prefix"),
         Field::Rules => (worktree::RESET_RULES, "branch name rules"),
+        Field::Remote => (worktree::RESET_REMOTE, "Start from remote"),
+        Field::Submodules => (worktree::RESET_SUBMODULES, "Submodules"),
+    };
+    let label = match (field, scoped) {
+        (Field::Remote, _) => format!("Reset {name}"),
+        (Field::Submodules, _) => format!("Reset {name} to the inherited value"),
+        (_, false) => format!("Restore the built-in {name}"),
+        (_, true) => format!("Use the environment’s {name}"),
     };
     show.then(|| {
         icon_button(
             key,
-            (&format!("Restore the built-in {name}"), icons::ROTATE_CCW),
+            (&label, icons::ROTATE_CCW),
             s.icon,
             worktree_edit(Edit::Reset(field)),
         )
@@ -109,10 +118,13 @@ fn step(rule: Days, delta: i32, s: &Style) -> View<Action> {
         .height(STEP)
 }
 
-fn options(choice: Choice, selected: u64) -> (View<Action>, u16) {
-    let names = choice.labels();
-    let rows = Rows::new((0u64..).zip(&names).map(|(id, name)| Item::new(id, *name)))
-        .expect("distinct worktree choices");
+fn options(choice: Choice, names: &[String], selected: u64) -> (View<Action>, u16) {
+    let rows = Rows::new(
+        (0u64..)
+            .zip(names)
+            .map(|(id, name)| Item::new(id, name.as_str())),
+    )
+    .expect("distinct worktree choices");
     let count = u16::try_from(names.len()).unwrap_or_default();
     let height = OPTION_HEIGHT * count + 2;
     let list = list_box(worktree::OPTIONS, choice.name(), rows, |id| {
@@ -141,7 +153,9 @@ fn caption(labels: &[&'static str], selected: u64) -> &'static str {
 
 impl Sidebar {
     pub(super) fn worktree_creation_rows(&self, s: &Style) -> Vec<(View<Action>, u16)> {
-        let settings = &self.dock.code.worktrees;
+        let settings = &self.scoped_worktrees();
+        let project = self.worktree_project();
+        let scoped = !self.dock.code.worktree_page.scope.is_empty();
         let page = &self.dock.code.worktree_page;
         const REMOTE: &str = "Start from remote";
         let mut rows = vec![Setting::new(
@@ -153,6 +167,12 @@ impl Sidebar {
             "Branch from the latest upstream commit when available.",
         )
         .scoped()
+        .reset(reset(
+            Field::Remote,
+            resettable(Field::Remote, &self.dock.code.worktrees, project),
+            scoped,
+            s,
+        ))
         .view(
             toggle(
                 worktree::REMOTE,
@@ -181,6 +201,12 @@ impl Sidebar {
                     "Git submodules to initialize in new worktrees.",
                 )
                 .scoped()
+                .reset(reset(
+                    Field::Submodules,
+                    resettable(Field::Submodules, &self.dock.code.worktrees, project),
+                    scoped,
+                    s,
+                ))
                 .view(
                     Some(choice_button(Choice::Submodules, label, s)),
                     (CONTROL_WIDTH, SELECT_HEIGHT),
@@ -195,12 +221,46 @@ impl Sidebar {
     fn push_options(&self, rows: &mut Vec<(View<Action>, u16)>, choice: Choice) {
         let page = &self.dock.code.worktree_page;
         if page.choosing == Some(choice) {
-            rows.push(options(choice, choice.selected(&self.dock.code.worktrees)));
+            rows.push(options(
+                choice,
+                &self.worktree_labels(choice),
+                self.worktree_selected(choice),
+            ));
         }
     }
 
+    pub(super) fn worktree_scope_rows(&self, s: &Style) -> Option<Vec<(View<Action>, u16)>> {
+        if self.worktree_scopes().is_empty() {
+            return None;
+        }
+        let labels = self.worktree_labels(Choice::Scope);
+        let selected = self.worktree_selected(Choice::Scope);
+        let caption = usize::try_from(selected)
+            .ok()
+            .and_then(|index| labels.get(index))
+            .map_or("This environment", String::as_str);
+        let mut rows = vec![Setting::new(
+            (
+                "settings-row-defaults-scope",
+                "settings-row-defaults-scope-detail",
+            ),
+            Choice::Scope.name(),
+            "",
+        )
+        .view(
+            Some(choice_button(Choice::Scope, caption, s)),
+            (CONTROL_WIDTH, SELECT_HEIGHT),
+            s,
+        )];
+        self.push_options(&mut rows, Choice::Scope);
+        Some(rows)
+    }
+
     pub(super) fn worktree_branch_rows(&self, s: &Style) -> Vec<(View<Action>, u16)> {
-        let settings = &self.dock.code.worktrees;
+        let settings = &self.scoped_worktrees();
+        let project = self.worktree_project();
+        let scoped = !self.dock.code.worktree_page.scope.is_empty();
+        let environment = &self.dock.code.worktrees;
         let page = &self.dock.code.worktree_page;
         let naming = &settings.naming;
         let selected = Choice::Naming.selected(settings);
@@ -219,7 +279,12 @@ impl Sidebar {
             help,
         )
         .scoped()
-        .reset(reset(Field::Mode, resettable(Field::Mode, naming), s))
+        .reset(reset(
+            Field::Mode,
+            resettable(Field::Mode, environment, project),
+            scoped,
+            s,
+        ))
         .view(
             Some(choice_button(Choice::Naming, caption(&labels, selected), s)),
             (CONTROL_WIDTH, SELECT_HEIGHT),
@@ -247,7 +312,12 @@ impl Sidebar {
                         "",
                     )
                     .scoped()
-                    .reset(reset(Field::Prefix, resettable(Field::Prefix, naming), s))
+                    .reset(reset(
+                        Field::Prefix,
+                        resettable(Field::Prefix, environment, project),
+                        scoped,
+                        s,
+                    ))
                     .view(Some(prefix), (CONTROL_WIDTH, FIELD_HEIGHT), s),
                 );
             }
@@ -261,7 +331,12 @@ impl Sidebar {
                     "",
                 )
                 .scoped()
-                .reset(reset(Field::Rules, resettable(Field::Rules, naming), s))
+                .reset(reset(
+                    Field::Rules,
+                    resettable(Field::Rules, environment, project),
+                    scoped,
+                    s,
+                ))
                 .view(None, (0, 0), s);
                 let rules = editor(
                     worktree::RULES,
@@ -302,7 +377,7 @@ impl Sidebar {
     }
 
     fn days_row(&self, rule: Days, s: &Style) -> (View<Action>, u16) {
-        let settings = &self.dock.code.worktrees;
+        let settings = &self.scoped_worktrees();
         let page = &self.dock.code.worktree_page;
         let value = rule.value(&settings.retention);
         let draft = page.days(rule);
@@ -376,9 +451,49 @@ impl Sidebar {
         Setting::new(keys, label, help).view(Some(control), (width, FIELD_HEIGHT), s)
     }
 
+    fn cleanup_mode_row(&self, s: &Style) -> ((View<Action>, u16), Option<CleanupMode>) {
+        let mode = self
+            .worktree_project()
+            .and_then(crate::chat::placement::ProjectDefaults::mode);
+        let help = match mode {
+            None => "Changes to the environment’s cleanup rules also apply here.",
+            Some(CleanupMode::Off) => "Bruhs skips automatic cleanup for this project.",
+            Some(CleanupMode::Custom) => {
+                "The rules below override the environment for this project."
+            }
+        };
+        let caption = CLEANUP_MODE_CHOICES
+            .iter()
+            .find(|(value, _)| *value == mode)
+            .map_or("Inherit", |(_, label)| *label);
+        let row = Setting::new(
+            (
+                "settings-row-worktree-cleanup-mode",
+                "settings-row-worktree-cleanup-mode-detail",
+            ),
+            Choice::CleanupMode.name(),
+            help,
+        )
+        .view(
+            Some(choice_button(Choice::CleanupMode, caption, s)),
+            (CONTROL_WIDTH, SELECT_HEIGHT),
+            s,
+        );
+        (row, mode)
+    }
+
     pub(super) fn worktree_cleanup_rows(&self, s: &Style) -> Vec<(View<Action>, u16)> {
-        let settings = &self.dock.code.worktrees;
+        let settings = &self.scoped_worktrees();
         let page = &self.dock.code.worktree_page;
+        let mut scoped_rows = Vec::new();
+        if !page.scope.is_empty() {
+            let (row, mode) = self.cleanup_mode_row(s);
+            scoped_rows.push(row);
+            self.push_options(&mut scoped_rows, Choice::CleanupMode);
+            if mode != Some(CleanupMode::Custom) {
+                return scoped_rows;
+            }
+        }
         let status = self
             .live
             .as_ref()
@@ -411,6 +526,8 @@ impl Sidebar {
             self.days_row(Days::Inactive, s),
             advanced(Section::Cleanup, page.cleanup_advanced, s),
         ];
+        scoped_rows.append(&mut rows);
+        let mut rows = scoped_rows;
         if !page.cleanup_advanced {
             return rows;
         }
@@ -433,7 +550,11 @@ impl Sidebar {
             KeepWhen::TrackedChanges => "Scratch folders can be removed with their files.",
             _ => "Scratch folders are kept if they contain anything besides a top-level node_modules folder.",
         };
-        let description = format!("{} {scratch}", keep.description());
+        let description = if page.scope.is_empty() {
+            format!("{} {scratch}", keep.description())
+        } else {
+            keep.description().to_owned()
+        };
         let labels = Choice::KeepWhen.labels();
         rows.push(
             Setting::new(

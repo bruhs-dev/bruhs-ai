@@ -586,3 +586,4 @@ fn sidebar_cards_name_the_role_between_the_branch_and_the_model() {
     type_command(&mut ui, "/role none");
     assert!(card(&ui, first).footer_tag.is_none());
 }
+mod settings;

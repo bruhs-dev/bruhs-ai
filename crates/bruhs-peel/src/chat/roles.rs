@@ -8,7 +8,10 @@ use bruhs_models::{
 };
 use peel::{label, row, spacer, ControlStyle, Rgb, TextStyle, View};
 use serde::Deserialize;
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 const NOTICE_TIMER: &str = "role-notice";
 const NOTICE_VISIBLE: Duration = Duration::from_secs(8);
@@ -26,6 +29,7 @@ pub(crate) struct Settings {
     pub(crate) autocompact: Option<String>,
     pub(crate) effort: Option<String>,
     pub(crate) project_access: BTreeMap<String, PermissionMode>,
+    pub(crate) overridden: BTreeSet<String>,
     notice: Option<Notice>,
     serial: u64,
 }
@@ -49,8 +53,10 @@ impl Settings {
         effort: Option<&str>,
         defaults: Option<BTreeMap<String, ProjectDefaults>>,
     ) -> Self {
+        let book = book.unwrap_or_default().sanitized();
         Self {
-            book: book.unwrap_or_default().sanitized(),
+            overridden: book.by_project.keys().cloned().collect(),
+            book,
             autocompact: bruhs_models::logic::compact::autocompact_flag(autocompact),
             effort: effort
                 .and_then(bruhs_models::logic::run_place::claude_effort)
@@ -65,6 +71,50 @@ impl Settings {
             notice: None,
             serial: 0,
         }
+    }
+
+    pub(crate) fn saved(&self) -> serde_json::Value {
+        let roles: Vec<serde_json::Value> = self
+            .book
+            .roles
+            .iter()
+            .map(|role| {
+                serde_json::json!({
+                    "id": role.id,
+                    "name": role.name,
+                    "use_for": role.use_for,
+                    "model": role.model,
+                    "effort": role.effort,
+                    "access": role.access,
+                    "instructions": role.instructions,
+                })
+            })
+            .collect();
+        let by_project: serde_json::Map<String, serde_json::Value> = self
+            .overridden
+            .iter()
+            .chain(self.book.by_project.keys())
+            .map(|project| {
+                let changes: Vec<serde_json::Value> = self
+                    .book
+                    .by_project
+                    .get(project)
+                    .into_iter()
+                    .flatten()
+                    .map(|change| {
+                        serde_json::json!({
+                            "role": change.role,
+                            "model": change.model,
+                            "effort": change.effort,
+                            "access": change.access,
+                            "instructions": change.instructions,
+                        })
+                    })
+                    .collect();
+                (project.clone(), serde_json::Value::Array(changes))
+            })
+            .collect();
+        serde_json::json!({ "roles": roles, "by_project": by_project })
     }
 }
 

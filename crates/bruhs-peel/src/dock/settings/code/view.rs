@@ -4,6 +4,7 @@ use crate::dock::settings::voice::{card, section, style, tinted, Style};
 use bruhs_ui::controls::{overlay, ButtonStyle, Controls};
 use peel::{editor, input, Item, Rgb, Rows, TextStyle};
 
+mod roles;
 mod worktrees;
 
 pub(super) const AUTO_PULL: Key = "settings-auto-pull";
@@ -736,17 +737,27 @@ impl Sidebar {
         } else {
             folder.error.as_deref().unwrap_or_default()
         };
-        let mut creation = vec![Setting::new(
-            (
-                "settings-worktree-folder-title",
-                "settings-worktree-folder-error",
-            ),
-            "Worktree folder",
-            detail,
-        )
-        .view(Some(control), (FOLDER_WIDTH, SMALL), s)];
+        let mut creation = Vec::new();
+        if self.dock.code.worktree_page.scope.is_empty() {
+            creation.push(
+                Setting::new(
+                    (
+                        "settings-worktree-folder-title",
+                        "settings-worktree-folder-error",
+                    ),
+                    "Worktree folder",
+                    detail,
+                )
+                .view(Some(control), (FOLDER_WIDTH, SMALL), s),
+            );
+        }
         creation.extend(self.worktree_creation_rows(s));
-        page(vec![
+        let mut parts: Vec<_> = self
+            .worktree_scope_rows(s)
+            .map(|rows| card(rows, s))
+            .into_iter()
+            .collect();
+        parts.extend([
             section(
                 "settings-worktree-creation",
                 "Creation",
@@ -765,6 +776,7 @@ impl Sidebar {
                 card(self.worktree_cleanup_rows(s), s),
                 s,
             ),
-        ])
+        ]);
+        page(parts)
     }
 }

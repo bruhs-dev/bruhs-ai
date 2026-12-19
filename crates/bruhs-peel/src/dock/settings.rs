@@ -6,6 +6,8 @@ mod licenses;
 mod notifications;
 pub(crate) mod providers;
 mod restore;
+mod reveal;
+pub(crate) mod roles;
 pub(super) use restore::button_while_customized as restore_button;
 mod sharing;
 pub(crate) mod trusted;
@@ -110,6 +112,7 @@ pub(crate) enum Edit {
     Notifications(notifications::Change),
     Code(Box<code::Change>),
     Trusted(trusted::Change),
+    Roles(roles::Change),
 }
 
 fn edit(change: Edit) -> Action {
@@ -124,6 +127,7 @@ struct Offered {
     runtimes: bool,
     code: bool,
     trusted: bool,
+    roles: bool,
 }
 
 impl Offered {
@@ -135,11 +139,14 @@ impl Offered {
             runtimes: dock.runtimes.available(),
             code: dock.code.available(),
             trusted: dock.trusted.available(),
+            roles: false,
         }
     }
 
     fn has(self, id: u64) -> bool {
         match id {
+            reveal::ROLES => self.runtimes && self.roles,
+            id if reveal::is_row(id) => self.has(reveal::page_of(id)),
             ABOUT | LICENSES => self.about,
             SHARING => self.phone || self.trusted,
             VOICE => self.voice,
@@ -293,6 +300,7 @@ impl Settings {
         ];
         let mut hits: Vec<_> = choices
             .into_iter()
+            .chain(reveal::entries())
             .filter(|(id, ..)| offered.has(*id))
             .filter_map(|(id, title, section, keywords)| {
                 let score = settings_search::rank(&query, title, None, [section; 2], keywords)?;
@@ -620,6 +628,9 @@ impl Sidebar {
         if let Edit::Trusted(event) = change {
             return self.trusted_edit(event, cx);
         }
+        if let Edit::Roles(event) = change {
+            return self.roles_edit(event, cx);
+        }
         let (origin, inbox) = match self.dock.overlay {
             Overlay::Settings(key) | Overlay::Archived(key) | Overlay::Keyboard(key) => {
                 (key, false)
@@ -630,7 +641,10 @@ impl Sidebar {
         if let Edit::Notifications(event) = change {
             return self.notifications_edit(event, cx);
         }
-        let offered = Offered::of(&self.dock);
+        let offered = Offered {
+            roles: self.live.is_some(),
+            ..Offered::of(&self.dock)
+        };
         let phone = &self.dock.phone;
         let settings = &mut self.dock.settings;
         if settings.restoring {
@@ -683,7 +697,8 @@ impl Sidebar {
             | Edit::ConfirmRestore
             | Edit::Notifications(_)
             | Edit::Code(_)
-            | Edit::Trusted(_) => {}
+            | Edit::Trusted(_)
+            | Edit::Roles(_) => {}
             Edit::Sharing(event) => {
                 if let Some(page) = &mut settings.sharing {
                     if phone.available && matches!(self.dock.overlay, Overlay::Settings(_)) {
@@ -720,6 +735,12 @@ impl Sidebar {
                     return;
                 }
                 settings.leave_about(cx);
+                if reveal::is_row(id) {
+                    if inbox {
+                        self.dock.inbox.back(cx);
+                    }
+                    return self.reveal_row(id, origin, cx);
+                }
                 match id {
                     ABOUT | LICENSES => {
                         if inbox {

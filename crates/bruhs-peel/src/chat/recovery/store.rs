@@ -18,6 +18,7 @@ mod view;
 pub(super) struct Extras {
     ranks: BTreeMap<String, (Option<i64>, Option<i64>)>,
     placement: crate::chat::placement::Saved,
+    roles: Option<serde_json::Value>,
 }
 
 impl Extras {
@@ -31,6 +32,7 @@ impl Extras {
         Self {
             ranks,
             placement: crate::chat::placement::Saved::capture(sidebar),
+            roles: sidebar.live.as_ref().map(|live| live.roles.saved()),
         }
     }
 }

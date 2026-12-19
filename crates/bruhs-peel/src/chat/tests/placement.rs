@@ -628,3 +628,5 @@ fn the_diff_panel_reads_the_threads_worktree() {
     run(&mut ui, "panel-read");
     assert_eq!(*roots.lock().unwrap(), vec![TREE.to_owned()]);
 }
+
+mod scope;

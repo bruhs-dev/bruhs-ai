@@ -116,6 +116,9 @@ fn root(state: &Workspace) -> serde_json::Result<Map<String, Value>> {
     );
     if let Some(extras) = &state.store {
         extras.placement.write_root(&mut root);
+        if let Some(roles) = &extras.roles {
+            root.insert("roles".to_owned(), roles.clone());
+        }
     }
     Ok(root)
 }

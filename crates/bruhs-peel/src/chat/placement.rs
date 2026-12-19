@@ -147,6 +147,26 @@ pub(crate) struct ProjectDefaults {
     pub(crate) cleanup_mode: Option<CleanupMode>,
     pub(crate) cleanup_deleted_worktrees: Option<bool>,
     pub(crate) cleanup_keep_when: Option<KeepWhen>,
+    pub(crate) worktree_retention: Option<WorktreeRetention>,
+    pub(crate) start_from_remote: Option<bool>,
+    pub(crate) submodules: Option<bruhs_models::logic::run_place::WorktreeSubmodules>,
+    pub(crate) branch_mode: Option<bruhs_models::logic::run_place::branch_naming::Mode>,
+    pub(crate) branch_prefix: Option<String>,
+    pub(crate) branch_instructions: Option<String>,
+}
+
+impl ProjectDefaults {
+    pub(crate) fn mode(&self) -> Option<CleanupMode> {
+        self.cleanup_mode.or_else(|| {
+            self.cleanup_deleted_worktrees.map(|enabled| {
+                if enabled {
+                    CleanupMode::Custom
+                } else {
+                    CleanupMode::Off
+                }
+            })
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default)]

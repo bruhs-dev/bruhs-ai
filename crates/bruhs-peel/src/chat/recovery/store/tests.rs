@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 mod fork;
 mod kiro;
+mod roles;
 
 const FIXTURE: &[u8] =
     include_bytes!("../../../../../bruhs-desktop/tests/fixtures/workspace-state-2026-10-03.json");
