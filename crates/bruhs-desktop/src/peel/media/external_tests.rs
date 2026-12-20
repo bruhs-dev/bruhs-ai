@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn external_captions_require_a_vtt_path_and_reject_private_urls() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let host = Host(runtime.handle().clone());
+    assert_eq!(
+        host.captions("https://127.0.0.1/track.mp4?name=en.vtt", None),
+        Err(NOT_WEBVTT.into())
+    );
+    for src in [
+        "http://127.0.0.1/track.vtt?lang=en",
+        "//[::1]/track.VTT#en",
+        "https://user@localhost/track.vtt",
+    ] {
+        assert_eq!(
+            host.captions(src, None).unwrap_err(),
+            "Could not load these external captions."
+        );
+    }
+}
+
+#[test]
 fn external_image_approvals_do_not_authorize_local_files_or_private_urls() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()

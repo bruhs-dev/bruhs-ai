@@ -72,6 +72,68 @@ fn project_media_loads_from_the_saved_copy_after_the_original_is_removed() {
 }
 
 #[test]
+fn project_captions_load_from_the_saved_copy_and_recheck_its_size() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let project = root.path().to_str();
+    let store = RichStore::at(root.path().join("store"));
+    let path = root.path().join("English captions.VTT");
+    let src = "English%20captions.VTT";
+    let mut bytes = "\u{feff}WEBVTT English\r\n\r\n00:00.000 --> 00:01.000\r\nHello\r\n"
+        .as_bytes()
+        .to_vec();
+    bytes.resize(1024 * 1024, b' ');
+    fs::write(&path, &bytes).unwrap();
+    let load = || media_at(&store, src, project, AssetKind::Captions);
+    assert_eq!(load().unwrap(), bytes);
+    fs::remove_file(path).unwrap();
+    assert_eq!(load().unwrap(), bytes);
+    let asset = store.capture(src, project).unwrap();
+    fs::File::create(asset.src)
+        .unwrap()
+        .set_len(CAPTION_LIMIT + 1)
+        .unwrap();
+    assert_eq!(load(), Err(CAPTIONS_TOO_LARGE.into()));
+}
+
+#[test]
+fn captions_reject_wrong_types_oversize_and_foreign_paths_before_capture() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let project = root.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let store = RichStore::at(root.path().join("store"));
+    let load = |src: &str| media_at(&store, src, project.to_str(), AssetKind::Captions);
+    fs::write(project.join("track.mp4"), b"WEBVTT\n").unwrap();
+    fs::write(root.path().join("outside.vtt"), b"WEBVTT\n").unwrap();
+    fs::File::create(project.join("large.vtt"))
+        .unwrap()
+        .set_len(1024 * 1024 + 1)
+        .unwrap();
+    assert_eq!(load("track.mp4"), Err(NOT_WEBVTT.into()));
+    assert_eq!(load("large.vtt"), Err(CAPTIONS_TOO_LARGE.into()));
+    assert!(load("%2E%2E%2Foutside.vtt").is_err());
+    assert!(load("%2F%2Fexample.invalid/track.vtt").is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("track.mp4", project.join("link.vtt")).unwrap();
+        assert_eq!(load("link.vtt"), Err(NOT_WEBVTT.into()));
+    }
+    assert!(!root.path().join("store/media").exists());
+}
+
+#[test]
+fn captions_require_utf8_and_a_webvtt_signature() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let path = root.path().join("track.vtt");
+    let load = || read_media(path.to_str().unwrap(), AssetKind::Captions);
+    fs::write(&path, b"WEBVTT\n\n").unwrap();
+    assert_eq!(load().unwrap(), b"WEBVTT\n\n");
+    for bytes in [b"WEBVTTjunk\n".as_slice(), b" WEBVTT\n", b"WEBVTT\n\n\xff"] {
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(load(), Err(NOT_WEBVTT.into()));
+    }
+}
+
+#[test]
 fn media_kind_and_size_are_checked_before_copying() {
     let root = bruhs_os::temp::tempdir().unwrap();
     let project = root.path().join("project");
