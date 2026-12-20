@@ -1,75 +1,161 @@
-use bruhs_core::rich_responses::RichStore;
-use bruhs_models::logic::attachments::{kind_for_name, viewer_target, FileKind};
+use bruhs_core::rich_responses::{remote, RichStore};
+use bruhs_models::logic::{
+    attachments::{kind_for_name, FileKind, EMPTY_FILE, FILE_TOO_LARGE, MAX_FILE_BYTES},
+    rich_response::{media_is_remote, validate_media_source, MediaKind},
+};
 use bruhs_peel::MediaHost;
+use std::{fs, io::Read, path::Path};
 
-const LIMIT: u64 = 32 * 1024 * 1024;
+const IMAGE_LIMIT: u64 = 32 * 1024 * 1024;
+const NOT_IMAGE: &str = "This media is not an image.";
+const IMAGE_TOO_LARGE: &str = "This image is too large to show inline.";
+const INVALID_PATH: &str = "This media path is invalid.";
 
 pub(super) struct Host(pub(super) tokio::runtime::Handle);
 
 impl MediaHost for Host {
     fn image(&self, src: &str, project: Option<&str>) -> Result<Vec<u8>, String> {
-        let store = RichStore::open_default().map_err(|error| error.to_string())?;
-        image_at(&store, src, project)
+        self.media(src, project, MediaKind::Image)
     }
 
     fn external_image(&self, src: &str) -> Result<Vec<u8>, String> {
+        self.external_media(src, MediaKind::Image)
+    }
+
+    fn media(&self, src: &str, project: Option<&str>, kind: MediaKind) -> Result<Vec<u8>, String> {
+        let store = RichStore::open_default().map_err(|error| error.to_string())?;
+        media_at(&store, src, project, kind)
+    }
+
+    fn external_media(&self, src: &str, kind: MediaKind) -> Result<Vec<u8>, String> {
         let directory = bruhs_os::temp::tempdir().map_err(|error| error.to_string())?;
         let store = RichStore::at(directory.path());
         let url = src.strip_prefix("//").map(|host| format!("https://{host}"));
         let asset = self
             .0
-            .block_on(bruhs_core::rich_responses::remote::download(
-                &store,
-                url.as_deref().unwrap_or(src),
-            ))
-            .map_err(|_| "Could not load this external image.".to_owned())?;
-        read_image(&asset.src)
+            .block_on(remote::download(&store, url.as_deref().unwrap_or(src)))
+            .map_err(|_| match kind {
+                MediaKind::Image => "Could not load this external image.",
+                _ => "Could not load this external media.",
+            })?;
+        read_media(&asset.src, kind)
     }
 }
 
-const NOT_IMAGE: &str = "This media is not an image.";
-const TOO_LARGE: &str = "This image is too large to show inline.";
-
-fn refuse_before_capture(src: &str, project: Option<&str>) -> Result<(), String> {
-    let Some(link) = viewer_target(src) else {
-        return Ok(());
+fn check_kind(path: &str, kind: MediaKind) -> Result<(), &'static str> {
+    let (expected, message) = match kind {
+        MediaKind::Image => (FileKind::Image, NOT_IMAGE),
+        MediaKind::Video => (FileKind::Video, "This media is not a video."),
+        MediaKind::Audio => (FileKind::Audio, "This media is not an audio file."),
+        MediaKind::Pdf => (FileKind::Pdf, "This media is not a PDF."),
     };
-    if kind_for_name(&link.path) != FileKind::Image {
-        return Err(NOT_IMAGE.into());
+    if kind_for_name(path) != expected {
+        return Err(message);
     }
-    let raw = std::path::Path::new(&link.path);
+    Ok(())
+}
+
+fn check_file(metadata: &fs::Metadata, kind: MediaKind) -> Result<(), &'static str> {
+    if !metadata.is_file() {
+        return Err("This media path is not a file.");
+    }
+    if metadata.len() == 0 {
+        return Err(EMPTY_FILE);
+    }
+    if kind == MediaKind::Image && metadata.len() > IMAGE_LIMIT {
+        return Err(IMAGE_TOO_LARGE);
+    }
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err(FILE_TOO_LARGE);
+    }
+    Ok(())
+}
+
+fn local_path(src: &str) -> Result<String, &'static str> {
+    validate_media_source(src)?;
+    if media_is_remote(src) {
+        return Err("External media requires an explicit download.");
+    }
+    let mut input = src.strip_prefix("file://").unwrap_or(src).as_bytes();
+    let mut decoded = Vec::with_capacity(input.len());
+    while let [first, rest @ ..] = input {
+        if let [b'%', hi, lo, tail @ ..] = input {
+            if let (Some(a), Some(b)) = (char::from(*hi).to_digit(16), char::from(*lo).to_digit(16))
+            {
+                decoded.push(u8::try_from(a * 16 + b).map_err(|_| INVALID_PATH)?);
+                input = tail;
+                continue;
+            }
+        }
+        decoded.push(*first);
+        input = rest;
+    }
+    let path = String::from_utf8(decoded).map_err(|_| INVALID_PATH)?;
+    validate_media_source(&path)?;
+    if media_is_remote(&path) {
+        return Err(INVALID_PATH);
+    }
+    Ok(path)
+}
+
+fn media_at(
+    store: &RichStore,
+    src: &str,
+    project: Option<&str>,
+    kind: MediaKind,
+) -> Result<Vec<u8>, String> {
+    let path = local_path(src)?;
+    check_kind(&path, kind)?;
+    let raw = Path::new(&path);
     let input = if raw.is_absolute() {
-        Some(raw.to_path_buf())
+        raw.to_path_buf()
     } else {
-        project
+        let root = project
             .filter(|p| !p.is_empty())
-            .map(|p| std::path::Path::new(p).join(raw))
+            .ok_or("Open a project to capture relative media.")?;
+        Path::new(root).join(raw)
     };
-    match input.and_then(|path| std::fs::metadata(path).ok()) {
-        Some(found) if found.len() > LIMIT => Err(TOO_LARGE.into()),
-        _ => Ok(()),
+    match input.canonicalize() {
+        Ok(target) => {
+            check_kind(&target.to_string_lossy(), kind)?;
+            check_file(&target.metadata().map_err(|error| error.to_string())?, kind)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
-}
-
-fn image_at(store: &RichStore, src: &str, project: Option<&str>) -> Result<Vec<u8>, String> {
-    refuse_before_capture(src, project)?;
     let asset = store
         .capture(src, project)
         .map_err(|error| error.to_string())?;
-    read_image(&asset.src)
+    read_media(&asset.src, kind)
 }
 
-fn read_image(path: &str) -> Result<Vec<u8>, String> {
-    if kind_for_name(path) != FileKind::Image {
-        return Err(NOT_IMAGE.into());
+fn read_media(path: &str, kind: MediaKind) -> Result<Vec<u8>, String> {
+    check_kind(path, kind)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let size = std::fs::metadata(path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > LIMIT {
-        return Err(TOO_LARGE.into());
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    std::fs::read(path).map_err(|error| error.to_string())
+    let file = options.open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    check_file(&metadata, kind)?;
+    let size = usize::try_from(metadata.len()).map_err(|_| FILE_TOO_LARGE)?;
+    let mut bytes = Vec::with_capacity(size + 1);
+    file.take(metadata.len() + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() != size {
+        return Err("This media changed while it was being read.".into());
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -77,45 +163,5 @@ fn read_image(path: &str) -> Result<Vec<u8>, String> {
 mod external_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn project_images_load_and_files_outside_the_project_are_refused() {
-        let root = bruhs_os::temp::tempdir().unwrap();
-        let project = root.path().join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(project.join("chart.png"), b"png-bytes").unwrap();
-        std::fs::write(project.join("notes.txt"), b"text").unwrap();
-        let outside = root.path().join("outside.png");
-        std::fs::write(&outside, b"png-bytes").unwrap();
-        let store = RichStore::at(root.path().join("store"));
-        let project = project.to_str();
-        assert_eq!(
-            image_at(&store, "chart.png", project).as_deref(),
-            Ok(&b"png-bytes"[..])
-        );
-        assert!(image_at(&store, outside.to_str().unwrap(), project).is_err());
-        assert!(image_at(&store, "notes.txt", project).is_err());
-        assert!(image_at(&store, "https://example.com/a.png", project).is_err());
-    }
-
-    #[test]
-    fn oversized_or_non_image_project_files_are_refused_before_any_copy() {
-        let root = bruhs_os::temp::tempdir().unwrap();
-        let project = root.path().join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::File::create(project.join("huge.png"))
-            .unwrap()
-            .set_len(LIMIT + 1)
-            .unwrap();
-        std::fs::write(project.join("clip.mp4"), b"video-bytes").unwrap();
-        let store = RichStore::at(root.path().join("store"));
-        let project = project.to_str();
-        assert_eq!(image_at(&store, "huge.png", project), Err(TOO_LARGE.into()));
-        assert_eq!(image_at(&store, "clip.mp4", project), Err(NOT_IMAGE.into()));
-        let copied =
-            std::fs::read_dir(root.path().join("store").join("media")).map_or(0, Iterator::count);
-        assert_eq!(copied, 0, "nothing is copied into the media store");
-    }
-}
+#[path = "media/tests.rs"]
+mod tests;
