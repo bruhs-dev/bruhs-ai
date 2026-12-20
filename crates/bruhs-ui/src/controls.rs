@@ -20,6 +20,8 @@ const SMALL_HEIGHT: u16 = 28;
 const SMALL_TEXT: u16 = 12;
 const SMALL_ICON: u16 = 12;
 const SMALL_ICON_GAP: u16 = 6;
+/// Extra space needed for a six-point gap after AppKit's built-in title inset.
+pub const SMALL_SVG_SPACING: u16 = SMALL_ICON_GAP - 2;
 const SMALL_ICON_ONLY: u16 = 15;
 const SMALL_PADDING: u16 = 9;
 
@@ -227,7 +229,16 @@ impl Controls {
         variant: ButtonStyle,
         surface: Rgb,
     ) -> View<A> {
-        self.small(key, title, icon, action, self.variant(variant, surface))
+        let control = self.small(key, title, icon, action, self.variant(variant, surface));
+        let palette = self.prose.palette;
+        match variant {
+            ButtonStyle::Primary => control.hover_background(Rgb::from_hex(palette.accent[3])),
+            ButtonStyle::Ghost => control
+                .background(surface)
+                .corner_radius(8)
+                .hover_background(overlay(surface, Rgb::from_hex(palette.text[0]), 10)),
+            _ => control,
+        }
     }
 
     /// A disabled [`Self::small_button`] without an icon: its ink fades 10%
@@ -275,7 +286,7 @@ impl Controls {
                 border,
                 svg: icon,
                 svg_size: icon.map(|_| SMALL_ICON),
-                svg_spacing: SMALL_ICON_GAP,
+                svg_spacing: SMALL_SVG_SPACING,
                 leading: icon.is_some(),
                 text_padding: icon.map(|_| (SMALL_PADDING, 0)),
                 ..Default::default()

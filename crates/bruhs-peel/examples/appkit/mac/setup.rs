@@ -148,6 +148,9 @@ pub fn setup(
             };
             assert_eq!(label("setup-title"), "Sign in to Claude Code");
             check_send(&window, false);
+            for key in ["setup-login", "setup-check", "model"] {
+                crate::composer::check_button_hover(&window, key);
+            }
             if general {
                 assert_eq!(label("hero"), bruhs_ui::tokens::CHAT_HERO_GENERAL);
                 press(&window, "choose");

@@ -1,5 +1,6 @@
 use super::*;
 use bruhs_models::logic::cli_login::SwitchAlternative;
+use bruhs_ui::controls::{ButtonStyle as Tone, Controls};
 use peel::{button, column, label, row, ControlStyle, Rgb, View};
 
 const ALTERNATIVES: [AgentProvider; 6] = [
@@ -10,7 +11,7 @@ const ALTERNATIVES: [AgentProvider; 6] = [
     AgentProvider::Grok,
     AgentProvider::OpenCode,
 ];
-const PAIRED_CONTROLS: f64 = 192.;
+const ACTION_GAP: u16 = 4;
 
 fn acp_instance(model: &str) -> Option<&str> {
     bruhs_models::agent_extensions::kiro_model(model).map(|(instance, _)| instance)
@@ -30,12 +31,6 @@ pub(crate) struct Offer {
     pub(crate) alternative: Option<SwitchAlternative>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tone {
-    Primary,
-    Ghost,
-}
-
 struct Control {
     key: peel::Key,
     title: String,
@@ -48,10 +43,9 @@ struct Control {
 impl Control {
     fn new(key: peel::Key, title: impl Into<String>, event: Event, tone: Tone) -> Self {
         let title = title.into();
-        let chars = u16::try_from(title.chars().count()).unwrap_or(u16::MAX / 8);
         Self {
             key,
-            width: chars.saturating_mul(8).saturating_add(16),
+            width: Controls::small_width(&title, key == "setup-check"),
             title,
             event,
             tone,
@@ -69,35 +63,35 @@ impl Control {
         self
     }
 
-    fn view(self, height: u16) -> View<Action> {
-        let theme = crate::appearance::theme();
-        let prose = crate::appearance::prose();
-        let refresh = self.key == "setup-check";
-        let view = button(self.key, self.title.as_str(), Action::Setup(self.event))
+    fn view(self, height: u16, surface: Rgb) -> View<Action> {
+        let controls = crate::appearance::controls();
+        let icon = (self.key == "setup-check")
+            .then(|| crate::appearance::icon(crate::icons::REFRESH, "").bytes);
+        let view = controls
+            .small_button(
+                self.key,
+                &self.title,
+                icon,
+                Action::Setup(self.event),
+                self.tone,
+                surface,
+            )
             .width(self.width)
             .height(height)
             .enabled(self.enabled);
-        let text = match self.tone {
-            Tone::Primary => peel::TextStyle {
-                foreground: Some(theme.window),
-                ..theme.body
-            },
-            Tone::Ghost => theme.body,
+        let view = if self.key == "setup-guide" {
+            view.control_style(ControlStyle {
+                text: peel::TextStyle {
+                    foreground: Some(controls.theme.window),
+                    ..controls.small
+                },
+                accessory: external_link(),
+                ..Default::default()
+            })
+        } else {
+            view
         };
-        let view = view.control_style(ControlStyle {
-            text,
-            svg: refresh.then(|| crate::appearance::icon(crate::icons::REFRESH, "").bytes),
-            svg_size: refresh.then_some(12),
-            accessory: (self.key == "setup-guide").then(external_link).flatten(),
-            accessibility_label: Some(self.title),
-            ..Default::default()
-        });
-        match self.tone {
-            Tone::Primary => view
-                .background(Rgb::from_hex(prose.palette.accent[4]))
-                .corner_radius(8),
-            Tone::Ghost => view,
-        }
+        view.accessibility(self.title)
     }
 }
 
@@ -146,7 +140,6 @@ fn controls(step: Option<CliSetupStep>, pending: Option<Operation>, offer: &Offe
                 Event::Start(Operation::Login),
                 Tone::Primary,
             )
-            .width(72)
             .enabled(pending.is_none()),
         ),
         Some(CliSetupStep::SignInIncomplete) => controls.push(
@@ -156,7 +149,6 @@ fn controls(step: Option<CliSetupStep>, pending: Option<Operation>, offer: &Offe
                 Event::Start(Operation::Login),
                 Tone::Primary,
             )
-            .width(150)
             .enabled(pending.is_none()),
         ),
         _ => {}
@@ -173,7 +165,7 @@ fn controls(step: Option<CliSetupStep>, pending: Option<Operation>, offer: &Offe
     };
     controls.push(
         Control::new("setup-check", title, Event::Start(Operation::Recheck), tone)
-            .width(120)
+            .width(Controls::small_width("Check again", true))
             .enabled(idle && step != Some(CliSetupStep::SigningIn)),
     );
     if let Some(alternative) = offer
@@ -281,9 +273,15 @@ impl Account {
         };
         let note = self.note(&key, step);
         let controls = controls(step, pending, offer);
-        let widths: f64 = controls.iter().map(|c| f64::from(c.width)).sum();
-        let count = f64::from(u16::try_from(controls.len()).unwrap_or(u16::MAX));
-        let extra = (widths + 6. * (count - 2.) - PAIRED_CONTROLS).max(0.);
+        let action_width = controls
+            .iter()
+            .map(|c| c.width)
+            .reduce(|a, b| a.saturating_add(ACTION_GAP).saturating_add(b))
+            .unwrap_or(0);
+        let paired = Controls::small_width("Sign in", false)
+            + ACTION_GAP
+            + Controls::small_width("Check again", true);
+        let extra = f64::from(action_width.saturating_sub(paired));
         let inline_sign_in = step == Some(CliSetupStep::SignIn)
             && note.is_none()
             && pane_width
@@ -294,7 +292,7 @@ impl Account {
                         464.
                     };
         let tight = cfg!(target_os = "macos") && inline_sign_in && pane_width < 476. + extra;
-        let text_width = pane_width - (24. + 26. + 38. + PAIRED_CONTROLS + 12. + 8.) - extra;
+        let text_width = pane_width - (24. + 26. + 38. + f64::from(paired) + 10. + 8.) - extra;
         let narrow = pane_width < 660. && !inline_sign_in;
         let guide_failed = self.guide_failed.as_ref() == Some(&key);
         let (title, detail) = if let Some(step) = step {
@@ -457,7 +455,7 @@ impl Account {
             )
             .width(128)
             .enabled(matches!(pending, None | Some(Operation::Watch)))
-            .view(28);
+            .view(28, surface);
             row([
                 text,
                 guide.control_style(ControlStyle {
@@ -474,7 +472,7 @@ impl Account {
         let control_height = if narrow { 36 } else { 28 };
         let controls: Vec<_> = controls
             .into_iter()
-            .map(|c| c.view(control_height))
+            .map(|c| c.view(control_height, surface))
             .collect();
         let command = self
             .command(&key)
@@ -495,7 +493,7 @@ impl Account {
                     column([
                         text.height(text_height),
                         command,
-                        row(controls).gap(4).height(36),
+                        row(controls).gap(ACTION_GAP).height(36),
                     ])
                     .gap(6),
                     text_height + command_height + 36 + 12 + 18,
@@ -515,14 +513,21 @@ impl Account {
             }
         } else if narrow {
             (
-                column([text, row(controls).gap(4).height(36)]).gap(4),
+                column([text, row(controls).gap(ACTION_GAP).height(36)]).gap(4),
                 text_height.max(46) + 58,
             )
         } else {
             (
-                row(std::iter::once(text).chain(controls))
-                    .center_items()
-                    .gap(6),
+                row([
+                    text,
+                    row(controls)
+                        .width(action_width)
+                        .gap(ACTION_GAP)
+                        .center_items()
+                        .height(control_height),
+                ])
+                .center_items()
+                .gap(10),
                 text_height.max(28) + 26,
             )
         };

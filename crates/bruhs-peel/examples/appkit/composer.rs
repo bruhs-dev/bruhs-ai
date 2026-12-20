@@ -95,7 +95,7 @@ fn point_at(window: &NSWindow, key: &str) {
     }
 }
 
-pub(super) fn check_header_hover(window: &NSWindow, key: &str) {
+pub(super) fn check_button_hover(window: &NSWindow, key: &str) {
     let button = super::mac::control(window, key);
     let area = Area {
         outer: pixel_bounds(window, &button),
@@ -107,7 +107,7 @@ pub(super) fn check_header_hover(window: &NSWindow, key: &str) {
     let hovered = pixels(window, area);
     assert!(
         changed(&before, &hovered) > before.len() / 3,
-        "missing header hover on {key}"
+        "missing hover on {key}"
     );
     point_at(window, "draft");
     assert_eq!(

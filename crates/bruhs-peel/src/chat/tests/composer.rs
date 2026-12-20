@@ -700,3 +700,95 @@ fn header_toggles_advertise_only_assigned_shortcuts() {
     assert!(ui.shortcut(peel::Shortcut::character('u', false, false), Some("draft")));
     assert!(ui.node("panel-launcher").is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn chat_action_spacing_keeps_the_provider_mark_next_to_the_model() {
+    let (mut ui, _) = window();
+    for width in [1280., 740., 390.] {
+        ui.resize(width, 820.);
+        let model = ui.node("model").expect("model chip");
+        let Control::Button {
+            style: Some(style), ..
+        } = &model.control
+        else {
+            panic!("styled model button");
+        };
+        assert!(style.svg.is_some());
+        if !style.icon_only {
+            assert_eq!(
+                style.svg_spacing + 2,
+                6,
+                "model icon separated from its label"
+            );
+            assert!(style.leading);
+            assert_eq!(style.text_padding, Some((10, 0)));
+        } else {
+            assert_eq!(style.text_padding, None);
+        }
+        assert!(model
+            .control
+            .accessibility_label()
+            .unwrap()
+            .contains("Change model"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn chat_action_spacing_and_hover_match_the_small_desktop_sign_in_buttons() {
+    use bruhs_models::logic::cli_login::CliSetupStep;
+    let project = bruhs_os::temp::tempdir().unwrap();
+    let app = desktop_with_setup(
+        project.path(),
+        "claude-sonnet-4-6".into(),
+        |_| panic!("unexpected catalog request"),
+        Some(Account::new(|_, _| {
+            std::future::ready(AccountStatus::Needs(CliSetupStep::SignIn))
+        })),
+        |_| panic!("unexpected submission"),
+    )
+    .unwrap();
+    let mut ui = Session::new(app, 1280., 900.);
+    ui.poll_local(|| {});
+    for width in [1280., 740., 640.] {
+        ui.resize(width, 900.);
+        let original = ui.backgrounds().to_vec();
+        let mut edge = None;
+        for key in ["setup-login", "setup-check"] {
+            let button = ui.node(key).unwrap();
+            let bounds = button.bounds;
+            let Control::Button {
+                style: Some(style), ..
+            } = &button.control
+            else {
+                panic!("styled sign-in button");
+            };
+            assert_eq!(
+                style.text.size, 12,
+                "sign-in actions need the small desktop type"
+            );
+            assert!(style.text.font == crate::appearance::small_action().font);
+            if let Some(right) = edge {
+                assert_eq!(bounds.x - right, 4.);
+                assert_eq!(style.svg_size, Some(12));
+                assert_eq!(style.svg_spacing + 2, 6);
+                assert_eq!(style.text_padding, Some((9, 0)));
+            }
+            edge = Some(bounds.x + bounds.width);
+            assert!(
+                ui.hover_at(Some((bounds.x + 4., bounds.y + 4.))),
+                "missing hover on {key}"
+            );
+            let changed: Vec<_> = original
+                .iter()
+                .zip(ui.backgrounds())
+                .filter(|(old, new)| old.color != new.color)
+                .map(|(_, new)| new.bounds)
+                .collect();
+            assert_eq!(changed, [bounds]);
+            assert!(ui.hover_at(None));
+            assert_eq!(ui.backgrounds(), original);
+        }
+    }
+}

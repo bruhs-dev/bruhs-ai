@@ -60,8 +60,8 @@ impl Sidebar {
         });
         let width = if fitted {
             let limit = width.min(220 - effort_width);
-            label_width(caption)
-                .saturating_add(12 + 6 + 16)
+            bruhs_ui::controls::Controls::small_width(caption, true)
+                .saturating_add(2)
                 .clamp(44, limit)
         } else {
             width
@@ -69,6 +69,7 @@ impl Sidebar {
         let chip =
             |button| appearance::composer().composer_action(button, 8, appearance::drop_fill());
         let icon_only = cfg!(target_os = "macos") && budget < 78.;
+        let leading = cfg!(target_os = "macos") && !icon_only;
         let model = button("model", caption, open(false))
             .expanded(self.models.is_open())
             .width(if icon_only { height } else { width })
@@ -77,6 +78,9 @@ impl Sidebar {
                 text,
                 svg: Some(mark),
                 svg_size: Some(12),
+                svg_spacing: bruhs_ui::controls::SMALL_SVG_SPACING,
+                leading,
+                text_padding: leading.then_some((10, 0)),
                 preserve_svg_color: original,
                 icon_only,
                 accessibility_label: Some(format!("Change model, {title}")),
