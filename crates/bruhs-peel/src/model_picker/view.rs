@@ -12,14 +12,16 @@ impl Sidebar {
         let budget = pane_width - f64::from(reserved + 22 + 26);
         let compact_chips =
             cfg!(target_os = "macos") && height == 32 && (146.0..210.).contains(&budget);
-        let kiro = self
+        let effort = self
             .live
             .as_ref()
-            .and_then(|live| live.kiro.shown_effort(selection));
-        let effort = selection
-            .effort()
-            .or(kiro)
-            .filter(|label| budget >= 210. || (compact_chips && label.chars().count() <= 5));
+            .and_then(|live| live.kiro.shown_effort(selection))
+            .or_else(|| selection.effort());
+        let bars =
+            effort.and_then(|level| self.appearance.effort_bars?.bars(level.count, level.filled));
+        let effort = effort.map(|level| level.label).filter(|label| {
+            budget >= 210. || (compact_chips && (bars.is_some() || label.chars().count() <= 5))
+        });
         let width = if compact_chips && effort.is_some() {
             78
         } else if budget >= 270. {
@@ -52,7 +54,11 @@ impl Sidebar {
         let fitted = cfg!(target_os = "macos") && (budget >= 270. || compact_chips);
         let label_width = |label: &str| appearance::small_action_width(label, text.size);
         let effort_width = effort.map_or(0, |value| {
-            if fitted {
+            if let Some(bars) = bars {
+                u16::try_from(bars.natural_width() + 20)
+                    .unwrap_or(92)
+                    .max(height)
+            } else if fitted {
                 label_width(value).saturating_add(20).clamp(44, 92)
             } else {
                 92
@@ -89,15 +95,20 @@ impl Sidebar {
         controls.push(chip(model));
         if let Some(effort) = effort {
             controls.push(chip(
-                button("effort", effort, open(true))
-                    .expanded(self.models.is_open())
-                    .width(effort_width)
-                    .height(height)
-                    .control_style(ControlStyle {
-                        text,
-                        accessibility_label: Some(format!("Change reasoning effort, {effort}")),
-                        ..Default::default()
-                    }),
+                button(
+                    "effort",
+                    if bars.is_some() { "" } else { effort },
+                    open(true),
+                )
+                .expanded(self.models.is_open())
+                .width(effort_width)
+                .height(height)
+                .control_style(ControlStyle {
+                    text,
+                    level_bars: bars,
+                    accessibility_label: Some(format!("Change reasoning effort, {effort}")),
+                    ..Default::default()
+                }),
             ));
         }
     }

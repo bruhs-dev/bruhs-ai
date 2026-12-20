@@ -54,6 +54,7 @@ pub fn setup(
     let files = matches!(mode, Setup::Files);
     let general = matches!(mode, Setup::General | Setup::Inline | Setup::Conversation);
     let inline = matches!(mode, Setup::Inline);
+    let mut appearance = None;
     let (store, narrow) = if matches!(mode, Setup::Conversation) {
         let snapshot = extra.expect("conversation workspace");
         if !std::fs::symlink_metadata(&snapshot)?.is_file() {
@@ -63,7 +64,10 @@ pub fn setup(
             ));
         }
         let copy = root.path().join("desktop-state.json");
-        std::fs::write(&copy, std::fs::read(snapshot)?)?;
+        let bytes = std::fs::read(snapshot)?;
+        let mut state: serde_json::Value = serde_json::from_slice(&bytes)?;
+        appearance = state.get_mut("appearance").map(serde_json::Value::take);
+        std::fs::write(&copy, bytes)?;
         (Some(copy), None)
     } else {
         (None, extra)
@@ -113,6 +117,10 @@ pub fn setup(
         .with_shortcuts(crate::chat::voice_shortcuts())
         .with_voice(crate::chat::hold_to_talk())
         .with_resource_sampler(|_, _| panic!("measurement without user input"));
+        let services = match &appearance {
+            Some(saved) => services.with_appearance(saved),
+            None => services,
+        };
         let services = match &store {
             Some(copy) => services.with_live_store(copy.clone()),
             None => services,
@@ -133,7 +141,28 @@ pub fn setup(
     let model = open()?;
     if store.is_some() {
         let directory = path.expect("capture directory");
-        schedule_driver(true, move || conversation(directory, 0));
+        let bars = appearance
+            .as_ref()
+            .is_some_and(|saved| saved["effort_label"] == false);
+        schedule_driver(true, move || {
+            if bars {
+                let window = test_window();
+                let effort = control(&window, "effort")
+                    .downcast::<objc2_app_kit::NSButton>()
+                    .expect("effort button");
+                assert!(effort.title().is_empty());
+                assert_eq!(
+                    NSAccessibility::accessibilityLabel(&*effort)
+                        .expect("effort name")
+                        .to_string(),
+                    "Change reasoning effort, High"
+                );
+                assert!(effort.isEnabled());
+                crate::composer::check_button_hover(&window, "effort");
+                println!("AppKit effort indicator has a name and reversible hover");
+            }
+            conversation(directory, 0);
+        });
         return peel::run("Peel checks", 1280, 900, model);
     }
     schedule_driver(path.is_some() || narrow.is_some(), move || {

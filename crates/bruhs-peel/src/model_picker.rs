@@ -34,6 +34,13 @@ pub use runtime::RuntimeModelHost;
 const LIST: &str = "model-catalog";
 static SAVED: LazyLock<WriterCatalog> = LazyLock::new(WriterCatalog::saved_model_metadata);
 
+#[derive(Clone, Copy)]
+pub(crate) struct Effort<'a> {
+    label: &'a str,
+    count: usize,
+    filled: usize,
+}
+
 #[derive(Clone)]
 pub(super) struct Selection {
     pub id: String,
@@ -92,16 +99,19 @@ impl Selection {
             .unwrap_or(&spec.default)
     }
 
-    fn effort(&self) -> Option<&str> {
+    fn effort(&self) -> Option<Effort<'_>> {
         let spec = self
             .spec()?
             .options
             .iter()
             .find(|o| o.kind == OptionKind::Effort)?;
-        spec.choices
-            .iter()
-            .find(|c| c.value == self.value(spec))
-            .map(|c| c.label.as_str())
+        let value = self.value(spec);
+        let index = spec.choices.iter().position(|c| c.value == value)?;
+        Some(Effort {
+            label: &spec.choices[index].label,
+            count: spec.choices.len(),
+            filled: index + 1,
+        })
     }
 }
 

@@ -460,3 +460,97 @@ fn copied_list_items_start_with_their_marker() {
         );
     }
 }
+
+#[test]
+fn effort_display_restores_bars_and_updates_the_accessible_choice() {
+    let workspace = json!({
+        "appearance":{"scheme":"dark","effort_label":false},
+        "threads":[{"id":"first","title":"Example","project_name":"","messages":[],
+            "model_id":"gpt-5.5","model_options":{"effort":"medium"}}]
+    });
+    let bytes = serde_json::to_vec(&workspace).unwrap();
+    let app = crate::snapshot::decode(&bytes, bruhs_models::EpochMs::now()).unwrap();
+    let mut ui = Session::new(app, 1280., 740.);
+    let effort = ui.node("effort").unwrap();
+    assert_eq!(
+        effort.control.hit_label(),
+        Some("Change reasoning effort, Medium"),
+        "saved bar display must replace the visible effort word"
+    );
+    let bounds = effort.bounds;
+    let bars = |ui: &Session<crate::Sidebar>| {
+        ui.backgrounds()
+            .iter()
+            .filter(|fill| {
+                let b = fill.bounds;
+                b.width == 2.
+                    && b.x >= bounds.x
+                    && b.x + b.width <= bounds.x + bounds.width
+                    && b.y >= bounds.y
+                    && b.y + b.height <= bounds.y + bounds.height
+            })
+            .map(|fill| (fill.bounds.height, fill.color))
+            .collect::<Vec<_>>()
+    };
+    let before = bars(&ui);
+    assert!(before.len() >= 3);
+    assert_eq!(before[0].0, 3.);
+    assert_eq!(before[1].0, 5.);
+    assert_eq!(before[2].0, 7.);
+    assert_eq!(before[0].1, before[1].1);
+    assert_ne!(before[1].1, before[2].1);
+    assert!(ui.input("draft", Input::Edit("unsent".into())));
+    assert!(ui.input("effort", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("model-options"));
+    assert!(ui.input("model-options", Input::Down));
+    assert!(ui.input("model-options", Input::Activate));
+    assert!(ui.dismiss_dialog());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    let effort = ui.node("effort").unwrap();
+    assert_eq!(
+        effort.control.hit_label(),
+        Some("Change reasoning effort, High")
+    );
+    assert_eq!(effort.bounds, bounds);
+    assert_eq!(bars(&ui)[2].1, before[0].1);
+    assert!(
+        matches!(&ui.node("draft").unwrap().control,Control::Editor{value,..} if value=="unsent")
+    );
+}
+
+#[test]
+fn effort_display_is_window_local_across_themes_and_narrow_layouts() {
+    let open = |value| {
+        let app = json!({
+            "appearance":{"scheme":"dark","effort_label":value},
+            "custom_themes":saved_colors(),
+            "threads":[{"id":"first","title":"Example","project_name":"","messages":[],
+                "model_id":"claude-sonnet-4-6"}]
+        });
+        let bytes = serde_json::to_vec(&app).unwrap();
+        Session::new(
+            crate::snapshot::decode(&bytes, bruhs_models::EpochMs::now()).unwrap(),
+            1280.,
+            740.,
+        )
+    };
+    let mut bars = open(json!(false));
+    for mut words in [open(json!(true)), open(json!("false")), open(Value::Null)] {
+        for width in [1280., 740., 1280.] {
+            words.resize(width, 740.);
+            bars.resize(width, 740.);
+            let label = &words.node("effort").unwrap().control;
+            assert_eq!(label.name(), "High");
+            let effort = bars.node("effort").unwrap();
+            assert_eq!(effort.control.hit_label(), label.accessibility_label());
+            assert_eq!(
+                bars.model().theme().unwrap().window,
+                Rgb::from_hex(0x152235)
+            );
+            let model = bars.node("model").unwrap().bounds;
+            let send = bars.node("send").unwrap().bounds;
+            assert!(model.x + model.width <= effort.bounds.x);
+            assert!(effort.bounds.x + effort.bounds.width <= send.x);
+        }
+    }
+}

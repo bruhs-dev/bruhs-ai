@@ -102,6 +102,28 @@ pub struct ScrollToEnd {
     pub distance: u16,
 }
 
+/// A rising series of bars sharing a baseline. Dimensions are in points.
+/// The first `filled` bars use the active color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelBars {
+    pub count: u8,
+    pub filled: u8,
+    pub active: Rgb,
+    pub inactive: Rgb,
+    pub width: u8,
+    pub gap: u8,
+    pub first_height: u8,
+    pub rise: u8,
+    pub radius: u8,
+}
+
+impl LevelBars {
+    pub fn natural_width(self) -> u32 {
+        u32::from(self.count) * u32::from(self.width)
+            + u32::from(self.count.saturating_sub(1)) * u32::from(self.gap)
+    }
+}
+
 /// Native presentation hints for UIKit. Desktop hosts support centered labels.
 /// AppKit also supports editor padding, corner radius and border.
 #[derive(Clone, Default, PartialEq)]
@@ -158,6 +180,9 @@ pub struct ControlStyle {
     pub trailing: bool,
     /// Hide the visual title when the native control can render its icon.
     pub icon_only: bool,
+    /// Center an indicator on a titleless button with an accessibility label.
+    /// Bars share the button's hit target, focus, and hover surface.
+    pub level_bars: Option<LevelBars>,
     pub accessibility_label: Option<String>,
     pub leading: bool,
     /// Pin the title to the other end of a button with a trailing icon.

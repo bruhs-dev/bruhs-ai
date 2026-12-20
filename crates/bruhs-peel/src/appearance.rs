@@ -1,5 +1,5 @@
 use bruhs_ui::{
-    controls::FieldColors,
+    controls::{EffortIndicator, FieldColors},
     text::Prose,
     tokens::{Palette, ThemeFamily, ThemeMode},
 };
@@ -21,6 +21,7 @@ pub(crate) struct Desktop {
     sidebar_selection: Option<Rgb>,
     fields: FieldRoles,
     composer: FieldColors,
+    pub(crate) effort_bars: Option<EffortIndicator>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +105,7 @@ impl Desktop {
             sidebar_label: color(Role::SidebarLabel, rail).map(Rgb::from_hex),
             sidebar_selection: color(Role::SidebarSelection, rail).map(Rgb::from_hex),
             fields,
+            effort_bars: None,
             composer: fields.resolve(&palette, mode, draft, palette.text[1], Some(ring)),
         }
     }
@@ -141,6 +143,12 @@ impl Desktop {
             theme::resolve(&roles, &reference(mode)).into(),
             &roles,
         )
+        .with_effort_bars(self.effort_bars.is_some())
+    }
+
+    fn with_effort_bars(mut self, enabled: bool) -> Self {
+        self.effort_bars = enabled.then(|| EffortIndicator::new(&self.palette, self.composer.fill));
+        self
     }
 
     pub(crate) fn from_saved(value: &serde_json::Value) -> Self {
@@ -159,7 +167,12 @@ impl Desktop {
             .get(key)
             .and_then(|value| ThemeFamily::deserialize(value).ok())
             .unwrap_or_default();
-        Self::builtin(mode, family)
+        Self::builtin(mode, family).with_effort_bars(
+            value
+                .get("effort_label")
+                .and_then(serde_json::Value::as_bool)
+                == Some(false),
+        )
     }
 
     fn system_mode() -> ThemeMode {

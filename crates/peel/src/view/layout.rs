@@ -229,6 +229,14 @@ impl<A> View<A> {
                 } else {
                     area
                 };
+                if let Control::Button {
+                    style: Some(style), ..
+                } = &control
+                {
+                    if let Some(bars) = style.level_bars.filter(|_| control.hit_label().is_some()) {
+                        bars.paint(area, parent, backgrounds);
+                    }
+                }
                 emit(key, control, hit, parent);
             }
             return;
@@ -306,6 +314,48 @@ impl<A> View<A> {
                 emit,
             );
             cursor += size + gap;
+        }
+    }
+}
+
+impl crate::LevelBars {
+    fn paint(self, area: Rect, parent: Placement, backgrounds: &mut Vec<Background>) {
+        let width = f64::from(self.natural_width());
+        let height = f64::from(self.first_height)
+            + f64::from(self.count.saturating_sub(1)) * f64::from(self.rise);
+        if width == 0. || height == 0. || self.width == 0 {
+            return;
+        }
+        let scale = (area.width / width).min(area.height / height).min(1.);
+        if scale <= 0. {
+            return;
+        }
+        let left = area.x + (area.width - width * scale) / 2.;
+        let bottom = area.y + (area.height + height * scale) / 2.;
+        for i in 0..self.count {
+            let height =
+                (f64::from(self.first_height) + f64::from(self.rise) * f64::from(i)) * scale;
+            let x = left + f64::from(i) * (f64::from(self.width) + f64::from(self.gap)) * scale;
+            backgrounds.push(Background {
+                bounds: Rect {
+                    x,
+                    y: bottom - height,
+                    width: f64::from(self.width) * scale,
+                    height,
+                },
+                color: if i < self.filled {
+                    self.active
+                } else {
+                    self.inactive
+                },
+                radius: u16::from(self.radius),
+                scroll: parent.scroll,
+                header_of: parent.header_of,
+                drop_list: None,
+                ring: None,
+                square: Default::default(),
+                state: None,
+            });
         }
     }
 }

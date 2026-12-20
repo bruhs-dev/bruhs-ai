@@ -17,6 +17,46 @@ pub struct FieldColors {
     pub selection: Rgb,
 }
 
+/// Theme colors for a composer's optional reasoning indicator.
+#[derive(Clone, Copy, Debug)]
+pub struct EffortIndicator {
+    indicator: Rgb,
+    track: Rgb,
+}
+
+impl EffortIndicator {
+    pub fn new(palette: &Palette, fill: Rgb) -> Self {
+        let indicator = readable(Rgb::from_hex(palette.text[2]), fill, 3.);
+        let track = Rgb::from_hex(palette.surface[3]);
+        let color = |Rgb(r, g, b): Rgb| Color::from_rgba8([r, g, b, 255]);
+        let track = if color(track).contrast(color(indicator)) < 3. {
+            overlay(fill, indicator, 20)
+        } else {
+            track
+        };
+        Self { indicator, track }
+    }
+
+    /// The compact reasoning indicator in the composer. Keep the text label
+    /// for providers with more levels than can fit in a small control.
+    pub fn bars(self, count: usize, filled: usize) -> Option<peel::LevelBars> {
+        if !(1..=8).contains(&count) {
+            return None;
+        }
+        Some(peel::LevelBars {
+            count: u8::try_from(count).ok()?,
+            filled: u8::try_from(filled.min(count)).ok()?,
+            active: self.indicator,
+            inactive: self.track,
+            width: 2,
+            gap: 1,
+            first_height: 3,
+            rise: 2,
+            radius: 1,
+        })
+    }
+}
+
 impl FieldColors {
     /// A transparent composer action with a rounded hover target and
     /// drop feedback matching the surrounding editor.

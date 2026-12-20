@@ -1,4 +1,4 @@
-use super::{runtime::Host, Selection};
+use super::{runtime::Host, Effort, Selection};
 use bruhs_models::agent_extensions::{
     kiro_effort_label, kiro_effort_levels, kiro_model, KiroAgents, KiroSelection,
 };
@@ -34,17 +34,23 @@ impl Agents {
         Some(chosen)
     }
 
-    pub(crate) fn shown_effort(&self, selection: &Selection) -> Option<&'static str> {
+    pub(super) fn shown_effort(&self, selection: &Selection) -> Option<Effort<'static>> {
         self.of(&selection.id)?;
         let (_, model) = kiro_model(&selection.id)?;
         let (levels, default) = kiro_effort_levels(model);
-        selection
+        let saved = selection
             .kiro
             .efforts
             .get(&selection.id)
-            .and_then(|saved| levels.iter().copied().find(|level| level == saved))
-            .or(default)
-            .map(kiro_effort_label)
+            .map(String::as_str);
+        let index = saved
+            .and_then(|value| levels.iter().position(|&level| level == value))
+            .or_else(|| levels.iter().position(|&level| Some(level) == default))?;
+        Some(Effort {
+            label: kiro_effort_label(levels[index]),
+            count: levels.len(),
+            filled: index + 1,
+        })
     }
 }
 

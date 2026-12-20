@@ -324,3 +324,42 @@ fn kiro_agents_are_read_again_when_another_thread_opens() {
     assert_eq!(ui.model().threads[&ui.model().current].key, first);
     assert_eq!(effort(&ui).as_deref(), Some("High"));
 }
+
+#[test]
+fn effort_display_tracks_the_kiro_agents_levels_and_fallback() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = hosted(Arc::new(Kiro), OPUS, dir.path(), Rc::default(), |sidebar| {
+        sidebar.appearance = crate::appearance::Desktop::from_saved(
+            &serde_json::json!({"scheme":"dark","effort_label":false}),
+        );
+        let selection = &mut sidebar.threads.get_mut(&sidebar.current).unwrap().model;
+        selection.kiro.set(OPUS, false, Some("unsupported".into()));
+    });
+    let indicator = |ui: &Session<crate::Sidebar>| {
+        let button = &ui.node("effort").unwrap().control;
+        let Control::Button {
+            style: Some(style), ..
+        } = button
+        else {
+            panic!("effort chip")
+        };
+        let bars = style.level_bars.unwrap();
+        (
+            bars.count,
+            bars.filled,
+            button.hit_label().unwrap().to_owned(),
+        )
+    };
+    assert_eq!(
+        indicator(&ui),
+        (5, 3, "Change reasoning effort, High".into())
+    );
+    assert!(ui.input("effort", Input::Activate));
+    finish(&mut ui);
+    pick(&mut ui, "Extra High");
+    assert!(ui.dismiss_dialog());
+    assert_eq!(
+        indicator(&ui),
+        (5, 4, "Change reasoning effort, Extra High".into())
+    );
+}
