@@ -97,6 +97,21 @@ impl Backend for Tools {
             .collect()
     }
 
+    fn open_mail(&self, url: &str) -> Result<(), String> {
+        let link = reqwest::Url::parse(url).map_err(|_| "Invalid mail address.")?;
+        if link.scheme() != "mailto"
+            || link.path().is_empty()
+            || !link.cannot_be_a_base()
+            || url.chars().any(char::is_control)
+        {
+            return Err("Invalid mail address.".into());
+        }
+        self.0
+            .block_on(super::open_browser(link.as_str()))
+            .then_some(())
+            .ok_or_else(|| "Could not open the mail application.".into())
+    }
+
     fn open_preview(&self, url: &str) -> Result<(), String> {
         let link = super::about::web_link(url).ok_or("Invalid preview address.")?;
         self.0

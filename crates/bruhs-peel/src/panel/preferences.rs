@@ -10,6 +10,7 @@ const PROFILE: &str = "Could not verify the saved browser profile.";
 #[derive(Deserialize)]
 #[serde(default)]
 struct Settings<'a> {
+    open_links_in_app: bool,
     zoom_percent: u16,
     appearance: String,
     #[serde(deserialize_with = "viewport")]
@@ -22,6 +23,7 @@ struct Settings<'a> {
 impl Default for Settings<'_> {
     fn default() -> Self {
         Self {
+            open_links_in_app: false,
             zoom_percent: 100,
             appearance: "system".into(),
             viewport: None,
@@ -91,9 +93,11 @@ fn viewport<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<(u16, u16)>
     }
 }
 
-pub(crate) fn page(value: Option<&RawValue>) -> Result<WebOptions, &'static str> {
+pub(super) type Page = Result<(WebOptions, bool), &'static str>;
+
+pub(super) fn page(value: Option<&RawValue>) -> Page {
     let Some(raw) = value.filter(|v| v.get() != "null") else {
-        return Ok(WebOptions::default());
+        return Ok((WebOptions::default(), false));
     };
     let settings: Settings<'_> = object(raw)?;
     let appearance = match settings.appearance.as_str() {
@@ -124,16 +128,19 @@ pub(crate) fn page(value: Option<&RawValue>) -> Result<WebOptions, &'static str>
     {
         return Err(PROFILE);
     }
-    Ok(WebOptions {
-        zoom_percent: settings.zoom_percent.clamp(50, 200),
-        viewport: settings.viewport,
-        profile: settings.default_profile.map(Uuid::into_bytes),
-        appearance,
-    })
+    Ok((
+        WebOptions {
+            zoom_percent: settings.zoom_percent.clamp(50, 200),
+            viewport: settings.viewport,
+            profile: settings.default_profile.map(Uuid::into_bytes),
+            appearance,
+        },
+        settings.open_links_in_app,
+    ))
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn read(path: &std::path::Path) -> Result<WebOptions, &'static str> {
+pub(super) fn read(path: &std::path::Path) -> Page {
     #[derive(Deserialize)]
     struct Workspace<'a> {
         #[serde(borrow)]
@@ -142,7 +149,9 @@ pub(super) fn read(path: &std::path::Path) -> Result<WebOptions, &'static str> {
     bruhs_os::state_file::reject_non_file(path).map_err(|_| INVALID)?;
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(WebOptions::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((WebOptions::default(), false))
+        }
         Err(_) => return Err(INVALID),
     };
     let workspace: Workspace<'_> = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
@@ -154,13 +163,13 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Result<WebOptions, &'static str> {
-        page(Some(serde_json::from_str(text).unwrap()))
+        page(Some(serde_json::from_str(text).unwrap())).map(|p| p.0)
     }
 
     #[test]
     fn preview_preferences_missing_null_and_legacy_fields_use_defaults() {
         for options in [
-            page(None).unwrap(),
+            page(None).unwrap().0,
             read("null").unwrap(),
             read("{}").unwrap(),
             read(r#"{"engine":"google","viewport":{"mode":"fill","width":375},"default_profile":null}"#).unwrap(),

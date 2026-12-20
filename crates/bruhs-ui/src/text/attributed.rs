@@ -160,23 +160,24 @@ impl Prose {
                         .map_or(Rgb::from_hex(self.palette.surface[2]), |l| l.chip),
                 );
             }
-            if face
-                .link
-                .as_ref()
-                .is_some_and(|link| is_safe_link(&link.url))
-            {
+            let link = face.link.as_ref().filter(|link| is_safe_link(&link.url));
+            if link.is_some() {
                 style.foreground = Some(Rgb::from_hex(self.palette.accent[3]));
                 style.underline = true;
             }
+            let mut append = |part: &str| match link {
+                Some(link) => out.push_link(part, style, &link.url),
+                None => out.push_styled(part, style),
+            };
             let mut at = range.start;
             while let Some(pad) = pads.next_if(|pad| pad.start < range.end) {
                 if at < pad.start {
-                    out.push_styled(&text.text[at..pad.start], style);
+                    append(&text.text[at..pad.start]);
                 }
                 at = pad.end;
             }
             if at < range.end {
-                out.push_styled(&text.text[at..range.end], style);
+                append(&text.text[at..range.end]);
             }
         }
     }

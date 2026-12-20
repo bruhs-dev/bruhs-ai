@@ -5,6 +5,9 @@ use objc2_app_kit::{NSTextInputClient, NSTextView};
 use objc2_foundation::{NSRange, NSString};
 use std::task::Poll;
 
+#[path = "turns/links.rs"]
+mod links;
+
 struct Script(std::vec::IntoIter<Event>);
 
 impl Turn for Script {
@@ -202,6 +205,9 @@ fn copy_check(window: &objc2_app_kit::NSWindow) {
 
 /// Capture one live turn state, `turn-<state>.png`, in `directory`.
 pub fn run(directory: std::path::PathBuf, state: String) -> std::io::Result<()> {
+    if state == "links" {
+        return links::run(directory);
+    }
     let events = script(&state);
     let mut once = Some(events);
     let model = desktop("Fixture".into(), "claude/fixture".into(), move |_| {
@@ -252,6 +258,14 @@ fn settle(
         return settle(directory, state, pending, 0);
     }
     assert!(window.makeFirstResponder(None));
+    if state == "links" {
+        links::activate(&window);
+        settle(directory, "links-opened".into(), pending, 0);
+        return;
+    }
+    if state == "links-opened" {
+        links::verify(&window);
+    }
     if state == "fork" {
         super::mac::press_text(&window, "reply", "Fork from this response");
         settle(directory, "forked".into(), pending, 0);

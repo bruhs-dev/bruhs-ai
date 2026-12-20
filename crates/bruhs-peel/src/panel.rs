@@ -3,6 +3,8 @@
 mod diff;
 mod editor;
 mod file;
+mod links;
+pub(crate) use links::reply_links;
 mod preferences;
 #[cfg(test)]
 mod preferences_tests;
@@ -72,6 +74,9 @@ pub trait Backend: Send + Sync + 'static {
     fn mentions(&self, _root: &str, _query: &str) -> Result<Vec<Entry>, String> {
         Ok(Vec::new())
     }
+    fn open_mail(&self, _url: &str) -> Result<(), String> {
+        Err("No mail application available.".into())
+    }
     fn preview_servers(&self) -> Vec<Server> {
         Vec::new()
     }
@@ -113,6 +118,7 @@ pub(super) enum Event {
     Resize(peel::DividerEvent),
     Toggle(Option<Tool>),
     Preview(preview::Change),
+    Link(links::Change),
     Close,
     Open(Tool),
     Add,
@@ -219,15 +225,6 @@ fn preview_surface(_: &peel::WebSession, _: &str, _: u64) -> peel::View<Action> 
 }
 
 impl Panel {
-    pub(super) fn restore_browser(&mut self, saved: Option<&serde_json::value::RawValue>) {
-        self.preview.configure(preferences::page(saved));
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn browser_source(&mut self, source: std::path::PathBuf) {
-        self.preview.defer(source);
-    }
-
     #[cfg(test)]
     fn page_options(&self) -> Result<&peel::WebOptions, &'static str> {
         self.preview.options()
@@ -762,6 +759,7 @@ impl Sidebar {
             }
             Event::Close => self.close_panel(cx),
             Event::Open(tool) => self.show_tool(tool, cx),
+            Event::Link(change) => self.follow_link(change, service, cx),
             Event::Preview(event) => {
                 if self.panel.open && self.panel.active == Tool::Preview {
                     self.panel.preview.update(event, service, cx);

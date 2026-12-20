@@ -24,7 +24,7 @@ const OPEN: Key = "preview-external";
 #[derive(Clone)]
 pub(crate) enum Change {
     #[cfg(target_os = "macos")]
-    Settings(Result<peel::WebOptions, &'static str>),
+    Settings(super::preferences::Page),
     #[cfg(target_os = "macos")]
     Display(display::Adjust),
     Edit(String),
@@ -58,6 +58,7 @@ impl Default for Browser {
 #[derive(Default)]
 pub(super) struct State {
     browser: Browser,
+    pub(super) open_links_in_app: bool,
     #[cfg(target_os = "macos")]
     saved_viewport: Option<(u16, u16)>,
     draft: String,
@@ -132,7 +133,9 @@ impl State {
         self.browser = Browser::Pending(source);
     }
 
-    pub(super) fn configure(&mut self, options: Result<peel::WebOptions, &'static str>) {
+    pub(super) fn configure(&mut self, settings: super::preferences::Page) {
+        self.open_links_in_app = settings.as_ref().is_ok_and(|(_, inside)| *inside);
+        let options = settings.map(|(options, _)| options);
         #[cfg(target_os = "macos")]
         {
             self.saved_viewport = options.as_ref().ok().and_then(|options| options.viewport);
@@ -153,6 +156,15 @@ impl State {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn link_settings(&self) -> Result<Option<&std::path::Path>, &'static str> {
+        match &self.browser {
+            Browser::Pending(path) => Ok(Some(path)),
+            Browser::Ready(_) => Ok(None),
+            Browser::Blocked(message) => Err(message),
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         let browser = match std::mem::take(&mut self.browser) {
             Browser::Ready(session) => Browser::Ready(session.fresh()),
@@ -162,6 +174,7 @@ impl State {
             browser,
             #[cfg(target_os = "macos")]
             saved_viewport: self.saved_viewport,
+            open_links_in_app: self.open_links_in_app,
             ..Default::default()
         };
     }
@@ -199,7 +212,7 @@ impl State {
         self.opening = None;
     }
 
-    fn navigate(&mut self, url: Option<String>, cx: &mut Context<Action>) {
+    pub(super) fn navigate(&mut self, url: Option<String>, cx: &mut Context<Action>) {
         cx.focus(ADDRESS);
         let Some(url) = url else {
             self.error =

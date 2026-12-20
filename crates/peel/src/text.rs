@@ -216,43 +216,10 @@ pub(crate) fn decorated_spans(runs: &[TextRun]) -> Vec<(Range<usize>, Paragraph)
     spans
 }
 
+mod links;
+pub use links::TextLink;
 #[cfg(test)]
-#[test]
-fn decorated_spans_merge_touching_runs_of_one_paragraph() {
-    let panel = Paragraph {
-        decoration: Some(TextDecoration::Background {
-            color: crate::Rgb(1, 2, 3),
-            radius: 8,
-            padding_x: 12,
-            padding_y: 8,
-            border: None,
-        }),
-        ..Paragraph::default()
-    };
-    let bubble = Paragraph {
-        right_aligned: true,
-        ..panel
-    };
-    let run = |utf16: Range<usize>, paragraph| TextRun {
-        bytes: utf16.clone(),
-        utf16,
-        style: TextStyle::default(),
-        paragraph,
-    };
-    let runs = [
-        run(0..4, Some(panel)),
-        run(4..9, Some(panel)),
-        run(9..12, None),
-        run(12..15, Some(panel)),
-        run(15..20, Some(bubble)),
-        run(20..22, Some(Paragraph::default())),
-    ];
-    let spans: Vec<_> = decorated_spans(&runs)
-        .into_iter()
-        .map(|(range, p)| (range, p.right_aligned))
-        .collect();
-    assert_eq!(spans, [(0..9, false), (12..15, false), (15..20, true)]);
-}
+mod tests;
 
 /// Stable across revisions of one document. A different identity resets
 /// selection and scroll state even if two documents contain identical text.
@@ -273,6 +240,7 @@ struct Storage {
     utf16: usize,
     runs: Vec<TextRun>,
     media: Vec<MediaAnchor>,
+    links: Vec<TextLink>,
     paragraph: Option<Paragraph>,
 }
 
@@ -293,6 +261,7 @@ impl Storage {
         let units = self.utf16 - offset;
         self.text.push_str(&source.text[start..fragment.end]);
         self.utf16 = units + fragment.units;
+        self.copy_links(&source, offset, fragment.units, units);
         let first_media = source.media.partition_point(|a| a.utf16.start < offset);
         self.media.extend(
             source.media[first_media..]

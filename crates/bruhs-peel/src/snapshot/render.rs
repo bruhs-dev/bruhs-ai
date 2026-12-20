@@ -460,6 +460,9 @@ impl History {
                 });
             }
             let snapshot = buffer.snapshot();
+            if let Some(owner) = owner {
+                crate::panel::reply_links(owner, &snapshot, &mut actions);
+            }
             if let Some(previous) = self.closing_links.take() {
                 changes::retain_review_links(&previous, &mut actions);
             }

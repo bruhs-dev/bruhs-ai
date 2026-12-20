@@ -21,7 +21,14 @@ impl Backend for Preview {
         self.listeners.lock().unwrap().clone()
     }
 
+    fn open_mail(&self, url: &str) -> Result<(), String> {
+        assert!(url.starts_with("mailto:"));
+        self.opened.lock().unwrap().push(url.to_owned());
+        Ok(())
+    }
+
     fn open_preview(&self, url: &str) -> Result<(), String> {
+        assert!(url.starts_with("https://") || url.starts_with("http://"));
         self.opened.lock().unwrap().push(url.to_owned());
         if url == "https://fixture.test/fails" {
             Err("Synthetic browser failure".into())
@@ -548,4 +555,186 @@ fn panel_files_rejects_a_project_listing_after_switching_to_its_worktree() {
         .unwrap();
     assert!(ui.complete(read.run().unwrap()));
     assert!(ui.node("panel-error").is_some());
+}
+
+fn linked_reply(
+    text: &str,
+    configure: impl FnOnce(&mut Panel),
+) -> (Session<Sidebar>, Arc<Preview>) {
+    let mut app = crate::chat::build(
+        "Project".into(),
+        Some("/project".into()),
+        "codex/test".into(),
+        Box::new(|_| unreachable!()),
+    );
+    let host = Arc::new(Preview::default());
+    app.panel.service = Some(host.clone());
+    configure(&mut app.panel);
+    let history = &mut app.threads.get_mut(&app.current).unwrap().reply;
+    history.begin("🍊 Show links".into(), vec![]);
+    history.apply(crate::chat::Event::Text(text.into()));
+    history.finish(false, None);
+    let mut ui = Session::new(app, 1280., 740.);
+    assert!(ui.input("draft", Input::Edit("keep this draft".into())));
+    assert!(ui.take_requests().iter().all(|r| r.delay().is_some()));
+    (ui, host)
+}
+
+fn link_action(ui: &Session<Sidebar>, caption: &str) -> (u64, Action) {
+    let Control::Document { text, actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("expected reply");
+    };
+    let units: Vec<_> = text.text().encode_utf16().collect();
+    let link = actions
+        .iter()
+        .find(|action| String::from_utf16(&units[action.utf16.clone()]).unwrap() == caption)
+        .expect("safe Markdown links must be actionable across styled text");
+    (link.id(), link.action.clone())
+}
+
+#[test]
+fn reply_links_open_only_on_explicit_activation_and_preserve_the_draft() {
+    let (mut ui, host) = linked_reply(
+        "日本語 👩‍💻 [read **this** report](https://fixture.test/report?item=123#top) and [another](https://fixture.test/two).",
+        |_| {},
+    );
+    let (first, stale) = link_action(&ui, "read this report");
+    let (second, _) = link_action(&ui, "another");
+    assert_ne!(first, second);
+    assert!(host.opened.lock().unwrap().is_empty());
+    assert!(ui.input("reply", Input::Open(first)));
+    finish(&mut ui);
+    assert_eq!(
+        &*host.opened.lock().unwrap(),
+        &["https://fixture.test/report?item=123#top"]
+    );
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "keep this draft"
+    );
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    ui.dispatch(stale);
+    assert!(ui.take_requests().iter().all(|r| r.delay().is_some()));
+    assert_eq!(host.opened.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn reply_links_never_hand_launchers_credentials_or_literal_code_to_the_host() {
+    let (mut ui, host) = linked_reply(
+        "[shell](file:///tmp/test.command) [app](vscode://file/x) [js](javascript:alert) [relative](./a) [pass](https://user:pass@fixture.test/) [bad](https://host.test:0) [empty](mailto:) `[code](https://fake.invalid)`\n\n> [write](mailto:bo@example.test?subject=Report)",
+        |_| {},
+    );
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("reply");
+    };
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|a| a.name.starts_with("Open "))
+            .count(),
+        1
+    );
+    let (mail, _) = link_action(&ui, "write");
+    assert!(ui.input("reply", Input::Open(mail)));
+    finish(&mut ui);
+    assert_eq!(
+        &*host.opened.lock().unwrap(),
+        &["mailto:bo@example.test?subject=Report"]
+    );
+}
+
+#[test]
+fn reply_links_follow_the_stream_across_new_paragraphs_and_completion() {
+    use crate::chat::Event::Text;
+    let mut app = Sidebar::fixture();
+    let thread = app.threads.get_mut(&app.current).unwrap();
+    let history = &mut thread.reply;
+    let owner = Some(thread.key);
+    history.begin("hello".into(), vec![]);
+    history.apply(Text("Start".into()));
+    history.snapshot(owner);
+    history.apply(Text("\n\n<https://fixture.test/a>".into()));
+    history.snapshot(owner);
+    assert!(history
+        .actions()
+        .iter()
+        .any(|a| a.name == "Open https://fixture.test/a"));
+    history.apply(Text("\n\n- [extra](https://fixture.test/b)".into()));
+    history.snapshot(owner);
+    for completed in [false, true] {
+        if completed {
+            history.finish(false, None);
+        }
+        let text = history.snapshot(owner).text();
+        let units = text.encode_utf16().collect::<Vec<_>>();
+        let links = history
+            .actions()
+            .iter()
+            .filter(|a| a.name.starts_with("Open https://"))
+            .map(|link| String::from_utf16(&units[link.utf16.clone()]).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(links, ["https://fixture.test/a", "extra"]);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reply_links_use_the_saved_preview_session_and_ignore_stale_setting_reads() {
+    let root = bruhs_os::temp::tempdir().unwrap();
+    let saved = root.path().join("workspace.json");
+    std::fs::write(
+        &saved,
+        br#"{"browser_preferences":{"open_links_in_app":true,"zoom_percent":125}}"#,
+    )
+    .unwrap();
+    let (mut ui, host) = linked_reply("[report](https://fixture.test/report)", |panel| {
+        panel.browser_source(saved.clone())
+    });
+    let (id, _) = link_action(&ui, "report");
+    assert!(ui.input("reply", Input::Open(id)));
+    let loaded = ready(&mut ui);
+    assert!(ui.node("preview-url").is_none());
+    assert!(ui.complete(loaded));
+    assert_eq!(page(&ui, "https://fixture.test/report").1.zoom_percent, 125);
+    assert_eq!(ui.take_focus(), Some("preview-url"));
+    assert!(host.opened.lock().unwrap().is_empty());
+    assert!(ui.take_requests().is_empty());
+    press(&mut ui, "panel-close");
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "keep this draft"
+    );
+    let (mut ui, host) = linked_reply("[report](https://fixture.test/report)", |panel| {
+        panel.browser_source(saved)
+    });
+    let (id, _) = link_action(&ui, "report");
+    assert!(ui.input("reply", Input::Open(id)));
+    let loaded = ready(&mut ui);
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    ui.complete(loaded);
+    assert!(ui.node("preview-url").is_none());
+    assert!(host.opened.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reply_links_fail_closed_when_saved_profile_is_invalid() {
+    let (mut ui, host) = linked_reply("[report](https://fixture.test/report)", |panel| {
+        panel.restore_browser(Some(
+            serde_json::from_str(r#"{"open_links_in_app":true,"default_profile":"bad"}"#).unwrap(),
+        ));
+    });
+    let (id, _) = link_action(&ui, "report");
+    assert!(ui.input("reply", Input::Open(id)));
+    assert!(ui.node("preview-url").is_none());
+    assert!(host.opened.lock().unwrap().is_empty());
+    assert!(ui.node("notice").is_some());
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|request| request.delay().is_some()));
 }

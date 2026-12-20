@@ -62,7 +62,7 @@ impl MarkdownStream {
             self.body.push_styled(text, self.prose.body);
             return true;
         }
-        if breaks < 2 || text.contains('[') {
+        if breaks < 2 || text.contains(['[', '<']) {
             return false;
         }
         let parsed = parse_markdown(text);

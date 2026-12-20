@@ -25,6 +25,15 @@ impl Feedback {
 }
 
 impl Sidebar {
+    pub(crate) fn chat_feedback(&mut self, message: &str, cx: &mut Context<Action>) {
+        if let Some(live) = &mut self.live {
+            live.feedback
+                .show(self.threads[&self.current].key, message.to_owned(), cx);
+        } else {
+            cx.announce(message);
+        }
+    }
+
     pub(crate) fn dismiss_notice(&mut self, serial: u64, cx: &mut Context<Action>) {
         if let Some(live) = self.live.as_mut().filter(|l| l.feedback.serial == serial) {
             live.feedback.message = None;
