@@ -422,6 +422,11 @@ impl App for Sidebar {
             ..ControlStyle::default()
         });
         let input = if let Some(live) = &self.live {
+            let input = if live.formatting.plain {
+                input
+            } else {
+                input.editor_presentation(appearance::draft_presentation())
+            };
             let modifier = live.send_shortcut.requires_modifier(&current.draft);
             let input = match (live.formatting.plain, modifier) {
                 (true, true) => input.on_command(chat::composer::plain_newline),
@@ -437,7 +442,9 @@ impl App for Sidebar {
             };
             self.mention_input(self.slash_input(input))
         } else {
-            input.on_command(markdown_edit)
+            input
+                .editor_presentation(appearance::draft_presentation())
+                .on_command(markdown_edit)
         };
         let pane_width = self.pane_width(bounds);
         let desktop_min = if cfg!(target_os = "macos") && self.live.is_some() {

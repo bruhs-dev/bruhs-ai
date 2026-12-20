@@ -354,6 +354,13 @@ fn rich_composer_plain_mode_leaves_task_clicks_to_text_selection() {
         740.,
     );
     let source = "- [ ] Review";
+    assert!(matches!(
+        &ui.node("draft").unwrap().control,
+        peel::Control::Editor {
+            presentation: None,
+            ..
+        }
+    ));
     assert!(ui.input("draft", Input::Edit(source.into())));
     assert_eq!(
         ui.editor_command("draft", 6..6, edit::Command::Click(3)),
@@ -361,4 +368,59 @@ fn rich_composer_plain_mode_leaves_task_clicks_to_text_selection() {
     );
     assert_eq!(draft(&ui), source);
     assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn rich_composer_presents_the_same_tasks_and_inline_marks_as_gpui() {
+    use peel::edit::Display;
+    let (mut ui, log) = editor();
+    let source = "- [x] 🍊 **Bold** and *italic*\n- [ ] Review ~~obsolete~~ and `code`";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let peel::Control::Editor {
+        style: Some(style),
+        presentation,
+        ..
+    } = &ui.node("draft").unwrap().control
+    else {
+        panic!("missing styled draft")
+    };
+    let paint = presentation.expect("rich draft still displays raw Markdown");
+    let spans = (paint.render)(source, style, paint.accent);
+    let at = |needle: &str| {
+        let pos = source.find(needle).unwrap();
+        &spans.iter().find(|s| s.range.contains(&pos)).unwrap().style
+    };
+    assert!(at("Bold").font != style.text.font);
+    assert!(at("italic").font != style.text.font);
+    assert!(at("Bold").font != at("italic").font);
+    assert!(at("obsolete").strikethrough);
+    assert!(at("code").background.is_some());
+    for caret in [
+        6,
+        source.find("Bold").unwrap(),
+        source.find("code").unwrap(),
+        source.len(),
+    ] {
+        let mut display = String::new();
+        let mut start = 0;
+        for span in &spans {
+            display.push_str(&source[start..span.range.start]);
+            let raw = &source[span.range.clone()];
+            match &span.display {
+                Display::Text => display.push_str(raw),
+                Display::Delimiter(outer) if outer.start <= caret && caret <= outer.end => {
+                    display.push_str(raw)
+                }
+                Display::Symbol(symbol) => display.push(*symbol),
+                _ => {}
+            }
+            start = span.range.end;
+        }
+        display.push_str(&source[start..]);
+        let expected = bruhs_ui::input::markdown::Projection::new(source, Some(caret..caret));
+        assert_eq!(display, expected.text);
+    }
+    assert_eq!(draft(&ui), source);
+    assert!(ui.input("draft", Input::Activate));
+    assert_eq!(log.borrow()[0].borrow().request.prompt, source);
 }

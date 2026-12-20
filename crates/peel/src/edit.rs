@@ -33,6 +33,39 @@ impl TextEdit {
     }
 }
 
+/// Visual treatment of a source range. Editing, copy and undo use the original text.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Display {
+    Text,
+    Hidden,
+    /// Show delimiter text while the selection intersects the enclosing range.
+    Delimiter(Range<usize>),
+    /// Replace one ASCII source character with one symbol.
+    Symbol(char),
+}
+
+/// An ordered, non-overlapping UTF-8 source range in an editable field.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Span {
+    pub range: Range<usize>,
+    pub style: crate::TextStyle,
+    pub display: Display,
+}
+
+/// Paint spans derived from the current source. The host caches these across
+/// selection changes and unrelated view updates.
+#[derive(Clone, Copy)]
+pub struct Presentation {
+    pub render: fn(&str, &crate::ControlStyle, crate::TextStyle) -> Vec<Span>,
+    pub accent: crate::TextStyle,
+}
+
+impl PartialEq for Presentation {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.render, other.render) && self.accent == other.accent
+    }
+}
+
 /// Structural commands offered to a multiline editor before platform defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {

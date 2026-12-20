@@ -156,6 +156,7 @@ fn editor_glyph_click_keeps_selection_across_an_emoji_and_a_line_break() {
             value: String::new(),
             change: |_: String| (),
             style: None,
+            presentation: None,
             command: None,
             change_at: None,
             caret_guard: None,

@@ -14,7 +14,9 @@ use objc2_app_kit::{
     NSLineBreakMode, NSMenu, NSText, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
     NSTextViewDelegate, NSView,
 };
-use objc2_app_kit::{NSTextStorage, NSTextStorageDidProcessEditingNotification};
+use objc2_app_kit::{
+    NSLayoutManagerDelegate, NSTextStorage, NSTextStorageDidProcessEditingNotification,
+};
 use objc2_foundation::NSNotificationCenter;
 use objc2_foundation::{
     MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
@@ -23,6 +25,7 @@ use objc2_foundation::{
 use std::cell::Cell;
 
 mod measure;
+mod presentation;
 
 define_class!(
     // SAFETY: AppKit handles rendering. Pointer events must reach the editor below.
@@ -80,6 +83,7 @@ impl Hint {
 }
 
 struct State {
+    paint: presentation::Paint,
     key: Key,
     command: Cell<Option<CommandHandler>>,
     undo: Retained<NSUndoManager>,
@@ -96,6 +100,36 @@ define_class!(
 
     // SAFETY: NSObject implements NSObjectProtocol.
     unsafe impl NSObjectProtocol for Delegate {}
+    // SAFETY: TextKit calls the delegate on the main thread with its own glyph buffers.
+    unsafe impl NSLayoutManagerDelegate for Delegate {
+        #[unsafe(method(layoutManager:shouldUseAction:forControlCharacterAtIndex:))]
+        fn action(
+            &self,
+            _: &objc2_app_kit::NSLayoutManager,
+            action: objc2_app_kit::NSControlCharacterAction,
+            index: usize,
+        ) -> objc2_app_kit::NSControlCharacterAction {
+            if self.ivars().paint.hidden(index) {
+                objc2_app_kit::NSControlCharacterAction::ZeroAdvancement
+            } else {
+                action
+            }
+        }
+
+        #[unsafe(method(layoutManager:shouldGenerateGlyphs:properties:characterIndexes:font:forGlyphRange:))]
+        unsafe fn generate(
+            &self,
+            layout: &objc2_app_kit::NSLayoutManager,
+            glyphs: std::ptr::NonNull<u16>,
+            props: std::ptr::NonNull<objc2_app_kit::NSGlyphProperty>,
+            indexes: std::ptr::NonNull<usize>,
+            font: &objc2_app_kit::NSFont,
+            range: NSRange,
+        ) -> usize {
+            // SAFETY: Forward the complete callback inputs without keeping any pointers.
+            unsafe { self.ivars().paint.generate(layout, glyphs, props, indexes, font, range) }
+        }
+    }
     impl Delegate {
         #[unsafe(method(peelHistoryChanged:))]
         fn history_changed(&self, _: &NSNotification) {
@@ -114,6 +148,10 @@ define_class!(
     }
     // SAFETY: The methods follow the protocol's main-thread signatures.
     unsafe impl NSTextViewDelegate for Delegate {
+        #[unsafe(method(textViewDidChangeSelection:))]
+        fn selected(&self, _: &NSNotification) {
+            self.ivars().paint.selection(&self.ivars().view);
+        }
         #[unsafe(method_id(undoManagerForTextView:))]
         fn undo_manager(&self, _: &NSTextView) -> Option<Retained<NSUndoManager>> {
             Some(self.ivars().undo.clone())
@@ -148,6 +186,7 @@ define_class!(
 impl Delegate {
     fn commit_text(&self) {
         let state = self.ivars();
+        state.paint.dirty.set(true);
         if !state.view.hasMarkedText() {
             send(Event::Input(
                 state.key,
@@ -331,6 +370,7 @@ impl Editor {
             .and_then(|v| v.downcast::<NSTextView>().ok())
             .expect("AppKit scrollable text view");
         let this = Delegate::alloc(mtm).set_ivars(State {
+            paint: Default::default(),
             key,
             command: Cell::new(None),
             undo: NSUndoManager::new(mtm),
@@ -495,17 +535,25 @@ impl Editor {
         value: &str,
         command: Option<CommandHandler>,
         style: Option<&ControlStyle>,
+        presentation: Option<edit::Presentation>,
     ) {
+        let previous = self.surface.get();
         self.style(style);
         self.view.setAccessibilityLabel(Some(name));
-        self.id.set(Some(document_id));
+        let changed = self.id.replace(Some(document_id)) != Some(document_id)
+            || previous != self.surface.get();
         self.delegate.ivars().command.set(command);
         if self.view.string().to_string() != value && !self.view.hasMarkedText() {
+            self.delegate.ivars().paint.dirty.set(true);
             self.view.setString(&NSString::from_str(value));
             self.delegate.ivars().undo.removeAllActions();
             self.view
                 .setSelectedRange(NSRange::new(value.encode_utf16().count(), 0));
         }
+        self.delegate
+            .ivars()
+            .paint
+            .sync(&self.delegate, value, presentation, style, changed);
         self.hint.setStringValue(name);
         self.hint
             .setHidden(self.view.string().length() != 0 || self.view.hasMarkedText());
@@ -540,6 +588,12 @@ impl Drop for Editor {
             let center = NSNotificationCenter::defaultCenter();
             center.removeObserver(&self.hint);
             center.removeObserver(&self.delegate);
+        }
+        if self.delegate.ivars().paint.presented() {
+            // SAFETY: The retained view still owns its layout manager until the editor is dropped.
+            if let Some(layout) = unsafe { self.view.layoutManager() } {
+                layout.setDelegate(None);
+            }
         }
         self.view.setDelegate(None);
         self.delegate.ivars().undo.removeAllActions();

@@ -261,6 +261,7 @@ pub enum Control<A> {
         value: String,
         change: fn(String) -> A,
         document_id: u64,
+        presentation: Option<crate::edit::Presentation>,
         command: Option<crate::edit::CommandHandler>,
         change_at: Option<EditorChange<A>>,
         caret_guard: Option<Box<(usize, A)>>,

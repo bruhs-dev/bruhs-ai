@@ -251,6 +251,95 @@ fn check_shortcut() {
         assert_eq!(control(&window, "threads"), table);
         assert!(window.firstResponder().as_deref() == Some(&*editor));
     };
+    let rich = "- [x] 🍊 **Bold** and *italic*\n- [ ] Review ~~obsolete~~ and `code`";
+    edit(rich);
+    undo.undo();
+    undo.redo();
+    let capture = |name: &str| {
+        if let Some(path) = std::env::var_os("PEEL_DRAFT_CAPTURE") {
+            super::mac::save_view(&editor, &PathBuf::from(path).join(name));
+        }
+    };
+    let code = rich[..rich.find("code").expect("inline code")]
+        .encode_utf16()
+        .count();
+    let code_rect = || {
+        // SAFETY: The first code character is inside the unmodified editor storage.
+        unsafe {
+            editor
+                .firstRectForCharacterRange_actualRange(NSRange::new(code, 1), std::ptr::null_mut())
+        }
+    };
+    editor.setSelectedRange(NSRange::new(editor.string().length(), 0));
+    let exposed = code_rect();
+    capture("code.png");
+    let selection = NSRange::new(6, 2);
+    editor.setSelectedRange(selection);
+    let concealed = code_rect();
+    assert!(
+        concealed.size.width > 0. && exposed.origin.x > concealed.origin.x,
+        "the code span must move with its hidden opening backtick"
+    );
+    capture("draft.png");
+    // SAFETY: The attached editor owns the layout manager for this main-thread probe.
+    let layout = unsafe { editor.layoutManager() }.expect("composer layout");
+    // SAFETY: Both offsets point into the live editor's UTF-16 storage and the keys are AppKit constants.
+    unsafe {
+        let storage = editor.textStorage().expect("composer storage");
+        for (needle, key) in [
+            ("obsolete", objc2_app_kit::NSStrikethroughStyleAttributeName),
+            ("code", objc2_app_kit::NSBackgroundColorAttributeName),
+        ] {
+            let offset = rich[..rich.find(needle).expect("styled word")]
+                .encode_utf16()
+                .count();
+            assert!(
+                storage
+                    .attribute_atIndex_effectiveRange(key, offset, std::ptr::null_mut())
+                    .is_some(),
+                "missing {key} for {needle}"
+            );
+        }
+    }
+    let hidden = |at| {
+        layout
+            .propertyForGlyphAtIndex(layout.glyphIndexForCharacterAtIndex(at))
+            .contains(objc2_app_kit::NSGlyphProperty::ControlCharacter)
+    };
+    assert!(
+        hidden(0) && hidden(1) && hidden(2) && hidden(4),
+        "composer still draws the raw task prefix and brackets"
+    );
+    assert!(!hidden(3));
+    assert!(hidden(code - 1) && hidden(code + 4));
+    assert!(
+        hidden(9) && hidden(10),
+        "inactive bold delimiters still visible"
+    );
+    editor.setSelectedRange(NSRange::new(12, 0));
+    capture("bold.png");
+    assert!(
+        !hidden(9) && !hidden(10),
+        "caret did not reveal source delimiters"
+    );
+    editor.setSelectedRange(selection);
+    assert!(hidden(9) && hidden(10));
+    assert_eq!(editor.string().to_string(), rich);
+    editor.setSelectedRange(NSRange::new(0, editor.string().length()));
+    let board = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
+    let types = editor.writablePasteboardTypes();
+    // SAFETY: This private pasteboard receives the editor's selection immediately.
+    let string = unsafe {
+        board.declareTypes_owner(&types, None);
+        objc2_app_kit::NSPasteboardTypeString
+    };
+    assert!(editor.writeSelectionToPasteboard_types(&board, &types));
+    let copied = board.stringForType(string).expect("copied draft");
+    board.clearContents();
+    assert_eq!(copied.to_string(), rich);
+    edit("");
+    undo.undo();
+    undo.redo();
     let tasks = "- [x] 🍊\n- [ ] Review";
     let checked = "- [x] 🍊\n- [x] Review";
     edit(tasks);
@@ -274,7 +363,7 @@ fn check_shortcut() {
     undo.redo();
     assert_eq!(editor.string().to_string(), checked);
     editor.setSelectedRange(selection);
-    click_task(&window, &editor, marker + 2);
+    click_task(&window, &editor, marker + 1);
     assert_eq!(editor.string().to_string(), tasks);
     assert_eq!(editor.selectedRange(), selection);
     click_task(&window, &editor, marker + 3);

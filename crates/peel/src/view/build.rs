@@ -245,6 +245,7 @@ pub fn editor<A>(
             value: value.into(),
             document_id,
             change,
+            presentation: None,
             command: None,
             change_at: None,
             caret_guard: None,

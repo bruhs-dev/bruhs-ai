@@ -1,5 +1,15 @@
 use super::{Control, EditorChange, EditorSelection, Key, Kind, View};
 impl<A> View<A> {
+    /// Present source-based styles and symbols in a multiline editor.
+    /// AppKit draws the spans. Other hosts retain editable source text.
+    pub fn editor_presentation(mut self, value: crate::edit::Presentation) -> Self {
+        let Kind::Leaf(_, Control::Editor { presentation, .. }) = &mut self.kind else {
+            panic!("editor_presentation requires an editor")
+        };
+        *presentation = Some(value);
+        self
+    }
+
     /// Handle structural edits in UTF-8. Return None to keep native behavior.
     pub fn on_command(mut self, handler: crate::edit::CommandHandler) -> Self {
         let Kind::Leaf(_, Control::Editor { command, .. }) = &mut self.kind else {

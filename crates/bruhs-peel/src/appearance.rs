@@ -301,6 +301,19 @@ fn ring_ink() -> Option<Rgb> {
     CURRENT.get().fields.ring.map(|[r, g, b, _]| Rgb(r, g, b))
 }
 
+pub(crate) fn draft_presentation() -> peel::edit::Presentation {
+    peel::edit::Presentation {
+        render: |source, style, accent| {
+            bruhs_ui::input::markdown::editor_spans(source, style.text, accent, transcript())
+        },
+        accent: TextStyle {
+            foreground: Some(composer().placeholder),
+            background: Some(Rgb::from_hex(CURRENT.get().palette.surface[2])),
+            ..TextStyle::default()
+        },
+    }
+}
+
 pub(crate) fn composer() -> FieldColors {
     CURRENT.get().composer
 }

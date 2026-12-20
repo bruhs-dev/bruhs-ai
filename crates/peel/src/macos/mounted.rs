@@ -436,9 +436,17 @@ impl Mounted {
                     value,
                     document_id,
                     command,
+                    presentation,
                     ..
                 },
-            ) => e.sync(&name, *document_id, value, *command, style.as_deref()),
+            ) => e.sync(
+                &name,
+                *document_id,
+                value,
+                *command,
+                style.as_deref(),
+                *presentation,
+            ),
             (Widget::Group(view), Control::Group(group)) => view.sync(group),
             (Widget::Divider(view), Control::Divider { .. }) => {
                 view.setAccessibilityElement(true);
