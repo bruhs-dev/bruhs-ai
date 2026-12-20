@@ -3,7 +3,7 @@ use bruhs_models::{
     agent::{AgentProvider, Role},
     logic::prompt_suggestion::default_suggestion_model,
 };
-use bruhs_peel::chat::{TitleHost, TitleRequest};
+use bruhs_peel::chat::{TitleHost, TitleRequest, TitleTurn};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -82,6 +82,18 @@ fn reason(error: SuggestionError) -> String {
     }
 }
 
+fn conversation(turns: &[TitleTurn]) -> thread_title::Conversation {
+    thread_title::conversation(turns.iter().map(|turn| thread_title::TitleTurn {
+        role: if turn.from_user {
+            Role::User
+        } else {
+            Role::Assistant
+        },
+        text: &turn.text,
+        files: &turn.files,
+    }))
+}
+
 impl TitleHost for Host {
     fn regenerate(&self, request: &TitleRequest) -> Result<String, String> {
         self.generate(request, false)
@@ -124,16 +136,15 @@ impl Host {
                 files: turn.files.clone(),
             }
         } else {
-            thread_title::conversation(request.turns.iter().map(|turn| thread_title::TitleTurn {
-                role: if turn.from_user {
-                    Role::User
-                } else {
-                    Role::Assistant
-                },
-                text: &turn.text,
-                files: &turn.files,
-            }))
+            conversation(&request.turns)
         };
+        let source = request
+            .source
+            .as_ref()
+            .map(|parent| thread_title::ForkSource {
+                title: parent.title.clone(),
+                history: conversation(&parent.turns).text,
+            });
         let root = PathBuf::from(&request.project_path);
         let cwd = if root.is_dir() {
             root
@@ -151,7 +162,7 @@ impl Host {
                 &request.project,
                 &cwd,
                 (!initial).then_some(request.title.as_str()),
-                None,
+                source.as_ref(),
             ))
             .map_err(reason)
     }
@@ -179,6 +190,7 @@ mod tests {
         assert_eq!(saved.instructions("Repo"), "prefix: Bruhs\nmax 12");
         assert_eq!(saved.instructions("Else"), "prefix: Bruhs");
         let request = TitleRequest {
+            source: None,
             thread_model: "claude-sonnet-4-6".into(),
             title: "Old".into(),
             project: "Repo".into(),

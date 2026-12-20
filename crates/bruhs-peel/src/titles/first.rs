@@ -115,3 +115,21 @@ impl Job {
         }]
     }
 }
+
+impl crate::snapshot::ForkContext {
+    pub(super) fn title_text(&self) -> impl Iterator<Item = (bool, &str)> {
+        use bruhs_models::{agent::Role, logic::portable::PortablePart};
+        self.history.iter().filter_map(|message| {
+            let from_user = match message.role {
+                Role::User => true,
+                Role::Assistant => false,
+                Role::Tool => return None,
+            };
+            let text = message.parts.iter().find_map(|part| match part {
+                PortablePart::Text(text) => Some(text.as_str()),
+                _ => None,
+            })?;
+            (!text.trim().is_empty()).then_some((from_user, text))
+        })
+    }
+}

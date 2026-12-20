@@ -114,3 +114,35 @@ fn a_fork_whose_parent_is_gone_names_it_without_a_link() {
     );
     assert!(ui.node("open-fork-source").is_none());
 }
+
+#[test]
+fn a_new_fork_can_regenerate_its_title_from_the_frozen_source() {
+    struct Host;
+
+    impl TitleHost for Host {
+        fn regenerate(&self, request: &TitleRequest) -> Result<String, String> {
+            assert!(request.turns.is_empty());
+            Ok("Release schedule".into())
+        }
+    }
+
+    let (mut model, log) = test_model(None);
+    model.titles.host = Some(std::sync::Arc::new(Host));
+    let mut ui = Session::new(model, 1280., 740.);
+    answered(&mut ui, &log);
+    assert!(open(&mut ui, "Fork from this response"));
+    let key = current(&ui).key;
+    assert!(ui.input("threads", Input::ContextMenu(key, "regenerate-title")));
+    for _ in 0..2 {
+        for job in ui.take_requests() {
+            if job.key() == Some("regenerate-title") {
+                assert!(ui.complete(job.run().unwrap()));
+            }
+        }
+    }
+    assert_eq!(
+        current(&ui).title,
+        "Release schedule",
+        "a new fork must be nameable from the frozen conversation"
+    );
+}

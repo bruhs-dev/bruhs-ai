@@ -17,6 +17,13 @@ pub struct TitleTurn {
     pub files: Vec<UploadedFile>,
 }
 
+/// The parent title and frozen conversation up to the selected reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitleSource {
+    pub title: String,
+    pub turns: Vec<TitleTurn>,
+}
+
 /// What a title host needs to suggest a better title for one thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TitleRequest {
@@ -28,6 +35,7 @@ pub struct TitleRequest {
     pub project_path: String,
     /// Project root whose title model applies even in a worktree.
     pub settings_path: String,
+    pub source: Option<TitleSource>,
     pub turns: Vec<TitleTurn>,
 }
 
@@ -101,7 +109,12 @@ impl Sidebar {
                 {
                     return;
                 }
-                if self.threads[id].reply.title_turns().is_empty() {
+                let reply = &self.threads[id].reply;
+                if reply.title_turns().is_empty()
+                    && !reply
+                        .fork()
+                        .is_some_and(|fork| fork.title_text().next().is_some())
+                {
                     self.show_thread_status("Send a message first, then regenerate the title.", cx);
                     return;
                 }
@@ -152,7 +165,15 @@ impl Sidebar {
             else {
                 continue;
             };
-            let request = TitleRequest {
+            let source = thread.reply.fork().map(|fork| {
+                let parent = self
+                    .threads
+                    .get(&fork.parent)
+                    .map_or(&fork.title, |t| &t.title);
+                (parent.clone(), Arc::clone(fork))
+            });
+            let mut request = TitleRequest {
+                source: None,
                 thread_model: thread.model.id.clone(),
                 title: thread.title.clone(),
                 project: self.project_name(thread).to_owned(),
@@ -164,6 +185,17 @@ impl Sidebar {
             let thread_id = job.id.clone();
             let initial = job.initial.is_some();
             if cx.submit(WORK, move || {
+                request.source = source.map(|(title, fork)| TitleSource {
+                    title,
+                    turns: fork
+                        .title_text()
+                        .map(|(from_user, text)| TitleTurn {
+                            from_user,
+                            text: text.to_owned(),
+                            files: Vec::new(),
+                        })
+                        .collect(),
+                });
                 Action::Title(Event::Done {
                     id: thread_id,
                     previous,
