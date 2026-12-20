@@ -13,12 +13,26 @@ const DISPLAY_CONTROLS: [Key; 5] = [
 #[derive(Default)]
 struct Preview {
     listeners: Mutex<Vec<Server>>,
+    pulls: Mutex<Vec<String>>,
     opened: Mutex<Vec<String>>,
 }
 
 impl Backend for Preview {
     fn preview_servers(&self) -> Vec<Server> {
         self.listeners.lock().unwrap().clone()
+    }
+
+    fn view_pull(&self, target: &PullTarget) -> Result<crate::chat::PullRequest, String> {
+        self.pulls.lock().unwrap().push(target.address().to_owned());
+        if target.address().ends_with("/43") {
+            return Err("Offline".into());
+        }
+        Ok(crate::chat::PullRequest {
+            number: 42,
+            title: "Restore the selected thread".into(),
+            url: "https://untrusted.invalid/redirect".into(),
+            state: "merged".into(),
+        })
     }
 
     fn open_mail(&self, url: &str) -> Result<(), String> {
@@ -737,4 +751,196 @@ fn reply_links_fail_closed_when_saved_profile_is_invalid() {
         .take_requests()
         .iter()
         .all(|request| request.delay().is_some()));
+}
+
+#[test]
+fn reply_links_open_bare_github_pulls_in_the_review_panel() {
+    let (mut ui, host) = linked_reply("[review](https://github.com/example/repo/pull/42)", |_| {});
+    let (id, _) = link_action(&ui, "review");
+    assert!(ui.input("reply", Input::Open(id)));
+    assert!(
+        ui.node("panel-pull").is_some(),
+        "bare GitHub pull link must open the review panel"
+    );
+    assert!(host.opened.lock().unwrap().is_empty());
+}
+
+fn pull_label(ui: &Session<Sidebar>, key: Key) -> &str {
+    let Control::Label { text, .. } = &ui.node(key).unwrap().control else {
+        panic!("expected review label");
+    };
+    text.as_str()
+}
+
+#[test]
+fn reply_links_review_shows_metadata_and_opens_only_the_selected_url() {
+    let (mut ui, host) = linked_reply(
+        "[review](https://github.com/example/repo/pull/42/)",
+        |panel| {
+            panel.restore_browser(Some(
+                serde_json::from_str(r#"{"open_links_in_app":true}"#).unwrap(),
+            ));
+        },
+    );
+    let (id, _) = link_action(&ui, "review");
+    assert!(host.pulls.lock().unwrap().is_empty());
+    assert!(ui.input("reply", Input::Open(id)));
+    assert_eq!(ui.take_focus(), Some("panel-close"));
+    assert_eq!(pull_label(&ui, "pull-heading"), "#42 Loading pull request…");
+    finish(&mut ui);
+    assert_eq!(pull_label(&ui, "pull-state"), "Merged");
+    assert_eq!(
+        pull_label(&ui, "pull-heading"),
+        "#42 Restore the selected thread"
+    );
+    assert!(ui.take_focus().is_none());
+    assert!(host.opened.lock().unwrap().is_empty());
+    ui.resize(420., 540.);
+    let open = ui.node("pull-external").unwrap().bounds;
+    let heading = ui.node("pull-heading").unwrap().bounds;
+    assert!(open.y >= heading.y + heading.height);
+    assert!(open.x >= 0. && open.x + open.width <= 420. && open.y + open.height <= 540.);
+    press(&mut ui, "pull-external");
+    finish(&mut ui);
+    let url = "https://github.com/example/repo/pull/42";
+    assert_eq!(&*host.pulls.lock().unwrap(), &[url]);
+    assert_eq!(&*host.opened.lock().unwrap(), &[url]);
+    assert!(ui.shortcut(
+        Shortcut::character('w', false, false),
+        Some("pull-external")
+    ));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.node("pull-external").is_none());
+    assert!(ui.shortcut(Shortcut::character('b', false, true), Some("draft")));
+    assert_eq!(pull_label(&ui, "pull-state"), "Merged");
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(
+        ui.model().threads[&ui.model().current].draft,
+        "keep this draft"
+    );
+}
+
+#[test]
+fn reply_links_keep_deep_links_and_opted_out_reviews_on_the_browser_route() {
+    for url in [
+        "https://github.com/example/repo/pull/42#discussion_r7",
+        "https://github.com/example/repo/pull/42?diff=split",
+        "https://github.com/example/repo/pull/42/files",
+        "https://github.com/example/repo/pull/0",
+        "https://github.com/example/repo/pull/18446744073709551616",
+        "https://github.com/example/repo/issues/42",
+        "https://github.com.invalid/example/repo/pull/42",
+        "https://github.com:8443/example/repo/pull/42",
+        "https://github.com/example/repo/pull/42",
+    ] {
+        let (mut ui, host) = linked_reply(&format!("[review]({url})"), |panel| {
+            panel.external_pulls = url == "https://github.com/example/repo/pull/42";
+        });
+        let (id, _) = link_action(&ui, "review");
+        assert!(ui.input("reply", Input::Open(id)));
+        finish(&mut ui);
+        assert_eq!(&*host.opened.lock().unwrap(), &[url], "{url}");
+        assert!(host.pulls.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reply_links_respect_preview_when_native_review_is_disabled() {
+    let url = "https://github.com/example/repo/pull/42";
+    let (mut ui, host) = linked_reply(&format!("[review]({url})"), |panel| {
+        panel.external_pulls = true;
+        panel.restore_browser(Some(
+            serde_json::from_str(r#"{"open_links_in_app":true}"#).unwrap(),
+        ));
+    });
+    let (id, _) = link_action(&ui, "review");
+    assert!(ui.input("reply", Input::Open(id)));
+    assert_current(&ui, url);
+    assert!(host.pulls.lock().unwrap().is_empty());
+    assert!(host.opened.lock().unwrap().is_empty());
+}
+
+#[test]
+fn reply_links_reject_superseded_reviews_and_stale_external_buttons() {
+    let (mut ui, host) = linked_reply(
+        "[first](https://github.com/example/repo/pull/42) [second](https://github.com/example/repo/pull/43)", |_| {});
+    let (first, _) = link_action(&ui, "first");
+    let (second, _) = link_action(&ui, "second");
+    assert!(ui.input("reply", Input::Open(first)));
+    let stale = ready(&mut ui);
+    let Control::Button { action, .. } = &ui.node("pull-external").unwrap().control else {
+        panic!("review link")
+    };
+    let old = action.clone();
+    assert!(ui.input("reply", Input::Open(second)));
+    finish(&mut ui);
+    ui.complete(stale);
+    ui.dispatch(old);
+    assert!(ui.take_requests().is_empty());
+    assert_eq!(pull_label(&ui, "pull-heading"), "#43 Offline");
+    assert!(host.opened.lock().unwrap().is_empty());
+    assert!(ui.input("reply", Input::Open(first)));
+    let stale = ready(&mut ui);
+    press(&mut ui, "panel-remove");
+    ui.complete(stale);
+    assert!(ui.node("panel-pull").is_none());
+    assert!(ui.input("reply", Input::Open(first)));
+    let stale = ready(&mut ui);
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    ui.complete(stale);
+    assert!(ui.model().panel.pull.is_none());
+    assert!(ui.node("pull-heading").is_none());
+}
+
+#[test]
+fn reply_links_copy_commands_only_read_the_visible_review() {
+    use bruhs_models::logic::keybindings::{default_keybindings, Keybinding};
+    use std::{cell::RefCell, rc::Rc};
+    let mut app = crate::chat::build(
+        "Project".into(),
+        Some("/project".into()),
+        "codex/test".into(),
+        Box::new(|_| unreachable!()),
+    );
+    app.panel.service = Some(Arc::new(Preview::default()));
+    let url = "https://github.com/example/repo/pull/42";
+    let history = &mut app.threads.get_mut(&app.current).unwrap().reply;
+    history.begin("Show links".into(), vec![]);
+    history.apply(crate::chat::Event::Text(format!("[review]({url})")));
+    history.finish(false, None);
+    let mut bindings = default_keybindings();
+    for (key, command) in [
+        ("mod+alt+u", "pull.copyLink"),
+        ("mod+alt+i", "pull.copyNumber"),
+    ] {
+        bindings.push(Keybinding {
+            key: key.into(),
+            command: command.into(),
+            when: None,
+        });
+    }
+    app.keybindings = crate::dock::keyboard::Shortcuts::new(bindings);
+    let mut ui = Session::new(app, 1280., 740.);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let sink = writes.clone();
+    ui.set_clipboard_writer(move |value| {
+        sink.borrow_mut().push(value.to_owned());
+        true
+    });
+    let (id, _) = link_action(&ui, "review");
+    assert!(ui.input("reply", Input::Open(id)));
+    let copy_link = Shortcut::character('u', false, true);
+    assert!(
+        ui.shortcut(copy_link, Some("draft")),
+        "Peel ignored the saved pull.copyLink shortcut"
+    );
+    assert!(ui.shortcut(Shortcut::character('i', false, true), Some("panel-close")));
+    assert_eq!(*writes.borrow(), [url, "#42"]);
+    press(&mut ui, "panel-close");
+    assert!(ui.shortcut(copy_link, Some("draft")));
+    assert_eq!(*writes.borrow(), [url, "#42"]);
+    assert!(ui.node("notice").is_some());
 }

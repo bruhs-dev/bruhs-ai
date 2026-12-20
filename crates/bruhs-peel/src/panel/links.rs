@@ -86,11 +86,17 @@ impl Sidebar {
             return;
         }
         let url = url.clone();
-        let mail = url.starts_with("mailto:");
+        #[cfg(target_os = "macos")]
+        cx.cancel(LOAD);
+        if !self.panel.external_pulls {
+            if let Some(target) = super::PullTarget::parse(&url) {
+                self.open_pull(owner, target, service, cx);
+                return;
+            }
+        }
         #[cfg(target_os = "macos")]
         {
-            cx.cancel(LOAD);
-            if !mail {
+            if !url.starts_with("mailto:") {
                 let preview = &mut self.panel.preview;
                 if let Change::Loaded(_, _, settings) = change {
                     if matches!(preview.link_settings(), Ok(Some(_))) {
@@ -118,8 +124,18 @@ impl Sidebar {
                 }
             }
         }
+        self.open_external_link(owner, url, service, cx);
+    }
+
+    pub(super) fn open_external_link(
+        &mut self,
+        owner: u64,
+        url: Arc<str>,
+        service: Arc<dyn Backend>,
+        cx: &mut Context<Action>,
+    ) {
         if !cx.submit(OPEN, move || {
-            let result = if mail {
+            let result = if url.starts_with("mailto:") {
                 service.open_mail(&url)
             } else {
                 service.open_preview(&url)

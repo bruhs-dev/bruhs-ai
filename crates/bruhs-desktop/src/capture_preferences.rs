@@ -21,6 +21,7 @@ pub struct Preferences {
     pub snapshots: Option<snapshots::Preferences>,
     pub dictation_prefs: Option<DictationPreferences>,
     pub project_start_folder: Option<String>,
+    diff_preferences: Option<serde_json::Value>,
     text_generation_model: Option<String>,
     project_defaults: BTreeMap<String, Project>,
     #[serde(skip)]
@@ -50,6 +51,15 @@ const NEW_INSTALL_RULES: power::Rules = power::Rules {
 };
 
 impl Preferences {
+    /// Only bare GitHub pull links use this override of the usual browser preference.
+    pub fn open_pull_links_in_app(&self) -> bool {
+        self.diff_preferences
+            .as_ref()
+            .and_then(|prefs| prefs.get("open_pull_links_in_app"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true)
+    }
+
     /// Read the desktop profile without writing it or importing its threads.
     pub fn load() -> Self {
         let Some(path) = bruhs_core::delivery::writer::desktop_state_file() else {
@@ -154,15 +164,18 @@ mod tests {
     fn capture_preferences_read_the_code_settings_peel_imports() {
         let prefs: Preferences = serde_json::from_value(serde_json::json!({
             "project_start_folder": "~/src",
+            "diff_preferences": {"open_pull_links_in_app": false},
             "maintenance": {"retention_days": 30, "auto_pull": true, "fetch_seconds": 600}
         }))
         .unwrap();
         assert_eq!(prefs.project_start_folder.as_deref(), Some("~/src"));
+        assert!(!prefs.open_pull_links_in_app());
         let maintenance = prefs.maintenance.unwrap();
         assert!(maintenance.auto_pull);
         assert_eq!(maintenance.retention_days, 30);
         let prefs: Preferences =
             serde_json::from_value(serde_json::json!({"maintenance": {}})).unwrap();
+        assert!(prefs.open_pull_links_in_app());
         assert!(prefs.project_start_folder.is_none());
         assert_eq!(prefs.background_rules(), power::Rules::default());
         assert!(!prefs.maintenance.unwrap().auto_pull);

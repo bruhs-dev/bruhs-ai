@@ -325,6 +325,7 @@ fn desktop_with_preferences(
         preferences.project_start_folder.as_deref(),
         preferences.maintenance.as_ref().map(|m| m.auto_pull),
     );
+    let open_pull_links = preferences.open_pull_links_in_app();
     let project_auto_pull: Vec<_> = preferences.project_auto_pull().collect();
     let background = preferences.background_rules();
     let preferences = std::sync::Arc::new(preferences);
@@ -438,6 +439,7 @@ fn desktop_with_preferences(
             .with_code(code::Host::new(runtime.clone(), background))
             .with_code_preferences(code_preferences)
             .with_project_auto_pull(project_auto_pull)
+            .with_pull_links_in_app(open_pull_links)
             .with_panel(panel::Tools(runtime.clone(), app.clone()))
             .with_usage_history(move |request| {
                 usage.block_on(bruhs_core::agent_extensions::dashboard::local(&request))

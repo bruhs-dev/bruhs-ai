@@ -265,6 +265,12 @@ fn settle(
     }
     if state == "links-opened" {
         links::verify(&window);
+        save_window(&window, &directory.join("turn-links-opened.png"));
+        super::mac::press_text(&window, "reply", links::REVIEW);
+        return settle(directory, "review-opened".into(), pending, 0);
+    }
+    if state == "review-opened" {
+        links::verify_review(&window);
     }
     if state == "fork" {
         super::mac::press_text(&window, "reply", "Fork from this response");

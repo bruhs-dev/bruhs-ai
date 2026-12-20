@@ -20,6 +20,7 @@ impl Tool {
             Self::Tasks => "panel-tasks",
             Self::Files => "panel-files",
             Self::File => "panel-file",
+            Self::Pull => "panel-pull",
         }
     }
     fn tab_width(self) -> u16 {
@@ -39,6 +40,7 @@ impl Tool {
             Self::Tasks => icons::ACTIVITY,
             Self::Files => icons::FOLDER,
             Self::File => icons::FILE,
+            Self::Pull => icons::GIT_PULL_REQUEST,
             Self::Launcher => unreachable!("launcher has no tab"),
         };
         appearance::icon(path, "").bytes
@@ -52,6 +54,7 @@ impl Tool {
             Tool::Tasks => 'T',
             Tool::Files => 'F',
             Tool::File => 'O',
+            Tool::Pull => 'R',
             Tool::Launcher => unreachable!(),
         }
     }
@@ -65,6 +68,7 @@ impl Tool {
             Self::Tasks => "Tasks",
             Self::Files => "Files",
             Self::File => "Open file",
+            Self::Pull => "Pull request",
         }
     }
 }
@@ -115,11 +119,13 @@ impl Panel {
             Tool::Preview,
             Tool::Files,
             Tool::File,
+            Tool::Pull,
         ]
         .into_iter()
         .filter(move |tool| match tool {
             Tool::Terminal => terminal,
             Tool::File => self.file.is_some(),
+            Tool::Pull => self.pull.is_some(),
             _ => true,
         })
     }
@@ -135,7 +141,11 @@ impl Panel {
         let mut tabs = Vec::new();
         if self.active != Tool::Launcher {
             for &tool in self.visible_tabs() {
-                let title = if tool == Tool::File {
+                let title = if tool == Tool::Pull {
+                    self.pull
+                        .as_ref()
+                        .map_or(tool.name(), |pull| pull.tab.as_str())
+                } else if tool == Tool::File {
                     self.file
                         .as_ref()
                         .and_then(|file| file.label().rsplit('/').next())
@@ -219,6 +229,7 @@ impl Panel {
                 Tool::Tasks => "hint-tasks",
                 Tool::Files => "hint-files",
                 Tool::File => "hint-file",
+                Tool::Pull => "hint-pull",
                 Tool::Launcher => unreachable!(),
             };
             tools.push(
@@ -761,6 +772,7 @@ impl Sidebar {
                 .panel(bounds, f64::from(p.width))
                 .unwrap_or_else(spacer),
             Tool::Tasks => p.task_list(),
+            Tool::Pull => p.pull.as_ref().expect("opened review").view(p.width),
             Tool::Preview => p.preview.view(p.width),
             _ => p.project(),
         };

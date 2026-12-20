@@ -376,6 +376,7 @@ pub fn desktop_with_files(
     sidebar.dock.library.writable = services.edit_library;
     sidebar.dock.library.storage = services.knowledge_storage;
     sidebar.terminal.launch = services.terminal;
+    sidebar.panel.external_pulls = services.external_pulls;
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
     sidebar.appearance = services.appearance;

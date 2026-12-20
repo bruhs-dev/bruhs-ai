@@ -112,6 +112,22 @@ impl Backend for Tools {
             .ok_or_else(|| "Could not open the mail application.".into())
     }
 
+    fn view_pull(
+        &self,
+        target: &bruhs_peel::panel::PullTarget,
+    ) -> Result<bruhs_peel::chat::PullRequest, String> {
+        let pull = self.0.block_on(bruhs_core::pulls::view_pull(
+            Path::new("."),
+            target.address(),
+        ))?;
+        Ok(bruhs_peel::chat::PullRequest {
+            number: pull.number,
+            title: pull.title,
+            url: pull.url,
+            state: pull.state,
+        })
+    }
+
     fn open_preview(&self, url: &str) -> Result<(), String> {
         let link = super::about::web_link(url).ok_or("Invalid preview address.")?;
         self.0

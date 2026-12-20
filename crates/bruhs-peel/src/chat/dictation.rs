@@ -110,6 +110,7 @@ pub struct DesktopServices {
     pub(super) inbox: Option<super::InboxService>,
     pub(crate) diagnostics: Option<crate::dock::settings::diagnostics::Read>,
     pub(super) usage: Option<crate::dock::Load>,
+    pub(super) external_pulls: bool,
     pub(super) panel: Option<std::sync::Arc<dyn crate::panel::Backend>>,
     pub(super) terminal: Option<crate::terminal::Launch>,
     pub(super) sampler: Option<super::ResourceSampler>,
@@ -198,6 +199,7 @@ impl DesktopServices {
             inbox: None,
             sampler: None,
             terminal: None,
+            external_pulls: false,
             panel: None,
             voice: None,
             voice_devices: None,
@@ -274,6 +276,13 @@ impl DesktopServices {
             + 'static,
     ) -> Self {
         self.usage = Some(std::sync::Arc::new(load));
+        self
+    }
+
+    /// Use the native review panel for bare GitHub pull links unless the user opted out.
+    #[must_use]
+    pub fn with_pull_links_in_app(mut self, enabled: bool) -> Self {
+        self.external_pulls = !enabled;
         self
     }
 
@@ -366,6 +375,7 @@ impl From<FileStore> for DesktopServices {
             inbox: None,
             sampler: None,
             terminal: None,
+            external_pulls: false,
             panel: None,
             voice: None,
             voice_devices: None,

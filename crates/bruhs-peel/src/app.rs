@@ -212,6 +212,11 @@ impl App for Sidebar {
                 self.threads[&self.current].key,
                 shelf::Change::Settle,
             )),
+            "pull.copyLink" | "pull.copyNumber" if self.panel.available() => {
+                Some(Action::Panel(panel::Event::CopyPull {
+                    link: command == "pull.copyLink",
+                }))
+            }
             "rightPanel.toggle" if self.panel.available() => {
                 Some(Action::Panel(panel::Event::Toggle(None)))
             }

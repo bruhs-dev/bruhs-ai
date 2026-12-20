@@ -13,11 +13,27 @@ use std::{
 };
 
 const REPORT: &str = "https://fixture.invalid/report";
+pub(super) const REVIEW: &str = "https://github.com/example/repo/pull/42";
+static READS: AtomicUsize = AtomicUsize::new(0);
 static VISITS: AtomicUsize = AtomicUsize::new(0);
 
 struct Links;
 
 impl Backend for Links {
+    fn view_pull(
+        &self,
+        target: &bruhs_peel::panel::PullTarget,
+    ) -> Result<bruhs_peel::chat::PullRequest, String> {
+        assert_eq!(target.address(), REVIEW);
+        READS.fetch_add(1, Ordering::SeqCst);
+        Ok(bruhs_peel::chat::PullRequest {
+            number: 42,
+            title: "Restore the selected thread when the workspace reopens".into(),
+            url: REVIEW.into(),
+            state: "merged".into(),
+        })
+    }
+
     fn open_preview(&self, url: &str) -> Result<(), String> {
         assert_eq!(url, REPORT);
         VISITS.fetch_add(1, Ordering::SeqCst);
@@ -50,7 +66,7 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
         super::super::chat::with_tools(DesktopServices::from(files)).with_panel(Links),
         |_| {
             Box::new(Script(vec![
-            Event::Text(format!("🍊 See [this **full** report]({REPORT}) and [unsafe](file:///tmp/ignored.command).")),
+            Event::Text(format!("🍊 See [this **full** report]({REPORT}) and [unsafe](file:///tmp/ignored.command). [Review the change]({REVIEW}).")),
             Event::Done,
         ].into_iter()))
         },
@@ -89,14 +105,15 @@ pub(super) fn activate(window: &NSWindow) {
                 .is_some_and(|s| s.to_string().starts_with("Open "))
         })
         .collect::<Vec<_>>();
-    assert_eq!(links.len(), 1);
-    let link = &links[0];
-    assert_eq!(
-        NSAccessibility::accessibilityLabel(&**link)
-            .expect("link label")
-            .to_string(),
-        format!("Open {REPORT}")
-    );
+    assert_eq!(links.len(), 2);
+    let link = links
+        .iter()
+        .find(|link| {
+            NSAccessibility::accessibilityLabel(&***link)
+                .is_some_and(|s| s.to_string() == format!("Open {REPORT}"))
+        })
+        .expect("report link");
+
     assert!(!link.isHidden() && link.frame().size.width > 0.);
     assert!(window.makeFirstResponder(Some(link)));
     // SAFETY: The button is mounted in this window and accepts a nil sender.
@@ -107,4 +124,17 @@ pub(super) fn verify(window: &NSWindow) {
     assert_eq!(VISITS.load(Ordering::SeqCst), 1);
     assert_eq!(draft(window).string().to_string(), "next draft");
     println!("AppKit Markdown link activated once and preserved the draft");
+}
+
+pub(super) fn verify_review(window: &NSWindow) {
+    assert_eq!(READS.load(Ordering::SeqCst), 1);
+    assert_eq!(VISITS.load(Ordering::SeqCst), 1);
+    assert_eq!(draft(window).string().to_string(), "next draft");
+    for key in ["panel-pull", "pull-state", "pull-heading", "pull-external"] {
+        let view = control(window, key);
+        assert!(!view.isHidden() && view.frame().size.width > 0., "{key}");
+    }
+    let open = control(window, "pull-external");
+    assert!(window.makeFirstResponder(Some(&open)));
+    println!("AppKit review opened once and preserved the draft");
 }
