@@ -807,15 +807,14 @@ impl Live {
             .as_ref()
             .is_some_and(|store| store.phase == Phase::Writing || store.dirty)
     }
-    pub(super) fn storage_status(&self) -> &'static str {
+    pub(super) fn storage_warning(&self) -> Option<&'static str> {
         match &self.recovery {
             Some(Recovery {
                 read_only: Some(reason),
                 ..
-            }) => reason,
-            Some(store) if store.phase == Phase::Writing || store.dirty => "Saving…",
-            Some(_) => "Saved locally",
-            None => "In memory",
+            }) => Some(reason),
+            Some(_) => None,
+            None => Some("In memory"),
         }
     }
     pub(crate) fn saved(&self) -> bool {

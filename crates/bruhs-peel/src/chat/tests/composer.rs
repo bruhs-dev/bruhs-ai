@@ -521,3 +521,34 @@ fn queued_rows_carry_gpuis_move_edit_and_remove_controls() {
     assert_eq!(log.borrow().len(), 2, "the remaining row still sends");
     assert_eq!(log.borrow()[1].borrow().request.prompt, "newer 🍊");
 }
+
+#[test]
+fn composer_parity_matches_the_top_and_bottom_insets() {
+    let (mut ui, _) = window();
+    for width in [1280., 600., 390.] {
+        ui.resize(width, 820.);
+        for content in ["", "first\nsecond"] {
+            ui.input("draft", Input::Edit(content.into()));
+            let frame = ui
+                .backgrounds()
+                .iter()
+                .find(|b| b.radius == bruhs_ui::tokens::CHAT_COMPOSER_RADIUS)
+                .expect("composer")
+                .bounds;
+            let draft = ui.node("draft").expect("editor");
+            let Control::Editor {
+                style: Some(style), ..
+            } = &draft.control
+            else {
+                panic!("styled editor")
+            };
+            let top = draft.bounds.y - frame.y + f64::from(style.text_padding.expect("padding").1);
+            let send = ui.node("send").expect("send").bounds;
+            let bottom = frame.y + frame.height - send.y - send.height;
+            assert!(
+                (bottom - top).abs() <= 0.5,
+                "unequal composer padding at {width}: top {top}, bottom {bottom}"
+            );
+        }
+    }
+}

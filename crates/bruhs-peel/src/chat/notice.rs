@@ -90,16 +90,20 @@ impl Live {
                 .is_some_and(|c| c.missing_retry_file || c.steer_error().is_some())
     }
 
-    pub fn notice(&self, thread: &Thread) -> View<Action> {
+    pub fn notice(&self, thread: &Thread) -> Option<View<Action>> {
         if self.failed_save() {
-            return button("retry-save", "Chat save failed, retry", Action::RetrySave);
+            return Some(button(
+                "retry-save",
+                "Chat save failed, retry",
+                Action::RetrySave,
+            ));
         }
         if self.missing_project(thread) {
             let running = self
                 .conversations
                 .get(&thread.key)
                 .is_some_and(|c| c.running.is_some());
-            return label(
+            return Some(label(
                 "notice",
                 if self.can_change_project(thread.key) {
                     "Folder unavailable. Choose a project folder to continue."
@@ -110,22 +114,24 @@ impl Live {
                 } else {
                     "Folder unavailable. Remove queued messages to change folders."
                 },
-            );
+            ));
         }
         if let Some(message) = self.command_notice(thread).or_else(|| invalid(thread)) {
-            return label("notice", message);
+            return Some(label("notice", message));
         }
         let state = self.conversations.get(&thread.key);
         if let Some(error) = state.and_then(Conversation::steer_error) {
-            return label("notice", error.to_owned());
+            return Some(label("notice", error.to_owned()));
         }
         if state.is_some_and(|c| c.missing_retry_file) {
-            return label(
+            return Some(label(
                 "notice",
                 "Copy unavailable. Attach the file again and resend.",
-            );
+            ));
         }
         let queued = state.map_or(0, |c| c.queue.len());
+        let provider = AgentProvider::for_model(&thread.model.id);
+        let access = self.access_for(thread);
         let status = if self.needs_answer(thread.key) {
             "Needs an answer"
         } else if state.is_some_and(|c| !c.reviews.is_empty()) {
@@ -139,19 +145,22 @@ impl Live {
         } else if state.is_some_and(|c| c.desktop_history) {
             "Imported history. Replies start a new session"
         } else {
-            self.storage_status()
+            if provider == AgentProvider::Antigravity
+                && access.mode() != bruhs_models::agent::PermissionMode::BypassPermissions
+            {
+                return Some(label("notice", access.notice(provider)));
+            }
+            self.storage_warning()?
         };
         let suffix = if queued > 0 {
             format!(", {queued} queued")
         } else {
             String::new()
         };
-        let mode = self
-            .access_for(thread)
-            .notice(AgentProvider::for_model(&thread.model.id));
-        label(
+        let mode = access.notice(provider);
+        Some(label(
             "notice",
             format!("{}, {mode}, {status}{suffix}", thread.model.label()),
-        )
+        ))
     }
 }

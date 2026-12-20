@@ -930,12 +930,8 @@ fn claude(runtime: &tokio::runtime::Runtime, app: Arc<AppState>) {
     assert!(ui.input("draft", Input::Edit(String::new())));
     assert!(ui.input("setup-login", Input::Activate));
     wait_setup(&mut ui, None);
-    assert!(ui
-        .node("notice")
-        .expect("ready status")
-        .control
-        .name()
-        .contains("Default permissions"));
+    assert!(ui.node("notice").is_none());
+    assert!(ui.node("model").is_some());
     picker::choose_copper(&mut ui);
     for n in 1..=2 {
         submit(&mut ui, "claude");

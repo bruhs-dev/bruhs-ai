@@ -1272,3 +1272,24 @@ fn an_interrupted_title_reopens_with_its_retry_budget_without_resending_chat() {
         .any(|r| matches!(r.key(), Some("retry-first-title" | "regenerate-title"))));
     assert_eq!(sent.borrow().len(), 1);
 }
+
+#[test]
+fn composer_parity_normal_saves_do_not_insert_a_status_line() {
+    let dir = bruhs_os::temp::tempdir().expect("workspace");
+    let path = dir.path().join("desktop-state.json");
+    let mut ui = window(dir.path(), &path).expect("writable chat");
+    for _ in 0..2 {
+        assert!(
+            ui.node("notice").is_none(),
+            "idle composer repeats the model and storage status"
+        );
+        assert!(ui.node("model").is_some());
+        assert!(ui.input("draft", Input::Edit("question".into())));
+        assert!(
+            ui.node("notice").is_none(),
+            "saving must not move the composer"
+        );
+        send(&mut ui, "hello");
+        assert!(ui.node("reply").is_some());
+    }
+}

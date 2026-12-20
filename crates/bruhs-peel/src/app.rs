@@ -399,7 +399,7 @@ impl App for Sidebar {
                 size: tokens::APP_INPUT_TEXT_SIZE,
                 ..appearance::theme().body
             },
-            text_padding: Some((inset, inset + 2)),
+            text_padding: Some((inset, inset)),
             ..ControlStyle::default()
         });
         let input = if let Some(live) = &self.live {
@@ -471,7 +471,7 @@ impl App for Sidebar {
                 .chain(limit)
                 .chain([
                     self.prompt_footer(compact, content_width),
-                    spacer().height(if compact { 11 } else { 12 }),
+                    spacer().height(inset),
                 ]),
         )
         .gap(0)
@@ -496,10 +496,10 @@ impl App for Sidebar {
         let notice = if let Some(live) = &self.live {
             live.notice(current)
         } else {
-            self.workspace_copy.as_ref().map_or_else(
+            Some(self.workspace_copy.as_ref().map_or_else(
                 || label("notice", "Offline. Drafts stay in memory"),
                 workspace_copy::CopyWriter::notice,
-            )
+            ))
         };
         let setup = self
             .live
@@ -514,16 +514,17 @@ impl App for Sidebar {
             .is_some_and(|live| live.needs_answer(current.key));
         let offline = self.live.is_none() && self.workspace_copy.is_none();
         let card = self.live.as_ref().is_none_or(|live| live.alert(current));
-        let banner = |notice: View<Action>, compact_notice: bool| {
+        let banner = setup.or_else(|| {
             if let Some(feedback) = self
                 .live
                 .as_ref()
                 .filter(|_| !card)
-                .and_then(|live| live.feedback_view(current.key, content_width, compact_notice))
+                .and_then(|live| live.feedback_view(current.key, content_width, answering))
             {
-                return feedback;
+                return Some(feedback);
             }
-            if compact_notice || !card {
+            let notice = notice?;
+            Some(if answering || !card {
                 notice.height(20)
             } else if offline {
                 notice_card(
@@ -541,8 +542,8 @@ impl App for Sidebar {
                 notice_card(icons::PLUG, notice, None)
             } else {
                 notice_card(icons::INFO, notice, None)
-            }
-        };
+            })
+        });
         let body =
             if self.prompts.is_open() {
                 column([
@@ -552,14 +553,11 @@ impl App for Sidebar {
                 ])
             } else if reply.utf16_len() == 0 {
                 column(
-                    [
-                        spacer(),
-                        self.hero(current, content_width),
-                        setup.unwrap_or_else(|| banner(notice, false)),
-                    ]
-                    .into_iter()
-                    .chain(trust)
-                    .chain([draft, spacer().flex_basis(menu_height)]),
+                    [spacer(), self.hero(current, content_width)]
+                        .into_iter()
+                        .chain(banner)
+                        .chain(trust)
+                        .chain([draft, spacer().flex_basis(menu_height)]),
                 )
             } else {
                 let mut body = Vec::new();
@@ -617,7 +615,7 @@ impl App for Sidebar {
                             .height(if compact { 44 } else { 32 }),
                     );
                 }
-                body.push(setup.unwrap_or_else(|| banner(notice, answering)));
+                body.extend(banner);
                 if let Some(live) = &self.live {
                     body.extend(live.permission(
                         current.key,

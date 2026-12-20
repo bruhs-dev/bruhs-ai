@@ -370,7 +370,7 @@ impl Sidebar {
                 .gap(4)
                 .height(height * 2 + 4)
         } else if chip {
-            footer.center_items().height(height + 1)
+            footer.center_items().height(height)
         } else {
             footer.height(height)
         }

@@ -430,10 +430,10 @@ fn sidebar_positions_the_empty_composer_inside_the_remaining_pane() {
         (bookmark.x, bookmark.width, bookmark.height),
         (outer.bounds.x + 12., 30., 24.)
     );
-    assert_eq!(bookmark.y, draft.y + draft.height + 4.5);
+    assert_eq!(bookmark.y, draft.y + draft.height + 4.);
     assert_eq!(
         bookmark.y + bookmark.height,
-        outer.bounds.y + outer.bounds.height - 13. - 4.5
+        outer.bounds.y + outer.bounds.height - f64::from(tokens::CHAT_COMPOSER_INPUT_INSET) - 4.
     );
     let send = ui.node("send").unwrap().bounds;
     assert_eq!((send.width, send.height), (32., 32.));
