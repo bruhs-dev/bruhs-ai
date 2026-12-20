@@ -27,6 +27,14 @@ const MENU_ROW: u16 = 30;
 const MENU_DETAIL_ROW: u16 = 46;
 const MENU_GAP: u16 = 8;
 
+pub(super) fn workspace_focus(thread: &Thread) -> Key {
+    if thread.reply.place().has_place() {
+        "draft"
+    } else {
+        CHIP
+    }
+}
+
 pub(crate) fn row_id(choice: WorkspaceChoice) -> u64 {
     match choice {
         WorkspaceChoice::Checkout => 0,
@@ -93,6 +101,13 @@ fn icon_chip(
             leading: true,
             ..Default::default()
         })
+        .background(strip_fill())
+        .corner_radius(4)
+        .hover_background(appearance::overlay(
+            strip_fill(),
+            Rgb::from_hex(appearance::prose().palette.text[0]),
+            10,
+        ))
         .width(width)
         .height(CHIP_HEIGHT)
 }
@@ -173,6 +188,10 @@ fn strip_fill() -> Rgb {
 }
 
 impl Service {
+    pub(super) fn hides_context(&self, thread: &Thread) -> bool {
+        self.hide_context_after_start && thread.reply.matches_message(|_| true)
+    }
+
     fn menu(&self, choice: WorkspaceChoice) -> (View<Action>, u16) {
         let mut choices = vec![WorkspaceChoice::Checkout, WorkspaceChoice::NewWorktree];
         if self.previous.is_some() {
@@ -223,6 +242,18 @@ impl Sidebar {
         }
         let places = &live.places;
         let place = thread.reply.place();
+        let workspace = !place.has_place() && places.available();
+        let branch = places.branch_chip(thread);
+        let menu_open = places.menu == Some(thread.key) || places.git.open(thread.key);
+        if !menu_open
+            && (places.hides_context(thread)
+                || (!workspace
+                    && place.worktree.is_none()
+                    && branch.is_none()
+                    && thread.reply.matches_message(|_| true)))
+        {
+            return None;
+        }
         let mut parts = vec![
             spacer().width(PADDING),
             chip(
@@ -236,7 +267,7 @@ impl Sidebar {
             spacer(),
         ];
         let choice = places.choice(thread);
-        if !place.has_place() && places.available() {
+        if workspace {
             let title = choice.label();
             parts.push(
                 chip(
@@ -255,7 +286,7 @@ impl Sidebar {
             parts.push(caption(PLACED, "Worktree", MAX_CHIP));
             parts.push(spacer().width(4));
         }
-        if let Some(chip) = places.branch_chip(thread) {
+        if let Some(chip) = branch {
             parts.extend(branch_chip(&chip, places.git.open(thread.key)));
         }
         parts.push(spacer().width(PADDING));

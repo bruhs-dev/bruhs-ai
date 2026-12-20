@@ -150,6 +150,9 @@ fn field<T: DeserializeOwned>(root: &Object<'_>, name: &str) -> Option<T> {
 }
 
 pub(crate) fn load(root: &Object<'_>, places: &mut Service, settings: &mut Settings) {
+    places.hide_context_after_start = field::<Value>(root, "fonts")
+        .and_then(|fonts| fonts.get("hide_context_after_start")?.as_bool())
+        .unwrap_or_default();
     places.run_choice = field::<String>(root, "run_choice")
         .filter(|choice| !choice.is_empty())
         .map(|choice| WorkspaceChoice::parse(&choice));

@@ -385,10 +385,10 @@ fn saved_prompt_count_remains_visible_on_a_light_composer() {
     }));
     assert!(ui.input("draft", Input::Edit("Review the changes".into())));
     assert!(ui.shortcut(peel::Shortcut::character('s', false, false), Some("draft")));
-    let Control::Label { style, text, .. } = &ui.node("stash-count").unwrap().control else {
+    let Control::Button { style, title, .. } = &ui.node("stash").unwrap().control else {
         panic!("expected saved prompt count")
     };
-    assert_eq!(text.as_str(), "1");
+    assert_eq!(title.as_str(), "1");
     assert_eq!(
         style.as_deref().and_then(|s| s.text.foreground),
         Some(Rgb(0, 0, 0)),

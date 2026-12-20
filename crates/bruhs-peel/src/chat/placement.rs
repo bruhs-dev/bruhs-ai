@@ -220,6 +220,7 @@ pub(crate) enum Event {
 
 #[derive(Default)]
 pub(crate) struct Service {
+    hide_context_after_start: bool,
     pub(crate) host: Option<Arc<dyn WorktreeHost>>,
     pub(crate) run_choice: Option<WorkspaceChoice>,
     pub(crate) previous: Option<RememberedWorktree>,
@@ -434,12 +435,12 @@ impl Sidebar {
                     cx.focus(strip::MENU);
                     self.refresh_placement(cx);
                 } else {
-                    cx.focus(strip::CHIP);
+                    cx.focus(strip::workspace_focus(&self.threads[&self.current]));
                 }
             }
             Event::Dismiss => {
                 if live.places.menu.take().is_some() {
-                    cx.focus(strip::CHIP);
+                    cx.focus(strip::workspace_focus(&self.threads[&self.current]));
                 }
             }
             Event::Choose(choice) => self.choose_placement(choice, cx),
@@ -470,7 +471,7 @@ impl Sidebar {
             return;
         }
         places.menu = None;
-        cx.focus(strip::CHIP);
+        cx.focus(strip::workspace_focus(thread));
         if thread.reply.place().has_place() {
             if Service::scoped(thread) {
                 places

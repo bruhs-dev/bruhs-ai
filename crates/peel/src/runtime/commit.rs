@@ -191,6 +191,7 @@ impl<M: App> Session<M> {
         }
         self.validate_drag();
         self.validate_range();
+        self.update_hover_fill();
         self.paint_fills();
         self.revision += 1;
     }

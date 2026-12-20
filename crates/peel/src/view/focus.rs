@@ -5,6 +5,7 @@ use crate::Rgb;
 pub(crate) struct StateFill {
     pub rest: Rgb,
     pub focused: Option<Rgb>,
+    pub hovered: Option<Rgb>,
     pub focus_control: Option<Key>,
     pub parent: Option<u32>,
     pub dropping: Option<Rgb>,
@@ -15,6 +16,7 @@ pub(crate) struct StateFill {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct StateColors {
     focused: Option<Rgb>,
+    hovered: Option<Rgb>,
     focus_control: Option<Key>,
     dropping: Option<Rgb>,
     accepts: Option<Key>,
@@ -34,6 +36,7 @@ impl StateColors {
         let fill = StateFill {
             rest,
             focused: self.focused,
+            hovered: self.hovered,
             focus_control: self.focus_control,
             parent: parent.focus,
             dropping: self.dropping,
@@ -44,7 +47,7 @@ impl StateColors {
             },
             accepts: self.accepts,
         };
-        if self.focused.is_some() {
+        if self.focused.is_some() || self.hovered.is_some() {
             parent.focus = index;
         }
         if self.accepts.is_some() {
@@ -55,6 +58,21 @@ impl StateColors {
 }
 
 impl<A> View<A> {
+    /// Change an enabled button's background under the pointer. Requires
+    /// a resting background. AppKit and GTK report window coordinates for
+    /// buttons outside scroll areas. Focus and file drops take precedence.
+    pub fn hover_background(mut self, color: Rgb) -> Self {
+        assert!(
+            matches!(
+                self.kind,
+                super::Kind::Leaf(_, super::Control::Button { .. })
+            ),
+            "hover_background requires a button"
+        );
+        self.state_fill.hovered = Some(color);
+        self
+    }
+
     /// Paint this container's background in `color` while any control
     /// inside it holds keyboard focus, like CSS `:focus-within`. Requires a
     /// [`View::background`]. A container with one point of padding around

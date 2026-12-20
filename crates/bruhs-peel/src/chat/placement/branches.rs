@@ -243,10 +243,15 @@ impl Sidebar {
         };
         let thread = &self.threads[&self.current];
         let places = &mut live.places;
+        let return_focus = if places.hides_context(thread) {
+            "draft"
+        } else {
+            super::strip::BRANCH
+        };
         match event {
             Event::Toggle => {
                 if places.git.menu.take().is_some() {
-                    cx.focus(super::strip::BRANCH);
+                    cx.focus(return_focus);
                     return;
                 }
                 if places.branch_chip(thread).is_none_or(|chip| !chip.menu) {
@@ -259,7 +264,7 @@ impl Sidebar {
             }
             Event::Dismiss => {
                 if places.git.menu.take().is_some() {
-                    cx.focus(super::strip::BRANCH);
+                    cx.focus(return_focus);
                 }
             }
             Event::Loaded(dir, summary) => {
@@ -273,7 +278,7 @@ impl Sidebar {
                 if places.git.menu.take().is_none() {
                     return;
                 }
-                cx.focus(super::strip::BRANCH);
+                cx.focus(return_focus);
                 let Some(branch) = places
                     .git
                     .summary(thread)

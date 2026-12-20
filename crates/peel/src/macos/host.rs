@@ -228,6 +228,7 @@ impl<M: App> Host<M> {
             Event::Pointer(point) => {
                 if self.ui.hover_at(point) {
                     self.sync_reveals();
+                    self.sync_fills();
                 }
                 return true;
             }

@@ -1,7 +1,8 @@
 use super::mac::{draft, save_view, schedule_driver, test_window};
 use bruhs_models::num::ToIntSaturating;
 use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
-use objc2_app_kit::{NSTextInputClient, NSWindow};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSTextInputClient, NSWindow};
+use objc2_foundation::NSPoint;
 use std::path::PathBuf;
 
 fn later(run: impl FnOnce() + Send + 'static) {
@@ -76,6 +77,20 @@ fn changed(before: &[[u8; 3]], after: &[[u8; 3]]) -> usize {
     before.iter().zip(after).filter(|(a, b)| a != b).count()
 }
 
+fn point_at(window: &NSWindow, key: &str) {
+    let view = super::mac::control(window, key);
+    let size = view.bounds().size;
+    let point = view.convertPoint_toView(NSPoint::new(size.width / 2., size.height / 2.), None);
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::MouseMoved, point, NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 0, 0, 0.,
+    ).expect("hover");
+    let content = window.contentView().expect("composer window content");
+    // SAFETY: The content view receives a mouse move for its own window on the main thread.
+    unsafe {
+        let _: () = objc2::msg_send![&content, mouseMoved: &*event];
+    }
+}
+
 fn rest(directory: PathBuf) {
     let window = test_window();
     let editor = draft(&window);
@@ -98,9 +113,21 @@ fn rest(directory: PathBuf) {
     later(move || {
         let window = test_window();
         let content = window.contentView().expect("content view");
+        point_at(&window, "draft");
         save_view(&content, &directory.join("composer-rest.png"));
         let area = area(&window);
         let before = pixels(&window, area);
+        point_at(&window, "attach");
+        assert!(
+            changed(&before, &pixels(&window, area)) > 180,
+            "attach hover"
+        );
+        save_view(&content, &directory.join("composer-hover.png"));
+        point_at(&window, "draft");
+        assert!(
+            changed(&before, &pixels(&window, area)) < 40,
+            "hover clears"
+        );
         assert!(window.makeFirstResponder(Some(&draft(&window))));
         later(move || focused(directory, area, before));
     });

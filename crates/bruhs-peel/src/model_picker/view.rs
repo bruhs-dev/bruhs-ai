@@ -32,7 +32,7 @@ impl Sidebar {
             78
         };
         let title = selection.label();
-        let mut text = appearance::theme().secondary;
+        let mut text = appearance::small_action();
         text.foreground = Some(appearance::composer().action);
         let provider = AgentProvider::for_model(&selection.id);
         let accent = marks::acp_instance(&selection.id)
@@ -50,42 +50,43 @@ impl Sidebar {
             title.strip_prefix("Claude ").unwrap_or(&title)
         };
         let fitted = cfg!(target_os = "macos") && (budget >= 270. || compact_chips);
-        let label_width =
-            |label: &str| 8 * u16::try_from(label.chars().take(20).count()).expect("bounded");
-        let width = if fitted {
-            let icon = if original { text.size } else { 16 };
-            (icon + 6 + label_width(caption)).clamp(44, width)
-        } else {
-            width
-        };
-        let gap = if fitted && effort.is_some() { 10 } else { 0 };
+        let label_width = |label: &str| appearance::small_action_width(label, text.size);
         let effort_width = effort.map_or(0, |value| {
             if fitted {
-                (16 + label_width(value)).clamp(44, 92)
+                label_width(value).saturating_add(20).clamp(44, 92)
             } else {
                 92
             }
         });
+        let width = if fitted {
+            let limit = width.min(220 - effort_width);
+            label_width(caption)
+                .saturating_add(12 + 6 + 16)
+                .clamp(44, limit)
+        } else {
+            width
+        };
+        let chip =
+            |button| appearance::composer().composer_action(button, 8, appearance::drop_fill());
         let icon_only = cfg!(target_os = "macos") && budget < 78.;
         let model = button("model", caption, open(false))
+            .expanded(self.models.is_open())
             .width(if icon_only { height } else { width })
             .height(height)
             .control_style(ControlStyle {
                 text,
                 svg: Some(mark),
-                svg_size: accent.map(|_| 12),
+                svg_size: Some(12),
                 preserve_svg_color: original,
                 icon_only,
                 accessibility_label: Some(format!("Change model, {title}")),
                 ..Default::default()
             });
-        controls.push(model);
+        controls.push(chip(model));
         if let Some(effort) = effort {
-            if gap > 0 {
-                controls.push(peel::spacer().width(gap));
-            }
-            controls.push(
+            controls.push(chip(
                 button("effort", effort, open(true))
+                    .expanded(self.models.is_open())
                     .width(effort_width)
                     .height(height)
                     .control_style(ControlStyle {
@@ -93,7 +94,7 @@ impl Sidebar {
                         accessibility_label: Some(format!("Change reasoning effort, {effort}")),
                         ..Default::default()
                     }),
-            );
+            ));
         }
     }
 }

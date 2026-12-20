@@ -54,6 +54,7 @@ impl<M: App> Session<M> {
                                 .focus_control
                                 .is_none_or(|control| self.focused == Some(control))
                     })
+                    .or_else(|| state.hovered.filter(|_| self.hover_fill == Some(index)))
                     .unwrap_or(state.rest),
             };
             let fill = &mut self.backgrounds[index];

@@ -552,3 +552,55 @@ fn composer_parity_matches_the_top_and_bottom_insets() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn footer_parity_saved_prompt_count_is_part_of_the_button() {
+    let (mut ui, _) = window();
+    assert!(ui.input("draft", Input::Edit("Save this prompt".into())));
+    assert!(ui.shortcut(peel::Shortcut::character('s', false, false), Some("draft")));
+    for width in [1280., 390.] {
+        ui.resize(width, 740.);
+        let stash = ui.node("stash").unwrap();
+        assert_eq!(
+            stash.control.accessibility_label(),
+            Some("Saved prompts (1)")
+        );
+        assert_eq!(
+            stash.control.name(),
+            "1",
+            "the count is outside the bookmark button"
+        );
+        assert_eq!(stash.control.expanded(), Some(false));
+        assert!(stash.bounds.width <= 48.);
+        assert!(ui.input("stash", Input::Activate));
+        assert!(ui.node("saved-prompts").is_some());
+        assert!(ui.input("close-prompts", Input::Activate));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn footer_parity_hover_highlights_only_the_pointed_button_without_relayout() {
+    let (mut ui, _) = window_with_store(Some(FileStore::new(|_, _| Err("unused"), |_| false)));
+    let original = ui.backgrounds().to_vec();
+    for key in ["attach", "stash", "model"] {
+        let bounds = ui.node(key).unwrap().bounds;
+        let point = (bounds.x + bounds.width / 2., bounds.y + bounds.height / 2.);
+        assert!(
+            ui.hover_at(Some(point)),
+            "missing composer button hover for {key}"
+        );
+        assert!(!ui.hover_at(Some((point.0 + 1., point.1))));
+        assert_eq!(ui.node(key).unwrap().bounds, bounds);
+        let changed: Vec<_> = original
+            .iter()
+            .zip(ui.backgrounds())
+            .filter(|(before, after)| before.color != after.color)
+            .map(|(_, fill)| fill.bounds)
+            .collect();
+        assert_eq!(changed, [bounds]);
+        assert!(ui.hover_at(None));
+        assert_eq!(ui.backgrounds(), original);
+    }
+}

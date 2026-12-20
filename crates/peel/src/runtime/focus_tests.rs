@@ -90,3 +90,43 @@ fn a_container_can_ring_for_one_control_inside_it() {
     assert!(ui.set_focus(None));
     assert_eq!(color(&ui), REST);
 }
+
+struct Toolbar(bool);
+
+impl App for Toolbar {
+    type Action = ();
+    fn view(&self) -> View<()> {
+        row([
+            button("one", "One", ())
+                .enabled(self.0)
+                .background(REST)
+                .hover_background(INNER_REST)
+                .focus_background(RING),
+            button("two", "Two", ())
+                .background(REST)
+                .hover_background(INNER_REST),
+        ])
+    }
+    fn update(&mut self, (): (), _: &mut Context<()>) {
+        self.0 = false;
+    }
+}
+
+#[test]
+fn button_hover_tracks_layout_and_yields_to_focus_and_disable() {
+    let mut ui = Session::new(Toolbar(true), 200., 60.);
+    assert!(ui.hover_at(Some((75., 10.))));
+    assert_eq!(ui.backgrounds()[0].color, INNER_REST);
+    assert!(!ui.hover_at(Some((76., 10.))));
+    assert!(ui.set_focus(Some("one")));
+    assert_eq!(ui.backgrounds()[0].color, RING);
+    assert!(ui.set_focus(None));
+    assert_eq!(ui.backgrounds()[0].color, INNER_REST);
+    ui.resize(100., 60.);
+    assert_eq!(ui.backgrounds()[0].color, REST);
+    assert_eq!(ui.backgrounds()[1].color, INNER_REST);
+    assert!(ui.hover_at(Some((12., 10.))));
+    ui.dispatch(());
+    assert_eq!(ui.backgrounds()[0].color, REST);
+    assert!(!ui.hover_at(None));
+}

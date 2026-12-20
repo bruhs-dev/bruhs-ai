@@ -195,6 +195,7 @@ impl<M: App> Host<M> {
             Event::Hover(point) => {
                 if self.session.hover_at(point) {
                     self.sync_reveals();
+                    self.sync_fills();
                 }
                 return true;
             }

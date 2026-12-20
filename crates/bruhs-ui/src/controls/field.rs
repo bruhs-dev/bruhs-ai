@@ -18,6 +18,21 @@ pub struct FieldColors {
 }
 
 impl FieldColors {
+    /// A transparent composer action with a rounded hover target and
+    /// drop feedback matching the surrounding editor.
+    pub fn composer_action<A>(
+        self,
+        button: peel::View<A>,
+        radius: u16,
+        drop_fill: Rgb,
+    ) -> peel::View<A> {
+        button
+            .background(self.fill)
+            .corner_radius(radius)
+            .hover_background(overlay(self.fill, self.value, 10))
+            .drop_background(drop_fill)
+    }
+
     pub fn surface(background: Rgb, mode: ThemeMode) -> Rgb {
         overlay(background, Self::ink(mode), 5)
     }

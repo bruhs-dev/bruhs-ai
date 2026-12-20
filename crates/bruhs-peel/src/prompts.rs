@@ -177,32 +177,41 @@ impl Sidebar {
             foreground: Some(crate::appearance::composer().action),
             ..crate::appearance::small_action()
         };
-        let mut trigger_style = peel::ControlStyle {
-            text: footer_text(),
-            ..Default::default()
+        let action_button = |button, radius| {
+            crate::appearance::composer().composer_action(
+                button,
+                radius,
+                crate::appearance::drop_fill(),
+            )
         };
-        let mut trigger = button(
-            "stash",
-            if short {
-                "Saved".to_owned()
-            } else {
-                title.clone()
-            },
-            Action::Prompt(action),
-        );
-        trigger_style.accessibility_label = Some(title);
-        let chip = cfg!(target_os = "macos") && !compact;
-        if cfg!(target_os = "macos") {
-            let bookmark = crate::appearance::icon(crate::icons::BOOKMARK, "").bytes;
-            if chip || native_files {
-                trigger_style.svg = Some(bookmark);
-                trigger_style.svg_size = Some(12);
-                trigger_style.icon_only = true;
-            } else {
-                trigger = trigger.icon(bookmark);
-            }
-        }
-        let trigger = trigger.control_style(trigger_style);
+        let mac = cfg!(target_os = "macos");
+        let chip = mac && !compact;
+        let show_count =
+            mac && count > 0 && (split || pane_width - f64::from(file_width + mic_width) >= 350.);
+        let caption = if show_count {
+            count.to_string()
+        } else if short {
+            "Saved".to_owned()
+        } else {
+            title.clone()
+        };
+        let count_width = if show_count {
+            34 + crate::appearance::small_action_width(&caption, footer_text().size)
+        } else {
+            0
+        };
+        let trigger = button("stash", caption, Action::Prompt(action))
+            .expanded(self.prompts.is_open())
+            .control_style(peel::ControlStyle {
+                text: footer_text(),
+                accessibility_label: Some(title),
+                radius: 4,
+                svg: mac.then(|| crate::appearance::icon(crate::icons::BOOKMARK, "").bytes),
+                svg_size: Some(12),
+                icon_only: mac && !show_count,
+                ..Default::default()
+            });
+        let trigger = action_button(trigger, 4);
         let mut controls = vec![spacer().width(if native_files { 12 } else { 11 })];
         if attach {
             let title = if cfg!(target_os = "macos") {
@@ -210,7 +219,7 @@ impl Sidebar {
             } else {
                 "+"
             };
-            controls.push(
+            controls.push(action_button(
                 button("attach", title, Action::Files(crate::chat::FileEvent::Pick))
                     .control_style(peel::ControlStyle {
                         text: footer_text(),
@@ -220,11 +229,12 @@ impl Sidebar {
                     .icon(crate::appearance::icon(crate::icons::PAPERCLIP, "").bytes)
                     .width(height)
                     .height(height),
-            );
+                8,
+            ));
             controls.push(spacer().width(file_gap));
         }
         if let Some(live) = camera {
-            controls.push(
+            controls.push(action_button(
                 button(
                     "capture",
                     "Capture a window",
@@ -238,26 +248,15 @@ impl Sidebar {
                 .icon(crate::appearance::icon(crate::icons::CAMERA, "").bytes)
                 .width(height)
                 .height(height),
-            );
+                8,
+            ));
             controls.push(spacer().width(file_gap));
         }
         let left;
-        if cfg!(target_os = "macos") {
+        if mac {
             let (width, chip_height) = if chip { (30, 24) } else { (height, height) };
-            controls.push(trigger.width(width).height(chip_height));
-            if count > 0 && pane_width - f64::from(file_width + mic_width) >= 350. {
-                controls.push(
-                    label("stash-count", count.to_string())
-                        .width(48)
-                        .control_style(peel::ControlStyle {
-                            text: footer_text(),
-                            ..Default::default()
-                        }),
-                );
-                left = width + 48;
-            } else {
-                left = width;
-            }
+            left = width.max(count_width);
+            controls.push(trigger.width(left).height(chip_height));
         } else {
             left = if tight {
                 60
@@ -291,9 +290,15 @@ impl Sidebar {
         };
         let gap = if cfg!(target_os = "macos") { 8 } else { 0 };
         let left = if split { 0 } else { left + file_width };
-        let trailing = u16::from(native_files && mic_width != 0);
+        let trailing = u16::from(native_files);
         let offline = self.live.is_none() && submit.is_some();
-        let lead = if offline { 9 + height + 6 } else { gap };
+        let lead = if offline {
+            9 + height + 6
+        } else if native_files {
+            6
+        } else {
+            gap
+        };
         let stop_gap = if native_files { 6 } else { 4 };
         let stop_width = stop.as_ref().map_or(0, |_| {
             if cfg!(target_os = "macos") {
@@ -334,7 +339,7 @@ impl Sidebar {
             controls.push(spacer().width(lead));
             if let Some((title, compact_title, enabled)) = self.dictation_button() {
                 use crate::chat::DictationCommand::Start;
-                controls.push(
+                controls.push(action_button(
                     peel::button(
                         "dictate",
                         if native_files || pane_width >= 600. {
@@ -354,7 +359,8 @@ impl Sidebar {
                     .icon(crate::appearance::icon(crate::icons::MIC, "").bytes)
                     .width(mic_width - mic_gap)
                     .height(height),
-                );
+                    8,
+                ));
                 controls.push(spacer().width(mic_gap));
             }
             if let Some(stop) = stop {

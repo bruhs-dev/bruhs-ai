@@ -282,3 +282,25 @@ fn the_badge_reserves_space_for_the_full_tracked_title_and_menu_arrow() {
         );
     }
 }
+
+#[test]
+fn the_branch_shortcut_remains_available_with_hidden_context() {
+    let (mut model, _, _) = model(None, Ok(()));
+    let live = model.live.as_mut().unwrap();
+    live.places.git.host = Some(Arc::new(Arc::new(Git::default())));
+    let root = bruhs_models::logic::desktop_store::Object::parse(
+        r#"{"fonts":{"hide_context_after_start":true}}"#,
+    )
+    .unwrap();
+    crate::chat::placement::saved::load(&root, &mut live.places, &mut model.dock.code.worktrees);
+    let mut ui = Session::new(model, 1280., 740.);
+    run(&mut ui, "git-summary");
+    assert!(ui.node(strip::BRANCH).is_some());
+    send(&mut ui, "start");
+    assert!(ui.node(strip::BRANCH).is_none());
+    assert!(ui.shortcut(peel::Shortcut::character('g', true, false), Some("draft")));
+    assert_eq!(ui.take_focus(), Some(branches::MENU));
+    assert!(ui.input(branches::MENU, Input::Cancel));
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert!(ui.node(strip::BRANCH).is_none());
+}

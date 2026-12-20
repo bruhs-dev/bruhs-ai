@@ -1293,3 +1293,38 @@ fn composer_parity_normal_saves_do_not_insert_a_status_line() {
         assert!(ui.node("reply").is_some());
     }
 }
+
+#[test]
+fn footer_parity_context_follows_the_desktop_preference_after_the_first_message() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    for (hide, started, worktree, visible) in [
+        (true, true, true, false),
+        (false, true, true, true),
+        (false, true, false, false),
+        (true, false, false, true),
+    ] {
+        let mut thread = json!({
+            "id":"chat","title":"Chat","project_name":"Orchard","project_path":dir.path(),
+            "run_locked":started,"model_id":"codex/fixture","updated_at_ms":10,"messages":[]
+        });
+        if worktree {
+            thread["worktree_path"] = json!(dir.path());
+            thread["branch"] = json!("topic");
+        }
+        if started {
+            thread["messages"] = json!([{"role":"user","content":"hello"}]);
+        }
+        let state = json!({
+            "fonts": {"hide_context_after_start":hide},
+            "active_thread_id":"chat",
+            "threads": [thread]
+        });
+        fs::write(&path, state.to_string()).unwrap();
+        let ui = window(dir.path(), &path).unwrap();
+        assert_eq!(ui.node("composer-project").is_some(), visible,
+            "ignored the saved context strip preference (hide={hide}, started={started}, worktree={worktree})");
+        assert_eq!(ui.node("composer-branch").is_some(), visible && worktree);
+        assert!(ui.node("project-crumb").is_some());
+    }
+}

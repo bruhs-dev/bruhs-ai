@@ -3,7 +3,7 @@ use super::mac::{
 };
 use bruhs_models::logic::commands::COMPOSER_PLACEHOLDER;
 use objc2_app_kit::{
-    NSAccessibility, NSColor, NSColorSpace, NSEventModifierFlags as Mod,
+    NSAccessibility, NSButton, NSColor, NSColorSpace, NSEventModifierFlags as Mod,
     NSForegroundColorAttributeName, NSText, NSTextField, NSTextInputClient, NSTextView,
 };
 use objc2_foundation::{NSRange, NSString};
@@ -168,15 +168,26 @@ fn check(folder: &Path) {
     undo.redo();
     assert_eq!(editor.string().to_string(), "Keep 🍊");
     assert!(shortcut(&window, "s", 1, false));
-    let count = control(&window, "stash-count")
-        .downcast::<NSTextField>()
-        .expect("saved prompt count");
-    assert_eq!(count.stringValue().to_string(), "1");
-    check_color(
-        &count.textColor().expect("saved prompt count ink"),
-        [0; 3],
-        "saved prompt count must be visible",
+    let button = control(&window, "stash");
+    let label = if let Some(count) = button.downcast_ref::<NSButton>() {
+        assert_eq!(count.title().to_string(), "1");
+        assert!(count.image().is_some());
+        check_color(
+            &count.contentTintColor().expect("saved prompt count ink"),
+            [0; 3],
+            "saved prompt count must be visible",
+        );
+        count.accessibilityLabel()
+    } else {
+        super::mac::drawn_button(&button).accessibilityLabel()
+    };
+    assert_eq!(
+        label.expect("saved prompt button name").to_string(),
+        "Saved prompts (1)"
     );
     save_window(&window, &folder.join("saved.png"));
+    press(&window, "stash");
+    control(&window, "saved-prompts");
+    press(&window, "close-prompts");
     println!("AppKit field colors, selection and undo passed");
 }
