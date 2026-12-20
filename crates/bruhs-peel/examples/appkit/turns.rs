@@ -205,8 +205,8 @@ fn copy_check(window: &objc2_app_kit::NSWindow) {
 
 /// Capture one live turn state, `turn-<state>.png`, in `directory`.
 pub fn run(directory: std::path::PathBuf, state: String) -> std::io::Result<()> {
-    if state == "links" {
-        return links::run(directory);
+    if state == "links" || state == "branch-review" {
+        return links::run(directory, state == "branch-review");
     }
     let events = script(&state);
     let mut once = Some(events);
@@ -256,6 +256,22 @@ fn settle(
     if !pending.is_empty() {
         press(&window, pending.remove(0));
         return settle(directory, state, pending, 0);
+    }
+    if state == "branch-initial" {
+        links::check_branch(&window, 1);
+        save_window(&window, &directory.join("turn-branch-initial.png"));
+        press(&window, "panel-close");
+        links::submit(&window);
+        return settle(directory, "branch-refreshed".into(), pending, 0);
+    }
+    if state == "branch-refreshed" {
+        links::check_dismissed(&window);
+        super::mac::press_text(&window, "reply", links::REVIEW);
+        return settle(directory, "branch-reused".into(), pending, 0);
+    }
+    if state == "branch-reused" {
+        links::check_branch(&window, 2);
+        println!("AppKit branch review reused the checkout and kept the draft");
     }
     assert!(window.makeFirstResponder(None));
     if state == "links" {

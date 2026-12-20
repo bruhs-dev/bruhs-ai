@@ -376,6 +376,7 @@ pub fn desktop_with_files(
     sidebar.dock.library.writable = services.edit_library;
     sidebar.dock.library.storage = services.knowledge_storage;
     sidebar.terminal.launch = services.terminal;
+    sidebar.panel.manual_panels = services.manual_panels;
     sidebar.panel.external_pulls = services.external_pulls;
     sidebar.panel.service = services.panel;
     sidebar.dock.usage.load = services.usage;
@@ -963,6 +964,9 @@ impl Sidebar {
                 self.settle_thread_waits(key, generation, ended);
                 self.refresh_shelves();
                 self.thread_attention(&id, reason, cx);
+                if id == self.current && reason == crate::alerts::Reason::Completed {
+                    self.review_completed_turn(cx);
+                }
                 return;
             }
             Event::Threads(call) => {

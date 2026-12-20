@@ -895,3 +895,73 @@ fn panel_turn_diff_inline_cards_follow_their_own_reply() {
     assert!(ui.input("new", Input::Activate));
     assert!(!ui.input("reply", Input::Open(next)));
 }
+
+#[test]
+fn panel_turn_diff_opens_substantial_changes_on_completion_without_stealing_focus() {
+    let (mut ui, log) = window();
+    send(&mut ui, "Fix the project");
+    ui.take_focus();
+    for file in ["a.rs", "b.rs", "c.rs"] {
+        deliver(
+            &mut ui,
+            &log,
+            [edit(file, file, "before", "after"), output(file, false)],
+        );
+    }
+    assert!(ui.node("panel-diff").is_none());
+    deliver(&mut ui, &log, [Event::Done]);
+    assert!(
+        ui.node("panel-diff").is_some(),
+        "three edited files did not open the completed turn diff"
+    );
+    assert!(ui.take_focus().is_none());
+    let text = patch(&mut ui);
+    assert!(text.contains("a.rs") && text.contains("c.rs"));
+}
+
+#[test]
+fn panel_turn_diff_auto_open_counts_changed_lines_and_excludes_failures_and_old_turns() {
+    for (count, failed, manual) in [
+        (49, false, false),
+        (50, false, false),
+        (51, true, false),
+        (51, false, true),
+    ] {
+        let (mut app, log) = test_model(None);
+        app.panel.service = Some(Arc::new(TestPanel));
+        app.projects[0].path = "/repo".into();
+        app.threads
+            .get_mut(&app.current)
+            .unwrap()
+            .reply
+            .set_project_path(Some("/repo".into()));
+        app.panel.manual_panels = manual;
+        let mut ui = Session::new(app, 1280., 740.);
+        send(&mut ui, "Generate");
+        let end = if failed {
+            Event::Failed("Stopped".into())
+        } else {
+            Event::Done
+        };
+        deliver(
+            &mut ui,
+            &log,
+            [
+                edit("id", "file.rs", "", &"new\n".repeat(count)),
+                output("id", false),
+                end,
+            ],
+        );
+        assert_eq!(
+            ui.node("panel-diff").is_some(),
+            count >= 50 && !failed && !manual,
+            "{count} lines, failed={failed}, manual={manual}"
+        );
+        if ui.node("panel-diff").is_some() {
+            assert!(ui.input("panel-close", Input::Activate));
+            send(&mut ui, "No edits");
+            deliver(&mut ui, &log, [Event::Done]);
+            assert!(ui.node("panel-diff").is_none());
+        }
+    }
+}

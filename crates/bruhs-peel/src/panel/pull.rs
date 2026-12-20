@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 const FETCH: &str = "reply-pull";
 
-/// A bare GitHub review link from an explicitly activated chat action.
+/// A validated GitHub review address for the desktop reader.
 pub struct PullTarget {
     address: Arc<str>,
     number: u64,
@@ -50,9 +50,12 @@ impl PullTarget {
 pub(crate) enum Change {
     Loaded(Arc<PullTarget>, Arc<Result<PullRequest, String>>),
     External(Arc<PullTarget>),
+    Show(Arc<PullTarget>),
 }
 
+#[derive(Clone)]
 pub(super) struct Review {
+    pub(super) linked: bool,
     owner: u64,
     target: Arc<PullTarget>,
     pub(super) tab: String,
@@ -61,6 +64,26 @@ pub(super) struct Review {
 }
 
 impl Review {
+    pub(super) fn discovered(owner: u64, pull: &PullRequest) -> Option<Self> {
+        let target = PullTarget::parse(&pull.url)?;
+        if target.number != pull.number {
+            return None;
+        }
+        let tab = pull_number_copy(pull.number);
+        Some(Self {
+            owner,
+            target: Arc::new(target),
+            state: pull_state_label(&pull.state),
+            heading: format!("{tab} {}", pull.title),
+            tab,
+            linked: false,
+        })
+    }
+
+    pub(super) fn number(&self) -> u64 {
+        self.target.number
+    }
+
     pub(super) fn view(&self, width: u16) -> View<Action> {
         let palette = appearance::prose().palette;
         let small = appearance::small_label();
@@ -114,6 +137,18 @@ impl Review {
 }
 
 impl Panel {
+    fn displayed_review(&self) -> Option<&Review> {
+        self.pull.as_ref().or(self.branch.cached.as_ref())
+    }
+
+    pub(crate) fn detail_pull(&self) -> Option<(&str, Action)> {
+        let review = self.displayed_review()?;
+        Some((
+            &review.heading,
+            Action::Panel(Event::Pull(Change::Show(review.target.clone()))),
+        ))
+    }
+
     pub(super) fn forget_pull(&mut self, cx: &mut Context<Action>) {
         cx.cancel(FETCH);
         self.pull = None;
@@ -148,12 +183,16 @@ impl Sidebar {
             .as_ref()
             .is_some_and(|p| p.owner != self.threads[&self.current].key)
         {
-            self.panel.forget_pull(cx);
-            if self.panel.active == Tool::Pull {
-                self.panel.active = self.panel.tabs.last().copied().unwrap_or_default();
-                if self.panel.open {
-                    self.close_panel(cx);
-                }
+            self.remove_review(cx);
+        }
+    }
+
+    pub(super) fn remove_review(&mut self, cx: &mut Context<Action>) {
+        self.panel.forget_pull(cx);
+        if self.panel.active == Tool::Pull {
+            self.panel.active = self.panel.tabs.last().copied().unwrap_or_default();
+            if self.panel.open {
+                self.hide_panel(cx);
             }
         }
     }
@@ -165,9 +204,24 @@ impl Sidebar {
         service: Arc<dyn Backend>,
         cx: &mut Context<Action>,
     ) {
+        if let Some(review) = self
+            .panel
+            .branch
+            .cached
+            .as_ref()
+            .filter(|p| p.owner == owner && p.target.address == target.address)
+        {
+            let mut review = review.clone();
+            review.linked = true;
+            cx.cancel(FETCH);
+            self.panel.pull = Some(review);
+            self.show_tool(Tool::Pull, cx);
+            return;
+        }
         let target = Arc::new(target);
         let tab = pull_number_copy(target.number);
         self.panel.pull = Some(Review {
+            linked: true,
             owner,
             target: target.clone(),
             heading: format!("{tab} Loading pull request…"),
@@ -187,6 +241,19 @@ impl Sidebar {
         service: Arc<dyn Backend>,
         cx: &mut Context<Action>,
     ) {
+        if let Change::Show(target) = &change {
+            let Some(review) = self.panel.displayed_review().filter(|p| {
+                p.owner == self.threads[&self.current].key && Arc::ptr_eq(&p.target, target)
+            }) else {
+                return;
+            };
+            self.panel.pull = Some(review.clone());
+            if self.details_modal() {
+                self.details = None;
+            }
+            self.show_tool(Tool::Pull, cx);
+            return;
+        }
         let Some(review) = self.panel.pull.as_mut() else {
             return;
         };

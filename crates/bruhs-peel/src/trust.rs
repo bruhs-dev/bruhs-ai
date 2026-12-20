@@ -156,6 +156,8 @@ impl Sidebar {
                         self.trust.status = Some(status);
                         self.trust.error = None;
                         if hidden && self.live.is_some() {
+                            self.invalidate_branch_review(cx);
+                            self.refresh_git(cx);
                             cx.focus("draft");
                         }
                     }
@@ -179,6 +181,7 @@ impl Sidebar {
         ) else {
             return;
         };
+        self.invalidate_branch_review(cx);
         self.trust.error = None;
         cx.latest(INSPECT, move || {
             let status = host.inspect(Path::new(&path));

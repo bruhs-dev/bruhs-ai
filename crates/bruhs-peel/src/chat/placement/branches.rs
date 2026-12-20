@@ -268,10 +268,14 @@ impl Sidebar {
                 }
             }
             Event::Loaded(dir, summary) => {
-                let empty = summary.current.is_none();
+                let branch = summary.current.clone();
+                let empty = branch.is_none();
                 places.git.info.insert(dir.clone(), summary);
                 if empty && thread.reply.project_path() == dir && places.git.menu.take().is_some() {
                     cx.focus("draft");
+                }
+                if thread.reply.project_path() == dir {
+                    self.review_checkout(branch, cx);
                 }
             }
             Event::Pick(id) => {

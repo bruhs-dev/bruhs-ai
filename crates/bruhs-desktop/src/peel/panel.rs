@@ -80,7 +80,27 @@ async fn mention_files(root: &str, query: &str) -> Result<Vec<Entry>, String> {
     }
 }
 
+fn review(pull: bruhs_core::PullRef) -> bruhs_peel::chat::PullRequest {
+    bruhs_peel::chat::PullRequest {
+        number: pull.number,
+        title: pull.title,
+        url: pull.url,
+        state: pull.state,
+    }
+}
+
 impl Backend for Tools {
+    fn branch_pull(&self, root: &str, branch: &str) -> Option<bruhs_peel::chat::PullRequest> {
+        let dir = project_root(root).ok()?;
+        let lookup = self
+            .0
+            .block_on(bruhs_core::pulls::pull_for_branch(dir, branch));
+        if !lookup.signed_in {
+            return None;
+        }
+        lookup.pull.map(review)
+    }
+
     fn mentions(&self, root: &str, query: &str) -> Result<Vec<Entry>, String> {
         self.0.block_on(mention_files(root, query))
     }
@@ -120,12 +140,7 @@ impl Backend for Tools {
             Path::new("."),
             target.address(),
         ))?;
-        Ok(bruhs_peel::chat::PullRequest {
-            number: pull.number,
-            title: pull.title,
-            url: pull.url,
-            state: pull.state,
-        })
+        Ok(review(pull))
     }
 
     fn open_preview(&self, url: &str) -> Result<(), String> {

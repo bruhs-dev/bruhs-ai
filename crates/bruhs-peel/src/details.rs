@@ -361,6 +361,22 @@ impl Sidebar {
             .height(9)
             .padding(4)
         };
+        if let Some((title, action)) = self.panel.detail_pull() {
+            items.push(
+                button("detail-pull", title, action)
+                    .height(30)
+                    .control_style(ControlStyle {
+                        text: secondary,
+                        leading: true,
+                        svg: Some(appearance::icon(icons::GIT_PULL_REQUEST, "").bytes),
+                        svg_size: Some(14),
+                        svg_spacing: 6,
+                        accessibility_label: Some(format!("Pull request {title}")),
+                        ..Default::default()
+                    }),
+            );
+            height += 30;
+        }
         if let Some(key) = card.parent {
             items.push(divider());
             items.push(

@@ -61,7 +61,7 @@ impl Checkout {
         self.trusted_root()
     }
 
-    fn trusted_root(&self) -> Result<&str, String> {
+    pub(super) fn trusted_root(&self) -> Result<&str, String> {
         if !Path::new(&self.root).is_absolute()
             || !Path::new(&self.project).is_absolute()
             || !local_path(&self.root)

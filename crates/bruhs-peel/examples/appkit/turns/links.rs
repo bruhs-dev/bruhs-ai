@@ -1,25 +1,77 @@
 use super::{control, draft, enter, schedule_driver, settle, test_window, Event, Script};
+use bruhs_models::workspace_trust::WorkspaceTrustStatus;
 use bruhs_peel::{
-    chat::{desktop_with_files, DesktopServices, FileStore},
+    chat::{
+        desktop_with_files, DesktopServices, FileStore, GitHost, GitSummary, WorkspaceTrustHost,
+    },
     panel::{Backend, Page, Read, Snapshot},
 };
 use objc2_app_kit::{NSAccessibility, NSButton, NSTextInputClient, NSTextView, NSWindow};
 use objc2_foundation::{NSRange, NSString};
 use std::{
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 const REPORT: &str = "https://fixture.invalid/report";
 pub(super) const REVIEW: &str = "https://github.com/example/repo/pull/42";
+static BRANCH_READS: AtomicUsize = AtomicUsize::new(0);
 static READS: AtomicUsize = AtomicUsize::new(0);
 static VISITS: AtomicUsize = AtomicUsize::new(0);
 
 struct Links;
 
+impl GitHost for Links {
+    fn summary(&self, dir: &Path) -> GitSummary {
+        assert_eq!(dir.file_name().expect("fixture folder"), "Orchard");
+        GitSummary {
+            current: Some("restore".into()),
+            branches: vec!["restore".into()],
+            dirty: 0,
+        }
+    }
+    fn switch_branch(&self, _: &Path, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+}
+
+impl WorkspaceTrustHost for Links {
+    fn inspect(&self, path: &Path) -> WorkspaceTrustStatus {
+        WorkspaceTrustStatus {
+            path: path.to_str().expect("UTF-8 fixture path").into(),
+            trusted: true,
+            ..Default::default()
+        }
+    }
+    fn trust(&self, _: &Path) -> Result<WorkspaceTrustStatus, String> {
+        unreachable!()
+    }
+    fn trusted(&self) -> Result<Vec<String>, String> {
+        unreachable!()
+    }
+    fn revoke(&self, _: &str) -> Result<Vec<String>, String> {
+        unreachable!()
+    }
+}
+
 impl Backend for Links {
+    fn branch_pull(&self, root: &str, branch: &str) -> Option<bruhs_peel::chat::PullRequest> {
+        assert_eq!(
+            Path::new(root).file_name().expect("fixture folder"),
+            "Orchard"
+        );
+        assert_eq!(branch, "restore");
+        BRANCH_READS.fetch_add(1, Ordering::SeqCst);
+        Some(bruhs_peel::chat::PullRequest {
+            number: 42,
+            title: "Restore the selected thread when the workspace reopens".into(),
+            url: REVIEW.into(),
+            state: "draft".into(),
+        })
+    }
+
     fn view_pull(
         &self,
         target: &bruhs_peel::panel::PullTarget,
@@ -53,17 +105,24 @@ impl Backend for Links {
     }
 }
 
-pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
+pub(super) fn run(directory: PathBuf, branch: bool) -> std::io::Result<()> {
     let files = FileStore::new(|_, _| panic!("no uploads"), |_| false);
     let root = directory.join("synthetic-chat");
     std::fs::create_dir(&root)?;
+    let project = directory.join("Orchard");
+    let mut services =
+        super::super::chat::with_tools(DesktopServices::from(files)).with_panel(Links);
+    if branch {
+        std::fs::create_dir(&project)?;
+        services = services.with_git(Links).with_workspace_trust(Links);
+    }
     let model = desktop_with_files(
         Some(&root),
-        None,
+        branch.then_some(project.as_path()),
         "claude/fixture".into(),
         |_| panic!("no catalog"),
         None,
-        super::super::chat::with_tools(DesktopServices::from(files)).with_panel(Links),
+        services,
         |_| {
             Box::new(Script(vec![
             Event::Text(format!("🍊 See [this **full** report]({REPORT}) and [unsafe](file:///tmp/ignored.command). [Review the change]({REVIEW}).")),
@@ -72,19 +131,44 @@ pub(super) fn run(directory: PathBuf) -> std::io::Result<()> {
         },
     )?;
     schedule_driver(true, move || {
-        let window = test_window();
-        let editor = draft(&window);
-        assert!(window.makeFirstResponder(Some(&editor)));
-        // SAFETY: The live window owns this editor and both inserts start at a valid UTF-16 boundary.
-        unsafe {
-            editor.insertText_replacementRange(&NSString::from_str("Report"), NSRange::new(0, 0));
-            enter(&window);
-            editor
-                .insertText_replacementRange(&NSString::from_str("next draft"), NSRange::new(0, 0));
+        if branch {
+            return settle(directory, "branch-initial".into(), vec![], 0);
         }
+        submit(&test_window());
         settle(directory, "links".into(), vec![], 0);
     });
     peel::run("Peel checks", 1280, 900, model)
+}
+
+pub(super) fn submit(window: &NSWindow) {
+    let editor = draft(window);
+    assert!(window.makeFirstResponder(Some(&editor)));
+    // SAFETY: The live window owns this editor and both inserts start at a valid UTF-16 boundary.
+    unsafe {
+        editor.insertText_replacementRange(&NSString::from_str("Report"), NSRange::new(0, 0));
+        enter(window);
+        editor.insertText_replacementRange(&NSString::from_str("next draft"), NSRange::new(0, 0));
+    }
+}
+
+pub(super) fn check_branch(window: &NSWindow, reads: usize) {
+    assert_eq!(BRANCH_READS.load(Ordering::SeqCst), reads);
+    assert_eq!(READS.load(Ordering::SeqCst), 0);
+    assert_eq!(VISITS.load(Ordering::SeqCst), 0);
+    for key in ["panel-pull", "pull-state", "pull-heading", "pull-external"] {
+        assert!(!control(window, key).isHidden(), "{key}");
+    }
+    if reads > 1 {
+        assert_eq!(draft(window).string().to_string(), "next draft");
+    }
+}
+
+pub(super) fn check_dismissed(window: &NSWindow) {
+    let editor = draft(window);
+    assert_eq!(editor.string().to_string(), "next draft");
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    assert_eq!(BRANCH_READS.load(Ordering::SeqCst), 2);
+    assert!(super::super::mac::find_control(window, "panel-pull").is_none());
 }
 
 pub(super) fn activate(window: &NSWindow) {

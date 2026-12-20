@@ -17,6 +17,9 @@ use std::{
 
 #[derive(Default)]
 struct Host {
+    branch_reads: AtomicUsize,
+    release: AtomicBool,
+    no_review: AtomicBool,
     deny_project: AtomicBool,
     removed: AtomicBool,
     verified: AtomicUsize,
@@ -87,7 +90,55 @@ impl WorktreeHost for Host {
     }
 }
 
+impl chat::GitHost for Host {
+    fn summary(&self, root: &Path) -> chat::GitSummary {
+        let branch = if root == Path::new(&folder("worktree")) {
+            "feature"
+        } else if self.release.load(Ordering::Relaxed) {
+            "release"
+        } else {
+            "main"
+        };
+        chat::GitSummary {
+            current: Some(branch.into()),
+            branches: vec!["main".into(), "release".into()],
+            dirty: 0,
+        }
+    }
+
+    fn switch_branch(&self, _: &Path, branch: &str) -> Result<(), String> {
+        self.release.store(branch == "release", Ordering::Relaxed);
+        Ok(())
+    }
+}
+
 impl Backend for Host {
+    fn branch_pull(&self, root: &str, branch: &str) -> Option<chat::PullRequest> {
+        let number = match branch {
+            "feature" => {
+                assert_eq!(root, folder("worktree"));
+                22
+            }
+            "main" => {
+                assert_eq!(root, folder("project"));
+                42
+            }
+            "release" => 7,
+            _ => panic!("unexpected branch"),
+        };
+        self.branch_reads.fetch_add(1, Ordering::Relaxed);
+        (!self.no_review.load(Ordering::Relaxed)).then(|| chat::PullRequest {
+            number,
+            title: format!("Review {branch}"),
+            url: format!("https://github.com/example/repo/pull/{number}"),
+            state: "draft".into(),
+        })
+    }
+
+    fn view_pull(&self, _: &crate::panel::PullTarget) -> Result<chat::PullRequest, String> {
+        panic!("the selected branch's review must be reused")
+    }
+
     fn read(&self, root: &str, request: Read) -> Result<Page, String> {
         Ok(match request {
             Read::Folder(path) => {
@@ -171,10 +222,12 @@ fn model(host: &Arc<Host>) -> Sidebar {
 }
 
 fn job(ui: &mut Session<Sidebar>, key: &str) -> peel::Request<Action> {
-    ui.take_requests()
+    let requests = ui.take_requests();
+    let names: Vec<_> = requests.iter().map(|job| job.key()).collect();
+    requests
         .into_iter()
         .find(|job| job.key() == Some(key))
-        .unwrap_or_else(|| panic!("missing {key}"))
+        .unwrap_or_else(|| panic!("missing {key}, got {names:?}"))
 }
 
 fn run(ui: &mut Session<Sidebar>, key: &str) {
@@ -299,5 +352,220 @@ fn panel_editor_switch_invalidates_queued_launch_and_late_preference() {
         assert_eq!(host.opened.load(Ordering::Relaxed), usize::from(started));
         assert!(ui.model().panel.editor_id.is_none());
         assert!(ui.node("panel-editor-status").is_none());
+    }
+}
+
+fn review_window(host: &Arc<Host>, worktree: bool, manual: bool) -> Session<Sidebar> {
+    let mut app = model(host);
+    app.live.as_mut().unwrap().places.git.host = Some(host.clone());
+    app.panel.manual_panels = manual;
+    let reply = &mut app.threads.get_mut(&app.current).unwrap().reply;
+    if worktree {
+        reply.place_on(folder("worktree"), Some("feature".into()));
+    }
+    reply.place_mut().lock();
+    reply.begin("Review".into(), vec![]);
+    reply.apply(chat::Event::Text(
+        "[check](https://github.com/example/repo/pull/42/)".into(),
+    ));
+    reply.finish(false, None);
+    let mut ui = Session::new(app, 1280., 740.);
+    run(&mut ui, "git-summary");
+    ui
+}
+
+fn open_review_link(ui: &mut Session<Sidebar>) {
+    let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+        panic!("missing document")
+    };
+    let id = actions
+        .iter()
+        .find(|a| a.name.starts_with("Open https://github.com"))
+        .unwrap()
+        .id();
+    assert!(ui.input("reply", Input::Open(id)));
+}
+
+#[test]
+fn branch_review_is_reused_for_links_without_stealing_focus_or_reopening_after_close() {
+    let host = Arc::new(Host::default());
+    let mut ui = review_window(&host, false, false);
+    ui.take_focus();
+    assert!(ui.input("draft", Input::Edit("keep this".into())));
+    run(&mut ui, "branch-review");
+    assert_eq!(
+        ui.node("pull-heading").unwrap().control.name(),
+        "#42 Review main"
+    );
+    assert_eq!(ui.node("pull-state").unwrap().control.name(), "Draft");
+    assert_eq!(ui.take_focus(), None);
+    assert!(ui.input("panel-close", Input::Activate));
+    assert!(ui.input("composer-branch", Input::Activate));
+    run(&mut ui, "git-summary");
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|job| job.key() != Some("branch-review")));
+    assert!(ui.input("branch-menu", Input::Cancel));
+    assert!(ui.node("panel-pull").is_none());
+    open_review_link(&mut ui);
+    assert_eq!(
+        ui.node("pull-heading").unwrap().control.name(),
+        "#42 Review main"
+    );
+    assert!(ui
+        .take_requests()
+        .iter()
+        .all(|job| job.key() != Some("reply-pull")));
+    assert_eq!(ui.model().threads[&ui.model().current].draft, "keep this");
+    assert_eq!(host.branch_reads.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn branch_review_remains_accessible_in_details_with_automatic_panels_disabled() {
+    let host = Arc::new(Host::default());
+    let mut ui = review_window(&host, true, true);
+    run(&mut ui, "branch-review");
+    assert_eq!(host.verified.load(Ordering::Relaxed), 1);
+    assert!(ui.node("panel-pull").is_none());
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert_eq!(
+        ui.node("detail-pull").unwrap().control.name(),
+        "#22 Review feature"
+    );
+    assert!(ui.input("detail-pull", Input::Activate));
+    assert_eq!(
+        ui.node("pull-heading").unwrap().control.name(),
+        "#22 Review feature"
+    );
+    assert!(ui.node("detail-pull").is_none());
+    assert_eq!(ui.take_focus(), Some("panel-close"));
+}
+
+#[test]
+fn branch_review_checks_trust_and_worktree_registration_before_calling_the_host() {
+    for worktree in [false, true] {
+        let host = Arc::new(Host::default());
+        let mut ui = review_window(&host, worktree, false);
+        if worktree {
+            host.removed.store(true, Ordering::Relaxed);
+        } else {
+            host.deny_project.store(true, Ordering::Relaxed);
+        }
+        run(&mut ui, "branch-review");
+        assert_eq!(host.branch_reads.load(Ordering::Relaxed), 0);
+        assert!(ui.model().panel.detail_pull().is_none());
+    }
+}
+
+#[test]
+fn branch_review_never_replaces_an_explicit_link_or_crosses_a_thread_switch() {
+    let host = Arc::new(Host::default());
+    let mut ui = review_window(&host, true, false);
+    let late = job(&mut ui, "branch-review").run().unwrap();
+    open_review_link(&mut ui);
+    assert!(ui.complete(late));
+    assert_eq!(
+        ui.node("pull-heading").unwrap().control.name(),
+        "#42 Loading pull request…"
+    );
+    let mut ui = review_window(&host, false, false);
+    let late = job(&mut ui, "branch-review").run().unwrap();
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    ui.complete(late);
+    assert!(ui.node("panel-pull").is_none());
+    assert!(ui.model().panel.detail_pull().is_none());
+}
+
+#[test]
+fn branch_review_closing_one_review_does_not_suppress_a_different_branch() {
+    let host = Arc::new(Host::default());
+    let mut ui = review_window(&host, false, false);
+    run(&mut ui, "branch-review");
+    assert!(ui.input("panel-close", Input::Activate));
+    assert!(ui.input("composer-branch", Input::Activate));
+    run(&mut ui, "git-summary");
+    assert!(ui.input("branch-menu", Input::Open(1)));
+    run(&mut ui, "git-switch");
+    run(&mut ui, "git-summary");
+    run(&mut ui, "branch-review");
+    assert_eq!(
+        ui.node("pull-heading")
+            .expect("new branch review")
+            .control
+            .name(),
+        "#7 Review release"
+    );
+}
+
+#[test]
+fn branch_review_refresh_does_not_reopen_the_same_review_after_a_completed_turn() {
+    let host = Arc::new(Host::default());
+    let mut ui = review_window(&host, false, false);
+    run(&mut ui, "branch-review");
+    assert!(ui.input("panel-close", Input::Activate));
+    assert!(ui.input("draft", Input::Edit("Keep working".into())));
+    assert!(ui.input("send", Input::Activate));
+    ui.poll_local(|| {});
+    run(&mut ui, "git-summary");
+    run(&mut ui, "branch-review");
+    assert_eq!(host.branch_reads.load(Ordering::Relaxed), 2);
+    assert!(ui.node("panel-pull").is_none());
+    assert!(ui.model().panel.detail_pull().is_some());
+}
+
+#[test]
+fn branch_review_takes_priority_over_a_large_turn_diff_and_falls_back_when_absent() {
+    struct Edited(bool);
+    impl chat::Turn for Edited {
+        fn poll_event(&mut self, _: &mut std::task::Context<'_>) -> Poll<chat::Event> {
+            if self.0 {
+                return Poll::Ready(chat::Event::Done);
+            }
+            self.0 = true;
+            Poll::Ready(chat::Event::Tool(
+                bruhs_models::logic::transcript::ToolCall {
+                    id: "write".into(),
+                    tool: "Write".into(),
+                    input: serde_json::json!({"file_path":"src/new.rs","content":"line\n".repeat(50)}),
+                    text_offset: None,
+                    output: Some("Written".into()),
+                    is_error: false,
+                },
+            ))
+        }
+    }
+
+    for absent in [true, false] {
+        let host = Arc::new(Host::default());
+        host.no_review.store(true, Ordering::Relaxed);
+        let mut app = chat::build(
+            "Project".into(),
+            Some(folder("project")),
+            "codex/test".into(),
+            Box::new(|_| Box::new(Edited(false))),
+        );
+        app.panel.service = Some(host.clone());
+        app.trust.host = Some(host.clone());
+        app.live.as_mut().unwrap().places.git.host = Some(host.clone());
+        let mut ui = Session::new(app, 1280., 740.);
+        run(&mut ui, "git-summary");
+        run(&mut ui, "branch-review");
+        assert!(ui.input("draft", Input::Edit("Write a file".into())));
+        assert!(ui.input("send", Input::Activate));
+        ui.poll_local(|| {});
+        ui.poll_local(|| {});
+        host.no_review.store(absent, Ordering::Relaxed);
+        run(&mut ui, "git-summary");
+        assert!(ui.node("panel-diff").is_none());
+        run(&mut ui, "branch-review");
+        assert_eq!(ui.node("panel-pull").is_some(), !absent);
+        assert_eq!(ui.node("panel-diff").is_some(), absent);
+        if absent {
+            run(&mut ui, READ);
+            assert!(ui.node("panel-content").is_some());
+        }
     }
 }

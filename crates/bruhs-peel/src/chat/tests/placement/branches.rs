@@ -304,3 +304,21 @@ fn the_branch_shortcut_remains_available_with_hidden_context() {
     assert_eq!(ui.take_focus(), Some("draft"));
     assert!(ui.node(strip::BRANCH).is_none());
 }
+
+#[test]
+fn the_active_checkout_requests_its_review_without_waiting_for_a_link() {
+    let (mut model, _, _) = model(None, Ok(()));
+    model.live.as_mut().unwrap().places.git.host = Some(Arc::new(Arc::new(Git::default())));
+    model.panel.service = Some(Arc::new(crate::panel::tests::TestPanel));
+    let mut ui = Session::new(model, 1280., 740.);
+    run(&mut ui, "git-summary");
+    let pending = ui.take_requests();
+    assert_eq!(
+        pending
+            .iter()
+            .filter(|job| job.key() == Some("branch-review"))
+            .count(),
+        1,
+        "the checkout summary never requested its branch review"
+    );
+}

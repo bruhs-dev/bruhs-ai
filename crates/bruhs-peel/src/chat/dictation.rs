@@ -110,6 +110,7 @@ pub struct DesktopServices {
     pub(super) inbox: Option<super::InboxService>,
     pub(crate) diagnostics: Option<crate::dock::settings::diagnostics::Read>,
     pub(super) usage: Option<crate::dock::Load>,
+    pub(super) manual_panels: bool,
     pub(super) external_pulls: bool,
     pub(super) panel: Option<std::sync::Arc<dyn crate::panel::Backend>>,
     pub(super) terminal: Option<crate::terminal::Launch>,
@@ -199,6 +200,7 @@ impl DesktopServices {
             inbox: None,
             sampler: None,
             terminal: None,
+            manual_panels: false,
             external_pulls: false,
             panel: None,
             voice: None,
@@ -276,6 +278,13 @@ impl DesktopServices {
             + 'static,
     ) -> Self {
         self.usage = Some(std::sync::Arc::new(load));
+        self
+    }
+
+    /// Allow a branch review or a large completed edit to open the right panel.
+    #[must_use]
+    pub fn with_proactive_panels(mut self, enabled: bool) -> Self {
+        self.manual_panels = !enabled;
         self
     }
 
@@ -375,6 +384,7 @@ impl From<FileStore> for DesktopServices {
             inbox: None,
             sampler: None,
             terminal: None,
+            manual_panels: false,
             external_pulls: false,
             panel: None,
             voice: None,

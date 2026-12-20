@@ -1,5 +1,6 @@
 //! The right panel belongs to the window. Project reads are scoped to the
 //! active root, while the task registry and terminal tabs span projects.
+mod branch;
 mod diff;
 mod editor;
 mod file;
@@ -76,6 +77,10 @@ pub trait Backend: Send + Sync + 'static {
     fn mentions(&self, _root: &str, _query: &str) -> Result<Vec<Entry>, String> {
         Ok(Vec::new())
     }
+    /// Find the signed-in user's review for a branch in a trusted checkout.
+    fn branch_pull(&self, _root: &str, _branch: &str) -> Option<crate::chat::PullRequest> {
+        None
+    }
     /// Read metadata for a GitHub review explicitly opened from a reply.
     fn view_pull(&self, _target: &PullTarget) -> Result<crate::chat::PullRequest, String> {
         Err("Pull request details unavailable.".into())
@@ -127,6 +132,7 @@ pub(super) enum Event {
     Preview(preview::Change),
     Link(links::Change),
     Pull(pull::Change),
+    BranchReview(Option<Arc<crate::chat::PullRequest>>),
     CopyPull { link: bool },
     Close,
     Open(Tool),
@@ -175,6 +181,8 @@ pub(super) struct Panel {
     active: Tool,
     preview: preview::State,
     pub(super) external_pulls: bool,
+    pub(super) manual_panels: bool,
+    branch: branch::State,
     pull: Option<pull::Review>,
     tabs: Vec<Tool>,
     root: Option<usize>,
@@ -589,11 +597,12 @@ impl Sidebar {
 
     pub(super) fn panel_project_changed(&mut self, cx: &mut Context<Action>) {
         self.refresh_placement(cx);
-        self.discard_stale_pull(cx);
         self.discard_stale_attachment(cx);
     }
 
     fn reconcile_panel_checkout(&mut self, cx: &mut Context<Action>) {
+        self.discard_stale_pull(cx);
+        self.reset_branch_scope(cx);
         let thread = &self.threads[&self.current];
         let root = thread.project;
         let checkout = match (root, thread.reply.project_path()) {
@@ -693,6 +702,11 @@ impl Sidebar {
     }
 
     fn show_tool(&mut self, tool: Tool, cx: &mut Context<Action>) {
+        self.panel.prefer_manual_panel();
+        self.present_tool(tool, true, cx);
+    }
+
+    fn present_tool(&mut self, tool: Tool, focus: bool, cx: &mut Context<Action>) {
         if (tool == Tool::Terminal && !self.terminal.available())
             || (tool == Tool::Pull && self.panel.pull.is_none())
             || (tool == Tool::File && self.panel.file.is_none())
@@ -714,7 +728,7 @@ impl Sidebar {
             self.terminal.open = false;
             self.prepare_panel(self.panel.bounds);
             self.terminal_event(terminal::Event::Show, cx);
-        } else {
+        } else if focus {
             cx.focus(if tool == Tool::Preview {
                 "preview-url"
             } else if tool == Tool::Launcher {
@@ -730,13 +744,18 @@ impl Sidebar {
     }
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Action>) {
+        self.panel.prefer_manual_panel();
+        self.hide_panel(cx);
+        cx.focus("draft");
+    }
+
+    fn hide_panel(&mut self, cx: &mut Context<Action>) {
         if self.panel.side_terminal() {
             self.terminal.open = false;
         }
         self.panel.adding = false;
         self.panel.open = false;
         self.panel.clear(cx);
-        cx.focus("draft");
     }
 
     pub(super) fn panel_event(&mut self, event: Event, cx: &mut Context<Action>) {
@@ -773,6 +792,7 @@ impl Sidebar {
             Event::Close => self.close_panel(cx),
             Event::Open(tool) => self.show_tool(tool, cx),
             Event::CopyPull { link } => self.copy_pull(link, cx),
+            Event::BranchReview(result) => self.branch_review_loaded(result, cx),
             Event::Pull(change) => self.pull_changed(change, service, cx),
             Event::Link(change) => self.follow_link(change, service, cx),
             Event::Preview(event) => {

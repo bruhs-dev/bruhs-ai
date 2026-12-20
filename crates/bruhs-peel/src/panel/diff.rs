@@ -98,6 +98,11 @@ impl Sidebar {
         }
     }
 
+    pub(super) fn show_completed_diff(&mut self, message: usize, cx: &mut Context<Action>) {
+        self.panel.review.requested = Some(Scope::Turn(message));
+        self.present_tool(Tool::Diff, false, cx);
+    }
+
     pub(super) fn open_diff(&mut self, key: u64, message: usize, cx: &mut Context<Action>) {
         let thread = &self.threads[&self.current];
         if thread.key == key && thread.reply.changes().iter().any(|t| t.message == message) {

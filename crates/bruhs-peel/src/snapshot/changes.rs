@@ -64,6 +64,24 @@ impl History {
         })
     }
 
+    pub(crate) fn substantial_change(&self) -> Option<usize> {
+        let last = self.messages.last()?;
+        if last.streaming || last.stopped || last.error.is_some() || last.tool_calls.is_empty() {
+            return None;
+        }
+        let turn = self.changes().last()?;
+        if turn.message + 1 != self.messages.len() {
+            return None;
+        }
+        let substantial = turn.files >= 3
+            || turn.files_for(self).iter().fold(0usize, |count, file| {
+                count
+                    .saturating_add(file.additions)
+                    .saturating_add(file.deletions)
+            }) >= 50;
+        substantial.then_some(turn.message)
+    }
+
     pub(crate) fn change_prompt(&self, turn: &Change) -> &str {
         turn.prompt.map_or("", |i| &self.messages[i].content)
     }
@@ -140,6 +158,15 @@ impl History {
 }
 
 impl Change {
+    fn files_for(&self, history: &History) -> &[ChangedFile] {
+        self.summary.get_or_init(|| {
+            changed_files(
+                &history.messages[self.message].tool_calls,
+                history.root.as_deref(),
+            )
+        })
+    }
+
     pub(super) fn append_card(
         &self,
         history: &History,
@@ -150,9 +177,7 @@ impl Change {
     ) {
         let message = &history.messages[self.message];
         let card = &message.card;
-        let files = self
-            .summary
-            .get_or_init(|| changed_files(&message.tool_calls, history.root.as_deref()));
+        let files = self.files_for(history);
         let open = card.open.unwrap_or(latest);
         let title = format!(
             "{} changed file{}",
