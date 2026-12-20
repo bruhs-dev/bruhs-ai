@@ -40,6 +40,7 @@ fn row_pointer(
     draggable: bool,
     rows: &Rc<RefCell<Rows>>,
     key: Key,
+    modifiers: gdk::ModifierType,
 ) {
     let rows = rows.clone();
     let spots = rows.clone();
@@ -86,7 +87,20 @@ fn row_pointer(
     table.connect_button_press_event(move |table, event| {
         if event.button() == 1 {
             if event.event_type() != gdk::EventType::ButtonPress {
-                return start(table, event).is_some().into();
+                let hit = start(table, event);
+                if let (gdk::EventType::DoubleButtonPress, Some(Input::Open(id))) =
+                    (event.event_type(), &hit)
+                {
+                    let pending = down.take();
+                    if pending == hit && !event.state().intersects(modifiers) {
+                        send(Event::Row(crate::RowPointer::Cancel));
+                        if send(Event::Input(key, Input::DoubleClick(*id))) {
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    down.set(pending);
+                }
+                return hit.is_some().into();
             }
             down.take();
             if let Some(input) = start(table, event) {
@@ -292,7 +306,7 @@ impl List {
             }
         });
         if checkable || draggable {
-            row_pointer(&table, checks.as_ref(), draggable, &rows, key);
+            row_pointer(&table, checks.as_ref(), draggable, &rows, key, modifiers);
         }
         let pointer_rows = rows.clone();
         table.connect_button_press_event(move |table, event| {
@@ -424,3 +438,6 @@ impl List {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -79,3 +79,69 @@ fn document_wm_copy_filters_actions_and_preserves_native_selection() {
         assert_eq!(native, 1);
     }
 }
+
+#[test]
+fn draggable_row_double_click_edits_without_reopening_or_starting_another_drag() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let log = calls.clone();
+    let editable = Rc::new(std::cell::Cell::new(true));
+    let edit = editable.clone();
+    let handled;
+    let previous = HANDLER.replace(Some(Rc::new(move |event| {
+        match event {
+            Event::ListRow(_, 0, _, row) => *row = Some(("rows", crate::Item::new(17, "Thread"))),
+            Event::Row(crate::RowPointer::Press("rows", 17, ..)) => log.borrow_mut().push("press"),
+            Event::RowInput("rows", Input::Open(17)) => log.borrow_mut().push("open"),
+            Event::RowInput("rows", Input::DoubleClick(17)) if edit.get() => {
+                log.borrow_mut().push("edit")
+            }
+            _ => return None,
+        }
+        Some(0)
+    })));
+    // SAFETY: This thread owns the message-only list and its subclass. The
+    // string is static and every message finishes before the list is destroyed.
+    unsafe {
+        let list = CreateWindowExW(
+            0,
+            w!("LISTBOX"),
+            null(),
+            WS_CHILD | u32::try_from(LBS_NOTIFY).unwrap(),
+            0,
+            0,
+            240,
+            100,
+            HWND_MESSAGE,
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!list.is_null());
+        assert_eq!(
+            SendMessageW(list, LB_ADDSTRING, 0, w!("Thread") as isize),
+            0
+        );
+        assert_ne!(SetWindowSubclass(list, Some(subclass), 1, DRAGGABLE), 0);
+        let double_click = || {
+            for msg in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP] {
+                SendMessageW(list, msg, usize::from(msg != WM_LBUTTONUP), 0x0005_0020);
+            }
+        };
+        double_click();
+        handled = calls.take();
+        editable.set(false);
+        double_click();
+        DestroyWindow(list);
+    }
+    HANDLER.replace(previous);
+    assert_eq!(
+        handled,
+        ["press", "open", "edit"],
+        "draggable Win32 row swallowed double-click"
+    );
+    assert_eq!(
+        *calls.borrow(),
+        ["press", "open", "press", "open"],
+        "a row without an editor should still open"
+    );
+}

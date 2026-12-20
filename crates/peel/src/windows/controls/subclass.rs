@@ -82,6 +82,13 @@ pub(super) unsafe extern "system" fn subclass(
             }
             (LIST, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) if track => {
                 if let Some(hit) = row_hit(hwnd, l) {
+                    if let (WM_LBUTTONDBLCLK, Input::Open(row)) = (msg, &hit.1) {
+                        if unmodified()
+                            && send(Event::RowInput(hit.0, Input::DoubleClick(*row))).is_some()
+                        {
+                            return 0;
+                        }
+                    }
                     SetFocus(hwnd);
                     SetCapture(hwnd);
                     if let Input::Open(row) = hit.1 {
