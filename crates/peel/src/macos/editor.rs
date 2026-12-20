@@ -7,7 +7,7 @@ use objc2::{
     define_class, msg_send,
     rc::Retained,
     runtime::{ProtocolObject, Sel},
-    sel, DefinedClass, MainThreadOnly,
+    sel, ClassType, DefinedClass, MainThreadOnly,
 };
 use objc2_app_kit::{
     NSAccessibility, NSAutoresizingMaskOptions, NSColor, NSEvent, NSEventModifierFlags,
@@ -82,7 +82,31 @@ impl Hint {
     }
 }
 
+define_class!(
+    // SAFETY: This view uses the main-thread NSTextView factory and adds no instance storage.
+    #[unsafe(super=NSTextView)]
+    #[thread_kind=MainThreadOnly]
+    #[name = "PeelEditorText"]
+    struct EditorText;
+
+    impl EditorText {
+        #[unsafe(method(textContainerOrigin))]
+        fn origin(&self) -> NSPoint {
+            // SAFETY: Invoke the superclass implementation of the same NSTextView getter.
+            let mut point: NSPoint = unsafe { msg_send![super(self), textContainerOrigin] };
+            if let Some(delegate) = self.delegate() {
+                let object: &objc2::runtime::AnyObject = (*delegate).as_ref();
+                if let Some(editor) = object.downcast_ref::<Delegate>() {
+                    point.y += editor.ivars().offset.get();
+                }
+            }
+            point
+        }
+    }
+);
+
 struct State {
+    offset: Cell<f64>,
     paint: presentation::Paint,
     key: Key,
     command: Cell<Option<CommandHandler>>,
@@ -102,6 +126,23 @@ define_class!(
     unsafe impl NSObjectProtocol for Delegate {}
     // SAFETY: TextKit calls the delegate on the main thread with its own glyph buffers.
     unsafe impl NSLayoutManagerDelegate for Delegate {
+        #[unsafe(method(layoutManager:shouldSetLineFragmentRect:lineFragmentUsedRect:baselineOffset:inTextContainer:forGlyphRange:))]
+        unsafe fn line_fragment(
+            &self,
+            _: &objc2_app_kit::NSLayoutManager,
+            _: std::ptr::NonNull<NSRect>,
+            _: std::ptr::NonNull<NSRect>,
+            mut baseline: std::ptr::NonNull<f64>,
+            _: &objc2_app_kit::NSTextContainer,
+            _: NSRange,
+        ) -> bool {
+            self.ivars().paint.baseline.get().is_some_and(|offset| {
+                // SAFETY: TextKit supplies a writable baseline for the duration of this callback.
+                unsafe { *baseline.as_mut() = offset };
+                true
+            })
+        }
+
         #[unsafe(method(layoutManager:shouldUseAction:forControlCharacterAtIndex:))]
         fn action(
             &self,
@@ -338,6 +379,7 @@ struct Surface {
     selection: Option<crate::Rgb>,
     placeholder: Option<crate::Rgb>,
     padding: Option<(u16, u16)>,
+    bottom: Option<u16>,
     radius: u16,
     border: Option<crate::Rgb>,
 }
@@ -357,7 +399,9 @@ pub(super) struct Editor {
 
 impl Editor {
     pub fn new(mtm: MainThreadMarker, key: Key, theme: Option<Theme>) -> Self {
-        let scroll = NSTextView::scrollableTextView(mtm);
+        // SAFETY: The main-thread NSTextView factory constructs the receiving subclass and its scroll view.
+        let scroll: Retained<objc2_app_kit::NSScrollView> =
+            unsafe { msg_send![EditorText::class(), scrollableTextView] };
         let frame = NSView::new(mtm);
         scroll.setFrame(frame.bounds());
         scroll.setAutoresizingMask(
@@ -370,6 +414,7 @@ impl Editor {
             .and_then(|v| v.downcast::<NSTextView>().ok())
             .expect("AppKit scrollable text view");
         let this = Delegate::alloc(mtm).set_ivars(State {
+            offset: Cell::new(0.),
             paint: Default::default(),
             key,
             command: Cell::new(None),
@@ -423,6 +468,7 @@ impl Editor {
             selection: style.and_then(|s| s.selection),
             placeholder: style.and_then(|s| s.placeholder).or(self.default_hint),
             padding,
+            bottom: style.and_then(|s| s.editor_bottom_padding),
             radius,
             border,
         };
@@ -473,16 +519,11 @@ impl Editor {
             container.setLineFragmentPadding(if padding.is_some() { 0. } else { 5. });
         }
         let (x, y) = padding.unwrap_or((10, 8));
-        let leading = next
-            .line_height
-            .zip(self.view.font())
-            .map_or(0., |(height, font)| {
-                ((height - font.ascender() + font.descender()) * 0.5)
-                    .max(0.)
-                    .round()
-            });
+        let symmetric = (f64::from(y) + f64::from(next.bottom.unwrap_or(y))) * 0.5;
+        self.delegate.ivars().offset.set(f64::from(y) - symmetric);
         self.view
-            .setTextContainerInset(NSSize::new(x.into(), f64::from(y) + leading));
+            .setTextContainerInset(NSSize::new(x.into(), symmetric));
+        self.view.invalidateTextContainerOrigin();
         if radius != 0 || border.is_some() {
             self.frame.setWantsLayer(true);
         }
@@ -557,13 +598,24 @@ impl Editor {
         self.hint.setStringValue(name);
         self.hint
             .setHidden(self.view.string().length() != 0 || self.view.hasMarkedText());
-        let inset = self.view.textContainerInset();
+        let inset = self.view.textContainerOrigin();
         let left = if style.and_then(|s| s.text_padding).is_some() {
-            inset.width - 2.
+            inset.x - 2.
         } else {
-            inset.width + 3.
+            inset.x + 3.
         };
-        let available = (self.view.bounds().size.height - inset.height).max(0.);
+        let leading =
+            self.surface
+                .get()
+                .line_height
+                .zip(self.hint.font())
+                .map_or(0., |(height, font)| {
+                    ((height - font.ascender() + font.descender()) * 0.5)
+                        .max(0.)
+                        .round()
+                });
+        let top = inset.y + leading;
+        let available = (self.view.bounds().size.height - top).max(0.);
         let wrap = available >= 36.;
         self.hint.setUsesSingleLineMode(!wrap);
         self.hint.setLineBreakMode(if wrap {
@@ -572,7 +624,7 @@ impl Editor {
             NSLineBreakMode::ByTruncatingTail
         });
         self.hint.setFrame(NSRect::new(
-            NSPoint::new(left, inset.height),
+            NSPoint::new(left, top),
             NSSize::new(
                 (self.view.bounds().size.width - 2. * left).max(0.),
                 available.min(40.),

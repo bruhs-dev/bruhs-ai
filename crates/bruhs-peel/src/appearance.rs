@@ -304,7 +304,11 @@ fn ring_ink() -> Option<Rgb> {
 pub(crate) fn draft_presentation() -> peel::edit::Presentation {
     peel::edit::Presentation {
         render: |source, style, accent| {
-            bruhs_ui::input::markdown::editor_spans(source, style.text, accent, transcript())
+            let fonts = Prose {
+                strong: face!("Neon-Bold.otf"),
+                ..transcript()
+            };
+            bruhs_ui::input::markdown::editor_spans(source, style.text, accent, fonts)
         },
         accent: TextStyle {
             foreground: Some(composer().placeholder),

@@ -17,6 +17,29 @@ pub struct ListLine {
     pub gutters: Vec<Gutter>,
 }
 
+impl ListLine {
+    /// Shared width for all marker columns up to this list item.
+    pub fn width(&self, rem: f32, digit: f32) -> f32 {
+        let mut inside_task = false;
+        self.gutters
+            .iter()
+            .map(|gutter| match gutter {
+                Gutter::Bullet => rem * 1.25,
+                Gutter::Ordered(chars) => {
+                    let count =
+                        f32::from(u16::try_from(chars.saturating_add(1)).unwrap_or(u16::MAX));
+                    (digit * count).max(rem * 1.25)
+                }
+                Gutter::Task => {
+                    let padding = if inside_task { rem * 1.375 } else { 0. };
+                    inside_task = true;
+                    rem * 1.45 + padding
+                }
+            })
+            .sum()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ListLayout {
     groups: Vec<Gutter>,

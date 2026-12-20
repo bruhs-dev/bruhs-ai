@@ -185,7 +185,10 @@ fn check_growth(window: &NSWindow) {
         initial + 20.,
         "third soft row must fit the prompt"
     );
-    assert_eq!(editor.textContainerInset().height, 15.);
+    assert_eq!(
+        editor.textContainerOrigin().y + 1.,
+        f64::from(bruhs_ui::tokens::CHAT_COMPOSER_INPUT_INSET)
+    );
     for (text, growth) in [
         ("好".repeat(140), 20.),
         ("e\u{301}".repeat(100), 0.),
@@ -197,8 +200,18 @@ fn check_growth(window: &NSWindow) {
     }
     replace("first\nsecond");
     assert_eq!(height(), initial, "two lines fit at rest");
+    let fits = || {
+        let content = editor.bounds().size.height;
+        assert!(
+            content <= height() + 0.5,
+            "a fitting draft scrolls: {content} in {}",
+            height()
+        );
+    };
+    fits();
     replace("first\nsecond\nthird");
     assert_eq!(height(), initial + 20.);
+    fits();
     let text = format!("🍊 {}", "word ".repeat(70));
     replace(&text);
     let wrapped = height();

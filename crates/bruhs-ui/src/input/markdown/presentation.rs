@@ -1,15 +1,30 @@
 use super::Projection;
 use crate::text::Prose;
-use peel::edit::{Display, Span};
+use peel::edit::{Display, Indent, Layout, Span};
 use peel::TextStyle;
 
 /// Build editable runs from the same projection used by the drawn composer.
 /// The source host keeps literal fences until it can mount per-block headers.
-pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Prose) -> Vec<Span> {
-    if !source.contains(['[', '*', '_', '~', '`', '-', '+', '>', '#']) {
-        return Vec::new();
+pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Prose) -> Layout {
+    if !source.contains(['[', '*', '_', '~', '`', '-', '+', '>', '#', '.', ')']) {
+        return Layout::default();
     }
     let map = Projection::new(source, None);
+    let digit = f32::from(body.size) * 0.62;
+    let indents = map
+        .list_lines
+        .iter()
+        .map(|line| {
+            let shown = &map.text[map.to_display(line.start)..map.to_display(line.body)];
+            let width = line.width(16., digit);
+            let columns = u16::try_from(shown.chars().count()).unwrap_or(u16::MAX);
+            Indent {
+                start: line.start,
+                first_line: f64::from((width - digit * f32::from(columns)).max(0.)),
+                continuation: f64::from(width),
+            }
+        })
+        .collect();
     let mut delimiters: Vec<_> = map
         .marks
         .iter()
@@ -99,5 +114,5 @@ pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Pro
             display,
         });
     }
-    spans
+    Layout { spans, indents }
 }

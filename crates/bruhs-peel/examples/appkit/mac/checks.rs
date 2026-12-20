@@ -1,8 +1,12 @@
 use super::*;
 
 fn check_hint(editor: &NSTextView, hidden: bool) {
-    let inset = editor.textContainerInset();
-    assert_eq!(inset.height + 1., 16., "composer top inset including ring");
+    let inset = editor.textContainerOrigin();
+    assert_eq!(
+        inset.y + 1.,
+        f64::from(bruhs_ui::tokens::CHAT_COMPOSER_INPUT_INSET),
+        "composer line box inset including the ring"
+    );
     let scroll = editor.enclosingScrollView().expect("composer scroll");
     // SAFETY: The visible editor and its parent are mounted on the main thread.
     let surface = unsafe { scroll.superview() }.expect("composer surface");
@@ -23,18 +27,27 @@ fn check_hint(editor: &NSTextView, hidden: bool) {
         bruhs_models::logic::commands::COMPOSER_PLACEHOLDER
     );
     assert_eq!(hint.isHidden(), hidden);
-    for font in [editor.font(), hint.font()] {
+    for (font, marked) in [
+        (editor.font(), NSTextInputClient::hasMarkedText(editor)),
+        (hint.font(), false),
+    ] {
         let font = font.expect("composer font");
         assert_eq!(
             font.pointSize(),
             f64::from(bruhs_ui::tokens::APP_INPUT_TEXT_SIZE_PX)
         );
-        assert_eq!(
-            font.familyName().expect("font family").to_string(),
-            bruhs_ui::tokens::CODE_FONT_FAMILY
-        );
+        if !marked {
+            assert_eq!(
+                font.familyName().expect("font family").to_string(),
+                bruhs_ui::tokens::CODE_FONT_FAMILY
+            );
+        }
     }
-    assert_eq!(hint.frame().origin.y, inset.height);
+    assert_eq!(
+        hint.frame().origin.y + 1.,
+        16.,
+        "composer placeholder inset including ring"
+    );
     if !hidden {
         assert!(hint.frame().size.width > 0.);
         assert!(

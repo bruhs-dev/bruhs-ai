@@ -418,6 +418,7 @@ impl App for Sidebar {
             selection: Some(composer.selection),
             text: prompt_style,
             text_padding: Some((inset, inset)),
+            editor_bottom_padding: Some(1),
             line_height: Some(f64::from(tokens::CHAT_COMPOSER_LINE_HEIGHT)),
             ..ControlStyle::default()
         });

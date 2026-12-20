@@ -1,6 +1,9 @@
 use super::*;
 use crate::edit::{Display, Presentation, Span};
-use objc2_app_kit::{NSFont, NSFontAttributeName, NSGlyphProperty, NSLayoutManager};
+use objc2_app_kit::{
+    NSFont, NSFontAttributeName, NSGlyphProperty, NSLayoutManager, NSMutableParagraphStyle,
+    NSParagraphStyleAttributeName,
+};
 use objc2_core_text::CTFont;
 use std::{cell::RefCell, ops::Range, ptr::NonNull};
 
@@ -26,20 +29,22 @@ impl Rule {
 #[derive(Default)]
 pub(super) struct Paint {
     pub dirty: Cell<bool>,
+    pub(super) baseline: Cell<Option<f64>>,
     current: Cell<Option<Presentation>>,
     selected: Cell<NSRange>,
     rules: RefCell<Vec<Rule>>,
+    indents: RefCell<Indents>,
     updating: Cell<bool>,
 }
 
-fn symbol(ch: char, size: u16) -> Option<(Retained<NSFont>, u16)> {
+fn symbol(ch: char, text: TextStyle) -> Option<(Retained<NSFont>, u16)> {
     let mut code = u16::try_from(ch).ok()?;
-    for name in ["AppleSymbols", "Menlo-Regular"] {
-        let Some(font) =
-            NSFont::fontWithName_size(&NSString::from_str(name), f64::from(size.max(1)))
-        else {
-            continue;
-        };
+    let fallback = ["AppleSymbols", "Menlo-Regular"]
+        .into_iter()
+        .filter_map(|name| {
+            NSFont::fontWithName_size(&NSString::from_str(name), f64::from(text.size.max(1)))
+        });
+    for font in std::iter::once(style::font(text)).chain(fallback) {
         let ct: &CTFont = (*font).as_ref();
         let mut glyph = 0;
         // SAFETY: Both single-element buffers live through this synchronous conversion.
@@ -75,7 +80,7 @@ impl Paint {
     }
 
     pub(super) fn presented(&self) -> bool {
-        self.current.get().is_some()
+        self.current.get().is_some() || self.baseline.get().is_some()
     }
 
     pub(super) fn selection(&self, view: &NSTextView) {
@@ -114,7 +119,29 @@ impl Paint {
         }
         let previous = self.current.replace(presentation);
         let dirty = self.dirty.replace(false);
-        if previous == presentation && (!changed && !dirty || presentation.is_none()) {
+        let height = control
+            .and_then(|s| s.line_height)
+            .filter(|h| h.is_finite() && *h > 0.);
+        if previous == presentation && !changed && !dirty {
+            let mut indents = self.indents.borrow_mut();
+            if indents.entries.is_empty() {
+                return;
+            }
+            let limit = indents.limit(view);
+            if (limit - indents.applied).abs() > f64::EPSILON {
+                // SAFETY: The unchanged editor still owns the storage used to build these ranges.
+                if let Some(storage) = unsafe { view.textStorage() } {
+                    self.updating.set(true);
+                    storage.beginEditing();
+                    indents.apply(&storage, height, limit);
+                    storage.endEditing();
+                    self.updating.set(false);
+                }
+            }
+            return;
+        }
+        let styled = previous.is_some() || presentation.is_some();
+        if !styled && height.is_none() && self.baseline.get().is_none() {
             return;
         }
         // SAFETY: AppKit owns both objects throughout the main-thread update.
@@ -124,15 +151,20 @@ impl Paint {
         };
         let default = ControlStyle::default();
         let control = control.unwrap_or(&default);
-        let spans = presentation.map_or_else(Vec::new, |p| (p.render)(value, control, p.accent));
+        let edit::Layout { spans, indents } = presentation
+            .map_or_else(edit::Layout::default, |p| {
+                (p.render)(value, control, p.accent)
+            });
         self.updating.set(true);
         self.selected.set(view.selectedRange());
         let mut rules = Vec::new();
         let body = super::super::apple_text::attributes(control.text);
         let full = NSRange::new(0, storage.length());
         storage.beginEditing();
-        // SAFETY: Restore plain styling across the exact length of this view's current storage.
-        unsafe { storage.setAttributes_range(Some(&body), full) };
+        if styled {
+            // SAFETY: The attributes cover this editor's complete UTF-16 storage.
+            unsafe { storage.setAttributes_range(Some(&body), full) };
+        }
         let mut last = 0;
         let mut units = 0;
         let mut attrs = Vec::new();
@@ -189,7 +221,7 @@ impl Paint {
                     if !raw.is_ascii() || raw.len() != 1 {
                         continue;
                     }
-                    let Some((font, glyph)) = symbol(ch, style.size) else {
+                    let Some((font, glyph)) = symbol(ch, style) else {
                         continue;
                     };
                     // SAFETY: The symbol font is used on this single validated source unit.
@@ -199,14 +231,39 @@ impl Paint {
             }
             rules.push(rule);
         }
+        layout.setUsesFontLeading(height.is_none());
+        let base = height.map(|_| paragraph(height, 0., 0.));
+        view.setDefaultParagraphStyle(base.as_deref().map(AsRef::as_ref));
+        if let Some(style) = base {
+            // SAFETY: The attribute covers the complete current UTF-16 storage.
+            unsafe {
+                storage.addAttribute_value_range(NSParagraphStyleAttributeName, &style, full)
+            };
+        } else if !styled {
+            // SAFETY: Only clear the old fixed line height of this plain editor.
+            unsafe { storage.removeAttribute_range(NSParagraphStyleAttributeName, full) };
+        }
+        let mut rows = self.indents.borrow_mut();
+        rows.resolve(value, indents);
+        if !rows.entries.is_empty() {
+            let limit = rows.limit(view);
+            rows.apply(&storage, height, limit);
+        }
+        drop(rows);
         self.rules.replace(rules);
-        layout.setDelegate(presentation.map(|_| ProtocolObject::from_ref(delegate)));
+        self.baseline.set(height.map(|line| {
+            let font = style::font(control.text);
+            ((line + font.ascender() + font.descender()) * 0.5).round()
+        }));
+        layout.setDelegate(self.presented().then(|| ProtocolObject::from_ref(delegate)));
         storage.endEditing();
         if full.length > 0 {
             invalidate(&layout, full);
         }
-        // SAFETY: The attributes contain AppKit keys and values from the editor's plain body style.
-        unsafe { view.setTypingAttributes(&body) };
+        if styled {
+            // SAFETY: The attributes contain AppKit keys and values from the editor's plain body style.
+            unsafe { view.setTypingAttributes(&body) };
+        }
         self.updating.set(false);
     }
 
@@ -268,5 +325,81 @@ impl Paint {
             )
         };
         range.length
+    }
+}
+
+fn paragraph(height: Option<f64>, first: f64, wrapped: f64) -> Retained<NSMutableParagraphStyle> {
+    let style = NSMutableParagraphStyle::new();
+    if let Some(line) = height {
+        style.setMinimumLineHeight(line);
+        style.setMaximumLineHeight(line);
+    }
+    style.setFirstLineHeadIndent(first);
+    style.setHeadIndent(wrapped);
+    style
+}
+
+#[derive(Default)]
+struct Indents {
+    entries: Vec<(NSRange, edit::Indent)>,
+    widest: f64,
+    applied: f64,
+}
+
+impl Indents {
+    fn limit(&self, view: &NSTextView) -> f64 {
+        // SAFETY: The view owns its text container for this synchronous layout update.
+        let width = unsafe { view.textContainer() }.map_or(0., |c| {
+            c.containerSize().width - 2. * c.lineFragmentPadding()
+        });
+        self.widest.min(width.max(0.) * 0.85)
+    }
+
+    fn resolve(&mut self, value: &str, indents: Vec<edit::Indent>) {
+        self.entries.clear();
+        self.widest = 0.;
+        let mut pos = 0;
+        let mut start = 0;
+        for indent in indents {
+            let Some(gap) = value.get(pos..indent.start) else {
+                continue;
+            };
+            if indent.start != 0 && !value[..indent.start].ends_with('\n')
+                || !indent.first_line.is_finite()
+                || !indent.continuation.is_finite()
+            {
+                continue;
+            }
+            let Some(line) = value[indent.start..].split_inclusive('\n').next() else {
+                continue;
+            };
+            start += gap.encode_utf16().count();
+            let len = line.encode_utf16().count();
+            self.widest = self.widest.max(indent.continuation);
+            pos = indent.start + line.len();
+            self.entries.push((NSRange::new(start, len), indent));
+            start += len;
+        }
+    }
+
+    fn apply(&mut self, storage: &NSTextStorage, height: Option<f64>, limit: f64) {
+        self.applied = limit;
+        let mut previous = None;
+        for (range, indent) in &self.entries {
+            let end = indent.continuation.clamp(0., limit);
+            let first = (indent.first_line - (indent.continuation - end)).max(0.);
+            let style = match &previous {
+                Some((a, b, style)) if *a == first && *b == end => style,
+                _ => {
+                    &previous
+                        .insert((first, end, paragraph(height, first, end)))
+                        .2
+                }
+            };
+            // SAFETY: Each range uses the unchanged editor's UTF-16 offsets determined during resolve.
+            unsafe {
+                storage.addAttribute_value_range(NSParagraphStyleAttributeName, style, *range)
+            };
+        }
     }
 }

@@ -52,11 +52,26 @@ pub struct Span {
     pub display: Display,
 }
 
+/// Indent a paragraph at a UTF-8 line start, in logical points from the text edge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Indent {
+    pub start: usize,
+    pub first_line: f64,
+    pub continuation: f64,
+}
+
+/// Presentation of an editable source string. Both lists are in source order.
+#[derive(Default)]
+pub struct Layout {
+    pub spans: Vec<Span>,
+    pub indents: Vec<Indent>,
+}
+
 /// Paint spans derived from the current source. The host caches these across
 /// selection changes and unrelated view updates.
 #[derive(Clone, Copy)]
 pub struct Presentation {
-    pub render: fn(&str, &crate::ControlStyle, crate::TextStyle) -> Vec<Span>,
+    pub render: fn(&str, &crate::ControlStyle, crate::TextStyle) -> Layout,
     pub accent: crate::TextStyle,
 }
 

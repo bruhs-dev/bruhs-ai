@@ -230,6 +230,84 @@ fn click_task(window: &objc2_app_kit::NSWindow, editor: &NSTextView, offset: usi
     }
 }
 
+fn check_draft_lines(editor: &NSTextView, source: &str) {
+    let measure = |needle: &str| {
+        let at = source[..source.find(needle).expect("list body")]
+            .encode_utf16()
+            .count();
+        // SAFETY: Each offset points inside this editor's current text. The line range output is optional.
+        unsafe {
+            let layout = editor.layoutManager().expect("editor layout");
+            let container = editor.textContainer().expect("editor container");
+            let glyph = layout.glyphIndexForCharacterAtIndex(at);
+            let line =
+                layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut());
+            let body = layout
+                .boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container);
+            (line, body.origin.x, layout.locationForGlyphAtIndex(glyph).y)
+        }
+    };
+    let (first, x, _) = measure("🍊");
+    let (second, y, b) = measure("Review");
+    let (_, _, a) = measure("Bold");
+    let step = f64::from(bruhs_ui::tokens::CHAT_COMPOSER_LINE_HEIGHT);
+    println!("AppKit list lines {first:?} {second:?} bodies {x} {y} baselines {a} {b}");
+    assert!(
+        (a - b).abs() < 0.51,
+        "emoji must not move the baseline of adjacent text"
+    );
+    assert!(
+        (first.size.height - step).abs() < 0.51
+            && (second.size.height - step).abs() < 0.51
+            && (second.origin.y - first.origin.y - step).abs() < 0.51,
+        "the draft must use the composer line height with emoji and symbols"
+    );
+    assert!(
+        (x - 23.2).abs() < 0.6 && (y - x).abs() < 0.6,
+        "task bodies need the shared list gutter"
+    );
+}
+
+fn check_wrapped_item(editor: &NSTextView) {
+    // SAFETY: The editor contains an ASCII task with at least two visual lines.
+    unsafe {
+        let layout = editor.layoutManager().expect("task layout");
+        let container = editor.textContainer().expect("task container");
+        let mut row = NSRange::new(0, 0);
+        let start = layout.glyphIndexForCharacterAtIndex(6);
+        let first = layout.lineFragmentRectForGlyphAtIndex_effectiveRange(start, &mut row);
+        let next = row.location + row.length;
+        assert!(
+            next < layout.numberOfGlyphs(),
+            "expected a soft wrap in the task"
+        );
+        let second =
+            layout.lineFragmentRectForGlyphAtIndex_effectiveRange(next, std::ptr::null_mut());
+        let x = |glyph| {
+            layout
+                .boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container)
+                .origin
+                .x
+        };
+        println!(
+            "AppKit task wrap at {next} starts {} and {}",
+            x(start),
+            x(next)
+        );
+        assert!(
+            (x(start) - x(next)).abs() < 0.51 && (x(next) - 23.2).abs() < 0.51,
+            "a wrapped task must align under its body"
+        );
+        assert!(
+            (second.origin.y
+                - first.origin.y
+                - f64::from(bruhs_ui::tokens::CHAT_COMPOSER_LINE_HEIGHT))
+            .abs()
+                < 0.51
+        );
+    }
+}
+
 fn check_shortcut() {
     let window = test_window();
     let editor = draft(&window);
@@ -244,6 +322,66 @@ fn check_shortcut() {
         }
     };
     let undo = editor.undoManager().expect("composer undo");
+    let capture = |name: &str| {
+        if let Some(path) = std::env::var_os("PEEL_DRAFT_CAPTURE") {
+            let path = PathBuf::from(path);
+            super::mac::save_view(&editor, &path.join(name));
+            let viewport = editor.enclosingScrollView().expect("viewport");
+            super::mac::save_view(&viewport, &path.join(format!("visible-{name}")));
+        }
+    };
+    let wrapped = format!("- [ ] {}done", "carrot ".repeat(15));
+    edit(&wrapped);
+    check_wrapped_item(&editor);
+    capture("wrapped.png");
+    let original = window.contentView().expect("content").bounds().size;
+    let wide = editor.bounds().size.width;
+    let selected = NSRange::new(6, 6);
+    editor.setSelectedRange(selected);
+    window.setContentSize(objc2_foundation::NSSize::new(590., 740.));
+    assert!(editor.bounds().size.width < wide);
+    check_wrapped_item(&editor);
+    capture("wrapped-narrow.png");
+    assert_eq!(editor.selectedRange(), selected);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    window.setContentSize(original);
+    assert_eq!(editor.selectedRange(), selected);
+    assert_eq!(editor.string().to_string(), wrapped);
+    let deep = (0..11)
+        .map(|depth| format!("{}- [ ] Child", "  ".repeat(depth)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    edit(&deep);
+    let last_indent = || {
+        // SAFETY: The draft is nonempty and the final character is part of a list paragraph.
+        unsafe {
+            let storage = editor.textStorage().expect("storage");
+            storage
+                .attribute_atIndex_effectiveRange(
+                    objc2_app_kit::NSParagraphStyleAttributeName,
+                    storage.length() - 1,
+                    std::ptr::null_mut(),
+                )
+                .expect("list style")
+                .downcast::<objc2_app_kit::NSParagraphStyle>()
+                .expect("paragraph")
+                .headIndent()
+        }
+    };
+    let initial = last_indent();
+    window.setContentSize(objc2_foundation::NSSize::new(460., 740.));
+    let narrow = last_indent();
+    println!("AppKit resized list indent {initial} to {narrow}");
+    assert!(
+        initial > narrow && narrow > 0.,
+        "a resized list must leave room for its body"
+    );
+    window.setContentSize(original);
+    assert!((initial - last_indent()).abs() < 0.5);
+    assert_eq!(editor.string().to_string(), deep);
+    assert_eq!(draft(&window), editor);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    edit("");
     let table = control(&window, "threads");
     let shortcut = |key, code, shift| {
         assert!(super::mac::shortcut(&window, key, code, shift));
@@ -255,11 +393,6 @@ fn check_shortcut() {
     edit(rich);
     undo.undo();
     undo.redo();
-    let capture = |name: &str| {
-        if let Some(path) = std::env::var_os("PEEL_DRAFT_CAPTURE") {
-            super::mac::save_view(&editor, &PathBuf::from(path).join(name));
-        }
-    };
     let code = rich[..rich.find("code").expect("inline code")]
         .encode_utf16()
         .count();
@@ -281,6 +414,11 @@ fn check_shortcut() {
         "the code span must move with its hidden opening backtick"
     );
     capture("draft.png");
+    assert!(
+        (editor.bounds().size.height - editor.visibleRect().size.height).abs() < 0.51,
+        "two rich rows must fit without a scrollbar"
+    );
+    check_draft_lines(&editor, rich);
     // SAFETY: The attached editor owns the layout manager for this main-thread probe.
     let layout = unsafe { editor.layoutManager() }.expect("composer layout");
     // SAFETY: Both offsets point into the live editor's UTF-16 storage and the keys are AppKit constants.

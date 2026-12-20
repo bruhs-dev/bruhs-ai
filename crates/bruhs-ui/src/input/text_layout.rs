@@ -7,7 +7,7 @@ use gpui::{
     Styled, StyledText, TextLayout, TextRun, Window,
 };
 
-use super::{list_layout::Gutter, state::DisplayMap};
+use super::state::DisplayMap;
 
 struct Piece {
     start: usize,
@@ -159,28 +159,7 @@ impl EditorText {
             let end = display[body..]
                 .find('\n')
                 .map_or(display.len(), |n| body + n);
-            let mut inside_task = false;
-            let width: Pixels = line
-                .gutters
-                .iter()
-                .map(|gutter| match gutter {
-                    Gutter::Bullet => rem * 1.25,
-                    Gutter::Ordered(chars) => {
-                        let count = f32::from(u16::try_from(*chars + 1).unwrap_or(u16::MAX));
-                        (ch * count).max(rem * 1.25)
-                    }
-                    Gutter::Task => {
-                        // Nested task lists add padding beyond each item's checkbox and gap.
-                        let padding = if inside_task {
-                            rem * 1.375
-                        } else {
-                            Pixels::ZERO
-                        };
-                        inside_task = true;
-                        rem * 1.45 + padding
-                    }
-                })
-                .sum();
+            let width = gpui::px(line.width(f32::from(rem), f32::from(ch)));
             let mut gutter = div()
                 .w(width)
                 .max_w(gpui::relative(0.85))

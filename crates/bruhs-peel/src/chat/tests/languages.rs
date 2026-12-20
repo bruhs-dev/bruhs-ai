@@ -385,7 +385,7 @@ fn rich_composer_presents_the_same_tasks_and_inline_marks_as_gpui() {
         panic!("missing styled draft")
     };
     let paint = presentation.expect("rich draft still displays raw Markdown");
-    let spans = (paint.render)(source, style, paint.accent);
+    let spans = (paint.render)(source, style, paint.accent).spans;
     let at = |needle: &str| {
         let pos = source.find(needle).unwrap();
         &spans.iter().find(|s| s.range.contains(&pos)).unwrap().style
@@ -423,4 +423,42 @@ fn rich_composer_presents_the_same_tasks_and_inline_marks_as_gpui() {
     assert_eq!(draft(&ui), source);
     assert!(ui.input("draft", Input::Activate));
     assert_eq!(log.borrow()[0].borrow().request.prompt, source);
+}
+
+#[test]
+fn rich_composer_wraps_list_bodies_at_the_shared_gutter() {
+    let (mut ui, _) = editor();
+    let source =
+        "🍊\n\n- [x] First\n  continued\n  - [ ] Nested\n\n9. One\n10. Two\n\n~~~\n- example\n~~~";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let peel::Control::Editor {
+        style: Some(style),
+        presentation: Some(paint),
+        ..
+    } = &ui.node("draft").unwrap().control
+    else {
+        panic!("missing rich presentation")
+    };
+    let layout = (paint.render)(source, style, paint.accent);
+    let line = |prefix: &str| {
+        layout
+            .indents
+            .iter()
+            .find(|i| source[i.start..].starts_with(prefix))
+            .expect("list continuation has no gutter")
+    };
+    let first = line("- [x]");
+    let other = line("  continued");
+    assert!((first.continuation - 23.2).abs() < 0.01);
+    assert!((first.first_line + 2. * 0.62 * 14. - first.continuation).abs() < 0.01);
+    assert_eq!(other.continuation, first.continuation);
+    assert!((line("  - [ ]").continuation - 68.4).abs() < 0.01);
+    assert_eq!(line("9.").continuation, line("10.").continuation);
+    assert!(line("9.").first_line > line("10.").first_line);
+    assert_eq!(layout.indents.len(), 5);
+    assert_eq!(
+        (paint.render)("1. Item", style, paint.accent).indents.len(),
+        1
+    );
+    assert_eq!(draft(&ui), source);
 }
