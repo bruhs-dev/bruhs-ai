@@ -38,7 +38,7 @@ pub trait MediaHost: Send + Sync {
 }
 
 impl crate::chat::DesktopServices {
-    /// Show response images inline in the transcript, as GPUI's media cards do.
+    /// Resolve local and explicitly approved remote media for transcript cards.
     #[must_use]
     pub fn with_media(mut self, host: impl MediaHost + 'static) -> Self {
         self.media = Some(Arc::new(host));
@@ -64,6 +64,8 @@ const GAP: u16 = 8;
 const LOADS: peel::Key = "response-media";
 
 enum Picture {
+    Closed,
+    Media(Arc<[u8]>),
     Blocked,
     Wanted,
     Loading,
@@ -84,6 +86,7 @@ pub(crate) struct Source {
     at: Position,
     src: String,
     project: String,
+    kind: MediaKind,
 }
 
 pub(crate) type Loaded = Vec<(Arc<Source>, Result<Arc<[u8]>, String>)>;
@@ -99,6 +102,7 @@ pub(super) struct Card {
 #[derive(Clone)]
 pub(crate) enum ImageAction {
     Load(Arc<Source>),
+    Close(Arc<Source>),
     Source(Arc<Source>),
     Download(Arc<Source>),
     Destination(Arc<Source>, Result<Vec<std::path::PathBuf>, String>),
@@ -130,7 +134,25 @@ fn caption(media: &MediaBlock) -> &str {
 }
 
 pub(super) fn worth_parsing(answer: &str) -> bool {
-    answer.contains("bruhs-media") || answer.contains("![")
+    use bruhs_models::logic::attachments::{kind_for_name, FileKind};
+    answer.contains("bruhs-media")
+        || answer.contains("![")
+        || (answer.contains('[')
+            && answer.lines().any(|line| {
+                let Some((_, dest)) = line.split_once("](").or_else(|| line.split_once("]:"))
+                else {
+                    return false;
+                };
+                let path = dest
+                    .trim_start()
+                    .split(['?', '#', '>', '\n', '"', '\''])
+                    .next()
+                    .unwrap_or_default();
+                matches!(
+                    kind_for_name(path.trim_end_matches([')', ' '])),
+                    FileKind::Audio | FileKind::Video | FileKind::Pdf
+                )
+            }))
 }
 
 impl History {
@@ -149,9 +171,7 @@ impl History {
         } else {
             Vec::new()
         };
-        let pictured = blocks
-            .iter()
-            .any(|b| matches!(b, ResponseBlock::Media(m) if m.kind == MediaKind::Image));
+        let pictured = blocks.iter().any(|b| matches!(b, ResponseBlock::Media(_)));
         if !pictured {
             prose.append(buffer, &parse_markdown(answer));
             return;
@@ -164,32 +184,39 @@ impl History {
             buffer.set_paragraph(Some(column));
             match block {
                 ResponseBlock::Markdown(text) => prose.append(buffer, &parse_markdown(&text)),
-                ResponseBlock::Media(media) if media.kind == MediaKind::Image => {
+                ResponseBlock::Media(media) => {
                     let at = (index, i);
-                    if cards
-                        .get(&at)
-                        .is_some_and(|card| card.source.src != media.src)
-                    {
+                    if cards.get(&at).is_some_and(|card| {
+                        card.source.src != media.src || card.source.kind != media.kind
+                    }) {
                         cards.remove(&at);
                     }
                     let card = cards.entry(at).or_insert_with(|| Card {
                         owner: Arc::downgrade(&self.messages[index].data),
                         source: Arc::new(Source {
                             at,
+                            kind: media.kind,
                             src: media.src.clone(),
                             project: self.project_path().to_owned(),
                         }),
                         show_source: false,
                         save_error: None,
-                        picture: if media_is_remote(&media.src) {
-                            Picture::Blocked
-                        } else {
-                            Picture::Wanted
-                        },
+                        picture: initial(&media.src, media.kind),
                     });
                     card.append(buffer, actions, prose, &media, column, note);
+                    if !card.show_source {
+                        if let Some(text) = media
+                            .transcript
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|t| !t.is_empty())
+                        {
+                            buffer.set_paragraph(Some(column));
+                            buffer.push_styled("\n", note);
+                            buffer.push_styled(text, prose.body);
+                        }
+                    }
                 }
-                ResponseBlock::Media(media) => buffer.push_styled(caption(&media), note),
                 ResponseBlock::Html(html) => prose.append(
                     buffer,
                     &parse_markdown(&format!("```html\n{}\n```", html.html)),
@@ -212,6 +239,66 @@ impl History {
                     && card.source.project == self.project_path()
             })
         });
+    }
+}
+
+fn initial(src: &str, kind: MediaKind) -> Picture {
+    if media_is_remote(src) {
+        Picture::Blocked
+    } else if kind == MediaKind::Image {
+        Picture::Wanted
+    } else {
+        Picture::Closed
+    }
+}
+
+impl Source {
+    fn name(&self) -> String {
+        use bruhs_models::logic::attachments::{kind_for_name, safe_upload_filename};
+        if self.kind == MediaKind::Image {
+            return download_name(&self.src);
+        }
+        let name = safe_upload_filename(self.src.split(['?', '#']).next().unwrap_or_default());
+        if name.len() <= 160 && kind_for_name(&name) == self.file_kind() {
+            return name;
+        }
+        match self.kind {
+            MediaKind::Video => "video.mp4",
+            MediaKind::Audio => "audio.mp3",
+            MediaKind::Pdf => "document.pdf",
+            MediaKind::Image => "image",
+        }
+        .into()
+    }
+
+    fn file_kind(&self) -> bruhs_models::logic::attachments::FileKind {
+        use bruhs_models::logic::attachments::FileKind;
+        match self.kind {
+            MediaKind::Video => FileKind::Video,
+            MediaKind::Audio => FileKind::Audio,
+            MediaKind::Pdf => FileKind::Pdf,
+            MediaKind::Image => FileKind::Image,
+        }
+    }
+
+    fn read(&self, host: &dyn MediaHost) -> Result<Vec<u8>, String> {
+        let project = Some(self.project.as_str()).filter(|p| !p.is_empty());
+        match (self.kind, media_is_remote(&self.src)) {
+            (MediaKind::Image, true) => host.external_image(&self.src),
+            (MediaKind::Image, false) => host.image(&self.src, project),
+            (kind, true) => host.external_media(&self.src, kind),
+            (kind, false) => host.media(&self.src, project, kind),
+        }
+    }
+}
+
+impl Picture {
+    fn bytes(&self) -> Option<Arc<[u8]>> {
+        match self {
+            Self::Shown(image) => image.bytes(),
+            Self::Media(bytes) => Some(bytes.clone()),
+            _ => None,
+        }
     }
 }
 
@@ -251,12 +338,20 @@ impl Card {
             },
             ImageAction::Source(self.source.clone()),
         );
-        if matches!(self.picture, Picture::Shown(_)) {
+        if matches!(self.picture, Picture::Shown(_) | Picture::Media(_)) {
             buffer.push_styled("  ", note);
             link(
                 buffer,
                 "Download",
                 ImageAction::Download(self.source.clone()),
+            );
+        }
+        if matches!(self.picture, Picture::Media(_)) {
+            buffer.push_styled("  ", note);
+            link(
+                buffer,
+                "Close preview",
+                ImageAction::Close(self.source.clone()),
             );
         }
         if let Some(error) = &self.save_error {
@@ -269,6 +364,40 @@ impl Card {
             return;
         }
         match &self.picture {
+            Picture::Closed => {
+                buffer.push_styled(name, note);
+                buffer.push_styled("  ", note);
+                let label = match media.kind {
+                    _ if !cfg!(target_os = "macos") => "Load for download",
+                    MediaKind::Video => "Show video",
+                    MediaKind::Audio => "Show audio",
+                    MediaKind::Pdf => "View PDF",
+                    MediaKind::Image => "Show image",
+                };
+                link(buffer, label, ImageAction::Load(self.source.clone()));
+            }
+            Picture::Media(bytes) => {
+                use bruhs_models::logic::attachments::mime_for;
+                if cfg!(target_os = "macos") {
+                    let height = match media.kind {
+                        MediaKind::Audio => 56,
+                        MediaKind::Pdf => 480,
+                        _ => BOX,
+                    };
+                    buffer.push_media(
+                        name,
+                        note,
+                        peel::DocumentMedia {
+                            bytes: bytes.clone(),
+                            mime: mime_for(self.source.file_kind(), &self.source.name()),
+                            height,
+                            gap: GAP,
+                        },
+                    );
+                } else {
+                    buffer.push_styled(name, note);
+                }
+            }
             Picture::Blocked => {
                 buffer.push_styled(name, note);
                 buffer.push_styled("\n", note);
@@ -321,6 +450,7 @@ impl Sidebar {
         history.prune_pictures();
         let source = match &event {
             ImageAction::Source(source)
+            | ImageAction::Close(source)
             | ImageAction::Load(source)
             | ImageAction::Download(source)
             | ImageAction::Destination(source, _)
@@ -331,10 +461,10 @@ impl Sidebar {
         };
         match event {
             ImageAction::Download(source) => {
-                if !matches!(card.picture, Picture::Shown(_)) {
+                if !matches!(card.picture, Picture::Shown(_) | Picture::Media(_)) {
                     return;
                 }
-                let name = download_name(&source.src);
+                let name = source.name();
                 if cx.save_file(name, move |paths| {
                     crate::Action::Image(ImageAction::Destination(
                         source,
@@ -349,10 +479,9 @@ impl Sidebar {
                 }
             }
             ImageAction::Destination(source, paths) => {
-                let Picture::Shown(image) = &card.picture else {
+                let Some(bytes) = card.picture.bytes() else {
                     return;
                 };
-                let Some(bytes) = image.bytes() else { return };
                 card.save_error = Some(match paths {
                     Ok(mut paths) => {
                         let Some(path) = paths.pop() else { return };
@@ -363,29 +492,54 @@ impl Sidebar {
                         }) {
                             return;
                         }
-                        "Another image is being saved.".into()
+                        "Another file is being saved.".into()
                     }
                     Err(error) => error,
                 });
             }
             ImageAction::Saved(_, result) => match result {
                 Ok(()) => {
-                    cx.announce("Image saved.");
+                    cx.announce(if card.source.kind == MediaKind::Image {
+                        "Image saved."
+                    } else {
+                        "Media saved."
+                    });
                     if card.save_error.take().is_none() {
                         return;
                     }
                 }
-                Err(error) => card.save_error = Some(format!("Could not save image: {error}")),
+                Err(error) => card.save_error = Some(format!("Could not save media: {error}")),
             },
             ImageAction::Source(_) => {
                 card.show_source = !card.show_source;
                 card.save_error = None;
             }
-            ImageAction::Load(_) => {
-                if card.show_source || !matches!(card.picture, Picture::Blocked) {
+            ImageAction::Close(source) => {
+                if !matches!(card.picture, Picture::Media(_)) {
+                    return;
+                }
+                card.picture = initial(&source.src, source.kind);
+                card.show_source = false;
+                card.save_error = None;
+            }
+            ImageAction::Load(source) => {
+                if card.show_source || !matches!(card.picture, Picture::Blocked | Picture::Closed) {
                     return;
                 }
                 card.picture = Picture::Wanted;
+                if source.kind != MediaKind::Image {
+                    for other in history.pictures.get_mut().values_mut() {
+                        if other.source.kind != MediaKind::Image
+                            && !Arc::ptr_eq(&other.source, &source)
+                        {
+                            other.picture = initial(&other.source.src, other.source.kind);
+                            other.save_error = None;
+                        }
+                    }
+                    history.invalidate();
+                    self.reconcile_pictures(cx);
+                    return;
+                }
             }
         }
         if let Some(error) = &card.save_error {
@@ -443,12 +597,7 @@ impl Sidebar {
                 wanted
                     .into_iter()
                     .map(|source| {
-                        let project = Some(source.project.as_str()).filter(|p| !p.is_empty());
-                        let bytes = if media_is_remote(&source.src) {
-                            host.external_image(&source.src)
-                        } else {
-                            host.image(&source.src, project)
-                        };
+                        let bytes = source.read(host.as_ref());
                         (source, bytes.map(Arc::from))
                     })
                     .collect(),
@@ -470,6 +619,7 @@ impl Sidebar {
                     continue;
                 }
                 card.picture = match bytes {
+                    Ok(bytes) if source.kind != MediaKind::Image => Picture::Media(bytes),
                     Ok(bytes) => DocumentImage::new(bytes).map_or_else(
                         || Picture::Failed("Too many images are open.".into()),
                         Picture::Shown,

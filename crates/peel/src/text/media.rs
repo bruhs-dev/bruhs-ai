@@ -1,0 +1,88 @@
+use super::{TextBuffer, TextSnapshot, TextStyle};
+use std::{cell::Ref, ops::Range, sync::Arc};
+
+/// A document preview below a selectable caption. Hosts receive only the
+/// bytes supplied here and never have to resolve a URL or a filesystem path.
+#[derive(Clone)]
+pub struct DocumentMedia {
+    pub bytes: Arc<[u8]>,
+    pub mime: &'static str,
+    pub height: u16,
+    pub gap: u16,
+}
+
+/// The caption and column of a preview in a particular document revision.
+#[derive(Clone)]
+pub struct MediaAnchor {
+    pub utf16: Range<usize>,
+    pub inset: u16,
+    pub end_inset: u16,
+    pub media: DocumentMedia,
+}
+
+impl TextBuffer {
+    /// Append a caption and reserve space for a media control below it.
+    /// The caption stays in the document's copy, search and selection ranges.
+    pub fn push_media(&mut self, caption: &str, style: TextStyle, media: DocumentMedia) {
+        if caption.is_empty() {
+            return;
+        }
+        let original = self.0.borrow().paragraph;
+        let mut column = original.unwrap_or_default();
+        column.after = column
+            .after
+            .saturating_add(media.height)
+            .saturating_add(media.gap.saturating_mul(2));
+        self.set_paragraph(Some(column));
+        let start = self.snapshot().utf16_len();
+        self.push_styled(caption, style);
+        self.set_paragraph(original);
+        let mut data = self.0.borrow_mut();
+        let end = data.utf16;
+        data.media.push(MediaAnchor {
+            utf16: start..end,
+            inset: column.inset,
+            end_inset: column.end_inset,
+            media,
+        });
+    }
+}
+
+impl TextSnapshot {
+    #[cfg(any(
+        test,
+        all(target_os = "macos", feature = "webview", feature = "native")
+    ))]
+    pub(crate) fn has_media_since(&self, from: usize) -> bool {
+        let data = self.data.borrow();
+        let cursor = data.media.partition_point(|a| a.utf16.start < from);
+        data.media
+            .get(cursor)
+            .is_some_and(|a| a.utf16.end <= self.units)
+            || data.pending.as_ref().is_some_and(|p| {
+                self.units > data.utf16 && p.has_media_since(from.saturating_sub(data.utf16))
+            })
+    }
+
+    /// All previews in the visible prefix, with offsets relative to this snapshot.
+    pub fn media(&self) -> Ref<'_, [MediaAnchor]> {
+        let data = self.data.borrow();
+        if data.media.is_empty()
+            && data
+                .pending
+                .as_ref()
+                .is_none_or(|p| p.data.borrow().media.is_empty())
+        {
+            return Ref::map(data, |_| &[][..]);
+        }
+        drop(data);
+        self.materialize();
+        Ref::map(self.data.borrow(), |data| {
+            let end = data.media.partition_point(|a| a.utf16.end <= self.units);
+            &data.media[..end]
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -21,6 +21,16 @@ impl MediaHost for Host {
         self.answer.clone()
     }
 
+    fn media(&self, src: &str, project: Option<&str>, kind: MediaKind) -> Result<Vec<u8>, String> {
+        assert_eq!(kind, MediaKind::Audio);
+        self.image(src, project)
+    }
+
+    fn external_media(&self, src: &str, kind: MediaKind) -> Result<Vec<u8>, String> {
+        assert!(matches!(kind, MediaKind::Pdf | MediaKind::Video));
+        self.image(src, None)
+    }
+
     fn external_image(&self, src: &str) -> Result<Vec<u8>, String> {
         self.image(src, None)
     }
@@ -394,4 +404,139 @@ fn a_late_save_dialog_cannot_write_another_threads_image() {
         .into_iter()
         .all(|r| r.key() != Some(SAVE)));
     assert!(!path.exists());
+}
+
+#[test]
+fn non_image_blocks_offer_a_source_and_require_consent_before_external_reads() {
+    let answer = r#"Review the demo.
+
+```bruhs-media
+{"kind":"audio","src":"https://example.invalid/brief.mp3","title":"Brief","transcript":"Hello chat"}
+```
+
+```bruhs-media
+{"kind":"video","src":"//example.invalid/demo.mp4","title":"Demo"}
+```
+
+```bruhs-media
+{"kind":"pdf","src":"https://example.invalid/guide.pdf","title":"Guide"}
+```
+
+Thanks."#;
+    let (mut ui, asked) = with_threads(
+        Ok(Vec::new()),
+        json!([{"id":"a","title":"Demo","project_name":"","messages":[
+            {"role":"user","content":"Show it"},
+            {"role":"assistant","content":answer}
+        ]}]),
+    );
+    let shown = transcript(&ui);
+    assert_eq!(
+        shown.matches("Load external media").count(),
+        3,
+        "each non-image block needs its own consent action"
+    );
+    assert!(shown.contains("Hello chat") && shown.contains("Thanks."));
+    assert!(!shown.contains("bruhs-media"));
+    for name in ["Demo", "Brief", "Guide"] {
+        let source = image_link(&ui, &format!("Source · {name}"));
+        assert!(ui.input("reply", Input::Open(source)));
+        let preview = image_link(&ui, &format!("Preview · {name}"));
+        assert!(ui.input("reply", Input::Open(preview)));
+    }
+    assert_eq!(load(&mut ui), 0);
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+fn mixed_media() -> (Session<Sidebar>, Asked) {
+    with_threads(
+        Ok(b"local bytes".to_vec()),
+        json!([
+            {"id":"a","title":"One","project_name":"","messages":[
+            {"role":"user","content":"Briefing"},
+            {"role":"assistant","content":"[Brief](brief.wav)\n\n[Slides](https://example.invalid/slides.pdf)\n\n[Demo](https://example.invalid/demo.mp4)"}]},
+            {"id":"b","title":"Two","project_name":"","messages":[]}
+        ]),
+    )
+}
+
+fn press(ui: &mut Session<Sidebar>, name: &str) {
+    let id = image_link(ui, name);
+    assert!(ui.input("reply", Input::Open(id)), "{name}");
+}
+
+#[test]
+fn media_preview_is_scoped_to_one_card_and_closes_on_thread_change() {
+    let (mut ui, asked) = mixed_media();
+    assert_eq!(load(&mut ui), 0);
+    for (action, mime, caption) in [
+        (
+            if cfg!(target_os = "macos") {
+                "Show audio · Brief"
+            } else {
+                "Load for download · Brief"
+            },
+            "audio/wav",
+            "Brief",
+        ),
+        ("Load external media · Slides", "application/pdf", "Slides"),
+        ("Load external media · Demo", "video/mp4", "Demo"),
+    ] {
+        press(&mut ui, action);
+        assert_eq!(load(&mut ui), 1);
+        let shown = document(&ui);
+        assert_eq!(transcript(&ui).matches("Download").count(), 1);
+        if cfg!(target_os = "macos") {
+            let anchors = shown.media();
+            assert_eq!(anchors.len(), 1);
+            assert_eq!(anchors[0].media.mime, mime);
+            assert_eq!(&*anchors[0].media.bytes, b"local bytes");
+            let units: Vec<_> = shown.text().encode_utf16().collect();
+            assert_eq!(
+                String::from_utf16(&units[anchors[0].utf16.clone()]).unwrap(),
+                caption
+            );
+        }
+        press(&mut ui, &format!("Source · {caption}"));
+        assert!(document(&ui).media().is_empty());
+        press(&mut ui, &format!("Preview · {caption}"));
+        assert_eq!(load(&mut ui), 0);
+    }
+    press(&mut ui, "Close preview · Demo");
+    assert!(document(&ui).media().is_empty());
+    assert_eq!(transcript(&ui).matches("Load external media").count(), 2);
+    press(&mut ui, "Load external media · Slides");
+    let pending = ui
+        .take_requests()
+        .into_iter()
+        .find(|req| req.key() == Some(LOADS))
+        .unwrap()
+        .run()
+        .unwrap();
+    assert!(ui.input("threads", Input::Open(1)));
+    assert!(!ui.complete(pending));
+    assert!(ui.input("threads", Input::Open(0)));
+    assert_eq!(transcript(&ui).matches("Load external media").count(), 2);
+    assert_eq!(asked.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn media_download_saves_the_approved_payload_without_contacting_the_host_again() {
+    let (mut ui, asked) = mixed_media();
+    press(&mut ui, "Load external media · Slides");
+    assert_eq!(load(&mut ui), 1);
+    press(&mut ui, "Download · Slides");
+    let prompt = ui.take_file_prompt().unwrap();
+    assert_eq!(prompt.suggested_name.as_deref(), Some("slides.pdf"));
+    let directory = bruhs_os::temp::tempdir().unwrap();
+    let path = directory.path().join("slides.pdf");
+    assert!(ui.complete(prompt.finish(Ok(vec![path.clone()])).unwrap()));
+    let job = ui
+        .take_requests()
+        .into_iter()
+        .find(|request| request.key() == Some(SAVE))
+        .unwrap();
+    assert!(ui.complete(job.run().unwrap()));
+    assert_eq!(std::fs::read(path).unwrap(), b"local bytes");
+    assert_eq!(asked.lock().unwrap().len(), 1);
 }

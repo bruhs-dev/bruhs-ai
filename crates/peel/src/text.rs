@@ -128,6 +128,8 @@ pub enum TextDecoration {
 }
 
 mod image;
+mod media;
+pub use media::{DocumentMedia, MediaAnchor};
 #[cfg(any(
     test,
     all(feature = "native", any(target_os = "linux", target_os = "windows"))
@@ -270,6 +272,7 @@ struct Storage {
     text: String,
     utf16: usize,
     runs: Vec<TextRun>,
+    media: Vec<MediaAnchor>,
     paragraph: Option<Paragraph>,
 }
 
@@ -290,6 +293,16 @@ impl Storage {
         let units = self.utf16 - offset;
         self.text.push_str(&source.text[start..fragment.end]);
         self.utf16 = units + fragment.units;
+        let first_media = source.media.partition_point(|a| a.utf16.start < offset);
+        self.media.extend(
+            source.media[first_media..]
+                .iter()
+                .take_while(|a| a.utf16.end <= fragment.units)
+                .map(|a| MediaAnchor {
+                    utf16: units + a.utf16.start..units + a.utf16.end,
+                    ..a.clone()
+                }),
+        );
         let runs = &source.runs[..fragment.run_count];
         let first = runs.partition_point(|run| run.bytes.start < start);
         self.runs.extend(runs[first..].iter().map(|run| TextRun {
