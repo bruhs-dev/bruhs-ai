@@ -99,6 +99,15 @@ impl Selection {
             .unwrap_or(&spec.default)
     }
 
+    fn has_options(&self, live: Option<&crate::chat::Live>) -> bool {
+        self.spec().is_some_and(|model| {
+            model
+                .options
+                .iter()
+                .any(|option| !option.choices.is_empty())
+        }) || live.and_then(|chat| chat.kiro.shown_effort(self)).is_some()
+    }
+
     fn effort(&self) -> Option<Effort<'_>> {
         let spec = self
             .spec()?
@@ -130,6 +139,7 @@ pub(super) struct Models {
 #[derive(Clone)]
 pub(super) enum Event {
     Open(bool),
+    FocusOptions,
     Listed(Result<Arc<WriterCatalog>, Arc<io::Error>>),
     Available(runtime::Availability),
     Runtime(
@@ -464,15 +474,26 @@ impl Models {
                     .map(|item| Action::Model(Event::Pick(item.id)));
             }
         }
-        matches!(
-            command,
-            Some("model.picker" | "effort.menu" | "command.palette")
-        )
-        .then_some(Action::Model(Event::Close))
+        matches!(command, Some("model.picker" | "command.palette"))
+            .then_some(Action::Model(Event::Close))
     }
 }
 
 impl Sidebar {
+    pub(crate) fn effort_shortcut(&self, focus: Option<peel::Key>) -> Option<Action> {
+        let selection = &self.threads[&self.current].model;
+        if !selection.has_options(self.live.as_ref()) {
+            return None;
+        }
+        Some(Action::Model(if !self.models.is_open() {
+            Event::Open(true)
+        } else if focus == Some("model-options") {
+            Event::Close
+        } else {
+            Event::FocusOptions
+        }))
+    }
+
     pub(crate) fn switch_thread_model(&mut self, model: String, cx: &mut Context<Action>) {
         let thread = self.threads.get_mut(&self.current).expect("current thread");
         if favorite_key(&thread.model.id) == favorite_key(&model) {
@@ -548,6 +569,14 @@ impl Sidebar {
         let Some(picker) = &mut models.picker else {
             return;
         };
+        if matches!(event, Event::FocusOptions) {
+            if picker.catalog.is_none() {
+                picker.options_first = true;
+            } else if !picker.options.items().is_empty() {
+                cx.focus("model-options");
+            }
+            return;
+        }
         let mut focus_options = false;
         let editing = matches!(event, Event::Query(_));
         let picking_variant = matches!(event, Event::Variant(..));
@@ -558,7 +587,7 @@ impl Sidebar {
         let mut chosen = None;
         let mut switch = None;
         match event {
-            Event::Open(_) | Event::Close => unreachable!(),
+            Event::Open(_) | Event::FocusOptions | Event::Close => unreachable!(),
             Event::Available(availability) => picker.runtimes.available(
                 availability,
                 models.runtimes.as_ref(),
@@ -585,9 +614,12 @@ impl Sidebar {
                 let meta = catalog.model(&selection.id);
                 selection.metadata = meta.cloned().map(Arc::new);
                 picker.catalog = Some(catalog);
-                focus_options = picker.options_first && picker.query.is_empty();
+                focus_options = picker.options_first && selection.has_options(self.live.as_ref());
             }
-            Event::Query(q) => picker.query = q,
+            Event::Query(q) => {
+                picker.options_first = false;
+                picker.query = q;
+            }
             Event::Pick(id) => {
                 let Some(i) = picker.models.position(id) else {
                     return;

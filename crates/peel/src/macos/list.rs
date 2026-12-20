@@ -59,7 +59,22 @@ define_class!(
                 }
             }
             if !event.modifierFlags().intersects(modifiers) {
-                if let Some(input) = self.row_hit(event) {
+                let hit = self.row_hit(event);
+                if event.clickCount() == 2 {
+                    let id = match &hit {
+                        Some(input) => self.draggable(input),
+                        None => {
+                            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+                            self.ivars().id_at(self.rowAtPoint(point))
+                        }
+                    };
+                    if let Some(id) = id {
+                        if send(Event::Input(self.ivars().ivars().key, Input::DoubleClick(id))) {
+                            return;
+                        }
+                    }
+                }
+                if let Some(input) = hit {
                     if let Some(window) = self.window() {
                         window.makeFirstResponder(Some(self));
                     }
@@ -70,14 +85,6 @@ define_class!(
                     }
                     press.replace(Some(input));
                     return;
-                }
-            }
-            if event.clickCount() == 2 && !event.modifierFlags().intersects(modifiers) {
-                let point = self.convertPoint_fromView(event.locationInWindow(), None);
-                if let Some(id) = self.ivars().id_at(self.rowAtPoint(point)) {
-                    if send(Event::Input(self.ivars().ivars().key, Input::DoubleClick(id))) {
-                        return;
-                    }
                 }
             }
             // SAFETY: Pass unhandled native clicks to the NSTableView implementation.

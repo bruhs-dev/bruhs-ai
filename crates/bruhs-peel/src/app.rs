@@ -146,6 +146,9 @@ impl App for Sidebar {
             &ctx,
         );
         if self.models.is_open() {
+            if command == Some("effort.menu") {
+                return self.effort_shortcut(focus).map(ShortcutPress::Action);
+            }
             return self
                 .models
                 .shortcut(shortcut, command)
@@ -211,7 +214,7 @@ impl App for Sidebar {
             "model.picker" => Some(model_picker::open(false)),
             "workspace.menu" | "worktree.previous" => self.placement_shortcut(command),
             "branch.menu" => self.branch_shortcut(),
-            "effort.menu" => Some(model_picker::open(true)),
+            "effort.menu" => self.effort_shortcut(focus),
             "thread.undo" if self.undo_shelf.is_some() => Some(Action::UndoShelf),
             "thread.pin" => Some(Action::Shelf(
                 self.threads[&self.current].key,
@@ -755,7 +758,7 @@ impl App for Sidebar {
             if self.terminal.available() {
                 let button = button(
                     "terminal-toggle",
-                    self.keybindings.header.terminal.as_str(),
+                    self.keybindings.hints.terminal.as_str(),
                     Action::Terminal(terminal::Event::Toggle),
                 )
                 .width(if narrow { 82 } else { 150 })
@@ -789,7 +792,7 @@ impl App for Sidebar {
                     if narrow && !cfg!(target_os = "macos") {
                         "Panel"
                     } else {
-                        self.keybindings.header.panel.as_str()
+                        self.keybindings.hints.panel.as_str()
                     },
                     Action::Panel(panel::Event::Toggle(None)),
                 )

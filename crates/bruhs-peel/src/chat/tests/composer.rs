@@ -921,3 +921,159 @@ fn composer_model_and_effort_use_the_regular_small_label_face() {
         assert_eq!(style.text.size, 12);
     }
 }
+
+#[test]
+fn composer_shortcut_moves_from_search_to_effort_before_closing() {
+    let (mut app, log) = test_model(None);
+    app.threads.get_mut(&app.current).unwrap().model =
+        crate::model_picker::Selection::new("gpt-5.5".into());
+    let mut ui = Session::new(app, 1280., 820.);
+    let effort = peel::Shortcut::character('e', true, false);
+    assert!(ui.input("draft", Input::Edit("keep 🍊".into())));
+    assert!(ui.shortcut(peel::Shortcut::character('m', true, false), Some("draft")));
+    assert_eq!(ui.take_focus(), Some("model-query"));
+    assert!(ui.input("model-query", Input::Edit("5.4".into())));
+    assert!(ui.node("model-options").is_some());
+    assert!(ui.shortcut(effort, Some("model-query")));
+    assert_eq!(
+        ui.take_focus(),
+        Some("model-options"),
+        "effort shortcut closed the filtered model picker"
+    );
+    assert!(
+        matches!(&ui.node("model-query").unwrap().control, Control::Field { value, .. } if value == "5.4")
+    );
+    assert!(ui.shortcut(effort, Some("model-options")));
+    assert!(ui.node("model-query").is_none());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(draft(&ui), "keep 🍊");
+    assert_eq!(ui.node("model").unwrap().control.name(), "GPT-5.5");
+    assert!(log.borrow().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_shortcut_hint_tracks_the_active_model_binding() {
+    use bruhs_models::logic::keybindings::default_keybindings;
+    let mut rules = default_keybindings();
+    let tip = |ui: &Session<Sidebar>| {
+        ui.node("model")
+            .unwrap()
+            .control
+            .accessibility_label()
+            .unwrap()
+            .to_owned()
+    };
+    let mut ui = header_window(rules.clone());
+    for width in [1280., 390.] {
+        ui.resize(width, 740.);
+        assert!(
+            tip(&ui).ends_with(" (⌘⇧M)"),
+            "model button omits the picker shortcut"
+        );
+    }
+    let index = rules
+        .iter()
+        .position(|r| r.command == "model.picker")
+        .unwrap();
+    rules[index].key = "mod+u".into();
+    let mut ui = header_window(rules.clone());
+    assert!(tip(&ui).ends_with(" (⌘U)"));
+    assert!(ui.shortcut(peel::Shortcut::character('u', false, false), Some("draft")));
+    assert_eq!(ui.take_focus(), Some("model-query"));
+    rules[index].when = Some("composerFocus".into());
+    assert!(!tip(&header_window(rules.clone())).contains('⌘'));
+    rules[index].when = None;
+    let mut conflict = rules[index].clone();
+    conflict.command = "sidebar.toggle".into();
+    rules.push(conflict);
+    assert!(!tip(&header_window(rules)).contains('⌘'));
+}
+
+#[test]
+fn composer_shortcut_does_not_offer_permissions_as_effort() {
+    let (mut ui, _) = window();
+    assert!(ui.node("effort").is_none());
+    let effort = peel::Shortcut::character('e', true, false);
+    assert!(
+        !ui.shortcut(effort, Some("draft")),
+        "model without options opened the effort menu"
+    );
+    assert!(ui.input("model", Input::Activate));
+    assert_eq!(ui.take_focus(), Some("model-query"));
+    assert!(!ui.shortcut(effort, Some("model-query")));
+    assert!(ui.node("model-query").is_some());
+    assert_eq!(ui.take_focus(), None);
+}
+
+#[test]
+fn composer_shortcut_waits_for_choices_unless_search_resumes() {
+    use bruhs_models::delivery::writer_catalog::WriterCatalog;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let model = desktop_with_catalog(
+        dir.path(),
+        "gpt-5.5".into(),
+        |_| Ok(WriterCatalog::saved_model_metadata()),
+        |_| panic!("picker must not send"),
+    )
+    .unwrap();
+    let mut ui = Session::new(model, 1280., 740.);
+    for resume in [false, true] {
+        assert!(ui.input("model", Input::Activate));
+        assert_eq!(ui.take_focus(), Some("model-query"));
+        let catalog = ui.take_requests().pop().unwrap();
+        assert!(ui.input("model-query", Input::Edit("5".into())));
+        assert!(ui.shortcut(
+            peel::Shortcut::character('e', true, false),
+            Some("model-query")
+        ));
+        assert!(ui.node("model-loading").is_some());
+        assert!(ui.take_requests().is_empty());
+        if resume {
+            assert!(ui.input("model-query", Input::Edit("5.4".into())));
+        }
+        assert!(ui.complete(catalog.run().unwrap()));
+        assert_eq!(
+            ui.take_focus(),
+            Some(if resume {
+                "model-query"
+            } else {
+                "model-options"
+            })
+        );
+        assert!(ui.dismiss_dialog());
+        assert_eq!(ui.take_focus(), Some("draft"));
+    }
+}
+
+#[test]
+fn composer_shortcut_keeps_search_focus_if_the_catalog_removes_effort() {
+    use bruhs_models::delivery::writer_catalog::WriterCatalog;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let model = desktop_with_catalog(
+        dir.path(),
+        "gpt-5.5".into(),
+        |_| {
+            let mut catalog = WriterCatalog::saved_model_metadata();
+            catalog
+                .models
+                .iter_mut()
+                .find(|m| m.id == "gpt-5.5")
+                .unwrap()
+                .options
+                .clear();
+            Ok(catalog)
+        },
+        |_| panic!("picker must not send"),
+    )
+    .unwrap();
+    let mut ui = Session::new(model, 1280., 740.);
+    assert!(ui.shortcut(peel::Shortcut::character('e', true, false), Some("draft")));
+    let catalog = ui.take_requests().pop().unwrap();
+    assert!(ui.complete(catalog.run().unwrap()));
+    assert_eq!(
+        ui.take_focus(),
+        Some("model-query"),
+        "late catalog redirected effort to permissions"
+    );
+}

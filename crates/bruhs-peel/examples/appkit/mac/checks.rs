@@ -145,6 +145,42 @@ fn check_rename(window: &NSWindow, table: &NSTableView) {
     println!("AppKit inline Rename selected Unicode title, cancelled, used F2, committed on Return and blur and preserved active draft");
 }
 
+const PROJECT_MARK: usize = 5;
+const PIN_MARK: usize = PROJECT_MARK + 1;
+
+fn check_thread_drag(window: &NSWindow, table: &NSTableView) {
+    let title = |row| {
+        table
+            .viewAtColumn_row_makeIfNecessary(0, row, true)
+            .expect("pinned row")
+            .subviews()
+            .objectAtIndex(0)
+            .downcast::<NSTextField>()
+            .expect("thread title")
+            .stringValue()
+    };
+    let first = title(1);
+    let second = title(2);
+    assert_ne!(first, second);
+    let mouse = |kind, row| {
+        let point = secondary_click(window, table, row).locationInWindow();
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, point, NSEventModifierFlags::empty(), 0.,
+            window.windowNumber(), None, 1, 1, 1.,
+        ).expect("drag event")
+    };
+    for (one, two) in [(&second, &first), (&first, &second)] {
+        table.mouseDown(&mouse(NSEventType::LeftMouseDown, 2));
+        table.mouseDragged(&mouse(NSEventType::LeftMouseDragged, 1));
+        table.mouseUp(&mouse(NSEventType::LeftMouseUp, 1));
+        window.displayIfNeeded();
+        assert_eq!(&title(1), one);
+        assert_eq!(&title(2), two);
+        assert_eq!(table.selectedRow(), 0);
+    }
+    println!("AppKit pinned thread drag and restore passed");
+}
+
 fn check_row_reuse(window: &NSWindow, table: &NSTableView) {
     let field = control(window, "filter")
         .downcast::<NSTextField>()
@@ -167,12 +203,13 @@ fn check_row_reuse(window: &NSWindow, table: &NSTableView) {
                     .objectAtIndex(0)
                     .downcast::<NSTextField>()
                     .expect("title");
-                let badge = fields.objectAtIndex(4);
+                let badge = fields.objectAtIndex(PIN_MARK);
                 (title, badge)
             })
             .collect::<Vec<_>>()
     };
     window.displayIfNeeded();
+    let unfiltered = table.numberOfRows();
     let before = visible();
     assert!(before.len() >= 4);
     let titles: Vec<_> = before
@@ -208,7 +245,15 @@ fn check_row_reuse(window: &NSWindow, table: &NSTableView) {
         assert!((badge_x - after[0].1.frame().origin.x - shift).abs() < 1.);
     }
     for expected in [386, 514] {
-        crate::shelves::fold(window, "Settled");
+        let settled = table
+            .viewAtColumn_row_makeIfNecessary(0, 385, true)
+            .expect("settled shelf");
+        assert!(settled
+            .accessibilityLabel()
+            .expect("shelf name")
+            .to_string()
+            .starts_with("Settled ("));
+        assert!(settled.accessibilityPerformPress());
         window.displayIfNeeded();
         assert_eq!(table.numberOfRows(), expected);
         let after = visible();
@@ -235,7 +280,7 @@ fn check_row_reuse(window: &NSWindow, table: &NSTableView) {
         assert!(hit[0].1.isHidden() && !hit[0].1.isAccessibilityElement());
         assert_eq!(table.selectedRow(), -1);
         search("No fixture matches this", 0);
-        search("", 512);
+        search("", unfiltered);
         let restored = visible();
         assert_eq!(table.selectedRow(), 0);
         assert_eq!(restored.len(), before.len());
@@ -271,7 +316,8 @@ pub fn check() {
         .expect("model picker button");
     let logo = provider.image().expect("provider mark");
     assert!(!logo.isTemplate(), "provider colors were lost");
-    assert_eq!(logo.size().width, 12.);
+    assert_eq!(logo.size().height, 12.);
+    assert_eq!(logo.size().width, 10. + 12. + 4.);
     for (id, name) in [
         ("palette", "Command palette"),
         ("scope", "Filter threads by project"),
@@ -299,24 +345,20 @@ pub fn check() {
         .viewAtColumn_row_makeIfNecessary(0, 0, true)
         .expect("visible thread view");
     let fields = row.subviews().to_vec();
-    assert_eq!(fields.len(), 5);
-    for image in &fields[3..] {
+    assert_eq!(fields.len(), 9);
+    assert!(fields[PIN_MARK + 1..].iter().all(|image| image.isHidden()));
+    for image in &fields[PROJECT_MARK..=PIN_MARK] {
         let image = image.downcast_ref::<NSImageView>().expect("row image");
         assert!(image.image().is_some() && !image.isHidden());
     }
     assert_eq!(
-        fields[4]
+        fields[PIN_MARK]
             .accessibilityLabel()
             .expect("pin status")
             .to_string(),
         "Pinned"
     );
-    assert!(!fields[3].isAccessibilityElement());
-    let unpinned = table
-        .viewAtColumn_row_makeIfNecessary(0, 128, true)
-        .expect("unpinned thread");
-    let inactive = unpinned.subviews().objectAtIndex(4);
-    assert!(inactive.isHidden() && !inactive.isAccessibilityElement());
+    assert!(!fields[PROJECT_MARK].isAccessibilityElement());
     let title = fields[0]
         .downcast_ref::<NSTextField>()
         .expect("title field");
@@ -331,7 +373,7 @@ pub fn check() {
     assert_eq!(age.stringValue().to_string(), "now");
     assert!(!age.isHidden());
     let edge = row.frame().size.width;
-    for field in [&fields[2], &fields[4]] {
+    for field in [&fields[2], &fields[PIN_MARK]] {
         let rect = field.frame();
         assert!(
             edge - rect.origin.x - rect.size.width >= 16.,
@@ -364,6 +406,11 @@ pub fn check() {
     assert!(title.frame().origin.y >= detail.frame().origin.y + detail.frame().size.height);
     assert_eq!(table.rowHeight() + table.intercellSpacing().height, 70.);
     check_row_reuse(&window, &table);
+    let unpinned = table
+        .viewAtColumn_row_makeIfNecessary(0, 128, true)
+        .expect("unpinned thread");
+    let inactive = unpinned.subviews().objectAtIndex(PIN_MARK);
+    assert!(inactive.isHidden() && !inactive.isAccessibilityElement());
     let reply = control(&window, "reply")
         .downcast::<NSTextView>()
         .expect("reply text view");
@@ -420,19 +467,23 @@ pub fn check() {
     let restored_text: &NSText = &restored;
     let selection = restored_text.selectedRange();
     assert!(window.makeFirstResponder(Some(&restored)));
-    assert!(shortcut(&window, "m", 46, true));
-    let search = control(&window, "model-query")
-        .downcast::<NSTextField>()
-        .expect("model search");
-    let field = search
-        .currentEditor()
-        .expect("model search focus")
-        .downcast::<NSTextView>()
-        .expect("editor");
-    // SAFETY: Type into our empty field editor on the AppKit main thread.
-    unsafe {
-        field.insertText_replacementRange(&NSString::from_str("openai 5.4"), NSRange::new(0, 0));
-    }
+    let search_for = |text: &str| {
+        assert!(shortcut(&window, "m", 46, true));
+        let search = control(&window, "model-query")
+            .downcast::<NSTextField>()
+            .expect("model search");
+        let field = search
+            .currentEditor()
+            .expect("model search focus")
+            .downcast::<NSTextView>()
+            .expect("editor");
+        // SAFETY: Type into our empty field editor on the AppKit main thread.
+        unsafe {
+            field.insertText_replacementRange(&NSString::from_str(text), NSRange::new(0, 0));
+        }
+        search
+    };
+    search_for("openai 5.4");
     enter(&window);
     let options = control(&window, "model-options")
         .downcast::<NSTableView>()
@@ -464,7 +515,7 @@ pub fn check() {
     let model_frame = model_button.frame();
     let effort_frame = control(&window, "effort").frame();
     assert!(
-        model_frame.size.width <= 90.,
+        model_frame.size.width == 92.,
         "model spacing {model_frame:?}"
     );
     assert!(
@@ -474,6 +525,23 @@ pub fn check() {
     assert!(effort_frame.origin.x >= model_frame.origin.x + model_frame.size.width);
     assert_eq!(title("model"), "GPT-5.4");
     assert_eq!(title("effort"), "Medium");
+    assert_eq!(
+        model_button.toolTip().expect("model shortcut").to_string(),
+        "Change model: GPT-5.4 (⌘⇧M)"
+    );
+    let search = search_for("5.5");
+    assert!(shortcut(&window, "e", 14, true));
+    let options = control(&window, "model-options")
+        .downcast::<NSTableView>()
+        .expect("filtered picker options");
+    assert!(window.firstResponder().as_deref() == Some(&*options));
+    assert_eq!(options.selectedRow(), 1);
+    assert_eq!(search.stringValue().to_string(), "5.5");
+    assert!(shortcut(&window, "e", 14, true));
+    assert!(window.firstResponder().as_deref() == Some(&*restored));
+    assert_eq!(restored_text.selectedRange(), selection);
+    assert_eq!(title("model"), "GPT-5.4");
+    println!("AppKit model shortcut, filtered effort focus and dismissal passed");
     assert!(shortcut(&window, "e", 14, true));
     assert_eq!(
         control(&window, "model-options")
@@ -626,6 +694,7 @@ pub fn check() {
     assert_eq!(table.selectedRow(), 0);
     assert_eq!(draft(&window).string().to_string(), "- café 🍊\n- ");
     check_rename(&window, &table);
+    check_thread_drag(&window, &table);
     assert!(shortcut(&window, "N", 45, true));
     assert_eq!(table.numberOfRows(), 515);
     press(&window, "new");

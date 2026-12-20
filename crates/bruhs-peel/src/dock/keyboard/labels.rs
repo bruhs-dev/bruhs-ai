@@ -9,16 +9,18 @@ pub(super) fn key_text(raw: &str) -> Option<String> {
     }
 }
 
-pub(crate) struct Header {
+pub(crate) struct Hints {
     pub(crate) terminal: String,
     pub(crate) panel: String,
+    pub(crate) model_suffix: String,
 }
 
-impl Header {
+impl Hints {
     pub(super) fn new(rules: &[Keybinding]) -> Self {
         Self {
             terminal: label(rules, "terminal.toggle", "Toggle terminal"),
             panel: label(rules, "rightPanel.toggle", "Toggle right panel"),
+            model_suffix: label(rules, "model.picker", ""),
         }
     }
 }

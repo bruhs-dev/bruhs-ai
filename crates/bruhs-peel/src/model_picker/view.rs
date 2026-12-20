@@ -89,7 +89,10 @@ impl Sidebar {
                 text_padding: leading.then_some((10, 0)),
                 preserve_svg_color: original,
                 icon_only,
-                accessibility_label: Some(format!("Change model, {title}")),
+                accessibility_label: Some(format!(
+                    "Change model: {title}{}",
+                    self.keybindings.hints.model_suffix
+                )),
                 ..Default::default()
             });
         controls.push(chip(model));

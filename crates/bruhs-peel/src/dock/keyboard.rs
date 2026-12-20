@@ -142,7 +142,7 @@ use labels::key_text;
 
 pub(crate) struct Shortcuts {
     pub(crate) map: Keymap,
-    pub(crate) header: labels::Header,
+    pub(crate) hints: labels::Hints,
     rules: Arc<Vec<Keybinding>>,
     local: bool,
     catalog: OnceCell<Vec<Command>>,
@@ -158,7 +158,7 @@ struct Command {
 impl Shortcuts {
     pub(crate) fn new(rules: Vec<Keybinding>) -> Self {
         Self {
-            header: labels::Header::new(&rules),
+            hints: labels::Hints::new(&rules),
             map: Keymap::desktop(rules.clone()),
             rules: Arc::new(rules),
             local: false,
