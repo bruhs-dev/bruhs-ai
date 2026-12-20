@@ -8,13 +8,8 @@ use bruhs_models::{
 };
 use peel::{label, row, spacer, ControlStyle, Rgb, TextStyle, View};
 use serde::Deserialize;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-const NOTICE_TIMER: &str = "role-notice";
-const NOTICE_VISIBLE: Duration = Duration::from_secs(8);
 const CHIP_MAX_WIDTH: u16 = 128;
 const CHIP_PADDING: u16 = 6;
 const CHIP_HEIGHT: u16 = 20;
@@ -31,14 +26,6 @@ pub(crate) struct Settings {
     pub(crate) effort: Option<String>,
     pub(crate) project_access: BTreeMap<String, PermissionMode>,
     pub(crate) overridden: BTreeSet<String>,
-    notice: Option<Notice>,
-    serial: u64,
-}
-
-struct Notice {
-    key: u64,
-    text: String,
-    serial: u64,
 }
 
 #[derive(Default, Deserialize)]
@@ -69,8 +56,6 @@ impl Settings {
                     Some((path, PermissionMode::parse_lossy(&prefs.permissions?)))
                 })
                 .collect(),
-            notice: None,
-            serial: 0,
         }
     }
 
@@ -145,11 +130,6 @@ impl Assigned {
             self.session_stamp = stamp;
         }
     }
-}
-
-#[derive(Clone)]
-pub(crate) enum Event {
-    Expire(u64),
 }
 
 pub(super) struct TurnRole {
@@ -253,26 +233,6 @@ impl Live {
             kiro: kiro.unwrap_or_default(),
         }
     }
-
-    pub(crate) fn role_notice(&self, key: u64) -> Option<&str> {
-        self.roles
-            .notice
-            .as_ref()
-            .filter(|notice| notice.key == key)
-            .map(|notice| notice.text.as_str())
-    }
-
-    fn show_role_notice(&mut self, key: u64, text: String, cx: &mut Context<Action>) {
-        self.roles.serial += 1;
-        let serial = self.roles.serial;
-        cx.announce(&text);
-        self.roles.notice = Some(Notice { key, text, serial });
-        cx.after(
-            NOTICE_TIMER,
-            NOTICE_VISIBLE,
-            Action::Role(Event::Expire(serial)),
-        );
-    }
 }
 
 impl Sidebar {
@@ -312,20 +272,6 @@ impl Sidebar {
         let path = &self.projects.get(project?)?.path;
         let mode = self.live.as_ref()?.roles.project_access.get(path)?;
         Some(model_picker::Access::from_mode(*mode))
-    }
-
-    pub(crate) fn role_event(&mut self, event: Event) {
-        let Event::Expire(serial) = event;
-        if let Some(live) = self.live.as_mut() {
-            if live
-                .roles
-                .notice
-                .as_ref()
-                .is_some_and(|n| n.serial == serial)
-            {
-                live.roles.notice = None;
-            }
-        }
     }
 
     pub(super) fn submit_role(&mut self, cx: &mut Context<Action>) -> bool {
@@ -386,7 +332,7 @@ impl Sidebar {
             }
         };
         let key = thread.key;
-        live.show_role_notice(key, command.notice, cx);
+        live.feedback.show(key, command.notice, cx);
         if changed {
             self.refresh();
             self.schedule_checkpoint(cx, false);

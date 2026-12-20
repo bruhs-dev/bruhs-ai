@@ -50,7 +50,6 @@ pub(crate) use quota::Event as QuotaEvent;
 pub use quota::{QuotaHost, QuotaPreferences};
 mod recovery;
 pub(crate) mod roles;
-pub(crate) use roles::Event as RoleEvent;
 mod routing;
 mod secret;
 pub(crate) use secret::Command as SecretCommand;
@@ -229,6 +228,7 @@ pub(super) struct Live {
     quota: quota::Service,
     pub(crate) places: placement::Service,
     pub(crate) roles: roles::Settings,
+    feedback: notice::Feedback,
     pub(crate) follow_up_steer: bool,
     pub(crate) context: context_meter::Menu,
     pub(crate) export: export::Panel,
@@ -527,6 +527,7 @@ pub(crate) fn build(
         quota: Default::default(),
         places: Default::default(),
         roles: Default::default(),
+        feedback: Default::default(),
         follow_up_steer: false,
         context: Default::default(),
         export: Default::default(),

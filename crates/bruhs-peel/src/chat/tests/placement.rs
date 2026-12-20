@@ -1025,3 +1025,23 @@ fn question_file_preview_verifies_the_worktree_and_rechecks_trust_on_refresh() {
         .contains("Trust"));
     assert!(ui.node("panel-content").is_none());
 }
+
+#[test]
+fn worktree_branch_feedback_is_visible_until_dismissed() {
+    let (model, log, _) = model(Some(WorkspaceChoice::NewWorktree), Ok(()));
+    let mut ui = Session::new(model, 740., 620.);
+    run(&mut ui, "worktree-repo-defaults");
+    send(&mut ui, "fix the login");
+    run(&mut ui, "worktree-place");
+    let message = "Named the branch bruhs/fix-login.";
+    assert_eq!(ui.take_announcements(), [message]);
+    assert!(
+        ui.node("notice")
+            .is_some_and(|n| n.control.name() == message),
+        "worktree branch feedback was only announced"
+    );
+    assert!(ui.input("dismiss-notice", Input::Activate));
+    assert_ne!(ui.node("notice").unwrap().control.name(), message);
+    assert!(ui.node("dismiss-notice").is_none());
+    assert_eq!(log.borrow().len(), 1);
+}

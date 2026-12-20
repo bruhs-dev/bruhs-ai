@@ -532,7 +532,7 @@ impl Sidebar {
                             });
                         }
                         if let Some(notice) = notice {
-                            cx.announce(&notice);
+                            live.feedback.show(key, notice, cx);
                         }
                         thread.reply.place_on(path, branch);
                     }

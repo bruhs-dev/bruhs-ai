@@ -732,7 +732,7 @@ impl Sidebar {
                 | super::placement::Event::Repo(..)
                 | super::placement::Event::Cleanup(super::placement::cleanup::Event::Poll),
             )
-            | Action::Role(_)
+            | Action::DismissNotice(_)
             | Action::Back => return,
             _ => false,
         };

@@ -1,5 +1,82 @@
 use super::*;
-use peel::{button, label};
+use crate::{appearance, icons};
+use peel::{button, label, row, ControlStyle, Rgb};
+use std::time::Duration;
+
+const TIMER: &str = "chat-notice";
+
+#[derive(Default)]
+pub(super) struct Feedback {
+    serial: u64,
+    message: Option<(u64, String)>,
+}
+
+impl Feedback {
+    pub(super) fn show(&mut self, key: u64, text: String, cx: &mut Context<Action>) {
+        self.serial += 1;
+        cx.announce(&text);
+        self.message = Some((key, text));
+        cx.after(
+            TIMER,
+            Duration::from_secs(8),
+            Action::DismissNotice(self.serial),
+        );
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn dismiss_notice(&mut self, serial: u64, cx: &mut Context<Action>) {
+        if let Some(live) = self.live.as_mut().filter(|l| l.feedback.serial == serial) {
+            live.feedback.message = None;
+            cx.cancel(TIMER);
+        }
+    }
+}
+
+impl Live {
+    pub(crate) fn feedback_view(
+        &self,
+        key: u64,
+        width: f64,
+        answering: bool,
+    ) -> Option<View<Action>> {
+        let (owner, message) = self.feedback.message.as_ref()?;
+        if *owner != key {
+            return None;
+        }
+        let theme = appearance::theme();
+        let surface = Rgb::from_hex(appearance::prose().palette.surface[2]);
+        let close_width = if cfg!(target_os = "macos") { 24 } else { 72 };
+        let available = width - f64::from(close_width + 24);
+        let lines =
+            appearance::wrapped_lines(message, available, 8.).min(if answering { 2 } else { 4 });
+        let text = label("notice", message.as_str()).control_style(ControlStyle {
+            text: theme.body,
+            wrap_label: true,
+            line_height: Some(20.),
+            ..Default::default()
+        });
+        let dismiss = button(
+            "dismiss-notice",
+            "Dismiss",
+            Action::DismissNotice(self.feedback.serial),
+        )
+        .control_style(ControlStyle {
+            accessibility_label: Some("Dismiss notice".into()),
+            ..Default::default()
+        })
+        .icon(appearance::icon(icons::CLOSE, "").bytes)
+        .width(close_width);
+        Some(
+            row([text, dismiss])
+                .gap(8)
+                .padding_xy(8, 0)
+                .height((lines * 20).max(24))
+                .background(appearance::overlay(theme.window, surface, 75))
+                .corner_radius(6),
+        )
+    }
+}
 
 impl Live {
     pub fn alert(&self, thread: &Thread) -> bool {
@@ -36,9 +113,6 @@ impl Live {
             );
         }
         if let Some(message) = self.command_notice(thread).or_else(|| invalid(thread)) {
-            return label("notice", message);
-        }
-        if let Some(message) = self.role_notice(thread.key) {
             return label("notice", message);
         }
         let state = self.conversations.get(&thread.key);

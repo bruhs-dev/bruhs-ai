@@ -505,6 +505,14 @@ impl App for Sidebar {
         let offline = self.live.is_none() && self.workspace_copy.is_none();
         let card = self.live.as_ref().is_none_or(|live| live.alert(current));
         let banner = |notice: View<Action>, compact_notice: bool| {
+            if let Some(feedback) = self
+                .live
+                .as_ref()
+                .filter(|_| !card)
+                .and_then(|live| live.feedback_view(current.key, content_width, compact_notice))
+            {
+                return feedback;
+            }
             if compact_notice || !card {
                 notice.height(20)
             } else if offline {

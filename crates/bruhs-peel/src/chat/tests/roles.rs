@@ -404,7 +404,7 @@ fn the_role_notice_expires_and_a_newer_notice_is_kept() {
     let timers = |ui: &mut Session<Sidebar>| {
         ui.take_requests()
             .into_iter()
-            .filter(|r| r.key() == Some("role-notice"))
+            .filter(|r| r.key() == Some("chat-notice"))
             .map(|r| r.delay())
             .collect::<Vec<_>>()
     };
@@ -412,9 +412,9 @@ fn the_role_notice_expires_and_a_newer_notice_is_kept() {
     assert_eq!(timers(&mut ui), [Some(std::time::Duration::from_secs(8))]);
     type_command(&mut ui, "/role");
     assert_eq!(timers(&mut ui).len(), 1);
-    ui.dispatch(Action::Role(RoleEvent::Expire(1)));
+    ui.dispatch(Action::DismissNotice(1));
     assert!(notice(&ui).starts_with("Role: Reviewer. /role none"));
-    ui.dispatch(Action::Role(RoleEvent::Expire(2)));
+    ui.dispatch(Action::DismissNotice(2));
     assert!(!notice(&ui).starts_with("Role:"), "{}", notice(&ui));
 }
 
@@ -620,3 +620,22 @@ fn sidebar_cards_name_the_role_between_the_branch_and_the_model() {
     assert!(card(&ui, first).footer_tag.is_none());
 }
 mod settings;
+
+#[test]
+fn chat_feedback_is_scoped_and_dismissing_it_preserves_the_next_draft() {
+    let (mut ui, log) = roles_window();
+    type_command(&mut ui, "/role Reviewer");
+    assert!(ui.node("dismiss-notice").is_some());
+    assert!(ui.input("draft", Input::Edit("next question".into())));
+    assert!(ui.input("dismiss-notice", Input::Activate));
+    assert_eq!(current(&ui).draft, "next question");
+    assert!(ui.node("dismiss-notice").is_none());
+    type_command(&mut ui, "/role");
+    assert!(ui.node("dismiss-notice").is_some());
+    ui.dispatch(Action::NewThread {
+        inherit_project: true,
+    });
+    assert!(ui.node("dismiss-notice").is_none());
+    assert!(!notice(&ui).starts_with("Role:"));
+    assert!(log.borrow().is_empty());
+}

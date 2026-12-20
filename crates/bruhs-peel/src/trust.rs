@@ -73,26 +73,6 @@ impl Trust {
     }
 }
 
-fn lines(text: &str, width: f64, advance: f64) -> u16 {
-    let columns = (width / advance).floor().max(1.);
-    let mut used = 0.;
-    let mut count = 1u16;
-    for word in text.split_whitespace() {
-        let length = f64::from(u32::try_from(word.chars().count()).unwrap_or(u32::MAX));
-        if used > 0. && used + 1. + length > columns {
-            count = count.saturating_add(1);
-            used = length;
-        } else {
-            used += length + if used > 0. { 1. } else { 0. };
-        }
-        while used > columns {
-            count = count.saturating_add(1);
-            used -= columns;
-        }
-    }
-    count
-}
-
 fn button_width(title: &str) -> u16 {
     let chars = f64::from(u32::try_from(title.chars().count()).unwrap_or(u32::MAX));
     (chars * BUTTON_ADVANCE + 18.).round().to_u16_saturating()
@@ -238,11 +218,12 @@ impl Sidebar {
         let text_width = width
             - f64::from(2 + 2 * PADDING_X + ICON + ICON_GAP + ACTION_GAP)
             - f64::from(action_width);
-        let title_height = TITLE_LINE * lines(&summary, text_width, TITLE_ADVANCE);
+        let title_height =
+            TITLE_LINE * appearance::wrapped_lines(&summary, text_width, TITLE_ADVANCE);
         let detail = self.trust.error.clone();
-        let detail_height = detail
-            .as_deref()
-            .map_or(0, |d| DETAIL_LINE * lines(d, text_width, DETAIL_ADVANCE));
+        let detail_height = detail.as_deref().map_or(0, |d| {
+            DETAIL_LINE * appearance::wrapped_lines(d, text_width, DETAIL_ADVANCE)
+        });
         let text_height = title_height
             + if detail.is_some() {
                 2 + detail_height

@@ -515,6 +515,26 @@ pub(crate) fn outline(theme: &Theme, background: Rgb) -> peel::ControlStyle {
     }
 }
 
+pub(crate) fn wrapped_lines(text: &str, width: f64, advance: f64) -> u16 {
+    let columns = (width / advance).floor().max(1.);
+    let mut used = 0.;
+    let mut count = 1u16;
+    for word in text.split_whitespace() {
+        let length = f64::from(u32::try_from(word.chars().count()).unwrap_or(u32::MAX));
+        if used > 0. && used + 1. + length > columns {
+            count = count.saturating_add(1);
+            used = length;
+        } else {
+            used += length + if used > 0. { 1. } else { 0. };
+        }
+        while used > columns {
+            count = count.saturating_add(1);
+            used -= columns;
+        }
+    }
+    count
+}
+
 pub fn icon(path: &str, alt: &'static str) -> peel::SvgIcon {
     peel::SvgIcon {
         bytes: bruhs_ui::icons::load(path).expect("embedded Bruhs icon"),
