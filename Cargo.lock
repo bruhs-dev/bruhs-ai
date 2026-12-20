@@ -1304,6 +1304,7 @@ dependencies = [
 name = "bruhs-peel"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "bruhs-models",
  "bruhs-os",
  "bruhs-ui",
@@ -1316,6 +1317,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit",
+ "objc2-web-kit",
  "peel-ui",
  "serde",
  "serde_json",

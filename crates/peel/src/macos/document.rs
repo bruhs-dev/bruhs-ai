@@ -5,6 +5,9 @@ use objc2_app_kit::{NSAccessibility, NSButton, NSScrollView, NSText, NSTextView}
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 
+#[cfg(feature = "webview")]
+mod media;
+
 define_class!(
     // SAFETY: A read-only AppKit document. Size changes occur on the main thread.
     #[unsafe(super=NSTextView)]
@@ -195,6 +198,8 @@ pub(super) struct Document {
     pub view: Retained<NSTextView>,
     links: RefCell<Vec<(u64, std::ops::Range<usize>)>>,
     presses: RefCell<Vec<Retained<NSButton>>>,
+    #[cfg(feature = "webview")]
+    media: media::Previews,
     shown: RefCell<Option<TextSnapshot>>,
     search: RefCell<crate::search::Selection>,
     gutter: RefCell<Option<Retained<Gutter>>>,
@@ -234,6 +239,8 @@ impl Document {
             view,
             links: RefCell::default(),
             presses: RefCell::default(),
+            #[cfg(feature = "webview")]
+            media: media::Previews::default(),
             shown: RefCell::default(),
             search: RefCell::default(),
             gutter: RefCell::default(),
@@ -621,6 +628,10 @@ impl Document {
                 delta.map_or(0, |(_, units)| units)
             };
             super::decoration::fit(&self.view, from);
+            #[cfg(feature = "webview")]
+            if resize || delta.is_none() || next.has_media_since(from) {
+                self.media.sync(&self.view, next, fill);
+            }
             if self.footer().is_some() && (previous.is_none() || follow) {
                 text.scrollRangeToVisible(NSRange::new(next.utf16_len(), 0));
             }

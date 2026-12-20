@@ -617,12 +617,18 @@ threads closes the attachment and discards a pending preview. The Files
 panel and editor launcher use the selected thread’s checkout. Opening a
 worktree file rechecks trust and the worktree’s registration in Git.
 
-Standalone reply images appear after the reply finishes. **Source** shows
-the image address. **Preview** returns to the image. For external images,
-review the address and choose **Load external media** for each image you
-want to see. Reopening the thread requires fresh approval. **Download**
-saves the displayed bytes to a location you choose, even if the original
-file has changed. The desktop host caps inline images at 32 MiB.
+After a reply finishes, standalone images appear in the transcript.
+On Mac, choose **Show audio**, **Show video** or **View PDF** to open a
+local preview. Audio and video wait for Play. Opening a second player or
+PDF closes the first. On Windows and Linux, use **Load for download**
+for these files. A supplied transcript appears below its caption.
+
+**Source** shows the address. **Preview** returns to the card. For an
+external file, review the address and choose **Load external media**.
+Approval covers only that card. Closing the preview or leaving the thread
+expires it. **Download** saves the approved bytes to a location you choose
+even if the original has changed. The desktop host limits images to
+32 MiB and other media to 50 MiB.
 
 While a reply streams, tool activity follows the answer. When the reply
 finishes, activity moves above the answer. Zen waits for completion and
@@ -1130,7 +1136,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --approval` | Checks review text and both buttons in each client, then denies the synthetic request in Peel |
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
 | `python3 scripts/peel_appkit.py --reader` | Checks selection, reading position, focus, the working indicator, tool activity and final Markdown. Repeats while following the end. |
-| `python3 scripts/peel_appkit.py --media` | Exercises image consent, Source and Preview, Find, the sent file viewer, compact question controls and draft focus. External images use a synthetic host. |
+| `python3 scripts/peel_appkit.py --media` | Checks consent, Source and Preview, Find, WAV and MP4 metadata, player resizing, PDF pixels, the sent file viewer, compact question controls and draft focus. All files are synthetic. |
 | `python3 scripts/peel_appkit.py --branch` | Checks the branch switcher’s expanded state, paste routing and pull request suggestions in a synthetic checkout. |
 | `python3 scripts/peel_appkit.py --fields target/field-pairs` | Checks a light input in a dark theme with native and drawn buttons. Captures the composer and Settings search and verifies their text, hints, caret, labels, focus, emoji selection and undo. |
 | `python3 scripts/peel_appkit.py --dock [CAPTURES]` | Runs the same synthetic workspace through native and drawn buttons. Checks code language selection and undo, task modes, keyboard and draft selection, calendar scrolling and gestures, settings, archive recovery and meeting notes. Supply a directory to save composer and picker screenshots. |

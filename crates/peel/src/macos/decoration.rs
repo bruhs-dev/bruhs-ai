@@ -500,6 +500,39 @@ fn intersects(a: NSRect, b: NSRect) -> bool {
         && b.origin.y < a.origin.y + a.size.height
 }
 
+#[cfg(feature = "webview")]
+pub(super) fn media_frame(view: &NSTextView, anchor: &crate::MediaAnchor) -> Option<NSRect> {
+    // SAFETY: The attached view owns the layout manager, container and storage on this thread.
+    let (layout, container, storage) = unsafe {
+        (
+            view.layoutManager()?,
+            view.textContainer()?,
+            view.textStorage()?,
+        )
+    };
+    if anchor.utf16.end > storage.length() {
+        return None;
+    }
+    let geometry = Geometry {
+        storage: &storage,
+        layout: &layout,
+        container: &container,
+        origin: view.textContainerOrigin(),
+    };
+    let range = NSRange::new(anchor.utf16.start, anchor.utf16.len());
+    let (_, _, _, used) = geometry.lines(range)?;
+    let padding = container.lineFragmentPadding();
+    let left = padding + f64::from(anchor.inset);
+    let width = container.size().width - padding - f64::from(anchor.end_inset) - left;
+    let top = used.origin.y + used.size.height + f64::from(anchor.media.gap);
+    (width > 0.).then(|| {
+        NSRect::new(
+            NSPoint::new(geometry.origin.x + left, geometry.origin.y + top),
+            NSSize::new(width, f64::from(anchor.media.height)),
+        )
+    })
+}
+
 pub(super) fn draw(view: &NSTextView, dirty: NSRect) {
     // SAFETY: The attached view owns its text system and draws on the main thread.
     let (Some(layout), Some(container), Some(storage)) = (unsafe {

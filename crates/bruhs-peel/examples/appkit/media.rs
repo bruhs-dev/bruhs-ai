@@ -6,6 +6,9 @@ use objc2_app_kit::{NSEventModifierFlags, NSTextField, NSWindow};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "media/players.rs"]
+mod players;
+
 static EXTERNAL: AtomicUsize = AtomicUsize::new(0);
 
 struct Host;
@@ -14,6 +17,25 @@ impl bruhs_peel::MediaHost for Host {
     fn image(&self, src: &str, _: Option<&str>) -> Result<Vec<u8>, String> {
         assert_eq!(src, "chart.png");
         Ok(include_bytes!("../../assets/camera@3x.png").to_vec())
+    }
+
+    fn media(
+        &self,
+        src: &str,
+        _: Option<&str>,
+        kind: bruhs_models::logic::rich_response::MediaKind,
+    ) -> Result<Vec<u8>, String> {
+        if src == "red.pdf" {
+            assert_eq!(kind, bruhs_models::logic::rich_response::MediaKind::Pdf);
+            return Ok(players::red_pdf());
+        }
+        if src == "mint.mp4" {
+            assert_eq!(kind, bruhs_models::logic::rich_response::MediaKind::Video);
+            return Ok(include_bytes!("media/mint.mp4").to_vec());
+        }
+        assert_eq!(src, "memo.wav");
+        assert_eq!(kind, bruhs_models::logic::rich_response::MediaKind::Audio);
+        Ok(players::silence())
     }
 
     fn external_image(&self, src: &str) -> Result<Vec<u8>, String> {
@@ -107,8 +129,7 @@ fn found(step: usize, directory: PathBuf) {
     let window = test_window();
     assert_eq!(label(&window, "thread-find-count"), "1 of 3");
     save_window(&window, &directory.join("find-bar.png"));
-    println!("AppKit inline image and thread find captured");
-    std::process::exit(0);
+    players::open(directory);
 }
 
 fn attachment(step: usize, stage: u8) {
@@ -176,7 +197,7 @@ pub fn run(directory: PathBuf, attachments: bool) -> std::io::Result<()> {
             "project_path": project, "model_id": "claude-sonnet-4-6",
             "updated_at_ms": now, "messages": [
                 {"role": "user", "content": "Chart the cargo build times."},
-                {"role": "assistant", "content": "Here is the chart.\n\n![Build chart](chart.png)\n\nRun cargo build, then cargo test.\n\n![Remote chart](https://example.invalid/remote.png)"}
+                {"role": "assistant", "content": "Here is the chart.\n\n![Build chart](chart.png)\n\nRun cargo build, then cargo test.\n\n![Remote chart](https://example.invalid/remote.png)\n\n[Voice memo](memo.wav)\n\n[Mint](mint.mp4)\n\n[Sample](red.pdf)"}
             ]
         }]
     });
