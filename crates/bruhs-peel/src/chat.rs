@@ -464,6 +464,14 @@ pub(crate) fn build(
 ) -> Sidebar {
     let now = EpochMs::now();
     let id = Uuid::new_v4().to_string();
+    let switchable = root.is_some();
+    let general_home = if project.is_empty() {
+        root.clone()
+    } else {
+        None
+    };
+    let mut history = crate::snapshot::History::default();
+    history.set_project_path(root);
     let mut sidebar = Sidebar::new(
         [(
             SidebarFacts {
@@ -482,7 +490,7 @@ pub(crate) fn build(
             },
             project,
             "New thread".into(),
-            Default::default(),
+            history,
         )],
         Vec::new(),
         now,
@@ -493,21 +501,6 @@ pub(crate) fn build(
             settled: false,
         },
     );
-    let switchable = root.is_some();
-    let mut general_home = None;
-    if let Some(root) = root {
-        if let Some(index) = sidebar.threads[&id].project {
-            sidebar.projects[index].path.clone_from(&root);
-        } else {
-            general_home = Some(root.clone());
-        }
-        sidebar
-            .threads
-            .get_mut(&id)
-            .expect("initial thread")
-            .reply
-            .set_project_path(Some(root));
-    }
     sidebar.models.initial = super::model_picker::Selection::new(model);
     sidebar.threads.get_mut(&id).expect("initial thread").model = sidebar.models.initial.clone();
     sidebar.live = Some(Live {

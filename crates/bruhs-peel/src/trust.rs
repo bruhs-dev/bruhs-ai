@@ -156,6 +156,7 @@ impl Sidebar {
                         self.trust.status = Some(status);
                         self.trust.error = None;
                         if hidden && self.live.is_some() {
+                            self.reset_project_icons(cx);
                             self.invalidate_branch_review(cx);
                             self.refresh_git(cx);
                             cx.focus("draft");
@@ -172,6 +173,7 @@ impl Sidebar {
     }
 
     pub(crate) fn invalidate_trust(&mut self, cx: &mut Context<Action>) {
+        self.reset_project_icons(cx);
         if self.trust.saving {
             return;
         }

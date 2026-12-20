@@ -36,8 +36,14 @@ pub(super) fn run(directory: PathBuf, two_lines: bool) -> std::io::Result<()> {
             "role":(id == "review").then_some("writer"),"messages":[]}),
         );
     }
+    let saved_icon =
+        bruhs_models::base64::STANDARD.encode(include_bytes!("../../../assets/claude@3x.png"));
     let saved = serde_json::json!({"threads":threads, "active_thread_id":"release", "idle_settle_days":0,
         "roles":{"roles":[{"id":"writer","name":"Release readiness coordinator","instructions":"Write plainly."}]},
+        "project_defaults":{
+            (projects.join("Orchard").to_str().expect("UTF-8 project path")): {"artwork":{"emoji":"🍊"}},
+            (projects.join("Studio").to_str().expect("UTF-8 project path")): {"artwork":{"png":{"data":saved_icon}}}
+        },
         "labs_sidebar":{"enabled":true,"two_lines":two_lines},
         "known_thread_pulls":{"review":{"project":projects.join("Orchard"),"branch":"feature/shortcuts",
             "number":12345,"state":"draft","handled":false}}});
@@ -79,6 +85,23 @@ fn inspect(directory: PathBuf, two_lines: bool, step: u8) {
         .expect("checkout path")
         .to_string()
         .ends_with("/Orchard"));
+    for (index, size) in [(0, 14.), (if step == 1 { 1 } else { 3 }, 42.)] {
+        let row = table
+            .viewAtColumn_row_makeIfNecessary(0, index, true)
+            .expect("folder");
+        assert!(
+            row.subviews().to_vec().iter().any(|view| {
+                let Some(icon) = view.downcast_ref::<objc2_app_kit::NSImageView>() else {
+                    return false;
+                };
+                !icon.isHidden()
+                    && !icon.isAccessibilityElement()
+                    && icon.contentTintColor().is_none()
+                    && icon.image().is_some_and(|image| image.size().width == size)
+            }),
+            "folder artwork missing at row {index}"
+        );
+    }
     if step == 0 {
         assert!(find_control(&window, "notice").is_none());
         let name = if two_lines {

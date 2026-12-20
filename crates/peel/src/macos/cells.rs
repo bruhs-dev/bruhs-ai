@@ -149,10 +149,21 @@ fn populate(
                 supported = false;
                 return;
             }
-            if let Some((bytes, style)) = hints.as_ref().and_then(|s| Some((s.svg?, s))) {
-                let tint = style.text.foreground.filter(|_| !style.preserve_svg_color);
+            if let Some(style) = hints
+                .as_ref()
+                .filter(|s| s.svg.is_some() || s.row_mark.is_some())
+            {
+                let tint = style
+                    .text
+                    .foreground
+                    .filter(|_| !style.preserve_svg_color && style.row_mark.is_none());
                 let size = style.svg_size.unwrap_or(16);
-                let Some(image) = style::svg(bytes, tint.is_some(), size, 0, 0) else {
+                let image = style
+                    .row_mark
+                    .as_ref()
+                    .map(style::mark)
+                    .or_else(|| style::svg(style.svg?, tint.is_some(), size, 0, 0));
+                let Some(image) = image else {
                     supported = false;
                     return;
                 };

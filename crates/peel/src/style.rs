@@ -138,6 +138,8 @@ pub struct ControlStyle {
     pub border: Option<Rgb>,
     pub radius: u16,
     pub image: Option<Raster>,
+    /// Decorative artwork for an AppKit list cell template or row preview.
+    pub row_mark: Option<std::sync::Arc<crate::RowMark>>,
     /// AppKit renders an SVG label or a leading image beside a
     /// button's title. With a foreground the image is a tinted template.
     /// Without one the original colors are retained. Untinted button

@@ -233,8 +233,8 @@ fn peel_provider_lifecycle() {
     assert!(!ui.input("send", Input::Activate));
     let upload = take_work(&mut ui)
         .into_iter()
-        .find(|job| job.delay().is_none())
-        .unwrap();
+        .find(|job| job.key() == Some("upload-file"))
+        .expect("attachment upload");
     assert!(ui.complete(upload.run().unwrap()));
     fs::remove_file(&original).unwrap();
     let copy = fs::read_dir(home.join("attachments"))

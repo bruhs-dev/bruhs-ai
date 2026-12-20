@@ -73,3 +73,66 @@ impl Sidebar {
         }
     }
 }
+
+const ICONS: peel::Key = "sidebar-project-icons";
+pub(crate) type Icons = Arc<[(String, Arc<[u8]>)]>;
+
+impl Sidebar {
+    pub(crate) fn reset_project_icons(&mut self, cx: &mut Context<Action>) {
+        cx.cancel(ICONS);
+        if self.project_marks.reset_discovery() {
+            self.refresh();
+            cx.keep_selection("threads");
+        }
+        self.check_project_icons(cx);
+    }
+
+    pub(super) fn check_project_icons(&mut self, cx: &mut Context<Action>) {
+        if !cfg!(target_os = "macos") || self.live.is_none() || self.project_marks.scanning {
+            return;
+        }
+        let (Some(service), Some(trust)) = (self.panel.service.clone(), self.trust.host.clone())
+        else {
+            return;
+        };
+        let marks = &mut self.project_marks;
+        let mut paths = Vec::new();
+        for project in &self.projects[marks.scanned..] {
+            marks.scanned += 1;
+            if marks.needs_icon(&project.path) {
+                paths.push(project.path.clone());
+                if paths.len() == 16 {
+                    break;
+                }
+            }
+        }
+        if paths.is_empty() {
+            return;
+        }
+        marks.scanning = true;
+        cx.latest(ICONS, move || {
+            let results = paths
+                .into_iter()
+                .filter_map(|path| {
+                    let checkout = Checkout::project(&path, Some(trust.clone()));
+                    let bytes = service.project_icon(checkout.trusted_root().ok()?)?;
+                    Some((path, Arc::from(bytes)))
+                })
+                .collect();
+            Action::Panel(Event::ProjectIcons(results))
+        });
+    }
+
+    pub(super) fn project_icons_loaded(&mut self, results: &Icons, cx: &mut Context<Action>) {
+        self.project_marks.scanning = false;
+        let mut changed = false;
+        for (path, bytes) in results.iter() {
+            changed |= self.project_marks.discovered(path, bytes);
+        }
+        if changed {
+            self.refresh();
+            cx.keep_selection("threads");
+        }
+        self.check_project_icons(cx);
+    }
+}

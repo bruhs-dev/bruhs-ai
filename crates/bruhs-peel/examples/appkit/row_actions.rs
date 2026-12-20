@@ -346,6 +346,13 @@ fn check_branch(table: &NSTableView, row: isize, project: &str, branch: &str) {
     let label = field(branch).expect("inactive branch missing alongside the project");
     assert!(label.isAccessibilityElement());
     let tail = label.frame();
+    if label.cell().expect("branch measurement").cellSize().width > tail.size.width {
+        assert_ne!(
+            label.alignment(),
+            objc2_app_kit::NSTextAlignment::Right,
+            "truncated branch text must start next to its glyph"
+        );
+    }
     assert_eq!(project.origin.y, tail.origin.y);
     assert!(tail.size.width > 12. && project.size.width > 12.);
     assert!(tail.size.width <= cell.bounds().size.width * 0.55 + 4.);

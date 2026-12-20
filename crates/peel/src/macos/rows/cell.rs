@@ -68,7 +68,9 @@ impl Target {
                 label.setMaximumNumberOfLines(1);
                 label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
                 if idx == 2 || idx == 3 || idx == CONTROLS + 1 {
-                    label.setAlignment(NSTextAlignment::Right);
+                    if idx != CONTROLS + 1 {
+                        label.setAlignment(NSTextAlignment::Right);
+                    }
                     label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
                 } else {
                     label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
@@ -182,9 +184,17 @@ impl Target {
                 .objectAtIndex(idx)
                 .downcast::<NSImageView>()
                 .expect("row image");
-            let image = icon
-                .filter(|_| available >= 64.)
-                .and_then(|icon| style::template(icon.bytes));
+            let mark = item
+                .detail_mark
+                .as_ref()
+                .filter(|_| idx == FIELDS && item.detail.is_some());
+            let image = if available < 64. {
+                None
+            } else if let Some(mark) = mark {
+                Some(style::mark(mark))
+            } else {
+                icon.and_then(|icon| style::template(icon.bytes))
+            };
             view.setImage(image.as_deref());
             view.setHidden(image.is_none());
             let alt = icon
@@ -197,9 +207,13 @@ impl Target {
                     NSPoint::new(x, height - center - size / 2.),
                     NSSize::new(size, size),
                 ));
-                if let Some(ink) = detail.foreground {
-                    view.setContentTintColor(Some(&style::color(ink)));
-                }
+                view.setContentTintColor(
+                    detail
+                        .foreground
+                        .filter(|_| mark.is_none())
+                        .map(style::color)
+                        .as_deref(),
+                );
                 size + gap
             } else {
                 0.
@@ -345,7 +359,8 @@ impl Target {
             let detail_field = label(1);
             let mut bounds = detail_field.frame();
             let line = bounds.size.width - 2. * LABEL_INSET;
-            let cap = (available * f64::from(end.max_percent) / 100.).floor();
+            let content = (available - 2. * LABEL_INSET).max(0.);
+            let cap = (content * f64::from(end.max_percent) / 100.).round();
             let mark = if end.icon.is_some() {
                 FOOTER_MARK + ROW_GAP
             } else {

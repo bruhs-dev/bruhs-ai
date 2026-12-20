@@ -18,7 +18,7 @@ pub use tooltips::RowTooltip;
 
 pub use heights::Heights;
 use marks::Danger;
-pub use marks::{DetailEnd, FooterTag};
+pub use marks::{DetailEnd, FooterTag, RowMark};
 pub use search::RowSearch;
 
 /// A template image compiled into the application. Empty alternative text
@@ -71,6 +71,7 @@ pub struct Item {
     pub detail_end: Option<DetailEnd>,
     pub trailing: Option<Arc<str>>,
     pub tooltip: Option<Arc<str>>,
+    pub detail_mark: Option<Arc<RowMark>>,
     pub detail_icon: Option<&'static SvgIcon>,
     pub badge: Option<&'static SvgIcon>,
     /// A short line below the detail, aligned with the trailing note.
@@ -113,6 +114,7 @@ impl Item {
             detail_end: None,
             trailing: None,
             tooltip: None,
+            detail_mark: None,
             detail_icon: None,
             badge: None,
             footer: None,
@@ -220,6 +222,7 @@ impl Item {
     /// Decorate the detail line with a leading image and an optional status.
     /// Store references to shared application assets so rows stay compact.
     pub fn detail_icons(mut self, icon: &'static SvgIcon, badge: Option<&'static SvgIcon>) -> Self {
+        self.detail_mark = None;
         self.detail_icon = Some(icon);
         self.badge = badge;
         self

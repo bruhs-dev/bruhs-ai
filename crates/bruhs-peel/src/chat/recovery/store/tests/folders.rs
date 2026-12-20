@@ -309,3 +309,36 @@ fn sidebar_branch_text_is_shared_across_selection_changes() {
         "selecting a thread copied its existing branch text"
     );
 }
+
+#[test]
+fn sidebar_project_artwork_replaces_generic_folders_without_changing_row_names() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut data = workspace();
+    data["labs_sidebar"]["enabled"] = json!(false);
+    data["project_defaults"] = json!({"/alpha":{"artwork":{"emoji":"🍊"}}});
+    data["threads"][0]["pinned"] = json!(true);
+    data["threads"][3]["project_path"] = json!("");
+    data["threads"][3]["project_name"] = json!("");
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let ui = window(dir.path(), &path).unwrap();
+    let rows = &ui.model().rows;
+    let row = |id: &str| &rows.items()[rows.position(key(&ui, id)).unwrap()];
+    assert!(
+        row("alpha").detail_icon.is_none(),
+        "saved project artwork must replace the generic folder"
+    );
+    assert!(
+        row("beta").detail_icon.is_none(),
+        "a named checkout should use its initials"
+    );
+    assert!(
+        row("delta").detail_icon.is_some(),
+        "general chat should keep its folder"
+    );
+    assert_eq!(
+        row("alpha").secondary_text().as_deref(),
+        Some("Alpha nickname, main, Pinned")
+    );
+    assert_eq!(row("delta").detail.as_deref(), Some("No project"));
+}

@@ -113,6 +113,7 @@ struct Workspace {
 
 #[derive(Deserialize)]
 struct Project {
+    artwork: Option<serde_json::Value>,
     permissions: Option<String>,
     snooze_choices: Option<Vec<bruhs_ui::snooze::Choice>>,
     idle_settle_days: Option<u16>,
@@ -888,6 +889,11 @@ pub(super) fn decode_selecting(
         .iter()
         .filter_map(|(path, project)| Some((path.clone(), project.auto_pull?)))
         .collect();
+    for (path, prefs) in &project_defaults {
+        if let Some(art) = &prefs.artwork {
+            sidebar.project_marks.restore(path, art);
+        }
+    }
     sidebar.snooze.projects = project_defaults
         .into_iter()
         .filter_map(|(path, project)| Some((path, project.snooze_choices?)))

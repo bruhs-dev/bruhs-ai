@@ -91,6 +91,7 @@ struct Sidebar {
     prompts: prompts::Prompts,
     workspace_copy: Option<workspace_copy::CopyWriter>,
     projects: Vec<projects::Project>,
+    project_marks: projects::art::Marks,
     picker: Option<projects::Picker>,
     scope: std::collections::BTreeSet<usize>,
     menu: Option<navigation::Menu>,
@@ -413,6 +414,7 @@ impl Sidebar {
                 self.prompts.close();
                 self.picker = Some(projects::Picker::new(
                     &self.projects,
+                    &self.project_marks,
                     String::new(),
                     self.dock.page == dock::Page::Tasks,
                 ));
@@ -422,6 +424,7 @@ impl Sidebar {
             Action::FilterProjects(query) => {
                 self.picker = Some(projects::Picker::new(
                     &self.projects,
+                    &self.project_marks,
                     query,
                     self.dock.page == dock::Page::Tasks,
                 ));

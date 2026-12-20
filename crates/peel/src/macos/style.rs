@@ -1,4 +1,6 @@
+mod mark;
 use crate::{Font, Rgb, TextStyle};
+pub(super) use mark::mark;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSFont, NSFontDescriptor};
 use objc2_core_foundation::CFData;

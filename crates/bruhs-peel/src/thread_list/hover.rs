@@ -19,6 +19,16 @@ struct Card {
 
 impl Card {
     fn push(&mut self, text: &str, mark: Option<&'static [u8]>, ink: Rgb) {
+        self.push_mark(text, mark, ink, None);
+    }
+
+    fn push_mark(
+        &mut self,
+        text: &str,
+        mark: Option<&'static [u8]>,
+        ink: Rgb,
+        artwork: Option<std::sync::Arc<peel::RowMark>>,
+    ) {
         let heading = self.lines.is_empty();
         if !heading {
             self.name.push('\n');
@@ -52,6 +62,7 @@ impl Card {
                 Some(svg) => label("preview-icon", "")
                     .control_style(ControlStyle {
                         svg: Some(svg),
+                        row_mark: artwork,
                         svg_size: Some(14),
                         text: appearance::sidebar_label(),
                         ..Default::default()
@@ -117,10 +128,11 @@ impl Sidebar {
         } else {
             "No project"
         };
-        card.push(
+        card.push_mark(
             project,
             Some(appearance::icon(icons::FOLDER, "").bytes),
             normal,
+            thread.project.and_then(|i| self.project_marks.at(i)),
         );
         card.push(
             if path.starts_with("linked:") {

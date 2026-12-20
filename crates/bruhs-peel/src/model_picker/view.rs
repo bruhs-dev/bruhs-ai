@@ -32,7 +32,7 @@ impl Sidebar {
             78
         };
         let title = selection.label();
-        let mut text = appearance::small_action();
+        let mut text = appearance::small_label();
         text.foreground = Some(appearance::composer().action);
         let provider = AgentProvider::for_model(&selection.id);
         let accent = marks::acp_instance(&selection.id)

@@ -90,6 +90,10 @@ fn review(pull: bruhs_core::PullRef) -> bruhs_peel::chat::PullRequest {
 }
 
 impl Backend for Tools {
+    fn project_icon(&self, root: &str) -> Option<Vec<u8>> {
+        bruhs_core::files::project_icon_png(project_root(root).ok()?)
+    }
+
     fn repository(&self, root: &str) -> Option<bruhs_peel::panel::Repository> {
         let path = project_root(root).ok()?;
         let identity = self.0.block_on(bruhs_core::git::project_identity(path))?;

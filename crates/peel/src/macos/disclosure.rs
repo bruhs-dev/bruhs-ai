@@ -147,12 +147,18 @@ impl Target {
             .objectAtIndex(LEADING)
             .downcast::<NSImageView>()
             .expect("header mark");
-        let mark = item
-            .detail_icon
-            .and_then(|icon| style::template(icon.bytes));
+        let mark = item.detail_mark.as_ref().map(style::mark).or_else(|| {
+            item.detail_icon
+                .and_then(|icon| style::template(icon.bytes))
+        });
         leading.setImage(mark.as_deref());
         leading.setHidden(mark.is_none());
-        leading.setContentTintColor(Some(&style::color(style.icon_ink)));
+        leading.setContentTintColor(
+            item.detail_mark
+                .is_none()
+                .then(|| style::color(style.icon_ink))
+                .as_deref(),
+        );
         let left = frame.origin.x + inset;
         leading.setFrame(NSRect::new(
             NSPoint::new(left, middle - icon / 2.),

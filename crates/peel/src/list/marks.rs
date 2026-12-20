@@ -183,3 +183,71 @@ impl Rows {
             .map(|danger| danger.ink)
     }
 }
+
+/// Decorative artwork shared across a list, its headers and row previews.
+/// The adjacent label supplies the accessible name.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RowMark {
+    pub text: String,
+    pub style: crate::TextStyle,
+    pub radius: u16,
+    png: Option<Arc<[u8]>>,
+}
+
+impl std::fmt::Debug for RowMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RowMark")
+            .field("text", &self.text)
+            .field("thumbnail", &self.png.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RowMark {
+    /// Render a short label using the style background as the rounded tile.
+    pub fn new(text: String, style: crate::TextStyle, radius: u16) -> Self {
+        Self {
+            text,
+            style,
+            radius,
+            png: None,
+        }
+    }
+
+    /// Test the encoded size and PNG dimensions before caching a thumbnail.
+    pub fn accepts_thumbnail(bytes: &[u8]) -> bool {
+        bytes.len() <= 128 * 1024
+            && matches!(
+                crate::text::raster::header(bytes),
+                Some(("png", (1..=256, 1..=256)))
+            )
+    }
+
+    /// Use a small PNG in place of the label when it can be decoded.
+    /// Retain the label as a fallback on unsupported or invalid images.
+    pub fn with_thumbnail(mut self, bytes: Arc<[u8]>) -> Self {
+        if Self::accepts_thumbnail(&bytes) {
+            self.png = Some(bytes);
+        }
+        self
+    }
+
+    pub fn thumbnail(&self) -> Option<&[u8]> {
+        self.png.as_deref()
+    }
+}
+
+impl Item {
+    /// Replace the leading detail icon with shared artwork on AppKit.
+    /// Other hosts keep the detail and badge text.
+    pub fn detail_mark(
+        mut self,
+        mark: Arc<RowMark>,
+        badge: Option<&'static super::SvgIcon>,
+    ) -> Self {
+        self.detail_icon = None;
+        self.detail_mark = Some(mark);
+        self.badge = badge;
+        self
+    }
+}

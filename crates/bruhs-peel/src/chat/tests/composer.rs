@@ -897,3 +897,27 @@ fn composer_auto_grow_uses_textkit_for_fallback_fonts_and_combining_marks() {
         );
     }
 }
+
+#[test]
+fn composer_model_and_effort_use_the_regular_small_label_face() {
+    let app = build(
+        "Example".into(),
+        None,
+        "claude-sonnet-4-6".into(),
+        Box::new(|_| panic!("no turn during layout")),
+    );
+    let ui = Session::new(app, 1280., 820.);
+    for name in ["model", "effort"] {
+        let Control::Button {
+            style: Some(style), ..
+        } = &ui.node(name).expect("footer chip").control
+        else {
+            panic!("styled chip")
+        };
+        assert!(
+            style.text.font == crate::appearance::small_label().font,
+            "composer chip uses a heavier face than the desktop footer: {name}"
+        );
+        assert_eq!(style.text.size, 12);
+    }
+}

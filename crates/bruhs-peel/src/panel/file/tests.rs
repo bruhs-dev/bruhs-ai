@@ -18,6 +18,7 @@ use std::{
 #[derive(Default)]
 struct Host {
     branch_reads: AtomicUsize,
+    icon_reads: AtomicUsize,
     release: AtomicBool,
     no_review: AtomicBool,
     deny_project: AtomicBool,
@@ -113,6 +114,11 @@ impl chat::GitHost for Host {
 }
 
 impl Backend for Host {
+    fn project_icon(&self, root: &str) -> Option<Vec<u8>> {
+        assert_eq!(root, folder("project"));
+        self.icon_reads.fetch_add(1, Ordering::Relaxed);
+        Some(include_bytes!("../../../assets/claude@3x.png").to_vec())
+    }
     fn branch_pull(&self, root: &str, branch: &str) -> Result<Option<chat::PullRequest>, String> {
         let number = match branch {
             "feature" => {
@@ -569,5 +575,28 @@ fn branch_review_takes_priority_over_a_large_turn_diff_and_falls_back_when_absen
             run(&mut ui, READ);
             assert!(ui.node("panel-content").is_some());
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sidebar_project_artwork_checks_trust_before_reading_and_preserves_selection() {
+    for trusted in [false, true] {
+        let host = Arc::new(Host::default());
+        host.deny_project.store(!trusted, Ordering::Relaxed);
+        let mut ui = Session::new(model(&host), 1280., 740.);
+        let current = ui.model().current.clone();
+        run(&mut ui, "sidebar-project-icons");
+        assert_eq!(ui.model().current, current);
+        assert_eq!(
+            host.icon_reads.load(Ordering::Relaxed),
+            usize::from(trusted)
+        );
+        let mark = ui.model().project_marks.folder(&folder("project")).unwrap();
+        assert_eq!(mark.thumbnail().is_some(), trusted);
+        assert!(ui
+            .take_requests()
+            .iter()
+            .all(|task| task.key() != Some("sidebar-project-icons")));
     }
 }

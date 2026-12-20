@@ -133,6 +133,7 @@ impl Sidebar {
             prompts: prompts::Prompts::default(),
             workspace_copy: None,
             projects,
+            project_marks: Default::default(),
             picker: None,
             menu: None,
             details: None,
@@ -341,6 +342,7 @@ impl Sidebar {
     }
 
     fn rebuild_rows(&mut self) {
+        self.project_marks.prepare(&self.projects);
         self.register_folders();
         let checkouts = self.dock.board.checkouts();
         let entries = if self.query.trim().is_empty() {
@@ -399,12 +401,15 @@ impl Sidebar {
                     count,
                     open,
                 } => {
-                    return Item::new(*key, label.as_str())
-                        .detail_icons(folder, None)
-                        .trailing(count.to_string())
-                        .check_label(format!("{label}, {count} threads"))
-                        .tooltip(*checkout)
-                        .disclosure(*open)
+                    let header = Item::new(*key, label.as_str());
+                    return match self.project_marks.folder(checkout) {
+                        Some(mark) => header.detail_mark(mark, None),
+                        None => header.detail_icons(folder, None),
+                    }
+                    .trailing(count.to_string())
+                    .check_label(format!("{label}, {count} threads"))
+                    .tooltip(*checkout)
+                    .disclosure(*open);
                 }
                 folds::Entry::Header(shelf, count, open) => {
                     return folds::header(*shelf, *count, *open);
@@ -443,8 +448,12 @@ impl Sidebar {
                         .get(&self.projects[i].path)
                         .map_or(self.projects[i].name.as_str(), String::as_str)
                 });
-                item.detail(project)
-                    .detail_icons(folder, t.shelf.pinned.then_some(pin))
+                let item = item.detail(project);
+                let badge = t.shelf.pinned.then_some(pin);
+                match t.project.and_then(|i| self.project_marks.at(i)) {
+                    Some(mark) => item.detail_mark(mark, badge),
+                    None => item.detail_icons(folder, badge),
+                }
             };
             let item = match t.reply.branch_label() {
                 Some(branch) if show_model => item.footer_lead(branch),

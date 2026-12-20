@@ -1,3 +1,4 @@
+pub(super) mod art;
 mod browser;
 use super::{appearance, icons, tokens, Action, Sidebar, Thread};
 pub(super) use browser::{Event, READ};
@@ -19,7 +20,12 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    pub fn new(projects: &[Project], query: String, folders_only: bool) -> Self {
+    pub fn new(
+        projects: &[Project],
+        marks: &art::Marks,
+        query: String,
+        folders_only: bool,
+    ) -> Self {
         let needle = query.trim().to_lowercase();
         let rows = Rows::new((0u64..).zip(projects).filter_map(|(id, project)| {
             if folders_only && project.path.is_empty() {
@@ -31,7 +37,11 @@ impl Picker {
             {
                 return None;
             }
-            Some(Item::new(id, project.name.as_str()).detail(project.path.as_str()))
+            let row = Item::new(id, project.name.as_str()).detail(project.path.as_str());
+            Some(match marks.folder(&project.path) {
+                Some(mark) => row.detail_mark(mark, None),
+                None => row,
+            })
         }))
         .expect("project IDs are unique");
         Self {
