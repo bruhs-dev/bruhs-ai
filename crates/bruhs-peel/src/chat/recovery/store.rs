@@ -20,6 +20,7 @@ pub(super) struct Extras {
     ranks: BTreeMap<String, (Option<i64>, Option<i64>)>,
     placement: crate::chat::placement::Saved,
     pulls: crate::panel::lifecycle::Observations,
+    collapsed: Option<Arc<std::collections::BTreeSet<String>>>,
     roles: Option<serde_json::Value>,
 }
 
@@ -34,6 +35,10 @@ impl Extras {
         Self {
             titles: sidebar.pending_titles(),
             ranks,
+            collapsed: sidebar
+                .folders
+                .enabled
+                .then(|| sidebar.folders.collapsed.clone()),
             pulls: sidebar
                 .panel
                 .lifecycle

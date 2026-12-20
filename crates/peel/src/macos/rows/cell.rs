@@ -13,7 +13,9 @@ impl Target {
         if let (Some(style), Some(_)) = (rows.disclosure_style(), state.theme) {
             if item.is_disclosure() {
                 let hovered = state.hover.get().is_some_and(|(id, _)| id == item.id);
-                return Some(self.disclosure_cell(table, item, style, hovered));
+                let cell = self.disclosure_cell(table, item, style, hovered);
+                super::tooltip::set(&cell, &rows, item);
+                return Some(cell);
             }
         }
         let palette = rows
@@ -82,7 +84,7 @@ impl Target {
             cell
         });
         let width = table.tableColumns().objectAtIndex(0).width();
-        let height = table.rowHeight() + footer_height(item, state.theme.is_some(), &rows);
+        let height = card_height(item, state.theme.is_some(), &rows, table.rowHeight());
         cell.setFrameSize(NSSize::new(width, height));
         let fields = cell.subviews();
         if let Some(value) = item.checked {
@@ -219,7 +221,8 @@ impl Target {
             ));
             label.setHidden(text.is_empty());
         };
-        let top = if item.detail.is_some() {
+        let compact = compact_card(item, state.theme.is_some(), &rows);
+        let top = if item.detail.is_some() || compact {
             11.5
         } else {
             (table.rowHeight() - 20.) / 2. + if palette.is_some() { 1.5 } else { 0. }
@@ -289,14 +292,19 @@ impl Target {
                 NSSize::new(DOT, DOT),
             ));
         }
+        let footer_top = if compact {
+            FOOTER_TOP - 24.
+        } else {
+            FOOTER_TOP
+        };
         let footer = item.footer.as_deref().unwrap_or("");
         let lead = item
             .footer
             .as_ref()
             .and(item.footer_lead.as_deref())
             .unwrap_or("");
-        set_line(3, footer, FOOTER_TOP, detail);
-        set_line(4, lead, FOOTER_TOP, detail);
+        set_line(3, footer, footer_top, detail);
+        set_line(4, lead, footer_top, detail);
         let measure = |idx: usize, text: &str| {
             if text.is_empty() {
                 return 0.;
@@ -326,7 +334,7 @@ impl Target {
         if let Some((field, width)) = &tag {
             let x = (end - layout.group - FOOTER_LEAD_GAP - width - LABEL_INSET).max(leading);
             field.setFrame(NSRect::new(
-                NSPoint::new(x, height - FOOTER_TOP - 20.),
+                NSPoint::new(x, height - footer_top - 20.),
                 NSSize::new(width + 2. * LABEL_INSET, 20.),
             ));
         }
@@ -334,13 +342,13 @@ impl Target {
             let field = label(3);
             field.setHidden(!layout.text);
             field.setFrame(NSRect::new(
-                NSPoint::new(end + LABEL_INSET - available, height - FOOTER_TOP - 20.),
+                NSPoint::new(end + LABEL_INSET - available, height - footer_top - 20.),
                 NSSize::new(available, 20.),
             ));
         }
         if !lead.is_empty() {
             label(4).setFrame(NSRect::new(
-                NSPoint::new(leading, height - FOOTER_TOP - 20.),
+                NSPoint::new(leading, height - footer_top - 20.),
                 NSSize::new((layout.lead - tag_width).max(0.) + 2. * LABEL_INSET, 20.),
             ));
         }
@@ -348,7 +356,7 @@ impl Target {
             FIELDS + 2,
             item.footer_icon.filter(|_| layout.mark),
             end - layout.group,
-            FOOTER_TOP + 8.5,
+            footer_top + 8.5,
             FOOTER_MARK,
             0.,
         );

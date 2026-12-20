@@ -4,6 +4,12 @@ use crate::projects::Project as Folder;
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct CheckoutList {
+    #[serde(skip_serializing)]
+    pub mode: Option<String>,
+    #[serde(skip_serializing)]
+    pub titles: std::collections::HashMap<String, String>,
+    #[serde(skip_serializing)]
+    pub grouping: crate::folds::Grouping,
     pub entries: Vec<Checkout>,
 }
 

@@ -631,11 +631,10 @@ define_class!(
                     return f64::from(height);
                 }
             }
-            let extra = usize::try_from(index)
+            usize::try_from(index)
                 .ok()
                 .and_then(|i| rows.items().get(i))
-                .map_or(0., |item| rows::footer_height(item, self.ivars().theme.is_some(), &rows));
-            table.rowHeight() + extra
+                .map_or(table.rowHeight(), |item| rows::card_height(item, self.ivars().theme.is_some(), &rows, table.rowHeight()))
         }
 
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]

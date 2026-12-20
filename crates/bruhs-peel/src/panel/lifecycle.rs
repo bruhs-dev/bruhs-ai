@@ -82,6 +82,17 @@ impl State {
         }
     }
 
+    pub(crate) fn number(&self, id: &str, thread: &Thread) -> Option<u64> {
+        self.observations
+            .get(id)
+            .filter(|pull| {
+                thread.project.is_some()
+                    && thread.reply.settings_path() == pull.project
+                    && thread.reply.branch() == Some(&pull.branch)
+            })
+            .map(|pull| pull.number)
+    }
+
     pub(crate) fn delay(&self, id: &str, thread: &Thread) -> Option<i64> {
         if thread.shelf.idle_settle_resumed_at
             == Some(EpochMs::saturating_from_i64(thread.updated_at_ms))

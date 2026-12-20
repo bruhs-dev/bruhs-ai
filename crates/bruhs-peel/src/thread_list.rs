@@ -159,6 +159,7 @@ impl Sidebar {
             rename_in_header: false,
             now,
             folds,
+            folders: Default::default(),
             query: String::new(),
             title_inset: 0,
             rows: Rows::default(),
@@ -339,6 +340,8 @@ impl Sidebar {
     }
 
     fn rebuild_rows(&mut self) {
+        self.register_folders();
+        let checkouts = self.dock.board.checkouts();
         let entries = if self.query.trim().is_empty() {
             self.shelved_entries()
         } else {
@@ -346,13 +349,16 @@ impl Sidebar {
                 .active_ids()
                 .filter(|id| {
                     let t = &self.threads[*id];
-                    thread_matches(self.project_name(t), &t.title, &self.query)
-                        && (self.scope.is_empty()
-                            || t.project.is_some_and(|index| self.scope.contains(&index)))
+                    let name = checkouts
+                        .titles
+                        .get(t.reply.settings_path())
+                        .filter(|_| t.project.is_some())
+                        .map_or_else(|| self.project_name(t), String::as_str);
+                    thread_matches(name, &t.title, &self.query) && self.in_sidebar_scope(t)
                 })
                 .collect();
             matches.sort_by_key(|id| std::cmp::Reverse(self.threads[*id].updated_at_ms));
-            matches.into_iter().map(folds::Entry::Thread).collect()
+            self.folder_entries(matches.into_iter())
         };
         let now = self.now;
         static FOLDER: std::sync::LazyLock<peel::SvgIcon> =
@@ -382,7 +388,21 @@ impl Sidebar {
         let role_ink = Rgb::from_hex(appearance::prose().palette.text[3]);
         let rows = Rows::new(entries.iter().map(|entry| {
             let id = match entry {
-                folds::Entry::Thread(id) => *id,
+                folds::Entry::Thread(id) | folds::Entry::Grouped(id) => *id,
+                folds::Entry::Folder {
+                    key,
+                    label,
+                    checkout,
+                    count,
+                    open,
+                } => {
+                    return Item::new(*key, label.as_str())
+                        .detail_icons(folder, None)
+                        .trailing(count.to_string())
+                        .check_label(format!("{label}, {count} threads"))
+                        .tooltip(*checkout)
+                        .disclosure(*open)
+                }
                 folds::Entry::Header(shelf, count, open) => {
                     return folds::header(*shelf, *count, *open);
                 }
@@ -391,14 +411,20 @@ impl Sidebar {
             let open = id == current;
             let live = self.live.as_ref();
             let role = live.filter(|live| live.has_role(t.key));
-            let model = open
-                .then(|| {
+            let grouped = matches!(entry, folds::Entry::Grouped(_));
+            let model = if grouped {
+                self.folders
+                    .two_lines
+                    .then(|| t.reply.answer_model(&t.model.id).unwrap_or(&t.model.id))
+            } else {
+                open.then(|| {
                     t.reply
                         .answer_model(&t.model.id)
                         .or_else(|| t.reply.branch().map(|_| t.model.id.as_str()))
                 })
                 .flatten()
-                .or_else(|| role.map(|_| t.reply.answer_model(&t.model.id).unwrap_or(&t.model.id)));
+                .or_else(|| role.map(|_| t.reply.answer_model(&t.model.id).unwrap_or(&t.model.id)))
+            };
             let footer = model.map(|id| {
                 let label = bruhs_models::agent::model_label(id);
                 let compact = label.strip_prefix("Claude ").unwrap_or(&label).to_owned();
@@ -408,20 +434,28 @@ impl Sidebar {
                 )
             });
             let status = self.card_status(id);
-            let item = Item::new(t.key, t.title.as_str())
-                .emphasized(open || self.unread.contains(id))
-                .detail(
-                    t.project
-                        .map_or("No project", |i| self.projects[i].name.as_str()),
-                )
-                .detail_icons(folder, t.shelf.pinned.then_some(pin))
+            let item =
+                Item::new(t.key, t.title.as_str()).emphasized(open || self.unread.contains(id));
+            let item = if grouped {
+                item
+            } else {
+                let project = t.project.map_or("No project", |i| {
+                    checkouts
+                        .titles
+                        .get(&self.projects[i].path)
+                        .map_or(self.projects[i].name.as_str(), String::as_str)
+                });
+                item.detail(project)
+                    .detail_icons(folder, t.shelf.pinned.then_some(pin))
+            };
+            let item = item
                 .context_menu(menus.for_thread(self, id))
                 .disable_commands(if self.titles.pending(id) {
                     &["regenerate-title"][..]
                 } else {
                     &[]
                 })
-                .actions(if self.quick_actions(id) {
+                .actions(if !grouped && self.quick_actions(id) {
                     quick.clone()
                 } else {
                     std::sync::Arc::from([])
@@ -435,11 +469,27 @@ impl Sidebar {
                 )),
             };
             let role = role.and_then(|live| live.resolved_role_name(t.key));
+            let number = if grouped && footer.is_some() {
+                self.panel
+                    .lifecycle
+                    .as_ref()
+                    .and_then(|state| state.number(id, t))
+            } else {
+                None
+            };
+            let tag = number.map(|n| match role {
+                Some(name) => format!("{name}  #{n}"),
+                None => format!("#{n}"),
+            });
             match footer {
                 Some((text, mark)) => item
                     .footer(text, Some(mark))
                     .footer_lead(t.reply.branch().unwrap_or_default())
-                    .footer_tag(role.unwrap_or_default(), Some(role_ink), ROLE_MAX)
+                    .footer_tag(
+                        tag.as_deref().or(role).unwrap_or_default(),
+                        Some(role_ink),
+                        ROLE_MAX,
+                    )
                     .footer_max(MODEL_LINE_MAX),
                 None => item,
             }
@@ -675,7 +725,7 @@ impl Sidebar {
         if !empty && !self.query.trim().is_empty() {
             contents.push(label(
                 "count",
-                match self.rows.items().len() {
+                match self.thread_rows().count() {
                     0 => "No visible threads".to_owned(),
                     1 => "1 visible thread".to_owned(),
                     n => format!("{n} visible threads"),

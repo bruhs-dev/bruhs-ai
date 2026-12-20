@@ -2,13 +2,28 @@ use super::{appearance, Action, Context, Sidebar};
 use bruhs_models::logic::sidebar::SidebarSection;
 use peel::{DisclosureStyle, Item, Rgb, TextStyle};
 
+mod folders;
+pub(crate) use folders::{Folders, Grouping};
+
 pub(super) const WORKING: u64 = u64::MAX;
 pub(super) const SNOOZED: u64 = u64::MAX - 1;
 pub(super) const SETTLED: u64 = u64::MAX - 2;
 
 pub(super) enum Entry<'a> {
     Thread(&'a String),
+    Grouped(&'a String),
+    Folder {
+        key: u64,
+        label: String,
+        checkout: &'a str,
+        count: usize,
+        open: bool,
+    },
     Header(SidebarSection, usize, bool),
+}
+
+pub(crate) fn folder_key(key: u64) -> bool {
+    (1 << 63..SETTLED).contains(&key)
 }
 
 pub(super) fn key(shelf: SidebarSection) -> u64 {
@@ -106,6 +121,9 @@ impl Sidebar {
     }
 
     pub(super) fn open_fold_for(&mut self, id: &str, cx: &mut Context<Action>) -> bool {
+        if self.reveal_folder(id, cx) {
+            return true;
+        }
         let groups = &self.groups;
         let Some(shelf) = [
             (SidebarSection::Working, &groups.working),
@@ -127,20 +145,20 @@ impl Sidebar {
     }
 
     pub(super) fn shelved_entries(&self) -> Vec<Entry<'_>> {
-        let scoped = |id: &&String| {
-            self.scope.is_empty()
-                || self.threads[*id]
-                    .project
-                    .is_some_and(|index| self.scope.contains(&index))
-        };
+        let scoped = |id: &&String| self.in_sidebar_scope(&self.threads[*id]);
         let groups = &self.groups;
         let mut entries: Vec<_> = groups
             .pinned
             .iter()
-            .chain(&groups.active)
             .filter(scoped)
             .map(Entry::Thread)
             .collect();
+        let active = groups.active.iter().filter(scoped);
+        if self.folders.enabled {
+            entries.extend(self.folder_entries(active));
+        } else {
+            entries.extend(active.map(Entry::Thread));
+        }
         for (shelf, ids, open) in [
             (SidebarSection::Working, &groups.working, self.folds.working),
             (SidebarSection::Snoozed, &groups.snoozed, self.folds.snoozed),

@@ -102,6 +102,8 @@ struct Workspace {
     project_defaults: HashMap<String, Project>,
     #[serde(default)]
     sidebar_project_filter: Vec<String>,
+    #[serde(default)]
+    labs_sidebar: super::folds::Folders,
     sidebar_working_section: Option<bool>,
     sidebar_working_open: Option<bool>,
     sidebar_snoozed_open: Option<bool>,
@@ -653,6 +655,7 @@ pub(super) fn decode_selecting(
         idle_settle_days,
         project_defaults,
         sidebar_project_filter,
+        labs_sidebar,
         sidebar_working_section,
         sidebar_working_open,
         sidebar_snoozed_open,
@@ -803,6 +806,15 @@ pub(super) fn decode_selecting(
             settled: sidebar_settled_open.unwrap_or(false),
         },
     );
+    sidebar.folders = labs_sidebar;
+    if active.is_none() && sidebar.folders.enabled {
+        if let Some(root) = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|doc| bruhs_models::logic::desktop_store::Object::parse(doc).ok())
+        {
+            sidebar.panel.lifecycle = Some(crate::panel::lifecycle::State::restore(&root, false));
+        }
+    }
     sidebar.appearance = desktop;
     sidebar.dock.board.load(
         project_list,

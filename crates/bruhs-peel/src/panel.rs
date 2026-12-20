@@ -15,6 +15,8 @@ mod preview;
 mod preview_tests;
 mod pull;
 pub use pull::PullTarget;
+mod repositories;
+pub use repositories::Repository;
 mod review;
 mod view;
 use super::{appearance, terminal, Action, Sidebar};
@@ -74,6 +76,10 @@ pub struct Server {
 
 /// Reads run on a worker. The registry future waits for a change without a timer.
 pub trait Backend: Send + Sync + 'static {
+    /// Identify a trusted checkout from local Git metadata without contacting a remote.
+    fn repository(&self, _root: &str) -> Option<Repository> {
+        None
+    }
     /// Return ranked project-relative paths. Folder paths end in a slash.
     fn mentions(&self, _root: &str, _query: &str) -> Result<Vec<Entry>, String> {
         Ok(Vec::new())
@@ -139,6 +145,7 @@ pub(super) enum Event {
     Link(links::Change),
     Pull(pull::Change),
     BranchReview(Arc<lifecycle::Lookup>),
+    Repositories(repositories::Identities),
     CheckPulls,
     PullsChecked(Arc<[lifecycle::Lookup]>),
     CopyPull { link: bool },
@@ -191,6 +198,7 @@ pub(super) struct Panel {
     pub(super) external_pulls: bool,
     pub(super) manual_panels: bool,
     branch: branch::State,
+    repository_scan: Option<(usize, std::time::Instant)>,
     pub(crate) lifecycle: Option<lifecycle::State>,
     pull: Option<pull::Review>,
     tabs: Vec<Tool>,
@@ -606,6 +614,7 @@ impl Sidebar {
 
     pub(super) fn panel_project_changed(&mut self, cx: &mut Context<Action>) {
         self.refresh_placement(cx);
+        self.check_repositories(cx);
         self.discard_stale_attachment(cx);
     }
 
@@ -802,6 +811,7 @@ impl Sidebar {
             Event::Open(tool) => self.show_tool(tool, cx),
             Event::CopyPull { link } => self.copy_pull(link, cx),
             Event::BranchReview(result) => self.active_pull_checked(&result, cx),
+            Event::Repositories(results) => self.repositories_loaded(&results, cx),
             Event::CheckPulls => self.check_pulls(cx),
             Event::PullsChecked(results) => self.pulls_checked(&results, cx),
             Event::Pull(change) => self.pull_changed(change, service, cx),

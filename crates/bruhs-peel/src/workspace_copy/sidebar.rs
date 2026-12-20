@@ -1,0 +1,48 @@
+use super::{Action, Arc, Context, CopyWriter, RawValue};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) fn patch(
+    raw: Option<&RawValue>,
+    collapsed: &BTreeSet<String>,
+) -> serde_json::Result<Vec<u8>> {
+    let mut fields: BTreeMap<String, Box<RawValue>> = raw
+        .map(|value| serde_json::from_str(value.get()))
+        .transpose()?
+        .unwrap_or_default();
+    fields.insert(
+        "collapsed".into(),
+        serde_json::value::to_raw_value(collapsed)?,
+    );
+    serde_json::to_vec(&fields)
+}
+
+impl CopyWriter {
+    pub(crate) fn save_folders(
+        &mut self,
+        collapsed: Arc<BTreeSet<String>>,
+        cx: &mut Context<Action>,
+    ) {
+        self.pending.get_or_insert_default().collapsed = Some(collapsed);
+        self.schedule(cx);
+    }
+
+    pub fn save_scope(&mut self, paths: Vec<String>, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().project_filter = Some(paths);
+        self.schedule(cx);
+    }
+
+    pub fn save_settled(&mut self, open: bool, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().settled = Some(open);
+        self.schedule(cx);
+    }
+
+    pub fn save_snoozed(&mut self, open: bool, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().snoozed = Some(open);
+        self.schedule(cx);
+    }
+
+    pub fn save_working(&mut self, open: bool, cx: &mut Context<Action>) {
+        self.pending.get_or_insert_default().working = Some(open);
+        self.schedule(cx);
+    }
+}

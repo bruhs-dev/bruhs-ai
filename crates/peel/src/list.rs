@@ -68,6 +68,7 @@ pub struct Item {
     pub leading: Option<Arc<str>>,
     pub detail: Option<Arc<str>>,
     pub trailing: Option<Arc<str>>,
+    pub tooltip: Option<Arc<str>>,
     pub detail_icon: Option<&'static SvgIcon>,
     pub badge: Option<&'static SvgIcon>,
     /// A short line below the detail, aligned with the trailing note.
@@ -108,6 +109,7 @@ impl Item {
             leading: None,
             detail: None,
             trailing: None,
+            tooltip: None,
             detail_icon: None,
             badge: None,
             footer: None,
@@ -324,6 +326,7 @@ impl Item {
             .as_deref()
             .map_or_else(|| self.title(), std::borrow::Cow::Borrowed);
         match &self.trailing {
+            Some(_) if self.is_disclosure() && self.check_label.is_some() => title,
             Some(note) => format!("{title}, {note}").into(),
             None => title,
         }

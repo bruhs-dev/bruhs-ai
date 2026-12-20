@@ -4,6 +4,7 @@ use crate::projects::Project;
 use peel::{Control, Input, Session};
 use serde_json::{json, Value};
 
+mod folders;
 mod fork;
 mod kiro;
 mod pulls;
@@ -1404,4 +1405,59 @@ fn a_sent_turn_returns_a_settled_or_snoozed_chat_to_active_without_losing_rank()
             .any(|id| id == "previous"));
         assert_eq!(again.model().threads["previous"].shelf.active_rank, Some(8));
     }
+}
+
+#[test]
+fn sidebar_folders_preserve_distinct_paths_and_reveal_matches_without_saving_search() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let saved = json!({
+        "active_thread_id":"two", "idle_settle_days":0,
+        "labs_sidebar":{"enabled":true,"two_lines":true,"collapsed":["/work/alpha"],"extra":42},
+        "threads":[
+          {"id":"one","title":"Alpha session","project_name":"Alpha","project_path":"/trees/one",
+           "project_settings_root":"/work/alpha","branch":"topic","model_id":"codex/fixture","updated_at_ms":10,"messages":[]},
+          {"id":"two","title":"Second alpha","project_name":"Alpha","project_path":"/other/alpha",
+           "branch":"topic","model_id":"codex/fixture","updated_at_ms":20,"messages":[]}
+        ],
+        "known_thread_pulls":{"one":{"project":"/work/alpha","branch":"topic","number":42,"state":"draft","handled":false}}
+    });
+    fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let one = key(&ui, "one");
+    let two = key(&ui, "two");
+    let rows = &ui.model().rows;
+    assert_eq!(
+        rows.items().iter().filter(|r| r.is_disclosure()).count(),
+        2,
+        "each checkout needs its own folder disclosure even when names match"
+    );
+    assert!(rows.position(one).is_none());
+    assert!(rows.position(two).is_some());
+    let header = rows
+        .items()
+        .iter()
+        .find(|r| r.disclosure == Some(false))
+        .unwrap()
+        .id;
+    assert!(ui.input("filter", Input::Edit("Alpha session".into())));
+    let rows = &ui.model().rows;
+    assert_eq!(rows.items().len(), 2);
+    assert_eq!(rows.items()[0].id, header);
+    assert_eq!(rows.items()[0].disclosure, Some(true));
+    assert_eq!(rows.items()[1].id, one);
+    assert!(rows.items()[1].display_text(" ").contains("#42"));
+    assert!(ui.input("threads", Input::Open(header)));
+    assert!(ui.input("filter", Input::Edit(String::new())));
+    assert!(ui.model().rows.position(one).is_none());
+    assert_eq!(ui.model().current, "two");
+    assert!(ui.input("threads", Input::Open(header)));
+    assert!(ui.model().rows.position(one).is_some());
+    save(&mut ui);
+    drop(ui);
+    let after = read(&path);
+    assert_eq!(after["labs_sidebar"]["collapsed"], json!([]));
+    assert_eq!(after["labs_sidebar"]["extra"], 42);
+    let ui = window(dir.path(), &path).unwrap();
+    assert!(ui.model().rows.position(one).is_some());
 }

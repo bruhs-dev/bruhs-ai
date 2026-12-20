@@ -182,7 +182,9 @@ impl super::Mounted {
             .and_then(|label| label.cell())
             .map(|cell| cell.cellSize().width - LABEL_INSET);
         frame.origin.x += leading + LABEL_INSET;
-        frame.origin.y += if item.detail.is_some() {
+        frame.origin.y += if item.detail.is_some()
+            || compact_card(item, self.target.ivars().theme.is_some(), &rows)
+        {
             11.
         } else {
             (frame.size.height - 20.) / 2.
@@ -197,11 +199,20 @@ impl super::Mounted {
     }
 }
 
-pub(super) fn footer_height(item: &crate::Item, themed: bool, rows: &crate::Rows) -> f64 {
-    if item.footer.is_some() && !(themed && rows.cell_height().is_some()) {
-        FOOTER
+fn compact_card(item: &crate::Item, themed: bool, rows: &crate::Rows) -> bool {
+    themed && item.detail.is_none() && rows.row_actions().is_some() && rows.cell_height().is_none()
+}
+
+pub(super) fn card_height(item: &crate::Item, themed: bool, rows: &crate::Rows, base: f64) -> f64 {
+    let body = if compact_card(item, themed, rows) {
+        42.
     } else {
-        0.
+        base
+    };
+    if item.footer.is_some() && !(themed && rows.cell_height().is_some()) {
+        body + FOOTER
+    } else {
+        body
     }
 }
 
@@ -252,7 +263,11 @@ impl Target {
             let Some(item) = rows.items().get(i) else {
                 return false;
             };
-            if rows.cell_height().is_some() || item.checked.is_some() || !rows.buttons().is_empty()
+            if rows.cell_height().is_some()
+                || item.is_disclosure()
+                || item.footer.is_some()
+                || item.checked.is_some()
+                || !rows.buttons().is_empty()
             {
                 return true;
             }
@@ -286,8 +301,14 @@ impl Target {
         let cards_moved = (0..common).any(|i| {
             previous.card_at(i) != next.card_at(i)
                 || previous.disclosure_at(i).is_some() != next.disclosure_at(i).is_some()
-                || previous.items().get(i).map(|item| item.footer.is_some())
-                    != next.items().get(i).map(|item| item.footer.is_some())
+                || previous
+                    .items()
+                    .get(i)
+                    .map(|item| (item.detail.is_some(), item.footer.is_some()))
+                    != next
+                        .items()
+                        .get(i)
+                        .map(|item| (item.detail.is_some(), item.footer.is_some()))
         });
         if prior != previous.items().len()
             || (common > 0

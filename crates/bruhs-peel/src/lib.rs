@@ -115,6 +115,7 @@ struct Sidebar {
     rename: Option<(u64, String)>,
     rename_in_header: bool,
     folds: FoldOpen,
+    folders: folds::Folders,
     query: String,
     rows: Rows,
     unfiltered: Option<Rows>,
@@ -466,6 +467,7 @@ impl Sidebar {
             Action::Open(key) if folds::shelf(key).is_some() => {
                 return self.toggle_fold(key, cx);
             }
+            Action::Open(key) if folds::folder_key(key) => return self.toggle_folder(key, cx),
             Action::Open(key) => {
                 if self.rows.position(key).is_some() {
                     self.activate_thread(key, cx);

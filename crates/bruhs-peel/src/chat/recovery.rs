@@ -668,6 +668,7 @@ impl Recovery {
 impl Sidebar {
     pub(crate) fn record_change(&mut self, action: &Action, cx: &mut Context<Action>) {
         let stream = match action {
+            Action::Open(key) if crate::folds::folder_key(*key) => return,
             Action::Received { event, .. } => matches!(
                 event.as_ref(),
                 super::Event::Thinking(_) | super::Event::Text(_) | super::Event::Usage(_)

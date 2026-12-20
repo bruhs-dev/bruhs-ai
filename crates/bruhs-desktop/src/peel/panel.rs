@@ -90,6 +90,16 @@ fn review(pull: bruhs_core::PullRef) -> bruhs_peel::chat::PullRequest {
 }
 
 impl Backend for Tools {
+    fn repository(&self, root: &str) -> Option<bruhs_peel::panel::Repository> {
+        let path = project_root(root).ok()?;
+        let identity = self.0.block_on(bruhs_core::git::project_identity(path))?;
+        Some(bruhs_peel::panel::Repository {
+            repository: identity.repository,
+            relative_path: identity.relative_path,
+            label: identity.label,
+        })
+    }
+
     fn branch_pull(
         &self,
         root: &str,

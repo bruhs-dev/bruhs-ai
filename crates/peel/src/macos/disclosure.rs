@@ -7,6 +7,8 @@ use std::cell::Cell;
 
 const LABEL: usize = 0;
 const ICON: usize = 1;
+const LEADING: usize = 2;
+const NOTE: usize = 3;
 const LABEL_INSET: f64 = 2.;
 
 pub(super) struct State {
@@ -97,6 +99,13 @@ impl Target {
                 let image = NSImageView::new(self.mtm());
                 image.setAccessibilityElement(false);
                 cell.addSubview(&image);
+                let leading = NSImageView::new(self.mtm());
+                leading.setAccessibilityElement(false);
+                cell.addSubview(&leading);
+                let note = NSTextField::labelWithString(&NSString::new(), self.mtm());
+                note.setAccessibilityElement(false);
+                note.setUsesSingleLineMode(true);
+                cell.addSubview(&note);
                 cell.setAccessibilityElement(true);
                 // SAFETY: AppKit declares this process-lifetime accessibility role.
                 cell.setAccessibilityRole(Some(unsafe { NSAccessibilityButtonRole }));
@@ -131,13 +140,56 @@ impl Target {
         let natural = label.cell().map_or(0., |cell| cell.cellSize().width.ceil());
         let icon = f64::from(style.icon_size);
         let icon_x = frame.origin.x + frame.size.width - inset - icon;
-        let room = (icon_x - gap - frame.origin.x - inset).max(0.);
-        let label_width = natural.min(room + 2. * LABEL_INSET);
         let line = 20_f64.min(frame.size.height);
         let middle = frame.origin.y + frame.size.height / 2.;
         let label_top = middle + glyphs / 2. + font.leading();
+        let leading = views
+            .objectAtIndex(LEADING)
+            .downcast::<NSImageView>()
+            .expect("header mark");
+        let mark = item
+            .detail_icon
+            .and_then(|icon| style::template(icon.bytes));
+        leading.setImage(mark.as_deref());
+        leading.setHidden(mark.is_none());
+        leading.setContentTintColor(Some(&style::color(style.icon_ink)));
+        let left = frame.origin.x + inset;
+        leading.setFrame(NSRect::new(
+            NSPoint::new(left, middle - icon / 2.),
+            NSSize::new(icon, icon),
+        ));
+        let x = left + if mark.is_some() { icon + gap } else { 0. };
+        let note = views
+            .objectAtIndex(NOTE)
+            .downcast::<NSTextField>()
+            .expect("header note");
+        note.setHidden(item.trailing.is_none());
+        note.setFont(Some(&font));
+        note.setTextColor(Some(&style::color(style.icon_ink)));
+        note.setStringValue(&NSString::from_str(item.trailing.as_deref().unwrap_or("")));
+        let end = icon_x - gap;
+        let note_width = if item.trailing.is_some() {
+            note.cell()
+                .map_or(0., |cell| cell.cellSize().width.ceil())
+                .min((end - x).max(0.))
+        } else {
+            0.
+        };
+        note.setFrame(NSRect::new(
+            NSPoint::new(end - note_width, label_top - line),
+            NSSize::new(note_width, line),
+        ));
+        let room = (end
+            - x
+            - if note_width > 0. {
+                note_width + gap
+            } else {
+                0.
+            })
+        .max(0.);
+        let label_width = natural.min(room + 2. * LABEL_INSET);
         label.setFrame(NSRect::new(
-            NSPoint::new(frame.origin.x + inset - LABEL_INSET, label_top - line),
+            NSPoint::new(x - LABEL_INSET, label_top - line),
             NSSize::new(label_width, line),
         ));
         let image = views
@@ -151,16 +203,23 @@ impl Target {
             NSPoint::new(icon_x, middle - icon / 2.),
             NSSize::new(icon, icon),
         ));
-        image.setFrameCenterRotation(if open { 180. } else { 0. });
-        let start = frame.origin.x + inset + label_width - 2. * LABEL_INSET + gap;
-        let end = icon_x - gap;
+        image.setFrameCenterRotation(match (mark.is_some(), open) {
+            (true, false) => 90.,
+            (false, true) => 180.,
+            _ => 0.,
+        });
+        let start = if item.trailing.is_some() {
+            end
+        } else {
+            x + label_width - 2. * LABEL_INSET + gap
+        };
         let rule = NSRect::new(
             NSPoint::new(start, middle - 0.5),
             NSSize::new((end - start).max(0.), 1.),
         );
         cell.ivars().rule.set((rule, style.rule));
         cell.setNeedsDisplay(true);
-        cell.setAccessibilityLabel(Some(&NSString::from_str(&item.label)));
+        cell.setAccessibilityLabel(Some(&NSString::from_str(&item.title_with_note())));
         cell.setAccessibilityExpanded(open);
         cell.into_super()
     }

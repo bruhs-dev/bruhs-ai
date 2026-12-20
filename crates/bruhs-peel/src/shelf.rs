@@ -397,7 +397,11 @@ impl Sidebar {
 
     pub(super) fn regroup(&mut self) {
         let facts: Vec<_> = self.active_ids().map(|id| self.facts(id)).collect();
-        self.groups = group_threads(&facts, self.now.as_millis(), self.working_section);
+        self.groups = group_threads(
+            &facts,
+            self.now.as_millis(),
+            self.working_section && !self.folders.enabled,
+        );
     }
 }
 

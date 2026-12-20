@@ -5,6 +5,8 @@ use objc2_app_kit::{NSTextInputClient, NSTextView};
 use objc2_foundation::{NSRange, NSString};
 use std::task::Poll;
 
+#[path = "turns/folders.rs"]
+mod folders;
 #[path = "turns/links.rs"]
 mod links;
 
@@ -205,6 +207,9 @@ fn copy_check(window: &objc2_app_kit::NSWindow) {
 
 /// Capture one live turn state, `turn-<state>.png`, in `directory`.
 pub fn run(directory: std::path::PathBuf, state: String) -> std::io::Result<()> {
+    if matches!(state.as_str(), "folders-review" | "folders-compact") {
+        return folders::run(directory, state == "folders-review");
+    }
     if state == "links" || state == "branch-review" {
         return links::run(directory, state == "branch-review");
     }

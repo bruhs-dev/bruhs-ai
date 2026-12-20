@@ -41,7 +41,10 @@ impl Sidebar {
     }
 
     pub(crate) fn arrangeable(&self) -> bool {
-        self.query.trim().is_empty() && self.scope.is_empty() && !self.dock.page.away()
+        !self.folders.enabled
+            && self.query.trim().is_empty()
+            && self.scope.is_empty()
+            && !self.dock.page.away()
     }
 
     pub(crate) fn thread_drop(&self, key: u64, spot: RowSpot) -> Option<Drop> {

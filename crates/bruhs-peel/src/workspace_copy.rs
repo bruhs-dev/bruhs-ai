@@ -17,6 +17,7 @@ use std::{
 
 mod creation;
 mod folders;
+mod sidebar;
 
 /// Create a private, independent working copy. Existing paths are refused,
 /// including the input itself. Persists new threads, project moves, shortcut edits, archived thread changes, edited prompts, model choices, titles, pins, tasks, local events, meeting notes, chat width, sidebar filters, inline card visibility and shelf folds.
@@ -151,6 +152,7 @@ struct Changes {
     project_filter: Option<Vec<String>>,
     settled: Option<bool>,
     snoozed: Option<bool>,
+    collapsed: Option<Arc<std::collections::BTreeSet<String>>>,
     working: Option<bool>,
 }
 
@@ -532,6 +534,12 @@ fn patch(bytes: &[u8], changes: &Changes, written: u64) -> serde_json::Result<Ve
     }
     if let Some(open) = changes.settled {
         add("sidebar_settled_open", serde_json::to_vec(&open)?);
+    }
+    if let Some(collapsed) = &changes.collapsed {
+        add(
+            "labs_sidebar",
+            sidebar::patch(fields.get("labs_sidebar").copied(), collapsed)?,
+        );
     }
     if let Some(open) = changes.snoozed {
         add("sidebar_snoozed_open", serde_json::to_vec(&open)?);
@@ -1289,26 +1297,6 @@ impl CopyWriter {
         cx: &mut Context<Action>,
     ) {
         self.pending.get_or_insert_default().favorites = Some(favorites.clone());
-        self.schedule(cx);
-    }
-
-    pub fn save_scope(&mut self, paths: Vec<String>, cx: &mut Context<Action>) {
-        self.pending.get_or_insert_default().project_filter = Some(paths);
-        self.schedule(cx);
-    }
-
-    pub fn save_settled(&mut self, open: bool, cx: &mut Context<Action>) {
-        self.pending.get_or_insert_default().settled = Some(open);
-        self.schedule(cx);
-    }
-
-    pub fn save_snoozed(&mut self, open: bool, cx: &mut Context<Action>) {
-        self.pending.get_or_insert_default().snoozed = Some(open);
-        self.schedule(cx);
-    }
-
-    pub fn save_working(&mut self, open: bool, cx: &mut Context<Action>) {
-        self.pending.get_or_insert_default().working = Some(open);
         self.schedule(cx);
     }
 
