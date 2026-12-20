@@ -606,38 +606,7 @@ impl ChatWidth {
     }
 }
 
-/// Which drafts need the platform modifier to send.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SendShortcut {
-    #[default]
-    Enter,
-    ModEnterMultiline,
-    ModEnter,
-}
-
-impl SendShortcut {
-    pub const OPTIONS: [(Self, &'static str); 3] = [
-        (Self::Enter, "enter"),
-        (Self::ModEnterMultiline, "mod-enter-multiline"),
-        (Self::ModEnter, "mod-enter"),
-    ];
-
-    pub fn requires_modifier(self, draft: &str) -> bool {
-        match self {
-            Self::Enter => false,
-            Self::ModEnterMultiline => draft.contains(['\n', '\r']),
-            Self::ModEnter => true,
-        }
-    }
-
-    pub fn id(self) -> &'static str {
-        Self::OPTIONS
-            .iter()
-            .find(|(mode, _)| *mode == self)
-            .map_or("enter", |(_, id)| *id)
-    }
-}
+pub use bruhs_ui::input::SendShortcut;
 
 /// Follow-up, auto-compact, and the idle summary. One value is copied onto every
 /// thread. `follow_up_steer` is the stored choice; Codex still queues.

@@ -35,8 +35,8 @@
 1330 crates/bruhs-core/src/updates.rs
 1872 crates/bruhs-desktop/src/peel/tests.rs
 1404 crates/bruhs-desktop/src/server_client.rs
-2723 crates/bruhs-desktop/src/views/chat.rs
-3171 crates/bruhs-desktop/src/views/chat/composer_ui.rs
+2651 crates/bruhs-desktop/src/views/chat.rs
+3169 crates/bruhs-desktop/src/views/chat/composer_ui.rs
 1552 crates/bruhs-desktop/src/views/chat/hints_ui.rs
 1248 crates/bruhs-desktop/src/views/chat/model_picker_ui.rs
 1009 crates/bruhs-desktop/src/views/chat/rich_response/runtime.rs

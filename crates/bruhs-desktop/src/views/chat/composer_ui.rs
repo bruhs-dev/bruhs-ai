@@ -1,11 +1,5 @@
-//! Chat header, hero heading and composer: a
-//! `project / title` breadcrumb with the panel toggles, the "What should we
-//! build in …?" heading, the rounded composer with model / access-mode /
-//! Build / Stash chips and the persimmon send button, the project + branch
-//! context strip above it.
-
 use bruhs_ui::composer::{context_ring, ComposerChip};
-use bruhs_ui::input::{Input, Textarea, TextareaState};
+use bruhs_ui::input::{EnterAction, Input, Textarea, TextareaState};
 use bruhs_ui::menu_popover::positioned_popover;
 use bruhs_ui::scroll::ScrollableElement as _;
 use bruhs_ui::tooltip::Tooltip;
@@ -1127,31 +1121,34 @@ impl ChatView {
                 }
             }))
             .capture_action(cx.listener(|this, action: &InputEnter, window, cx| {
-                if !this.input_state.focus_handle(cx).is_focused(window) {
+                if !this.input_state.focus_handle(cx).is_focused(window)
+                    || (!action.secondary && action.shift)
+                {
                     return;
-                }
-                if !action.secondary && action.shift {
-                    return; // The text field inserts the line break.
                 }
                 cx.stop_propagation();
                 if this.dictation.active() {
                     return;
                 }
-                let needs_modifier = this
-                    .send_shortcut
-                    .requires_modifier(&this.input_state.read(cx).value());
-                if !action.secondary && needs_modifier {
-                    this.input_state
-                        .update(cx, |field, cx| field.insert_line_break(window, cx));
-                } else if !(action.secondary && action.shift && !needs_modifier) {
-                    if this.queue_edit.is_none()
-                        && !action.secondary
-                        && this.apply_selected_composer_hint(window, cx)
-                    {
-                        return;
+                let intent = this.send_shortcut.enter(
+                    &this.input_state.read(cx).value(),
+                    action.secondary,
+                    action.shift,
+                );
+                match intent {
+                    EnterAction::Newline => this
+                        .input_state
+                        .update(cx, |field, cx| field.insert_line_break(window, cx)),
+                    EnterAction::Ignore => {}
+                    EnterAction::Send | EnterAction::Opposite => {
+                        if this.queue_edit.is_none()
+                            && !action.secondary
+                            && this.apply_selected_composer_hint(window, cx)
+                        {
+                            return;
+                        }
+                        this.send_follow_up(intent == EnterAction::Opposite, window, cx);
                     }
-                    let opposite = action.secondary && (!needs_modifier || action.shift);
-                    this.send_follow_up(opposite, window, cx);
                 }
             }))
             .child(
@@ -2019,9 +2016,10 @@ impl ChatView {
                         ))
                         .child("Editing queued message")
                         .child(
-                            div()
-                                .text_color(theme::rambutan_400())
-                                .child("Enter to save  Esc to cancel"),
+                            div().text_color(theme::rambutan_400()).child(
+                                self.send_shortcut
+                                    .queue_edit_hint(&self.input_state.read(cx).value()),
+                            ),
                         ),
                 )
                 .child(

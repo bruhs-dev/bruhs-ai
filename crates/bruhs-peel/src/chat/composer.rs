@@ -17,7 +17,9 @@ pub(crate) enum Command {
     Recall(RecallDirection),
     EditLatestQueued,
     KeepCaret,
-    Opposite,
+    ModifiedEnter {
+        opposite: bool,
+    },
     Steered(u64, Result<(), String>),
     Paste {
         plain: bool,
@@ -159,7 +161,7 @@ pub(crate) fn tone(dark: u32, light: u32) -> peel::Rgb {
 impl Sidebar {
     pub(crate) fn composer_command(&mut self, command: Command, cx: &mut Context<Action>) {
         match command {
-            Command::Opposite => return self.send_draft(true, cx),
+            Command::ModifiedEnter { opposite } => return self.send_draft(opposite, cx),
             Command::Steered(key, outcome) => return self.steered(key, outcome),
             Command::Paste { plain, selection } => return self.paste(plain, selection, cx),
             _ => {}
@@ -200,7 +202,7 @@ impl Sidebar {
                 }
             }
             Command::KeepCaret
-            | Command::Opposite
+            | Command::ModifiedEnter { .. }
             | Command::Steered(..)
             | Command::Paste { .. } => {}
             Command::EditLatestQueued => {
@@ -230,14 +232,20 @@ impl Sidebar {
         focus: Option<&str>,
         selection: &dyn Fn(peel::Key) -> Option<std::ops::Range<usize>>,
     ) -> Option<Action> {
-        let opposite = peel::Shortcut {
-            primary: true,
-            shift: false,
-            alt: false,
-            key: peel::ShortcutKey::Enter,
-        };
-        if shortcut == opposite && focus == Some("draft") && self.live.is_some() {
-            return Some(Action::Composer(Command::Opposite));
+        if focus == Some("draft")
+            && shortcut.key == peel::ShortcutKey::Enter
+            && shortcut.primary
+            && !shortcut.alt
+        {
+            use bruhs_ui::input::EnterAction;
+            let mode = self.live.as_ref()?.send_shortcut;
+            let intent = mode.enter(&self.threads[&self.current].draft, true, shortcut.shift);
+            return Some(Action::Composer(match intent {
+                EnterAction::Send | EnterAction::Opposite => Command::ModifiedEnter {
+                    opposite: intent == EnterAction::Opposite,
+                },
+                EnterAction::Ignore | EnterAction::Newline => Command::KeepCaret,
+            }));
         }
         if focus == Some("question-text")
             && shortcut == peel::Shortcut::character('v', false, false)

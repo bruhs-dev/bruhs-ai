@@ -206,3 +206,139 @@ fn a_second_thread_steering_during_another_delivery_keeps_its_draft_and_says_why
     assert!(shown(&ui).contains("second steer 🍊"));
     assert_eq!(steered.borrow().last().unwrap(), "second steer 🍊");
 }
+
+#[test]
+fn saved_send_shortcut_multiline_keeps_enter_in_the_editor_until_modified() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    std::fs::write(
+        &path,
+        r#"{"threads":[],"send_shortcut":"mod-enter-multiline"}"#,
+    )
+    .unwrap();
+    let (initial, log, steered) = steering(Ok(()), false);
+    let model = recovery::open_store(initial, dir.path(), &path).unwrap();
+    let mut ui = Session::new(model, 1280., 740.);
+    send(&mut ui, "first");
+    let lines = "one\ntwo";
+    assert!(ui.input("draft", Input::Edit(lines.into())));
+    let selection = ui.editor_command("draft", 7..7, edit::Command::Enter);
+    assert_eq!(
+        draft(&ui),
+        "one\ntwo\n",
+        "multiline Enter submitted an unfinished draft"
+    );
+    assert_eq!(selection, Some(8..8));
+    assert!(ui.node("queued").is_none());
+    assert!(ui.shortcut(COMMAND_ENTER, Some("draft")));
+    assert_eq!(queued(&ui).len(), 1);
+    assert!(steered.borrow().is_empty());
+    assert!(ui.input("draft", Input::Edit("single".into())));
+    ui.editor_command("draft", 6..6, edit::Command::Enter);
+    assert_eq!(queued(&ui).len(), 2);
+    assert_eq!(log.borrow().len(), 1);
+}
+
+#[test]
+fn saved_send_shortcut_modifier_sends_and_shift_selects_the_other_follow_up() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    std::fs::write(
+        &path,
+        r#"{"threads":[],"send_shortcut":"mod-enter","follow_up":"steer"}"#,
+    )
+    .unwrap();
+    let (initial, log, steered) = steering(Ok(()), false);
+    let model = recovery::open_store(initial, dir.path(), &path).unwrap();
+    let mut ui = Session::new(model, 1280., 740.);
+    send(&mut ui, "first");
+    assert!(ui.input("draft", Input::Edit("steer".into())));
+    assert!(ui.shortcut(COMMAND_ENTER, Some("draft")));
+    assert_eq!(
+        *steered.borrow(),
+        ["steer"],
+        "modified Enter inverted the saved follow-up"
+    );
+    deliver(&mut ui);
+    assert!(ui.input("draft", Input::Edit("queue".into())));
+    let alternate = Shortcut {
+        shift: true,
+        ..COMMAND_ENTER
+    };
+    assert!(!ui.shortcut(alternate, Some("filter")));
+    assert!(ui.shortcut(alternate, Some("draft")));
+    assert_eq!(queued(&ui).len(), 1);
+    assert_eq!(*steered.borrow(), ["steer"]);
+    assert_eq!(log.borrow().len(), 1);
+}
+
+#[test]
+fn saved_send_shortcut_retains_selection_markdown_and_queued_edits() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    std::fs::write(&path, r#"{"threads":[],"send_shortcut":"mod-enter"}"#).unwrap();
+    let (initial, log) = test_model(None);
+    let model = recovery::open_store(initial, dir.path(), &path).unwrap();
+    let mut ui = Session::new(model, 1280., 740.);
+    assert!(ui.input("draft", Input::Edit("a🍊b".into())));
+    let caret = ui.editor_command("draft", 1..5, edit::Command::Enter);
+    assert_eq!(
+        draft(&ui),
+        "a\nb",
+        "plain Enter sent instead of replacing a selection"
+    );
+    assert_eq!(caret, Some(2..2));
+    assert!(log.borrow().is_empty());
+    assert!(ui.input("draft", Input::Edit("- item".into())));
+    ui.editor_command("draft", 6..6, edit::Command::Enter);
+    assert_eq!(draft(&ui), "- item\n- ");
+    send(&mut ui, "active");
+    send(&mut ui, "queued");
+    assert!(ui.input("draft", Input::Edit("prior draft".into())));
+    let id = queued(&ui)[0].0;
+    assert!(ui.input("queued", Input::Open(id)));
+    ui.editor_command("draft", 6..6, edit::Command::Enter);
+    assert_eq!(draft(&ui), "queued\n");
+    let Control::Label { text, .. } = &ui.node("queue-editing-hint").unwrap().control else {
+        panic!("queue save hint");
+    };
+    let key = if cfg!(target_os = "macos") {
+        "⌘Enter"
+    } else {
+        "Ctrl+Enter"
+    };
+    assert_eq!(text.as_str(), format!("{key} to save  Esc to cancel"));
+    assert!(ui.input("draft", Input::Edit("changed".into())));
+    assert!(ui.shortcut(COMMAND_ENTER, Some("draft")));
+    assert_eq!(draft(&ui), "prior draft");
+    assert_eq!(queued(&ui)[0].1, "changed");
+    assert_eq!(log.borrow().len(), 1);
+}
+
+#[test]
+fn saved_send_shortcut_unknown_and_default_leave_shift_modifier_inert() {
+    for stored in ["enter", "unknown", "mod-enter-multiline"] {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = dir.path().join("desktop-state.json");
+        let state = serde_json::json!({"threads": [], "send_shortcut": stored});
+        std::fs::write(&path, state.to_string()).unwrap();
+        let (initial, log) = test_model(None);
+        let model = recovery::open_store(initial, dir.path(), &path).unwrap();
+        let mut ui = Session::new(model, 1280., 740.);
+        assert!(ui.input("draft", Input::Edit("one".into())));
+        assert!(
+            ui.shortcut(
+                Shortcut {
+                    shift: true,
+                    ..COMMAND_ENTER
+                },
+                Some("draft")
+            ),
+            "unused Shift-modifier-Enter must not reach native submit"
+        );
+        assert_eq!(draft(&ui), "one");
+        assert!(log.borrow().is_empty());
+        ui.editor_command("draft", 3..3, edit::Command::Enter);
+        assert_eq!(log.borrow()[0].borrow().request.prompt, "one");
+    }
+}

@@ -422,7 +422,11 @@ impl App for Sidebar {
             ..ControlStyle::default()
         });
         let input = if let Some(live) = &self.live {
-            let input = input.on_command(chat_edit).on_submit(Action::Submit);
+            let input = if live.send_shortcut.requires_modifier(&current.draft) {
+                input.on_command(chat_newline)
+            } else {
+                input.on_command(chat_edit).on_submit(Action::Submit)
+            };
             let input = match live.recall_arrows(current) {
                 Some((older, newer)) => input.on_arrows(older, newer),
                 None => input,
@@ -459,7 +463,7 @@ impl App for Sidebar {
         let editing = self
             .live
             .as_ref()
-            .and_then(|live| live.queue_banner(current.key, compact, content_width));
+            .and_then(|live| live.queue_banner(current, compact, content_width));
         let draft_height = if compact { 112 } else { 101 }
             + extra_height
             + if language.is_some() {

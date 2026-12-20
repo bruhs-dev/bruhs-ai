@@ -24,7 +24,7 @@ pub fn run() -> io::Result<()> {
         }
         println!("AppKit {first} and relaunch preserved the interruption, queue edit, prior draft and focus");
     }
-    Ok(())
+    saved_shortcut()
 }
 
 struct Running(VecDeque<Event>);
@@ -35,6 +35,9 @@ impl Turn for Running {
 }
 
 pub fn child(dir: PathBuf, step: String) -> io::Result<()> {
+    if step == "send-shortcut" {
+        return saved_shortcut();
+    }
     let expected = step.clone();
     let model = desktop_with_recovery(
         &dir,
@@ -152,4 +155,77 @@ fn wait_for_checkpoint(dir: PathBuf, step: usize) {
             move || wait_for_checkpoint(dir, step + 1),
         )
         .expect("schedule");
+}
+
+fn saved_shortcut() -> io::Result<()> {
+    use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+    let root = bruhs_os::temp::tempdir()?;
+    let project = root.path().canonicalize()?;
+    let store = project.join("desktop-state.json");
+    std::fs::write(
+        &store,
+        r#"{"threads":[],"send_shortcut":"mod-enter-multiline"}"#,
+    )?;
+    let model = desktop_with_files(
+        Some(&project),
+        Some(&project),
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false))
+            .with_live_store(store),
+        |request| {
+            assert_eq!(request.prompt, "first\nsecond\nline");
+            Box::new(Running(VecDeque::new()))
+        },
+    )?;
+    DispatchQueue::main().exec_async(|| {
+        if std::panic::catch_unwind(check_shortcut).is_err() {
+            std::process::exit(1);
+        }
+    });
+    peel::run("Peel checks", 1280, 740, model)
+}
+
+fn check_shortcut() {
+    let window = test_window();
+    let editor = draft(&window);
+    assert!(window.makeFirstResponder(Some(&editor)));
+    let edit = |value: &str| {
+        // SAFETY: The replacement covers the live main-thread editor's full UTF-16 range.
+        unsafe {
+            editor.insertText_replacementRange(
+                &NSString::from_str(value),
+                NSRange::new(0, editor.string().length()),
+            );
+        }
+    };
+    edit("first\nsecond🍊line");
+    editor.setSelectedRange(NSRange::new(12, 2));
+    enter(&window);
+    assert_eq!(
+        editor.string().to_string(),
+        "first\nsecond\nline",
+        "Return sent the draft"
+    );
+    assert_eq!(editor.selectedRange(), NSRange::new(13, 0));
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    assert!(super::mac::shortcut(&window, "\r", 36, false));
+    assert_eq!(editor.string().length(), 0);
+    edit("one\ntwo");
+    enter(&window);
+    assert_eq!(editor.string().to_string(), "one\ntwo\n");
+    assert!(super::mac::find_control(&window, "queued").is_none());
+    assert!(super::mac::shortcut(&window, "\r", 36, false));
+    let queue = control(&window, "queued")
+        .downcast::<NSTableView>()
+        .expect("queued follow-up");
+    assert_eq!(queue.numberOfRows(), 1);
+    edit("single line");
+    enter(&window);
+    assert_eq!(queue.numberOfRows(), 2);
+    assert_eq!(editor.string().length(), 0);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    println!("AppKit saved send shortcut preserved selection, newlines, queue and focus");
+    quit();
 }

@@ -226,14 +226,14 @@ impl Live {
 
     pub(crate) fn queue_banner(
         &self,
-        key: u64,
+        thread: &Thread,
         compact: bool,
         width: f64,
     ) -> Option<(View<Action>, u16)> {
         use crate::appearance;
         use bruhs_ui::{controls::Controls, icons, tokens};
         use peel::{label, spacer, ControlStyle, Rgb, TextStyle};
-        let state = self.conversations.get(&key)?;
+        let state = self.conversations.get(&thread.key)?;
         state.panel.edit.as_ref()?;
         let control = if compact { 44 } else { 24 };
         let surface = appearance::composer().fill;
@@ -260,7 +260,7 @@ impl Live {
                 .corner_radius(4)
         };
         let title = "Editing queued message";
-        let hint = "Enter to save  Esc to cancel";
+        let hint = self.send_shortcut.queue_edit_hint(&thread.draft);
         let blue = super::composer::tone(0xbfddff, 0x20385d);
         let mut buttons = vec![
             plain(

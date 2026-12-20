@@ -223,6 +223,19 @@ fn markdown_edit(
     structural_edit(source, selection, command, true)
 }
 
+fn chat_newline(
+    source: &str,
+    selection: std::ops::Range<usize>,
+    command: edit::Command,
+) -> Option<edit::TextEdit> {
+    markdown_edit(source, selection.clone(), command).or_else(|| {
+        (command == edit::Command::Enter).then(|| {
+            let caret = selection.start + 1;
+            edit::TextEdit::insert(selection, "\n".into(), caret)
+        })
+    })
+}
+
 fn chat_edit(
     source: &str,
     selection: std::ops::Range<usize>,

@@ -12,6 +12,8 @@ pub mod language;
 pub mod list;
 pub mod list_layout;
 pub mod markdown;
+mod send;
+pub use send::{EnterAction, SendShortcut};
 #[cfg(feature = "gpui")]
 mod state;
 #[cfg(feature = "gpui")]
