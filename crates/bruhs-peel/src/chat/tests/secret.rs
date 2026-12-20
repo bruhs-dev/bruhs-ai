@@ -377,7 +377,16 @@ fn typing_while_a_decision_is_delivered_is_dropped() {
     assert!(ui.input("secret-value", Input::Secret(SecretText::from("first"))));
     press(&mut ui, "secret-once");
     let before = ui.node("secret-value").unwrap().control.secure_clear();
-    assert!(ui.input("secret-value", Input::Secret(SecretText::from(CANARY))));
+    ui.dispatch(Action::Secret(crate::chat::SecretCommand::Reveal));
+    assert!(!ui.node("secret-value").unwrap().control.secure_shown());
+    assert!(!ui.input("secret-value", Input::Secret(SecretText::from(CANARY))));
+    assert_eq!(
+        ui.node("secret-value").unwrap().control.secure_clear(),
+        before
+    );
+    ui.dispatch(Action::Secret(crate::chat::SecretCommand::Value(
+        SecretText::from(CANARY),
+    )));
     assert_ne!(
         ui.node("secret-value").unwrap().control.secure_clear(),
         before
@@ -697,4 +706,24 @@ fn the_eye_shows_the_typed_credential_and_masks_it_again_on_a_decision() {
     press(&mut ui, "secret-once");
     assert_eq!(decisions(&host), [format!("provide {CANARY} false")]);
     assert!(!reveal(&ui).2, "GPUI masks the field after a decision");
+}
+
+#[test]
+fn submitting_a_credential_blocks_editor_events_until_delivery_finishes() {
+    let (mut ui, _, host) = opened(request("one"));
+    assert!(ui.input("secret-value", Input::Secret(SecretText::from("first"))));
+    press(&mut ui, "secret-once");
+    assert!(
+        !ui.input("secret-value", Input::Secret(SecretText::from(CANARY))),
+        "a submitting credential still accepts typing"
+    );
+    assert!(!ui.input("secret-value", Input::Activate));
+    assert!(!ui.input("secret-reveal", Input::Activate));
+    answer(&mut ui, &host, SecretOutcome::Failed("Try again.".into()));
+    assert!(ui.input("secret-value", Input::Secret(SecretText::from("second"))));
+    press(&mut ui, "secret-once");
+    assert_eq!(
+        decisions(&host),
+        ["provide first false", "provide second false"]
+    );
 }

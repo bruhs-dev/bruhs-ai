@@ -181,3 +181,36 @@ fn a_row_dropped_on_a_list_inside_a_group_reaches_that_list() {
     assert!(ui.row_pointer(RowPointer::Release(x, y)));
     assert_eq!(ui.model().0, [(7, "done")]);
 }
+
+#[test]
+fn disabled_fields_ignore_input_and_can_be_reenabled_in_place() {
+    use crate::{input, Input};
+
+    struct Form(bool);
+    impl App for Form {
+        type Action = bool;
+        fn view(&self) -> crate::View<bool> {
+            column([
+                input("name", "Name", "", |_| false)
+                    .on_submit(false)
+                    .enabled(self.0),
+                secure_input("token", "Credential", 0, |_| false).enabled(self.0),
+                button("enable", "Enable", true),
+            ])
+        }
+        fn update(&mut self, enabled: bool, _: &mut Context<bool>) {
+            self.0 = enabled;
+        }
+    }
+    let mut form = Session::new(Form(false), 300., 160.);
+    assert!(!form.input("name", Input::Edit("ignored".into())));
+    assert!(!form.input("name", Input::Activate));
+    assert!(!form.input("token", Input::Secret(SecretText::from("ignored"))));
+    assert!(form.input("enable", Input::Activate));
+    assert!(form.node("name").unwrap().control.is_enabled());
+    assert!(form.input("name", Input::Edit("accepted".into())));
+    assert!(!form.node("token").unwrap().control.is_enabled());
+    assert!(form.input("enable", Input::Activate));
+    assert!(form.input("token", Input::Secret(SecretText::from("accepted"))));
+    assert!(!form.input("name", Input::Activate));
+}

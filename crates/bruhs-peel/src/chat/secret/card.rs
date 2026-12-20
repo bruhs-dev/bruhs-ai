@@ -113,6 +113,7 @@ impl Paint {
             Action::Secret(Command::Value(value))
         })
         .show_secret(card.shown)
+        .enabled(!card.busy)
         .on_submit(Action::Secret(Command::Choose(Choice::Once)))
         .control_style(ControlStyle {
             accessibility_label: Some("Credential".into()),
@@ -128,6 +129,7 @@ impl Paint {
             ("Show", icons::EYE)
         };
         let reveal = button("secret-reveal", title, Action::Secret(Command::Reveal))
+            .enabled(!card.busy)
             .control_style(ControlStyle {
                 svg: Some(appearance::tinted_icon(icon, self.muted)),
                 preserve_svg_color: true,

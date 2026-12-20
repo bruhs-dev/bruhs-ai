@@ -43,6 +43,7 @@ impl<M: App> Host<M> {
                 let view = control.responder();
                 let focusable = match &control.widget {
                     Widget::Button(button) => button.isEnabled() && !button.refusesFirstResponder(),
+                    Widget::Field(field, _, _) => field.isEnabled() && view.acceptsFirstResponder(),
                     _ => view.acceptsFirstResponder(),
                 };
                 focusable.then_some(view)

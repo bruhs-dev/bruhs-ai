@@ -268,6 +268,7 @@ pub enum Control<A> {
         submit: Option<A>,
     },
     Field {
+        enabled: bool,
         name: String,
         value: String,
         change: crate::FieldChange<A>,
@@ -958,11 +959,14 @@ impl<A> View<A> {
         self
     }
 
+    /// Enable or disable a button or single-line input, including a secure field.
     pub fn enabled(mut self, value: bool) -> Self {
-        let Kind::Leaf(_, Control::Button { enabled, .. }) = &mut self.kind else {
-            panic!("enabled requires a button")
-        };
-        *enabled = value;
+        match self.control_mut() {
+            Some(Control::Field { enabled, .. } | Control::Button { enabled, .. }) => {
+                *enabled = value
+            }
+            _ => panic!("enabled requires a field or button"),
+        }
         self
     }
 

@@ -679,6 +679,7 @@ impl Mounted {
                 groups::press(v, node.control.toggled());
             }
             (Widget::Field(v), Control::Field { name, value, .. }) => {
+                v.set_sensitive(node.control.is_enabled());
                 v.set_placeholder_text(Some(name));
                 if let Some(clear) = node.control.secure_clear() {
                     if self.secure.replace(clear) != Some(clear) {

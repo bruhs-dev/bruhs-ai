@@ -353,6 +353,12 @@ impl<M: App> Session<M> {
         let Some(index) = self.node_index(key) else {
             return false;
         };
+        if matches!(
+            self.nodes[index].control,
+            Control::Field { enabled: false, .. }
+        ) {
+            return false;
+        }
         if let Some(handled) = self.disclosure_input(index, &event) {
             return handled;
         }

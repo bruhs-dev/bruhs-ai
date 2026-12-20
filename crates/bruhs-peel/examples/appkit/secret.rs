@@ -15,6 +15,13 @@ use objc2_app_kit::{
 use objc2_foundation::{NSObjectProtocol, NSRange, NSString};
 use std::{path::PathBuf, sync::Mutex, task::Poll};
 
+static DELIVERY: Mutex<Delivery> = Mutex::new(Delivery::Waiting);
+enum Delivery {
+    Waiting,
+    Pending(std::task::Waker),
+    Released,
+}
+
 const CANARY: &str = "PRIVATE_APPKIT_SECRET_CANARY";
 const TAB_STOPS: [&str; 7] = [
     "secret-value",
@@ -63,7 +70,7 @@ fn secret(compact: bool) -> Event {
             .command
             .push("x".repeat(12_000) + "FinalCommand");
     }
-    Event::Secret(Secret::new(request, |decision| {
+    Event::Secret(Secret::new(request, move |decision| {
         let note = match decision {
             SecretDecision::Provide { value, save } => {
                 format!("provide {} {save}", value == CANARY)
@@ -74,7 +81,14 @@ fn secret(compact: bool) -> Event {
             SecretDecision::Decline => "decline".into(),
         };
         DECISIONS.lock().expect("decisions").push(note);
-        std::future::ready(SecretOutcome::Resolved)
+        std::future::poll_fn(move |cx| {
+            let mut delivery = DELIVERY.lock().expect("delivery");
+            if compact || matches!(*delivery, Delivery::Released) {
+                return Poll::Ready(SecretOutcome::Resolved);
+            }
+            *delivery = Delivery::Pending(cx.waker().clone());
+            Poll::Pending
+        })
     }))
 }
 
@@ -376,6 +390,34 @@ fn hidden(directory: PathBuf) {
     );
     assert!(window.makeFirstResponder(Some(&secure)));
     enter(&window);
+    wait(
+        0,
+        |_| matches!(*DELIVERY.lock().expect("delivery"), Delivery::Pending(_)),
+        submitting,
+        directory,
+    );
+}
+
+fn submitting(directory: PathBuf) {
+    let window = test_window();
+    let secure = field(&window);
+    assert!(
+        !secure.isEnabled(),
+        "the native credential field still accepts input during delivery"
+    );
+    assert_eq!(secure.stringValue().length(), 0);
+    let reveal = control(&window, "secret-reveal");
+    assert!(!reveal.isAccessibilityEnabled());
+    assert!(
+        secure.currentEditor().is_none(),
+        "disabled credential retained its field editor"
+    );
+    let Delivery::Pending(waker) =
+        std::mem::replace(&mut *DELIVERY.lock().expect("delivery"), Delivery::Released)
+    else {
+        panic!("expected pending delivery");
+    };
+    waker.wake();
     wait(0, closed, answered, directory);
 }
 

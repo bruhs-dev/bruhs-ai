@@ -12,6 +12,14 @@ pub struct AccessGroup {
 }
 
 impl<A> Control<A> {
+    /// Whether this control permits user interaction.
+    pub fn is_enabled(&self) -> bool {
+        match self {
+            Self::Button { enabled, .. } | Self::Field { enabled, .. } => *enabled,
+            _ => true,
+        }
+    }
+
     /// A titleless button over a painted surface still needs a name
     /// for assistive technology and keyboard navigation.
     pub fn hit_label(&self) -> Option<&str> {

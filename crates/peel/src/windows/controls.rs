@@ -778,6 +778,7 @@ impl Mounted {
             Control::Field { value, name, .. } => {
                 // SAFETY: The entry copies its placeholder during this call.
                 unsafe {
+                    EnableWindow(hwnd, node.control.is_enabled().into());
                     SendMessageW(hwnd, EM_SETCUEBANNER, 1, wide(name).as_ptr() as isize);
                 }
                 if let Some(clear) = node.control.secure_clear() {

@@ -721,6 +721,13 @@ impl Mounted {
                     ..
                 },
             ) => {
+                let enabled = node.control.is_enabled();
+                if widget.isEnabled() != enabled {
+                    if !enabled && widget.currentEditor().is_some() {
+                        widget.abortEditing();
+                    }
+                    widget.setEnabled(enabled);
+                }
                 let restyle = *applied.borrow() != *hints;
                 if restyle {
                     applied.borrow_mut().clone_from(hints);

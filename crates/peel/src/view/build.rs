@@ -276,6 +276,7 @@ fn field<A>(key: Key, name: String, value: String, change: crate::FieldChange<A>
     view(Kind::Leaf(
         key,
         Control::Field {
+            enabled: true,
             name,
             value,
             change,

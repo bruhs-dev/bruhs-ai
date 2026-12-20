@@ -708,6 +708,7 @@ impl Mounted {
                 v.setEnabled(*enabled);
             }
             (Widget::Field(v), Control::Field { value, .. }) => {
+                v.setEnabled(node.control.is_enabled());
                 v.setPlaceholder(Some(&name));
                 if let Some(clear) = node.control.secure_clear() {
                     if self.target.ivars().secure.replace(Some(clear)) != Some(clear) {

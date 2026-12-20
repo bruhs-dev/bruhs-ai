@@ -208,6 +208,7 @@ impl Sidebar {
                     .conversations
                     .get_mut(&current)
                     .and_then(|c| c.secret.card.as_mut())
+                    .filter(|card| !card.busy)
                 {
                     card.shown = !card.shown;
                 }
