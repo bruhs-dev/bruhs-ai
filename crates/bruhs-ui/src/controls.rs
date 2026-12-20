@@ -1,7 +1,7 @@
 //! Shared Bruhs controls for Peel. The caller owns actions and selection.
 
 mod field;
-pub use field::FieldColors;
+pub use field::{composer_growth, FieldColors};
 mod language_picker;
 pub use language_picker::LanguagePicker;
 

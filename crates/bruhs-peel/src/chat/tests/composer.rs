@@ -792,3 +792,64 @@ fn chat_action_spacing_and_hover_match_the_small_desktop_sign_in_buttons() {
         }
     }
 }
+
+#[test]
+fn composer_auto_grow_counts_visual_rows_and_keeps_the_footer_in_place() {
+    let (mut ui, log) = window();
+    send(&mut ui, "previous turn");
+    finish(&log, 0, &mut ui);
+    ui.resize(1280., 900.);
+    let height = ui.node("draft").unwrap().bounds.height;
+    let footer = ui.node("send").unwrap().bounds;
+    let text = "word ".repeat(70);
+    assert!(ui.input("draft", Input::Edit(text.clone())));
+    let wrapped = ui.node("draft").unwrap().bounds.height;
+    assert!(wrapped >= height + 60., "soft-wrapped draft did not grow");
+    assert_eq!(ui.node("send").unwrap().bounds, footer);
+    ui.resize(740., 900.);
+    assert!(ui.node("draft").unwrap().bounds.height > wrapped);
+    ui.resize(1280., 900.);
+    assert_eq!(ui.node("draft").unwrap().bounds.height, wrapped);
+    assert_eq!(draft(&ui), text);
+    for (draft, extra) in [
+        ("first\nsecond", 0.),
+        ("first\r\nsecond\r\n", 20.),
+        ("1\n2\n3\n4\n5\n6", 80.),
+        ("1\n2\n3\n4\n5\n6\n7\n8\n9\n10", 160.),
+        ("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12", 160.),
+        ("", 0.),
+    ] {
+        assert!(ui.input("draft", Input::Edit(draft.into())));
+        assert_eq!(
+            ui.node("draft").unwrap().bounds.height,
+            height + extra,
+            "{draft:?}"
+        );
+        assert_eq!(ui.node("send").unwrap().bounds, footer);
+    }
+}
+
+#[test]
+fn composer_auto_grow_bounds_pasted_text_in_short_windows() {
+    let (mut ui, _) = window();
+    let text = "x".repeat(40_000);
+    for width in [390., 740., 1280.] {
+        ui.resize(width, 900.);
+        let base = ui.node("draft").unwrap().bounds.height;
+        assert!(ui.input("draft", Input::Edit(text.clone())));
+        assert_eq!(
+            ui.node("draft").unwrap().bounds.height,
+            base + 160.,
+            "long token must fill ten rows"
+        );
+        ui.resize(width, 360.);
+        let editor = ui.node("draft").unwrap().bounds;
+        let send = ui.node("send").unwrap().bounds;
+        assert!(editor.height < base + 160.);
+        assert!(editor.height >= base && editor.y >= 0.);
+        assert!(editor.y + editor.height <= send.y);
+        assert!(send.y + send.height <= 360.);
+        assert_eq!(draft(&ui), text);
+        assert!(ui.input("draft", Input::Edit(String::new())));
+    }
+}

@@ -266,6 +266,14 @@ impl Sidebar {
         })
     }
 
+    pub(super) fn conversation_width(&self, pane: f64, gutter: u16) -> f64 {
+        let available = (pane - 2. * f64::from(PADDING + gutter)).max(0.);
+        self.layout
+            .width
+            .limit()
+            .map_or(available, |limit| available.min(f64::from(limit)))
+    }
+
     pub(super) fn conversation(&self, body: View<Action>, gutter: u16) -> View<Action> {
         let body = row([spacer().width(gutter), body, spacer().width(gutter)]).gap(0);
         let Some(width) = self.layout.width.limit() else {

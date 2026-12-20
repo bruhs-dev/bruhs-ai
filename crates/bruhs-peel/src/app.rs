@@ -412,12 +412,6 @@ impl App for Sidebar {
         } else {
             input.on_command(markdown_edit)
         };
-        let extra_height = current
-            .draft
-            .matches('\n')
-            .take(3)
-            .map(|_| 20u16)
-            .sum::<u16>();
         let pane_width = self.pane_width(bounds);
         let desktop_min = if cfg!(target_os = "macos") && self.live.is_some() {
             392.
@@ -430,16 +424,15 @@ impl App for Sidebar {
             0
         };
         let content_width = pane_width - f64::from(2 * gutter);
-        let extra_height = extra_height
-            + if self.split_footer(compact, content_width) {
-                if compact {
-                    48
-                } else {
-                    36
-                }
+        let extra_height = if self.split_footer(compact, content_width) {
+            if compact {
+                48
             } else {
-                0
-            };
+                36
+            }
+        } else {
+            0
+        };
         let panel = current.files.panel();
         let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
         let language = self.languages.trigger(&current.draft);
@@ -461,6 +454,12 @@ impl App for Sidebar {
                 0
             }
             + editing.as_ref().map_or(0, |(_, height)| *height);
+        let draft_height = draft_height
+            + bruhs_ui::controls::composer_growth(
+                &current.draft,
+                self.conversation_width(pane_width, gutter),
+                self.terminal.chat_bounds(bounds).height * 0.5 - f64::from(draft_height),
+            );
         let draft = column([column(
             editing
                 .map(|(banner, _)| banner)

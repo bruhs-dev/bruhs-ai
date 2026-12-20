@@ -29,6 +29,7 @@ use bruhs_ui::input::{
 };
 use bruhs_ui::scroll::ScrollableElement;
 use bruhs_ui::text::{TextView, TextViewStyle};
+use bruhs_ui::tokens::{CHAT_COMPOSER_MAX_ROWS, CHAT_COMPOSER_MIN_ROWS};
 use bruhs_ui::zoom::px;
 use bruhs_ui::ActiveTheme;
 use futures_util::StreamExt;
@@ -140,8 +141,6 @@ const CHAT_MESSAGE_ROW_HINT_PX: f32 = timeline_ui::TRANSCRIPT_BODY_TEXT_SIZE_PX 
     + timeline_ui::USER_BUBBLE_Y_PADDING_PX * 2.0
     + timeline_ui::TRANSCRIPT_ROW_MIN_HEIGHT_PX
     + 20.0;
-const CHAT_COMPOSER_MIN_ROWS: usize = 2;
-const CHAT_COMPOSER_MAX_ROWS: usize = 10;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DesktopMentionItem {

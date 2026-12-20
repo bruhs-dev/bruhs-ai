@@ -159,6 +159,49 @@ fn rest(directory: PathBuf) {
     });
 }
 
+fn check_growth(window: &NSWindow) {
+    use objc2_foundation::{NSRange, NSSize, NSString};
+    let editor = draft(window);
+    assert!(window.makeFirstResponder(Some(&editor)));
+    let viewport = editor.enclosingScrollView().expect("draft viewport");
+    let height = || viewport.frame().size.height;
+    let initial = height();
+    let replace = |value: &str| {
+        // SAFETY: The replacement covers exactly this synthetic draft's current UTF-16 range.
+        unsafe {
+            editor.insertText_replacementRange(
+                &NSString::from_str(value),
+                NSRange::new(0, editor.string().length()),
+            );
+        }
+        assert_eq!(editor.string().to_string(), value);
+        assert!(window.firstResponder().as_deref() == Some(&*editor));
+    };
+    replace("first\nsecond");
+    assert_eq!(height(), initial, "two lines fit at rest");
+    replace("first\nsecond\nthird");
+    assert_eq!(height(), initial + 20.);
+    let text = format!("🍊 {}", "word ".repeat(70));
+    replace(&text);
+    let wrapped = height();
+    assert!(wrapped >= initial + 60., "wrapping must raise the composer");
+    let selection = NSRange::new(0, 2);
+    editor.setSelectedRange(selection);
+    window.setContentSize(NSSize::new(740., 900.));
+    assert!(height() > wrapped);
+    window.setContentSize(NSSize::new(1280., 900.));
+    assert_eq!(height(), wrapped);
+    assert_eq!(editor.selectedRange(), selection);
+    assert_eq!(editor.string().to_string(), text);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    replace(&"line\n".repeat(32));
+    assert_eq!(height(), initial + 160.);
+    assert!(editor.bounds().size.height > height());
+    replace("");
+    assert_eq!(height(), initial);
+    println!("AppKit composer grows through ten rows and retains focus and selection on resize");
+}
+
 fn focused(directory: PathBuf, area: Area, before: Vec<[u8; 3]>) {
     let window = test_window();
     let content = window.contentView().expect("content view");
@@ -184,6 +227,7 @@ fn focused(directory: PathBuf, area: Area, before: Vec<[u8; 3]>) {
                 0,
                 "the draft gives file drops back after AppKit registers them again"
             );
+            check_growth(&test_window());
             println!("AppKit composer focus and drops passed: {ring} ring pixels");
             std::process::exit(0);
         });

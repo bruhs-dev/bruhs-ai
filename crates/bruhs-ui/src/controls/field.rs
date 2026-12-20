@@ -102,3 +102,58 @@ pub(super) fn readable(ink: Rgb, fill: Rgb, minimum: f64) -> Rgb {
         Rgb::from_hex(background.readable_ink().to_hex())
     }
 }
+
+/// Additional composer height in whole lines, estimated from the prompt
+/// font's monospace advance. Stop scanning at the viewport's row limit.
+pub fn composer_growth(draft: &str, width: f64, available: f64) -> u16 {
+    use crate::tokens::{
+        CHAT_COMPOSER_INPUT_INSET, CHAT_COMPOSER_MAX_ROWS, CHAT_COMPOSER_MIN_ROWS,
+    };
+    const LINE: u16 = 20;
+    let room = width - 2. * f64::from(CHAT_COMPOSER_INPUT_INSET);
+    let columns = (room / (0.6 * f64::from(APP_INPUT_TEXT_SIZE)))
+        .floor()
+        .max(1.);
+    let mut used = 0.;
+    let mut word = 0.;
+    let mut rows = 1;
+    let mut extra = 0;
+    let mut chars = draft.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if matches!(ch, '\r' | '\n') {
+            if ch == '\r' {
+                chars.next_if_eq(&'\n');
+            }
+            used = 0.;
+            word = 0.;
+        } else if ch.is_whitespace() {
+            used += if ch == '\t' { 4. - used % 4. } else { 1. };
+            word = 0.;
+            if used <= columns {
+                continue;
+            }
+            used = 1.;
+        } else {
+            used += 1.;
+            word += 1.;
+            if used <= columns {
+                continue;
+            }
+            if word > columns {
+                word = 1.;
+            }
+            used = word;
+        }
+        rows += 1;
+        if rows > CHAT_COMPOSER_MIN_ROWS {
+            if f64::from(extra + LINE) > available {
+                break;
+            }
+            extra += LINE;
+        }
+        if rows == CHAT_COMPOSER_MAX_ROWS {
+            break;
+        }
+    }
+    extra
+}
