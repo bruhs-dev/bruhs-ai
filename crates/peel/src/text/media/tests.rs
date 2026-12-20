@@ -13,6 +13,7 @@ fn media_ranges_follow_frozen_fragments_without_copying_payloads() {
     let media = DocumentMedia {
         bytes: bytes.clone(),
         mime: "audio/mpeg",
+        resources: None,
         height: 40,
         gap: 5,
     };

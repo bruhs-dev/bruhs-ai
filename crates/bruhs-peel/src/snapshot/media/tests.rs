@@ -26,6 +26,17 @@ impl MediaHost for Host {
         self.image(src, project)
     }
 
+    fn captions(&self, src: &str, project: Option<&str>) -> Result<Vec<u8>, String> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((src.to_owned(), project.map(str::to_owned)));
+        if src == "sub0.vtt" {
+            return Err("Missing track".into());
+        }
+        Ok(b"WEBVTT\n\n".to_vec())
+    }
+
     fn external_media(&self, src: &str, kind: MediaKind) -> Result<Vec<u8>, String> {
         assert!(matches!(kind, MediaKind::Pdf | MediaKind::Video));
         self.image(src, None)
@@ -560,4 +571,62 @@ fn closing_a_preview_expires_its_outstanding_save_dialog() {
             .all(|req| req.key() != Some(SAVE)),
         "a stale dialog must not save the reopened payload"
     );
+}
+
+#[test]
+fn an_external_track_requires_approval_even_with_a_local_recording() {
+    let response = r#"```bruhs-media
+{"kind":"audio","src":"memo.wav","title":"Memo","tracks":[{"src":"https://example.invalid/notes.vtt","kind":"captions","label":"English","language":"en"}]}
+```"#;
+    let (mut ui, asked) = with_threads(
+        Ok(b"audio".to_vec()),
+        json!([{"id":"a","title":"Memo","project_name":"","messages":[
+            {"role":"user","content":"Show the recording"},
+            {"role":"assistant","content":response}
+        ]}]),
+    );
+    let text = transcript(&ui);
+    assert!(
+        text.contains("https://example.invalid/notes.vtt") && text.contains("Load external media"),
+        "external caption source missing from the approval"
+    );
+    assert_eq!(load(&mut ui), 0);
+    press(&mut ui, "Source · Memo");
+    assert!(transcript(&ui).contains("https://example.invalid/notes.vtt"));
+    press(&mut ui, "Preview · Memo");
+    assert_eq!(load(&mut ui), 0);
+    assert!(asked.lock().unwrap().is_empty());
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn video_extras_are_bounded_and_a_missing_track_leaves_the_video_usable() {
+    let response = format!(
+        "```bruhs-media\n{}\n```",
+        json!({"kind":"video","src":"https://example.invalid/demo.mp4","title":"Movie",
+        "poster":"cover.png","tracks":(0..12).map(|i|json!({"src":format!("sub{i}.vtt"),"label":format!("Caption {i}"),"language":"en"})).collect::<Vec<_>>()})
+    );
+    let (mut ui, asked) = with_threads(
+        Ok(b"movie".to_vec()),
+        json!([{"id":"a","title":"Movie","project_name":"","messages":[
+            {"role":"user","content":"Show the movie"},
+            {"role":"assistant","content":response}
+        ]}]),
+    );
+    assert_eq!(load(&mut ui), 0);
+    press(&mut ui, "Load external media · Movie");
+    assert_eq!(load(&mut ui), 1);
+    let shown = document(&ui);
+    let anchors = shown.media();
+    let media = &anchors[0].media;
+    assert_eq!(&*media.bytes, b"movie");
+    let resources = media.resources.as_ref().unwrap();
+    assert_eq!(resources.poster.as_deref(), Some(&b"movie"[..]));
+    assert_eq!(resources.tracks.len(), 7);
+    assert_eq!(resources.tracks[0].language, "en");
+    assert_eq!(resources.tracks[0].label, "Caption 1");
+    assert!(transcript(&ui).contains("Some captions or the poster could not be loaded."));
+    assert_eq!(asked.lock().unwrap().len(), 10);
+    press(&mut ui, "Source · Movie");
+    press(&mut ui, "Preview · Movie");
+    assert_eq!(load(&mut ui), 0);
 }

@@ -1,12 +1,29 @@
 use super::{TextBuffer, TextSnapshot, TextStyle};
 use std::{cell::Ref, ops::Range, sync::Arc};
 
+/// A WebVTT text track supplied alongside an audio or video preview.
+#[derive(Clone)]
+pub struct MediaTrack {
+    pub bytes: Arc<[u8]>,
+    pub kind: String,
+    pub language: String,
+    pub label: String,
+}
+
+/// Optional preview resources provided by the same caller as the primary bytes.
+#[derive(Default)]
+pub struct MediaResources {
+    pub poster: Option<Arc<[u8]>>,
+    pub tracks: Vec<MediaTrack>,
+}
+
 /// A document preview below a selectable caption. Hosts receive only the
 /// bytes supplied here and never have to resolve a URL or a filesystem path.
 #[derive(Clone)]
 pub struct DocumentMedia {
     pub bytes: Arc<[u8]>,
     pub mime: &'static str,
+    pub resources: Option<Arc<MediaResources>>,
     pub height: u16,
     pub gap: u16,
 }

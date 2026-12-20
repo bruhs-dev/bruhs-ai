@@ -48,6 +48,7 @@ struct Player {
     view: Retained<WKWebView>,
     mime: &'static str,
     bytes: Arc<[u8]>,
+    resources: Option<Arc<crate::MediaResources>>,
 }
 
 impl Drop for Player {
@@ -105,6 +106,7 @@ impl Player {
             _navigation: navigation,
             mime: media.mime,
             bytes: media.bytes.clone(),
+            resources: media.resources.clone(),
         })
     }
 }
@@ -123,7 +125,13 @@ impl Previews {
             };
             let media = &anchor.media;
             let player = if let Some(i) = old.iter().position(|player| {
-                player.mime == media.mime && Arc::ptr_eq(&player.bytes, &media.bytes)
+                player.mime == media.mime
+                    && Arc::ptr_eq(&player.bytes, &media.bytes)
+                    && match (&player.resources, &media.resources) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        _ => false,
+                    }
             }) {
                 old.swap_remove(i)
             } else {
@@ -164,12 +172,57 @@ fn page(media: &DocumentMedia, fill: Option<Rgb>) -> Option<Retained<NSString>> 
         |Rgb(r, g, b)| format!("rgb({r},{g},{b})"),
     );
     let html = NSMutableString::from_str(&format!(
-        r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src data:; base-uri 'none'; form-action 'none'"><style>html{{color-scheme:light dark;background:{background}}}body{{margin:0;overflow:hidden}}audio,video{{width:100%;height:100vh;border:0;display:block}}</style><{tag} {attributes} src="data:{};base64,"#,
+        r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src data:; img-src data:; base-uri 'none'; form-action 'none'"><style>html{{color-scheme:light dark;background:{background}}}body{{margin:0;overflow:hidden}}audio,video{{width:100%;height:100vh;border:0;display:block}}</style><{tag} {attributes} src="data:{};base64,"#,
         media.mime
     ));
-    let encoded = NSData::with_bytes(&media.bytes)
+    append_data(&html, &media.bytes);
+    html.appendString(&NSString::from_str("\""));
+    if let Some(resources) = &media.resources {
+        if let Some(bytes) = &resources.poster {
+            if let Some(mime) = poster_type(bytes) {
+                html.appendString(&NSString::from_str(&format!(
+                    " poster=\"data:{mime};base64,"
+                )));
+                append_data(&html, bytes);
+                html.appendString(&NSString::from_str("\""));
+            }
+        }
+    }
+    html.appendString(&NSString::from_str(">"));
+    if let Some(resources) = &media.resources {
+        for track in &resources.tracks {
+            let attr = |text: &str| {
+                text.replace('&', "&amp;")
+                    .replace('"', "&quot;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+            };
+            html.appendString(&NSString::from_str(&format!(
+                r#"<track kind="{}" srclang="{}" label="{}" src="data:text/vtt;base64,"#,
+                attr(&track.kind),
+                attr(&track.language),
+                attr(&track.label)
+            )));
+            append_data(&html, &track.bytes);
+            html.appendString(&NSString::from_str("\">"));
+        }
+    }
+    html.appendString(&NSString::from_str(&format!("</{tag}>")));
+    Some(html.into_super())
+}
+
+fn append_data(html: &NSMutableString, bytes: &[u8]) {
+    let encoded = NSData::with_bytes(bytes)
         .base64EncodedStringWithOptions(NSDataBase64EncodingOptions::empty());
     html.appendString(&encoded);
-    html.appendString(&NSString::from_str(&format!("\"></{tag}>")));
-    Some(html.into_super())
+}
+
+fn poster_type(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [137, 80, 78, 71, 13, 10, 26, 10, ..] => Some("image/png"),
+        [255, 216, 255, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
 }

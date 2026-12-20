@@ -26,6 +26,12 @@ pub trait MediaHost: Send + Sync {
         Err("Media previews are unavailable.".into())
     }
 
+    /// Read a WebVTT track. The caller obtains approval for remote addresses
+    /// before requesting any of a card's resources.
+    fn captions(&self, _src: &str, _project: Option<&str>) -> Result<Vec<u8>, String> {
+        Err("Captions are unavailable.".into())
+    }
+
     /// Read a remote video, audio file or PDF after approval for this card.
     fn external_media(&self, _src: &str, _kind: MediaKind) -> Result<Vec<u8>, String> {
         Err("External previews are unavailable.".into())
@@ -65,7 +71,7 @@ const LOADS: peel::Key = "response-media";
 
 enum Picture {
     Closed,
-    Media(Arc<[u8]>),
+    Media(Arc<Payload>),
     Blocked,
     Wanted,
     Loading,
@@ -88,9 +94,17 @@ pub(crate) struct Source {
     src: String,
     project: String,
     kind: MediaKind,
+    poster: Option<String>,
+    tracks: Vec<bruhs_models::logic::rich_response::MediaTrack>,
 }
 
-pub(crate) type Loaded = Vec<(Arc<Source>, Result<Arc<[u8]>, String>)>;
+pub(crate) struct Payload {
+    bytes: Arc<[u8]>,
+    resources: Option<Arc<peel::MediaResources>>,
+    missing: bool,
+}
+
+pub(crate) type Loaded = Vec<(Arc<Source>, Result<Payload, String>)>;
 
 pub(super) struct Card {
     owner: Weak<super::StoredMessage>,
@@ -188,21 +202,29 @@ impl History {
                 ResponseBlock::Media(media) => {
                     let at = (index, i);
                     if cards.get(&at).is_some_and(|card| {
-                        card.source.src != media.src || card.source.kind != media.kind
+                        card.source.src != media.src
+                            || card.source.kind != media.kind
+                            || card.source.poster != media.poster
+                            || card.source.tracks != media.tracks
                     }) {
                         cards.remove(&at);
                     }
-                    let card = cards.entry(at).or_insert_with(|| Card {
-                        owner: Arc::downgrade(&self.messages[index].data),
-                        source: Arc::new(Source {
+                    let card = cards.entry(at).or_insert_with(|| {
+                        let source = Arc::new(Source {
                             at,
                             kind: media.kind,
                             src: media.src.clone(),
                             project: self.project_path().to_owned(),
-                        }),
-                        show_source: false,
-                        save_error: None,
-                        picture: initial(&media.src, media.kind),
+                            poster: media.poster.clone(),
+                            tracks: media.tracks.clone(),
+                        });
+                        Card {
+                            owner: Arc::downgrade(&self.messages[index].data),
+                            picture: source.initial(),
+                            source,
+                            show_source: false,
+                            save_error: None,
+                        }
                     });
                     card.append(buffer, actions, prose, &media, column, note);
                     if !card.show_source {
@@ -243,17 +265,38 @@ impl History {
     }
 }
 
-fn initial(src: &str, kind: MediaKind) -> Picture {
-    if media_is_remote(src) {
-        Picture::Blocked
-    } else if kind == MediaKind::Image {
-        Picture::Wanted
-    } else {
-        Picture::Closed
-    }
-}
-
 impl Source {
+    fn resources(&self) -> impl Iterator<Item = &str> {
+        self.poster
+            .as_deref()
+            .filter(|_| self.kind == MediaKind::Video)
+            .into_iter()
+            .chain(
+                self.tracks
+                    .iter()
+                    .filter(|_| matches!(self.kind, MediaKind::Video | MediaKind::Audio))
+                    .map(|track| track.src.as_str()),
+            )
+    }
+
+    fn initial(&self) -> Picture {
+        if media_is_remote(&self.src) || self.resources().any(media_is_remote) {
+            Picture::Blocked
+        } else if self.kind == MediaKind::Image {
+            Picture::Wanted
+        } else {
+            Picture::Closed
+        }
+    }
+
+    fn addresses(&self, buffer: &mut TextBuffer, style: TextStyle) {
+        buffer.push_styled(&self.src, style);
+        for src in self.resources() {
+            buffer.push_styled("\n", style);
+            buffer.push_styled(src, style);
+        }
+    }
+
     fn name(&self) -> String {
         use bruhs_models::logic::attachments::{kind_for_name, safe_upload_filename};
         if self.kind == MediaKind::Image {
@@ -282,14 +325,62 @@ impl Source {
         }
     }
 
-    fn read(&self, host: &dyn MediaHost) -> Result<Vec<u8>, String> {
+    fn read(&self, host: &dyn MediaHost) -> Result<Payload, String> {
         let project = Some(self.project.as_str()).filter(|p| !p.is_empty());
-        match (self.kind, media_is_remote(&self.src)) {
+        let bytes = match (self.kind, media_is_remote(&self.src)) {
             (MediaKind::Image, true) => host.external_image(&self.src),
             (MediaKind::Image, false) => host.image(&self.src, project),
             (kind, true) => host.external_media(&self.src, kind),
             (kind, false) => host.media(&self.src, project, kind),
+        }?;
+        let mut payload = Payload {
+            bytes: bytes.into(),
+            resources: None,
+            missing: false,
+        };
+        if !cfg!(target_os = "macos") || self.resources().next().is_none() {
+            return Ok(payload);
         }
+        let mut resources = peel::MediaResources::default();
+        if let Some(src) = self
+            .poster
+            .as_deref()
+            .filter(|_| self.kind == MediaKind::Video)
+        {
+            let poster = if media_is_remote(src) {
+                host.external_image(src)
+            } else {
+                host.image(src, project)
+            };
+            match poster {
+                Ok(data) if !data.is_empty() && data.len() <= 8 * 1024 * 1024 => {
+                    resources.poster = Some(data.into())
+                }
+                _ => payload.missing = true,
+            }
+        }
+        const MAX_TRACKS: usize = 8;
+        payload.missing |= self.tracks.len() > MAX_TRACKS;
+        for track in self.tracks.iter().take(MAX_TRACKS) {
+            let scope = if media_is_remote(&track.src) {
+                None
+            } else {
+                project
+            };
+            match host.captions(&track.src, scope) {
+                Ok(bytes) if bytes.len() <= 1024 * 1024 => {
+                    resources.tracks.push(peel::MediaTrack {
+                        bytes: bytes.into(),
+                        label: track.label.clone(),
+                        kind: track.kind.clone(),
+                        language: track.language.clone(),
+                    });
+                }
+                _ => payload.missing = true,
+            }
+        }
+        payload.resources = Some(Arc::new(resources));
+        Ok(payload)
     }
 }
 
@@ -297,7 +388,7 @@ impl Picture {
     fn bytes(&self) -> Option<Arc<[u8]>> {
         match self {
             Self::Shown(image) => image.bytes(),
-            Self::Media(bytes) => Some(bytes.clone()),
+            Self::Media(payload) => Some(payload.bytes.clone()),
             _ => None,
         }
     }
@@ -306,7 +397,7 @@ impl Picture {
 impl Card {
     fn close(&mut self) {
         self.source = Arc::new((*self.source).clone());
-        self.picture = initial(&self.source.src, self.source.kind);
+        self.picture = self.source.initial();
         self.show_source = false;
         self.save_error = None;
     }
@@ -368,7 +459,7 @@ impl Card {
         }
         buffer.push_styled("\n", note);
         if self.show_source {
-            buffer.push_styled(&media.src, prose.body);
+            self.source.addresses(buffer, prose.body);
             return;
         }
         match &self.picture {
@@ -384,8 +475,11 @@ impl Card {
                 };
                 link(buffer, label, ImageAction::Load(self.source.clone()));
             }
-            Picture::Media(bytes) => {
+            Picture::Media(payload) => {
                 use bruhs_models::logic::attachments::mime_for;
+                if payload.missing {
+                    buffer.push_styled("Some captions or the poster could not be loaded.\n", note);
+                }
                 if cfg!(target_os = "macos") {
                     let height = match media.kind {
                         MediaKind::Audio => 56,
@@ -396,7 +490,8 @@ impl Card {
                         name,
                         note,
                         peel::DocumentMedia {
-                            bytes: bytes.clone(),
+                            bytes: payload.bytes.clone(),
+                            resources: payload.resources.clone(),
                             mime: mime_for(self.source.file_kind(), &self.source.name()),
                             height,
                             gap: GAP,
@@ -409,7 +504,7 @@ impl Card {
             Picture::Blocked => {
                 buffer.push_styled(name, note);
                 buffer.push_styled("\n", note);
-                buffer.push_styled(&media.src, note);
+                self.source.addresses(buffer, note);
                 buffer.push_styled("\n", note);
                 link(
                     buffer,
@@ -607,7 +702,7 @@ impl Sidebar {
                     .into_iter()
                     .map(|source| {
                         let bytes = source.read(host.as_ref());
-                        (source, bytes.map(Arc::from))
+                        (source, bytes)
                     })
                     .collect(),
             )
@@ -628,8 +723,10 @@ impl Sidebar {
                     continue;
                 }
                 card.picture = match bytes {
-                    Ok(bytes) if source.kind != MediaKind::Image => Picture::Media(bytes),
-                    Ok(bytes) => DocumentImage::new(bytes).map_or_else(
+                    Ok(payload) if source.kind != MediaKind::Image => {
+                        Picture::Media(Arc::new(payload))
+                    }
+                    Ok(payload) => DocumentImage::new(payload.bytes).map_or_else(
                         || Picture::Failed("Too many images are open.".into()),
                         Picture::Shown,
                     ),
