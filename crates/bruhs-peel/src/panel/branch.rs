@@ -106,12 +106,11 @@ impl Sidebar {
             return;
         };
         let branch = branch.clone();
+        let check = super::lifecycle::Check::active(self, &branch);
         let checkout = self.file_checkout();
         cx.latest(READ, move || {
-            let result = checkout
-                .ok()
-                .and_then(|repo| service.branch_pull(repo.trusted_root().ok()?, &branch));
-            Action::Panel(Event::BranchReview(result.map(Arc::new)))
+            let result = check.lookup(checkout, service.as_ref());
+            Action::Panel(Event::BranchReview(Arc::new(result)))
         });
     }
 

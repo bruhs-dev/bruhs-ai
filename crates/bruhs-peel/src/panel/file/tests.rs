@@ -113,7 +113,7 @@ impl chat::GitHost for Host {
 }
 
 impl Backend for Host {
-    fn branch_pull(&self, root: &str, branch: &str) -> Option<chat::PullRequest> {
+    fn branch_pull(&self, root: &str, branch: &str) -> Result<Option<chat::PullRequest>, String> {
         let number = match branch {
             "feature" => {
                 assert_eq!(root, folder("worktree"));
@@ -127,12 +127,14 @@ impl Backend for Host {
             _ => panic!("unexpected branch"),
         };
         self.branch_reads.fetch_add(1, Ordering::Relaxed);
-        (!self.no_review.load(Ordering::Relaxed)).then(|| chat::PullRequest {
-            number,
-            title: format!("Review {branch}"),
-            url: format!("https://github.com/example/repo/pull/{number}"),
-            state: "draft".into(),
-        })
+        Ok(
+            (!self.no_review.load(Ordering::Relaxed)).then(|| chat::PullRequest {
+                number,
+                title: format!("Review {branch}"),
+                url: format!("https://github.com/example/repo/pull/{number}"),
+                state: "draft".into(),
+            }),
+        )
     }
 
     fn view_pull(&self, _: &crate::panel::PullTarget) -> Result<chat::PullRequest, String> {

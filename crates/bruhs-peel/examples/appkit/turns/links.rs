@@ -57,19 +57,23 @@ impl WorkspaceTrustHost for Links {
 }
 
 impl Backend for Links {
-    fn branch_pull(&self, root: &str, branch: &str) -> Option<bruhs_peel::chat::PullRequest> {
+    fn branch_pull(
+        &self,
+        root: &str,
+        branch: &str,
+    ) -> Result<Option<bruhs_peel::chat::PullRequest>, String> {
         assert_eq!(
             Path::new(root).file_name().expect("fixture folder"),
             "Orchard"
         );
         assert_eq!(branch, "restore");
         BRANCH_READS.fetch_add(1, Ordering::SeqCst);
-        Some(bruhs_peel::chat::PullRequest {
+        Ok(Some(bruhs_peel::chat::PullRequest {
             number: 42,
             title: "Restore the selected thread when the workspace reopens".into(),
             url: REVIEW.into(),
             state: "draft".into(),
-        })
+        }))
     }
 
     fn view_pull(

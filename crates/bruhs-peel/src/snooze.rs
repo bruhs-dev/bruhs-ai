@@ -192,6 +192,7 @@ pub(super) enum Event {
     Unit(SnoozeUnit),
     Submit,
     Deadline,
+    Resumed(u64),
 }
 
 struct Form {
@@ -412,6 +413,12 @@ impl Sidebar {
 
     pub(super) fn snooze_event(&mut self, event: Event, cx: &mut Context<Action>) {
         match event {
+            Event::Resumed(key) => {
+                let id = self.id(key).to_owned();
+                self.forget_undo(&id, cx);
+                self.arm_snooze(cx);
+                return;
+            }
             Event::Deadline => {
                 self.snooze.deadline = None;
                 self.now = EpochMs::now();

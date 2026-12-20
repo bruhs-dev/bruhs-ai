@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 mod fork;
 mod kiro;
+mod pulls;
 mod roles;
 
 const FIXTURE: &[u8] =
@@ -1326,5 +1327,81 @@ fn footer_parity_context_follows_the_desktop_preference_after_the_first_message(
             "ignored the saved context strip preference (hide={hide}, started={started}, worktree={worktree})");
         assert_eq!(ui.node("composer-branch").is_some(), visible && worktree);
         assert!(ui.node("project-crumb").is_some());
+    }
+}
+
+#[test]
+fn open_reviews_protect_the_correct_idle_threads_across_workspace_restore() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut threads = Vec::new();
+    let mut observations = serde_json::Map::new();
+    for (id, root, branch, state) in [
+        ("active", "/work", "main", "open"),
+        ("draft", "/work", "topic", "draft"),
+        ("override", "/other", "topic", "open"),
+        ("switched", "/work", "next", "open"),
+        ("closed", "/work", "topic", "closed"),
+    ] {
+        threads.push(json!({"id": id, "title": id, "project_name": "app",
+            "project_path": format!("/trees/{id}"), "project_settings_root": root,
+            "branch": branch, "model_id": "codex/fixture", "updated_at_ms": 10, "messages": []}));
+        observations.insert(
+            id.into(),
+            json!({"project":root,"branch":"topic",
+            "number":42,"state":state,"handled":false}),
+        );
+    }
+    let saved = json!({"active_thread_id":"active","threads":threads,
+        "idle_settle_days": 2, "pull_preferences": {"keep":true},
+        "project_defaults":{"/other":{"keep_pull":false,"idle_settle_days":3}},
+        "known_thread_pulls":observations});
+    fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let ui = window(dir.path(), &path).unwrap();
+    let app = ui.model();
+    assert_eq!(
+        app.facts("draft").idle_settle_after_ms,
+        None,
+        "an open draft review must protect its idle worktree chat"
+    );
+    assert!(!app.groups.settled.iter().any(|id| id == "draft"));
+    for (id, days) in [("override", 3), ("switched", 2), ("closed", 2)] {
+        assert_eq!(app.facts(id).idle_settle_after_ms, Some(days * 86_400_000));
+        assert!(app.groups.settled.iter().any(|item| item == id));
+    }
+}
+
+#[test]
+fn a_sent_turn_returns_a_settled_or_snoozed_chat_to_active_without_losing_rank() {
+    for settled in [true, false] {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let path = dir.path().join("desktop-state.json");
+        let saved = json!({"active_thread_id":"previous","threads":[{
+            "id":"previous","title":"Previous","project_name":"","project_path":"",
+            "model_id":"codex/fixture","messages":[],"updated_at_ms":10,"active_rank":8,
+            "settled":settled,"snoozed_until_ms":(!settled).then_some(4_000_000_000_000_i64)
+        }]});
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let sent = Sent::default();
+        let mut ui = launch(dir.path(), &path, None, &sent).unwrap();
+        assert!(!ui.model().groups.active.iter().any(|id| id == "previous"));
+        send(&mut ui, "continue");
+        assert_eq!(sent.borrow().len(), 1);
+        let shelf = ui.model().threads["previous"].shelf;
+        assert!(
+            !shelf.settled && shelf.snoozed_until_ms.is_none(),
+            "sending a turn must bring the chat back from its old shelf"
+        );
+        assert_eq!(shelf.active_rank, Some(8));
+        assert!(ui.model().groups.active.iter().any(|id| id == "previous"));
+        drop(ui);
+        let again = window(dir.path(), &path).unwrap();
+        assert!(again
+            .model()
+            .groups
+            .active
+            .iter()
+            .any(|id| id == "previous"));
+        assert_eq!(again.model().threads["previous"].shelf.active_rank, Some(8));
     }
 }

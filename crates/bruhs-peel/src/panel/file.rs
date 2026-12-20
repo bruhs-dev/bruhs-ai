@@ -54,6 +54,15 @@ pub(super) struct Checkout {
 }
 
 impl Checkout {
+    pub(super) fn project(path: &str, trust: Option<Arc<dyn WorkspaceTrustHost>>) -> Self {
+        Self {
+            project: path.into(),
+            root: path.into(),
+            trust,
+            worktrees: None,
+        }
+    }
+
     pub(super) fn file_root(&self) -> Result<&str, String> {
         if self.root == self.project {
             return Ok(&self.root);

@@ -29,6 +29,7 @@ impl App for Sidebar {
         self.check_account(cx);
         self.start_runtime_checks(cx);
         self.start_checkout_refresh(cx);
+        self.arm_pull_checks(cx);
         self.watch_keymap(cx);
         self.reconcile_trust(cx);
         self.arm_quota(cx);
@@ -879,6 +880,14 @@ impl App for Sidebar {
         let in_library = self.dock.page.library();
         let in_boards = self.dock.page == dock::Page::Boards;
         let in_life = self.dock.page == dock::Page::Life;
+        let check_branches = matches!(
+            action,
+            Action::Archive(_)
+                | Action::Placement(_)
+                | Action::Submit
+                | Action::RetryTurn(_)
+                | Action::Queue(_)
+        );
         let drafted = self.drafted();
         self.apply_action(action, cx);
         if let (Some(before), Some(after)) = (drafted, self.drafted()) {
@@ -892,6 +901,9 @@ impl App for Sidebar {
         self.reconcile_trust(cx);
         self.reconcile_secret();
         self.reconcile_unread(cx);
+        if check_branches {
+            self.arm_pull_checks(cx);
+        }
         self.reconcile_widgets(cx);
         self.reconcile_pictures(cx);
         if in_boards && self.dock.page != dock::Page::Boards {

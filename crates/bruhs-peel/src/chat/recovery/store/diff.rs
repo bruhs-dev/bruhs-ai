@@ -32,6 +32,18 @@ pub(super) fn apply(doc: &str, base: &View, next: &View) -> Result<String, Store
     let mut edit = ObjectEdit::new();
     let root = Object::parse(&doc)?;
     merge(Some(&base.root), &next.root, Some(&root), &mut edit)?;
+    if !Arc::ptr_eq(&base.pulls, &next.pulls) {
+        for (id, pull) in next.pulls.iter() {
+            if kept.contains(id.as_str()) && base.pulls.get(id) != Some(pull) {
+                edit.merge("known_thread_pulls").set_value(id, pull)?;
+            }
+        }
+        for id in base.pulls.keys() {
+            if !next.pulls.contains_key(id) && present(root.get("known_thread_pulls")).is_some() {
+                edit.merge("known_thread_pulls").remove(id);
+            }
+        }
+    }
     for (id, pending) in &next.titles {
         if base.titles.get(id) != Some(pending) {
             edit.merge("title_requests").set_value(id, pending)?;

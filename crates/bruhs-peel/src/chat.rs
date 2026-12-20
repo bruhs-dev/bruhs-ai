@@ -740,6 +740,10 @@ impl Live {
         conversation.missing_retry_file = false;
         conversation.turn_provider = Some(route.provider);
         thread.updated_at_ms = EpochMs::now().as_millis();
+        if let Some(branch) = self.places.git.current(thread) {
+            thread.reply.record_branch(branch);
+        }
+        thread.shelf.sent_turn(thread.key, cx);
         thread.begin_turn(visible, files, cx);
         thread.reply.answering_with(&thread.model.id);
         conversation.generation += 1;

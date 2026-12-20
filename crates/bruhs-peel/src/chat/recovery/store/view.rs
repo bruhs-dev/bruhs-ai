@@ -9,6 +9,7 @@ pub(super) struct View {
     pub(super) shortcuts: Option<Arc<Vec<bruhs_models::logic::keybindings::Keybinding>>>,
     pub(super) titles: std::collections::BTreeMap<String, crate::titles::Pending>,
     pub(super) origins: BTreeSet<String>,
+    pub(super) pulls: crate::panel::lifecycle::Observations,
     pub(super) threads: Vec<Thread>,
 }
 
@@ -42,6 +43,11 @@ impl View {
                 .map(|extras| extras.titles.clone())
                 .unwrap_or_default(),
             origins: state.thread_origins.keys().cloned().collect(),
+            pulls: state
+                .store
+                .as_ref()
+                .map(|extras| extras.pulls.clone())
+                .unwrap_or_default(),
             threads,
         })
     }

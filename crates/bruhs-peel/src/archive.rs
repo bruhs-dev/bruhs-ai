@@ -147,6 +147,9 @@ impl Sidebar {
 
     fn forget_deleted(&mut self, key: u64, id: &str, thread: &Thread, cx: &mut Context<Action>) {
         self.clean_deleted(id, thread, cx);
+        if let Some(state) = &mut self.panel.lifecycle {
+            state.forget(id, key);
+        }
         self.layout.unlink(id, thread);
         self.ids[usize::try_from(key).expect("thread index")].clear();
         if let Some(live) = &mut self.live {

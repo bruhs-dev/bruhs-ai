@@ -172,6 +172,7 @@ pub(super) fn restore(
             sidebar.scope.insert(index);
         }
     }
+    sidebar.panel.lifecycle = Some(crate::panel::lifecycle::State::restore(&root, owner));
     sidebar.compact_detail = true;
     sidebar.live = Some(live);
     if let Some(id) = &injected {

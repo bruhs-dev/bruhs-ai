@@ -4,6 +4,7 @@ mod branch;
 mod diff;
 mod editor;
 mod file;
+pub(crate) mod lifecycle;
 mod links;
 pub(crate) use links::reply_links;
 mod preferences;
@@ -78,8 +79,13 @@ pub trait Backend: Send + Sync + 'static {
         Ok(Vec::new())
     }
     /// Find the signed-in user's review for a branch in a trusted checkout.
-    fn branch_pull(&self, _root: &str, _branch: &str) -> Option<crate::chat::PullRequest> {
-        None
+    /// Only a successful empty result can clear an earlier observation.
+    fn branch_pull(
+        &self,
+        _root: &str,
+        _branch: &str,
+    ) -> Result<Option<crate::chat::PullRequest>, String> {
+        Err("Branch reviews unavailable.".into())
     }
     /// Read metadata for a GitHub review explicitly opened from a reply.
     fn view_pull(&self, _target: &PullTarget) -> Result<crate::chat::PullRequest, String> {
@@ -132,7 +138,9 @@ pub(super) enum Event {
     Preview(preview::Change),
     Link(links::Change),
     Pull(pull::Change),
-    BranchReview(Option<Arc<crate::chat::PullRequest>>),
+    BranchReview(Arc<lifecycle::Lookup>),
+    CheckPulls,
+    PullsChecked(Arc<[lifecycle::Lookup]>),
     CopyPull { link: bool },
     Close,
     Open(Tool),
@@ -183,6 +191,7 @@ pub(super) struct Panel {
     pub(super) external_pulls: bool,
     pub(super) manual_panels: bool,
     branch: branch::State,
+    pub(crate) lifecycle: Option<lifecycle::State>,
     pull: Option<pull::Review>,
     tabs: Vec<Tool>,
     root: Option<usize>,
@@ -792,7 +801,9 @@ impl Sidebar {
             Event::Close => self.close_panel(cx),
             Event::Open(tool) => self.show_tool(tool, cx),
             Event::CopyPull { link } => self.copy_pull(link, cx),
-            Event::BranchReview(result) => self.branch_review_loaded(result, cx),
+            Event::BranchReview(result) => self.active_pull_checked(&result, cx),
+            Event::CheckPulls => self.check_pulls(cx),
+            Event::PullsChecked(results) => self.pulls_checked(&results, cx),
             Event::Pull(change) => self.pull_changed(change, service, cx),
             Event::Link(change) => self.follow_link(change, service, cx),
             Event::Preview(event) => {

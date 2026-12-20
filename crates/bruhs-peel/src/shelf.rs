@@ -46,6 +46,15 @@ impl From<SidebarFacts<'_>> for Shelf {
 }
 
 impl Shelf {
+    pub(super) fn sent_turn(&mut self, key: u64, cx: &mut Context<Action>) {
+        if self.settled || self.snoozed_until_ms.is_some() {
+            self.settled = false;
+            self.settled_at_ms = None;
+            self.snoozed_until_ms = None;
+            cx.emit(Action::Snooze(super::snooze::Event::Resumed(key)));
+        }
+    }
+
     pub(super) fn restore(&mut self, updated: i64) {
         self.settled = false;
         self.settled_at_ms = None;
@@ -370,7 +379,11 @@ impl Sidebar {
             id,
             active: id == self.current,
             updated_at_ms: thread.updated_at_ms,
-            idle_settle_after_ms: shelf.idle_settle_after_ms,
+            idle_settle_after_ms: self
+                .panel
+                .lifecycle
+                .as_ref()
+                .map_or(shelf.idle_settle_after_ms, |state| state.delay(id, thread)),
             pinned: shelf.pinned,
             settled: shelf.settled,
             pin_rank: shelf.pin_rank,

@@ -37,6 +37,12 @@ pub(crate) struct Change {
 }
 
 impl History {
+    pub(crate) fn record_branch(&mut self, branch: &str) {
+        if self.branch.as_deref() != Some(branch) {
+            self.branch = Some(branch.to_owned());
+        }
+    }
+
     pub(crate) fn changes(&self) -> &[Change] {
         self.changes.get_or_init(|| {
             let mut turns = Vec::new();
