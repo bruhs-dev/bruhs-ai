@@ -355,6 +355,64 @@ fn the_header_title_is_as_wide_as_its_face_draws_it() {
 }
 
 #[test]
+fn role_header_leaves_room_for_the_last_title_glyph_and_chip_padding() {
+    let (mut ui, log) = roles_window();
+    ui.resize(1600., 740.);
+    type_command(&mut ui, "/role Writer");
+    let title = ui.node("title").unwrap().bounds;
+    assert!(ui.double_click_at(title.x + 4., title.y + title.height / 2.));
+    assert!(ui.node("role-chip").is_none());
+    let name = "Release notes";
+    assert!(ui.input("title-rename", Input::Edit(name.into())));
+    assert!(ui.input("title-rename", Input::Activate));
+
+    let peel::Font::Embedded(face) = crate::appearance::small_label().font else {
+        panic!("embedded tracked face")
+    };
+    let advance = em_advance(face);
+    let tracked = |text: &str, size: f64| {
+        (f64::from(u32::try_from(text.chars().count()).unwrap()) * size * advance).ceil()
+    };
+    let title = ui.node("title").unwrap();
+    assert_eq!(title.control.name(), name);
+    let title = title.bounds;
+    let chip = ui.node("role-chip").unwrap();
+    assert_eq!(chip.control.name(), "Writer");
+    let chip = chip.bounds;
+    assert!(
+        title.width >= tracked(name, 13.),
+        "role header clips the final title glyph: {title:?}"
+    );
+    assert!(
+        chip.width >= tracked("Writer", 12.) + 12.,
+        "role chip loses its side padding: {chip:?}"
+    );
+    assert_eq!(chip.x - (title.x + title.width), 8.);
+
+    ui.resize(320., 740.);
+    let compact = ui.node("title").unwrap().bounds;
+    let role = ui.node("role-chip").unwrap().bounds;
+    let pen = ui.node("rename-title").unwrap().bounds;
+    assert_eq!(role.width, chip.width);
+    assert!(
+        compact.width >= tracked("R", 13.) && compact.x + compact.width <= role.x,
+        "{compact:?} {role:?}"
+    );
+    assert!(
+        role.x + role.width <= pen.x && pen.width >= 24. && pen.x + pen.width <= 320.,
+        "{role:?} {pen:?}"
+    );
+    assert!(ui.input("rename-title", Input::Activate));
+    assert!(ui.input("title-rename", Input::Cancel));
+    type_command(&mut ui, "/role none");
+    assert!(ui.node("role-chip").is_none());
+    ui.resize(1600., 740.);
+    assert_eq!(ui.node("title").unwrap().bounds.width, title.width);
+    assert_eq!(current(&ui).title, name);
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
 fn role_waits_while_chips_are_attached_or_a_message_is_being_edited() {
     let (source, _, chips) = bruhs_models::logic::context_chip::insert_chip(
         "/role Writer ",

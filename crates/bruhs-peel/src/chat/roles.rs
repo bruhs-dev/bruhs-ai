@@ -13,10 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const CHIP_MAX_WIDTH: u16 = 128;
 const CHIP_PADDING: u16 = 6;
 const CHIP_HEIGHT: u16 = 20;
-const CHIP_TEXT: u16 = 12;
 const CHIP_LINE: u16 = 15;
 const TITLE_GAP: u16 = 8;
-const MONO_ADVANCE: (u32, u32) = (1240, 2000);
 const TITLE_ROW: u16 = 24;
 
 #[derive(Default)]
@@ -345,7 +343,9 @@ impl Sidebar {
         title: View<Action>,
         pen: View<Action>,
     ) -> View<Action> {
-        let title = title.width(title_width(&thread.title));
+        let theme = appearance::theme();
+        let title_width = appearance::small_action_width(&thread.title, theme.body.size);
+        let title = title.width(title_width);
         let Some(name) = self
             .live
             .as_ref()
@@ -358,16 +358,13 @@ impl Sidebar {
         };
         let palette = appearance::prose().palette;
         let text = TextStyle {
-            size: CHIP_TEXT,
             foreground: Some(Rgb::from_hex(palette.text[2])),
-            ..appearance::theme().body
+            ..appearance::small_label()
         };
-        let fill = appearance::overlay(
-            appearance::theme().window,
-            Rgb::from_hex(palette.surface[2]),
-            60,
-        );
-        let width = chip_width(name);
+        let fill = appearance::overlay(theme.window, Rgb::from_hex(palette.surface[2]), 60);
+        let width = appearance::small_action_width(name, text.size)
+            .saturating_add(2 * CHIP_PADDING)
+            .min(CHIP_MAX_WIDTH);
         let chip = row([label("role-chip", name)
             .width(width)
             .height(CHIP_LINE)
@@ -383,26 +380,17 @@ impl Sidebar {
         .center_items()
         .background(fill)
         .corner_radius(4);
-        row([title, chip, pen, spacer()])
-            .gap(TITLE_GAP)
+        let pen_width = if cfg!(target_os = "macos") {
+            TITLE_ROW
+        } else {
+            112
+        };
+        let basis = title_width.min(CHIP_MAX_WIDTH) + width + pen_width + 2 * TITLE_GAP;
+        let gap = || spacer().width(TITLE_GAP).no_shrink();
+        row([title, gap(), chip, gap(), pen, spacer()])
+            .flex_basis(basis)
+            .gap(0)
             .center_items()
             .height(TITLE_ROW)
     }
-}
-
-fn advance(chars: usize, size: u16) -> u16 {
-    let chars = u32::try_from(chars).unwrap_or(u32::MAX);
-    let em = chars.saturating_mul(u32::from(size));
-    let width = em.saturating_mul(MONO_ADVANCE.0).div_ceil(MONO_ADVANCE.1) + 1;
-    u16::try_from(width).unwrap_or(u16::MAX)
-}
-
-fn chip_width(name: &str) -> u16 {
-    advance(name.chars().count(), CHIP_TEXT)
-        .saturating_add(2 * CHIP_PADDING)
-        .min(CHIP_MAX_WIDTH)
-}
-
-fn title_width(title: &str) -> u16 {
-    advance(title.chars().count(), appearance::theme().body.size).saturating_add(2)
 }
