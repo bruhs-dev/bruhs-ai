@@ -141,6 +141,25 @@ fn hidden_at(reply: &NSTextView, at: usize) -> bool {
     color.is_some()
 }
 
+pub(super) fn check_conversation_hover(window: &objc2_app_kit::NSWindow) {
+    let reply = control(window, "reply")
+        .downcast::<NSTextView>()
+        .expect("conversation");
+    let text = reply.string().to_string();
+    let meta = text[..text.rfind("Cite in composer").expect("last reply actions")]
+        .encode_utf16()
+        .count();
+    hover_reply(window, "Looks right. Commit it.");
+    assert!(hidden_at(&reply, meta), "reply actions start hidden");
+    hover_reply(window, "Committed as");
+    assert!(!hidden_at(&reply, meta), "hover reveals the reply actions");
+    hover_reply(window, "Looks right. Commit it.");
+    assert!(
+        hidden_at(&reply, meta),
+        "leaving the reply hides its actions"
+    );
+}
+
 fn copy_check(window: &objc2_app_kit::NSWindow) {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
     let reply = control(window, "reply")

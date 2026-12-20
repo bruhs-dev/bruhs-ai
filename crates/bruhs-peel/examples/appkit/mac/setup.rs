@@ -33,18 +33,41 @@ fn seed_general(data: &std::path::Path, model: impl peel::App) -> std::io::Resul
     std::fs::write(path, serde_json::to_vec(&state)?)
 }
 
+pub enum Setup {
+    Project,
+    Files,
+    General,
+    Inline,
+    Conversation,
+}
+
 pub fn setup(
-    files: bool,
-    general: bool,
-    inline: bool,
+    mode: Setup,
     path: Option<std::path::PathBuf>,
-    narrow: Option<std::path::PathBuf>,
+    extra: Option<std::path::PathBuf>,
 ) -> std::io::Result<()> {
     use bruhs_models::logic::cli_login::CliSetupStep;
     use bruhs_peel::chat::{
         desktop_with_files, Account, AccountOperation, AccountStatus, FileStore,
     };
     let root = bruhs_os::temp::tempdir()?;
+    let files = matches!(mode, Setup::Files);
+    let general = matches!(mode, Setup::General | Setup::Inline | Setup::Conversation);
+    let inline = matches!(mode, Setup::Inline);
+    let (store, narrow) = if matches!(mode, Setup::Conversation) {
+        let snapshot = extra.expect("conversation workspace");
+        if !std::fs::symlink_metadata(&snapshot)?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Expected a workspace file",
+            ));
+        }
+        let copy = root.path().join("desktop-state.json");
+        std::fs::write(&copy, std::fs::read(snapshot)?)?;
+        (Some(copy), None)
+    } else {
+        (None, extra)
+    };
     let project = root.path().join("Orchard");
     std::fs::create_dir(&project)?;
     let open = || {
@@ -58,51 +81,61 @@ pub fn setup(
                 _ => AccountStatus::Needs(CliSetupStep::SignIn),
             })
         });
+        let services = crate::chat::with_tools(bruhs_peel::chat::DesktopServices::new(
+            FileStore::new(
+                |name, bytes| {
+                    assert_eq!(name, "window.png");
+                    assert_eq!(bytes, include_bytes!("../../../assets/camera@3x.png"));
+                    Ok(bruhs_models::logic::attachments::UploadedFile {
+                        name: name.into(),
+                        path: "synthetic/window.png".into(),
+                    })
+                },
+                |path| path == "synthetic/window.png",
+            )
+            .with_window_capture(
+                || {
+                    assert!(
+                        MainThreadMarker::new().is_none(),
+                        "capture must run off the main thread"
+                    );
+                    Ok(Some(bruhs_peel::chat::WindowCapture {
+                        image: include_bytes!("../../../assets/camera@3x.png").to_vec(),
+                        text: Ok(String::new()),
+                    }))
+                },
+                |_| {
+                    MainThreadMarker::new().expect("capture feedback on main thread");
+                },
+            ),
+            crate::chat::dictation(),
+        ))
+        .with_shortcuts(crate::chat::voice_shortcuts())
+        .with_voice(crate::chat::hold_to_talk())
+        .with_resource_sampler(|_, _| panic!("measurement without user input"));
+        let services = match &store {
+            Some(copy) => services.with_live_store(copy.clone()),
+            None => services,
+        };
         desktop_with_files(
             general.then_some(root.path()),
             (!general).then_some(project.as_path()),
             "claude-sonnet-4-6".into(),
             |_| panic!("unexpected catalog request"),
             Some(account),
-            crate::chat::with_tools(bruhs_peel::chat::DesktopServices::new(
-                FileStore::new(
-                    |name, bytes| {
-                        assert_eq!(name, "window.png");
-                        assert_eq!(bytes, include_bytes!("../../../assets/camera@3x.png"));
-                        Ok(bruhs_models::logic::attachments::UploadedFile {
-                            name: name.into(),
-                            path: "synthetic/window.png".into(),
-                        })
-                    },
-                    |path| path == "synthetic/window.png",
-                )
-                .with_window_capture(
-                    || {
-                        assert!(
-                            MainThreadMarker::new().is_none(),
-                            "capture must run off the main thread"
-                        );
-                        Ok(Some(bruhs_peel::chat::WindowCapture {
-                            image: include_bytes!("../../../assets/camera@3x.png").to_vec(),
-                            text: Ok(String::new()),
-                        }))
-                    },
-                    |_| {
-                        MainThreadMarker::new().expect("capture feedback on main thread");
-                    },
-                ),
-                crate::chat::dictation(),
-            ))
-            .with_shortcuts(crate::chat::voice_shortcuts())
-            .with_voice(crate::chat::hold_to_talk())
-            .with_resource_sampler(|_, _| panic!("measurement without user input")),
+            services,
             |_| panic!("unexpected submission"),
         )
     };
-    if general {
+    if general && store.is_none() {
         seed_general(root.path(), open()?)?;
     }
     let model = open()?;
+    if store.is_some() {
+        let directory = path.expect("capture directory");
+        schedule_driver(true, move || conversation(directory, 0));
+        return peel::run("Peel checks", 1280, 900, model);
+    }
     schedule_driver(path.is_some() || narrow.is_some(), move || {
         let result = std::panic::catch_unwind(|| {
             let window = test_window();
@@ -288,7 +321,7 @@ pub fn setup(
             }
         });
         if general && result.is_ok() {
-            NSApplication::sharedApplication(MainThreadMarker::new().expect("main")).stop(None);
+            stop_capture(&test_window());
         } else if !files || result.is_err() {
             std::process::exit(i32::from(result.is_err()));
         }

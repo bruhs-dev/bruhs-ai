@@ -248,30 +248,22 @@ fn main() -> std::io::Result<()> {
         if option == "--permission" {
             return mac::permission(args.next().map(Into::into));
         }
-        if matches!(
-            option.to_str(),
-            Some("--setup" | "--files" | "--capture-general" | "--capture-inline")
-        ) {
-            return mac::setup(
-                option == "--files",
-                option == "--capture-general" || option == "--capture-inline",
-                option == "--capture-inline",
-                args.next().map(Into::into),
-                args.next().map(Into::into),
-            );
-        }
         if option == "--setup-runtime" {
             return mac::runtime_setup(args.next().expect("capture directory").into());
         }
-        if option == "--capture-conversation" {
-            let directory = std::path::PathBuf::from(args.next().expect("capture directory"));
-            let snapshot = std::path::PathBuf::from(args.next().expect("conversation workspace"));
-            mac::schedule_driver(true, move || mac::conversation(directory, 0));
-            return peel::run(
-                "Peel checks",
-                1280,
-                900,
-                bruhs_peel::open_snapshot(&snapshot)?,
+        let setup = match option.to_str() {
+            Some("--setup") => Some(mac::Setup::Project),
+            Some("--files") => Some(mac::Setup::Files),
+            Some("--capture-general") => Some(mac::Setup::General),
+            Some("--capture-inline") => Some(mac::Setup::Inline),
+            Some("--capture-conversation") => Some(mac::Setup::Conversation),
+            _ => None,
+        };
+        if let Some(mode) = setup {
+            return mac::setup(
+                mode,
+                args.next().map(Into::into),
+                args.next().map(Into::into),
             );
         }
         if option == "--turn-diff" || option == "--capture-review" {
@@ -412,7 +404,7 @@ mod mac {
     pub use panel::{panel, terminal};
     pub use queue::{queue, timed_wake};
     pub use runtime_setup::runtime_setup;
-    pub use setup::setup;
+    pub use setup::{setup, Setup};
 
     use objc2::{rc::Retained, sel};
     use objc2_app_kit::*;
@@ -651,6 +643,9 @@ mod mac {
 
     pub(super) fn conversation(directory: std::path::PathBuf, step: usize) {
         use dispatch2::{DispatchQueue, DispatchTime};
+        if step == 26 {
+            focus_workspace(&test_window());
+        }
         if step < 30 {
             let next =
                 DispatchTime::try_from(std::time::Duration::from_millis(16)).expect("frame time");
@@ -661,9 +656,33 @@ mod mac {
         }
         let window = test_window();
         focus_workspace(&window);
+        for key in [
+            "terminal-toggle",
+            "panel-toggle",
+            "attach",
+            "capture",
+            "dictate",
+        ] {
+            control(&window, key);
+        }
+        let sign_in = control(&window, "setup-title")
+            .downcast::<NSTextField>()
+            .expect("account status");
+        assert_eq!(sign_in.stringValue().to_string(), "Sign in to Claude Code");
+        check_send(&window, false);
+        super::turns::check_conversation_hover(&window);
         save_window(&window, &directory.join("conversation.png"));
         println!("AppKit conversation captured");
-        std::process::exit(0);
+        stop_capture(&window);
+    }
+
+    fn stop_capture(window: &NSWindow) {
+        let wake = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+            NSEventType::ApplicationDefined, objc2_foundation::NSPoint::new(0., 0.),
+            NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 0, 0, 0,
+        ).expect("wake the event loop after capture");
+        NSApplication::sharedApplication(MainThreadMarker::new().expect("main")).stop(None);
+        window.postEvent_atStart(&wake, true);
     }
 
     pub(super) fn shortcut(window: &NSWindow, chars: &str, code: u16, shift: bool) -> bool {
