@@ -347,6 +347,33 @@ fn check_shortcut() {
     window.setContentSize(original);
     assert_eq!(editor.selectedRange(), selected);
     assert_eq!(editor.string().to_string(), wrapped);
+    let snippet = format!("```js\nconst label = '{}';\n```", "a".repeat(43));
+    edit(&snippet);
+    let language = control(&window, "draft-header-0");
+    assert!(language.frame().origin.x > wide * 0.5);
+    let chosen = NSRange::new(snippet.find("label").expect("variable"), 5);
+    editor.setSelectedRange(chosen);
+    for width in [590., 460., original.width] {
+        window.setContentSize(objc2_foundation::NSSize::new(width, original.height));
+        assert_eq!(draft(&window), editor);
+        assert_eq!(control(&window, "draft-header-0"), language);
+        assert_eq!(
+            language.frame().origin.x > editor.bounds().size.width * 0.5,
+            width == original.width
+        );
+        assert_eq!(editor.selectedRange(), chosen);
+        assert_eq!(editor.string().to_string(), snippet);
+        assert!(window.firstResponder().as_deref() == Some(&*editor));
+        capture(&format!("snippet-{width}.png"));
+        let viewport = editor.enclosingScrollView().expect("composer viewport");
+        assert!(
+            editor.bounds().size.height <= viewport.frame().size.height + 0.5,
+            "unexpected scrollbar at {width}: editor {:?}, viewport {:?}",
+            editor.bounds(),
+            viewport.frame()
+        );
+    }
+    println!("AppKit live code selection and menu placement survived narrow widths");
     let deep = (0..11)
         .map(|depth| format!("{}- [ ] Child", "  ".repeat(depth)))
         .collect::<Vec<_>>()

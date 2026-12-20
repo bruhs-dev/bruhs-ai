@@ -82,7 +82,11 @@ fn measure(
     let glyphs = manager.glyphRangeForTextContainer(&container);
     let mut headers = rich
         .into_iter()
-        .flat_map(|(runs, _)| super::headers::ranges(text, &runs.headers))
+        .flat_map(|(runs, _)| {
+            super::headers::ranges(text, &runs.headers).filter(move |(header, _, _)| {
+                super::headers::required_width(text, header, style, runs) > width
+            })
+        })
         .map(|(_, start, _)| start)
         .peekable();
     let mut at = glyphs.location;

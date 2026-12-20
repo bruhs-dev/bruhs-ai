@@ -1205,3 +1205,61 @@ fn composer_syntax_follows_the_language() {
         .iter()
         .any(|s| layout.headers[0].body.contains(&s.range.start)));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_compact_code_adapts_to_available_space() {
+    let (mut ui, _) = window();
+    let initial = ui.node("draft").unwrap().bounds.height;
+    let short = "```rs\nfn main() {}\n```";
+    assert!(ui.input("draft", Input::Edit(short.into())));
+    assert_eq!(
+        ui.node("draft").unwrap().bounds.height,
+        initial + 20.,
+        "short snippet wasted a full header row"
+    );
+    let mixed = "```py\nprint('🍊')\n```\n```js\nconst count = 42;\n```";
+    assert!(ui.input("draft", Input::Edit(mixed.into())));
+    assert_eq!(ui.node("draft").unwrap().bounds.height, initial + 80.);
+    for source in ["```rs\nfn f() {\n}\n```", "```py\n# step\npass\n```"] {
+        assert!(ui.input("draft", Input::Edit(source.into())));
+        assert_eq!(
+            ui.node("draft").unwrap().bounds.height,
+            initial + 60.,
+            "multiline needs a separate language row"
+        );
+    }
+    let near = format!("```javascript\nconst label = '{}';\n```", "a".repeat(43));
+    assert!(ui.input("draft", Input::Edit(near.clone())));
+    assert_eq!(ui.node("draft").unwrap().bounds.height, initial + 20.);
+    ui.resize(590., 740.);
+    assert!(
+        ui.node("draft").unwrap().bounds.height >= initial + 40.,
+        "menu must clear long code when narrow"
+    );
+    ui.resize(1280., 740.);
+    assert_eq!(ui.node("draft").unwrap().bounds.height, initial + 20.);
+    assert_eq!(draft(&ui), near);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_compact_viewport_fits_the_last_row() {
+    let (mut ui, _) = window();
+    let normal = ui.node("draft").unwrap().bounds.height;
+    for width in [590., 460., 620., 1280.] {
+        ui.resize(width, 740.);
+        for (source, extra) in [
+            ("abc\nxyz", 0.),
+            ("a\nb\nc", 20.),
+            ("1\n2\n3\n4\n5\n6\n7\n8\n9\n10", 160.),
+        ] {
+            assert!(ui.input("draft", Input::Edit(source.into())));
+            assert_eq!(
+                ui.node("draft").unwrap().bounds.height,
+                normal + extra,
+                "compact composer fell one point short at {width}"
+            );
+        }
+    }
+}

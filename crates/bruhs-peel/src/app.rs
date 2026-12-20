@@ -397,6 +397,7 @@ impl App for Sidebar {
         let ring = composer.border;
         let radius = tokens::CHAT_COMPOSER_RADIUS;
         let inset = tokens::CHAT_COMPOSER_INPUT_INSET - 1;
+        let bottom_padding = 1;
         let prompt_style = TextStyle {
             foreground: Some(composer.value),
             font: appearance::prose().code,
@@ -418,7 +419,7 @@ impl App for Sidebar {
             selection: Some(composer.selection),
             text: prompt_style,
             text_padding: Some((inset, inset)),
-            editor_bottom_padding: Some(1),
+            editor_bottom_padding: Some(bottom_padding),
             line_height: Some(f64::from(tokens::CHAT_COMPOSER_LINE_HEIGHT)),
             ..ControlStyle::default()
         });
@@ -461,17 +462,9 @@ impl App for Sidebar {
             0
         };
         let content_width = pane_width - f64::from(2 * gutter);
-        let extra_height = if self.split_footer(compact, content_width) {
-            if compact {
-                48
-            } else {
-                36
-            }
-        } else {
-            0
-        };
+        let footer_height = self.prompt_footer_height(compact, content_width);
+        let min_rows = u16::try_from(tokens::CHAT_COMPOSER_MIN_ROWS).expect("composer row count");
         let panel = current.files.panel();
-        let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
         let language = if self.live.as_ref().is_some_and(|live| live.formatting.plain) {
             None
         } else {
@@ -482,8 +475,11 @@ impl App for Sidebar {
             .live
             .as_ref()
             .and_then(|live| live.queue_banner(current, compact, content_width));
-        let draft_height = if compact { 112 } else { 101 }
-            + extra_height
+        let draft_height = 2 * tokens::CHAT_COMPOSER_INPUT_INSET
+            + bottom_padding
+            + min_rows * tokens::CHAT_COMPOSER_LINE_HEIGHT
+            + footer_height
+            + if panel.is_some() { 64 } else { 0 }
             + if language.is_some() {
                 tokens::CONTROL_HEIGHT
             } else {

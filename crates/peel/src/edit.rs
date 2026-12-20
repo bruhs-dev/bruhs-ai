@@ -62,16 +62,16 @@ pub struct Indent {
     pub continuation: f64,
 }
 
-/// A two-line button row embedded in the editor, followed by its styled body.
+/// A menu for an editable block. A short body can share a row with its menu.
 /// The source remains editable and offsets are UTF-8 bytes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     pub start: usize,
     pub body: Range<usize>,
     pub label: String,
-    pub badge: String,
     pub accessible: String,
     pub background: crate::Rgb,
+    /// Style of the menu label.
     pub text: crate::TextStyle,
 }
 

@@ -8,7 +8,6 @@ use std::cell::RefCell;
 pub(super) struct Title {
     header: Header,
     label: Retained<NSAttributedString>,
-    badge: Retained<NSAttributedString>,
 }
 
 fn text(value: &str, style: TextStyle) -> Retained<NSAttributedString> {
@@ -47,47 +46,29 @@ impl Button {
             .text
             .foreground
             .map_or_else(NSColor::labelColor, style::color);
-        let rounded = |x, y, w: f64, h: f64, r| {
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                NSRect::new(NSPoint::new(x, y), NSSize::new(w.max(0.), h.max(0.))),
-                r,
-                r,
-            )
-        };
-        let border = rounded(0.5, 0.5, size.width - 1., size.height - 1., 7.5);
-        ink.colorWithAlphaComponent(if self.isHighlighted() { 0.15 } else { 0.055 })
-            .setFill();
-        border.fill();
-        ink.colorWithAlphaComponent(0.12).setStroke();
-        border.stroke();
-        let mark = title.badge.size();
-        let width = mark.width + 11.;
-        let pill = rounded(9., (size.height - 16.) * 0.5, width, 16., 8.);
-        style::color(title.header.background).setFill();
-        pill.fill();
-        ink.colorWithAlphaComponent(0.075).setStroke();
-        pill.stroke();
-        title.badge.drawAtPoint(NSPoint::new(
-            14.5,
-            ((size.height - mark.height) * 0.5).round(),
+        if self.isHighlighted() {
+            ink.colorWithAlphaComponent(0.12).setFill();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), 6., 6.).fill();
+        }
+        let height = title.label.size().height;
+        title.label.drawInRect(NSRect::new(
+            NSPoint::new(7., ((size.height - height) * 0.5).round()),
+            NSSize::new((size.width - LABEL_PADDING).max(0.), height.ceil()),
         ));
-        title.label.drawAtPoint(NSPoint::new(
-            13. + width,
-            ((size.height - title.label.size().height) * 0.5).round(),
-        ));
+        let x = size.width - 11.;
+        let y = size.height * 0.5;
+        let arrow = NSBezierPath::bezierPath();
+        arrow.moveToPoint(NSPoint::new(x - 3., y - 1.5));
+        arrow.lineToPoint(NSPoint::new(x, y + 1.5));
+        arrow.lineToPoint(NSPoint::new(x + 3., y - 1.5));
+        arrow.setLineWidth(1.5);
+        ink.setStroke();
+        arrow.stroke();
     }
     fn new(delegate: &Delegate, header: &Header, index: usize) -> Retained<Self> {
         let label = text(&header.label, header.text);
-        let badge = text(
-            &header.badge,
-            TextStyle {
-                size: 12,
-                ..header.text
-            },
-        );
         let object = Self::alloc(delegate.mtm()).set_ivars(Title {
             label,
-            badge,
             header: header.clone(),
         });
         // SAFETY: The button is initialized with its title state and targets its owning editor delegate.
@@ -109,8 +90,38 @@ impl Button {
 
     fn width(&self) -> f64 {
         let title = self.ivars();
-        (title.label.size().width + title.badge.size().width + 54.).ceil()
+        title.label.size().width.ceil() + LABEL_PADDING
     }
+}
+
+const LABEL_PADDING: f64 = 30.;
+const MARGIN: f64 = 6.;
+
+fn width(view: &NSTextView) -> f64 {
+    view.bounds().size.width - 2. * view.textContainerOrigin().x
+}
+
+pub(super) fn required_width(
+    source: &str,
+    header: &Header,
+    body: TextStyle,
+    layout: &edit::Layout,
+) -> f64 {
+    let line = &source[header.body.clone()];
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if line.is_empty()
+        || line.len() > 8192
+        || line.contains(['\n', '\r', '\t', '\u{2028}', '\u{2029}'])
+    {
+        return f64::INFINITY;
+    }
+    let indent = layout
+        .indents
+        .binary_search_by_key(&header.body.start, |i| i.start)
+        .map_or(0., |i| layout.indents[i].first_line);
+    let menu = text(&header.label, header.text).size().width.ceil() + LABEL_PADDING;
+    indent + text(line, body).size().width.ceil() + 3. * MARGIN + menu
 }
 
 struct Entry {
@@ -118,6 +129,9 @@ struct Entry {
     first: usize,
     last: usize,
     panel: NSRect,
+    required: f64,
+    trailing: bool,
+    bottom: f64,
 }
 
 #[derive(Default)]
@@ -149,6 +163,7 @@ pub(super) fn ranges<'a>(
         if !title.ends_with('\n') {
             return None;
         }
+        value.get(header.body.clone())?;
         let block = value.get(header.start..header.body.end)?;
         let first = units + gap.encode_utf16().count();
         units = first + block.encode_utf16().count();
@@ -158,25 +173,66 @@ pub(super) fn ranges<'a>(
 }
 
 impl Headers {
-    pub(super) fn sync(&self, delegate: &Delegate, value: &str, headers: &[Header]) {
+    pub(super) fn needs_reflow(&self, view: &NSTextView) -> bool {
+        let entries = self.entries.borrow();
+        if entries.is_empty() {
+            return false;
+        }
+        let room = width(view);
+        entries.iter().any(|e| e.trailing != (room >= e.required))
+    }
+
+    pub(super) fn heights(&self, mut apply: impl FnMut(usize, f64, f64)) {
+        for entry in self.entries.borrow().iter() {
+            apply(
+                entry.first,
+                if entry.trailing { 1. } else { 2. },
+                entry.bottom,
+            );
+        }
+    }
+
+    pub(super) fn sync(
+        &self,
+        delegate: &Delegate,
+        value: &str,
+        runs: &edit::Layout,
+        body: TextStyle,
+        line: Option<f64>,
+    ) {
+        let headers = &runs.headers;
         let view = &delegate.ivars().view;
         let mut entries = self.entries.borrow_mut();
         if entries.is_empty() && headers.is_empty() {
             return;
         }
+        let room = width(view);
         let mut count = 0;
         for (header, first, last) in ranges(value, headers) {
+            let required = if line.is_some() {
+                required_width(value, header, body, runs)
+            } else {
+                f64::INFINITY
+            };
+            let trailing = room >= required;
+            let bottom = if header.body.is_empty() {
+                0.
+            } else {
+                line.unwrap_or_default() * 0.5
+            };
             if let Some(old) = entries.get_mut(count).filter(|e| {
                 let old = &e.button.ivars().header;
                 old.start == header.start
                     && old.label == header.label
-                    && old.badge == header.badge
                     && old.accessible == header.accessible
                     && old.text == header.text
                     && old.background == header.background
             }) {
                 old.first = first;
                 old.last = last;
+                old.required = required;
+                old.trailing = trailing;
+                old.bottom = bottom;
             } else {
                 let button = Button::new(delegate, header, count);
                 view.addSubview(&button);
@@ -185,6 +241,9 @@ impl Headers {
                     first,
                     last,
                     panel: NSRect::default(),
+                    required,
+                    trailing,
+                    bottom,
                 };
                 if count < entries.len() {
                     entries[count].button.removeFromSuperview();
@@ -228,9 +287,19 @@ impl Headers {
                 NSPoint::new(origin.x, y),
                 NSSize::new(width, last.origin.y + last.size.height - first.origin.y),
             );
+            let button_width = e.button.width().min((width - 2. * MARGIN).max(0.));
+            let (x, height) = if e.trailing {
+                (
+                    origin.x + width - button_width - MARGIN,
+                    e.panel.size.height,
+                )
+            } else {
+                (origin.x + MARGIN, first.size.height)
+            };
+            let button_height = height.min(30.);
             e.button.setFrame(NSRect::new(
-                NSPoint::new(origin.x + 6., y + 2.),
-                NSSize::new(e.button.width().min((width - 12.).max(0.)), 32.),
+                NSPoint::new(x, y + (height - button_height) * 0.5),
+                NSSize::new(button_width, button_height),
             ));
         }
     }

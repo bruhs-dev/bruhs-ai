@@ -120,6 +120,25 @@ impl Prompts {
 }
 
 impl Sidebar {
+    const FOOTER_GAP: u16 = 4;
+
+    fn prompt_control_height(compact: bool) -> u16 {
+        if compact {
+            44
+        } else {
+            32
+        }
+    }
+
+    pub(super) fn prompt_footer_height(&self, compact: bool, pane_width: f64) -> u16 {
+        let height = Self::prompt_control_height(compact);
+        if self.split_footer(compact, pane_width) {
+            height * 2 + Self::FOOTER_GAP
+        } else {
+            height
+        }
+    }
+
     pub(super) fn split_footer(&self, compact: bool, pane_width: f64) -> bool {
         self.dictation().is_some()
             && pane_width
@@ -148,7 +167,7 @@ impl Sidebar {
                 .as_ref()
                 .is_some_and(crate::chat::FileStore::can_capture)
         });
-        let height = if compact { 44 } else { 32 };
+        let height = Self::prompt_control_height(compact);
         let native_files = attach && cfg!(target_os = "macos");
         let file_gap = if native_files { 4 } else { 0 };
         let slot = height + file_gap;
@@ -373,8 +392,8 @@ impl Sidebar {
         let footer = row(controls).gap(0);
         if let Some(top) = top {
             column([top, footer.height(height)])
-                .gap(4)
-                .height(height * 2 + 4)
+                .gap(Self::FOOTER_GAP)
+                .height(self.prompt_footer_height(compact, pane_width))
         } else if chip {
             footer.center_items().height(height)
         } else {

@@ -145,16 +145,26 @@ pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Pro
     if inline {
         for fence in map.fences {
             let tag = &source[fence.tag.clone()];
-            let label = crate::controls::LanguagePicker::label(tag);
-            let badge = super::super::language::language(tag).map_or("?", |lang| lang.tag);
+            let accessible = crate::controls::LanguagePicker::label(tag);
+            let label = super::super::language::language(tag).map_or(tag, |lang| lang.label);
             headers.push(Header {
                 start: fence.header.start,
                 body: fence.body.clone(),
-                accessible: format!("Code language: {label}"),
-                label,
-                badge: badge.into(),
+                accessible: format!("Code language: {accessible}"),
+                label: label.into(),
                 background,
-                text: body,
+                text: TextStyle {
+                    size: body.size.saturating_sub(2).max(12),
+                    foreground: body.foreground.map(|ink| {
+                        let muted = crate::controls::overlay(background, ink, 76);
+                        if background == panel && color(muted).contrast(color(background)) >= 4.5 {
+                            muted
+                        } else {
+                            ink
+                        }
+                    }),
+                    ..body
+                },
             });
             for range in [fence.header, fence.closing] {
                 let length = source[range.clone()].trim_end_matches(['\r', '\n']).len();

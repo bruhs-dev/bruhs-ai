@@ -41,7 +41,7 @@ define_class!(
             self.ivars().indents.try_borrow().map_or(true, |rows| {
                 let i = rows
                     .entries
-                    .partition_point(|(range, _, _)| range.location < index);
+                    .partition_point(|(range, _, _, _)| range.location < index);
                 i == 0 || index > rows.entries[i - 1].2
             })
         }
@@ -205,7 +205,8 @@ impl Paint {
         let height = control
             .and_then(|s| s.line_height)
             .filter(|h| h.is_finite() && *h > 0.);
-        if previous == presentation && !changed && !dirty {
+        let headers = &delegate.ivars().headers;
+        if previous == presentation && !changed && !dirty && !headers.needs_reflow(view) {
             let mut indents = self.indents.borrow_mut();
             if indents.entries.is_empty() {
                 return;
@@ -240,6 +241,7 @@ impl Paint {
         self.updating.set(true);
         self.selected.set(view.selectedRange());
 
+        headers.sync(delegate, value, &runs, control.text, height);
         let body = super::super::apple_text::attributes(control.text);
         let full = NSRange::new(0, storage.length());
         storage.beginEditing();
@@ -261,24 +263,24 @@ impl Paint {
             unsafe { storage.removeAttribute_range(NSParagraphStyleAttributeName, full) };
         }
         let mut rows = self.indents.borrow_mut();
-        rows.resolve(value, &runs.indents);
+        rows.resolve(value, &runs);
         if !rows.entries.is_empty() {
             let limit = rows.limit(view);
             rows.apply(&storage, height, limit);
         }
         drop(rows);
         if let Some(line) = height {
-            for (_, at, _) in super::headers::ranges(value, &runs.headers) {
-                let double = paragraph(Some(line * 2.), 0., 0.);
+            headers.heights(|at, rows, bottom| {
+                let title = paragraph(Some(line * rows - bottom), 0., 0.);
                 // SAFETY: The validated header starts on a code unit in the editor storage.
                 unsafe {
                     storage.addAttribute_value_range(
                         NSParagraphStyleAttributeName,
-                        &double,
+                        &title,
                         NSRange::new(at, 1),
                     )
                 };
-            }
+            });
         }
 
         self.baseline.set(height.map(|line| {
@@ -297,10 +299,6 @@ impl Paint {
             // SAFETY: The attributes contain AppKit keys and values from the editor's plain body style.
             unsafe { view.setTypingAttributes(&body) };
         }
-        delegate
-            .ivars()
-            .headers
-            .sync(delegate, value, &runs.headers);
         self.updating.set(false);
     }
 
@@ -403,7 +401,7 @@ impl Paint {
         storage.beginEditing();
         self.apply_runs(storage, value, &runs.spans, body, true);
         let mut rows = self.indents.borrow_mut();
-        rows.resolve(value, &runs.indents);
+        rows.resolve(value, runs);
         rows.apply(storage, None, width * 0.85);
         storage.endEditing();
     }
@@ -482,7 +480,7 @@ fn paragraph(height: Option<f64>, first: f64, wrapped: f64) -> Retained<NSMutabl
 
 #[derive(Default)]
 struct Indents {
-    entries: Vec<(NSRange, edit::Indent, usize)>,
+    entries: Vec<(NSRange, edit::Indent, usize, bool)>,
     widest: f64,
     applied: f64,
 }
@@ -496,7 +494,8 @@ impl Indents {
         self.widest.min(width.max(0.) * 0.85)
     }
 
-    fn resolve(&mut self, value: &str, indents: &[edit::Indent]) {
+    fn resolve(&mut self, value: &str, runs: &edit::Layout) {
+        let indents = &runs.indents;
         self.entries.clear();
         self.widest = 0.;
         let mut pos = 0;
@@ -523,7 +522,12 @@ impl Indents {
                 .filter(|s| s.len() <= line.len())
                 .unwrap_or_default();
             let body = start + prefix.encode_utf16().count();
-            self.entries.push((NSRange::new(start, len), indent, body));
+            let last = runs
+                .headers
+                .binary_search_by_key(&pos, |h| h.body.end)
+                .is_ok();
+            self.entries
+                .push((NSRange::new(start, len), indent, body, last));
             start += len;
         }
     }
@@ -531,15 +535,17 @@ impl Indents {
     fn apply(&mut self, storage: &NSTextStorage, height: Option<f64>, limit: f64) {
         self.applied = limit;
         let mut previous = None;
-        for (range, indent, _) in &self.entries {
+        for (range, indent, _, last) in &self.entries {
             let end = indent.continuation.clamp(0., limit);
             let first = (indent.first_line - (indent.continuation - end)).max(0.);
             let style = match &previous {
-                Some((a, b, style)) if *a == first && *b == end => style,
+                Some((a, b, tail, style)) if *a == first && *b == end && tail == last => style,
                 _ => {
-                    &previous
-                        .insert((first, end, paragraph(height, first, end)))
-                        .2
+                    let row = paragraph(height, first, end);
+                    if *last {
+                        row.setParagraphSpacing(height.unwrap_or_default() * 0.5);
+                    }
+                    &previous.insert((first, end, *last, row)).3
                 }
             };
             // SAFETY: Each range uses the unchanged editor's UTF-16 offsets determined during resolve.

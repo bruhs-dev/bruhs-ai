@@ -66,9 +66,19 @@ pub(super) fn check_draft_language(
             .to_string(),
         "Code language: JavaScript"
     );
-    assert_eq!(second.frame().origin.y - first.frame().origin.y, 100.);
-    assert_eq!(viewport.frame().size.height, 214.);
-    assert!(editor.bounds().size.height > viewport.frame().size.height);
+    assert!(
+        first.frame().origin.x > viewport.frame().size.width * 0.5,
+        "short snippet used a separate header"
+    );
+    assert!(second.frame().origin.x > viewport.frame().size.width * 0.5);
+    assert_eq!(
+        first.frame().origin.y + first.frame().size.height * 0.5,
+        editor.textContainerOrigin().y + 40.,
+        "menu should be vertically centered on the first snippet"
+    );
+    assert_eq!(second.frame().origin.y - first.frame().origin.y, 80.);
+    assert_eq!(viewport.frame().size.height, 194.);
+    assert!(editor.bounds().size.height <= viewport.frame().size.height + 0.5);
     // SAFETY: The draft and both buttons are mounted in this window.
     unsafe {
         assert_eq!(editor.nextKeyView().as_deref(), Some(&*first));
@@ -141,8 +151,8 @@ pub(super) fn check_draft_language(
         unsafe {
             editor.insertText_replacementRange(&NSString::from_str(value), NSRange::new(0, 0));
         }
-        assert_eq!(viewport.frame().size.height, 94.);
-        assert!(editor.bounds().size.height <= 94.5);
+        assert_eq!(viewport.frame().size.height, 74.);
+        assert!(editor.bounds().size.height <= 74.5);
         if let Some(dir) = folder {
             crate::mac::save_view(&viewport, &dir.join(format!("{name}.png")));
         }
@@ -237,6 +247,71 @@ pub(super) fn check_draft_language(
     assert_ne!(color("'🍊'"), body);
     undo.undo();
     assert!(editor.string().is_empty());
+    let near = format!("```javascript\nconst label = '{}';\n```", "a".repeat(43));
+    insert(&near);
+    undo.undo();
+    undo.redo();
+    let wide = window.contentView().expect("app content").bounds().size;
+    let header = control(window, "draft-header-0");
+    let compact = || {
+        let frame = header.frame();
+        frame.origin.x > viewport.frame().size.width * 0.5
+    };
+    assert!(compact());
+    assert_eq!(viewport.frame().size.height, 74.);
+    let at = near.find("label").expect("selected name");
+    let chosen = NSRange::new(at, 5);
+    text.setSelectedRange(chosen);
+    window.setContentSize(objc2_foundation::NSSize::new(860., 740.));
+    assert!(!compact(), "language control overlaps code after narrowing");
+    assert_eq!(text.selectedRange(), chosen);
+    assert!(viewport.frame().size.height >= 94.);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    snapshot("narrow");
+    window.setContentSize(wide);
+    assert_eq!(control(window, "draft-header-0"), header);
+    assert!(
+        compact(),
+        "language control did not return beside short code"
+    );
+    assert_eq!(text.selectedRange(), chosen);
+    assert_eq!(viewport.frame().size.height, 74.);
+    assert_eq!(editor.string().to_string(), near);
+    let insert_at = near.find("const").expect("start of code");
+    // SAFETY: The ASCII fixture has identical UTF-8 and UTF-16 offsets at the insertion point.
+    unsafe {
+        editor.insertText_replacementRange(
+            &NSString::from_str("// title\n"),
+            NSRange::new(insert_at, 0),
+        );
+    }
+    assert!(!compact());
+    assert_eq!(viewport.frame().size.height, 114.);
+    assert_eq!(
+        editor.string().to_string(),
+        near.replace("const", "// title\nconst")
+    );
+    assert_eq!(
+        text.selectedRange(),
+        NSRange::new(chosen.location + 9, chosen.length)
+    );
+    snapshot("expanded");
+    undo.undo();
+    assert_eq!(editor.string().to_string(), near);
+    assert!(compact());
+    assert_eq!(viewport.frame().size.height, 74.);
+    undo.undo();
+    assert!(editor.string().is_empty());
+    let many = "```py\nprint('hi')\n```\n".repeat(5);
+    insert(&many);
+    assert_eq!(viewport.frame().size.height, 214.);
+    assert!(editor.bounds().size.height > viewport.frame().size.height);
+    text.scrollRangeToVisible(NSRange::new(editor.string().length(), 0));
+    assert!(editor.visibleRect().origin.y > 0.);
+    assert!(find_control(window, "draft-header-4").is_some());
+    undo.undo();
+    assert!(editor.string().is_empty());
+    println!("AppKit compact block, native reflow, selection, undo and scrolling passed");
     undo.removeAllActions();
     println!("AppKit code language search, cancellation, UTF-16 selection and undo passed");
 }
