@@ -109,9 +109,10 @@ pub fn composer_growth(draft: &str, width: f64, available: f64) -> u16 {
     use crate::tokens::{
         CHAT_COMPOSER_INPUT_INSET, CHAT_COMPOSER_MAX_ROWS, CHAT_COMPOSER_MIN_ROWS,
     };
-    const LINE: u16 = 20;
+    const LINE: u16 = crate::tokens::CHAT_COMPOSER_LINE_HEIGHT;
     let room = width - 2. * f64::from(CHAT_COMPOSER_INPUT_INSET);
-    let columns = (room / (0.6 * f64::from(APP_INPUT_TEXT_SIZE)))
+    const NEON_ADVANCE_EM: f64 = 0.62;
+    let columns = (room / (NEON_ADVANCE_EM * f64::from(APP_INPUT_TEXT_SIZE)))
         .floor()
         .max(1.);
     let mut used = 0.;

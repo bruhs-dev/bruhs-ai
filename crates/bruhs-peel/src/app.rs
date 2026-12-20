@@ -400,6 +400,7 @@ impl App for Sidebar {
                 ..appearance::theme().body
             },
             text_padding: Some((inset, inset)),
+            line_height: Some(f64::from(tokens::CHAT_COMPOSER_LINE_HEIGHT)),
             ..ControlStyle::default()
         });
         let input = if let Some(live) = &self.live {

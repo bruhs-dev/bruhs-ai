@@ -853,3 +853,25 @@ fn composer_auto_grow_bounds_pasted_text_in_short_windows() {
         assert!(ui.input("draft", Input::Edit(String::new())));
     }
 }
+
+#[test]
+fn composer_auto_grow_matches_the_prompt_font_wrap_boundary() {
+    let (mut ui, _) = window();
+    let initial = ui.node("draft").unwrap().bounds;
+    assert_eq!(initial.width, 734.);
+    for (count, growth) in [(162, 0.), (163, 20.), (243, 20.), (244, 40.)] {
+        assert!(ui.input("draft", Input::Edit("x".repeat(count))));
+        assert_eq!(
+            ui.node("draft").unwrap().bounds.height,
+            initial.height + growth,
+            "the measured prompt width fits 81 glyphs per row"
+        );
+    }
+    let Control::Editor {
+        style: Some(style), ..
+    } = &ui.node("draft").unwrap().control
+    else {
+        panic!("styled composer");
+    };
+    assert_eq!(style.line_height, Some(20.));
+}

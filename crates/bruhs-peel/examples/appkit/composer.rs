@@ -177,6 +177,15 @@ fn check_growth(window: &NSWindow) {
         assert_eq!(editor.string().to_string(), value);
         assert!(window.firstResponder().as_deref() == Some(&*editor));
     };
+    replace(&"x".repeat(162));
+    assert_eq!(height(), initial);
+    replace(&"x".repeat(163));
+    assert_eq!(
+        height(),
+        initial + 20.,
+        "third soft row must fit the prompt"
+    );
+    assert_eq!(editor.textContainerInset().height, 15.);
     replace("first\nsecond");
     assert_eq!(height(), initial, "two lines fit at rest");
     replace("first\nsecond\nthird");

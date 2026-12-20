@@ -100,6 +100,8 @@ pub struct ControlStyle {
     pub search_match: Option<std::ops::Range<usize>>,
     /// Line height on UIKit labels and AppKit plain labels, whose glyphs sit
     /// centered in each line, and minimum numbered row height on AppKit.
+    /// AppKit editors center the first text and placeholder baselines in
+    /// this height. Subsequent lines retain their native font metrics.
     pub line_height: Option<f64>,
     /// Maximum visible lines of a UIKit or AppKit table label. Defaults to one.
     pub cell_lines: Option<u8>,

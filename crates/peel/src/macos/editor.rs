@@ -186,8 +186,9 @@ fn apply(editor: &NSTextView, selector: Sel, handler: CommandHandler) -> bool {
     true
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Surface {
+    line_height: Option<f64>,
     text: Option<TextStyle>,
     fill: Option<crate::Rgb>,
     caret: Option<crate::Rgb>,
@@ -267,6 +268,9 @@ impl Editor {
         let radius = style.map_or(0, |s| s.radius);
         let border = style.and_then(|s| s.border);
         let next = Surface {
+            line_height: style
+                .and_then(|s| s.line_height)
+                .filter(|h| h.is_finite() && *h > 0.),
             text: style.map(|s| s.text),
             fill: style.and_then(|s| s.fill).or(self.default_fill),
             caret: style.and_then(|s| s.caret),
@@ -323,8 +327,16 @@ impl Editor {
             container.setLineFragmentPadding(if padding.is_some() { 0. } else { 5. });
         }
         let (x, y) = padding.unwrap_or((10, 8));
+        let leading = next
+            .line_height
+            .zip(self.view.font())
+            .map_or(0., |(height, font)| {
+                ((height - font.ascender() + font.descender()) * 0.5)
+                    .max(0.)
+                    .round()
+            });
         self.view
-            .setTextContainerInset(NSSize::new(x.into(), y.into()));
+            .setTextContainerInset(NSSize::new(x.into(), f64::from(y) + leading));
         if radius != 0 || border.is_some() {
             self.frame.setWantsLayer(true);
         }

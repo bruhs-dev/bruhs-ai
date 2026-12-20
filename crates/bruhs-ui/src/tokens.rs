@@ -143,6 +143,7 @@ pub const CHAT_HERO_GENERAL: &str = "Where do we start?";
 pub const CHAT_CHOOSE_PROJECT: &str = "Choose a project";
 pub const CHAT_HERO_PROJECT_PREFIX: &str = "Where do we start in ";
 pub const CHAT_HERO_PROJECT_SUFFIX: &str = "?";
+pub const CHAT_COMPOSER_LINE_HEIGHT: u16 = 20;
 pub const CHAT_COMPOSER_MIN_ROWS: usize = 2;
 pub const CHAT_COMPOSER_MAX_ROWS: usize = 10;
 pub const CHAT_COMPOSER_RADIUS: u16 = 16;
