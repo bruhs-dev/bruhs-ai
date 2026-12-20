@@ -65,6 +65,13 @@ pub fn font(style: TextStyle) -> Retained<NSFont> {
     }
 }
 
+pub(super) fn button_insets(style: Option<&crate::ControlStyle>) -> (u16, u16) {
+    let Some(style) = style else { return (0, 0) };
+    let padding = style.text_padding.unwrap_or_default().0;
+    let leading = if style.svg.is_some() { padding } else { 0 };
+    (leading, padding)
+}
+
 pub fn template(bytes: &'static [u8]) -> Option<Retained<objc2_app_kit::NSImage>> {
     svg(bytes, true, 16, 0, 0)
 }
@@ -161,3 +168,6 @@ pub fn spaced(
     }
     Retained::into_super(spaced)
 }
+
+#[cfg(test)]
+mod tests;

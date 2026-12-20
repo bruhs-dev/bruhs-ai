@@ -576,6 +576,7 @@ impl Mounted {
                         .map(objc2_foundation::NSNumber::numberWithBool);
                     widget.setAccessibilityValue(value.as_deref().map(|v| v.as_ref()));
                 }
+                let (leading, trailing) = style::button_insets(hints.as_deref());
                 let image = if let Some(bytes) = icon {
                     style::template(bytes)
                 } else {
@@ -591,13 +592,7 @@ impl Mounted {
                         } else {
                             style.svg_spacing
                         };
-                        style::svg(
-                            bytes,
-                            template,
-                            size,
-                            spacing,
-                            style.text_padding.unwrap_or_default().0,
-                        )
+                        style::svg(bytes, template, size, spacing, leading)
                     })
                 };
                 let compact = image.is_some()
@@ -650,12 +645,7 @@ impl Mounted {
                         icon
                     });
                     let side = f64::from(size);
-                    let inset = hints
-                        .as_ref()
-                        .and_then(|s| s.text_padding)
-                        .unwrap_or_default()
-                        .0;
-                    let x = frame.size.width - f64::from(inset) - side;
+                    let x = frame.size.width - f64::from(trailing) - side;
                     accessory.setFrame(NSRect::new(
                         NSPoint::new(x, (frame.size.height - side) * 0.5),
                         NSSize::new(side, side),
@@ -687,14 +677,10 @@ impl Mounted {
                     caption.setStringValue(&NSString::from_str(text));
                     caption.sizeToFit();
                     let size = caption.frame().size;
-                    let inset = hints
-                        .as_ref()
-                        .and_then(|s| s.text_padding)
-                        .unwrap_or_default()
-                        .0;
                     caption.setFrame(NSRect::new(
                         NSPoint::new(
-                            frame.size.width - f64::from(inset) - size.width + CAPTION_TEXT_INSET,
+                            frame.size.width - f64::from(trailing) - size.width
+                                + CAPTION_TEXT_INSET,
                             (frame.size.height - size.height) * 0.5,
                         ),
                         size,
