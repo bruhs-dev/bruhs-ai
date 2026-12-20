@@ -71,7 +71,7 @@ const LOADS: peel::Key = "response-media";
 
 enum Picture {
     Closed,
-    Media(Arc<Payload>),
+    Media(Payload),
     Blocked,
     Wanted,
     Loading,
@@ -98,6 +98,7 @@ pub(crate) struct Source {
     tracks: Vec<bruhs_models::logic::rich_response::MediaTrack>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Payload {
     bytes: Arc<[u8]>,
     resources: Option<Arc<peel::MediaResources>>,
@@ -723,9 +724,7 @@ impl Sidebar {
                     continue;
                 }
                 card.picture = match bytes {
-                    Ok(payload) if source.kind != MediaKind::Image => {
-                        Picture::Media(Arc::new(payload))
-                    }
+                    Ok(payload) if source.kind != MediaKind::Image => Picture::Media(payload),
                     Ok(payload) => DocumentImage::new(payload.bytes).map_or_else(
                         || Picture::Failed("Too many images are open.".into()),
                         Picture::Shown,

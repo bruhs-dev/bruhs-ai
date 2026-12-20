@@ -625,8 +625,10 @@ for these files. A supplied transcript appears below its caption.
 
 **Source** shows the address. **Preview** returns to the card. For an
 external file, review the address and choose **Load external media**.
-Approval covers only that card. Closing the preview or leaving the thread
-expires it. **Download** saves the approved bytes to a location you choose
+A local recording can include an external poster or captions. Review all
+listed addresses before approving the card. On Mac the player accepts
+one poster up to 8 MiB and up to eight WebVTT tracks of 1 MiB each.
+Closing the preview or leaving the thread expires the approval. **Download** saves the approved bytes to a location you choose
 even if the original has changed. The desktop host limits images to
 32 MiB and other media to 50 MiB.
 
