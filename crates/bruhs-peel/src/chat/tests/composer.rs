@@ -1264,3 +1264,86 @@ fn composer_compact_viewport_fits_the_last_row() {
         }
     }
 }
+
+#[test]
+fn queue_parity_highlights_only_the_edited_prompt() {
+    let (mut ui, log) = window();
+    send(&mut ui, "running");
+    send(&mut ui, "older");
+    send(&mut ui, "newer");
+    let first = queued(&ui)[0].0;
+    let second = queued(&ui)[1].0;
+    fn selected(ui: &Session<impl App>) -> Option<u64> {
+        ui.node("queued").unwrap().selected
+    }
+    assert_eq!(
+        selected(&ui),
+        None,
+        "idle queue incorrectly highlights the first prompt"
+    );
+    assert!(ui.input("draft", Input::Edit("unsent 🍊".into())));
+    assert!(ui.input("queued", Input::Activate));
+    assert_eq!(draft(&ui), "older");
+    assert_eq!(selected(&ui), Some(first));
+    assert!(ui.input("queue-cancel", Input::Activate));
+    assert_eq!(selected(&ui), None);
+    assert_eq!(draft(&ui), "unsent 🍊");
+    assert!(ui.input("queued", Input::Down));
+    assert_eq!(selected(&ui), Some(first));
+    assert!(ui.input("queued", Input::Down));
+    assert_eq!(selected(&ui), Some(second));
+    assert!(ui.input("queued", Input::Activate));
+    assert_eq!(draft(&ui), "newer");
+    assert!(ui.input("queued", Input::ContextMenu(second, "queued-earlier")));
+    assert_eq!(queued(&ui)[0].0, second);
+    assert_eq!(selected(&ui), Some(second));
+    assert!(ui.input("draft", Input::Edit("revised".into())));
+    log.borrow()[0]
+        .borrow_mut()
+        .send(Event::Text("chunk".into()));
+    ui.poll_local(|| {});
+    assert_eq!(selected(&ui), Some(second));
+    assert!(ui.input("queue-save", Input::Activate));
+    assert_eq!(selected(&ui), None);
+    assert_eq!(draft(&ui), "unsent 🍊");
+    assert_eq!(queued(&ui)[0].1, "revised");
+    assert!(ui.input("queued", Input::ContextMenu(first, "queued-edit")));
+    assert_eq!(selected(&ui), Some(first));
+    assert_eq!(draft(&ui), "older");
+    assert!(ui.input("queue-cancel", Input::Activate));
+    assert_eq!(selected(&ui), None);
+    assert_eq!(log.borrow().len(), 1);
+}
+
+#[test]
+fn queue_parity_keeps_the_queue_inside_the_composer() {
+    let (mut ui, _) = window();
+    send(&mut ui, "running");
+    send(&mut ui, "pending");
+    for width in [1280., 640., 390., 320.] {
+        ui.resize(width, 740.);
+        for editing in [false, true] {
+            if editing {
+                assert!(ui.input("queued", Input::Activate));
+            }
+            let frame = ui
+                .backgrounds()
+                .iter()
+                .find(|b| b.radius == bruhs_ui::tokens::CHAT_COMPOSER_RADIUS)
+                .unwrap()
+                .bounds;
+            let queue = ui.node("queued").unwrap().bounds;
+            assert!(
+                queue.y > frame.y && queue.y + queue.height < frame.y + frame.height,
+                "queued rows must share the composer surface at {width}: {queue:?} in {frame:?}"
+            );
+            assert!(queue.x > frame.x && queue.x + queue.width < frame.x + frame.width);
+            assert!(queue.y + queue.height <= ui.node("draft").unwrap().bounds.y);
+            assert!(ui.node("reply").unwrap().bounds.height >= 48.);
+            if editing {
+                assert!(queue.y + queue.height <= ui.node("queue-save").unwrap().bounds.y);
+                assert!(ui.input("queue-cancel", Input::Activate));
+            }
+        }
+    }
+}

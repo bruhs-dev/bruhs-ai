@@ -471,10 +471,10 @@ impl App for Sidebar {
             self.languages.trigger(&current.draft)
         };
         let limit = self.live.as_ref().and_then(|_| chat::limit_hint(current));
-        let editing = self
+        let queue = self
             .live
             .as_ref()
-            .and_then(|live| live.queue_banner(current, compact, content_width));
+            .and_then(|live| live.composer_queue(current, compact, content_width));
         let draft_height = 2 * tokens::CHAT_COMPOSER_INPUT_INSET
             + bottom_padding
             + min_rows * tokens::CHAT_COMPOSER_LINE_HEIGHT
@@ -490,7 +490,7 @@ impl App for Sidebar {
             } else {
                 0
             }
-            + editing.as_ref().map_or(0, |(_, height)| *height);
+            + queue.as_ref().map_or(0, |(_, height)| *height);
         let draft_height = draft_height
             + bruhs_ui::controls::composer_growth(
                 &input,
@@ -500,8 +500,8 @@ impl App for Sidebar {
                 self.terminal.chat_bounds(bounds).height * 0.5 - f64::from(draft_height),
             );
         let draft = column([column(
-            editing
-                .map(|(banner, _)| banner)
+            queue
+                .map(|(view, _)| view)
                 .into_iter()
                 .chain(panel)
                 .chain(language)
@@ -662,7 +662,6 @@ impl App for Sidebar {
                         self.terminal.chat_bounds(bounds).height,
                     ));
                     body.extend(self.secret_card(content_width, bounds.height));
-                    live.queue_controls(current.key, compact, &mut body);
                 }
                 body.extend(trust);
                 body.push(draft);

@@ -200,41 +200,62 @@ impl Conversation {
 }
 
 impl Live {
-    pub(crate) fn queue_controls(&self, key: u64, compact: bool, body: &mut Vec<View<Action>>) {
-        let Some(state) = self.conversations.get(&key) else {
-            return;
-        };
-        if state.queue.is_empty() {
-            return;
-        }
-        let mut list = list_box(
-            "queued",
-            "Queued messages",
-            state.panel.rows.clone(),
-            |key| Action::Queue(Command::Edit(key)),
-        )
-        .on_context_menu(|key, command| Action::Queue(Command::Row(key, command)));
-        let height = if compact { 44 } else { 32 };
-        let count = u16::try_from(state.queue.len().min(if compact { 2 } else { 3 }))
-            .expect("at most three rows");
-        let edit = state.panel.edit.as_ref();
-        if let Some(edit) = edit {
-            list = list.initial_selection(state.panel.keys[&edit.id]);
-        }
-        body.push(list.height(height * count + 6));
-    }
-
-    pub(crate) fn queue_banner(
+    pub(crate) fn composer_queue(
         &self,
         thread: &Thread,
         compact: bool,
         width: f64,
     ) -> Option<(View<Action>, u16)> {
         use crate::appearance;
+        use bruhs_ui::tokens;
+        use peel::{column, spacer, Rgb};
+
+        let state = self.conversations.get(&thread.key)?;
+        if state.queue.is_empty() {
+            return None;
+        }
+        let panel = &state.panel;
+        let active = panel.edit.as_ref().map_or(0, |edit| panel.keys[&edit.id]);
+        let list = list_box("queued", "Queued messages", panel.rows.clone(), |key| {
+            Action::Queue(Command::Edit(key))
+        })
+        .active_row(active)
+        .on_context_menu(|key, command| Action::Queue(Command::Row(key, command)));
+        let row_height = if compact { 44 } else { 32 };
+        let count = u16::try_from(state.queue.len().min(if compact { 2 } else { 3 }))
+            .expect("at most three rows");
+        let height = row_height * count + 12;
+        let palette = appearance::prose().palette;
+        let surface = appearance::composer().fill;
+        let fill = appearance::overlay(surface, Rgb::from_hex(palette.surface[0]), 35);
+        let list = column([list])
+            .padding_xy(8, 6)
+            .height(height)
+            .background(fill)
+            .corner_radius(tokens::CHAT_COMPOSER_RADIUS - 1)
+            .square_corners(false, true);
+        let divider = spacer()
+            .height(1)
+            .background(Rgb::from_hex(palette.surface[2]));
+        let banner = panel
+            .edit
+            .as_ref()
+            .map(|_| self.queue_banner(thread, compact, width));
+        let total = height + 1 + banner.as_ref().map_or(0, |(_, h)| *h);
+        let content = column(
+            [list, divider]
+                .into_iter()
+                .chain(banner.map(|(view, _)| view)),
+        )
+        .gap(0)
+        .height(total);
+        Some((content, total))
+    }
+
+    fn queue_banner(&self, thread: &Thread, compact: bool, width: f64) -> (View<Action>, u16) {
+        use crate::appearance;
         use bruhs_ui::{controls::Controls, icons, tokens};
         use peel::{label, spacer, ControlStyle, Rgb, TextStyle};
-        let state = self.conversations.get(&thread.key)?;
-        state.panel.edit.as_ref()?;
         let control = if compact { 44 } else { 24 };
         let surface = appearance::composer().fill;
         let fill = appearance::overlay(surface, Rgb::from_hex(0x3a7fcb), 10);
@@ -332,21 +353,15 @@ impl Live {
         items.push(spacer().width(inset - 6));
         let height = control + 12;
         let border = appearance::overlay(fill, super::composer::tone(0x5b9adf, 0x225b96), 20);
-        Some((
+        (
             peel::column([
-                row(items)
-                    .gap(0)
-                    .padding(6)
-                    .height(height)
-                    .background(fill)
-                    .corner_radius(tokens::CHAT_COMPOSER_RADIUS - 1)
-                    .square_corners(false, true),
+                row(items).gap(0).padding(6).height(height).background(fill),
                 spacer().height(1).background(border),
             ])
             .gap(0)
             .height(height + 1),
             height + 1,
-        ))
+        )
     }
 }
 

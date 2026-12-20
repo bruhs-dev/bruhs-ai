@@ -123,14 +123,25 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                 assert_eq!(draft(&window).string().length(), 0);
             }
             type_text("prior draft");
-            let open = || {
-                let list = control(&window, "queued")
+            let queue = || {
+                control(&window, "queued")
                     .downcast::<NSTableView>()
-                    .expect("queue");
+                    .expect("queue")
+            };
+            let capture = |name: &str| {
+                if let Some(dir) = &folder {
+                    save_view(&window.contentView().expect("content"), &dir.join(name));
+                }
+            };
+            capture("composer-ready.png");
+            let open = || {
+                let list = queue();
                 assert_eq!(list.numberOfRows(), 1);
+                assert_eq!(list.selectedRow(), -1, "no edit is active");
                 assert!(window.makeFirstResponder(Some(&list)));
                 enter(&window);
                 assert!(window.firstResponder().as_deref() == Some(&*draft(&window)));
+                assert_eq!(queue().selectedRow(), 0);
             };
             open();
             assert_eq!(draft(&window).string().to_string(), "queued 🍊");
@@ -144,12 +155,7 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                     .to_string(),
                 "Save queued message"
             );
-            if let Some(dir) = &folder {
-                save_view(
-                    &window.contentView().expect("content"),
-                    &dir.join("composer-edit.png"),
-                );
-            }
+            capture("composer-edit.png");
             type_text("edited 🍊");
             enter(&window);
             assert_eq!(draft(&window).string().to_string(), "prior draft");
@@ -168,6 +174,7 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                     .into_iter()
                     .find_map(|child| row_button(child, key))
             }
+            assert_eq!(queue().selectedRow(), -1);
             let remove =
                 row_button(control(&window, "queued"), "queued-remove").expect("row remove button");
             assert_eq!(
@@ -181,7 +188,44 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
             assert!(find_control(&window, "queued").is_none(), "the row is gone");
             assert_eq!(draft(&window).string().to_string(), "prior draft");
             enter(&window);
+            type_text("second message");
+            enter(&window);
             check_progress();
+            let list = queue();
+            assert_eq!(list.numberOfRows(), 2);
+            assert_eq!(list.selectedRow(), -1);
+            assert!(window.makeFirstResponder(Some(&list)));
+            for index in [0, 1] {
+                send_key(&window, "\u{f701}", 125, NSEventModifierFlags::Function);
+                assert_eq!(list.selectedRow(), index);
+            }
+            enter(&window);
+            assert_eq!(draft(&window).string().to_string(), "second message");
+            let earlier = row_button(control(&window, "queued"), "queued-earlier")
+                .expect("move second prompt earlier");
+            // SAFETY: The queue and its row control are mounted on the main thread.
+            unsafe { earlier.performClick(None) };
+            assert_eq!(queue().selectedRow(), 0);
+            assert!(window.firstResponder().as_deref() == Some(&*draft(&window)));
+            assert_eq!(draft(&window).string().to_string(), "second message");
+            capture("composer-reordered.png");
+            press(&window, "queue-cancel");
+            assert_eq!(queue().selectedRow(), -1);
+            let first = queue()
+                .rowViewAtRow_makeIfNecessary(0, true)
+                .expect("first row");
+            let remove = row_button(Retained::into_super(first), "queued-remove")
+                .expect("remove first prompt");
+            assert_eq!(
+                NSAccessibility::accessibilityLabel(&*remove)
+                    .expect("first prompt label")
+                    .to_string(),
+                "Remove queued message second message"
+            );
+            // SAFETY: The remove button still belongs to the first mounted row.
+            unsafe { remove.performClick(None) };
+            assert_eq!(queue().numberOfRows(), 1);
+            assert_eq!(queue().selectedRow(), -1);
             press(&window, "send");
             assert!(find_control(&window, "working-status").is_none());
             assert_eq!(
@@ -200,12 +244,8 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                     .to_string(),
                 "Resume"
             );
-            if let Some(dir) = &folder {
-                save_view(
-                    &window.contentView().expect("content"),
-                    &dir.join("composer-paused.png"),
-                );
-            }
+            assert_eq!(queue().selectedRow(), -1);
+            capture("composer-paused.png");
         })
         .is_err()
         {
