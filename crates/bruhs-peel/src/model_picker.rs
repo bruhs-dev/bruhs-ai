@@ -129,6 +129,7 @@ pub(super) enum Event {
     ),
     Query(String),
     Pick(u64),
+    Variant(u64, peel::Key),
     Tab(u64),
     Cycle(bool),
     Set(u64),
@@ -164,7 +165,7 @@ pub(super) fn open(options: bool) -> Action {
 }
 
 enum Entry {
-    Model(String),
+    Model(String, Vec<(peel::Key, String)>),
     Older,
 }
 
@@ -181,6 +182,7 @@ struct Picker {
     tab_ids: Vec<String>,
     options_first: bool,
     models: Rows,
+    inline: Option<marks::Inline>,
     targets: Vec<Entry>,
     options: Rows,
     efforts: Vec<String>,
@@ -301,20 +303,22 @@ impl Picker {
                 id,
                 marks::Look {
                     mark: marks::model(&m.id, &self.runtimes.accents),
-                    variants: m.variants,
                     effort: m.effort,
                     current: active,
                     favorite: favorite(&m.id),
                 },
             );
             let mut item = Item::new(id, m.label).detail(m.description);
+            if !m.variants.is_empty() {
+                item = marks::effort_menu(item, &m.variants, &current);
+            }
             let marks = match (active, favorite(&m.id)) {
                 (true, true) => "★ ✓",
                 (true, _) => "✓",
                 (_, true) => "★",
                 _ => "",
             };
-            let trailing = match m.effort {
+            let trailing = match m.effort.filter(|_| m.variants.is_empty()) {
                 Some(effort) if marks.is_empty() => effort.to_owned(),
                 Some(effort) => format!("{effort}  {marks}"),
                 None => marks.to_owned(),
@@ -324,7 +328,7 @@ impl Picker {
                 cx.select("models", id);
             }
             rows.push(item);
-            self.targets.push(Entry::Model(m.id));
+            self.targets.push(Entry::Model(m.id, m.variants));
         }
         if let Some(open) = disclosure {
             rows.push(Item::new(
@@ -350,6 +354,7 @@ impl Picker {
         }
         self.tabs = marks::rail(Rows::new(tabs).expect("unique provider tabs"), tab_marks);
         self.active = browser.map(|b| b.active);
+        self.inline = marks::Inline::new(&rows, &self.targets);
         self.models = marks::models(Rows::new(rows).expect("unique model rows"), looks);
         let mut rows = Vec::new();
         self.choices.clear();
@@ -535,6 +540,7 @@ impl Sidebar {
         };
         let mut focus_options = false;
         let editing = matches!(event, Event::Query(_));
+        let picking_variant = matches!(event, Event::Variant(..));
         let keep = matches!(event, Event::Available(_) | Event::Runtime(..));
         if !keep {
             picker.ids.clear();
@@ -583,11 +589,24 @@ impl Sidebar {
                             *open = !*open;
                         }
                     }
-                    Entry::Model(id) => {
+                    Entry::Model(id, _) => {
                         switch = Some(id.clone());
                         focus_options = true;
                     }
                 }
+            }
+            Event::Variant(id, key) => {
+                let Some(i) = picker.models.position(id) else {
+                    return;
+                };
+                let Entry::Model(_, variants) = &picker.targets[i] else {
+                    return;
+                };
+                let Some((_, model)) = variants.iter().find(|(effort, _)| *effort == key) else {
+                    return;
+                };
+                switch = Some(model.clone());
+                focus_options = true;
             }
             Event::Tab(id) => {
                 let Some(i) = picker.tabs.position(id) else {
@@ -686,6 +705,11 @@ impl Sidebar {
             .as_ref()
             .and_then(|live| live.kiro.of(&selection.id));
         picker.refresh(selection, &models.favorites, fallback, access, keep, cx);
+        if picking_variant {
+            if let Some(&id) = picker.ids.get(&selection.id) {
+                cx.select("models", id);
+            }
+        }
         if let Some(i) = chosen {
             cx.select("model-options", picker.options.items()[i].id);
         }

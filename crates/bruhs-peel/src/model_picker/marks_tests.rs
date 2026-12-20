@@ -191,7 +191,7 @@ fn provider_rail_draws_marks_names_them_in_tooltips_and_bars_the_open_tab() {
 }
 
 #[test]
-fn cursor_variants_show_as_chips_and_fill_the_chosen_effort() {
+fn cursor_inline_effort_selects_the_exact_variant_without_opening_the_row() {
     let (mut ui, _dir) = window();
     let tab = list(&ui, RAIL)
         .items()
@@ -201,29 +201,146 @@ fn cursor_variants_show_as_chips_and_fill_the_chosen_effort() {
         .id;
     assert!(ui.input(RAIL, Input::Open(tab)));
     let models = list(&ui, "models");
-    let row = cell(&models, "GPT-5.5");
-    assert!(row.node("model-name").unwrap().bounds.width >= 60.);
-    let chips: Vec<_> = ["model-variant-0", "model-variant-1", "model-variant-2"]
-        .into_iter()
-        .map(|key| row.node(key).unwrap().control.name().to_owned())
-        .collect();
-    assert_eq!(chips, ["Low", "Medium", "High"]);
-    assert!(row.node("model-variant-3").is_none());
-    assert!(row.node("model-current").is_none());
-    let selection = super::chosen();
-    assert_ne!(fill_under(&row, "model-variant-0"), Some(selection));
-    let id = models
+    let group = models
         .items()
         .iter()
         .find(|item| &*item.label == "GPT-5.5")
+        .unwrap();
+    let commands = group.commands.as_deref().unwrap_or_default();
+    let high = commands
+        .iter()
+        .find(|command| command.label == "High")
+        .expect("Cursor High must be actionable directly on the grouped model row");
+    assert!(models.buttons().iter().any(|button| button.key == high.key));
+    assert_eq!(
+        commands
+            .iter()
+            .map(|c| c.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["Low", "Medium", "High"]
+    );
+    let other = models
+        .items()
+        .iter()
+        .find(|item| &*item.label == "Cursor default")
+        .unwrap();
+    assert!(!ui.input("models", Input::ContextMenu(other.id, high.key)));
+    assert!(ui.input("models", Input::ContextMenu(group.id, high.key)));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].model.id,
+        "cursor/gpt-5.5-high"
+    );
+    let options = list(&ui, "model-options");
+    let chosen = options
+        .items()
+        .iter()
+        .find(|item| &*item.label == "High")
+        .unwrap();
+    assert_eq!(chosen.trailing.as_deref(), Some("✓"));
+    assert_eq!(ui.node("model-options").unwrap().selected, Some(chosen.id));
+    assert!(!ui.input("models", Input::ContextMenu(group.id, commands[0].key)));
+}
+
+#[test]
+fn cursor_search_routes_only_visible_efforts_and_keeps_keyboard_selection() {
+    let (mut ui, _dir) = window();
+    assert!(ui.input("model-query", Input::Edit("cursor".into())));
+    assert!(ui.node(RAIL).is_none());
+    let models = list(&ui, "models");
+    let group = models
+        .items()
+        .iter()
+        .find(|item| &*item.label == "GPT-5.5")
+        .unwrap();
+    let medium = group
+        .commands
+        .as_deref()
+        .unwrap()
+        .iter()
+        .find(|c| c.label == "Medium")
+        .unwrap();
+    assert!(ui.input("models", Input::ContextMenu(group.id, medium.key)));
+    assert!(ui.node(RAIL).is_none());
+    assert_eq!(ui.take_focus(), Some("model-options"));
+    let models = list(&ui, "models");
+    let selected = ui.node("models").unwrap().selected.unwrap();
+    assert_eq!(
+        &*models.items()[models.position(selected).unwrap()].label,
+        "GPT-5.5"
+    );
+    assert!(ui.input("model-query", Input::Activate));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].model.id,
+        "cursor/gpt-5.5-medium"
+    );
+    assert!(ui.input("model-query", Input::Edit("cursor gpt-5.5 low".into())));
+    let models = list(&ui, "models");
+    assert_eq!(models.items().len(), 1);
+    assert!(models.buttons().is_empty());
+    let low = &models.items()[0];
+    assert!(low.commands.is_none());
+    assert_eq!(low.trailing.as_deref(), Some("Low"));
+    assert!(!ui.input("models", Input::ContextMenu(low.id, medium.key)));
+    assert!(ui.input("model-query", Input::Activate));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].model.id,
+        "cursor/gpt-5.5-low"
+    );
+}
+
+#[test]
+fn compact_cursor_effort_menu_shows_the_chosen_effort_and_keeps_the_model_title() {
+    let (mut ui, _dir) = window();
+    ui.resize(320., 650.);
+    let tab = list(&ui, RAIL)
+        .items()
+        .iter()
+        .find(|item| &*item.label == "Cursor")
         .unwrap()
         .id;
-    assert!(ui.input("models", Input::Open(id)));
+    assert!(ui.input(RAIL, Input::Open(tab)));
     let models = list(&ui, "models");
+    assert!(models.buttons().is_empty());
+    let index = models
+        .items()
+        .iter()
+        .position(|item| &*item.label == "GPT-5.5")
+        .unwrap();
+    let item = &models.items()[index];
+    assert!(item.display_text(", ").contains("Low, Medium, High"));
     let row = cell(&models, "GPT-5.5");
-    assert_eq!(fill_under(&row, "model-variant-0"), Some(selection));
-    assert_ne!(fill_under(&row, "model-variant-1"), Some(selection));
+    assert_eq!(
+        row.node("model-effort-menu").unwrap().control.name(),
+        "Effort ▾"
+    );
+    assert!(row.node("model-current").is_none());
+    let selection = super::chosen();
+    assert_ne!(fill_under(&row, "model-effort-menu"), Some(selection));
+    let medium = item.commands.as_deref().unwrap()[1].key;
+    assert!(ui.input("models", Input::ContextMenu(item.id, medium)));
+    let models = list(&ui, "models");
+    assert!(models.items()[index]
+        .display_text(", ")
+        .contains("Medium selected"));
+    let width = ui.node("models").unwrap().bounds.width;
+    let row = Session::new(Probe(models, index), width - 14., 34.);
+    let name = row.node("model-name").unwrap().bounds;
+    let menu = row.node("model-effort-menu").unwrap();
+    assert!(name.width > 0. && name.x + name.width <= menu.bounds.x);
+    assert!(menu.bounds.x + menu.bounds.width <= width);
+    assert_eq!(menu.control.name(), "Medium ▾");
+    assert_eq!(fill_under(&row, "model-effort-menu"), Some(selection));
     assert!(row.node("model-current").is_some());
+    ui.resize(1280., 740.);
+    let models = list(&ui, "models");
+    assert_eq!(models.buttons().len(), 3);
+    let item = &models.items()[index];
+    assert_eq!(item.commands.as_deref().unwrap()[1].label, "✓ Medium");
+    assert!(ui.input("models", Input::Open(item.id)));
+    assert_eq!(
+        ui.model().threads[&ui.model().current].model.id,
+        "cursor/gpt-5.5-medium"
+    );
 }
 
 #[test]

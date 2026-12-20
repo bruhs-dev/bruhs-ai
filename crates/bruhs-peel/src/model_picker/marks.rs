@@ -1,5 +1,5 @@
 use super::*;
-use peel::{spacer, Rgb, Theme};
+use peel::{spacer, Rgb, RowButton, RowCommand, Theme};
 use std::{cell::RefCell, collections::HashMap};
 
 pub(super) type Accents = Arc<HashMap<String, u32>>;
@@ -7,16 +7,7 @@ pub(super) type Accents = Arc<HashMap<String, u32>>;
 const RAIL_ROW: u16 = 38;
 const FIRST_RAIL_ROW: u16 = 42;
 const MODEL_ROW: u16 = 34;
-const CHIPS: [peel::Key; 8] = [
-    "model-variant-0",
-    "model-variant-1",
-    "model-variant-2",
-    "model-variant-3",
-    "model-variant-4",
-    "model-variant-5",
-    "model-variant-6",
-    "model-variant-7",
-];
+const MENU_WIDTH: u16 = 82;
 
 #[derive(Clone, Copy)]
 pub(super) struct Mark {
@@ -32,7 +23,6 @@ impl Mark {
 
 pub(super) struct Look {
     pub(super) mark: Mark,
-    pub(super) variants: Vec<(String, bool)>,
     pub(super) effort: Option<&'static str>,
     pub(super) current: bool,
     pub(super) favorite: bool,
@@ -235,6 +225,73 @@ pub(super) fn rail(rows: Rows, marks: HashMap<u64, Mark>) -> Rows {
     rows.with_full_width_cells().with_tooltips()
 }
 
+pub(super) fn effort_menu(item: Item, variants: &[(peel::Key, String)], current: &str) -> Item {
+    let mut name = format!("{}, effort", item.label);
+    let commands = variants
+        .iter()
+        .map(|&(effort, ref model)| {
+            name.push_str(", ");
+            name.push_str(effort);
+            let label = if model == current {
+                name.push_str(" selected");
+                format!("✓ {effort}").into()
+            } else {
+                effort.into()
+            };
+            RowCommand { key: effort, label }
+        })
+        .collect::<Vec<_>>();
+    item.check_label(name).context_menu(commands)
+}
+
+pub(super) struct Inline {
+    pub(super) rows: Rows,
+    pub(super) min_width: f64,
+}
+
+impl Inline {
+    pub(super) fn new(items: &[Item], targets: &[Entry]) -> Option<Self> {
+        const TITLE_AND_INSETS: f64 = 176.;
+        const BUTTON_GAP: u16 = 6;
+        const CHECK_AND_PADDING: u16 = 26;
+        let mut buttons = Vec::<RowButton>::new();
+        let mut widest = 0;
+        for commands in items.iter().filter_map(|item| item.commands.as_deref()) {
+            let mut total = 0;
+            for command in commands {
+                let key = command.key;
+                let width = chip_width(key) + CHECK_AND_PADDING;
+                if !buttons.iter().any(|button| button.key == key) {
+                    buttons.push(RowButton {
+                        key,
+                        width,
+                        icon: None,
+                    });
+                }
+                total += width + BUTTON_GAP;
+            }
+            widest = widest.max(total);
+        }
+        if buttons.is_empty() {
+            return None;
+        }
+        let rows = items
+            .iter()
+            .cloned()
+            .zip(targets)
+            .map(|(item, target)| match target {
+                Entry::Model(id, _) if cfg!(target_os = "macos") => {
+                    item.detail_icons(provider_mark(AgentProvider::for_model(id)), None)
+                }
+                _ => item,
+            });
+        Some(Self {
+            rows: Rows::with_buttons(rows, buttons).expect("unique model rows"),
+            min_width: f64::from(widest) + TITLE_AND_INSETS,
+        })
+    }
+}
+
 fn chip_width(text: &str) -> u16 {
     let chars = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
     chars.saturating_mul(8).saturating_add(10)
@@ -263,21 +320,15 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
         parts.push(image("model-mark", look.mark, 16));
     }
     parts.push(
-        label("model-name", item.label.as_ref()).control_style(ControlStyle {
-            text: title,
-            ..Default::default()
-        }),
+        label("model-name", item.label.as_ref())
+            .flex_basis(if item.commands.is_some() { 56 } else { 0 })
+            .control_style(ControlStyle {
+                text: title,
+                ..Default::default()
+            }),
     );
     if let Some(look) = look {
-        for (key, (effort, selected)) in CHIPS.into_iter().zip(&look.variants) {
-            let fill = if *selected {
-                chosen()
-            } else {
-                Rgb::from_hex(appearance::prose().palette.surface[1])
-            };
-            parts.push(chip(key, effort, fill, ink(0), theme));
-        }
-        if let Some(effort) = look.effort {
+        if let Some(effort) = look.effort.filter(|_| item.commands.is_none()) {
             parts.push(chip(
                 "model-effort",
                 effort,
@@ -306,6 +357,29 @@ fn model_cell(look: Option<&Look>, item: &Item, theme: Theme) -> View<()> {
                 14,
             ));
         }
+        if item.commands.is_some() {
+            let text = match look.effort {
+                Some("Extra high") => "XHigh",
+                Some(effort) => effort,
+                None => "Effort",
+            };
+            let fill = if look.current {
+                chosen()
+            } else {
+                Rgb::from_hex(appearance::prose().palette.surface[2])
+            };
+            parts.push(
+                chip(
+                    "model-effort-menu",
+                    &format!("{text} ▾"),
+                    fill,
+                    ink(0),
+                    theme,
+                )
+                .width(MENU_WIDTH)
+                .no_shrink(),
+            );
+        }
     }
     row(parts).center_items().gap(6).padding_xy(4, 0)
 }
@@ -314,6 +388,7 @@ pub(super) fn models(rows: Rows, looks: HashMap<u64, Look>) -> Rows {
     rows.with_cells(MODEL_ROW, move |item, theme| {
         model_cell(looks.get(&item.id), item, theme)
     })
+    .with_menu_mark(4, MENU_WIDTH)
 }
 
 #[cfg(test)]

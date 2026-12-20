@@ -103,11 +103,28 @@ const RAIL_WIDTH: u16 = if cfg!(any(target_os = "macos", target_os = "ios")) {
 } else {
     132
 };
+const SETTINGS_WIDTH: u16 = 210;
+const PANEL_GAP: u16 = 8;
+const DIALOG_PADDING: u16 = 12;
 
 impl Models {
     pub(crate) fn dialog(&self, bounds: Rect) -> Option<Dialog<Action>> {
         let picker = self.picker.as_ref()?;
-        let width = (bounds.width - 24.).clamp(0., 610.);
+        let rail = if picker.tabs.items().is_empty() {
+            0.
+        } else {
+            f64::from(RAIL_WIDTH + PANEL_GAP)
+        };
+        let settings = if picker.options.items().is_empty() {
+            0.
+        } else {
+            f64::from(SETTINGS_WIDTH + PANEL_GAP)
+        };
+        let needed = picker.inline.as_ref().map_or(0., |inline| {
+            inline.min_width + rail + f64::from(2 * DIALOG_PADDING)
+        });
+        let width = (bounds.width - 24.).clamp(0., (needed + settings).max(610.));
+        let stacked = width < 510. || width < needed + settings;
         let height = (bounds.height - 36.).clamp(0., 440.);
         let close = Action::Model(Event::Close);
         let query = input(
@@ -131,9 +148,15 @@ impl Models {
                 label("model-empty", "No models match. Enter a provider/model ID.")
             }
         } else {
-            list_box("models", "Models", picker.models.clone(), |id| {
+            let rows = picker
+                .inline
+                .as_ref()
+                .filter(|_| width >= needed)
+                .map_or(&picker.models, |inline| &inline.rows);
+            list_box("models", "Models", rows.clone(), |id| {
                 Action::Model(Event::Pick(id))
             })
+            .on_context_menu(|id, key| Action::Model(Event::Variant(id, key)))
             .wrap_navigation()
         };
         let notices: Vec<_> = picker
@@ -160,7 +183,7 @@ impl Models {
             })
             .wrap_navigation()
             .width(RAIL_WIDTH);
-            row([rail, list])
+            row([rail, list]).gap(PANEL_GAP)
         };
         let content = if picker.options.items().is_empty() {
             list
@@ -172,10 +195,10 @@ impl Models {
                 |id| Action::Model(Event::Set(id)),
             )
             .wrap_navigation();
-            if width < 510. {
+            if stacked {
                 column([list, settings])
             } else {
-                row([list, settings.width(210)])
+                row([list, settings.width(SETTINGS_WIDTH)]).gap(PANEL_GAP)
             }
         };
         let favorite = button(
@@ -208,7 +231,7 @@ impl Models {
                 query,
                 content,
             ])
-            .padding(12)
+            .padding(DIALOG_PADDING)
             .background(appearance::theme().surface)
             .corner_radius(8),
         })

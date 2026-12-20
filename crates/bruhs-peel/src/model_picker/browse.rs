@@ -38,7 +38,7 @@ pub(super) struct Row {
     pub(super) id: String,
     pub(super) label: String,
     pub(super) effort: Option<&'static str>,
-    pub(super) variants: Vec<(String, bool)>,
+    pub(super) variants: Vec<(peel::Key, String)>,
     pub(super) description: String,
 }
 
@@ -61,13 +61,13 @@ pub(super) fn grouped(models: Vec<ModelChoice>, current: &str) -> Vec<Row> {
                 .map(|&i| {
                     let variant = &models[i];
                     let (_, effort) = model_variant_label(&variant.id, &variant.label);
-                    (effort.unwrap_or_default().to_owned(), variant.id == current)
+                    (effort.expect("grouped Cursor effort"), variant.id.clone())
                 })
                 .collect();
             Row {
                 id: model.id.clone(),
                 label: label.to_owned(),
-                effort: effort.filter(|_| !consolidated),
+                effort: effort.filter(|_| !consolidated || model.id == current),
                 variants,
                 description: description(model),
             }
