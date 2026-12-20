@@ -149,6 +149,16 @@ fn resized(step: usize, original: (usize, f64), directory: PathBuf) {
     assert_eq!(title.to_string(), "Counter sandbox verified");
     widget.scrollRectToVisible(widget.bounds());
     assert!(widget.visibleRect().size.height > 0.);
+    for key in ["previous", "next"] {
+        assert!(
+            super::mac::find_control(&window, key).is_none(),
+            "desktop header showed fallback thread navigation: {key}"
+        );
+    }
+    for key in ["details-toggle", "terminal-toggle", "panel-toggle"] {
+        let button = control(&window, key);
+        assert!(button.visibleRect().size.width > 0., "hidden {key}");
+    }
     save_window(&window, &directory.join("inline-widget.png"));
     let name = objc2_app_kit::NSAccessibility::accessibilityLabel(&*widget).expect("widget label");
     assert_eq!(
@@ -274,7 +284,7 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
         "claude-sonnet-4-6".into(),
         |_| panic!("unexpected catalog request"),
         None,
-        services,
+        super::chat::with_tools(services),
         |_| panic!("unexpected submission"),
     )?;
     schedule_driver(true, move || open(0, directory));

@@ -27,17 +27,18 @@ pub fn chat() -> std::io::Result<()> {
             let table = control(&window, "threads")
                 .downcast::<NSTableView>()
                 .expect("threads");
-            let row = table
-                .viewAtColumn_row_makeIfNecessary(0, 0, true)
-                .expect("first thread");
-            let status = row
+            let (_, shelf) = crate::shelves::header(&table, "Working").expect("Working shelf");
+            let status = shelf
                 .subviews()
-                .objectAtIndex(2)
-                .downcast::<NSTextField>()
-                .expect("status label");
-            assert_eq!(status.stringValue().to_string(), "Working");
+                .to_vec()
+                .into_iter()
+                .find_map(|view| view.downcast::<NSTextField>().ok())
+                .expect("Working count");
+            assert_eq!(status.stringValue().to_string(), "Working (1)");
             assert!(
-                status.sizeThatFits(row.frame().size).width <= status.frame().size.width,
+                !status.isHidden()
+                    && status.sizeThatFits(shelf.frame().size).width
+                        <= status.visibleRect().size.width,
                 "working status clipped"
             );
         })
@@ -54,10 +55,7 @@ pub fn chat() -> std::io::Result<()> {
                     .expect("transcript")
                     .string()
                     .to_string();
-                assert!(
-                    text.contains("Hi 🍊") && text.ends_with("local reply"),
-                    "{text}"
-                );
+                assert!(text.starts_with("Hi 🍊\n\nlocal reply\n"), "{text}");
                 // SAFETY: The first send left the composer empty.
                 unsafe {
                     draft(&window).insertText_replacementRange(
