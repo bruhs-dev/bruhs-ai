@@ -1,3 +1,4 @@
+mod syntax;
 use super::Projection;
 use crate::text::Prose;
 use peel::edit::{Display, Header, Indent, Layout, Span};
@@ -115,17 +116,33 @@ pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Pro
         });
     }
     let mut headers = Vec::new();
-    if !map.fences.is_empty() && map.fences.len() <= super::super::code_fence::MAX_INLINE_HEADERS {
-        let background = peel::Rgb::from_hex(fonts.palette.surface[2]);
-        let background = body.foreground.map_or(background, |ink| {
-            let color =
-                |peel::Rgb(r, g, b)| bruhs_models::theme::color::Rgb::from_rgba8([r, g, b, 255]);
-            if color(ink).contrast(color(background)) >= 4.5 {
-                background
-            } else {
-                peel::Rgb::from_hex(color(ink).readable_ink().to_hex())
-            }
-        });
+    if map.fences.is_empty() {
+        return Layout {
+            spans,
+            indents,
+            headers,
+        };
+    }
+    let color = |peel::Rgb(r, g, b)| bruhs_models::theme::color::Rgb::from_rgba8([r, g, b, 255]);
+    let panel = peel::Rgb::from_hex(fonts.palette.surface[2]);
+    let background = body.foreground.map_or(panel, |ink| {
+        if color(ink).contrast(color(panel)) >= 4.5 {
+            panel
+        } else {
+            peel::Rgb::from_hex(color(ink).readable_ink().to_hex())
+        }
+    });
+    let inline = map.fences.len() <= super::super::code_fence::MAX_INLINE_HEADERS;
+    if let Some(layout) = fonts.layout {
+        let mut code = layout.code;
+        if inline && background != panel {
+            code.syntax = code.syntax.map(|ink| {
+                peel::Rgb::from_hex(color(ink).contrasting(color(background), 4.5).to_hex())
+            });
+        }
+        syntax::append(&mut spans, source, &map.fences, body, code);
+    }
+    if inline {
         for fence in map.fences {
             let tag = &source[fence.tag.clone()];
             let label = crate::controls::LanguagePicker::label(tag);
@@ -161,9 +178,9 @@ pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Pro
                 start += line.len();
             }
         }
-        spans.sort_unstable_by_key(|s| s.range.start);
         indents.sort_unstable_by_key(|i| i.start);
     }
+    spans.sort_unstable_by_key(|s| s.range.start);
     Layout {
         spans,
         indents,

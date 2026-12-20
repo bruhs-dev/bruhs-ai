@@ -31,7 +31,7 @@ fn assert_palette(ui: &Session<impl App>, family: ThemeFamily, mode: ThemeMode) 
     else {
         panic!("expected styled composer")
     };
-    assert_eq!(style.text.foreground, Some(Rgb::from_hex(palette.text[1])));
+    assert_eq!(style.text.foreground, Some(Rgb::from_hex(palette.text[0])));
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn saved_colors() -> Value {
             {"bruhs-theme":1, "name":"Night","modes":{"dark":{"canvas":"bad literal"}}},
             {"bruhs-theme":1, "name":"Night","modes":{"dark":{
                 "canvas":"#152235", "surface":"#233653", "accent":"#8bdfff",
-                "accent-fill":"#2456ad","text-body":"#c0deff","sidebar":"#132332",
+                "accent-fill":"#2456ad","text":"#c0deff","text-body":"#a0bedd","sidebar":"#132332",
                 "field":"#253847", "ring":"#5689ac"
             }}},
             {"bruhs-theme":1, "name":"Night","modes":{"dark":{"canvas":"#000000"}}},

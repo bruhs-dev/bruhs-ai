@@ -98,15 +98,17 @@ impl Layout {
     }
 }
 
-fn token_color(kind: TokenKind, syntax: &[Rgb; 6]) -> Rgb {
-    syntax[match kind {
-        TokenKind::Comment => 0,
-        TokenKind::String => 1,
-        TokenKind::Keyword => 2,
-        TokenKind::Constant => 3,
-        TokenKind::Name => 4,
-        TokenKind::Type => 5,
-    }]
+impl CodePanel {
+    pub(crate) fn token_color(&self, kind: TokenKind) -> Rgb {
+        self.syntax[match kind {
+            TokenKind::Comment => 0,
+            TokenKind::String => 1,
+            TokenKind::Keyword => 2,
+            TokenKind::Constant => 3,
+            TokenKind::Name => 4,
+            TokenKind::Type => 5,
+        }]
+    }
 }
 
 impl Prose {
@@ -333,7 +335,7 @@ impl Prose {
                 out.push_styled(
                     &text[start..end],
                     TextStyle {
-                        foreground: Some(token_color(kind, &panel.syntax)),
+                        foreground: Some(panel.token_color(kind)),
                         ..plain
                     },
                 );

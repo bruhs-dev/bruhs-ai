@@ -150,6 +150,93 @@ pub(super) fn check_draft_language(
         undo.undo();
         assert!(editor.string().is_empty());
     }
+    let rust = "🍊\n```rs title=example\nfn greet(name: String) {\n    let count = 42; // café\n    println!(\"Hello 🍎\");\n}\n```";
+    let two = "```py\nprint('🍊')\n```\n```js\nconst count = 42;\n```";
+    let snapshot = |name: &str| {
+        text.scrollRangeToVisible(NSRange::new(0, 0));
+        if let Some(dir) = folder {
+            crate::mac::save_view(&viewport, &dir.join(format!("syntax-{name}.png")));
+        }
+    };
+    let color = |needle: &str| {
+        let value = editor.string().to_string();
+        let offset = value[..value.find(needle).expect("token in draft")]
+            .encode_utf16()
+            .count();
+        // SAFETY: The UTF-16 offset points into the live editor and the key is an AppKit constant.
+        unsafe {
+            editor
+                .textStorage()
+                .expect("draft storage")
+                .attribute_atIndex_effectiveRange(
+                    objc2_app_kit::NSForegroundColorAttributeName,
+                    offset,
+                    std::ptr::null_mut(),
+                )
+                .expect("token color")
+                .downcast::<objc2_app_kit::NSColor>()
+                .expect("foreground color")
+        }
+    };
+    let insert = |value: &str| {
+        assert!(editor.string().is_empty());
+        // SAFETY: The empty editor admits a zero-length insertion at its start.
+        unsafe {
+            editor.insertText_replacementRange(&NSString::from_str(value), NSRange::new(0, 0));
+        }
+        assert_eq!(editor.string().to_string(), value);
+    };
+    insert(rust);
+    undo.undo();
+    assert!(editor.string().is_empty());
+    undo.redo();
+    assert_eq!(editor.string().to_string(), rust);
+    snapshot("rust");
+    let keyword = color("fn ");
+    let body = color("name:");
+    assert_ne!(keyword, body, "draft skipped syntax highlighting");
+    assert_eq!(color("let "), keyword);
+    let number = rust[..rust.find("42").expect("number in fixture")]
+        .encode_utf16()
+        .count();
+    text.setSelectedRange(NSRange::new(number, 2));
+    send_key(window, "x", 7, Mod::empty());
+    assert_eq!(editor.string().to_string(), rust.replace("42", "x"));
+    assert_eq!(color("x;"), body);
+    undo.undo();
+    assert_eq!(editor.string().to_string(), rust);
+    assert_ne!(color("42"), body);
+    let selection = NSRange::new(0, 2);
+    text.setSelectedRange(selection);
+    press(window, "draft-header-0");
+    for (letter, key) in [("t", 17), ("e", 14), ("x", 7), ("t", 17)] {
+        send_key(window, letter, key, Mod::empty());
+    }
+    enter(window);
+    assert_eq!(
+        editor.string().to_string(),
+        rust.replace("```rs", "```text")
+    );
+    assert_eq!(text.selectedRange(), selection);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    text.setSelectedRange(NSRange::new(editor.string().length(), 0));
+    snapshot("plain");
+    for token in ["fn ", "greet", "String", "42", "// café", "Hello"] {
+        assert_eq!(color(token), body, "stale colors on {token}");
+    }
+    undo.undo();
+    assert_eq!(editor.string().to_string(), rust);
+    assert_eq!(color("fn "), keyword);
+    undo.redo();
+    assert_eq!(color("fn "), body);
+    undo.undo();
+    undo.undo();
+    insert(two);
+    snapshot("two");
+    assert_eq!(color("const "), keyword);
+    assert_ne!(color("'🍊'"), body);
+    undo.undo();
+    assert!(editor.string().is_empty());
     undo.removeAllActions();
     println!("AppKit code language search, cancellation, UTF-16 selection and undo passed");
 }

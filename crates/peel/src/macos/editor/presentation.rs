@@ -247,7 +247,7 @@ impl Paint {
             // SAFETY: The attributes cover this editor's complete UTF-16 storage.
             unsafe { storage.setAttributes_range(Some(&body), full) };
         }
-        self.apply_runs(&storage, value, &runs.spans, control.text);
+        self.apply_runs(&storage, value, &runs.spans, control.text, false);
         layout.setUsesFontLeading(height.is_none());
         let base = height.map(|_| paragraph(height, 0., 0.));
         view.setDefaultParagraphStyle(base.as_deref().map(AsRef::as_ref));
@@ -304,7 +304,14 @@ impl Paint {
         self.updating.set(false);
     }
 
-    fn apply_runs(&self, storage: &NSTextStorage, value: &str, spans: &[Span], body: TextStyle) {
+    fn apply_runs(
+        &self,
+        storage: &NSTextStorage,
+        value: &str,
+        spans: &[Span],
+        body: TextStyle,
+        measuring: bool,
+    ) {
         let mut rules = Vec::new();
         let mut last = 0;
         let mut units = 0;
@@ -315,6 +322,13 @@ impl Paint {
             display,
         } in spans.iter().cloned()
         {
+            if measuring
+                && matches!(display, Display::Text)
+                && style.font == body.font
+                && style.size == body.size
+            {
+                continue;
+            }
             let Some(gap) = value.get(last..range.start) else {
                 continue;
             };
@@ -387,7 +401,7 @@ impl Paint {
     ) {
         self.selected.set(selection);
         storage.beginEditing();
-        self.apply_runs(storage, value, &runs.spans, body);
+        self.apply_runs(storage, value, &runs.spans, body, true);
         let mut rows = self.indents.borrow_mut();
         rows.resolve(value, &runs.indents);
         rows.apply(storage, None, width * 0.85);

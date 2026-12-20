@@ -106,7 +106,7 @@ impl Desktop {
             sidebar_selection: color(Role::SidebarSelection, rail).map(Rgb::from_hex),
             fields,
             effort_bars: None,
-            composer: fields.resolve(&palette, mode, draft, palette.text[1], Some(ring)),
+            composer: fields.resolve(&palette, mode, draft, palette.text[0], Some(ring)),
         }
     }
 

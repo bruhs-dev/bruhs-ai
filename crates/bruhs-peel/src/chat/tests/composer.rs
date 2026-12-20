@@ -1137,3 +1137,71 @@ fn composer_language_places_a_control_on_each_fence() {
     );
     assert_eq!(draft(&ui), source);
 }
+
+#[test]
+fn composer_syntax_follows_the_language() {
+    let (mut ui, _) = window();
+    let source = "🍊\n```rs title=example\nfn greet(name: String) {\n    let count = 42; // café\n    println!(\"Hello 🍎\");\n}\n```";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let syntax = crate::appearance::transcript().layout.unwrap().code.syntax;
+    let peel::Control::Editor {
+        style: Some(style),
+        presentation: Some(paint),
+        ..
+    } = &ui.node("draft").unwrap().control
+    else {
+        unreachable!()
+    };
+    let style = style.clone();
+    let paint = *paint;
+    let layout = (paint.render)(source, &style, paint.accent);
+    for (text, index) in [
+        ("fn", 2),
+        ("greet", 4),
+        ("String", 5),
+        ("42", 3),
+        ("// café", 0),
+        ("\"Hello 🍎\"", 1),
+    ] {
+        let start = source.find(text).unwrap();
+        let token = layout
+            .spans
+            .iter()
+            .find(|s| s.range.contains(&start))
+            .expect("draft skipped syntax highlighting");
+        assert_eq!(&source[token.range.clone()], text);
+        assert_eq!(token.style.foreground, Some(syntax[index]));
+    }
+    assert_eq!(
+        style.text.foreground,
+        Some(peel::Rgb::from_hex(
+            crate::appearance::transcript().palette.text[0]
+        )),
+        "composer must use the primary text color"
+    );
+    let mut inverted = style.as_ref().clone();
+    inverted.text.foreground = Some(peel::Rgb(0, 0, 0));
+    let layout = (paint.render)(source, &inverted, paint.accent);
+    let color = |peel::Rgb(r, g, b)| bruhs_models::theme::color::Rgb::from_rgba8([r, g, b, 255]);
+    let background = color(layout.headers[0].background);
+    for span in &layout.spans {
+        if layout.headers[0].body.contains(&span.range.start) {
+            assert!(
+                color(span.style.foreground.unwrap()).contrast(background) >= 4.5,
+                "custom field made code unreadable"
+            );
+        }
+    }
+    let input = Input::EditorHeader(Some("🍊\n".len()), None);
+    assert!(ui.input_with_selection("draft", input, |_| Some((source.into(), 0..4))));
+    assert!(ui.input("language-search", Input::Edit("plaintext".into())));
+    assert!(ui.input("language-search", Input::Activate));
+    let plain = source.replace("```rs", "```text");
+    assert_eq!(draft(&ui), plain);
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(0..4))));
+    let layout = (paint.render)(&plain, &style, paint.accent);
+    assert!(!layout
+        .spans
+        .iter()
+        .any(|s| layout.headers[0].body.contains(&s.range.start)));
+}

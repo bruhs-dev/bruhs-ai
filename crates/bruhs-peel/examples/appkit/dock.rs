@@ -20,13 +20,10 @@ pub fn run(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
     if let Some(dir) = &folder {
         std::fs::create_dir_all(dir)?;
     }
-    let delay = DispatchTime::try_from(std::time::Duration::from_millis(120)).expect("delay");
-    DispatchQueue::main()
-        .after(delay, move || {
-            let ok = std::panic::catch_unwind(|| check(folder.as_deref())).is_ok();
-            std::process::exit(i32::from(!ok));
-        })
-        .expect("schedule dock");
+    super::mac::schedule_driver(folder.is_some(), move || {
+        let ok = std::panic::catch_unwind(|| check(folder.as_deref())).is_ok();
+        std::process::exit(i32::from(!ok));
+    });
     peel::run("Peel checks", 1280, 900, bruhs_peel::sidebar())
 }
 
