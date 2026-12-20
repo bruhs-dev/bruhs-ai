@@ -133,18 +133,18 @@ pub(super) fn red_pdf() -> Vec<u8> {
         &format!("<< /Length {} >>\nstream\n{paint}endstream", paint.len()),
     ] {
         offsets.push(doc.len());
-        writeln!(doc, "{} 0 obj\n{body}\nendobj", offsets.len()).unwrap();
+        writeln!(doc, "{} 0 obj\n{body}\nendobj", offsets.len()).expect("write PDF fixture");
     }
     let xref = doc.len();
     doc.push_str("xref\n0 5\n0000000000 65535 f \n");
     for offset in offsets {
-        writeln!(doc, "{offset:010} 00000 n ").unwrap();
+        writeln!(doc, "{offset:010} 00000 n ").expect("write PDF fixture");
     }
     writeln!(
         doc,
         "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
     )
-    .unwrap();
+    .expect("write PDF fixture");
     doc.into_bytes()
 }
 
@@ -157,10 +157,8 @@ fn pdf(step: usize) {
         return after(step, pdf);
     };
     // SAFETY: This is the main-thread preview belonging to the test window.
-    if player.frame().size.height != 480.
-        || unsafe { player.isLoading() }
-        || !step.is_multiple_of(10)
-    {
+    let loading = unsafe { player.isLoading() };
+    if player.frame().size.height != 480. || loading || !step.is_multiple_of(10) {
         return after(step, pdf);
     }
     player.scrollRectToVisible(player.bounds());

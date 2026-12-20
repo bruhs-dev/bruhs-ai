@@ -41,6 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--media", action="store_true", help="Check inline images, audio, video, PDF, Find and sent and question file previews")
+    mode.add_argument("--credentials", action="store_true", help="Check secure entry, keyboard navigation and long credential reviews")
     mode.add_argument("--branch", action="store_true", help="Check branch menu accessibility, paste routing and pull requests")
     mode.add_argument("--reader", action="store_true", help="Check live Markdown selection, reading position and tail following")
     mode.add_argument("--library", action="store_true", help="Exercise saved Knowledge, People, Meetings, Life and license browsing with synthetic data")
@@ -72,6 +73,9 @@ def main():
         probes = [("--media", "audio resized, video decoded and closed, PDF rendered"),
                   ("--attachments", "AppKit sent and question file previews passed"),
                   ("--question", "AppKit questions, number keys, focused custom answer, stale choice, navigation and draft passed")]
+    if options.credentials:
+        probes = [("--secret", "AppKit credential card passed"),
+                  ("--secret-compact", "AppKit compact credential review passed")]
     if options.branch:
         probes = [("--branch", "AppKit branch chip, switcher, Edit paste routing and # pull requests passed")]
     features = []
@@ -115,7 +119,7 @@ def main():
                 backend = "reference" if option.startswith("--drawn-") else "native"
                 renderer = ["--env", f"PEEL_RENDERER={backend}"]
             args = [str(options.reference.resolve() / option.rsplit("-", 1)[1])] if options.reference else []
-            if options.branch or (options.media and option != "--question"):
+            if options.branch or options.credentials or (options.media and option != "--question"):
                 args = [str(root)]
             captures = options.fields or options.dock
             if isinstance(captures, Path):

@@ -209,8 +209,11 @@ fn main() -> std::io::Result<()> {
                     .expect("state name"),
             );
         }
-        if option == "--secret" {
-            return secret::run(args.next().expect("capture directory").into());
+        if option == "--secret" || option == "--secret-compact" {
+            return secret::run(
+                args.next().expect("capture directory").into(),
+                option == "--secret-compact",
+            );
         }
         if option == "--branch" {
             return branch::run(args.next().expect("capture directory").into());

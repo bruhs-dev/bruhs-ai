@@ -1136,6 +1136,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --approval` | Checks review text and both buttons in each client, then denies the synthetic request in Peel |
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
 | `python3 scripts/peel_appkit.py --reader` | Checks selection, reading position, focus, the working indicator, tool activity and final Markdown. Repeats while following the end. |
+| `python3 scripts/peel_appkit.py --credentials` | Checks secure entry, reveal, Tab order, accessibility grouping and scrolling to the end of long reviews in a 760 × 560 window. Uses a synthetic credential and command. |
 | `python3 scripts/peel_appkit.py --media` | Checks consent, Source and Preview, Find, WAV and MP4 metadata, player resizing, PDF pixels, the sent file viewer, compact question controls and draft focus. All files are synthetic. |
 | `python3 scripts/peel_appkit.py --branch` | Checks the branch switcher’s expanded state, paste routing and pull request suggestions in a synthetic checkout. |
 | `python3 scripts/peel_appkit.py --fields target/field-pairs` | Checks a light input in a dark theme with native and drawn buttons. Captures the composer and Settings search and verifies their text, hints, caret, labels, focus, emoji selection and undo. |

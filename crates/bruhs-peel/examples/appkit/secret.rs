@@ -54,8 +54,16 @@ fn request() -> SecretRequest {
     }
 }
 
-fn secret() -> Event {
-    Event::Secret(Secret::new(request(), |decision| {
+fn secret(compact: bool) -> Event {
+    let mut request = request();
+    if compact {
+        request.operation.reason = "Review the deployment. ".repeat(10_000) + "Final reason.";
+        request
+            .operation
+            .command
+            .push("x".repeat(12_000) + "FinalCommand");
+    }
+    Event::Secret(Secret::new(request, |decision| {
         let note = match decision {
             SecretDecision::Provide { value, save } => {
                 format!("provide {} {save}", value == CANARY)
@@ -132,6 +140,21 @@ fn focused(window: &NSWindow) -> Option<String> {
     None
 }
 
+fn contains_field(item: &AnyObject, field: &AnyObject, cell: &AnyObject, depth: u8) -> bool {
+    if std::ptr::eq(item, field) || std::ptr::eq(item, cell) {
+        return true;
+    }
+    depth > 0
+        && item
+            .downcast_ref::<NSView>()
+            .and_then(|v| v.accessibilityChildren())
+            .is_some_and(|children| {
+                children
+                    .iter()
+                    .any(|child| contains_field(&child, field, cell, depth - 1))
+            })
+}
+
 fn grouped(window: &NSWindow, field: &NSTextField) {
     let group = control(window, "secret-card");
     assert_eq!(
@@ -148,7 +171,7 @@ fn grouped(window: &NSWindow, field: &NSTextField) {
     assert!(
         members
             .iter()
-            .any(|member| std::ptr::eq(&*member, field) || std::ptr::eq(&*member, cell)),
+            .any(|member| contains_field(&member, field, cell, 3)),
         "the credential field is a member of the card group"
     );
     for member in members.iter() {
@@ -169,6 +192,52 @@ fn shown_value(field: &NSTextField) -> String {
             value.downcast_ref::<NSString>().map(ToString::to_string)
         })
         .unwrap_or_default()
+}
+
+fn long_card(directory: PathBuf) {
+    let window = test_window();
+    let field = field(&window);
+    grouped(&window, &field);
+    let outer = field
+        .enclosingScrollView()
+        .expect("scrollable credential card");
+    let height = window.contentView().expect("content").bounds().size.height;
+    assert!(outer.frame().size.height <= height * 0.6 + 1.);
+    for (key, end) in [
+        ("secret-reason", "Final reason."),
+        ("secret-operation", "FinalCommand"),
+    ] {
+        let review = control(&window, key)
+            .downcast::<NSTextView>()
+            .expect("selectable review");
+        let scroll = review.enclosingScrollView().expect("review scroll");
+        scroll.scrollRectToVisible(scroll.bounds());
+        let text = review.string().to_string();
+        assert!(text.contains(end), "truncated {key}");
+        let last = text.encode_utf16().count();
+        review.scrollRangeToVisible(NSRange::new(last - 1, 1));
+        assert!(
+            scroll.documentVisibleRect().origin.y > 0.,
+            "cannot reach end of {key}"
+        );
+    }
+    let decline = control(&window, "secret-decline");
+    decline.scrollRectToVisible(decline.bounds());
+    assert!(decline.visibleRect().size.height >= decline.bounds().size.height - 1.);
+    assert!(window.makeFirstResponder(Some(&decline)));
+    assert_eq!(focused(&window).as_deref(), Some("secret-decline"));
+    save_window(&window, &directory.join("compact-credential.png"));
+    press(&window, "secret-decline");
+    wait(
+        0,
+        closed,
+        |_| {
+            assert_eq!(*DECISIONS.lock().expect("decisions"), ["decline"]);
+            println!("AppKit compact credential review passed");
+            std::process::exit(0);
+        },
+        directory,
+    );
 }
 
 fn card(directory: PathBuf) {
@@ -325,10 +394,10 @@ fn answered(_: PathBuf) {
 /// `directory`, check its native secure field and Tab order, show and hide
 /// the typed value (capturing `turn-secret-shown.png`), then answer with
 /// Return.
-pub fn run(directory: PathBuf) -> std::io::Result<()> {
+pub fn run(directory: PathBuf, compact: bool) -> std::io::Result<()> {
     let mut once = Some(vec![
         Event::Text("I need the deploy token to publish.".into()),
-        secret(),
+        secret(compact),
     ]);
     let model = desktop("Fixture".into(), "claude/fixture".into(), move |_| {
         Box::new(Script(once.take().unwrap_or_default().into_iter()))
@@ -347,11 +416,12 @@ pub fn run(directory: PathBuf) -> std::io::Result<()> {
                 );
             }
             enter(&window);
-            wait(0, shown, card, directory);
+            wait(0, shown, if compact { long_card } else { card }, directory);
         });
         if result.is_err() {
             std::process::exit(1);
         }
     });
-    peel::run("Peel checks", 1280, 900, model)
+    let (width, height) = if compact { (760, 560) } else { (1280, 900) };
+    peel::run("Peel checks", width, height, model)
 }
