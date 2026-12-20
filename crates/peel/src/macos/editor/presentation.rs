@@ -267,6 +267,19 @@ impl Paint {
             rows.apply(&storage, height, limit);
         }
         drop(rows);
+        if let Some(line) = height {
+            for (_, at, _) in super::headers::ranges(value, &runs.headers) {
+                let double = paragraph(Some(line * 2.), 0., 0.);
+                // SAFETY: The validated header starts on a code unit in the editor storage.
+                unsafe {
+                    storage.addAttribute_value_range(
+                        NSParagraphStyleAttributeName,
+                        &double,
+                        NSRange::new(at, 1),
+                    )
+                };
+            }
+        }
 
         self.baseline.set(height.map(|line| {
             let font = style::font(control.text);
@@ -284,6 +297,10 @@ impl Paint {
             // SAFETY: The attributes contain AppKit keys and values from the editor's plain body style.
             unsafe { view.setTypingAttributes(&body) };
         }
+        delegate
+            .ivars()
+            .headers
+            .sync(delegate, value, &runs.headers);
         self.updating.set(false);
     }
 

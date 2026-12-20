@@ -159,6 +159,7 @@ fn editor_glyph_click_keeps_selection_across_an_emoji_and_a_line_break() {
             presentation: None,
             command: None,
             change_at: None,
+            header: None,
             caret_guard: None,
             arrows: None,
             submit: None,

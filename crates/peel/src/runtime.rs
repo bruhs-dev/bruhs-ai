@@ -305,6 +305,8 @@ pub enum Input {
     DocumentKey(DocumentKey),
     Widget(u64, String),
     Edit(String),
+    /// Header start and optional anchor [x, y, width, height] in window points.
+    EditorHeader(Option<usize>, Option<[i32; 4]>),
     #[cfg(all(feature = "native", target_os = "macos"))]
     #[doc(hidden)]
     EditorReflow,

@@ -35,9 +35,48 @@ pub(super) fn check_draft_language(
     assert!(editor.string().is_empty());
     undo.redo();
     assert_eq!(editor.string().to_string(), SOURCE);
+    let viewport = editor.enclosingScrollView().expect("scrollable draft");
+    text.scrollRangeToVisible(NSRange::new(0, 0));
+    if let Some(dir) = folder {
+        crate::mac::save_view(&viewport, &dir.join("two.png"));
+    }
+    assert!(
+        find_control(window, "draft-header-0").is_some(),
+        "missing first code block header"
+    );
+    assert!(
+        find_control(window, "draft-header-1").is_some(),
+        "missing second code block header"
+    );
+    assert!(find_control(window, "draft-language").is_none());
+    let first = control(window, "draft-header-0");
+    let second = control(window, "draft-header-1");
+    use objc2_app_kit::NSAccessibility;
+    assert_eq!(
+        first
+            .accessibilityLabel()
+            .expect("named language control")
+            .to_string(),
+        "Code language: Python"
+    );
+    assert_eq!(
+        second
+            .accessibilityLabel()
+            .expect("named language control")
+            .to_string(),
+        "Code language: JavaScript"
+    );
+    assert_eq!(second.frame().origin.y - first.frame().origin.y, 100.);
+    assert_eq!(viewport.frame().size.height, 214.);
+    assert!(editor.bounds().size.height > viewport.frame().size.height);
+    // SAFETY: The draft and both buttons are mounted in this window.
+    unsafe {
+        assert_eq!(editor.nextKeyView().as_deref(), Some(&*first));
+        assert_eq!(first.nextKeyView().as_deref(), Some(&*second));
+    }
     text.setSelectedRange(selected(SOURCE));
     let open = || {
-        press(window, "draft-language");
+        press(window, "draft-header-1");
         let field = control(window, "language-search")
             .downcast::<NSTextField>()
             .expect("language filter");
@@ -60,6 +99,14 @@ pub(super) fn check_draft_language(
         assert_eq!(editor.string().to_string(), value);
         assert_eq!(text.selectedRange(), selected(value));
     };
+    press(window, "draft-header-0");
+    send_key(window, "r", 15, Mod::empty());
+    send_key(window, "s", 1, Mod::empty());
+    enter(window);
+    check(&SOURCE.replace("```py", "```rust"));
+    undo.undo();
+    assert_eq!(editor.string().to_string(), SOURCE);
+    text.setSelectedRange(selected(SOURCE));
     capture("composer.png");
     let options = open();
     capture("languages.png");
@@ -85,6 +132,24 @@ pub(super) fn check_draft_language(
     undo.undo();
     assert!(editor.string().is_empty());
     assert!(find_control(window, "draft-language").is_none());
+    assert!(find_control(window, "draft-header-0").is_none());
+    for (name, value) in [
+        ("one", "```rs\nfn main() {}\n```"),
+        ("plain", "~~~\nhello\n~~~"),
+    ] {
+        // SAFETY: The editor is empty at the start of each fixture.
+        unsafe {
+            editor.insertText_replacementRange(&NSString::from_str(value), NSRange::new(0, 0));
+        }
+        assert_eq!(viewport.frame().size.height, 94.);
+        assert!(editor.bounds().size.height <= 94.5);
+        if let Some(dir) = folder {
+            crate::mac::save_view(&viewport, &dir.join(format!("{name}.png")));
+        }
+        assert_eq!(editor.string().to_string(), value);
+        undo.undo();
+        assert!(editor.string().is_empty());
+    }
     undo.removeAllActions();
     println!("AppKit code language search, cancellation, UTF-16 selection and undo passed");
 }

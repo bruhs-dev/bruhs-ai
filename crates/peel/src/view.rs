@@ -264,6 +264,7 @@ pub enum Control<A> {
         presentation: Option<crate::edit::Presentation>,
         command: Option<crate::edit::CommandHandler>,
         change_at: Option<EditorChange<A>>,
+        header: Option<crate::edit::HeaderAction<A>>,
         caret_guard: Option<Box<(usize, A)>>,
         arrows: Option<Box<[A; 2]>>,
         submit: Option<A>,

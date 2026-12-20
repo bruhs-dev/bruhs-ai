@@ -24,6 +24,7 @@ use objc2_foundation::{
 };
 use std::cell::Cell;
 
+mod headers;
 mod measure;
 mod presentation;
 
@@ -90,6 +91,18 @@ define_class!(
     struct EditorText;
 
     impl EditorText {
+        #[unsafe(method(drawViewBackgroundInRect:))]
+        fn background(&self, rect: NSRect) {
+            // SAFETY: Forward this NSTextView drawing callback to its superclass.
+            unsafe { let _: () = msg_send![super(self), drawViewBackgroundInRect: rect]; }
+            if let Some(delegate) = self.delegate() {
+                let object: &objc2::runtime::AnyObject = (*delegate).as_ref();
+                if let Some(editor) = object.downcast_ref::<Delegate>() {
+                    editor.ivars().headers.draw();
+                }
+            }
+        }
+
         #[unsafe(method(textContainerOrigin))]
         fn origin(&self) -> NSPoint {
             // SAFETY: Invoke the superclass implementation of the same NSTextView getter.
@@ -107,6 +120,7 @@ define_class!(
 
 struct State {
     offset: Cell<f64>,
+    headers: headers::Headers,
     paint: Retained<presentation::LayoutDelegate>,
     key: Key,
     command: Cell<Option<CommandHandler>>,
@@ -125,6 +139,11 @@ define_class!(
     // SAFETY: NSObject implements NSObjectProtocol.
     unsafe impl NSObjectProtocol for Delegate {}
     impl Delegate {
+        #[unsafe(method(peelEditorHeader:))]
+        fn header(&self, sender: &headers::Button) {
+            self.ivars().headers.press(self, sender);
+        }
+
         #[unsafe(method(peelHistoryChanged:))]
         fn history_changed(&self, _: &NSNotification) {
             self.commit_text();
@@ -146,6 +165,7 @@ define_class!(
         fn selected(&self, _: &NSNotification) {
             let state = self.ivars();
             if state.paint.ivars().selection(&state.view) {
+                state.headers.invalidate();
                 send(Event::Input(state.key, Input::EditorReflow));
             }
         }
@@ -371,6 +391,7 @@ impl Editor {
             .expect("AppKit scrollable text view");
         let this = Delegate::alloc(mtm).set_ivars(State {
             offset: Cell::new(0.),
+            headers: Default::default(),
             paint: presentation::LayoutDelegate::new(),
             key,
             command: Cell::new(None),
@@ -514,6 +535,10 @@ impl Editor {
         self.view.breakUndoCoalescing();
     }
 
+    pub fn link_header_keys(&self) {
+        self.delegate.ivars().headers.link_keys(&self.view);
+    }
+
     pub fn pass_file_drops(&self, pass: bool) {
         let passed = self.passes_drops.replace(pass);
         if pass {
@@ -554,6 +579,7 @@ impl Editor {
             style,
             changed,
         );
+        self.delegate.ivars().headers.layout(&self.view);
         self.hint.setStringValue(name);
         self.hint
             .setHidden(self.view.string().length() != 0 || self.view.hasMarkedText());

@@ -80,6 +80,11 @@ fn measure(
     manager.addTextContainer(&container);
     storage.addLayoutManager(&manager);
     let glyphs = manager.glyphRangeForTextContainer(&container);
+    let mut headers = rich
+        .into_iter()
+        .flat_map(|(runs, _)| super::headers::ranges(text, &runs.headers))
+        .map(|(_, start, _)| start)
+        .peekable();
     let mut at = glyphs.location;
     let mut lines = 0;
     while at < glyphs.location + glyphs.length && lines < limit {
@@ -92,6 +97,13 @@ fn measure(
         }
         at = next;
         lines += 1;
+        if headers
+            .peek()
+            .is_some_and(|start| *start <= manager.characterIndexForGlyphAtIndex(next - 1))
+        {
+            headers.next();
+            lines = (lines + 1).min(limit);
+        }
     }
     if lines < limit && manager.extraLineFragmentTextContainer().is_some() {
         lines += 1;

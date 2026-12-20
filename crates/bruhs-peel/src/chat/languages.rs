@@ -3,7 +3,7 @@ use crate::appearance;
 use bruhs_models::logic::menu::{menu_origin, MenuRect};
 use bruhs_ui::{
     controls::{ButtonStyle, LanguagePicker},
-    input::code_fence::{blocks, Fence},
+    input::code_fence::{blocks, Fence, MAX_INLINE_HEADERS},
     tokens,
 };
 use peel::{
@@ -38,11 +38,15 @@ enum Page {
 
 #[derive(Clone)]
 pub(crate) enum Event {
-    Open(Option<Range<usize>>),
+    Open(Option<usize>, Option<Range<usize>>),
     Block(u64),
     Search(String),
     Choose(u64),
     Close,
+}
+
+pub(crate) fn header(start: Option<usize>, selection: Range<usize>) -> Action {
+    action(Event::Open(start, Some(selection)))
 }
 
 fn action(event: Event) -> Action {
@@ -93,7 +97,20 @@ impl State {
     }
 
     pub(crate) fn trigger(&self, text: &str) -> Option<View<Action>> {
+        if cfg!(target_os = "macos")
+            && text
+                .matches("```")
+                .chain(text.matches("~~~"))
+                .nth(MAX_INLINE_HEADERS)
+                .is_none()
+        {
+            self.index.borrow_mut().take();
+            return None;
+        }
         let index = self.index(text)?;
+        if cfg!(target_os = "macos") && index.fences.len() <= MAX_INLINE_HEADERS {
+            return None;
+        }
         let label = match index.fences.as_slice() {
             [one] => index.label(one),
             many => format!("{} blocks", many.len()),
@@ -105,11 +122,11 @@ impl State {
             .button(
                 "draft-language",
                 &title,
-                action(Event::Open(None)),
+                action(Event::Open(None, None)),
                 ButtonStyle::Outline,
                 appearance::composer().fill,
             )
-            .on_editor_selection("draft", |range| action(Event::Open(Some(range))))
+            .on_editor_selection("draft", |range| header(None, range))
             .width(width)
             .fill_height();
         Some(
@@ -119,7 +136,13 @@ impl State {
         )
     }
 
-    fn open(&mut self, thread: &Thread, selection: Option<Range<usize>>, cx: &mut Context<Action>) {
+    fn open(
+        &mut self,
+        thread: &Thread,
+        start: Option<usize>,
+        selection: Option<Range<usize>>,
+        cx: &mut Context<Action>,
+    ) {
         let Some(index) = self.index(&thread.draft) else {
             return;
         };
@@ -128,7 +151,18 @@ impl State {
         if thread.draft.get(selection.clone()).is_none() {
             return;
         }
-        let page = if let Some(position) = index.block_at(&selection) {
+        let target = if let Some(start) = start {
+            let Ok(position) = index
+                .fences
+                .binary_search_by_key(&start, |f| f.header.start)
+            else {
+                return;
+            };
+            Some(position)
+        } else {
+            index.block_at(&selection)
+        };
+        let page = if let Some(position) = target {
             cx.focus("language-search");
             index.page(position)
         } else {
@@ -173,10 +207,10 @@ impl Sidebar {
 
     pub(crate) fn language_event(&mut self, event: Event, cx: &mut Context<Action>) {
         self.reconcile_language();
-        if let Event::Open(selection) = event {
+        if let Event::Open(start, selection) = event {
             self.close_mentions(cx);
             self.languages
-                .open(&self.threads[&self.current], selection, cx);
+                .open(&self.threads[&self.current], start, selection, cx);
             return;
         }
         let Some(menu) = &mut self.languages.menu else {

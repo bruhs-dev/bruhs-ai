@@ -855,6 +855,11 @@ impl<M: App> Host<M> {
                 v.setNextKeyView(Some(keys[(i + 1) % keys.len()]));
             }
         }
+        for mounted in self.mounted.values() {
+            if let Widget::Editor(editor) = &mounted.widget {
+                editor.link_header_keys();
+            }
+        }
         let request = self.ui.take_editor_selection();
         let focus = request.as_ref().map(|(key, _)| *key).or_else(|| {
             if !initial {

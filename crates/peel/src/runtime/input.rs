@@ -221,6 +221,29 @@ impl<M: App> Session<M> {
         match (&node.control, event) {
             (
                 Control::Editor {
+                    header: Some(action),
+                    presentation: Some(_),
+                    value,
+                    ..
+                },
+                Input::EditorHeader(start, bounds),
+            ) => {
+                if start.is_some_and(|at| !value.is_char_boundary(at)) {
+                    return false;
+                }
+                let Some(selection) = self.editor_range(node.key, read) else {
+                    return false;
+                };
+                let anchor = bounds.map(|[x, y, w, h]| Rect {
+                    x: x.into(),
+                    y: y.into(),
+                    width: w.into(),
+                    height: h.into(),
+                });
+                self.dispatch_button(anchor, action(start, selection));
+            }
+            (
+                Control::Editor {
                     value,
                     change_at: Some(binding),
                     ..

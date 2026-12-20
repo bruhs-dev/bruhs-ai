@@ -1051,7 +1051,16 @@ fn composer_language_survives_close_and_recovery_without_persisting_search() {
     assert!(ui.input("draft", Input::Edit(original.into())));
     step(&mut ui);
     step(&mut ui);
-    assert!(ui.input("draft-language", Input::Activate));
+    if cfg!(target_os = "macos") {
+        assert!(
+            ui.input_with_selection("draft", Input::EditorHeader(Some(0), None), |_| Some((
+                original.into(),
+                0..0
+            )))
+        );
+    } else {
+        assert!(ui.input("draft-language", Input::Activate));
+    }
     assert!(ui.input("language-search", Input::Edit("rs".into())));
     assert!(ui.take_requests().is_empty());
     assert!(ui.input("language-search", Input::Activate));

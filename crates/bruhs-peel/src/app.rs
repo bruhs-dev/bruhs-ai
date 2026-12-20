@@ -422,11 +422,15 @@ impl App for Sidebar {
             line_height: Some(f64::from(tokens::CHAT_COMPOSER_LINE_HEIGHT)),
             ..ControlStyle::default()
         });
+        let rich = |view: View<Action>| {
+            view.editor_presentation(appearance::draft_presentation())
+                .on_editor_header(chat::languages::header)
+        };
         let input = if let Some(live) = &self.live {
             let input = if live.formatting.plain {
                 input
             } else {
-                input.editor_presentation(appearance::draft_presentation())
+                rich(input)
             };
             let modifier = live.send_shortcut.requires_modifier(&current.draft);
             let input = match (live.formatting.plain, modifier) {
@@ -443,9 +447,7 @@ impl App for Sidebar {
             };
             self.mention_input(self.slash_input(input))
         } else {
-            input
-                .editor_presentation(appearance::draft_presentation())
-                .on_command(markdown_edit)
+            rich(input).on_command(markdown_edit)
         };
         let pane_width = self.pane_width(bounds);
         let desktop_min = if cfg!(target_os = "macos") && self.live.is_some() {

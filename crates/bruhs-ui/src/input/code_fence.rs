@@ -13,6 +13,9 @@ pub struct Fence {
     pub closing: Range<usize>,
 }
 
+/// Larger drafts keep the single block chooser to bound native controls.
+pub const MAX_INLINE_HEADERS: usize = 64;
+
 /// Discover fenced code blocks without laying out the full Markdown projection.
 pub fn blocks(source: &str) -> impl Iterator<Item = Fence> + '_ {
     use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};

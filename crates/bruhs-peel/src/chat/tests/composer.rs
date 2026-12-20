@@ -1124,3 +1124,16 @@ fn composer_auto_grow_plain_mode_counts_literal_markers() {
     assert_eq!(ui.node("draft").unwrap().bounds.height, initial + 20.);
     assert_eq!(draft(&ui), source);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_language_places_a_control_on_each_fence() {
+    let (mut ui, _) = window();
+    let source = "🍎\n```py\npass\n```\n\n~~~js title=demo\nlet fruit = \"🍊 café\";\n~~~\nDone";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    assert!(
+        ui.node("draft-language").is_none(),
+        "language picker still takes a separate composer row"
+    );
+    assert_eq!(draft(&ui), source);
+}

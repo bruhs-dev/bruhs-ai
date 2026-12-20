@@ -62,11 +62,27 @@ pub struct Indent {
     pub continuation: f64,
 }
 
+/// A two-line button row embedded in the editor, followed by its styled body.
+/// The source remains editable and offsets are UTF-8 bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Header {
+    pub start: usize,
+    pub body: Range<usize>,
+    pub label: String,
+    pub badge: String,
+    pub accessible: String,
+    pub background: crate::Rgb,
+    pub text: crate::TextStyle,
+}
+
+pub type HeaderAction<A> = fn(Option<usize>, Range<usize>) -> A;
+
 /// Presentation of an editable source string. Both lists are in source order.
 #[derive(Default)]
 pub struct Layout {
     pub spans: Vec<Span>,
     pub indents: Vec<Indent>,
+    pub headers: Vec<Header>,
 }
 
 /// Paint spans derived from the current source. The host caches these across

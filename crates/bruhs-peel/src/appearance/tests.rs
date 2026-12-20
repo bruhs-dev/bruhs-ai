@@ -324,6 +324,20 @@ fn custom_theme_composer_actions_stay_legible_on_a_light_field_in_dark_mode() {
     }));
     assert!(ui.input("draft", Input::Edit("```sh\npwd\n```".into())));
     for key in ["stash", "model", "effort", "draft-language"] {
+        if key == "draft-language" && cfg!(target_os = "macos") {
+            let Control::Editor {
+                style: Some(style),
+                presentation: Some(paint),
+                value,
+                ..
+            } = &ui.node("draft").unwrap().control
+            else {
+                unreachable!()
+            };
+            let layout = (paint.render)(value, style, paint.accent);
+            assert_eq!(layout.headers[0].text.foreground, Some(Rgb::from_hex(0)));
+            continue;
+        }
         let Control::Button {
             style: Some(style), ..
         } = &ui.node(key).unwrap().control

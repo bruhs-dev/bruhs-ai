@@ -248,6 +248,7 @@ pub fn editor<A>(
             presentation: None,
             command: None,
             change_at: None,
+            header: None,
             caret_guard: None,
             arrows: None,
             submit: None,

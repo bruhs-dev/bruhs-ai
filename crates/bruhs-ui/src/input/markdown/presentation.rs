@@ -1,17 +1,16 @@
 use super::Projection;
 use crate::text::Prose;
-use peel::edit::{Display, Indent, Layout, Span};
+use peel::edit::{Display, Header, Indent, Layout, Span};
 use peel::TextStyle;
 
 /// Build editable runs from the same projection used by the drawn composer.
-/// The source host keeps literal fences until it can mount per-block headers.
 pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Prose) -> Layout {
     if !source.contains(['[', '*', '_', '~', '`', '-', '+', '>', '#', '.', ')']) {
         return Layout::default();
     }
     let map = Projection::new(source, None);
     let digit = f32::from(body.size) * 0.62;
-    let indents = map
+    let mut indents: Vec<_> = map
         .list_lines
         .iter()
         .map(|line| {
@@ -115,5 +114,59 @@ pub fn editor_spans(source: &str, body: TextStyle, accent: TextStyle, fonts: Pro
             display,
         });
     }
-    Layout { spans, indents }
+    let mut headers = Vec::new();
+    if !map.fences.is_empty() && map.fences.len() <= super::super::code_fence::MAX_INLINE_HEADERS {
+        let background = peel::Rgb::from_hex(fonts.palette.surface[2]);
+        let background = body.foreground.map_or(background, |ink| {
+            let color =
+                |peel::Rgb(r, g, b)| bruhs_models::theme::color::Rgb::from_rgba8([r, g, b, 255]);
+            if color(ink).contrast(color(background)) >= 4.5 {
+                background
+            } else {
+                peel::Rgb::from_hex(color(ink).readable_ink().to_hex())
+            }
+        });
+        for fence in map.fences {
+            let tag = &source[fence.tag.clone()];
+            let label = crate::controls::LanguagePicker::label(tag);
+            let badge = super::super::language::language(tag).map_or("?", |lang| lang.tag);
+            headers.push(Header {
+                start: fence.header.start,
+                body: fence.body.clone(),
+                accessible: format!("Code language: {label}"),
+                label,
+                badge: badge.into(),
+                background,
+                text: body,
+            });
+            for range in [fence.header, fence.closing] {
+                let length = source[range.clone()].trim_end_matches(['\r', '\n']).len();
+                if length != 0 {
+                    spans.push(Span {
+                        range: range.start..range.start + length,
+                        style: body,
+                        display: Display::Hidden,
+                    });
+                }
+            }
+            let mut start = fence.body.start;
+            for line in source[fence.body].split_inclusive('\n') {
+                let inset = f64::from(digit * 2.);
+                indents.push(Indent {
+                    start,
+                    body: start,
+                    first_line: inset,
+                    continuation: inset,
+                });
+                start += line.len();
+            }
+        }
+        spans.sort_unstable_by_key(|s| s.range.start);
+        indents.sort_unstable_by_key(|i| i.start);
+    }
+    Layout {
+        spans,
+        indents,
+        headers,
+    }
 }

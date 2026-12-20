@@ -32,6 +32,16 @@ impl<A> View<A> {
         self
     }
 
+    /// Activate a displayed header by source position, or use the current
+    /// selection when invoked from the keyboard without a specific header.
+    pub fn on_editor_header(mut self, action: crate::edit::HeaderAction<A>) -> Self {
+        let Kind::Leaf(_, Control::Editor { header, .. }) = &mut self.kind else {
+            panic!("on_editor_header requires an editor")
+        };
+        *header = Some(action);
+        self
+    }
+
     /// Handle structural edits in UTF-8. Return None to keep native behavior.
     pub fn on_command(mut self, handler: crate::edit::CommandHandler) -> Self {
         let Kind::Leaf(_, Control::Editor { command, .. }) = &mut self.kind else {

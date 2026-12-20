@@ -6,14 +6,21 @@ fn editor() -> (Session<Sidebar>, Log) {
     (Session::new(app, 1120., 720.), log)
 }
 
+fn language_action() -> (&'static str, Input) {
+    if cfg!(target_os = "macos") {
+        ("draft", Input::EditorHeader(None, None))
+    } else {
+        ("draft-language", Input::Activate)
+    }
+}
+
 fn open(ui: &mut Session<Sidebar>, selection: std::ops::Range<usize>) {
     let source = draft(ui).to_owned();
-    assert!(
-        ui.input_with_selection("draft-language", Input::Activate, |key| {
-            assert_eq!(key, "draft");
-            Some((source, selection))
-        })
-    );
+    let (target, event) = language_action();
+    assert!(ui.input_with_selection(target, event, |key| {
+        assert_eq!(key, "draft");
+        Some((source, selection))
+    }));
 }
 
 #[test]
@@ -120,7 +127,8 @@ fn composer_language_rejects_composition_stale_selection_and_late_results() {
         Some(("old".to_string(), 0..0)),
         Some((source.to_owned(), 1..2)),
     ] {
-        assert!(!ui.input_with_selection("draft-language", Input::Activate, |_| old));
+        let (target, event) = language_action();
+        assert!(!ui.input_with_selection(target, event, |_| old));
         assert!(ui.dialog_bounds().is_none());
     }
     open(&mut ui, 0..0);
@@ -455,10 +463,68 @@ fn rich_composer_wraps_list_bodies_at_the_shared_gutter() {
     assert!((line("  - [ ]").continuation - 68.4).abs() < 0.01);
     assert_eq!(line("9.").continuation, line("10.").continuation);
     assert!(line("9.").first_line > line("10.").first_line);
-    assert_eq!(layout.indents.len(), 5);
+    assert_eq!(layout.headers.len(), 1);
+    let body = &layout.headers[0].body;
+    assert_eq!(&source[body.clone()], "- example\n");
+    let code = line("- example");
+    assert_eq!(code.start, body.start);
+    assert_eq!(code.body, code.start, "code must not acquire a bullet");
+    assert_eq!(code.first_line, code.continuation);
+    assert!((code.first_line - 2. * 0.62 * 14.).abs() < 0.01);
+    assert_eq!(
+        layout
+            .indents
+            .iter()
+            .filter(|i| !body.contains(&i.start))
+            .count(),
+        5
+    );
+    assert_eq!(layout.indents.len(), 6);
     assert_eq!(
         (paint.render)("1. Item", style, paint.accent).indents.len(),
         1
     );
     assert_eq!(draft(&ui), source);
+}
+
+#[test]
+fn composer_language_header_targets_its_block_with_the_selection_elsewhere() {
+    let (mut ui, log) = editor();
+    let source = "🍎\n```py\npass\n```\n\n~~~js title=demo\n🍊 café\n~~~\nDone";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let start = source.find("~~~js").unwrap();
+    let input = Input::EditorHeader(Some(start), Some([20, 32, 140, 32]));
+    assert!(ui.input_with_selection("draft", input, |_| Some((source.into(), 0..4))));
+    assert_eq!(ui.take_focus(), Some("language-search"));
+    assert!(ui.input("language-search", Input::Edit("rs".into())));
+    assert!(ui.input("language-search", Input::Activate));
+    assert_eq!(draft(&ui), source.replace("~~~js", "~~~rust"));
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(0..4))));
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn composer_language_headers_preserve_source_and_bound_controls() {
+    let (mut ui, _) = editor();
+    let source = "```py\npass\n```\n\n~~~js title=demo\n🍊 café\n~~~";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let peel::Control::Editor {
+        style: Some(style),
+        presentation: Some(paint),
+        ..
+    } = &ui.node("draft").unwrap().control
+    else {
+        unreachable!()
+    };
+    let layout = (paint.render)(source, style, paint.accent);
+    let labels: Vec<_> = layout
+        .headers
+        .iter()
+        .map(|h| (h.label.as_str(), &source[h.body.clone()]))
+        .collect();
+    assert_eq!(labels, [("Python", "pass\n"), ("JavaScript", "🍊 café\n")]);
+    assert_eq!(draft(&ui), source);
+    let many = "```rs\n42\n```\n".repeat(bruhs_ui::input::code_fence::MAX_INLINE_HEADERS + 1);
+    assert!(ui.input("draft", Input::Edit(many)));
+    assert!(ui.node("draft-language").is_some());
 }
