@@ -68,8 +68,42 @@ pub fn font(style: TextStyle) -> Retained<NSFont> {
 pub(super) fn button_insets(style: Option<&crate::ControlStyle>) -> (u16, u16) {
     let Some(style) = style else { return (0, 0) };
     let padding = style.text_padding.unwrap_or_default().0;
-    let leading = if style.svg.is_some() { padding } else { 0 };
+    let leading = if style.svg.is_some() || style.leading {
+        padding
+    } else {
+        0
+    };
     (leading, padding)
+}
+
+pub(super) fn inset_button_title(
+    button: &objc2_app_kit::NSButton,
+    leading: u16,
+    trailing: u16,
+    ink: Option<&NSColor>,
+) {
+    use objc2::AnyThread;
+    use objc2_app_kit::{
+        NSForegroundColorAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+    };
+    use objc2_foundation::{NSMutableAttributedString, NSRange};
+    let title = NSMutableAttributedString::initWithAttributedString(
+        NSMutableAttributedString::alloc(),
+        &button.attributedTitle(),
+    );
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setFirstLineHeadIndent(f64::from(leading));
+    paragraph.setTailIndent(-f64::from(trailing));
+    paragraph.setLineBreakMode(button.lineBreakMode());
+    let range = NSRange::new(0, title.length());
+    // SAFETY: The attribute values match their AppKit keys and the range covers the copied title.
+    unsafe {
+        title.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, range);
+        if let Some(ink) = ink {
+            title.addAttribute_value_range(NSForegroundColorAttributeName, ink, range);
+        }
+    }
+    button.setAttributedTitle(&title);
 }
 
 pub fn template(bytes: &'static [u8]) -> Option<Retained<objc2_app_kit::NSImage>> {

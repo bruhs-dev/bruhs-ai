@@ -634,7 +634,17 @@ impl Mounted {
                     .or_else(|| image.as_ref().and_then(|_| theme?.secondary.foreground))
                     .map(style::color);
                 widget.setContentTintColor(tint.as_deref());
-                if let Some((bytes, size)) = hints.as_ref().and_then(|s| s.accessory) {
+                let accessory = hints.as_ref().and_then(|s| s.accessory);
+                if leading > 0 && image.is_none() && hints.as_ref().is_some_and(|s| s.leading) {
+                    let reserved = accessory.map_or(0, |(_, size)| size.saturating_add(4));
+                    style::inset_button_title(
+                        widget,
+                        leading,
+                        trailing.saturating_add(reserved),
+                        tint.as_deref(),
+                    );
+                }
+                if let Some((bytes, size)) = accessory {
                     let accessory=self.accessory.get_or_insert_with(||{
                         // SAFETY: Accessory inherits the designated NSImageView initializer.
                         let icon:Retained<Accessory>=unsafe{
