@@ -1,5 +1,7 @@
 mod groups;
 mod list;
+#[cfg(test)]
+mod tests;
 
 use super::{send, style, Event};
 use crate::{edit, Control, Input, Key, Node, Rect, Role, Rows, Scene, Theme};
@@ -95,7 +97,15 @@ fn key_edit(
         gdk::keys::constants::ISO_Left_Tab => edit::Command::ShiftTab,
         _ => return false,
     };
-    let (source, range) = selection(buffer);
+    apply_edit(buffer, handler, command, selection(buffer))
+}
+
+fn apply_edit(
+    buffer: &gtk::TextBuffer,
+    handler: edit::CommandHandler,
+    command: edit::Command,
+    (source, range): (String, std::ops::Range<usize>),
+) -> bool {
     let Some((edit, next)) = edit::resolve_command(handler, &source, range, command) else {
         return false;
     };
@@ -116,6 +126,7 @@ fn key_edit(
 }
 
 struct Editor {
+    preedit: Rc<Cell<bool>>,
     id: u64,
     suspended_selection: Cell<Option<(i32, i32)>>,
     command: Rc<Cell<Option<edit::CommandHandler>>>,
@@ -136,6 +147,52 @@ impl Editor {
             if send(Event::EditorPaste) {
                 view.stop_signal_emission_by_name("paste-clipboard");
             }
+        });
+        let preedit = Rc::new(Cell::new(false));
+        let flag = preedit.clone();
+        view.connect_preedit_changed(move |_, text| flag.set(!text.is_empty()));
+        let marked = preedit.clone();
+        let mouse_handler = command.clone();
+        let replacing = editing.clone();
+        view.connect_button_press_event(move |view, event| {
+            use gdk::ModifierType as Mods;
+            let modifiers = Mods::SHIFT_MASK
+                | Mods::CONTROL_MASK
+                | Mods::MOD1_MASK
+                | Mods::SUPER_MASK
+                | Mods::META_MASK;
+            if event.button() != 1
+                || event.event_type() != gdk::EventType::ButtonPress
+                || event.state().intersects(modifiers)
+                || marked.get()
+                || !view.is_editable()
+                || event.window() != TextViewExt::window(view, gtk::TextWindowType::Text)
+            {
+                return glib::Propagation::Proceed;
+            }
+            let (Some(handler), Some(buffer), Some(iter)) = (
+                mouse_handler.get(),
+                view.buffer(),
+                style::text_hit(view, event.position()),
+            ) else {
+                return glib::Propagation::Proceed;
+            };
+            let state = selection(&buffer);
+            let Some((byte, _)) = state
+                .0
+                .char_indices()
+                .nth(usize::try_from(iter.offset()).expect("character offset"))
+            else {
+                return glib::Propagation::Proceed;
+            };
+            replacing.set(true);
+            let handled = apply_edit(&buffer, handler, edit::Command::Click(byte), state);
+            replacing.set(false);
+            if handled {
+                view.grab_focus();
+                send(Event::Input(key, Input::Edit(contents(&buffer))));
+            }
+            handled.into()
         });
         view.connect_key_press_event(move |view, event| {
             let Some(handler) = handler.get() else {
@@ -158,6 +215,7 @@ impl Editor {
         });
         Self {
             id,
+            preedit,
             command,
             suspended_selection: Cell::new(None),
         }
@@ -419,12 +477,7 @@ impl Mounted {
                 field.connect_preedit_changed(move |_, text| flag.set(!text.is_empty()));
                 Some(active)
             }
-            Widget::Text(view, Some(_), _) => {
-                let active = Rc::new(Cell::new(false));
-                let flag = active.clone();
-                view.connect_preedit_changed(move |_, text| flag.set(!text.is_empty()));
-                Some(active)
-            }
+            Widget::Text(_, Some(editor), _) => Some(editor.preedit.clone()),
             _ => None,
         };
         let mut this = Self {

@@ -1425,22 +1425,13 @@ impl<K: FieldKind> EditorState<K> {
                 .as_ref()
                 .filter(|d| d.map.value == self.core.text)
                 .and_then(|d| d.map.projection.as_ref())
-                .and_then(|p| {
-                    p.tasks
-                        .get(p.tasks.partition_point(|r| r.end < at))
-                        .filter(|r| r.start <= at && at <= r.end)
-                        .cloned()
-                });
-            if let Some(task) =
-                task.filter(|r| self.range_to_bounds(r).is_some_and(|b| b.contains(&point)))
-            {
+                .and_then(|p| p.task_edit(&self.core.text, at, self.core.selection.range()));
+            if let Some(edit) = task.filter(|edit| {
+                self.range_to_bounds(&edit.range)
+                    .is_some_and(|b| b.contains(&point))
+            }) {
                 let selection = self.core.selection;
-                let next = if self.core.text[task.clone()].eq_ignore_ascii_case("[x]") {
-                    "[ ]"
-                } else {
-                    "[x]"
-                };
-                self.core.replace(task, next, EditKind::Other);
+                self.core.replace(edit.range, &edit.text, EditKind::Other);
                 self.core.set_selection(selection);
                 self.after_edit(window, cx);
                 return;

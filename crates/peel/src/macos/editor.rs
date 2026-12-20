@@ -188,6 +188,71 @@ pub(super) fn selection(editor: &NSTextView) -> (String, std::ops::Range<usize>)
     (source, selection)
 }
 
+pub(super) fn click(
+    window: &objc2_app_kit::NSWindow,
+    controls: &std::collections::HashMap<Key, super::Mounted>,
+    event: &NSEvent,
+) -> Option<(Key, Input)> {
+    let modifiers = NSEventModifierFlags::Shift
+        | NSEventModifierFlags::Control
+        | NSEventModifierFlags::Option
+        | NSEventModifierFlags::Command;
+    if !window.isKeyWindow()
+        || event.clickCount() != 1
+        || event.modifierFlags().intersects(modifiers)
+    {
+        return None;
+    }
+    let root = window.contentView()?;
+    let at = event.locationInWindow();
+    // SAFETY: The attached content view and its parent stay alive during this main-thread hit test.
+    let parent = unsafe { root.superview()? };
+    let hit = root.hitTest(parent.convertPoint_fromView(at, None))?;
+    let view = hit.downcast_ref::<NSTextView>()?;
+    if !view.isEditable() || view.hasMarkedText() || view.string().length() == 0 {
+        return None;
+    }
+    let editor = controls
+        .values()
+        .find_map(|control| match &control.widget {
+            super::Widget::Editor(e) if std::ptr::eq(view, &*e.view) => Some(e),
+            _ => None,
+        })?;
+    let state = editor.delegate.ivars();
+    let handler = state.command.get()?;
+    let local = view.convertPoint_fromView(at, None);
+    let origin = view.textContainerOrigin();
+    let point = NSPoint::new(local.x - origin.x, local.y - origin.y);
+    // SAFETY: The live editor owns both layout objects on this main thread.
+    let (layout, container) = unsafe { (view.layoutManager()?, view.textContainer()?) };
+    let glyph = layout.glyphIndexForPoint_inTextContainer(point, &container);
+    if glyph >= layout.numberOfGlyphs() {
+        return None;
+    }
+    let rect = layout.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container);
+    if point.x < rect.origin.x
+        || point.x >= rect.origin.x + rect.size.width
+        || point.y < rect.origin.y
+        || point.y >= rect.origin.y + rect.size.height
+    {
+        return None;
+    }
+    let (source, selected) = selection(view);
+    let byte = edit::from_utf16(&source, layout.characterIndexForGlyphAtIndex(glyph));
+    let (change, next) = edit::resolve_command(handler, &source, selected, Command::Click(byte))?;
+    if !window.makeFirstResponder(Some(view)) {
+        return None;
+    }
+    editor.replace(&change, &next);
+    if view.string().to_string() != next {
+        return None;
+    }
+    let start = edit::to_utf16(&next, change.selection.start);
+    let end = edit::to_utf16(&next, change.selection.end);
+    view.setSelectedRange(NSRange::new(start, end - start));
+    Some((state.key, Input::Edit(next)))
+}
+
 fn apply(editor: &NSTextView, selector: Sel, handler: CommandHandler) -> bool {
     let command = if selector == sel!(insertNewline:) {
         if NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Shift) {

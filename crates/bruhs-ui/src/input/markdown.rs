@@ -74,6 +74,45 @@ struct Boundary {
     delta: i32,
 }
 
+fn task_replacement(
+    source: &str,
+    range: Range<usize>,
+    selection: Range<usize>,
+) -> Option<MarkdownEdit> {
+    source.get(selection.clone())?;
+    let text = match source.get(range.clone())? {
+        "[ ]" => "[x]",
+        "[x]" | "[X]" => "[ ]",
+        _ => return None,
+    };
+    Some(MarkdownEdit {
+        range,
+        text: text.into(),
+        selection,
+    })
+}
+
+/// Toggle only a parsed task marker under the clicked source glyph.
+/// Ordinary clicks skip Markdown parsing and keep native text selection.
+pub fn click_task(source: &str, at: usize, selection: Range<usize>) -> Option<MarkdownEdit> {
+    let start = match source.as_bytes().get(at)? {
+        b'[' => at,
+        b' ' | b'x' | b'X' => at.checked_sub(1)?,
+        b']' => at.checked_sub(2)?,
+        _ => return None,
+    };
+    let edit = task_replacement(source, start..start + 3, selection)?;
+    markdown_events(source)
+        .take_while(|(_, range)| range.start <= start)
+        .any(|(event, range)| matches!(event, Event::TaskListMarker(_)) && range == edit.range)
+        .then_some(edit)
+}
+
+fn markdown_events(source: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    Parser::new_ext(source, options).into_offset_iter()
+}
+
 /// Continue the containing Markdown block when Enter is a line break. Source
 /// offsets from the parser exclude list-like text inside fenced code.
 pub fn block_newline(source: &str, selection: Range<usize>) -> Option<(Range<usize>, String)> {
@@ -206,6 +245,20 @@ fn next_item(source: &str, item: usize) -> Option<(String, usize)> {
 }
 
 impl Projection {
+    /// Toggle a task in an existing layout at a hit-tested insertion offset.
+    pub fn task_edit(
+        &self,
+        source: &str,
+        at: usize,
+        selection: Range<usize>,
+    ) -> Option<MarkdownEdit> {
+        let range = self.tasks.get(self.tasks.partition_point(|r| r.end < at))?;
+        if at < range.start {
+            return None;
+        }
+        task_replacement(source, range.clone(), selection)
+    }
+
     /// Resolve a structural key before the host handles chat shortcuts.
     /// Supply the source used to build this projection and a UTF-8 byte range.
     pub fn structural_edit(
@@ -266,8 +319,7 @@ impl Projection {
             })
         };
         let mut lists = super::list_layout::ListLayout::default();
-        let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-        for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        for (event, range) in markdown_events(source) {
             lists.observe(source, &event, &range);
             let raw = &source[range.clone()];
             let mark = match event {

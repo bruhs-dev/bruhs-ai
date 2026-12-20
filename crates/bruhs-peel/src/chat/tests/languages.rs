@@ -297,3 +297,68 @@ fn rich_composer_preserves_the_shortcut_edited_markdown_in_the_queue() {
     assert!(draft(&ui).is_empty());
     assert_eq!(queued(&ui)[0].1, "*猫* draft");
 }
+
+#[test]
+fn rich_composer_toggles_only_the_clicked_markdown_task_and_keeps_selection() {
+    let (mut ui, log) = editor();
+    let source = "- [X] 🍊\n- [ ] Review\n\n```md\n- [ ] Example\n```\n\nProse [x] tail";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let emoji = source.find('🍊').unwrap();
+    let selected = emoji..emoji + '🍊'.len_utf8();
+    let marker = source.find("[ ]").unwrap();
+    for at in [marker + 1, marker + 2, marker] {
+        assert_eq!(
+            ui.editor_command("draft", selected.clone(), edit::Command::Click(at)),
+            Some(selected.clone()),
+            "clicking the task marker should preserve the draft selection"
+        );
+    }
+    let checked = source.replacen("[ ]", "[x]", 1);
+    assert_eq!(draft(&ui), checked);
+    for at in [
+        0,
+        marker - 1,
+        marker + 3,
+        emoji + 1,
+        source.rfind("[ ]").unwrap(),
+        source.rfind("[x]").unwrap(),
+        source.len(),
+        usize::MAX,
+    ] {
+        assert_eq!(
+            ui.editor_command("draft", selected.clone(), edit::Command::Click(at)),
+            None
+        );
+        assert_eq!(draft(&ui), checked);
+    }
+    assert_eq!(
+        ui.editor_command("draft", 0..0, edit::Command::Click(3)),
+        Some(0..0)
+    );
+    let sent = checked.replacen("[X]", "[ ]", 1);
+    assert_eq!(draft(&ui), sent);
+    assert!(log.borrow().is_empty());
+    assert!(ui.input("draft", Input::Activate));
+    assert_eq!(log.borrow()[0].borrow().request.prompt, sent);
+}
+
+#[test]
+fn rich_composer_plain_mode_leaves_task_clicks_to_text_selection() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    std::fs::write(&path, r#"{"threads":[],"composer_rich_text":false}"#).unwrap();
+    let (app, log) = test_model(None);
+    let mut ui = Session::new(
+        recovery::open_store(app, dir.path(), &path).unwrap(),
+        1280.,
+        740.,
+    );
+    let source = "- [ ] Review";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    assert_eq!(
+        ui.editor_command("draft", 6..6, edit::Command::Click(3)),
+        None
+    );
+    assert_eq!(draft(&ui), source);
+    assert!(log.borrow().is_empty());
+}

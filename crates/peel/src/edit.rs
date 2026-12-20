@@ -40,6 +40,9 @@ pub enum Command {
     ShiftEnter,
     Tab,
     ShiftTab,
+    /// Unmodified primary click on a glyph, at its first UTF-8 byte.
+    /// Returning no edit leaves selection and dragging to the host.
+    Click(usize),
 }
 
 pub type CommandHandler = fn(&str, Range<usize>, Command) -> Option<TextEdit>;
@@ -52,6 +55,9 @@ pub fn resolve_command(
     command: Command,
 ) -> Option<(TextEdit, String)> {
     source.get(selection.clone())?;
+    if let Command::Click(at) = command {
+        source.get(at..)?.chars().next()?;
+    }
     let change = handler(source, selection, command)?;
     source.get(change.range.clone())?;
     let mut next = source.to_owned();

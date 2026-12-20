@@ -145,3 +145,63 @@ fn draggable_row_double_click_edits_without_reopening_or_starting_another_drag()
         "a row without an editor should still open"
     );
 }
+
+#[test]
+fn editor_glyph_click_keeps_selection_across_an_emoji_and_a_line_break() {
+    let mut editor = Mounted::new(
+        HWND_MESSAGE,
+        &Control::Editor {
+            name: "Draft".into(),
+            document_id: 1,
+            value: String::new(),
+            change: |_: String| (),
+            style: None,
+            command: None,
+            change_at: None,
+            caret_guard: None,
+            arrows: None,
+            submit: None,
+        },
+    )
+    .unwrap();
+    editor.command = Some(|source, selection, command| {
+        let at = source.find("[ ]")? + 1;
+        (command == edit::Command::Click(at)).then(|| edit::TextEdit {
+            range: at..at + 1,
+            text: "x".into(),
+            selection,
+        })
+    });
+    let editor = Rc::new(editor);
+    let target = editor.clone();
+    let updates = Rc::new(RefCell::new(Vec::new()));
+    let output = updates.clone();
+    let previous = HANDLER.replace(Some(Rc::new(move |event| {
+        let Event::EditorClick(hwnd, location) = event else {
+            return None;
+        };
+        if hwnd != target.hwnd {
+            return None;
+        }
+        let Input::Edit(text) = target.editor_click(location)? else {
+            return None;
+        };
+        output.borrow_mut().push(text);
+        Some(0)
+    })));
+    let hwnd = editor.hwnd;
+    // SAFETY: The test thread owns the live EDIT. Each message uses the EDIT control's packed coordinates.
+    unsafe {
+        MoveWindow(hwnd, 0, 0, 300, 110, 0);
+        SetWindowTextW(hwnd, w!("- [x] 🍊\r\n- [ ] Review"));
+        SendMessageW(hwnd, EM_SETSEL, 6, 8);
+        let point = coordinates(SendMessageW(hwnd, EM_POSFROMCHAR, 13, 0));
+        let location = isize::try_from(((point.y + 3) << 16) | (point.x + 1)).unwrap();
+        SendMessageW(hwnd, WM_LBUTTONDOWN, 1, location);
+        SendMessageW(hwnd, WM_LBUTTONUP, 0, location);
+    }
+    HANDLER.replace(previous);
+    let expected = "- [x] 🍊\n- [x] Review";
+    assert_eq!(editor.editor_selection(), Some((expected.into(), 6..10)));
+    assert_eq!(*updates.borrow(), [expected]);
+}

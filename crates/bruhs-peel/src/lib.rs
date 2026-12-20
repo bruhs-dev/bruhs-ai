@@ -259,6 +259,9 @@ fn structural_edit(
         edit::Command::ShiftEnter => ComposerKey::ShiftEnter,
         edit::Command::Tab => ComposerKey::Tab,
         edit::Command::ShiftTab => ComposerKey::ShiftTab,
+        edit::Command::Click(at) => {
+            return bruhs_ui::input::markdown::click_task(source, at, selection)
+        }
     };
     Projection::new(source, Some(selection.clone()))
         .structural_edit(source, selection, key, newline)

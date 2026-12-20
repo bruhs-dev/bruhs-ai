@@ -269,6 +269,13 @@ impl<M: App> Host<M> {
                 }
                 use crate::ViewportPointer::*;
                 if let Event::Range(press) = &event {
+                    if press.r#type() == NSEventType::LeftMouseDown {
+                        if let Some((key, input)) =
+                            editor::click(&self.window, &self.mounted, press)
+                        {
+                            return self.event(Event::Input(key, input));
+                        }
+                    }
                     if press.r#type() == NSEventType::LeftMouseDown && press.clickCount() == 2 {
                         let (x, y) = super::pointer::location(&self.content, press);
                         if self.ui.double_click_at(x, y) {

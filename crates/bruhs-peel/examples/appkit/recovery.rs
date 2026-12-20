@@ -189,12 +189,45 @@ fn saved_shortcut() -> io::Result<()> {
             Box::new(Running(VecDeque::new()))
         },
     )?;
-    DispatchQueue::main().exec_async(|| {
+    super::mac::schedule_driver(true, || {
         if std::panic::catch_unwind(check_shortcut).is_err() {
             std::process::exit(1);
         }
     });
     peel::run("Peel checks", 1280, 740, model)
+}
+
+fn click_task(window: &objc2_app_kit::NSWindow, editor: &NSTextView, offset: usize) {
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType};
+    // SAFETY: The UTF-16 offset is inside the attached text view and the output range is optional.
+    let screen = unsafe {
+        editor.firstRectForCharacterRange_actualRange(NSRange::new(offset, 1), std::ptr::null_mut())
+    };
+    let rect = window.convertRectFromScreen(screen);
+    assert!(rect.size.width > 0. && rect.size.height > 0.);
+    let point = objc2_foundation::NSPoint::new(
+        rect.origin.x + rect.size.width * 0.5,
+        rect.origin.y + rect.size.height * 0.5,
+    );
+    let mouse = |kind| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, point, NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 1, 1, 1.,
+        ).expect("task marker click")
+    };
+    let up = mouse(NSEventType::LeftMouseUp);
+    window.postEvent_atStart(&up, true);
+    window.sendEvent(&mouse(NSEventType::LeftMouseDown));
+    // SAFETY: Foundation exports an immutable default mode for the main run loop.
+    let mode = unsafe { objc2_foundation::NSDefaultRunLoopMode };
+    if let Some(release) = window.nextEventMatchingMask_untilDate_inMode_dequeue(
+        NSEventMask::LeftMouseUp,
+        Some(&objc2_foundation::NSDate::distantPast()),
+        mode,
+        true,
+    ) {
+        assert_eq!(release.windowNumber(), window.windowNumber());
+        window.sendEvent(&up);
+    }
 }
 
 fn check_shortcut() {
@@ -218,6 +251,48 @@ fn check_shortcut() {
         assert_eq!(control(&window, "threads"), table);
         assert!(window.firstResponder().as_deref() == Some(&*editor));
     };
+    let tasks = "- [x] 🍊\n- [ ] Review";
+    let checked = "- [x] 🍊\n- [x] Review";
+    edit(tasks);
+    undo.undo();
+    undo.redo();
+    let selection = NSRange::new(6, 2);
+    editor.setSelectedRange(selection);
+    let marker = tasks[..tasks.find("[ ]").expect("unchecked marker")]
+        .encode_utf16()
+        .count();
+    click_task(&window, &editor, marker + 1);
+    assert_eq!(
+        editor.string().to_string(),
+        checked,
+        "draft checkbox click did not toggle the second task"
+    );
+    assert_eq!(editor.selectedRange(), selection);
+    assert!(window.firstResponder().as_deref() == Some(&*editor));
+    undo.undo();
+    assert_eq!(editor.string().to_string(), tasks);
+    undo.redo();
+    assert_eq!(editor.string().to_string(), checked);
+    editor.setSelectedRange(selection);
+    click_task(&window, &editor, marker + 2);
+    assert_eq!(editor.string().to_string(), tasks);
+    assert_eq!(editor.selectedRange(), selection);
+    click_task(&window, &editor, marker + 3);
+    assert_eq!(
+        editor.string().to_string(),
+        tasks,
+        "adjacent space toggled the task"
+    );
+    assert_ne!(
+        editor.selectedRange(),
+        selection,
+        "ordinary mouse selection with key window {}",
+        window.isKeyWindow()
+    );
+    println!("AppKit draft task toggles, Unicode selection, adjacent click, undo and redo passed");
+    edit("");
+    undo.undo();
+    undo.redo();
     edit("猫 draft");
     undo.undo();
     assert!(editor.string().is_empty());

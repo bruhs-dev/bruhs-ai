@@ -289,6 +289,12 @@ pub(super) unsafe extern "system" fn subclass(
                     return r;
                 }
             }
+            (EDITOR, WM_LBUTTONDOWN) if unmodified() => {
+                if send(Event::EditorClick(hwnd, l)).is_some() {
+                    SetFocus(hwnd);
+                    return 0;
+                }
+            }
             (EDITOR, WM_PASTE) => {
                 if send(Event::Paste(hwnd)).is_some() {
                     return 0;

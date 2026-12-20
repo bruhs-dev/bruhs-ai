@@ -1,3 +1,4 @@
+mod editor;
 mod secure;
 mod subclass;
 
@@ -661,34 +662,7 @@ impl Mounted {
                     (_, false) => edit::Command::Tab,
                 };
                 let (old, range) = self.editor_selection()?;
-                let Some((change, next)) = edit::resolve_command(handler, &old, range, command)
-                else {
-                    return (command == edit::Command::Enter).then_some(Input::Activate);
-                };
-                let select = |s: &str, r: std::ops::Range<usize>| {
-                    let ix = |n| native(&s[..n]).encode_utf16().count();
-                    // SAFETY: Command resolution verified these UTF-8 offsets.
-                    unsafe {
-                        SendMessageW(
-                            self.hwnd,
-                            EM_SETSEL,
-                            ix(r.start),
-                            isize::try_from(ix(r.end)).expect("selection end"),
-                        );
-                    }
-                };
-                select(&old, change.range);
-                // SAFETY: The control copies this nul-terminated string during the call.
-                unsafe {
-                    SendMessageW(
-                        self.hwnd,
-                        EM_REPLACESEL,
-                        1,
-                        wide(&native(&change.text)).as_ptr() as isize,
-                    );
-                }
-                select(&next, change.selection);
-                Some(Input::Edit(source(&text(self.hwnd))))
+                self.apply_edit(handler, old, range, command)
             }
             _ => None,
         }

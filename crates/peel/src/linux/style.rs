@@ -212,6 +212,26 @@ struct Link {
     chars: std::ops::Range<i32>,
 }
 
+pub(super) fn text_hit(view: &gtk::TextView, (x, y): (f64, f64)) -> Option<gtk::TextIter> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "GTK hit testing uses integer widget coordinates"
+    )]
+    let (x, y) = view.window_to_buffer_coords(
+        gtk::TextWindowType::Text,
+        x.floor() as i32,
+        y.floor() as i32,
+    );
+    let (iter, _) = view.iter_at_position(x, y)?;
+    let rect = view.iter_location(&iter);
+    if !(rect.x()..rect.x() + rect.width()).contains(&x)
+        || !(rect.y()..rect.y() + rect.height()).contains(&y)
+    {
+        return None;
+    }
+    Some(iter)
+}
+
 impl Document {
     /// Leave `reveals`' shown text out of the view's copies.
     pub fn set_reveals(&self, reveals: &std::rc::Rc<[crate::HoverReveal]>) {
@@ -230,22 +250,7 @@ impl Document {
             if links.is_empty() {
                 return None;
             }
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "GTK hit testing uses integer widget coordinates"
-            )]
-            let (x, y) = view.window_to_buffer_coords(
-                gtk::TextWindowType::Text,
-                x.floor() as i32,
-                y.floor() as i32,
-            );
-            let iter = view.iter_at_location(x, y)?;
-            let rect = view.iter_location(&iter);
-            if !(rect.x()..rect.x() + rect.width()).contains(&x)
-                || !(rect.y()..rect.y() + rect.height()).contains(&y)
-            {
-                return None;
-            }
+            let iter = text_hit(view, (x, y))?;
             links
                 .iter()
                 .find(|link| link.chars.contains(&iter.offset()))

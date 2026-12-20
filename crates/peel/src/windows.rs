@@ -61,6 +61,7 @@ enum Event<'a> {
     Alert(String),
     Command(HWND, u32),
     Key(HWND, u32),
+    EditorClick(HWND, LPARAM),
     Move(HWND, u16),
     Divider(HWND, crate::DividerEvent),
     Ready,
@@ -522,11 +523,12 @@ impl<M: App> Host<M> {
                     return Some(0);
                 }
             }
-            Event::Command(hwnd, _) | Event::Key(hwnd, _) => {
+            Event::Command(hwnd, _) | Event::Key(hwnd, _) | Event::EditorClick(hwnd, _) => {
                 let (&key, control) = self.controls.iter().find(|(_, c)| c.hwnd == hwnd)?;
                 let input = match event {
                     Event::Command(_, code) => control.command(code)?,
                     Event::Key(_, code) => control.keystroke(code)?,
+                    Event::EditorClick(_, location) => control.editor_click(location)?,
                     _ => unreachable!(),
                 };
                 if !self.session.input_with_selection(key, input, |editor| {
