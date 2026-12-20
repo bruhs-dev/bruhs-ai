@@ -98,8 +98,12 @@ impl super::super::Live {
 }
 
 impl Files {
-    pub(super) fn ready(&self) -> bool {
-        !self.pending && self.offers.iter().all(|offer| offer.source.is_none())
+    pub(super) fn ready_through(&self, position: usize) -> bool {
+        !self.pending
+            && self
+                .offers
+                .iter()
+                .all(|offer| offer.upload.question > position || offer.source.is_none())
     }
 
     pub(super) fn interrupt(&mut self) {

@@ -100,7 +100,7 @@ impl Form {
 
     fn can_advance(&self) -> bool {
         let answer = &self.answers[self.position];
-        self.files.ready()
+        self.files.ready_through(self.position)
             && answer.is_answered()
             && answer.text.trim().len() <= MAX_ANSWER_BYTES
             && (self.position + 1 < self.answers.len()

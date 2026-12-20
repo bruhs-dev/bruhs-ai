@@ -170,3 +170,64 @@ fn late_question_file_pickers_cannot_upload_into_replacement_requests() {
     assert!(files.calls.lock().unwrap().is_empty());
     assert!(ui.node("question-file-name").is_none());
 }
+
+#[test]
+fn going_back_after_a_failed_upload_keeps_the_retry_reachable() {
+    let (model, log) = test_model(None);
+    let mut ui = Session::new(model, 840., 680.);
+    let files = Files::default();
+    let replies = files.replies.clone();
+    let calls = files.calls.clone();
+    let permission = Permission::question(
+        "ask".into(),
+        serde_json::json!({
+            "questions": [
+                {"question":"When?", "allowCustom":false, "options":[{"label":"Today"},{"label":"Later"}]},
+                {"question":"Example?", "options":[{"label":"A"},{"label":"B"}]}
+            ]
+        }),
+        move |reply| {
+            replies.lock().unwrap().push(reply);
+            std::future::ready(true)
+        },
+    )
+    .unwrap()
+    .with_question_files(
+        ThreadId::try_from("00000000-0000-4000-8000-000000000001").unwrap(),
+        move |upload, source| {
+            let mut calls = calls.lock().unwrap();
+            calls.push((upload, source));
+            std::future::ready(if calls.len() == 1 { Err("Retry upload".into()) } else { Ok(()) })
+        },
+    );
+    send(&mut ui, "start");
+    log.borrow()[0]
+        .borrow_mut()
+        .send(Event::Permission(permission));
+    ui.poll_local(|| {});
+    assert!(ui.input("question-choice-0", Input::Activate));
+    assert!(ui.input("question-next", Input::Activate));
+    pick(&mut ui);
+    assert!(ui.node("question-file-retry").is_some());
+    assert!(ui.input("question-back", Input::Activate));
+    assert!(ui.node("question-file-retry").is_none());
+    assert!(
+        ui.input("question-next", Input::Activate),
+        "a later failed upload trapped the user on the earlier question"
+    );
+    assert!(!ui.input("question-next", Input::Activate));
+    assert!(ui.input("question-file-retry", Input::Activate));
+    ui.poll_local(|| {});
+    assert!(ui.input("question-next", Input::Activate));
+    ui.poll_local(|| {});
+    let calls = files.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, calls[1].0);
+    assert_eq!(calls[0].0.question, 1);
+    let replies = files.replies.lock().unwrap();
+    let [QuestionReply::Answer { answers }] = replies.as_slice() else {
+        panic!("expected one answer")
+    };
+    assert!(answers[0].attachments.is_empty());
+    assert_eq!(answers[1].attachments, [calls[0].0.upload_id]);
+}
