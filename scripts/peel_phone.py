@@ -74,6 +74,7 @@ def drive(uid, binary, output, identifier, app, fallback, scenario):
     test, flow = {
         "reviews": ("paired_simulator", "peel-phone.yaml"),
         "terminal": ("paired_terminal", "peel-phone-terminal.yaml"),
+        "scratch": ("paired_scratch", "peel-phone-scratch.yaml"),
         "projects": ("paired_projects", "peel-phone-projects.yaml"),
         "diff": ("paired_diff", "peel-phone-diff.yaml"),
     }[scenario]
@@ -104,6 +105,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     parser.set_defaults(scenario="reviews")
+    mode.add_argument("--scratch", dest="scenario", action="store_const", const="scratch",
+                      help="create and use a device-scoped scratch chat after desktop consent")
     mode.add_argument("--projects", dest="scenario", action="store_const", const="projects",
                       help="create a thread in an existing project with a separately authorized phone")
     mode.add_argument("--diff", dest="scenario", action="store_const", const="diff",
@@ -135,7 +138,9 @@ def main():
             simctl("bootstatus", uid, "-b", timeout=240)
             simctl("install", uid, str(app))
             drive(uid, binary, output, identifier, app, fallback, args.scenario)
-            if args.scenario == "projects":
+            if args.scenario == "scratch":
+                print("Peel desktop and iOS scratch consent, folder, model and draft isolation passed")
+            elif args.scenario == "projects":
                 print("Peel desktop and iOS project creation, model selection and draft isolation passed")
             elif args.scenario == "diff":
                 print("Peel desktop and iOS read-only Git diff and draft isolation passed")

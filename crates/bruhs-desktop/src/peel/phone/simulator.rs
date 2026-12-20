@@ -199,7 +199,58 @@ async fn paired_projects() {
     );
 }
 
+#[tokio::test]
+#[ignore = "driven by scripts/peel_phone.py --scratch with a disposable iOS simulator"]
+async fn paired_scratch() {
+    assert_eq!(
+        std::env::var("BRUHS_PHONE_SIMULATOR").as_deref(),
+        Ok("loopback")
+    );
+    struct Folders(PathBuf);
+    impl chat::ScratchHost for Folders {
+        fn create(&self, id: &str) -> Result<PathBuf, String> {
+            let path = self.0.join(id);
+            std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+            Ok(path)
+        }
+        fn managed(&self, path: &std::path::Path) -> bool {
+            path.parent() == Some(&self.0)
+        }
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let root = home.join("orchard");
+    std::fs::create_dir(&root).unwrap();
+    let scratch = home.join("private-scratch");
+    let launched = Rc::new(RefCell::new(Vec::new()));
+    let seen = launched.clone();
+    let app = chat::desktop_with_files(
+        Some(&home),
+        Some(&root),
+        "codex/test".into(),
+        models,
+        None,
+        local_services()
+            .with_live_store(home.join("workspace.json"))
+            .with_scratch(Folders(scratch.clone())),
+        move |turn| {
+            let path = scratch.join(&turn.thread_id);
+            assert!(!turn.project_scoped && path.is_dir());
+            assert_eq!(turn.project_path.as_deref(), path.to_str());
+            seen.borrow_mut().push((turn.model, turn.prompt));
+            Box::new(Reply(true))
+        },
+    )
+    .unwrap();
+    serve(app, Scenario::Scratch).await;
+    assert_eq!(
+        launched.borrow().as_slice(),
+        [("codex/next".into(), "Inspect scratch".into())]
+    );
+}
+
 enum Scenario {
+    Scratch,
     Projects,
     Reviews,
     Terminal(Console),
@@ -236,7 +287,7 @@ async fn serve(app: impl App, mut scenario: Scenario) {
         assert!(ui.input("sharing-pair-terminal", Input::Activate));
         assert!(ui.input("sharing-terminal-input", Input::Activate));
         assert!(ui.input("sharing-terminal-confirm", Input::Activate));
-    } else if matches!(scenario, Scenario::Projects) {
+    } else if matches!(scenario, Scenario::Projects | Scenario::Scratch) {
         assert!(ui.input("sharing-pair-prompts", Input::Activate));
         assert!(ui.input("sharing-projects-toggle", Input::Activate));
         assert!(ui.input("sharing-prompts-confirm", Input::Activate));
@@ -249,6 +300,7 @@ async fn serve(app: impl App, mut scenario: Scenario) {
         assert!(ui.input("sharing-approvals-confirm", Input::Activate));
     }
     assert!(ui.input("sharing-copy", Input::Activate));
+    let mut enable_scratch = matches!(scenario, Scenario::Scratch);
     let (tx, mut rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -258,6 +310,14 @@ async fn serve(app: impl App, mut scenario: Scenario) {
     let finished = tokio::time::timeout(Duration::from_secs(510), async {
         loop {
             ui.poll_local(|| {});
+            if enable_scratch
+                && ui.node("sharing-devices").is_some()
+                && ui.node("sharing-copy").is_none()
+            {
+                assert!(ui.input("sharing-devices", Input::Open(1)));
+                assert!(ui.input("sharing-scratch", Input::Activate));
+                enable_scratch = false;
+            }
             if let Scenario::Terminal(console) = &mut scenario {
                 console.update();
             }
