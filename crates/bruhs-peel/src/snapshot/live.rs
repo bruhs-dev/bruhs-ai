@@ -9,11 +9,11 @@ use bruhs_models::logic::rich_response::rewrite_response_media;
 use std::{collections::BTreeMap, sync::Arc};
 
 impl History {
-    pub(crate) fn first_user_prompt(&self) -> Option<&str> {
+    pub(crate) fn first_user_message(&self) -> Option<&Arc<StoredMessage>> {
         self.messages
             .iter()
             .find(|m| m.role == "user")
-            .map(|m| m.content.as_str())
+            .map(|m| &m.data)
     }
 
     pub(crate) fn can_retry(&self) -> bool {

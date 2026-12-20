@@ -1,6 +1,7 @@
 use super::{Action, Context, Event, Sidebar, GENERAL};
-use crate::Thread;
+use crate::{snapshot::StoredMessage, Thread};
 use bruhs_models::logic::{attachments::UploadedFile, sidebar::apply_title_instructions};
+use std::sync::{Arc, Weak};
 
 impl Thread {
     pub(crate) fn begin_turn(
@@ -14,7 +15,7 @@ impl Thread {
                 .reply
                 .fork()
                 .is_some_and(|fork| self.title.strip_suffix(" fork") == Some(fork.title.as_str()));
-        if placeholder && self.reply.first_user_prompt().is_none() {
+        if placeholder && self.reply.first_user_message().is_none() {
             cx.emit(Action::Title(Event::First(self.key)));
         }
         self.reply.begin(text, files);
@@ -54,7 +55,7 @@ impl Sidebar {
         let Some(thread) = self.threads.get(id).filter(|t| t.key == key) else {
             return;
         };
-        let Some(first) = thread.reply.first_user_prompt() else {
+        let Some(first) = thread.reply.first_user_message() else {
             return;
         };
         let global = self.titles.instructions.trim();
@@ -66,11 +67,51 @@ impl Sidebar {
                 || global.to_owned(),
                 |local| format!("{global}\n{}", local.trim()),
             );
-        let title = local_title(&thread.title, first, &instructions);
+        let title = local_title(&thread.title, first.title_input().0, &instructions);
+        if self.titles.available() && !self.titles.pending(id) {
+            self.titles.waiting.push_back(Job {
+                id: id.clone(),
+                initial: Some((Arc::downgrade(first), title.clone())),
+            });
+        }
         if title != thread.title {
             self.threads.get_mut(id).expect("existing thread").title = title;
             self.schedule_checkpoint(cx, false);
-            self.refresh();
         }
+        self.start_title(cx);
+        self.refresh();
+    }
+}
+
+pub(super) struct Job {
+    pub(super) id: String,
+    pub(super) initial: Option<(Weak<StoredMessage>, String)>,
+}
+
+impl Job {
+    pub(super) fn current(&self, thread: &Thread) -> bool {
+        self.initial.as_ref().is_none_or(|(message, title)| {
+            thread.title == *title
+                && thread
+                    .reply
+                    .first_user_message()
+                    .is_some_and(|first| message.ptr_eq(&Arc::downgrade(first)))
+        })
+    }
+
+    pub(super) fn turns(&self, thread: &Thread) -> Vec<super::TitleTurn> {
+        if self.initial.is_none() {
+            return thread.reply.title_turns();
+        }
+        let first = thread
+            .reply
+            .first_user_message()
+            .expect("current first prompt");
+        let (text, files) = first.title_input();
+        vec![super::TitleTurn {
+            from_user: true,
+            text: text.to_owned(),
+            files: files.to_vec(),
+        }]
     }
 }

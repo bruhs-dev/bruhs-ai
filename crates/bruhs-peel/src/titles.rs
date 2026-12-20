@@ -24,7 +24,10 @@ pub struct TitleRequest {
     pub thread_model: String,
     pub title: String,
     pub project: String,
+    /// The working directory for the current checkout.
     pub project_path: String,
+    /// Project root whose title model applies even in a worktree.
+    pub settings_path: String,
     pub turns: Vec<TitleTurn>,
 }
 
@@ -32,6 +35,12 @@ pub struct TitleRequest {
 pub trait TitleHost: Send + Sync {
     /// Runs on a worker and may block. The error is a sentence the user reads.
     fn regenerate(&self, request: &TitleRequest) -> Result<String, String>;
+
+    /// Optionally refine the local title from the first user message only.
+    /// Manual-only hosts keep the local title without invoking a model.
+    fn first_title(&self, request: &TitleRequest) -> Result<String, String> {
+        Ok(request.title.clone())
+    }
 }
 
 impl crate::chat::DesktopServices {
@@ -60,8 +69,8 @@ pub(crate) struct Titles {
     pub(crate) instructions: String,
     pub(crate) scoped: std::collections::BTreeMap<String, String>,
     pub(crate) host: Option<Arc<dyn TitleHost>>,
-    waiting: VecDeque<String>,
-    running: Option<String>,
+    waiting: VecDeque<first::Job>,
+    running: Option<first::Job>,
     pub(crate) status: Option<String>,
 }
 
@@ -71,7 +80,10 @@ impl Titles {
     }
 
     pub(crate) fn pending(&self, id: &str) -> bool {
-        self.running.as_deref() == Some(id) || self.waiting.iter().any(|w| w == id)
+        self.running
+            .iter()
+            .chain(&self.waiting)
+            .any(|job| job.id == id)
     }
 }
 
@@ -93,7 +105,10 @@ impl Sidebar {
                     self.show_thread_status("Send a message first, then regenerate the title.", cx);
                     return;
                 }
-                self.titles.waiting.push_back(id.clone());
+                self.titles.waiting.push_back(first::Job {
+                    id: id.clone(),
+                    initial: None,
+                });
                 cx.announce("Regenerating title");
                 self.start_title(cx);
                 self.refresh();
@@ -103,10 +118,18 @@ impl Sidebar {
                 previous,
                 result,
             } => {
-                if self.titles.running.as_deref() == Some(id.as_str()) {
-                    self.titles.running = None;
+                let Some(job) = self.titles.running.take_if(|job| job.id == id) else {
+                    return;
+                };
+                let manual = job.initial.is_none();
+                if manual
+                    || self
+                        .threads
+                        .get(&id)
+                        .is_some_and(|thread| job.current(thread))
+                {
+                    self.finish_title(&id, &previous, result, manual, cx);
                 }
-                self.finish_title(&id, &previous, result, cx);
                 self.start_title(cx);
                 self.refresh();
             }
@@ -121,8 +144,12 @@ impl Sidebar {
         let Some(host) = self.titles.host.clone() else {
             return;
         };
-        while let Some(id) = self.titles.waiting.pop_front() {
-            let Some(thread) = self.threads.get(&id) else {
+        while let Some(job) = self.titles.waiting.pop_front() {
+            let Some(thread) = self
+                .threads
+                .get(&job.id)
+                .filter(|thread| job.current(thread))
+            else {
                 continue;
             };
             let request = TitleRequest {
@@ -130,20 +157,26 @@ impl Sidebar {
                 title: thread.title.clone(),
                 project: self.project_name(thread).to_owned(),
                 project_path: thread.reply.project_path().to_owned(),
-                turns: thread.reply.title_turns(),
+                settings_path: thread.reply.settings_path().to_owned(),
+                turns: job.turns(thread),
             };
             let previous = request.title.clone();
-            let thread_id = id.clone();
+            let thread_id = job.id.clone();
+            let initial = job.initial.is_some();
             if cx.submit(WORK, move || {
                 Action::Title(Event::Done {
                     id: thread_id,
                     previous,
-                    result: host.regenerate(&request),
+                    result: if initial {
+                        host.first_title(&request)
+                    } else {
+                        host.regenerate(&request)
+                    },
                 })
             }) {
-                self.titles.running = Some(id);
+                self.titles.running = Some(job);
             } else {
-                self.titles.waiting.push_front(id);
+                self.titles.waiting.push_front(job);
             }
             return;
         }
@@ -154,6 +187,7 @@ impl Sidebar {
         id: &str,
         previous: &str,
         result: Result<String, String>,
+        manual: bool,
         cx: &mut Context<Action>,
     ) {
         let Some(thread) = self.threads.get_mut(id) else {
@@ -164,6 +198,9 @@ impl Sidebar {
         }
         match result {
             Ok(title) if title.trim().is_empty() || title == GENERAL || title == previous => {
+                if !manual {
+                    return;
+                }
                 self.show_thread_status(
                     "The suggested title matched the current one, so nothing changed.",
                     cx,
@@ -181,6 +218,9 @@ impl Sidebar {
                 self.schedule_checkpoint(cx, false);
             }
             Err(reason) => {
+                if !manual {
+                    return;
+                }
                 self.show_thread_status(
                     &format!("Couldn’t regenerate the thread title. {reason}"),
                     cx,

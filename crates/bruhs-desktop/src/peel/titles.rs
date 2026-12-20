@@ -35,10 +35,9 @@ struct ProjectPreferences {
 }
 
 impl Preferences {
-    fn read(path: Option<&Path>) -> Self {
+    fn read(path: Option<&Path>) -> Option<Self> {
         path.and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
     }
 
     fn model(&self, project_path: &str, thread_model: &str) -> String {
@@ -85,13 +84,46 @@ fn reason(error: SuggestionError) -> String {
 
 impl TitleHost for Host {
     fn regenerate(&self, request: &TitleRequest) -> Result<String, String> {
-        let preferences = Preferences::read(self.workspace.as_deref());
-        let model = preferences.model(&request.project_path, &request.thread_model);
+        self.generate(request, false)
+    }
+
+    fn first_title(&self, request: &TitleRequest) -> Result<String, String> {
+        self.generate(request, true)
+    }
+}
+
+impl Host {
+    fn generate(&self, request: &TitleRequest, initial: bool) -> Result<String, String> {
+        let Some(preferences) = Preferences::read(self.workspace.as_deref()) else {
+            return Err("Couldn’t read title settings.".into());
+        };
+        let mut model = preferences.model(&request.settings_path, &request.thread_model);
+        if bruhs_core::text_generators::split_selection(&model).is_some()
+            && matches!(
+                self.runtime
+                    .block_on(bruhs_core::text_generators::active(&model)),
+                Ok(false)
+            )
+        {
+            model = default_suggestion_model(AgentProvider::for_model(&request.thread_model))
+                .to_owned();
+        }
         let instructions = preferences.instructions(&request.project);
         if model == "local" || model.is_empty() {
             return Ok(request.local_title(&instructions));
         }
-        let conversation =
+        let conversation = if initial {
+            let [turn] = request.turns.as_slice() else {
+                return Err("Expected a single first message.".into());
+            };
+            if !turn.from_user || (turn.text.trim().is_empty() && turn.files.is_empty()) {
+                return Ok(request.title.clone());
+            }
+            thread_title::Conversation {
+                text: turn.text.clone(),
+                files: turn.files.clone(),
+            }
+        } else {
             thread_title::conversation(request.turns.iter().map(|turn| thread_title::TitleTurn {
                 role: if turn.from_user {
                     Role::User
@@ -100,7 +132,8 @@ impl TitleHost for Host {
                 },
                 text: &turn.text,
                 files: &turn.files,
-            }));
+            }))
+        };
         let root = PathBuf::from(&request.project_path);
         let cwd = if root.is_dir() {
             root
@@ -117,7 +150,7 @@ impl TitleHost for Host {
                 &instructions,
                 &request.project,
                 &cwd,
-                Some(&request.title),
+                (!initial).then_some(request.title.as_str()),
                 None,
             ))
             .map_err(reason)
@@ -149,7 +182,8 @@ mod tests {
             thread_model: "claude-sonnet-4-6".into(),
             title: "Old".into(),
             project: "Repo".into(),
-            project_path: "/repo".into(),
+            project_path: "/worktrees/example".into(),
+            settings_path: "/repo".into(),
             turns: vec![TitleTurn {
                 from_user: true,
                 text: "  Fix the sidebar menu\nthen run tests".into(),

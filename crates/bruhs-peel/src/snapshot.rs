@@ -224,6 +224,10 @@ struct MessageBlob {
 }
 
 impl StoredMessage {
+    pub(super) fn title_input(&self) -> (&str, &[UploadedFile]) {
+        (&self.content, &self.files)
+    }
+
     pub(super) fn transcript_only(mut self) -> Self {
         if self.content.trim().is_empty() {
             if !self.files.is_empty() {
