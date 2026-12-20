@@ -1924,7 +1924,6 @@ fn highlight_generic(cfg: &LangConfig, code: &str, base: usize, out: &mut Vec<To
             continue;
         }
 
-        // 5. Annotations / decorators (`@name`)
         if cfg.at_annotations && b == b'@' && i + 1 < len && is_ident_start(bytes[i + 1]) {
             let start = i;
             i += 2;
@@ -1935,7 +1934,10 @@ fn highlight_generic(cfg: &LangConfig, code: &str, base: usize, out: &mut Vec<To
             continue;
         }
 
-        // 6. Numbers
+        if b == b'.' && bytes.get(i + 1) == Some(&b'.') {
+            i += if bytes[i..].starts_with(b"...") { 3 } else { 2 };
+            continue;
+        }
         if b.is_ascii_digit() || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
             let start = i;
             i = scan_number(bytes, i);
@@ -1943,7 +1945,6 @@ fn highlight_generic(cfg: &LangConfig, code: &str, base: usize, out: &mut Vec<To
             continue;
         }
 
-        // 7. C/C++ preprocessor directives (`#include`, `#define`, etc.)
         if b == b'#'
             && matches!(cfg.comments, CommentStyle::CStyle { .. })
             && i + 1 < len
@@ -1958,7 +1959,6 @@ fn highlight_generic(cfg: &LangConfig, code: &str, base: usize, out: &mut Vec<To
             continue;
         }
 
-        // 8. Identifiers, keywords, types, constants, function calls, PowerShell cmdlets
         if is_ident_start(b) {
             let start = i;
             i += 1;
