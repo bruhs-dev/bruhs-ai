@@ -2,6 +2,8 @@ use super::{Action, Context, Sidebar};
 use bruhs_models::logic::attachments::UploadedFile;
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
+mod first;
+
 const WORK: peel::Key = "regenerate-title";
 pub(crate) const STATUS: peel::Key = "thread-status";
 const STATUS_MS: u64 = 6_000;
@@ -43,6 +45,7 @@ impl crate::chat::DesktopServices {
 
 #[derive(Clone)]
 pub(crate) enum Event {
+    First(u64),
     Regenerate(u64),
     Done {
         id: String,
@@ -54,6 +57,8 @@ pub(crate) enum Event {
 
 #[derive(Default)]
 pub(crate) struct Titles {
+    pub(crate) instructions: String,
+    pub(crate) scoped: std::collections::BTreeMap<String, String>,
     pub(crate) host: Option<Arc<dyn TitleHost>>,
     waiting: VecDeque<String>,
     running: Option<String>,
@@ -73,6 +78,7 @@ impl Titles {
 impl Sidebar {
     pub(crate) fn title_event(&mut self, event: Event, cx: &mut Context<Action>) {
         match event {
+            Event::First(key) => self.name_first_turn(key, cx),
             Event::Regenerate(key) => {
                 let Some(id) = self.ids.get(usize::try_from(key).unwrap_or(usize::MAX)) else {
                     return;

@@ -737,7 +737,7 @@ impl Live {
         conversation.missing_retry_file = false;
         conversation.turn_provider = Some(route.provider);
         thread.updated_at_ms = EpochMs::now().as_millis();
-        thread.reply.begin(visible, files);
+        thread.begin_turn(visible, files, cx);
         thread.reply.answering_with(&thread.model.id);
         conversation.generation += 1;
         conversation.running = Some(Rc::new(RefCell::new((self.launch)(request))));

@@ -1,7 +1,7 @@
 use bruhs_core::{prompt_suggestion::SuggestionError, thread_title};
 use bruhs_models::{
     agent::{AgentProvider, Role},
-    logic::{prompt_suggestion::default_suggestion_model, sidebar::apply_title_instructions},
+    logic::prompt_suggestion::default_suggestion_model,
 };
 use bruhs_peel::chat::{TitleHost, TitleRequest};
 use serde::Deserialize;
@@ -10,8 +10,6 @@ use std::{
     path::{Path, PathBuf},
 };
 use tokio::runtime::Handle;
-
-const LOCAL_TITLE_CHARS: usize = 48;
 
 pub(super) struct Host {
     pub(super) runtime: Handle,
@@ -77,27 +75,6 @@ impl Preferences {
     }
 }
 
-fn local_title(request: &TitleRequest, instructions: &str) -> String {
-    let first = request
-        .turns
-        .iter()
-        .find(|turn| turn.from_user)
-        .and_then(|turn| turn.text.trim().lines().next())
-        .map(str::trim)
-        .filter(|line| !line.is_empty());
-    let base = match first {
-        Some(line) => {
-            let mut title: String = line.chars().take(LOCAL_TITLE_CHARS).collect();
-            if line.chars().count() > LOCAL_TITLE_CHARS {
-                title.push('…');
-            }
-            title
-        }
-        None => request.title.clone(),
-    };
-    apply_title_instructions(&base, instructions)
-}
-
 fn reason(error: SuggestionError) -> String {
     match error {
         SuggestionError::InvalidReply => "The selected model returned an unreadable title.".into(),
@@ -112,7 +89,7 @@ impl TitleHost for Host {
         let model = preferences.model(&request.project_path, &request.thread_model);
         let instructions = preferences.instructions(&request.project);
         if model == "local" || model.is_empty() {
-            return Ok(local_title(request, &instructions));
+            return Ok(request.local_title(&instructions));
         }
         let conversation =
             thread_title::conversation(request.turns.iter().map(|turn| thread_title::TitleTurn {
@@ -149,7 +126,7 @@ impl TitleHost for Host {
 
 #[cfg(test)]
 mod tests {
-    use super::{local_title, Preferences};
+    use super::Preferences;
     use bruhs_peel::chat::{TitleRequest, TitleTurn};
 
     #[test]
@@ -179,6 +156,6 @@ mod tests {
                 files: Vec::new(),
             }],
         };
-        assert_eq!(local_title(&request, ""), "Fix the sidebar menu");
+        assert_eq!(request.local_title(""), "Fix the sidebar menu");
     }
 }

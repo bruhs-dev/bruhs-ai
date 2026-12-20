@@ -1153,3 +1153,41 @@ fn legacy_shortcuts_keep_other_desktop_commands_when_the_first_edit_unassigns_a_
     assert!(!ui.shortcut(peel::Shortcut::character('r', false, false), Some("draft")));
     assert!(!ui.shortcut(peel::Shortcut::character('p', true, false), Some("draft")));
 }
+
+#[test]
+fn the_first_prompt_names_the_real_project_thread_and_survives_reopen() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let project = dir.path().join("Orchard");
+    fs::create_dir(&project).unwrap();
+    let folder = Project::from_directory(&project).unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let state = json!({
+        "title_instructions": "prefix: General",
+        "title_instructions_by_project": {(folder.name): "prefix: Garden"},
+        "text_generation_model": "local",
+        "threads": []
+    });
+    fs::write(&path, state.to_string()).unwrap();
+    let sent = Sent::default();
+    let mut ui = launch(dir.path(), &path, Some(&project), &sent).unwrap();
+    let id = ui.model().current.clone();
+    let title = |ui: &Session<Sidebar>| ui.model().threads[&id].title.clone();
+    assert_eq!(title(&ui), "New thread");
+    send(&mut ui, "Check   the orchard\nDetails stay in the chat");
+    let expected = bruhs_models::logic::sidebar::apply_title_instructions(
+        "Check the orchard",
+        "prefix: Garden",
+    );
+    assert_eq!(
+        title(&ui),
+        expected,
+        "the first project prompt did not replace the placeholder title"
+    );
+    send(&mut ui, "Do not overwrite the first title");
+    save(&mut ui);
+    drop(ui);
+    let ui = launch(dir.path(), &path, Some(&project), &sent).unwrap();
+    assert_eq!(title(&ui), expected);
+    assert_eq!(sent.borrow().len(), 2);
+    assert_eq!(read(&path)["threads"][0]["title"], expected);
+}

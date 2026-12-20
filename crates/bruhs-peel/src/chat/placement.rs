@@ -541,7 +541,7 @@ impl Sidebar {
                 self.thread_waits.launched(key, live.generation(key));
             }
             Err(error) => {
-                thread.reply.begin(visible, files);
+                thread.begin_turn(visible, files, cx);
                 thread.reply.finish(false, Some(error.clone()));
                 self.placement_aborted(key, Some(&error));
             }

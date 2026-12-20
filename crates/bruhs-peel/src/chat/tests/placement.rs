@@ -1045,3 +1045,22 @@ fn worktree_branch_feedback_is_visible_until_dismissed() {
     assert!(ui.node("dismiss-notice").is_none());
     assert_eq!(log.borrow().len(), 1);
 }
+
+#[test]
+fn a_failed_worktree_gets_a_title_without_starting_a_turn() {
+    let (model, log, _) = model(None, Err("Worktree folder unavailable.".into()));
+    let mut ui = Session::new(model, 1280., 740.);
+    choose(&mut ui, WorkspaceChoice::NewWorktree);
+    let title = |ui: &Session<Sidebar>| ui.model().threads[&ui.model().current].title.clone();
+    let line = "🌱".repeat(50);
+    send(&mut ui, &format!("{line}\nKeep this detail in the chat"));
+    assert_eq!(title(&ui), "New thread");
+    run(&mut ui, "worktree-place");
+    assert_eq!(
+        title(&ui),
+        format!("{}…", "🌱".repeat(48)),
+        "failed placement lost the first prompt title"
+    );
+    assert!(log.borrow().is_empty());
+    assert!(shown(&ui).contains("Worktree folder unavailable."));
+}
