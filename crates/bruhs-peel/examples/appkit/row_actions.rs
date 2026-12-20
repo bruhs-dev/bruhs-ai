@@ -313,6 +313,8 @@ pub fn run() -> std::io::Result<()> {
                 {"role":"user","content":"Hi"},
                 {"role":"assistant","content":"Hello","model":"claude-sonnet-4-6"}
             ]},
+            {"id":"f","title":"Short branch","pinned":true,"project_name":"Orchard","project_path":"/orchard","updated_at_ms":4102444500000_u64,"branch":"main","messages":[]},
+            {"id":"g","title":"Long branch","project_name":"Release preparation and verification","project_path":"/test","updated_at_ms":4102444400000_u64,"branch":"feature/longer-project-checkout-names","messages":[]},
             {"id":"c","title":"Blank","project_name":"","updated_at_ms":4102444600000_u64,"messages":[]}
         ],
         "active_thread_id": "a"
@@ -327,11 +329,109 @@ pub fn run() -> std::io::Result<()> {
     peel::run("Peel checks", 1280, 640, model)
 }
 
+fn check_branch(table: &NSTableView, row: isize, project: &str, branch: &str) {
+    let cell = table
+        .viewAtColumn_row_makeIfNecessary(0, row, true)
+        .expect("inactive card");
+    let fields = cell.subviews().to_vec();
+    let field = |text: &str| {
+        fields.iter().find_map(|view| {
+            let label = view.downcast_ref::<NSTextField>()?;
+            (!label.isHidden() && label.stringValue().to_string() == text).then_some(label)
+        })
+    };
+    let project = field(project).expect("project title");
+    assert!(project.isAccessibilityElement());
+    let project = project.frame();
+    let label = field(branch).expect("inactive branch missing alongside the project");
+    assert!(label.isAccessibilityElement());
+    let tail = label.frame();
+    assert_eq!(project.origin.y, tail.origin.y);
+    assert!(tail.size.width > 12. && project.size.width > 12.);
+    assert!(tail.size.width <= cell.bounds().size.width * 0.55 + 4.);
+    assert!(tail.origin.x + tail.size.width <= cell.bounds().size.width);
+    let mark = fields
+        .iter()
+        .find_map(|view| {
+            let icon = view.downcast_ref::<objc2_app_kit::NSImageView>()?;
+            let rect = icon.frame();
+            (!icon.isHidden()
+                && icon.image().is_some()
+                && rect.origin.x >= project.origin.x + project.size.width
+                && rect.origin.x + rect.size.width <= tail.origin.x)
+                .then_some(rect)
+        })
+        .expect("branch glyph between project and branch");
+    assert_eq!(mark.size.width, 12.);
+    assert!((mark.origin.y + 6. - project.origin.y - 10.).abs() <= 2.);
+}
+
+fn check_branches(window: &NSWindow, table: &NSTableView) {
+    let short = row_titled(table, "Short branch");
+    let long = row_titled(table, "Long branch");
+    let directory = std::env::args_os()
+        .skip_while(|s| s != "--capture-rows")
+        .nth(1)
+        .map(std::path::PathBuf::from);
+    let capture = |name| {
+        if let Some(dir) = &directory {
+            super::mac::save_view(table, &dir.join(name));
+        }
+    };
+    capture("branch-line.png");
+    let inspect = || {
+        check_branch(table, short, "Orchard", "main");
+        check_branch(
+            table,
+            long,
+            "Release preparation and verification",
+            "feature/longer-project-checkout-names",
+        );
+    };
+    inspect();
+    hover(window, table, long);
+    assert!(revealed(table, long));
+    inspect();
+    leave(window, table);
+    let column = table.tableColumns().objectAtIndex(0);
+    let width = column.width();
+    column.setWidth(180.);
+    table.reloadData();
+    assert!(column.width() < width);
+    inspect();
+    capture("branch-narrow.png");
+    column.setWidth(width);
+    table.reloadData();
+    inspect();
+    let click = |index| {
+        let point = pointer(window, table, index).locationInWindow();
+        let event = |kind| {
+            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, point, NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 1, 1, 1.,
+        ).expect("click row")
+        };
+        table.mouseDown(&event(NSEventType::LeftMouseDown));
+        table.mouseUp(&event(NSEventType::LeftMouseUp));
+        window.displayIfNeeded();
+    };
+    let active = row_titled(table, "Audit keyboard navigation for the sidebar");
+    let compact = table.rectOfRow(short).size.height;
+    click(short);
+    assert_eq!(table.rectOfRow(short).size.height, compact + 20.);
+    check_branch(table, active, "No project", "peel/sidebar");
+    capture("branch-selected.png");
+    click(active);
+    assert_eq!(table.rectOfRow(short).size.height, compact);
+    inspect();
+    println!("AppKit inactive branches, pin, hover, narrow layout and thread switching passed");
+}
+
 fn quick_actions() {
     let window = super::mac::test_window();
     let table = super::mac::control(&window, "threads")
         .downcast::<NSTableView>()
         .expect("thread list");
+    check_branches(&window, &table);
     let asked = row_titled(&table, "Audit keyboard navigation for the sidebar");
     assert!(!revealed(&table, asked), "actions stay hidden until hover");
     hover(&window, &table, asked);
@@ -348,6 +448,17 @@ fn quick_actions() {
     let card = table
         .viewAtColumn_row_makeIfNecessary(0, asked, true)
         .expect("conversation card");
+    let branch = card
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .find_map(|v| {
+            let label = v.downcast::<NSTextField>().ok()?;
+            (!label.isHidden() && label.stringValue().to_string() == "peel/sidebar")
+                .then_some(label)
+        })
+        .expect("active branch in the model footer");
+    assert!(branch.isAccessibilityElement());
     let title = card
         .subviews()
         .objectAtIndex(0)

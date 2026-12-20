@@ -257,7 +257,7 @@ pub(super) struct History {
     closing_links: std::cell::Cell<Option<changes::Links>>,
     document: peel::DocumentId,
     root: Option<String>,
-    branch: Option<String>,
+    branch: Option<Arc<str>>,
     place: crate::chat::Place,
     visibility: Visibility,
     expanded: bool,
@@ -478,6 +478,10 @@ impl History {
         self.branch.as_deref()
     }
 
+    pub(super) fn branch_label(&self) -> Option<Arc<str>> {
+        self.branch.clone()
+    }
+
     pub(super) fn project_path(&self) -> &str {
         self.root.as_deref().unwrap_or_default()
     }
@@ -501,7 +505,7 @@ impl History {
         if branch.is_some() {
             let root = self.project_path().to_owned();
             self.place.settings_root.get_or_insert(root);
-            self.branch = branch;
+            self.branch = branch.map(Arc::from);
         }
         self.place.worktree = Some(path.clone());
         self.place.lock();
@@ -777,7 +781,11 @@ pub(super) fn decode_selecting(
                 .project_path
                 .take()
                 .filter(|path| !path.is_empty() && !t.project_name.is_empty()),
-            branch: t.branch.take().filter(|branch| !branch.trim().is_empty()),
+            branch: t
+                .branch
+                .take()
+                .filter(|branch| !branch.trim().is_empty())
+                .map(Arc::from),
             place: crate::chat::Place::saved(
                 t.project_settings_root.take(),
                 t.worktree_path.take(),

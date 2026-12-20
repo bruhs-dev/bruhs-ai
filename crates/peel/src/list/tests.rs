@@ -163,3 +163,32 @@ fn stepping_past_headers_stays_put_at_the_ends() {
     assert_eq!(rows.next_header(None, true), Some(3));
     assert_eq!(rows.next_header(Some(1), false), Some(3));
 }
+
+#[test]
+fn list_detail_end_preserves_the_value_and_icon_before_badges_and_footers() {
+    static FOLDER: SvgIcon = SvgIcon {
+        bytes: b"",
+        alt: "",
+    };
+    static BRANCH: SvgIcon = SvgIcon {
+        bytes: b"",
+        alt: "Branch",
+    };
+    static PIN: SvgIcon = SvgIcon {
+        bytes: b"",
+        alt: "Pinned",
+    };
+    let row = Item::new(1, "Review")
+        .detail("Café")
+        .detail_icons(&FOLDER, Some(&PIN))
+        .detail_end("feature/整理", Some(&BRANCH), 55)
+        .footer("Done", None);
+    assert_eq!(
+        row.display_text("\n"),
+        "Review\nCafé, Branch, feature/整理, Pinned, Done"
+    );
+    assert_eq!(
+        row.detail_end("", Some(&BRANCH), 55).display_text(", "),
+        "Review, Café, Pinned, Done"
+    );
+}

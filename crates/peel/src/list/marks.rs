@@ -7,6 +7,14 @@ pub(crate) struct Danger {
     pub(crate) keys: Arc<[crate::Key]>,
 }
 
+/// A separately truncated value on the detail line, before the status badge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetailEnd {
+    pub text: Arc<str>,
+    pub icon: Option<&'static super::SvgIcon>,
+    pub max_percent: u8,
+}
+
 /// See [`Item::footer_tag`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FooterTag {
@@ -19,6 +27,24 @@ pub struct FooterTag {
 }
 
 impl Item {
+    /// Right-align a value and optional glyph on the detail line. Cap its
+    /// text at a percentage of the line. Text-only lists retain the full
+    /// value and icon description. Empty text clears the value.
+    pub fn detail_end(
+        mut self,
+        text: impl Into<Arc<str>>,
+        icon: Option<&'static super::SvgIcon>,
+        max_percent: u8,
+    ) -> Self {
+        let text = text.into();
+        self.detail_end = (!text.is_empty()).then_some(DetailEnd {
+            text,
+            icon,
+            max_percent: max_percent.clamp(1, 100),
+        });
+        self
+    }
+
     /// Add a short tag to the footer line between its leading text and the
     /// footer, such as the role a thread works in, in `ink` when set. AppKit
     /// caps it at `max` points and truncates the leading text first. Other

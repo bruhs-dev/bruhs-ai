@@ -39,7 +39,7 @@ pub(crate) struct Change {
 impl History {
     pub(crate) fn record_branch(&mut self, branch: &str) {
         if self.branch.as_deref() != Some(branch) {
-            self.branch = Some(branch.to_owned());
+            self.branch = Some(Arc::from(branch));
         }
     }
 

@@ -40,7 +40,13 @@ impl Target {
                 }
             }
         }
-        let id = if reserved > 0. {
+        let split = item
+            .detail_end
+            .as_ref()
+            .filter(|_| item.detail.is_some() && reserved == 0. && item.checked.is_none());
+        let id = if split.is_some() {
+            ns_string!("PeelSplitDetailCell")
+        } else if reserved > 0. {
             ns_string!("PeelListButtonCell")
         } else if palette.is_some() {
             ns_string!("PeelStyledCheckCell")
@@ -53,18 +59,24 @@ impl Target {
         let cell = unsafe { table.makeViewWithIdentifier_owner(id, None) }.unwrap_or_else(|| {
             let cell = NSView::new(self.mtm());
             cell.setIdentifier(Some(id));
-            for idx in 0..FIELDS {
+            let add_label = |idx| {
                 let label = NSTextField::labelWithString(&NSString::new(), self.mtm());
+                if item.checked.is_none() && reserved == 0. {
+                    label.setAccessibilityElement(true);
+                }
                 label.setUsesSingleLineMode(true);
                 label.setMaximumNumberOfLines(1);
                 label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-                if idx == 2 || idx == 3 {
+                if idx == 2 || idx == 3 || idx == CONTROLS + 1 {
                     label.setAlignment(NSTextAlignment::Right);
                     label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
                 } else {
                     label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
                 }
                 cell.addSubview(&label);
+            };
+            for idx in 0..FIELDS {
+                add_label(idx);
             }
             for mask in [
                 NSAutoresizingMaskOptions::empty(),
@@ -76,6 +88,12 @@ impl Target {
                 image.setAutoresizingMask(mask);
                 image.setAccessibilityElement(false);
                 cell.addSubview(&image);
+            }
+            if split.is_some() {
+                let icon = NSImageView::new(self.mtm());
+                icon.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+                cell.addSubview(&icon);
+                add_label(CONTROLS + 1);
             }
             if item.checked.is_some() {
                 let check = self.make_check(palette, item.switch);
@@ -248,7 +266,9 @@ impl Target {
             item.title()
         };
         set_line(0, &heading, top, title);
-        let missing = (left == 0. && detail_icon.is_some()) || (right == 0. && badge.is_some());
+        let missing = (left == 0. && detail_icon.is_some())
+            || (right == 0. && badge.is_some())
+            || (item.detail_end.is_some() && split.is_none());
         if missing {
             set_line(
                 1,
@@ -318,6 +338,48 @@ impl Target {
                     (cell.cellSize().width - 2. * LABEL_INSET).max(0.).ceil()
                 })
         };
+        if let Some(end) = split {
+            let slot = CONTROLS + 1;
+            set_line(slot, &end.text, DETAIL_TOP, detail);
+            let field = label(slot);
+            let detail_field = label(1);
+            let mut bounds = detail_field.frame();
+            let line = bounds.size.width - 2. * LABEL_INSET;
+            let cap = (available * f64::from(end.max_percent) / 100.).floor();
+            let mark = if end.icon.is_some() {
+                FOOTER_MARK + ROW_GAP
+            } else {
+                0.
+            };
+            let room = line - mark - ROW_GAP - 24.;
+            let width = measure(slot, &end.text).min(cap).min(room);
+            let x = bounds.origin.x + line - width;
+            let show = !missing && width >= 1.;
+            let icon = set_image(
+                CONTROLS,
+                end.icon.filter(|_| show),
+                x + LABEL_INSET - mark,
+                44.,
+                FOOTER_MARK,
+                ROW_GAP,
+            );
+            if show {
+                bounds.size.width = line - width - icon - ROW_GAP + 2. * LABEL_INSET;
+                detail_field.setFrame(bounds);
+                field.setFrame(NSRect::new(
+                    NSPoint::new(x, bounds.origin.y),
+                    NSSize::new(width + 2. * LABEL_INSET, bounds.size.height),
+                ));
+            } else {
+                field.setHidden(true);
+                set_line(
+                    1,
+                    &item.detail_text().unwrap_or_default(),
+                    DETAIL_TOP,
+                    detail,
+                );
+            }
+        }
         let tag = item.footer_tag.as_deref().filter(|_| item.footer.is_some());
         let tags = if reserved > 0. {
             [None, None]

@@ -18,7 +18,7 @@ pub use tooltips::RowTooltip;
 
 pub use heights::Heights;
 use marks::Danger;
-pub use marks::FooterTag;
+pub use marks::{DetailEnd, FooterTag};
 pub use search::RowSearch;
 
 /// A template image compiled into the application. Empty alternative text
@@ -68,6 +68,7 @@ pub struct Item {
     pub indent: u16,
     pub leading: Option<Arc<str>>,
     pub detail: Option<Arc<str>>,
+    pub detail_end: Option<DetailEnd>,
     pub trailing: Option<Arc<str>>,
     pub tooltip: Option<Arc<str>>,
     pub detail_icon: Option<&'static SvgIcon>,
@@ -109,6 +110,7 @@ impl Item {
             indent: 0,
             leading: None,
             detail: None,
+            detail_end: None,
             trailing: None,
             tooltip: None,
             detail_icon: None,
@@ -258,11 +260,14 @@ impl Item {
         let detail = self.detail.as_deref()?;
         let prefix = self.detail_icon.map_or("", |i| i.alt);
         let suffix = self.badge.map_or("", |i| i.alt);
-        if prefix.is_empty() && suffix.is_empty() {
+        let (mark, end) = self.detail_end.as_ref().map_or(("", ""), |part| {
+            (part.icon.map_or("", |icon| icon.alt), part.text.as_ref())
+        });
+        if prefix.is_empty() && suffix.is_empty() && end.is_empty() {
             return Some(detail.into());
         }
         Some(
-            [prefix, detail, suffix]
+            [prefix, detail, mark, end, suffix]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()

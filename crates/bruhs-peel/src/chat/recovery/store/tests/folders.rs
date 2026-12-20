@@ -234,3 +234,78 @@ fn inactive_handoffs_keep_the_recorded_model_in_the_standard_sidebar() {
     );
     assert!(card("beta").footer.is_none());
 }
+
+#[test]
+fn sidebar_branch_moves_between_the_project_line_and_footer_on_selection() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut data = workspace();
+    data["labs_sidebar"]["enabled"] = json!(false);
+    data["threads"][0]["branch"] = json!("feature/longer-project-checkout-names");
+    data["threads"][1]["branch"] = json!("  ");
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let card = |ui: &Session<Sidebar>, id: &str| {
+        let rows = &ui.model().rows;
+        rows.items()[rows.position(key(ui, id)).unwrap()].clone()
+    };
+    let compact = card(&ui, "alpha");
+    assert!(compact.footer.is_none());
+    assert_eq!(
+        compact.secondary_text().as_deref(),
+        Some("Alpha nickname, feature/longer-project-checkout-names"),
+        "a compact inactive row must keep its branch beside the project"
+    );
+    assert_eq!(
+        card(&ui, "beta").secondary_text().as_deref(),
+        Some("Beta nickname")
+    );
+    ui.dispatch(crate::Action::Open(compact.id));
+    let active = card(&ui, "alpha");
+    assert!(active.footer.is_some());
+    assert_eq!(
+        active.footer_lead.as_deref(),
+        Some("feature/longer-project-checkout-names")
+    );
+    assert_eq!(
+        active.secondary_text().unwrap().matches("feature/").count(),
+        1
+    );
+    assert_eq!(
+        card(&ui, "gamma").secondary_text().as_deref(),
+        Some("gamma, main")
+    );
+    ui.dispatch(crate::Action::Open(card(&ui, "gamma").id));
+    assert_eq!(
+        card(&ui, "alpha").secondary_text(),
+        compact.secondary_text()
+    );
+}
+
+#[test]
+fn sidebar_branch_text_is_shared_across_selection_changes() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut data = workspace();
+    data["labs_sidebar"]["enabled"] = json!(false);
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let id = key(&ui, "alpha");
+    let rows = &ui.model().rows;
+    let compact = rows.items()[rows.position(id).unwrap()]
+        .detail_end
+        .as_ref()
+        .unwrap()
+        .text
+        .clone();
+    ui.dispatch(crate::Action::Open(id));
+    let rows = &ui.model().rows;
+    let expanded = rows.items()[rows.position(id).unwrap()]
+        .footer_lead
+        .as_ref()
+        .unwrap();
+    assert!(
+        std::sync::Arc::ptr_eq(&compact, expanded),
+        "selecting a thread copied its existing branch text"
+    );
+}

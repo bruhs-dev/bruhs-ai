@@ -364,6 +364,8 @@ impl Sidebar {
         let now = self.now;
         static FOLDER: std::sync::LazyLock<peel::SvgIcon> =
             std::sync::LazyLock::new(|| appearance::icon(bruhs_ui::icons::FOLDER, ""));
+        static BRANCH: std::sync::LazyLock<peel::SvgIcon> =
+            std::sync::LazyLock::new(|| appearance::icon(bruhs_ui::icons::GIT_BRANCH, ""));
         static PIN: std::sync::LazyLock<peel::SvgIcon> =
             std::sync::LazyLock::new(|| appearance::icon(bruhs_ui::icons::PIN, "Pinned"));
         let (folder, pin) = (&*FOLDER, &*PIN);
@@ -444,6 +446,11 @@ impl Sidebar {
                 item.detail(project)
                     .detail_icons(folder, t.shelf.pinned.then_some(pin))
             };
+            let item = match t.reply.branch_label() {
+                Some(branch) if show_model => item.footer_lead(branch),
+                Some(branch) if !grouped => item.detail_end(branch, Some(&BRANCH), 55),
+                _ => item,
+            };
             let item = item
                 .context_menu(menus.for_thread(self, id))
                 .disable_commands(if self.titles.pending(id) {
@@ -476,7 +483,6 @@ impl Sidebar {
             match footer {
                 Some((text, mark)) => item
                     .footer(text, Some(mark))
-                    .footer_lead(t.reply.branch().unwrap_or_default())
                     .footer_tag_with_suffix(
                         role.unwrap_or_default(),
                         Some(role_ink),
