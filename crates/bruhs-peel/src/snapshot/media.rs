@@ -9,12 +9,27 @@ use std::{
     sync::{Arc, Weak},
 };
 
-/// Reads response images for the transcript under the desktop's media
+/// Reads response media for the transcript under the desktop's media
 /// policy: local files in the thread's project, Bruhs attachments or the
 /// managed media store (GPUI `RichStore::capture`).
 pub trait MediaHost: Send + Sync {
     /// The encoded bytes of the image at `src`, or why it cannot be shown.
     fn image(&self, src: &str, project: Option<&str>) -> Result<Vec<u8>, String>;
+
+    /// Read a local video, audio file or PDF on explicit request.
+    fn media(
+        &self,
+        _src: &str,
+        _project: Option<&str>,
+        _kind: MediaKind,
+    ) -> Result<Vec<u8>, String> {
+        Err("Media previews are unavailable.".into())
+    }
+
+    /// Read a remote video, audio file or PDF after approval for this card.
+    fn external_media(&self, _src: &str, _kind: MediaKind) -> Result<Vec<u8>, String> {
+        Err("External previews are unavailable.".into())
+    }
 
     /// Read an external image after the user approves its individual preview.
     fn external_image(&self, _src: &str) -> Result<Vec<u8>, String> {
