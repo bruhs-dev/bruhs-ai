@@ -73,6 +73,7 @@ fn read_image(path: &str) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
+#[path = "media/external_tests.rs"]
 mod external_tests;
 
 #[cfg(test)]
