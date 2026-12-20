@@ -1735,10 +1735,10 @@ fn terminal_drawer(home: &Path, runtime: &tokio::runtime::Runtime, app: Arc<AppS
     read(&mut ui, "background");
     terminal_line(
         &mut ui,
-        r#"i=0; while [ $i -lt 40 ]; do printf 'row-%02d\n' "$i"; i=$((i+1)); done"#,
+        r#"i=0; while [ $i -lt 40 ]; do printf 'row-%02d\n' "$i"; i=$((i+1)); done; PS1=peel-$i"#,
     );
-    let tail = read(&mut ui, "row-39");
-    assert!(!tail.text().contains("row-18"));
+    let tail = read(&mut ui, "peel-40");
+    assert!(tail.text().contains("row-39") && !tail.text().contains("row-18"));
     assert!(ui.scroll_document("terminal", 8., true));
     assert_eq!(read(&mut ui, "row-39").text(), tail.text());
     assert!(ui.scroll_document("terminal", 230., true));

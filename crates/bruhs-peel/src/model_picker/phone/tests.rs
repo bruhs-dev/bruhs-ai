@@ -159,7 +159,10 @@ impl App for Probe {
     fn view(&self) -> View<Action> {
         label("probe", "Test")
     }
-    fn update(&mut self, _: Action, cx: &mut Context<Action>) {
+    fn update(&mut self, action: Action, cx: &mut Context<Action>) {
+        if !matches!(action, Action::Submit) {
+            return self.0.update(action, cx);
+        }
         let id = self.0.current.clone();
         let key = self.0.threads[&id].key;
         for (draft, active, queued) in [("Run", true, 0), ("Wait", true, 1), ("", false, 1)] {
@@ -188,4 +191,6 @@ fn phone_switch_refuses_running_queued_and_interrupted_held_turns() {
     );
     let mut ui = Session::new(Probe(model), 640., 480.);
     ui.dispatch(Action::Submit);
+    let model = &ui.model().0;
+    assert_eq!(model.threads[&model.current].title, "Run");
 }
