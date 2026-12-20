@@ -34,7 +34,7 @@ mod notice;
 mod permission;
 pub(crate) const QUESTION_ADVANCE: &str = "advance-answer";
 pub(crate) use permission::Command as PermissionCommand;
-pub use permission::Permission;
+pub use permission::{Permission, QuestionFile};
 pub(crate) mod languages;
 pub(crate) mod mentions;
 mod phone_prompt;

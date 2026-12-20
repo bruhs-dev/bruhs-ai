@@ -394,3 +394,27 @@ async fn forward_turn_events(
 
     None
 }
+
+/// Read a local answer attachment on a blocking worker with the desktop upload limit.
+pub fn read_question_file(path: &std::path::Path) -> Result<Arc<[u8]>, String> {
+    use bruhs_models::logic::attachments::{COULD_NOT_READ, MAX_FILE_BYTES};
+    use std::io::Read as _;
+    let metadata = std::fs::metadata(path).map_err(|_| COULD_NOT_READ.to_string())?;
+    if !metadata.is_file() {
+        return Err("That path is not a file.".into());
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    bruhs_models::logic::attachments::admit(0, 0, &name, metadata.len()).map_err(str::to_owned)?;
+    let file = std::fs::File::open(path).map_err(|_| COULD_NOT_READ.to_string())?;
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Err("That path is not a file.".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| COULD_NOT_READ.to_string())?;
+    Ok(Arc::from(bytes))
+}

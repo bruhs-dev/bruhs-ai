@@ -39,6 +39,7 @@ impl ProviderTurn {
             id, input, ticket, ..
         } = request;
         let request_id = id.clone();
+        let file_thread = thread.clone();
         let question = chat::Permission::question(request_id, input, move |reply| {
             let thread = thread.clone();
             let id = id.clone();
@@ -67,7 +68,44 @@ impl ProviderTurn {
                 task.await.unwrap_or(false)
             }
         });
-        question.map_or_else(|| self.permission(card), Event::Permission)
+        let Some(question) = question else {
+            return self.permission(card);
+        };
+        let app = self.app.clone();
+        let runtime = self.runtime.clone();
+        Event::Permission(
+            question.with_question_files(file_thread, move |upload, source| {
+                let app = app.clone();
+                let task = runtime.spawn(async move {
+                    let bytes = match source {
+                        chat::QuestionFile::Remove => {
+                            return match app.remove_question_file(&upload).await {
+                                Ok(()) | Err(PermissionResolveError::UnknownRequest) => Ok(()),
+                                Err(error) => Err(error.to_string()),
+                            }
+                        }
+                        chat::QuestionFile::Path(path) => tokio::task::spawn_blocking(move || {
+                            bruhs_desktop::turn::read_question_file(&path)
+                        })
+                        .await
+                        .map_err(|_| {
+                            bruhs_models::logic::attachments::COULD_NOT_READ.to_owned()
+                        })??,
+                        chat::QuestionFile::Clipboard(bytes) => bytes,
+                    };
+                    app.upload_desktop_question_file(upload, bytes)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                });
+                let cancel = Cancel(task.abort_handle());
+                async move {
+                    let _cancel = cancel;
+                    task.await
+                        .map_err(|_| "The attachment was interrupted.".to_owned())?
+                }
+            }),
+        )
     }
 
     pub(super) fn permission(&self, request: DesktopPermissionRequest) -> Event {

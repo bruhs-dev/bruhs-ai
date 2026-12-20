@@ -78,9 +78,12 @@ fn markdown(text: &str) -> Option<MobileMarkdown> {
 
 impl Form {
     fn has_local_answer(&self) -> bool {
-        self.answers.iter().any(|answer| {
-            !answer.text.is_empty() || !answer.selected.is_empty() || !answer.attachments.is_empty()
-        })
+        self.files.edited()
+            || self.answers.iter().any(|answer| {
+                !answer.text.is_empty()
+                    || !answer.selected.is_empty()
+                    || !answer.attachments.is_empty()
+            })
     }
 
     pub(in crate::chat::permission) fn phone_question(

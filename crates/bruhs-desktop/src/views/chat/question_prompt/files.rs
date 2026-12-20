@@ -1,9 +1,6 @@
 use super::*;
 use bruhs_models::api::QuestionUpload;
-use bruhs_models::logic::attachments::{
-    COULD_NOT_READ, MAX_FILES_PER_MESSAGE, MAX_FILE_BYTES, TOO_MANY_FILES,
-};
-use std::io::Read as _;
+use bruhs_models::logic::attachments::{COULD_NOT_READ, MAX_FILES_PER_MESSAGE, TOO_MANY_FILES};
 
 #[derive(Clone)]
 enum Source {
@@ -150,9 +147,11 @@ impl QuestionPrompt {
         let task = state.runtime.spawn(async move {
             let bytes = match source {
                 Source::Clipboard(bytes) => bytes,
-                Source::Path(path) => tokio::task::spawn_blocking(move || read_file(&path))
-                    .await
-                    .map_err(|_| COULD_NOT_READ.to_string())??,
+                Source::Path(path) => tokio::task::spawn_blocking(move || {
+                    bruhs_desktop::turn::read_question_file(&path)
+                })
+                .await
+                .map_err(|_| COULD_NOT_READ.to_string())??,
             };
             app.upload_desktop_question_file(upload, bytes)
                 .await
@@ -337,25 +336,4 @@ impl QuestionPrompt {
                     .children(tiles),
             )
     }
-}
-
-fn read_file(path: &std::path::Path) -> Result<Arc<[u8]>, String> {
-    let metadata = std::fs::metadata(path).map_err(|_| COULD_NOT_READ.to_string())?;
-    if !metadata.is_file() {
-        return Err("That path is not a file.".into());
-    }
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_default();
-    bruhs_models::logic::attachments::admit(0, 0, &name, metadata.len()).map_err(str::to_owned)?;
-    let file = std::fs::File::open(path).map_err(|_| COULD_NOT_READ.to_string())?;
-    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return Err("That path is not a file.".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| COULD_NOT_READ.to_string())?;
-    Ok(Arc::from(bytes))
 }

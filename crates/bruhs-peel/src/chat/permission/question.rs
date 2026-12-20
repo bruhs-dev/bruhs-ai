@@ -1,3 +1,4 @@
+pub(super) mod files;
 mod phone;
 use super::{Action, Command, Delivery, Respond, Review};
 use crate::{appearance, chat::QUESTION_ADVANCE, parse_markdown};
@@ -20,6 +21,7 @@ use std::{
 
 #[derive(Clone)]
 pub(super) struct Questions {
+    files: Option<files::Host>,
     input: Arc<serde_json::Value>,
     items: Arc<[UserQuestion]>,
     deliver: Respond<QuestionReply>,
@@ -28,6 +30,7 @@ pub(super) struct Questions {
 impl Questions {
     pub(super) fn new(input: serde_json::Value, deliver: Respond<QuestionReply>) -> Option<Self> {
         Some(Self {
+            files: None,
             items: questions(&input)?.into(),
             input: Arc::new(input),
             deliver,
@@ -37,6 +40,11 @@ impl Questions {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Button {
+    Attach,
+    PreviousFile,
+    NextFile,
+    RemoveFile(bruhs_models::Uuid),
+    RetryFile(bruhs_models::Uuid),
     Toggle,
     Option(usize),
     Back,
@@ -46,6 +54,7 @@ pub(crate) enum Button {
 }
 
 pub(super) struct Form {
+    files: files::Files,
     request: Questions,
     answers: Vec<QuestionAnswer>,
     position: usize,
@@ -71,6 +80,7 @@ fn press(key: u64, binding: &ButtonBinding, button: Button) -> Action {
 impl Form {
     pub(super) fn new(request: Questions) -> Self {
         Self {
+            files: files::Files::default(),
             answers: vec![QuestionAnswer::default(); request.items.len()],
             request,
             position: 0,
@@ -90,7 +100,8 @@ impl Form {
 
     fn can_advance(&self) -> bool {
         let answer = &self.answers[self.position];
-        answer.is_answered()
+        self.files.ready()
+            && answer.is_answered()
             && answer.text.trim().len() <= MAX_ANSWER_BYTES
             && (self.position + 1 < self.answers.len()
                 || validate_answers(&self.request.input, &self.answers).is_ok())
@@ -105,7 +116,18 @@ impl Form {
     ) -> Option<Delivery> {
         let question = &self.request.items[self.position];
         cx.cancel(QUESTION_ADVANCE);
+        if self.files.pending && !matches!(button, Button::Skip) {
+            return None;
+        }
         let reply = match button {
+            Button::Attach
+            | Button::PreviousFile
+            | Button::NextFile
+            | Button::RetryFile(_)
+            | Button::RemoveFile(_) => {
+                self.file_button(key, button, cx);
+                return None;
+            }
             Button::Toggle => {
                 self.collapsed = !self.collapsed;
                 *binding = ButtonBinding::default();
@@ -142,7 +164,11 @@ impl Form {
                     answers: self.answers.clone(),
                 }
             }
-            Button::Skip => QuestionReply::Skip,
+            Button::Skip => {
+                cx.cancel_local_for(files::JOB, key);
+                self.files.interrupt();
+                QuestionReply::Skip
+            }
             _ => return None,
         };
         let deliver = self.request.deliver.clone();
@@ -150,6 +176,8 @@ impl Form {
     }
 
     fn go(&mut self, position: usize, binding: &mut ButtonBinding) {
+        self.files.current = 0;
+        self.files.notice = None;
         self.position = position;
         self.editor_id = editor_id();
         *binding = ButtonBinding::default();
@@ -289,6 +317,14 @@ impl Form {
                 .height(size),
             );
             panel += size + 4;
+            if self.accepts_files() {
+                pieces.push(self.file_controls(key, &review.binding));
+                panel += 36;
+                if let Some(notice) = self.file_notice() {
+                    pieces.push(label("question-file-notice", notice).height(20));
+                    panel += 24;
+                }
+            }
             if answer.text.trim().len() > MAX_ANSWER_BYTES {
                 pieces.push(
                     label("question-error", "Shorten your answer before sending.").height(20),
@@ -310,7 +346,7 @@ impl Form {
         if total > 1 {
             actions.push(
                 control("question-back", "Back".into(), Button::Back, false)
-                    .enabled(self.position > 0),
+                    .enabled(self.position > 0 && !self.files.pending),
             );
         }
         let title = if self.position + 1 < total {

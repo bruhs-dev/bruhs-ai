@@ -2,6 +2,7 @@ use super::{Action, Conversation, Event, Live, Sidebar, STREAM};
 use crate::{appearance, icons, tokens};
 use bruhs_models::logic::{transcript::desktop_permission_summary, user_question::QuestionReply};
 mod question;
+pub use question::files::QuestionFile;
 mod remote;
 mod tool;
 use peel::{
@@ -94,6 +95,7 @@ enum Content {
 #[derive(Clone)]
 pub(crate) enum Command {
     Text(String),
+    File(u64, u64, question::files::Event),
     Answer {
         key: u64,
         binding: ButtonBinding,
@@ -162,12 +164,14 @@ impl Conversation {
     pub(super) fn withdraw(&mut self, key: u64, id: &str, cx: &mut Context<Action>) {
         if self.reviews.front().is_some_and(|r| r.id == id) {
             cx.cancel_local_for(DELIVERY, key);
+            cx.cancel_local_for(question::files::JOB, key);
         }
         self.reviews.retain(|r| r.id != id);
     }
 
     pub(super) fn clear_reviews(&mut self, key: u64, cx: &mut Context<Action>) {
         cx.cancel_local_for(DELIVERY, key);
+        cx.cancel_local_for(question::files::JOB, key);
         self.reviews.clear();
         self.clear_secret(key, cx);
     }
@@ -309,7 +313,7 @@ impl Sidebar {
         };
         let current = self.threads[&self.current].key;
         let Some(state) = live.conversations.get_mut(&match &command {
-            Command::Delivered { key, .. } => *key,
+            Command::Delivered { key, .. } | Command::File(key, ..) => *key,
             _ => current,
         }) else {
             return;
@@ -318,6 +322,16 @@ impl Sidebar {
             return;
         };
         let delivery = match command {
+            Command::File(key, editor, event) => {
+                if review.busy || (key != current && !event.completion()) {
+                    return;
+                }
+                if let Content::Question(form) = &mut review.content {
+                    review.remote.take();
+                    form.file_event(key, editor, event, cx);
+                }
+                return;
+            }
             Command::Text(value) => {
                 if let Content::Question(form) = &mut review.content {
                     if !review.busy {

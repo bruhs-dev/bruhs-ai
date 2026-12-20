@@ -239,6 +239,14 @@ impl Sidebar {
         if shortcut == opposite && focus == Some("draft") && self.live.is_some() {
             return Some(Action::Composer(Command::Opposite));
         }
+        if focus == Some("question-text")
+            && shortcut == peel::Shortcut::character('v', false, false)
+        {
+            return self
+                .live
+                .as_ref()?
+                .question_paste(self.threads[&self.current].key, selection("question-text")?);
+        }
         if shortcut.key == peel::ShortcutKey::Character('v')
             && shortcut.primary
             && !shortcut.alt

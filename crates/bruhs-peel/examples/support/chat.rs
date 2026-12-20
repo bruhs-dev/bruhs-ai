@@ -123,7 +123,12 @@ pub fn questions() -> (impl peel::App, Replies) {
             log.lock().expect("log").push(reply);
             std::future::ready(true)
         })
-        .expect("fixture question");
+        .expect("fixture question")
+        .with_question_files(
+            bruhs_models::ids::ThreadId::try_from("00000000-0000-4000-8000-000000000001")
+                .expect("fixture thread"),
+            |_, _| std::future::ready(Err("Unexpected file request".into())),
+        );
         Box::new(Waiting(Some(Event::Permission(ask))))
     });
     (model, replies)

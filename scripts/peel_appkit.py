@@ -70,7 +70,8 @@ def main():
                   for scene in ("", "-edit", "-inline") for mode in ("reader", "follow")]
     if options.media:
         probes = [("--media", "AppKit inline image and thread find captured"),
-                  ("--attachments", "AppKit sent and question file previews passed")]
+                  ("--attachments", "AppKit sent and question file previews passed"),
+                  ("--question", "AppKit questions, number keys, focused custom answer, stale choice, navigation and draft passed")]
     if options.branch:
         probes = [("--branch", "AppKit branch chip, switcher, Edit paste routing and # pull requests passed")]
     features = []
@@ -114,7 +115,7 @@ def main():
                 backend = "reference" if option.startswith("--drawn-") else "native"
                 renderer = ["--env", f"PEEL_RENDERER={backend}"]
             args = [str(options.reference.resolve() / option.rsplit("-", 1)[1])] if options.reference else []
-            if options.branch or options.media:
+            if options.branch or (options.media and option != "--question"):
                 args = [str(root)]
             captures = options.fields or options.dock
             if isinstance(captures, Path):

@@ -41,6 +41,10 @@ fn prepare() {
         choice.title().to_string().contains('✓'),
         "number key did not select the first choice"
     );
+    let attach = control(&window, "question-attach")
+        .downcast::<NSButton>()
+        .expect("file picker");
+    assert!(attach.isEnabled() && !attach.isHidden());
     let editor = control(&window, "question-text")
         .downcast::<NSTextView>()
         .expect("answer field");
@@ -84,6 +88,11 @@ fn finish(path: Option<PathBuf>, replies: super::chat::Replies) {
     if let Some(path) = path {
         save_window(&window, &path);
     }
+    let attach = control(&window, "question-attach");
+    assert!(
+        attach.visibleRect().size.height >= 24.,
+        "clipped file picker"
+    );
     let stale = control(&window, "question-choice-1")
         .downcast::<NSButton>()
         .expect("old choice");
@@ -92,6 +101,7 @@ fn finish(path: Option<PathBuf>, replies: super::chat::Replies) {
     unsafe {
         stale.performClick(None);
     }
+    assert!(super::mac::find_control(&window, "question-attach").is_none());
     press(&window, "question-choice-0");
     press(&window, "question-choice-1");
     press(&window, "question-back");

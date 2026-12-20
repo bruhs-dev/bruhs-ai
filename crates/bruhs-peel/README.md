@@ -597,12 +597,21 @@ unfinished or unavailable copies. The app does not save the original
 picker paths or the contents of a failed copy in the draft. Removing a
 file from the draft does not delete the stored copy. The attachment list
 currently shows one file at a time. The composer accepts file drops and
-clipboard images. Uploads in question forms still need separate work.
+clipboard images.
 
 Select an underlined file name in a sent message or a question to open it
 in the side panel. Peel checks stored copies against the upload store and
 project files against the trusted checkout. HTML opens as source. Switching
-threads closes the attachment and discards a pending preview.
+threads closes the attachment and discards a pending preview. The Files
+panel and editor launcher use the selected thread’s checkout. Opening a
+worktree file rechecks trust and the worktree’s registration in Git.
+
+Standalone reply images appear after the reply finishes. **Source** shows
+the image address. **Preview** returns to the image. For external images,
+review the address and choose **Load external media** for each image you
+want to see. Reopening the thread requires fresh approval. **Download**
+saves the displayed bytes to a location you choose, even if the original
+file has changed. The desktop host caps inline images at 32 MiB.
 
 While a reply streams, tool activity follows the answer. When the reply
 finishes, activity moves above the answer. Zen waits for completion and
@@ -711,12 +720,13 @@ the custom answer or change the page. Multiple choices wait for **Next** or
 **Send answers**. Use **Back** to revise an answer or **Skip** to decline
 the request. The composer keeps its own draft.
 
-The trial cannot attach files or paste images into answers yet. Malformed
-questions, requests without a local ticket, secrets and access to other
-threads still stop the turn. A failed question delivery keeps the answers
-for correction while the request is active. A failed tool decision stops
-the turn and pauses queued prompts. Media, integrated installation and
-resuming an in-flight approval remain unavailable in this mode.
+On questions with a custom answer, use **Attach files** or paste a file
+or image in the answer field. Attachments stay with the question when you
+go back and forth. Retry or remove a failed attachment before continuing.
+Peel keeps an answer with local changes off the phone’s review screen.
+A failed question delivery keeps the answers for correction while the
+request is active. A failed tool decision stops the turn and pauses
+queued prompts. Resuming an in-flight approval remains unavailable.
 
 For an isolated test, run the following on macOS. The test starts its own
 copy of the Workbench CLI fixture, a synthetic Claude executable and a fake
@@ -1109,7 +1119,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_ios_pair.py --approval` | Checks review text and both buttons in each client, then denies the synthetic request in Peel |
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
 | `python3 scripts/peel_appkit.py --reader` | Checks selection, reading position, focus, the working indicator, tool activity and final Markdown. Repeats while following the end. |
-| `python3 scripts/peel_appkit.py --media` | Exercises inline image search and opens a sent text file and a question image. Checks draft focus after closing the viewer. |
+| `python3 scripts/peel_appkit.py --media` | Exercises image consent, Source and Preview, Find, the sent file viewer, compact question controls and draft focus. External images use a synthetic host. |
 | `python3 scripts/peel_appkit.py --branch` | Checks the branch switcher’s expanded state, paste routing and pull request suggestions in a synthetic checkout. |
 | `python3 scripts/peel_appkit.py --fields target/field-pairs` | Checks a light input in a dark theme with native and drawn buttons. Captures the composer and Settings search and verifies their text, hints, caret, labels, focus, emoji selection and undo. |
 | `python3 scripts/peel_appkit.py --dock [CAPTURES]` | Runs the same synthetic workspace through native and drawn buttons. Checks code language selection and undo, task modes, keyboard and draft selection, calendar scrolling and gestures, settings, archive recovery and meeting notes. Supply a directory to save composer and picker screenshots. |
