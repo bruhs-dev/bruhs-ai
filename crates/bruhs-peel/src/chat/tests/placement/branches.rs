@@ -265,3 +265,20 @@ fn placement_disclosures_report_which_menu_is_open() {
     assert!(ui.input(strip::CHIP, Input::Activate));
     check(&ui, None);
 }
+
+#[test]
+fn the_badge_reserves_space_for_the_full_tracked_title_and_menu_arrow() {
+    let (mut ui, _, _, _) = with_git(None);
+    for width in [1280., 320.] {
+        ui.resize(width, 740.);
+        let badge = ui.node("composer-dirty").unwrap();
+        let title = badge.control.name();
+        assert_eq!(title, "2 files");
+        let text = (f64::from(u32::try_from(title.len()).unwrap()) * 12. * 1283. / 2000.).ceil();
+        let padding_and_arrow = 6. + 4. + 12. + 6.;
+        assert!(
+            badge.bounds.width >= text + padding_and_arrow,
+            "the tracked count no longer fits between the inset and chevron"
+        );
+    }
+}

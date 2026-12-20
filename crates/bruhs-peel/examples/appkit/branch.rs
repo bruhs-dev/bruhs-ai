@@ -93,10 +93,29 @@ fn chip(step: usize, directory: PathBuf) {
         label(&window, "composer-branch"),
         "Switch branch (⌘⇧G), main"
     );
+    let dirty = control(&window, "composer-dirty");
+    let badge = dirty
+        .downcast_ref::<objc2_app_kit::NSButton>()
+        .expect("dirty badge");
+    let title = badge.attributedTitle();
+    assert_eq!(title.string().to_string(), "3 files");
+    // SAFETY: The fixture title is nonempty and no effective range is requested.
+    let paragraph = unsafe {
+        title.attribute_atIndex_effectiveRange(
+            objc2_app_kit::NSParagraphStyleAttributeName,
+            0,
+            std::ptr::null_mut(),
+        )
+    }
+    .expect("badge paragraph style");
+    let layout = paragraph
+        .downcast_ref::<objc2_app_kit::NSParagraphStyle>()
+        .expect("paragraph");
     assert!(
-        find_control(&window, "composer-dirty").is_some(),
-        "dirty files show"
+        layout.firstLineHeadIndent() >= 4.,
+        "badge title needs leading padding"
     );
+    assert!(layout.tailIndent() <= -16., "leave room for the menu arrow");
     let editor: Retained<NSTextView> = draft(&window);
     assert!(window.makeFirstResponder(Some(&editor)));
     assert!(paste_enabled(&window), "Edit > Paste reaches the draft");

@@ -454,6 +454,14 @@ pub fn medium() -> Font {
     face!("Argon-Medium.otf")
 }
 
+pub(crate) fn small_action_width(title: &str, size: u16) -> u16 {
+    const TRACKED_ADVANCE: u64 = 1283;
+    const UNITS_PER_EM: u64 = 2000;
+    let count = u64::from(u32::try_from(title.chars().count()).unwrap_or(u32::MAX));
+    let width = (count * u64::from(size) * TRACKED_ADVANCE).div_ceil(UNITS_PER_EM);
+    u16::try_from(width + 2).unwrap_or(u16::MAX)
+}
+
 pub fn small_action() -> TextStyle {
     TextStyle {
         font: face!("ArgonTracked-Medium.ttf"),

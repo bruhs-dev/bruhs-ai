@@ -1,7 +1,6 @@
 use super::{branches, Event, Service};
 use crate::{appearance, Action, Sidebar, Thread};
 use bruhs_models::logic::run_place::WorkspaceChoice;
-use bruhs_models::num::ToIntSaturating;
 use bruhs_ui::icons;
 use peel::{
     button, column, label, list_box, row, spacer, ControlStyle, Item, Key, Rgb, Rows, View,
@@ -20,6 +19,7 @@ const STRIP_HEIGHT: u16 = CHIP_HEIGHT + 9;
 const RADIUS: u16 = 14;
 const ICON: u16 = 12;
 const CHIP_PADDING: u16 = 6;
+const CHIP_TEXT: u16 = 12;
 const MAX_CHIP: u16 = 224;
 const MAX_BRANCH: u16 = 256;
 const MENU_WIDTH: u16 = 256;
@@ -43,15 +43,10 @@ fn choice_of(id: u64) -> WorkspaceChoice {
     }
 }
 
-fn text_width(text: &str) -> f64 {
-    f64::from(u32::try_from(text.chars().count()).unwrap_or(u32::MAX)) * 7.2
-}
-
 fn chip_width(text: &str, icons: u16, max: u16) -> u16 {
     let fixed = 2 * CHIP_PADDING + icons * (ICON + 4);
-    (text_width(text) + f64::from(fixed))
-        .ceil()
-        .to_u16_saturating()
+    appearance::small_action_width(text, CHIP_TEXT)
+        .saturating_add(fixed)
         .min(max)
 }
 
@@ -62,7 +57,7 @@ fn ink() -> Rgb {
 fn text_style() -> peel::TextStyle {
     peel::TextStyle {
         foreground: Some(ink()),
-        size: 12,
+        size: CHIP_TEXT,
         ..appearance::small_action()
     }
 }
