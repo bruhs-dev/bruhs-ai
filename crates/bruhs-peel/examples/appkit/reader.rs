@@ -115,6 +115,74 @@ fn check_edit_links(view: &NSTextView, value: &str) {
     }
 }
 
+fn check_copy(window: &objc2_app_kit::NSWindow, view: &NSTextView, index: usize, y: f64) {
+    use objc2_app_kit::{NSAccessibility, NSButton, NSPasteboard, NSPasteboardTypeString};
+    let button = control(window, "copy-snippet-0")
+        .downcast::<NSButton>()
+        .expect("native copy button");
+    assert!(button.isDescendantOf(view));
+    let frame = button.frame();
+    assert!(frame.size.width > 100. && frame.size.height >= 24.);
+    assert!(
+        (frame.origin.y + frame.size.height - y).abs() < 2.
+            && frame.origin.y >= view.visibleRect().origin.y,
+        "copy control left its code at step {index} expected {y}, got {frame:?}"
+    );
+    if index == 1 {
+        assert_eq!(
+            button
+                .accessibilityLabel()
+                .expect("accessible snippet action")
+                .to_string(),
+            "Copy Rust code"
+        );
+    }
+    let capture = |state: &str| {
+        if let Some(folder) = std::env::var_os("PEEL_REPLY_CAPTURE") {
+            super::mac::save_window(
+                window,
+                &std::path::PathBuf::from(folder).join(format!("copy-{index}-{state}.png")),
+            );
+        }
+    };
+    capture("ready");
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    let original = view.selectedRange();
+    if index == 5 {
+        view.setSelectedRange(NSRange::new(original.location, 3));
+    }
+    let before = view.selectedRange();
+    let origin = view.visibleRect().origin;
+    // SAFETY: This example enables Peel test support. Its document button accepts a private
+    // pasteboard, the standard click sender may be nil and AppKit supplies the string type.
+    unsafe {
+        let _: () = objc2::msg_send![&button, peelUseTestBoard: &*board];
+        button.performClick(None);
+        assert_eq!(
+            board
+                .stringForType(NSPasteboardTypeString)
+                .expect("copied code on the private pasteboard")
+                .to_string(),
+            CODE
+        );
+    }
+    board.clearContents();
+    assert_eq!(
+        button
+            .accessibilityLabel()
+            .expect("accessible snippet action")
+            .to_string(),
+        "Copied Rust code"
+    );
+    assert_eq!(view.selectedRange(), before);
+    assert_eq!(view.visibleRect().origin, origin);
+    assert!(window.firstResponder().as_deref() == Some(view));
+    capture("copied");
+    if index == 5 {
+        view.setSelectedRange(original);
+    }
+}
+
 fn step(index: usize, trace: Trace) {
     let Trace {
         scene,
@@ -190,6 +258,9 @@ fn step(index: usize, trace: Trace) {
             window.firstResponder().as_deref() == Some(&*view),
             "focus at {index}"
         );
+        if samples == 0 && !follow && scene == Scene::Standard && matches!(index, 1 | 5 | 7) {
+            check_copy(&window, &view, index, line_y());
+        }
         let visible = view.visibleRect();
         if follow {
             let gap = view.bounds().size.height - visible.origin.y - visible.size.height;
@@ -303,6 +374,9 @@ fn step(index: usize, trace: Trace) {
                 if edit {
                     check_edit_links(&view, &value);
                 }
+                if samples == 0 && count >= 100 && follow {
+                    assert!(super::mac::find_control(&window, "copy-snippet-0").is_none());
+                }
                 super::mac::press_text(&window, "reply", " activity");
                 let expanded = text.string().to_string();
                 if edit {
@@ -333,11 +407,16 @@ fn step(index: usize, trace: Trace) {
 }
 
 fn schedule(index: usize, trace: Trace) {
-    dispatch2::DispatchQueue::main().exec_async(move || {
+    let check = move || {
         if std::panic::catch_unwind(|| step(index, trace)).is_err() {
             std::process::exit(1);
         }
-    });
+    };
+    if index == 0 && std::env::var_os("PEEL_REPLY_CAPTURE").is_some() {
+        super::mac::schedule_driver(true, check);
+    } else {
+        dispatch2::DispatchQueue::main().exec_async(check);
+    }
 }
 
 pub fn run(follow: bool, scene: Scene) -> std::io::Result<()> {

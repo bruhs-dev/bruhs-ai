@@ -64,6 +64,8 @@ pub struct Paragraph {
     pub inset_percent: u8,
     pub line_height: u16,
     pub before: u16,
+    /// How much of the spacing before a block belongs inside its backdrop.
+    pub header_height: u16,
     pub after: u16,
     pub decoration: Option<TextDecoration>,
     /// A list marker's gap on Apple hosts. In a hanging first line, a
@@ -142,6 +144,8 @@ pub struct TextRun {
     pub paragraph: Option<Paragraph>,
 }
 
+mod snippet;
+pub use snippet::Snippet;
 mod copy;
 pub use copy::copied_without_reveals;
 
@@ -237,6 +241,7 @@ struct Storage {
     runs: Vec<TextRun>,
     media: Vec<MediaAnchor>,
     links: Vec<TextLink>,
+    snippets: Vec<Snippet>,
     paragraph: Option<Paragraph>,
 }
 
@@ -258,6 +263,7 @@ impl Storage {
         self.text.push_str(&source.text[start..fragment.end]);
         self.utf16 = units + fragment.units;
         self.copy_links(&source, offset, fragment.units, units);
+        self.copy_snippets(&source, offset, fragment.units, units);
         let first_media = source.media.partition_point(|a| a.utf16.start < offset);
         self.media.extend(
             source.media[first_media..]

@@ -568,3 +568,29 @@ fn effort_display_is_window_local_across_themes_and_narrow_layouts() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reply_snippet_leaves_copy_space_once() {
+    let source = "Before 🍊\n\n```rs\nlet x = 42;\nlet y = x;\n```\n\nAfter";
+    let snapshot = super::transcript().stream(source).snapshot();
+    let text = snapshot.text();
+    assert_eq!(text, "Before 🍊\n\nlet x = 42;\nlet y = x;\n\nAfter");
+    let space = |needle: &str| {
+        let pos = text.find(needle).unwrap();
+        snapshot
+            .runs()
+            .iter()
+            .find(|r| r.bytes.contains(&pos))
+            .unwrap()
+            .paragraph
+            .unwrap()
+            .before
+    };
+    assert!(
+        space("let x") >= 24,
+        "reply code has no space for a copy control"
+    );
+    assert_eq!(space("let y"), 0);
+    assert_eq!(space("After"), 0);
+}

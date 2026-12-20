@@ -1,0 +1,147 @@
+use super::{Storage, TextBuffer, TextSnapshot, TextStyle};
+use std::ops::Range;
+
+/// A copyable block of literal text. The label and controls are outside
+/// the document, so selecting across blocks still selects only the source.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Snippet {
+    pub utf16: Range<usize>,
+    pub label: &'static str,
+    pub style: TextStyle,
+    pub inset: u16,
+    pub end_inset: u16,
+}
+
+impl Snippet {
+    pub const HEADER_HEIGHT: u16 = 30;
+
+    fn shifted(&self, by: usize) -> Self {
+        Self {
+            utf16: self.utf16.start + by..self.utf16.end + by,
+            ..self.clone()
+        }
+    }
+}
+
+impl Storage {
+    fn snippets_in(&self, start: usize, end: usize) -> impl Iterator<Item = &Snippet> {
+        let first = self.snippets.partition_point(|s| s.utf16.start < start);
+        self.snippets[first..]
+            .iter()
+            .take_while(move |s| s.utf16.end <= end)
+    }
+
+    pub(super) fn copy_snippets(&mut self, source: &Self, start: usize, end: usize, by: usize) {
+        self.snippets
+            .extend(source.snippets_in(start, end).map(|s| s.shifted(by)));
+    }
+}
+
+impl TextBuffer {
+    /// Append a block starting on a fresh paragraph. Spans are ordered UTF-8
+    /// byte ranges. Invalid or overlapping spans never discard source text.
+    pub fn push_snippet(
+        &mut self,
+        label: &'static str,
+        text: &str,
+        plain: TextStyle,
+        spans: impl IntoIterator<Item = (Range<usize>, TextStyle)>,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let start = self.snapshot().utf16_len();
+        let original = self.0.borrow().paragraph;
+        let mut column = original.unwrap_or_default();
+        let mut first = cfg!(target_os = "macos");
+        if first {
+            column.header_height = Snippet::HEADER_HEIGHT;
+            let mut header = column;
+            header.before = header.before.saturating_add(Snippet::HEADER_HEIGHT);
+            self.set_paragraph(Some(header));
+        }
+        let mut push = |part: &str, style| {
+            if first {
+                if let Some(at) = part.find('\n') {
+                    self.push_styled(&part[..=at], style);
+                    self.set_paragraph(Some(column));
+                    first = false;
+                    self.push_styled(&part[at + 1..], style);
+                    return;
+                }
+            }
+            self.push_styled(part, style);
+        };
+        let mut at = 0;
+        for (range, style) in spans {
+            if range.start < at || range.is_empty() {
+                continue;
+            }
+            let Some(token) = text.get(range.clone()) else {
+                continue;
+            };
+            push(&text[at..range.start], plain);
+            push(token, style);
+            at = range.end;
+        }
+        push(&text[at..], plain);
+        self.set_paragraph(original);
+        let mut data = self.0.borrow_mut();
+        let end = data.utf16;
+        data.snippets.push(Snippet {
+            utf16: start..end,
+            label,
+            style: plain,
+            inset: column.inset,
+            end_inset: column.end_inset,
+        });
+    }
+}
+
+impl TextSnapshot {
+    /// Visit blocks starting in a UTF-16 interval. Indices count from the
+    /// document start even when only a window of its stream is visible.
+    pub fn visit_snippets(&self, range: Range<usize>, mut visit: impl FnMut(usize, Snippet)) {
+        let data = self.data.borrow();
+        let collect = |storage: &Storage,
+                       base: usize,
+                       offset: usize,
+                       end: usize,
+                       visit: &mut dyn FnMut(usize, Snippet)| {
+            let first = storage
+                .snippets
+                .partition_point(|s| s.utf16.start < range.start.saturating_sub(offset));
+            for (index, item) in storage.snippets.iter().enumerate().skip(first) {
+                if item.utf16.end > end || item.utf16.start + offset >= range.end {
+                    break;
+                }
+                visit(base + index, item.shifted(offset));
+            }
+        };
+        collect(&data, 0, 0, self.units, &mut visit);
+        if let Some(pending) = data.pending.as_ref().filter(|_| self.units > data.utf16) {
+            let tail = pending.data.borrow();
+            let end = pending.units.min(self.units - data.utf16);
+            collect(&tail, data.snippets.len(), data.utf16, end, &mut visit);
+        }
+    }
+
+    pub fn has_snippets(&self) -> bool {
+        let data = self.data.borrow();
+        data.snippets
+            .first()
+            .is_some_and(|s| s.utf16.end <= self.units)
+            || data.pending.as_ref().is_some_and(|tail| {
+                self.units > data.utf16
+                    && tail
+                        .data
+                        .borrow()
+                        .snippets
+                        .first()
+                        .is_some_and(|s| s.utf16.end <= tail.units.min(self.units - data.utf16))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -35,6 +35,7 @@ enum Shape {
         end_inset: f64,
         percent: f64,
         right: bool,
+        header: f64,
     },
     Rule {
         color: Rgb,
@@ -91,13 +92,14 @@ fn encode(layout: &Paragraph) -> Option<String> {
             padding_y,
             border,
         } => format!(
-            "b,{},{radius},{padding_x},{padding_y},{},{},{},{},{}",
+            "b,{},{radius},{padding_x},{padding_y},{},{},{},{},{},{}",
             hex(color),
             border.map_or(-1, |c| i64::from(hex(c))),
             layout.inset,
             layout.end_inset,
             layout.inset_percent,
             u8::from(layout.right_aligned),
+            layout.header_height,
         ),
         TextDecoration::Rule { color, gap } => format!("r,{},{gap}", hex(color)),
         TextDecoration::Disclosure {
@@ -150,6 +152,7 @@ fn decode(value: &str) -> Option<Shape> {
                 end_inset,
                 percent,
                 right,
+                header: float(number()?),
             })
         }
         "r" => {
@@ -416,6 +419,7 @@ impl Geometry<'_> {
                 end_inset,
                 percent,
                 right,
+                header,
                 ..
             } => {
                 let inset = inset + (width - 2. * padding) * percent / 100.;
@@ -427,7 +431,7 @@ impl Geometry<'_> {
                 let end = width - padding - end_inset + px;
                 let before = style_at(self.storage, chars.location)
                     .map_or(0., |style| style.paragraphSpacingBefore());
-                let top = first.origin.y + before - py;
+                let top = first.origin.y + (before - header).max(0.) - py;
                 let bottom = last.origin.y + last.size.height + py;
                 (left, top, end - left, bottom - top, radius)
             }
@@ -850,6 +854,7 @@ mod tests {
                 end_inset: 12.,
                 percent: 15.,
                 right: true,
+                header: 0.,
             })
         );
         let rule = Paragraph {

@@ -296,3 +296,33 @@ fn zen_waits_for_completion_and_displays_only_text_after_the_last_tool() {
         "{done}"
     );
 }
+
+#[test]
+fn reply_snippet_keeps_each_fenced_body_during_streaming_and_completion() {
+    use crate::chat::Event;
+    let mut history = History::default();
+    history.begin("🪴 `inline`".into(), Vec::new());
+    let bodies = |snapshot: &peel::TextSnapshot| {
+        let units: Vec<_> = snapshot.text().encode_utf16().collect();
+        let mut found = Vec::new();
+        snapshot.visit_snippets(0..snapshot.utf16_len(), |_, item| {
+            found.push((item.label, String::from_utf16(&units[item.utf16]).unwrap()));
+        });
+        found
+    };
+    history.apply(Event::Text("🍊\n\n````rs\nlet x = ".into()));
+    let partial = history.snapshot(None).clone();
+    assert_eq!(bodies(&partial), [("Rust", "let x = ".into())]);
+    let first = "let x = \"🍊\";\n\t// ```\n";
+    history.apply(Event::Text("\"🍊\";\n\t// ```\n\n````\n\nThen".into()));
+    assert_eq!(bodies(history.snapshot(None)), [("Rust", first.into())]);
+    history.apply(Event::Text("\n\n~~~unknown\nprint(1)\n~~~\n\nTail".into()));
+    let both = [("Rust", first.into()), ("Code", "print(1)".into())];
+    assert_eq!(bodies(history.snapshot(None)), both);
+    history.apply(Event::Text(" end".into()));
+    history.finish(false, None);
+    let finished = history.snapshot(None);
+    assert_eq!(bodies(finished), both);
+    assert_eq!(bodies(&partial), [("Rust", "let x = ".into())]);
+    assert!(!finished.text().contains("Copy Rust"));
+}

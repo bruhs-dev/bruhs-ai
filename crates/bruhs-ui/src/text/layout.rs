@@ -318,32 +318,23 @@ impl Prose {
             ..base
         };
         let mut tokens = Vec::new();
-        if let Some(language) = language
-            .and_then(crate::input::language::language)
-            .filter(|l| !l.id.is_empty())
-        {
+        let syntax = language.and_then(crate::input::language::language);
+        if let Some(language) = syntax.filter(|l| !l.id.is_empty()) {
             highlight_code(language.id, text, 0, &mut tokens);
         }
-        let mut at = 0;
-        for (range, kind) in tokens {
-            let start = range.start.clamp(at, text.len());
-            let end = range.end.clamp(start, text.len());
-            if start > at {
-                out.push_styled(&text[at..start], plain);
-            }
-            if end > start {
-                out.push_styled(
-                    &text[start..end],
+        out.push_snippet(
+            syntax.map_or("Code", |l| l.label),
+            text,
+            plain,
+            tokens.into_iter().map(|(range, kind)| {
+                (
+                    range,
                     TextStyle {
                         foreground: Some(panel.token_color(kind)),
                         ..plain
                     },
-                );
-            }
-            at = end;
-        }
-        if at < text.len() || text.is_empty() {
-            out.push_styled(&text[at..], plain);
-        }
+                )
+            }),
+        );
     }
 }

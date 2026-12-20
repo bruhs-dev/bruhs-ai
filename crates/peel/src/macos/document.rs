@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 
 #[cfg(feature = "webview")]
 mod media;
+mod snippets;
 
 define_class!(
     // SAFETY: A read-only AppKit document. Size changes occur on the main thread.
@@ -16,6 +17,20 @@ define_class!(
     struct DocumentView;
 
     impl DocumentView {
+        #[unsafe(method(scrollPoint:))]
+        fn scroll_to(&self, point: NSPoint) {
+            // SAFETY: Forward this document's scroll request before reading its viewport.
+            unsafe { let _: () = msg_send![super(self), scrollPoint: point]; }
+            snippets::place(self);
+        }
+
+        #[unsafe(method(viewWillDraw))]
+        fn prepare(&self) {
+            snippets::place(self);
+            // SAFETY: Forward to the view before AppKit displays its descendants.
+            unsafe { let _: () = msg_send![super(self), viewWillDraw]; }
+        }
+
         #[unsafe(method(drawViewBackgroundInRect:))]
         fn draw_background(&self, rect: NSRect) {
             // SAFETY: Forward to the superclass before drawing decorations above its fill.
@@ -188,6 +203,7 @@ pub(super) fn key_input(event: &objc2_app_kit::NSEvent) -> Option<crate::Documen
 
 impl Drop for Document {
     fn drop(&mut self) {
+        snippets::forget(&self.view);
         super::reveal::forget(&self.view);
     }
 }
@@ -668,6 +684,9 @@ impl Document {
             if let Some(y) = self.line_y(at) {
                 self.view.scrollPoint(NSPoint::new(x, y - offset));
             }
+        }
+        if resize || !unchanged {
+            snippets::set(&self.view, next);
         }
         self.reveal(next, style, !unchanged);
         *shown = Some(next.clone());
