@@ -380,6 +380,12 @@ impl App for Sidebar {
         let ring = composer.border;
         let radius = tokens::CHAT_COMPOSER_RADIUS;
         let inset = tokens::CHAT_COMPOSER_INPUT_INSET - 1;
+        let prompt_style = TextStyle {
+            foreground: Some(composer.value),
+            font: appearance::prose().code,
+            size: tokens::APP_INPUT_TEXT_SIZE,
+            ..appearance::theme().body
+        };
         let input = editor(
             "draft",
             bruhs_models::logic::commands::COMPOSER_PLACEHOLDER,
@@ -393,12 +399,7 @@ impl App for Sidebar {
             placeholder: Some(composer.placeholder),
             caret: Some(composer.caret),
             selection: Some(composer.selection),
-            text: TextStyle {
-                foreground: Some(composer.value),
-                font: appearance::prose().code,
-                size: tokens::APP_INPUT_TEXT_SIZE,
-                ..appearance::theme().body
-            },
+            text: prompt_style,
             text_padding: Some((inset, inset)),
             line_height: Some(f64::from(tokens::CHAT_COMPOSER_LINE_HEIGHT)),
             ..ControlStyle::default()
@@ -458,6 +459,7 @@ impl App for Sidebar {
         let draft_height = draft_height
             + bruhs_ui::controls::composer_growth(
                 &current.draft,
+                prompt_style,
                 self.conversation_width(pane_width, gutter),
                 self.terminal.chat_bounds(bounds).height * 0.5 - f64::from(draft_height),
             );

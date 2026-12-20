@@ -103,22 +103,40 @@ pub(super) fn readable(ink: Rgb, fill: Rgb, minimum: f64) -> Rgb {
     }
 }
 
-/// Additional composer height in whole lines, estimated from the prompt
-/// font's monospace advance. Stop scanning at the viewport's row limit.
-pub fn composer_growth(draft: &str, width: f64, available: f64) -> u16 {
+/// Additional composer height in whole lines. Ask the native editor for
+/// shaped lines on Unicode drafts when available. Bound work on large pastes.
+pub fn composer_growth(draft: &str, style: TextStyle, width: f64, available: f64) -> u16 {
     use crate::tokens::{
         CHAT_COMPOSER_INPUT_INSET, CHAT_COMPOSER_MAX_ROWS, CHAT_COMPOSER_MIN_ROWS,
     };
     const LINE: u16 = crate::tokens::CHAT_COMPOSER_LINE_HEIGHT;
     let room = width - 2. * f64::from(CHAT_COMPOSER_INPUT_INSET);
+    if draft.is_empty() || available < f64::from(LINE) {
+        return 0;
+    }
+    let mut limit = CHAT_COMPOSER_MIN_ROWS;
+    let mut cap = 0;
+    while limit < CHAT_COMPOSER_MAX_ROWS && f64::from(cap + LINE) <= available {
+        limit += 1;
+        cap += LINE;
+    }
+    let growth = |rows: usize| {
+        u16::try_from(rows.saturating_sub(CHAT_COMPOSER_MIN_ROWS))
+            .unwrap_or_default()
+            .saturating_mul(LINE)
+    };
+    if draft.len() <= 8192 && !draft.is_ascii() {
+        if let Some(lines) = style.wrapped_lines(draft, room, limit) {
+            return growth(lines);
+        }
+    }
     const NEON_ADVANCE_EM: f64 = 0.62;
-    let columns = (room / (NEON_ADVANCE_EM * f64::from(APP_INPUT_TEXT_SIZE)))
+    let columns = (room / (NEON_ADVANCE_EM * f64::from(style.size.max(1))))
         .floor()
         .max(1.);
     let mut used = 0.;
     let mut word = 0.;
     let mut rows = 1;
-    let mut extra = 0;
     let mut chars = draft.chars().peekable();
     while let Some(ch) = chars.next() {
         if matches!(ch, '\r' | '\n') {
@@ -146,15 +164,9 @@ pub fn composer_growth(draft: &str, width: f64, available: f64) -> u16 {
             used = word;
         }
         rows += 1;
-        if rows > CHAT_COMPOSER_MIN_ROWS {
-            if f64::from(extra + LINE) > available {
-                break;
-            }
-            extra += LINE;
-        }
-        if rows == CHAT_COMPOSER_MAX_ROWS {
+        if rows == limit {
             break;
         }
     }
-    extra
+    growth(rows)
 }

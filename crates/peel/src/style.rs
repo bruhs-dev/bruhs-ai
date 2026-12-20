@@ -43,6 +43,24 @@ impl Default for TextStyle {
     }
 }
 
+impl TextStyle {
+    /// Count visual lines of plain editor text, including an empty final
+    /// line. Width excludes insets. Returns at most `limit` lines, or
+    /// `None` when native measurement is unavailable or width is invalid.
+    /// Currently available with the AppKit host.
+    pub fn wrapped_lines(self, text: &str, width: f64, limit: usize) -> Option<usize> {
+        #[cfg(all(target_os = "macos", feature = "native"))]
+        {
+            self.appkit_lines(text, width, limit)
+        }
+        #[cfg(not(all(target_os = "macos", feature = "native")))]
+        {
+            let _ = (text, width, limit);
+            None
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ScrollbarStyle {
     pub thumb: Rgb,

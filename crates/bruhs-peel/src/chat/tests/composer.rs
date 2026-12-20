@@ -875,3 +875,25 @@ fn composer_auto_grow_matches_the_prompt_font_wrap_boundary() {
     };
     assert_eq!(style.line_height, Some(20.));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn composer_auto_grow_uses_textkit_for_fallback_fonts_and_combining_marks() {
+    let (mut ui, _) = window();
+    let initial = ui.node("draft").unwrap().bounds.height;
+    for (text, growth) in [
+        ("好".repeat(140), 20.),
+        ("e\u{301}".repeat(100), 0.),
+        ("👩‍💻".repeat(100), 20.),
+        ("好\r\n\r\n".to_owned(), 20.),
+        ("好".repeat(600), 160.),
+        ("好".repeat(100), 0.),
+    ] {
+        assert!(ui.input("draft", Input::Edit(text)));
+        assert_eq!(
+            ui.node("draft").unwrap().bounds.height,
+            initial + growth,
+            "draft growth must count shaped lines"
+        );
+    }
+}

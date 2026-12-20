@@ -186,6 +186,15 @@ fn check_growth(window: &NSWindow) {
         "third soft row must fit the prompt"
     );
     assert_eq!(editor.textContainerInset().height, 15.);
+    for (text, growth) in [
+        ("好".repeat(140), 20.),
+        ("e\u{301}".repeat(100), 0.),
+        ("👩‍💻".repeat(100), 20.),
+        ("好\n\n".to_owned(), 20.),
+    ] {
+        replace(&text);
+        assert_eq!(height(), initial + growth, "native draft line count");
+    }
     replace("first\nsecond");
     assert_eq!(height(), initial, "two lines fit at rest");
     replace("first\nsecond\nthird");

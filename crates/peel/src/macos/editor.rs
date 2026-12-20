@@ -22,6 +22,8 @@ use objc2_foundation::{
 };
 use std::cell::Cell;
 
+mod measure;
+
 define_class!(
     // SAFETY: AppKit handles rendering. Pointer events must reach the editor below.
     #[unsafe(super=NSTextField)]
