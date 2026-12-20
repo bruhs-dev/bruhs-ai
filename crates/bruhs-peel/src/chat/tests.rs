@@ -1601,21 +1601,21 @@ fn sidebar_question_keeps_long_previews_and_rejects_incomplete_or_oversize_text(
         |_| async { panic!("draft was submitted") },
     )
     .unwrap();
-    let turn = log.borrow()[0].clone();
-    turn.borrow_mut().send(Event::Permission(ask));
+    log.borrow()[0].borrow_mut().send(Event::Permission(ask));
     ui.poll_local(|| {});
-    assert!(ui
-        .node("notice")
-        .unwrap()
-        .control
-        .name()
-        .contains("Needs an answer"));
     assert!(!ui.input("question-next", Input::Activate));
-    for (w, h) in [(1280., 740.), (640., 480.), (320., 540.), (390., 800.)] {
+    for (w, h, expected) in [
+        (1280., 740., "Waiting for your answer"),
+        (640., 480., "Waiting for your answer"),
+        (320., 540., "Needs an answer"),
+        (390., 800., "Needs an answer"),
+    ] {
         ui.resize(w, h);
         let reply = ui.node("reply").unwrap().bounds;
         assert!(reply.height >= 32., "transcript at {w} × {h}: {reply:?}");
-        assert!(ui.node("notice").unwrap().bounds.height >= 16.);
+        let status = ui.node("working-status").xor(ui.node("notice")).unwrap();
+        assert_eq!(status.control.name(), expected);
+        assert!(status.bounds.height >= 16.);
         for name in [
             "question-toggle",
             "question-body",
@@ -1653,7 +1653,7 @@ fn sidebar_question_keeps_long_previews_and_rejects_incomplete_or_oversize_text(
     assert!(work(&mut ui).is_empty());
     assert!(ui.input("send", Input::Activate));
     ui.poll_local(|| {});
-    assert!(turn.borrow().dropped);
+    assert!(log.borrow()[0].borrow().dropped);
     assert!(ui.node("question-toggle").is_none());
 }
 

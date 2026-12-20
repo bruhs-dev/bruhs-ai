@@ -307,7 +307,13 @@ pub fn setup(
             );
             check_send(&window, false);
             press(&window, "setup-login");
-            assert!(label("notice").contains("Default permissions"));
+            assert_eq!(label("notice"), "In memory");
+            assert!(find_control(&window, "access-mode").is_none());
+            let model = control(&window, "model");
+            assert!(NSAccessibility::accessibilityLabel(&*model)
+                .expect("model name")
+                .to_string()
+                .contains("Sonnet"));
             check_send(&window, true);
             assert!(window.firstResponder().as_deref() == Some(&*editor));
             assert_eq!(editor.string().to_string(), "Draft 🍊");

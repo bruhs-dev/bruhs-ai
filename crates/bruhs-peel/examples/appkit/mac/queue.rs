@@ -74,11 +74,17 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
                     )
                 };
             };
+            let check_progress = || {
+                let status = control(&window, "working-status");
+                assert!(status.isDescendantOf(&control(&window, "reply")));
+                assert!(find_control(&window, "notice").is_none());
+            };
             for prompt in ["running", "queued 🍊"] {
                 type_text(prompt);
                 if prompt == "running" {
                     check_send(&window, true);
                 } else {
+                    check_progress();
                     let button = control(&window, "send")
                         .downcast::<NSButton>()
                         .expect("queue button");
@@ -128,6 +134,7 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
             };
             open();
             assert_eq!(draft(&window).string().to_string(), "queued 🍊");
+            check_progress();
             let save = control(&window, "queue-save")
                 .downcast::<NSButton>()
                 .expect("banner save");
@@ -173,6 +180,32 @@ pub fn queue(folder: Option<std::path::PathBuf>) -> std::io::Result<()> {
             unsafe { remove.performClick(None) };
             assert!(find_control(&window, "queued").is_none(), "the row is gone");
             assert_eq!(draft(&window).string().to_string(), "prior draft");
+            enter(&window);
+            check_progress();
+            press(&window, "send");
+            assert!(find_control(&window, "working-status").is_none());
+            assert_eq!(
+                control(&window, "notice")
+                    .downcast::<NSTextField>()
+                    .expect("paused queue")
+                    .stringValue()
+                    .to_string(),
+                "Queue paused, 1 queued"
+            );
+            assert_eq!(
+                control(&window, "send")
+                    .downcast::<NSButton>()
+                    .expect("resume button")
+                    .title()
+                    .to_string(),
+                "Resume"
+            );
+            if let Some(dir) = &folder {
+                save_view(
+                    &window.contentView().expect("content"),
+                    &dir.join("composer-paused.png"),
+                );
+            }
         })
         .is_err()
         {

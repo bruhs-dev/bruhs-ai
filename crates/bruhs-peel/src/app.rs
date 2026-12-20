@@ -531,8 +531,13 @@ impl App for Sidebar {
         let reply = current
             .reply
             .snapshot(self.panel.available().then_some(current.key));
+        let progress = self
+            .live
+            .as_ref()
+            .filter(|_| reply.utf16_len() > 0)
+            .and_then(|live| live.working_row(current, compact));
         let notice = if let Some(live) = &self.live {
-            live.notice(current)
+            live.notice(current, progress.is_some())
         } else {
             Some(self.workspace_copy.as_ref().map_or_else(
                 || label("notice", "Offline. Drafts stay in memory"),
@@ -629,11 +634,7 @@ impl App for Sidebar {
                     search_match: self.find_match(found.as_ref()),
                     ..ControlStyle::default()
                 });
-                let transcript = match self
-                    .live
-                    .as_ref()
-                    .and_then(|live| live.working_row(current, compact))
-                {
+                let transcript = match progress {
                     Some((footer, height)) => transcript.scroll_footer(footer, height),
                     None => transcript,
                 };

@@ -96,7 +96,7 @@ fn command_enter_steers_a_running_claude_turn_above_its_reply() {
     assert!(asked < steer, "{text}");
     deliver(&mut ui);
     assert!(shown(&ui).contains("also add tests 🍊"));
-    assert!(!notice(&ui).contains(STEER_UNAVAILABLE));
+    assert!(ui.node("notice").is_none());
     log.borrow()[0].borrow_mut().send(Event::Done);
     ui.poll_local(|| {});
     assert!(
@@ -147,7 +147,7 @@ fn a_failed_steer_drops_the_message_and_restores_an_empty_draft() {
     assert_eq!(notice(&ui), "No turn is running here");
     assert!(ui.input("send", Input::Activate));
     assert_eq!(draft(&ui), "", "a new send clears the error and queues");
-    assert!(!notice(&ui).contains("No turn"));
+    assert!(ui.node("notice").is_none());
 }
 
 #[test]

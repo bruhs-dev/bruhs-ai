@@ -128,7 +128,7 @@ fn shown(ui: &Session<impl App>) -> String {
 
 #[test]
 fn credential_card_waits_for_input_without_stopping_the_turn() {
-    let (ui, log, host) = opened(SecretRequest {
+    let (mut ui, log, host) = opened(SecretRequest {
         storage_unavailable: true,
         ..request("one")
     });
@@ -162,7 +162,11 @@ fn credential_card_waits_for_input_without_stopping_the_turn() {
         name(&ui, "working-status").as_deref(),
         Some("Waiting for your approval")
     );
-    assert!(name(&ui, "notice").unwrap().ends_with("Needs input"));
+    assert!(ui.node("notice").is_none());
+    ui.resize(390., 800.);
+    assert!(ui.node("working-status").is_none());
+    assert_eq!(name(&ui, "notice").as_deref(), Some("Needs input"));
+    ui.resize(1280., 740.);
     assert_eq!(name(&ui, "send").as_deref(), Some("Interrupt"));
     assert!(!log.borrow()[0].borrow().dropped);
     assert!(decisions(&host).is_empty());
@@ -412,7 +416,14 @@ fn a_pending_approval_outranks_the_credential_in_the_notice() {
             |_| std::future::ready(true),
         )),
     );
-    assert!(name(&ui, "notice").unwrap().ends_with("Needs approval"));
+    assert!(ui.node("notice").is_none());
+    assert_eq!(
+        name(&ui, "working-status").as_deref(),
+        Some("Waiting for your approval")
+    );
+    ui.resize(390., 800.);
+    assert!(ui.node("working-status").is_none());
+    assert_eq!(name(&ui, "notice").as_deref(), Some("Needs approval"));
 }
 
 #[test]

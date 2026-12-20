@@ -1,5 +1,5 @@
 use crate::{appearance, Action};
-use bruhs_models::agent::{AgentProvider, PermissionMode};
+use bruhs_models::agent::PermissionMode;
 use peel::{button, ControlStyle, TextStyle, View};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -91,19 +91,6 @@ impl Access {
         match choice {
             Choice::Plan(plan) => plan == self.plan(),
             Choice::Mode(mode) => mode == self.chosen(),
-        }
-    }
-
-    pub fn notice(self, provider: AgentProvider) -> &'static str {
-        match (self.mode, provider) {
-            (mode, AgentProvider::Antigravity) if mode != PermissionMode::BypassPermissions => {
-                "Needs Full access"
-            }
-            (PermissionMode::Plan, _) => "Plan mode",
-            (PermissionMode::AcceptEdits, _) => "Accept edits",
-            (PermissionMode::BypassPermissions, _) => "Full access",
-            (PermissionMode::Default, AgentProvider::Claude) => "Default permissions",
-            (PermissionMode::Default, _) => "Read only",
         }
     }
 

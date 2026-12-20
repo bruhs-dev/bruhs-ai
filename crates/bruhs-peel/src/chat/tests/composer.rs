@@ -291,10 +291,11 @@ fn access_mode_is_chosen_in_the_picker_shown_in_the_footer_and_sent() {
         log.borrow()[1].borrow().request.permission_mode,
         PermissionMode::AcceptEdits
     );
-    let Control::Label { text, .. } = &ui.node("notice").unwrap().control else {
-        panic!()
-    };
-    assert!(text.as_str().contains("Accept edits"), "{}", text.as_str());
+    assert_eq!(
+        ui.node("access-mode").unwrap().control.name(),
+        "Accept edits"
+    );
+    assert!(ui.node("notice").is_none());
 }
 
 #[test]

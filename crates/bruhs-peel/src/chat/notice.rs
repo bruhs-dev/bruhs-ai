@@ -99,7 +99,7 @@ impl Live {
                 .is_some_and(|c| c.missing_retry_file || c.steer_error().is_some())
     }
 
-    pub fn notice(&self, thread: &Thread) -> Option<View<Action>> {
+    pub fn notice(&self, thread: &Thread, showing_progress: bool) -> Option<View<Action>> {
         if self.failed_save() {
             return Some(button(
                 "retry-save",
@@ -144,9 +144,10 @@ impl Live {
                 "Copy unavailable. Attach the file again and resend.",
             ));
         }
+        if showing_progress {
+            return None;
+        }
         let queued = state.map_or(0, |c| c.queue.len());
-        let provider = AgentProvider::for_model(&thread.model.id);
-        let access = self.access_for(thread);
         let status = if self.needs_answer(thread.key) {
             "Needs an answer"
         } else if state.is_some_and(|c| !c.reviews.is_empty()) {
@@ -159,23 +160,18 @@ impl Live {
             "Queue paused"
         } else if state.is_some_and(|c| c.desktop_history) {
             "Imported history. Replies start a new session"
+        } else if AgentProvider::for_model(&thread.model.id) == AgentProvider::Antigravity
+            && self.access_for(thread).mode()
+                != bruhs_models::agent::PermissionMode::BypassPermissions
+        {
+            "Needs Full access"
         } else {
-            if provider == AgentProvider::Antigravity
-                && access.mode() != bruhs_models::agent::PermissionMode::BypassPermissions
-            {
-                return Some(label("notice", access.notice(provider)));
-            }
             self.storage_warning()?
         };
-        let suffix = if queued > 0 {
-            format!(", {queued} queued")
+        Some(if queued > 0 {
+            label("notice", format!("{status}, {queued} queued"))
         } else {
-            String::new()
-        };
-        let mode = access.notice(provider);
-        Some(label(
-            "notice",
-            format!("{}, {mode}, {status}{suffix}", thread.model.label()),
-        ))
+            label("notice", status)
+        })
     }
 }

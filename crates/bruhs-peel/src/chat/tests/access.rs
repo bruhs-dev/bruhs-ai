@@ -81,8 +81,8 @@ fn a_project_override_runs_its_own_mode_until_the_menu_changes_every_thread() {
     assert_eq!(chip(&ui), None);
     send(&mut ui, "window");
     assert_eq!(sent(&log, 1), PermissionMode::Default);
-    let notice = ui.node("notice").unwrap().control.name().to_owned();
-    assert!(notice.contains("Read only"), "{notice}");
+    assert!(ui.node("notice").is_none());
+    assert_eq!(chip(&ui), None);
     finish(&log, 1, &mut ui);
     assert_eq!(
         modes(&ui),
@@ -194,8 +194,8 @@ fn antigravity_says_it_needs_full_access_until_it_has_it() {
     }
     pick(&mut ui, "Build");
     pick(&mut ui, "Full access");
-    let text = notice(&ui);
-    assert!(text.contains(", Full access,"), "{text}");
+    assert_eq!(chip(&ui).as_deref(), Some("Full access"));
+    assert_eq!(notice(&ui), "In memory");
 }
 
 #[test]
@@ -347,4 +347,48 @@ fn a_saved_override_reopens_on_its_thread_and_a_menu_change_clears_it() {
         .unwrap()
         .iter()
         .all(|t| t.get("access").is_none()));
+}
+
+#[test]
+fn composer_status_uses_the_transcript_during_a_live_reply() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let (mut ui, log) = recovering(dir.path());
+    assert!(ui.node("notice").is_none());
+    send(&mut ui, "Write a test");
+    let check = |ui: &Session<Sidebar>| {
+        assert!(ui
+            .node("working-status")
+            .unwrap()
+            .control
+            .name()
+            .starts_with("Working"));
+        assert!(
+            ui.node("notice").is_none(),
+            "active turn duplicates the working row above the composer"
+        );
+        assert!(ui.node("model").is_some());
+    };
+    check(&ui);
+    log.borrow()[0]
+        .borrow_mut()
+        .send(Event::Text("First line".into()));
+    ui.poll_local(|| {});
+    for width in [1280., 640., 390., 1280.] {
+        ui.resize(width, 740.);
+        check(&ui);
+    }
+    let running = ui.node("reply").unwrap().bounds.height;
+    send(&mut ui, "Second task");
+    check(&ui);
+    assert!(ui.node("queued").is_some());
+    assert!(ui.input("send", Input::Activate));
+    assert!(ui.node("working-status").is_none());
+    assert!(ui
+        .node("notice")
+        .unwrap()
+        .control
+        .name()
+        .contains("Queue paused"));
+    assert!(ui.node("queued").is_some());
+    assert!(ui.node("reply").unwrap().bounds.height < running);
 }

@@ -254,12 +254,7 @@ fn attachments_retry_reports_a_missing_copy_and_keeps_the_failed_turn() {
         .name()
         .contains("Attach the file again"));
     send(&mut ui, "next request");
-    assert!(!ui
-        .node("notice")
-        .unwrap()
-        .control
-        .name()
-        .contains("Attach the file again"));
+    assert!(ui.node("notice").is_none());
 }
 
 fn captured() -> WindowCapture {

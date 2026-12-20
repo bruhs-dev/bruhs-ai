@@ -1042,7 +1042,8 @@ fn worktree_branch_feedback_is_visible_until_dismissed() {
         "worktree branch feedback was only announced"
     );
     assert!(ui.input("dismiss-notice", Input::Activate));
-    assert_ne!(ui.node("notice").unwrap().control.name(), message);
+    assert!(ui.node("notice").is_none());
+    assert!(ui.node("working-status").is_some());
     assert!(ui.node("dismiss-notice").is_none());
     assert_eq!(log.borrow().len(), 1);
 }
