@@ -540,3 +540,24 @@ fn media_download_saves_the_approved_payload_without_contacting_the_host_again()
     assert_eq!(std::fs::read(path).unwrap(), b"local bytes");
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn closing_a_preview_expires_its_outstanding_save_dialog() {
+    let (mut ui, _) = mixed_media();
+    press(&mut ui, "Load external media · Slides");
+    assert_eq!(load(&mut ui), 1);
+    press(&mut ui, "Download · Slides");
+    let prompt = ui.take_file_prompt().unwrap();
+    press(&mut ui, "Close preview · Slides");
+    press(&mut ui, "Load external media · Slides");
+    assert_eq!(load(&mut ui), 1);
+    let directory = bruhs_os::temp::tempdir().unwrap();
+    let path = directory.path().join("slides.pdf");
+    ui.complete(prompt.finish(Ok(vec![path])).unwrap());
+    assert!(
+        ui.take_requests()
+            .into_iter()
+            .all(|req| req.key() != Some(SAVE)),
+        "a stale dialog must not save the reopened payload"
+    );
+}

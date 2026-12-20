@@ -82,6 +82,7 @@ impl Drop for Picture {
 }
 
 type Position = (usize, usize);
+#[derive(Clone)]
 pub(crate) struct Source {
     at: Position,
     src: String,
@@ -303,6 +304,13 @@ impl Picture {
 }
 
 impl Card {
+    fn close(&mut self) {
+        self.source = Arc::new((*self.source).clone());
+        self.picture = initial(&self.source.src, self.source.kind);
+        self.show_source = false;
+        self.save_error = None;
+    }
+
     fn append(
         &self,
         buffer: &mut TextBuffer,
@@ -514,13 +522,11 @@ impl Sidebar {
                 card.show_source = !card.show_source;
                 card.save_error = None;
             }
-            ImageAction::Close(source) => {
+            ImageAction::Close(_) => {
                 if !matches!(card.picture, Picture::Media(_)) {
                     return;
                 }
-                card.picture = initial(&source.src, source.kind);
-                card.show_source = false;
-                card.save_error = None;
+                card.close();
             }
             ImageAction::Load(source) => {
                 if card.show_source || !matches!(card.picture, Picture::Blocked | Picture::Closed) {
@@ -531,9 +537,12 @@ impl Sidebar {
                     for other in history.pictures.get_mut().values_mut() {
                         if other.source.kind != MediaKind::Image
                             && !Arc::ptr_eq(&other.source, &source)
+                            && matches!(
+                                other.picture,
+                                Picture::Media(_) | Picture::Loading | Picture::Wanted
+                            )
                         {
-                            other.picture = initial(&other.source.src, other.source.kind);
-                            other.save_error = None;
+                            other.close();
                         }
                     }
                     history.invalidate();
