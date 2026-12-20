@@ -634,6 +634,12 @@ Closing the preview or leaving the thread expires the approval. **Download** sav
 even if the original has changed. The desktop host limits images to
 32 MiB and other media to 50 MiB.
 
+Malformed response blocks show the reason and the original source.
+HTML appears as literal, selectable code. Published artifacts show their
+title and ID even when the tool returns them without a final message.
+Use **Export** to save the reply with its artifacts. Interactive widget
+playback still requires the GPUI client.
+
 While a reply streams, tool activity follows the answer. When the reply
 finishes, activity moves above the answer. Zen waits for completion and
 shows the text after the last tool. On Mac the working indicator scrolls

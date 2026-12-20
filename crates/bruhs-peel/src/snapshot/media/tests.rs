@@ -667,3 +667,110 @@ fn zoom_and_fit_reuse_the_approved_picture_and_expire_on_thread_switch() {
     assert_eq!(load(&mut ui), 0);
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn invalid_response_cards_keep_the_shared_diagnosis_and_verbatim_source() {
+    for (source, expected) in [
+        (
+            "~~~bruhs-media\n{\"kind\":\"video\",\"src\":\"ftp://example.invalid/v.mp4\"}\n~~~",
+            "Media must use a project file",
+        ),
+        (
+            "```bruhs-artifact\n{\"id\":\"bad\"}\n```",
+            "This artifact needs a valid published",
+        ),
+        ("```bruhs-html\n\n```", "The interactive response is empty."),
+    ] {
+        let (mut ui, asked) = with_threads(
+            Err("unexpected request".into()),
+            json!([{"id":"a","title":"One","project_name":"","messages":[
+                {"role":"assistant","content":format!("Before.\n\n{source}\n\nAfter.")}
+            ]}]),
+        );
+        let text = transcript(&ui);
+        assert!(
+            text.contains(expected),
+            "invalid response lost its diagnosis: {text}"
+        );
+        assert!(
+            text.contains(source),
+            "the invalid block must be available to copy"
+        );
+        assert!(text.contains("Before.") && text.contains("After."));
+        assert_eq!(load(&mut ui), 0);
+        assert!(asked.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn multiline_markdown_media_references_require_consent_when_a_stream_finishes() {
+    for markdown in [
+        "[Brief][audio]\n\n[audio]:\n  https://example.invalid/memo.wav",
+        "[Brief](\n  https://example.invalid/memo.wav\n)",
+        "[Brief](https://example.invalid/memo&#46;wav)",
+    ] {
+        let parsed = response_blocks(markdown, false);
+        assert!(
+            parsed
+                .iter()
+                .any(|block| matches!(block, ResponseBlock::Media(_))),
+            "fixture is not a media link: {markdown}"
+        );
+        let mut history = History::default();
+        history.begin("listen".into(), vec![]);
+        history.apply(crate::chat::Event::Text(markdown.into()));
+        history.snapshot(None);
+        history.finish(false, None);
+        let snapshot = history.snapshot(None);
+        assert!(
+            snapshot.text().contains("Load external media"),
+            "the completed link is missing its approval action: {markdown}"
+        );
+    }
+}
+
+#[test]
+fn published_artifacts_survive_tool_only_replies_and_are_not_duplicated_when_echoed() {
+    let id = "00000000-0000-4000-8000-000000000001";
+    let artifact = format!("```bruhs-artifact\n{{\"id\":\"{id}\",\"title\":\"Map\"}}\n```");
+    let wrapped = json!({"content":[{"type":"text","text":artifact}]}).to_string();
+    let publish = json!({"id":"tool", "tool":"mcp__bruhs__publish_artifact", "output":wrapped});
+    for content in ["", artifact.as_str()] {
+        let (mut ui, asked) = with_threads(
+            Err("unexpected request".into()),
+            json!([
+                {"id":"a","title":"One","project_name":"","messages":[
+                    {"role":"user","content":"Build a map"},
+                    {"role":"assistant","content":content,"tool_calls":[publish],"started_at_ms":7}
+                ]}
+            ]),
+        );
+        let text = transcript(&ui);
+        assert_eq!(
+            text.matches("Published artifact · Map").count(),
+            1,
+            "published artifact card missing or duplicated: {text}"
+        );
+        assert!(text.contains(id));
+        assert_eq!(load(&mut ui), 0);
+        assert!(asked.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn response_html_remains_literal_even_when_its_source_contains_markdown_fences() {
+    let source = "<pre>\n```\n[Keep this text](https://example.invalid)\n```\n</pre>";
+    let content = format!("~~~bruhs-html Notes\n{source}\n~~~\n\n![Diagram](chart.png)");
+    let (ui, _) = with_threads(
+        Ok(vec![]),
+        json!([
+            {"id":"a","title":"One","project_name":"","messages":[{"role":"assistant","content":content}]}
+        ]),
+    );
+    let text = transcript(&ui);
+    assert!(
+        text.contains(source),
+        "HTML source was interpreted as Markdown: {text}"
+    );
+    assert!(text.contains("Notes"));
+}

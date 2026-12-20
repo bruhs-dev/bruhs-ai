@@ -1,4 +1,4 @@
-use super::document::{Block, Inline};
+use super::document::Block;
 use super::Prose;
 use bruhs_models::syntax::{highlight_code, TokenKind};
 use peel::{Paragraph, Rgb, TextBuffer, TextDecoration, TextStyle};
@@ -179,7 +179,7 @@ impl Prose {
                 );
             }
             Block::CodeBlock { language, code } => {
-                self.code_panel(out, layout, language.as_deref(), code, base, indent)
+                self.code_panel(out, layout, language.as_deref(), &code.text, base, indent)
             }
             Block::List { start, items } => {
                 let marker = TextStyle {
@@ -285,12 +285,12 @@ impl Prose {
         }
     }
 
-    fn code_panel(
+    pub(super) fn code_panel(
         &self,
         out: &mut TextBuffer,
         layout: &Layout,
         language: Option<&str>,
-        code: &Inline,
+        text: &str,
         base: TextStyle,
         indent: u16,
     ) {
@@ -315,7 +315,6 @@ impl Prose {
             foreground: Some(Rgb::from_hex(self.palette.text[2])),
             ..base
         };
-        let text = &code.text;
         let mut tokens = Vec::new();
         if let Some(language) = language
             .and_then(crate::input::language::language)

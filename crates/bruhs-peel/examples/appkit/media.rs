@@ -20,14 +20,20 @@ Run cargo build, then cargo test.
 
 ![Remote chart](https://example.invalid/remote.png)
 
-[Voice memo](memo.wav)
+[Voice memo](
+  memo.wav
+)
 
 ```bruhs-media
 {"kind":"video","src":"mint.mp4","title":"Mint","poster":"chart.png",
  "tracks":[{"kind":"captions","src":"https://example.invalid/voice.vtt","language":"en","label":"English"}]}
 ```
 
-[Sample](red.pdf)"#;
+[Sample](red.pdf)
+
+~~~bruhs-media
+{"kind":"video","src":"ftp://example.invalid/movie.mp4"}
+~~~"#;
 
 struct Host;
 
@@ -154,6 +160,8 @@ fn consent(step: usize, stage: u8, directory: PathBuf) {
         .expect("transcript")
         .string()
         .to_string();
+    assert!(text.contains("Media must use a project file"));
+    assert!(text.contains("ftp://example.invalid/movie.mp4"));
     let approvals = text.matches("Load external media").count();
     let ready = match stage {
         0 => text.contains("Preview\nhttps://example.invalid/remote.png") && approvals == 1,

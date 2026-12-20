@@ -375,6 +375,16 @@ impl History {
                         );
                         started = true;
                     }
+                    if !message.streaming && !message.tool_calls.is_empty() {
+                        for artifact in super::export::unquoted_publications(message) {
+                            if started {
+                                buffer.push_styled("\n", prose.body);
+                            }
+                            buffer.set_paragraph(Some(column));
+                            super::media::append_artifact(&mut buffer, &artifact, note);
+                            started = true;
+                        }
+                    }
                     wrote = started;
                 } else {
                     let text = bruhs_models::logic::composer_text::without_uploaded_file_labels(
@@ -557,7 +567,7 @@ fn user_bubble(prose: &bruhs_ui::text::Prose) -> (TextStyle, Paragraph) {
     )
 }
 
-fn error_row(note: TextStyle, window: Rgb) -> (TextStyle, Paragraph) {
+pub(super) fn error_row(note: TextStyle, window: Rgb) -> (TextStyle, Paragraph) {
     (
         TextStyle {
             font: appearance::small_label().font,

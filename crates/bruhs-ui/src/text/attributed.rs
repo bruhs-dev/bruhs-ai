@@ -32,6 +32,28 @@ impl Prose {
         }
     }
 
+    /// Append literal source without parsing Markdown fences or links inside it.
+    pub fn append_code_block(&self, out: &mut TextBuffer, language: Option<&str>, text: &str) {
+        if let Some(layout) = &self.layout {
+            self.code_panel(out, layout, language, text, self.body, 0);
+        } else {
+            self.plain_code(out, text, self.body);
+        }
+    }
+
+    fn plain_code(&self, out: &mut TextBuffer, text: &str, base: TextStyle) {
+        out.push_styled(
+            text,
+            TextStyle {
+                font: self.code,
+                size: 12,
+                foreground: Some(Rgb::from_hex(self.palette.text[2])),
+                background: Some(Rgb::from_hex(self.palette.surface[1])),
+                ..base
+            },
+        )
+    }
+
     fn blocks(&self, out: &mut TextBuffer, blocks: &[Block], base: TextStyle) {
         for (i, block) in blocks.iter().enumerate() {
             if i > 0 {
@@ -53,16 +75,7 @@ impl Prose {
                         ..base
                     },
                 ),
-                Block::CodeBlock { code, .. } => out.push_styled(
-                    &code.text,
-                    TextStyle {
-                        font: self.code,
-                        size: 12,
-                        foreground: Some(Rgb::from_hex(self.palette.text[2])),
-                        background: Some(Rgb::from_hex(self.palette.surface[1])),
-                        ..base
-                    },
-                ),
+                Block::CodeBlock { code, .. } => self.plain_code(out, &code.text, base),
                 Block::List { start, items } => {
                     for (index, item) in items.iter().enumerate() {
                         if index > 0 {

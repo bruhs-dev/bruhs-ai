@@ -36,17 +36,23 @@ fn publications(message: &StoredMessage) -> Vec<ArtifactBlock> {
         .collect()
 }
 
+pub(super) fn unquoted_publications(message: &StoredMessage) -> Vec<ArtifactBlock> {
+    let mut published = publications(message);
+    if !published.is_empty() && message.content.contains("bruhs-artifact") {
+        let echoed: BTreeSet<_> = artifact_blocks(&message.content)
+            .into_iter()
+            .map(|artifact| artifact.id)
+            .collect();
+        published.retain(|artifact| !echoed.contains(&artifact.id));
+    }
+    published
+}
+
 fn export_markdown(message: &StoredMessage) -> String {
     let mut markdown = message.content.clone();
-    let echoed: BTreeSet<_> = artifact_blocks(&markdown)
-        .into_iter()
-        .map(|artifact| artifact.id)
-        .collect();
-    for artifact in publications(message) {
-        if !echoed.contains(&artifact.id) {
-            if let Ok(json) = serde_json::to_string(&artifact) {
-                markdown.push_str(&format!("\n\n```bruhs-artifact\n{json}\n```"));
-            }
+    for artifact in unquoted_publications(message) {
+        if let Ok(json) = serde_json::to_string(&artifact) {
+            markdown.push_str(&format!("\n\n```bruhs-artifact\n{json}\n```"));
         }
     }
     markdown

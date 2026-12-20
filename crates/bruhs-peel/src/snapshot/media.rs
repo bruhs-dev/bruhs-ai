@@ -1,6 +1,6 @@
 use super::{History, Sidebar};
 use bruhs_models::logic::rich_response::{
-    media_is_remote, response_blocks, MediaBlock, MediaKind, ResponseBlock,
+    media_is_remote, response_blocks, ArtifactBlock, MediaBlock, MediaKind, ResponseBlock,
 };
 use bruhs_ui::text::{document::parse_markdown, Prose};
 use peel::{Context, DocumentImage, Paragraph, Rgb, TextBuffer, TextDecoration, TextStyle};
@@ -153,24 +153,44 @@ fn caption(media: &MediaBlock) -> &str {
 
 pub(super) fn worth_parsing(answer: &str) -> bool {
     use bruhs_models::logic::attachments::{kind_for_name, FileKind};
-    answer.contains("bruhs-media")
-        || answer.contains("![")
-        || (answer.contains('[')
-            && answer.lines().any(|line| {
-                let Some((_, dest)) = line.split_once("](").or_else(|| line.split_once("]:"))
-                else {
-                    return false;
-                };
+    if answer.contains("bruhs-media")
+        || answer.contains("bruhs-artifact")
+        || answer.contains("bruhs-html")
+    {
+        return true;
+    }
+    if !answer.contains('[') {
+        return false;
+    }
+    answer.contains("![")
+        || answer.contains("]:")
+        || answer.lines().any(|line| {
+            line.split("](").skip(1).any(|dest| {
+                let dest = dest.trim_start();
+                if dest.is_empty() || dest.contains('&') {
+                    return true;
+                }
                 let path = dest
-                    .trim_start()
-                    .split(['?', '#', '>', '\n', '"', '\''])
+                    .split(['?', '#', '>', '"', '\''])
                     .next()
                     .unwrap_or_default();
                 matches!(
                     kind_for_name(path.trim_end_matches([')', ' '])),
                     FileKind::Audio | FileKind::Video | FileKind::Pdf
                 )
-            }))
+            })
+        })
+}
+
+pub(super) fn append_artifact(buffer: &mut TextBuffer, artifact: &ArtifactBlock, note: TextStyle) {
+    buffer.push_styled("Published artifact", note);
+    let title = artifact.title.trim();
+    if !title.is_empty() {
+        buffer.push_styled(" · ", note);
+        buffer.push_styled(title, note);
+    }
+    buffer.push_styled("\n", note);
+    buffer.push_styled(&artifact.id, note);
 }
 
 impl History {
@@ -189,13 +209,21 @@ impl History {
         } else {
             Vec::new()
         };
-        let pictured = blocks.iter().any(|b| matches!(b, ResponseBlock::Media(_)));
-        if !pictured {
+        if blocks
+            .iter()
+            .all(|b| matches!(b, ResponseBlock::Markdown(_)))
+        {
             prose.append(buffer, &parse_markdown(answer));
             return;
         }
         let mut cards = self.pictures.borrow_mut();
-        for (i, block) in blocks.into_iter().enumerate() {
+        for (i, block) in blocks
+            .into_iter()
+            .filter(
+                |block| !matches!(block, ResponseBlock::Markdown(text) if text.trim().is_empty()),
+            )
+            .enumerate()
+        {
             if i > 0 {
                 buffer.push_styled("\n", prose.body);
             }
@@ -244,16 +272,21 @@ impl History {
                         }
                     }
                 }
-                ResponseBlock::Html(html) => prose.append(
-                    buffer,
-                    &parse_markdown(&format!("```html\n{}\n```", html.html)),
-                ),
-                ResponseBlock::Artifact(artifact) => {
-                    let title = artifact.title.trim();
-                    buffer.push_styled(if title.is_empty() { "Artifact" } else { title }, note);
+                ResponseBlock::Html(html) => {
+                    buffer.push_styled(&html.title, note);
+                    buffer.push_styled(" · HTML source\n", note);
+                    let text = html.html.strip_suffix('\n').unwrap_or(&html.html);
+                    prose.append_code_block(buffer, Some("html"), text);
                 }
-                ResponseBlock::Error { source, .. } => {
-                    prose.append(buffer, &parse_markdown(&source))
+                ResponseBlock::Artifact(artifact) => append_artifact(buffer, &artifact, note),
+                ResponseBlock::Error { source, message } => {
+                    let (style, layout) =
+                        super::render::error_row(note, Rgb::from_hex(prose.palette.surface[0]));
+                    buffer.set_paragraph(Some(layout));
+                    buffer.push_styled(&message, style);
+                    buffer.push_styled("\n", style);
+                    buffer.set_paragraph(Some(column));
+                    prose.append_code_block(buffer, None, &source);
                 }
             }
         }
