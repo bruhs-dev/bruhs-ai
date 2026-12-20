@@ -97,6 +97,7 @@ pub(super) fn restore(
     let root = Object::parse(&text).map_err(invalid)?;
     let saved = shared::threads(&text).map_err(invalid)?;
     let mut live = initial.live.take().expect("live");
+    live.formatting.plain = field(&root, "composer_rich_text") == Some(false);
     live.send_shortcut = field(&root, "send_shortcut").unwrap_or_default();
     live.follow_up_steer = field::<String>(&root, "follow_up").as_deref() == Some("steer");
     sidebar.titles.instructions = field(&root, "title_instructions").unwrap_or_default();

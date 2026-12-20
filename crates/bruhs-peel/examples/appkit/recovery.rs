@@ -210,6 +210,102 @@ fn check_shortcut() {
             );
         }
     };
+    let undo = editor.undoManager().expect("composer undo");
+    let table = control(&window, "threads");
+    let shortcut = |key, code, shift| {
+        assert!(super::mac::shortcut(&window, key, code, shift));
+        assert_eq!(draft(&window), editor);
+        assert_eq!(control(&window, "threads"), table);
+        assert!(window.firstResponder().as_deref() == Some(&*editor));
+    };
+    edit("猫 draft");
+    undo.undo();
+    assert!(editor.string().is_empty());
+    undo.redo();
+    assert_eq!(editor.string().to_string(), "猫 draft");
+    editor.setSelectedRange(NSRange::new(0, 1));
+    shortcut("b", 11, false);
+    assert_eq!(editor.string().to_string(), "**猫** draft");
+    assert_eq!(editor.selectedRange(), NSRange::new(2, 1));
+    undo.undo();
+    assert_eq!(editor.string().to_string(), "猫 draft");
+    undo.redo();
+    assert_eq!(editor.string().to_string(), "**猫** draft");
+    editor.setSelectedRange(NSRange::new(2, 1));
+    shortcut("b", 11, false);
+    assert_eq!(editor.string().to_string(), "猫 draft");
+    assert_eq!(editor.selectedRange(), NSRange::new(0, 1));
+    shortcut("i", 34, false);
+    assert_eq!(editor.string().to_string(), "*猫* draft");
+    edit("🍊 café");
+    for (key, code, shift, delimiter) in [("s", 1, true, "~~"), ("e", 14, false, "`")] {
+        editor.setSelectedRange(NSRange::new(3, 4));
+        shortcut(key, code, shift);
+        assert_eq!(
+            editor.string().to_string(),
+            format!("🍊 {delimiter}café{delimiter}")
+        );
+        assert_eq!(editor.selectedRange(), NSRange::new(3 + delimiter.len(), 4));
+        shortcut(key, code, shift);
+        assert_eq!(editor.string().to_string(), "🍊 café");
+    }
+    edit("");
+    undo.removeAllActions();
+    shortcut("b", 11, false);
+    assert!(editor.string().is_empty());
+    edit("猫");
+    assert_eq!(
+        editor.string().to_string(),
+        "**猫**",
+        "pending bold was dropped"
+    );
+    assert_eq!(editor.selectedRange(), NSRange::new(3, 0));
+    shortcut("b", 11, false);
+    assert_eq!(editor.selectedRange(), NSRange::new(5, 0));
+    edit("");
+    undo.removeAllActions();
+    shortcut("b", 11, false);
+    // SAFETY: The focused main-thread editor is empty and the committed string replaces the three marked units.
+    unsafe {
+        editor.setMarkedText_selectedRange_replacementRange(
+            &NSString::from_str("mao"),
+            NSRange::new(3, 0),
+            NSRange::new(0, 0),
+        );
+        assert!(NSTextInputClient::hasMarkedText(&*editor));
+        super::mac::shortcut(&window, "b", 11, false);
+        assert!(NSTextInputClient::hasMarkedText(&*editor));
+        assert_eq!(editor.string().to_string(), "mao");
+        editor.insertText_replacementRange(&NSString::from_str("猫"), NSRange::new(0, 3));
+    }
+    assert_eq!(
+        editor.string().to_string(),
+        "**猫**",
+        "pending mark lost on IME commit"
+    );
+    undo.undo();
+    assert!(
+        editor.string().is_empty(),
+        "IME formatting must undo as one action"
+    );
+    shortcut("i", 34, false);
+    // SAFETY: The marked range is inside this live, empty main-thread editor.
+    unsafe {
+        editor.setMarkedText_selectedRange_replacementRange(
+            &NSString::from_str("犬"),
+            NSRange::new(1, 0),
+            NSRange::new(0, 0),
+        );
+        NSTextInputClient::unmarkText(&*editor);
+    }
+    assert_eq!(
+        editor.string().to_string(),
+        "*犬*",
+        "pending mark lost on unmark"
+    );
+    undo.undo();
+    assert!(editor.string().is_empty(), "unmark must undo as one action");
+    println!("AppKit rich composer shortcut, selection, undo and pending marks passed");
     edit("first\nsecond🍊line");
     editor.setSelectedRange(NSRange::new(12, 2));
     enter(&window);

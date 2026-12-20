@@ -422,10 +422,14 @@ impl App for Sidebar {
             ..ControlStyle::default()
         });
         let input = if let Some(live) = &self.live {
-            let input = if live.send_shortcut.requires_modifier(&current.draft) {
-                input.on_command(chat_newline)
-            } else {
-                input.on_command(chat_edit).on_submit(Action::Submit)
+            let modifier = live.send_shortcut.requires_modifier(&current.draft);
+            let input = match (live.formatting.plain, modifier) {
+                (true, true) => input.on_command(chat::composer::plain_newline),
+                (true, false) => input
+                    .on_command(chat::composer::plain_edit)
+                    .on_submit(Action::Submit),
+                (false, true) => input.on_command(chat_newline),
+                (false, false) => input.on_command(chat_edit).on_submit(Action::Submit),
             };
             let input = match live.recall_arrows(current) {
                 Some((older, newer)) => input.on_arrows(older, newer),
@@ -458,7 +462,11 @@ impl App for Sidebar {
         };
         let panel = current.files.panel();
         let extra_height = extra_height + if panel.is_some() { 64 } else { 0 };
-        let language = self.languages.trigger(&current.draft);
+        let language = if self.live.as_ref().is_some_and(|live| live.formatting.plain) {
+            None
+        } else {
+            self.languages.trigger(&current.draft)
+        };
         let limit = self.live.as_ref().and_then(|_| chat::limit_hint(current));
         let editing = self
             .live
@@ -913,6 +921,9 @@ impl App for Sidebar {
         }
         self.reconcile_mentions(cx);
         self.reconcile_language();
+        if let Some(live) = self.live.as_mut().filter(|live| live.formatting.pending()) {
+            live.formatting.reconcile(self.threads.get(&self.current));
+        }
         self.reconcile_trust(cx);
         self.reconcile_secret();
         self.reconcile_unread(cx);

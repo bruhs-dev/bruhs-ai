@@ -182,7 +182,15 @@ impl Sidebar {
 
     pub(crate) fn mention_input(&self, input: View<Action>) -> View<Action> {
         let input = input.on_edit_selection(
-            |value| value.contains(['@', '#', '$']),
+            if self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.formatting.pending())
+            {
+                |_| true
+            } else {
+                |value| value.contains(['@', '#', '$'])
+            },
             |text, range| action(Event::Edit(text, range)),
         );
         let Some(menu) = self.mention_menu() else {
@@ -285,7 +293,8 @@ impl Sidebar {
                 cx.focus_at("draft", end);
             }
             Event::Edit(value, range) => {
-                self.edit_draft(value, range.filter(Range::is_empty).map(|r| r.start), cx);
+                let caret = range.filter(Range::is_empty).map(|r| r.start);
+                self.commit_draft(value, caret, cx);
             }
             Event::Dismiss => {
                 self.close_mentions(cx);

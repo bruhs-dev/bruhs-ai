@@ -162,3 +162,13 @@ fn files_dropped_on_the_composer_attach_and_highlight_it() {
     );
     assert!(file_name(&ui).contains("drop.txt"));
 }
+
+#[test]
+fn rich_composer_wraps_paste_and_restores_the_caret_inside_code() {
+    let (mut ui, _) = window_with_store(Some(test_store()));
+    ui.set_clipboard_reader(|| Some("one".into()));
+    assert!(ui.shortcut(Shortcut::character('e', false, false), Some("draft")));
+    assert!(paste(&mut ui, false, "", 0..0));
+    assert_eq!(draft(&ui), "`one`");
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(4..4))));
+}

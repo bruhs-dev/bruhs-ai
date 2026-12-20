@@ -206,11 +206,11 @@ pub fn composer_format_action(stroke: &gpui::Keystroke) -> Option<Box<dyn gpui::
     if !command || m.alt || m.function {
         return None;
     }
-    match (stroke.key.as_str(), m.shift) {
-        ("b", false) => Some(Box::new(ToggleBold)),
-        ("i", false) => Some(Box::new(ToggleItalic)),
-        ("s", true) => Some(Box::new(ToggleStrike)),
-        ("e", false) => Some(Box::new(ToggleCode)),
-        _ => None,
-    }
+    use super::markdown::Mark;
+    Some(match Mark::shortcut(&stroke.key, m.shift)? {
+        Mark::Bold => Box::new(ToggleBold),
+        Mark::Italic => Box::new(ToggleItalic),
+        Mark::Strike => Box::new(ToggleStrike),
+        Mark::Code => Box::new(ToggleCode),
+    })
 }

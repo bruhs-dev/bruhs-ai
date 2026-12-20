@@ -6,7 +6,9 @@ use bruhs_models::logic::{
 };
 use peel::{button, label, Context, ControlStyle, View};
 
+mod formatting;
 pub(crate) mod hints;
+pub(crate) use formatting::{plain_edit, plain_newline, Formatting};
 
 pub(crate) const LIMIT_HINT_HEIGHT: u16 = 20;
 const STOP_GLYPH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="3" fill="black"/></svg>"#;
@@ -17,6 +19,7 @@ pub(crate) enum Command {
     Recall(RecallDirection),
     EditLatestQueued,
     KeepCaret,
+    Format(bruhs_ui::input::markdown::Mark, std::ops::Range<usize>),
     ModifiedEnter {
         opposite: bool,
     },
@@ -161,6 +164,7 @@ pub(crate) fn tone(dark: u32, light: u32) -> peel::Rgb {
 impl Sidebar {
     pub(crate) fn composer_command(&mut self, command: Command, cx: &mut Context<Action>) {
         match command {
+            Command::Format(mark, range) => return self.format_draft(mark, range, cx),
             Command::ModifiedEnter { opposite } => return self.send_draft(opposite, cx),
             Command::Steered(key, outcome) => return self.steered(key, outcome),
             Command::Paste { plain, selection } => return self.paste(plain, selection, cx),
@@ -202,6 +206,7 @@ impl Sidebar {
                 }
             }
             Command::KeepCaret
+            | Command::Format(..)
             | Command::ModifiedEnter { .. }
             | Command::Steered(..)
             | Command::Paste { .. } => {}
@@ -232,6 +237,23 @@ impl Sidebar {
         focus: Option<&str>,
         selection: &dyn Fn(peel::Key) -> Option<std::ops::Range<usize>>,
     ) -> Option<Action> {
+        if focus == Some("draft")
+            && shortcut.primary
+            && !shortcut.alt
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| !live.formatting.plain)
+        {
+            if let Some(mark) = bruhs_ui::input::markdown::Mark::shortcut(
+                shortcut.key.name(&mut [0; 4])?,
+                shortcut.shift,
+            ) {
+                let command = selection("draft")
+                    .map_or(Command::KeepCaret, |range| Command::Format(mark, range));
+                return Some(Action::Composer(command));
+            }
+        }
         if focus == Some("draft")
             && shortcut.key == peel::ShortcutKey::Enter
             && shortcut.primary
@@ -326,6 +348,13 @@ impl Sidebar {
             let name = paste_name(thread.files.names());
             let bytes = std::sync::Arc::new(text.into_bytes());
             return self.file_event(FileEvent::PastedText(key, name, bytes), cx);
+        }
+        if let Some(change) = self
+            .live
+            .as_mut()
+            .and_then(|live| live.formatting.paste(thread, &selection, &text))
+        {
+            return self.apply_format(change, cx);
         }
         let mut next = thread.draft.clone();
         next.replace_range(selection.clone(), &text);

@@ -159,3 +159,141 @@ fn composer_language_survives_streaming_and_resize_without_sending() {
     assert!(reply(&ui).text().contains("answer"));
     assert_eq!(log.borrow().len(), 1);
 }
+
+#[test]
+fn rich_composer_formats_the_selected_text_before_workspace_shortcuts() {
+    let (mut ui, log) = editor();
+    let source = "猫 draft";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let bold = peel::Shortcut::character('b', false, false);
+    assert!(ui.press_shortcut(bold, Some("draft"), 11, false, |_| Some((
+        source.into(),
+        0..3
+    ))));
+    assert_eq!(
+        draft(&ui),
+        "**猫** draft",
+        "bold failed to format the focused composer"
+    );
+    assert!(ui.node("threads").is_some());
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(2..5))));
+    assert!(ui.press_shortcut(bold, Some("draft"), 11, false, |_| Some((
+        "**猫** draft".into(),
+        2..5
+    ))));
+    assert_eq!(draft(&ui), source);
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(0..3))));
+    let italic = peel::Shortcut::character('i', false, false);
+    assert!(
+        ui.press_shortcut(italic, Some("draft"), 34, false, |_| Some((
+            source.into(),
+            0..3
+        )))
+    );
+    assert!(ui.input("draft", Input::Activate));
+    assert_eq!(log.borrow()[0].borrow().request.prompt, "*猫* draft");
+}
+
+#[test]
+fn rich_composer_plain_mode_disables_structural_edits_and_the_fence_picker() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    std::fs::write(
+        &path,
+        r#"{"threads":[],"composer_rich_text":false,"send_shortcut":"mod-enter"}"#,
+    )
+    .unwrap();
+    let (app, log) = test_model(None);
+    let app = recovery::open_store(app, dir.path(), &path).unwrap();
+    let mut ui = Session::new(app, 1280., 740.);
+    let source = "```rs\n42\n```";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    assert!(
+        ui.node("draft-language").is_none(),
+        "plain text still showed the code language picker"
+    );
+    assert!(ui.input("draft", Input::Edit("- list".into())));
+    assert_eq!(
+        ui.editor_command("draft", 6..6, edit::Command::Enter),
+        Some(7..7)
+    );
+    assert_eq!(draft(&ui), "- list\n");
+    assert!(ui.shortcut(peel::Shortcut::character('b', false, false), Some("draft")));
+    assert!(ui.node("threads").is_none());
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn rich_composer_rejects_invalid_and_fenced_selections_without_falling_through() {
+    let (mut ui, log) = editor();
+    let source = "```rs\n猫\n```";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    let bold = peel::Shortcut::character('b', false, false);
+    for selection in [
+        None,
+        Some(("old".to_owned(), 0..3)),
+        Some((source.into(), 6..7)),
+        Some((source.into(), 6..9)),
+    ] {
+        assert!(ui.press_shortcut(bold, Some("draft"), 11, false, |_| selection.clone()));
+        assert_eq!(draft(&ui), source);
+        assert!(ui.node("threads").is_some());
+    }
+    assert!(ui.shortcut(bold, Some("filter")));
+    assert!(ui.node("threads").is_none());
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn rich_composer_pending_marks_toggle_once_and_require_the_same_insertion_point() {
+    let (mut ui, _) = editor();
+    let bold = peel::Shortcut::character('b', false, false);
+    let italic = peel::Shortcut::character('i', false, false);
+    for key in [bold, italic, bold] {
+        assert!(ui.shortcut(key, Some("draft")));
+        assert_eq!(draft(&ui), "");
+    }
+    assert!(
+        ui.input_with_selection("draft", Input::Edit("猫".into()), |_| Some((
+            "猫".into(),
+            3..3
+        )))
+    );
+    assert_eq!(draft(&ui), "*猫*");
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(4..4))));
+    assert!(
+        ui.press_shortcut(italic, Some("draft"), 34, false, |_| Some((
+            "*猫*".into(),
+            4..4
+        )))
+    );
+    assert_eq!(ui.take_editor_selection(), Some(("draft", Some(5..5))));
+    assert!(ui.shortcut(bold, Some("draft")));
+    assert!(
+        ui.input_with_selection("draft", Input::Edit("A*猫*".into()), |_| Some((
+            "A*猫*".into(),
+            1..1
+        )))
+    );
+    assert_eq!(draft(&ui), "A*猫*");
+    assert!(ui.input("draft", Input::Edit("A*猫*B".into())));
+    assert_eq!(draft(&ui), "A*猫*B");
+}
+
+#[test]
+fn rich_composer_preserves_the_shortcut_edited_markdown_in_the_queue() {
+    let (mut ui, _) = editor();
+    send(&mut ui, "start");
+    let source = "猫 draft";
+    assert!(ui.input("draft", Input::Edit(source.into())));
+    assert!(ui.press_shortcut(
+        peel::Shortcut::character('i', false, false),
+        Some("draft"),
+        34,
+        false,
+        |_| Some((source.into(), 0..3))
+    ));
+    assert!(ui.input("draft", Input::Activate));
+    assert!(draft(&ui).is_empty());
+    assert_eq!(queued(&ui)[0].1, "*猫* draft");
+}

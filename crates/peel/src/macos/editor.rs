@@ -83,6 +83,7 @@ struct State {
     key: Key,
     command: Cell<Option<CommandHandler>>,
     undo: Retained<NSUndoManager>,
+    view: Retained<NSTextView>,
 }
 
 define_class!(
@@ -95,16 +96,19 @@ define_class!(
 
     // SAFETY: NSObject implements NSObjectProtocol.
     unsafe impl NSObjectProtocol for Delegate {}
+    impl Delegate {
+        #[unsafe(method(peelHistoryChanged:))]
+        fn history_changed(&self, _: &NSNotification) {
+            self.commit_text();
+        }
+    }
     // SAFETY: Only attached to this editor's NSTextView.
     unsafe impl NSTextDelegate for Delegate {
         #[unsafe(method(textDidChange:))]
-        fn changed(&self, note: &NSNotification) {
-            let Some(object) = note.object() else { return };
-            if let Ok(editor) = object.downcast::<NSTextView>() {
-                send(Event::Input(
-                    self.ivars().key,
-                    Input::Edit(editor.string().to_string()),
-                ));
+        fn changed(&self, _: &NSNotification) {
+            let undo = &self.ivars().undo;
+            if !undo.isUndoing() && !undo.isRedoing() {
+                self.commit_text();
             }
         }
     }
@@ -140,6 +144,39 @@ define_class!(
         }
     }
 );
+
+impl Delegate {
+    fn commit_text(&self) {
+        let state = self.ivars();
+        if !state.view.hasMarkedText() {
+            send(Event::Input(
+                state.key,
+                Input::Edit(state.view.string().to_string()),
+            ));
+        }
+    }
+
+    fn observe_history(&self) {
+        use objc2_foundation::{
+            NSUndoManagerDidRedoChangeNotification, NSUndoManagerDidUndoChangeNotification,
+        };
+        // SAFETY: The selector takes a notification from this editor's undo manager on the main thread. Editor unregisters on drop.
+        unsafe {
+            let center = NSNotificationCenter::defaultCenter();
+            for name in [
+                NSUndoManagerDidUndoChangeNotification,
+                NSUndoManagerDidRedoChangeNotification,
+            ] {
+                center.addObserver_selector_name_object(
+                    self,
+                    sel!(peelHistoryChanged:),
+                    Some(name),
+                    Some(&self.ivars().undo),
+                );
+            }
+        }
+    }
+}
 
 pub(super) fn selection(editor: &NSTextView) -> (String, std::ops::Range<usize>) {
     let text: &NSText = editor;
@@ -232,9 +269,11 @@ impl Editor {
             key,
             command: Cell::new(None),
             undo: NSUndoManager::new(mtm),
+            view: view.clone(),
         });
         // SAFETY: The initialized NSObject subclass is retained alongside the text view.
         let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
+        delegate.observe_history();
         view.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         view.setRichText(false);
         view.setAllowsUndo(true);
@@ -431,8 +470,12 @@ impl Editor {
 
 impl Drop for Editor {
     fn drop(&mut self) {
-        // SAFETY: This hint is only registered for this editor's storage.
-        unsafe { NSNotificationCenter::defaultCenter().removeObserver(&self.hint) };
+        // SAFETY: Both observers belong to this main-thread editor and are still alive.
+        unsafe {
+            let center = NSNotificationCenter::defaultCenter();
+            center.removeObserver(&self.hint);
+            center.removeObserver(&self.delegate);
+        }
         self.view.setDelegate(None);
         self.delegate.ivars().undo.removeAllActions();
     }

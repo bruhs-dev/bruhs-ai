@@ -15,7 +15,7 @@ use bruhs_models::{logic::composer_text::ComposerKey, num::ToFloatLossy as _};
 
 use super::actions::*;
 use super::code_fence::{self, Fence, Token};
-use super::markdown::{Mark, Projection};
+use super::markdown::{Mark, MarkEdit, Projection};
 use peel::edit::{from_utf16, to_utf16, EditCore, EditKind, Selection};
 use std::{cell::RefCell, rc::Rc};
 
@@ -792,72 +792,23 @@ impl<K: FieldKind> EditorState<K> {
         let Some(projection) = self.display_map(window).projection else {
             return;
         };
-        if projection
-            .fences
-            .iter()
-            .any(|f| f.covers(&self.core.text, &selected))
-        {
-            return;
-        }
-        let existing = projection
-            .marks
-            .iter()
-            .filter(|m| {
-                m.kind == mark
-                    && ((m.inner.start <= selected.start && selected.end <= m.inner.end)
-                        || m.outer == selected)
-            })
-            .min_by_key(|m| m.outer.len());
-        if selected.is_empty() {
-            if let Some(m) = existing
-                .filter(|m| selected.start == m.inner.end || selected.start == m.inner.start)
-            {
-                let outside = if selected.start == m.inner.end {
-                    m.outer.end
-                } else {
-                    m.outer.start
-                };
-                self.move_to(outside, false, cx);
+        let edit = match projection.format_mark(&self.core.text, selected, mark) {
+            None => return,
+            Some(MarkEdit::Move(byte)) => return self.move_to(byte, false, cx),
+            Some(MarkEdit::Pending) => {
+                if let Some(markdown) = self.markdown.as_mut() {
+                    mark.toggle(&mut markdown.pending);
+                }
                 return;
             }
-            let Some(markdown) = self.markdown.as_mut() else {
-                return;
-            };
-            let pending = &mut markdown.pending;
-            if let Some(i) = pending.iter().position(|m| *m == mark) {
-                pending.remove(i);
-            } else {
-                pending.push(mark);
-            }
-            return;
-        }
-        let reversed = self.core.selection.reversed();
-        let (replace, text, after) = if let Some(m) = existing {
-            let from = selected.start.max(m.inner.start);
-            let to = selected.end.min(m.inner.end);
-            let delimiter = &self.core.text[m.outer.start..m.inner.start];
-            let mut result = String::new();
-            if from > m.inner.start {
-                result.push_str(&self.core.text[m.outer.start..from]);
-                result.push_str(delimiter);
-            }
-            let start = m.outer.start + result.len();
-            result.push_str(&self.core.text[from..to]);
-            let end = m.outer.start + result.len();
-            if to < m.inner.end {
-                result.push_str(delimiter);
-                result.push_str(&self.core.text[to..m.outer.end]);
-            }
-            (m.outer.clone(), result, start..end)
-        } else {
-            let delimiter = mark.delimiter();
-            let start = selected.start + delimiter.len();
-            let text = format!(
-                "{delimiter}{}{delimiter}",
-                &self.core.text[selected.clone()]
-            );
-            (selected.clone(), text, start..start + selected.len())
+            Some(MarkEdit::Replace(edit)) => edit,
         };
+        let reversed = self.core.selection.reversed();
+        let super::markdown::MarkdownEdit {
+            range: replace,
+            text,
+            selection: after,
+        } = edit;
         self.core.replace(replace, &text, EditKind::Other);
         let (anchor, head) = if reversed {
             (after.end, after.start)
@@ -915,22 +866,8 @@ impl<K: FieldKind> EditorState<K> {
                 .as_mut()
                 .map_or_else(Vec::new, |m| std::mem::take(&mut m.pending));
             let projection = self.display_map(window).projection.expect("rich input");
-            let delimiters: Vec<_> = marks
-                .iter()
-                .map(|mark| {
-                    projection
-                        .marks
-                        .iter()
-                        .find(|m| m.kind == *mark && m.inner.contains(&range.start))
-                        .map_or(mark.delimiter(), |m| {
-                            &self.core.text[m.outer.start..m.inner.start]
-                        })
-                })
-                .collect();
-            let open = delimiters.concat();
-            let close: String = delimiters.into_iter().rev().collect();
-            let end = range.start + open.len() + text.len();
-            formatted = Some((format!("{open}{text}{close}"), end));
+            let change = projection.format_insertion(&self.core.text, range.clone(), text, &marks);
+            formatted = Some((change.text, change.selection.end));
         }
 
         let replacement = formatted.as_ref().map_or(text, |(value, _)| value.as_str());

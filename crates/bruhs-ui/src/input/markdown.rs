@@ -1,7 +1,9 @@
 //! Editable Markdown keeps the original UTF-8 source for sending, undo, and IME.
 //! A projection maps source ranges to their painted text and back for hit testing.
+mod format;
 use super::code_fence::{self, Fence};
 use bruhs_models::logic::composer_text::ComposerKey;
+pub use format::MarkEdit;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use std::ops::Range;
 
