@@ -220,11 +220,11 @@ fn going_back_after_a_failed_upload_keeps_the_retry_reachable() {
     ui.poll_local(|| {});
     assert!(ui.input("question-next", Input::Activate));
     ui.poll_local(|| {});
-    let calls = files.calls.lock().unwrap();
+    let calls = files.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0].0, calls[1].0);
     assert_eq!(calls[0].0.question, 1);
-    let replies = files.replies.lock().unwrap();
+    let replies = files.replies.lock().unwrap().clone();
     let [QuestionReply::Answer { answers }] = replies.as_slice() else {
         panic!("expected one answer")
     };
