@@ -13,6 +13,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 pub struct Preferences {
     pub current_model: Option<String>,
     pub appearance: Option<serde_json::Value>,
+    pub fonts: Option<serde_json::Value>,
     pub custom_themes: Option<serde_json::Value>,
     pub thread_notifications: Option<serde_json::Value>,
     pub maintenance: Option<Maintenance>,

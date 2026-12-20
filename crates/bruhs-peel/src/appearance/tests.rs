@@ -594,3 +594,20 @@ fn reply_snippet_leaves_copy_space_once() {
     assert_eq!(space("let y"), 0);
     assert_eq!(space("After"), 0);
 }
+
+#[test]
+fn reply_wrap_respects_saved_word_wrap() {
+    let panel = |workspace| {
+        let ui = snapshot(workspace);
+        let _colors = ui.model().appearance.enter();
+        super::transcript().layout.unwrap().code
+    };
+    let default = panel(json!({}));
+    assert_eq!(default, panel(json!({"fonts":{"wrap":false}})));
+    assert_eq!(default, panel(json!({"fonts":{"wrap":"on"}})));
+    assert_ne!(
+        default,
+        panel(json!({"fonts":{"wrap":true}})),
+        "reply code ignored saved Word wrap"
+    );
+}

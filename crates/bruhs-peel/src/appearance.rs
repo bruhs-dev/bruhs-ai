@@ -21,6 +21,7 @@ pub(crate) struct Desktop {
     sidebar_selection: Option<Rgb>,
     fields: FieldRoles,
     composer: FieldColors,
+    wrap_code: bool,
     pub(crate) effort_bars: Option<EffortIndicator>,
 }
 
@@ -105,6 +106,7 @@ impl Desktop {
             sidebar_label: color(Role::SidebarLabel, rail).map(Rgb::from_hex),
             sidebar_selection: color(Role::SidebarSelection, rail).map(Rgb::from_hex),
             fields,
+            wrap_code: false,
             effort_bars: None,
             composer: fields.resolve(&palette, mode, draft, palette.text[0], Some(ring)),
         }
@@ -144,6 +146,21 @@ impl Desktop {
             &roles,
         )
         .with_effort_bars(self.effort_bars.is_some())
+        .with_code_wrap(self.wrap_code)
+    }
+
+    pub(crate) fn with_fonts(self, saved: Option<&serde_json::Value>) -> Self {
+        self.with_code_wrap(
+            saved
+                .and_then(|v| v.get("wrap"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true),
+        )
+    }
+
+    fn with_code_wrap(mut self, enabled: bool) -> Self {
+        self.wrap_code = enabled;
+        self
     }
 
     fn with_effort_bars(mut self, enabled: bool) -> Self {
@@ -446,6 +463,7 @@ pub fn transcript() -> Prose {
             marker: Rgb::from_hex(palette.text[4]),
             chip: overlay(Rgb::from_hex(palette.surface[0]), ink, 5),
             code: bruhs_ui::text::CodePanel {
+                wrap: CURRENT.get().wrap_code,
                 fill: panel,
                 border: Some(overlay(panel, ink, 5)),
                 radius: 14,

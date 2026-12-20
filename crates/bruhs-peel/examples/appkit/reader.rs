@@ -10,6 +10,9 @@ use std::task::{Context, Poll, Waker};
 mod cost;
 #[path = "../support/long_reply.rs"]
 mod fixture;
+#[cfg(feature = "test-support")]
+#[path = "reader_wrap.rs"]
+pub mod wrap;
 use fixture::{source, CODE, OUTPUT, TOKEN};
 
 thread_local! {

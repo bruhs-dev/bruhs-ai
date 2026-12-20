@@ -6,6 +6,7 @@ use peel::{Paragraph, Rgb, TextBuffer, TextDecoration, TextStyle};
 /// A code block's panel and its syntax colors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodePanel {
+    pub wrap: bool,
     pub fill: Rgb,
     pub border: Option<Rgb>,
     pub radius: u16,
@@ -322,7 +323,8 @@ impl Prose {
         if let Some(language) = syntax.filter(|l| !l.id.is_empty()) {
             highlight_code(language.id, text, 0, &mut tokens);
         }
-        out.push_snippet(
+        out.push_snippet_with_wrap(
+            panel.wrap,
             syntax.map_or("Code", |l| l.label),
             text,
             plain,

@@ -11,7 +11,16 @@ use objc2_foundation::{
 };
 use std::cell::Cell;
 
-struct State {
+#[derive(Clone, Copy)]
+struct Inline {
+    start: usize,
+    offset: f64,
+    limit: f64,
+    seek: fn(&NSTextView, usize, f64),
+}
+
+pub(super) struct State {
+    inline: Cell<Option<Inline>>,
     vertical: bool,
     both: bool,
     thumb: Cell<Option<Thumb>>,
@@ -28,7 +37,7 @@ define_class!(
     #[thread_kind=MainThreadOnly]
     #[name="PeelScrollTrack"]
     #[ivars=State]
-    struct Track;
+    pub(super) struct Track;
 
     impl Track {
         #[unsafe(method(isFlipped))]
@@ -48,7 +57,7 @@ define_class!(
             let Some(thumb) = state.thumb.get() else { return };
             let active = state.over.get() || state.grab.get().is_some();
             let width = Thumb::width(active);
-            let edge = TRACK - INSET - width;
+            let edge = self.edge() - width;
             let rect = if state.vertical {
                 NSRect::new(NSPoint::new(edge, thumb.start), NSSize::new(width, thumb.size))
             } else {
@@ -75,7 +84,7 @@ define_class!(
             let Some(thumb) = self.ivars().thumb.get() else { return };
             let (at, across) = self.point(event);
             let on_thumb = (thumb.start..=thumb.start + thumb.size).contains(&at)
-                && (TRACK - INSET - Thumb::width(true)..=TRACK - INSET).contains(&across);
+                && (self.edge() - Thumb::width(true)..=self.edge()).contains(&across);
             let grab = if on_thumb { at - thumb.start } else { thumb.size / 2. };
             self.ivars().grab.set(Some(grab));
             self.setNeedsDisplay(true);
@@ -119,7 +128,19 @@ impl Drop for Track {
 }
 
 impl Track {
+    fn edge(&self) -> f64 {
+        if self.ivars().inline.get().is_some() {
+            self.bounds().size.height - 2.
+        } else {
+            TRACK - INSET
+        }
+    }
+
     fn document(&self) -> Option<Retained<NSView>> {
+        if self.ivars().inline.get().is_some() {
+            // SAFETY: The inline track is installed directly on the text view.
+            return unsafe { self.superview() };
+        }
         // SAFETY: The track is installed as a direct child of the scroll view.
         unsafe { self.superview() }?
             .downcast::<NSScrollView>()
@@ -146,6 +167,9 @@ impl Track {
     }
 
     fn range(&self, doc: &NSView) -> (f64, f64, f64) {
+        if let Some(code) = self.ivars().inline.get() {
+            return (code.offset, self.frame().size.width, code.limit);
+        }
         let rect = doc.visibleRect();
         let size = doc.bounds().size;
         if self.ivars().vertical {
@@ -180,6 +204,13 @@ impl Track {
         let next = fraction.clamp(0., 1.) * limit;
         if !next.is_finite() || next == offset || limit <= 0. {
             return false;
+        }
+        if let Some(code) = self.ivars().inline.get() {
+            let Some(view) = doc.downcast_ref::<NSTextView>() else {
+                return false;
+            };
+            (code.seek)(view, code.start, next);
+            return true;
         }
         let mut point = doc.visibleRect().origin;
         if self.ivars().vertical {
@@ -273,7 +304,35 @@ pub(super) fn install(scroll: &NSScrollView, style: ScrollbarStyle, both: bool) 
         if !vertical && !both {
             break;
         }
-        let this = Track::alloc(scroll.mtm()).set_ivars(State {
+        let track = Track::create(scroll, style, vertical, both);
+        // SAFETY: The track implements the notification selector and unregisters on drop.
+        unsafe {
+            for (view, name) in [
+                (&clip, NSViewBoundsDidChangeNotification),
+                (&clip, NSViewFrameDidChangeNotification),
+                (&doc, NSViewFrameDidChangeNotification),
+            ] {
+                NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                    &track,
+                    sel!(peelScrollChanged:),
+                    Some(name),
+                    Some(view),
+                );
+            }
+        }
+        track.refresh();
+    }
+}
+
+impl Track {
+    fn create(
+        parent: &NSView,
+        style: ScrollbarStyle,
+        vertical: bool,
+        both: bool,
+    ) -> Retained<Self> {
+        let this = Track::alloc(parent.mtm()).set_ivars(State {
+            inline: Cell::new(None),
             vertical,
             both,
             thumb: Cell::new(None),
@@ -285,7 +344,7 @@ pub(super) fn install(scroll: &NSScrollView, style: ScrollbarStyle, both: bool) 
         // SAFETY: NSView initializes the allocated main-thread subclass and its ivars.
         let track: Retained<Track> = unsafe { msg_send![super(this), init] };
         track.setHidden(true);
-        scroll.addSubview(&track);
+        parent.addSubview(&track);
         track.setAccessibilityElement(true);
         track.setAccessibilityIdentifier(Some(&NSString::from_str(if vertical {
             "peel-scroll-y"
@@ -303,18 +362,6 @@ pub(super) fn install(scroll: &NSScrollView, style: ScrollbarStyle, both: bool) 
             track.setAccessibilityRole(Some(NSAccessibilityScrollBarRole));
             track.setAccessibilityMinValue(Some(&NSNumber::numberWithDouble(0.)));
             track.setAccessibilityMaxValue(Some(&NSNumber::numberWithDouble(1.)));
-            for (view, name) in [
-                (&clip, NSViewBoundsDidChangeNotification),
-                (&clip, NSViewFrameDidChangeNotification),
-                (&doc, NSViewFrameDidChangeNotification),
-            ] {
-                NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
-                    &track,
-                    sel!(peelScrollChanged:),
-                    Some(name),
-                    Some(view),
-                );
-            }
             use NSTrackingAreaOptions as Options;
             let area = NSTrackingArea::initWithRect_options_owner_userInfo(
                 NSTrackingArea::alloc(),
@@ -327,6 +374,47 @@ pub(super) fn install(scroll: &NSScrollView, style: ScrollbarStyle, both: bool) 
             );
             track.addTrackingArea(&area);
         }
-        track.refresh();
+
+        track
+    }
+
+    pub(super) fn inline(
+        view: &NSTextView,
+        style: ScrollbarStyle,
+        start: usize,
+        seek: fn(&NSTextView, usize, f64),
+    ) -> Retained<Self> {
+        let track = Self::create(view, style, false, false);
+        track.setAccessibilityIdentifier(Some(&NSString::from_str(&format!(
+            "scroll-snippet-{start}"
+        ))));
+        track.setAccessibilityLabel(Some(&NSString::from_str("Scroll code horizontally")));
+        track.ivars().inline.set(Some(Inline {
+            start,
+            offset: 0.,
+            limit: 0.,
+            seek,
+        }));
+        track
+    }
+
+    pub(super) fn position_inline(&self, frame: NSRect, limit: f64, offset: f64) {
+        let state = self.ivars();
+        let Some(mut inline) = state.inline.get() else {
+            return;
+        };
+        inline.offset = offset;
+        inline.limit = limit;
+        state.inline.set(Some(inline));
+        let width = frame.size.width;
+        let thumb = Thumb::layout(width, width, limit, offset);
+        if self.frame() != frame {
+            state.grab.set(None);
+            self.setFrame(frame);
+        }
+        if state.thumb.replace(thumb) != thumb {
+            self.setHidden(thumb.is_none());
+            self.setNeedsDisplay(true);
+        }
     }
 }

@@ -5,6 +5,7 @@ use objc2_app_kit::{NSAccessibility, NSButton, NSScrollView, NSText, NSTextView}
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 
+mod flow;
 #[cfg(feature = "webview")]
 mod media;
 mod snippets;
@@ -31,6 +32,34 @@ define_class!(
             unsafe { let _: () = msg_send![super(self), viewWillDraw]; }
         }
 
+        #[unsafe(method(textContainerOrigin))]
+        fn content_origin(&self) -> NSPoint {
+            // SAFETY: AppKit owns the installed text system. Use its vertical origin unchanged.
+            let mut point: NSPoint = unsafe { msg_send![super(self), textContainerOrigin] };
+            if point.x > self.textContainerInset().width && flow::uses_columns(self) {
+                point.x = self.textContainerInset().width;
+            }
+            point
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, rect: NSRect) {
+            // SAFETY: AppKit supplied this dirty rect, and the clip only applies within this draw pass.
+            unsafe { let _: () = msg_send![super(self), drawRect: rect]; }
+            if let Some(margins) = flow::margins(self, rect) {
+                objc2_app_kit::NSGraphicsContext::saveGraphicsState_class();
+                margins.addClip();
+                self.drawViewBackgroundInRect(rect);
+                objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
+            }
+        }
+
+        #[cfg(feature = "test-support")]
+        #[unsafe(method(peelScrollCode:by:))]
+        fn scroll_code(&self, point: NSPoint, amount: f64) -> bool {
+            flow::scroll(self, point, amount)
+        }
+
         #[unsafe(method(drawViewBackgroundInRect:))]
         fn draw_background(&self, rect: NSRect) {
             // SAFETY: Forward to the superclass before drawing decorations above its fill.
@@ -55,6 +84,7 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &objc2_app_kit::NSEvent) {
+            if flow::wheel(self, event) { return; }
             // SAFETY: Forward the event to the superclass exactly once.
             unsafe { let _: () = msg_send![super(self), scrollWheel: event]; }
             super::reveal::follow(self);
@@ -210,7 +240,7 @@ impl Drop for Document {
 
 pub(super) struct Document {
     pub scroll: Retained<NSScrollView>,
-    overlay: bool,
+    overlay: Option<crate::ScrollbarStyle>,
     pub view: Retained<NSTextView>,
     links: RefCell<Vec<(u64, std::ops::Range<usize>)>>,
     presses: RefCell<Vec<Retained<NSButton>>>,
@@ -233,7 +263,7 @@ impl Document {
         self.media.adopt_widgets(&previous.media, next);
     }
 
-    pub fn new(_mtm: MainThreadMarker, overlay: bool) -> Self {
+    pub fn new(_mtm: MainThreadMarker, overlay: Option<crate::ScrollbarStyle>) -> Self {
         // SAFETY: Use AppKit's text view factory on the subclass, on the main thread.
         let scroll: Retained<NSScrollView> =
             unsafe { msg_send![DocumentView::class(), scrollableTextView] };
@@ -384,6 +414,7 @@ impl Document {
             let range = NSRange::new(target.start, target.len());
             text.setSelectedRange(range);
             text.scrollRangeToVisible(range);
+            flow::reveal(&self.view, range);
         }
     }
 
@@ -537,7 +568,7 @@ impl Document {
         }
         if wrap_changed {
             self.scroll
-                .setHasHorizontalScroller(horizontal && !self.overlay);
+                .setHasHorizontalScroller(horizontal && self.overlay.is_none());
             text.setHorizontallyResizable(horizontal);
             // SAFETY: The attached view owns this container on the main thread.
             if let Some(container) = unsafe { self.view.textContainer() } {
@@ -554,6 +585,9 @@ impl Document {
                     ));
                 }
             }
+        }
+        if !unchanged {
+            flow::sync(&self.view, next);
         }
         let mut selected = selection;
         let mut restore = anchor;
@@ -686,7 +720,10 @@ impl Document {
             }
         }
         if resize || !unchanged {
-            snippets::set(&self.view, next);
+            if resize {
+                flow::fit(&self.view);
+            }
+            snippets::set(&self.view, next, self.overlay);
         }
         self.reveal(next, style, !unchanged);
         *shown = Some(next.clone());

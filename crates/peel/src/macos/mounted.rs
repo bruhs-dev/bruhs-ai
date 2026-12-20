@@ -104,7 +104,7 @@ impl Mounted {
             Role::Group => Widget::Group(super::group::Group::make(mtm, key)),
             Role::Editor => Widget::Editor(editor::Editor::new(mtm, key, theme)),
             Role::Document => {
-                let doc = document::Document::new(mtm, scrollbars.is_some());
+                let doc = document::Document::new(mtm, scrollbars);
                 doc.view
                     .setDelegate(Some(ProtocolObject::from_ref(&*target)));
                 Widget::Document(doc)

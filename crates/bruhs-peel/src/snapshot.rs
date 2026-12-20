@@ -45,6 +45,7 @@ use std::{
 #[derive(Deserialize)]
 struct Workspace {
     appearance: Option<serde_json::Value>,
+    fonts: Option<serde_json::Value>,
     custom_themes: Option<serde_json::Value>,
     browser_preferences: Option<Box<serde_json::value::RawValue>>,
     #[serde(default)]
@@ -630,6 +631,7 @@ pub(super) fn decode_selecting(
 ) -> io::Result<(Sidebar, CopyMetadata)> {
     let Workspace {
         appearance: saved_appearance,
+        fonts,
         custom_themes,
         browser_preferences,
         task_view_mode,
@@ -679,7 +681,8 @@ pub(super) fn decode_selecting(
         .as_ref()
         .map(appearance::Desktop::from_saved)
         .unwrap_or_default()
-        .with_custom_themes(custom_themes);
+        .with_custom_themes(custom_themes)
+        .with_fonts(fonts.as_ref());
     let _appearance = desktop.enter();
     let permissions = permission_mode
         .as_deref()

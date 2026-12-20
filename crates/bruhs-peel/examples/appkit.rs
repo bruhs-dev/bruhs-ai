@@ -169,6 +169,8 @@ fn main() -> std::io::Result<()> {
             Some("--follow-inline") => return reader::run(true, Scene::Inline),
             Some("--reader-edit") => return reader::run(false, Scene::Edit),
             Some("--follow-edit") => return reader::run(true, Scene::Edit),
+            #[cfg(feature = "test-support")]
+            Some("--reader-wrap") => return reader::wrap::run(),
             _ => {}
         }
         if option == "--folders" {

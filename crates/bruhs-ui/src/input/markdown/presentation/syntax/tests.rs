@@ -4,6 +4,7 @@ use bruhs_models::syntax::TokenKind;
 #[test]
 fn cached_blocks_use_relative_ranges_and_current_colors() {
     let mut panel = CodePanel {
+        wrap: false,
         fill: peel::Rgb(0, 0, 0),
         border: None,
         radius: 0,

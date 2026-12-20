@@ -7,6 +7,7 @@ use std::ops::Range;
 pub struct Snippet {
     pub utf16: Range<usize>,
     pub label: &'static str,
+    pub wrap: bool,
     pub style: TextStyle,
     pub inset: u16,
     pub end_inset: u16,
@@ -42,6 +43,18 @@ impl TextBuffer {
     /// byte ranges. Invalid or overlapping spans never discard source text.
     pub fn push_snippet(
         &mut self,
+        label: &'static str,
+        text: &str,
+        plain: TextStyle,
+        spans: impl IntoIterator<Item = (Range<usize>, TextStyle)>,
+    ) {
+        self.push_snippet_with_wrap(true, label, text, plain, spans);
+    }
+
+    /// Set the initial line wrapping policy on hosts with horizontal snippet scrolling.
+    pub fn push_snippet_with_wrap(
+        &mut self,
+        wrap: bool,
         label: &'static str,
         text: &str,
         plain: TextStyle,
@@ -91,6 +104,7 @@ impl TextBuffer {
         data.snippets.push(Snippet {
             utf16: start..end,
             label,
+            wrap,
             style: plain,
             inset: column.inset,
             end_inset: column.end_inset,
@@ -124,6 +138,31 @@ impl TextSnapshot {
             let end = pending.units.min(self.units - data.utf16);
             collect(&tail, data.snippets.len(), data.utf16, end, &mut visit);
         }
+    }
+
+    /// Find a block containing this UTF-16 position, including a block that
+    /// starts before the visible viewport or belongs to the streaming tail.
+    pub fn snippet_at(&self, at: usize) -> Option<Snippet> {
+        if at >= self.units {
+            return None;
+        }
+        let data = self.data.borrow();
+        let lookup = |storage: &Storage, offset: usize, end: usize| {
+            let local = at - offset;
+            let past = storage.snippets.partition_point(|s| s.utf16.start <= local);
+            let block = storage.snippets.get(past.checked_sub(1)?)?;
+            (block.utf16.contains(&local) && block.utf16.end <= end).then(|| block.shifted(offset))
+        };
+        if at < data.utf16 {
+            return lookup(&data, 0, self.units);
+        }
+        let pending = data.pending.as_ref()?;
+        let storage = pending.data.borrow();
+        lookup(
+            &storage,
+            data.utf16,
+            pending.units.min(self.units - data.utf16),
+        )
     }
 
     pub fn has_snippets(&self) -> bool {

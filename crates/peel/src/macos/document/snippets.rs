@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 struct Headers {
     view: usize,
     text: TextSnapshot,
+    bars: flow::Bars,
     buttons: Vec<(usize, Retained<CopyButton>)>,
 }
 
@@ -18,6 +19,8 @@ thread_local! {
 struct Header {
     block: Snippet,
     language: Retained<NSAttributedString>,
+    toggle: Retained<NSButton>,
+    wrapped: Cell<Option<bool>>,
     copy: Retained<NSAttributedString>,
     copied: Retained<NSAttributedString>,
     until: Cell<Option<Instant>>,
@@ -36,6 +39,15 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw(&self, _: NSRect) {
             self.paint();
+        }
+
+        #[unsafe(method(peelToggleWrap:))]
+        fn toggle(&self, _: &NSButton) {
+            // SAFETY: The button is mounted directly on the owning document view.
+            let Some(parent) = (unsafe { self.superview() }) else { return };
+            if let Some(view) = parent.downcast_ref::<NSTextView>() {
+                flow::toggle(view, &self.ivars().block);
+            }
         }
 
         #[unsafe(method(peelCopySnippet:))]
@@ -96,6 +108,8 @@ impl CopyButton {
         let style = block.style;
         let object = Self::alloc(view.mtm()).set_ivars(Header {
             language: title(block.label, style),
+            toggle: NSButton::new(view.mtm()),
+            wrapped: Cell::new(None),
             copy: title("Copy", style),
             copied: title("Copied", style),
             block,
@@ -116,8 +130,54 @@ impl CopyButton {
             button.setTarget(Some(&button));
             button.setAction(Some(sel!(peelCopySnippet:)));
         }
+        let toggle = &button.ivars().toggle;
+        toggle.setBordered(false);
+        toggle.setAccessibilityIdentifier(Some(&NSString::from_str(&format!(
+            "wrap-snippet-{index}"
+        ))));
+        // SAFETY: The target outlives its sibling button and the selector accepts the button sender.
+        unsafe {
+            toggle.setTarget(Some(&button));
+            toggle.setAction(Some(sel!(peelToggleWrap:)));
+        }
         view.addSubview(&button);
+        view.addSubview(toggle);
         button
+    }
+
+    fn detach(&self) {
+        self.ivars().toggle.removeFromSuperview();
+        self.removeFromSuperview();
+    }
+
+    fn place_toggle(&self, view: &NSTextView, frame: NSRect) {
+        let header = self.ivars();
+        let button = &header.toggle;
+        let wrap = flow::wrapped(view, &header.block);
+        if header.wrapped.replace(Some(wrap)) != Some(wrap) {
+            let label = if wrap { "Unwrap" } else { "Wrap" };
+            let name = if header.block.label == "Code" {
+                NSString::from_str(&format!("{label} code"))
+            } else {
+                NSString::from_str(&format!("{label} {} code", header.block.label))
+            };
+            button.setAttributedTitle(&title(label, header.block.style));
+            button.setAccessibilityLabel(Some(&name));
+            button.setToolTip(Some(&name));
+        }
+        let width = 62.;
+        let right = frame.origin.x + frame.size.width - 68.;
+        let visible = right - frame.origin.x >= width;
+        if button.isHidden() == visible {
+            button.setHidden(!visible)
+        }
+        let rect = NSRect::new(
+            NSPoint::new(right - width, frame.origin.y),
+            NSSize::new(width, frame.size.height),
+        );
+        if visible && button.frame() != rect {
+            button.setFrame(rect);
+        }
     }
 
     fn update_label(&self) {
@@ -181,7 +241,7 @@ impl CopyButton {
                 back.stroke();
             }
         }
-        if x > header.language.size().width + 28. {
+        if size.width > header.language.size().width + 144. {
             header.language.drawInRect(NSRect::new(
                 NSPoint::new(6., y),
                 NSSize::new(x - 16., height),
@@ -196,13 +256,13 @@ pub(super) fn forget(view: &NSTextView) {
         let mut all = all.borrow_mut();
         if let Some(i) = all.iter().position(|row| row.view == key) {
             for (_, button) in all.swap_remove(i).buttons {
-                button.removeFromSuperview();
+                button.detach();
             }
         }
     });
 }
 
-pub(super) fn set(view: &NSTextView, next: &TextSnapshot) {
+pub(super) fn set(view: &NSTextView, next: &TextSnapshot, style: Option<crate::ScrollbarStyle>) {
     if !next.has_snippets() {
         forget(view);
         return;
@@ -212,8 +272,11 @@ pub(super) fn set(view: &NSTextView, next: &TextSnapshot) {
         if let Some(row) = all.iter_mut().find(|row| row.view == key) {
             if !next.same_document(&row.text) {
                 for (_, old) in row.buttons.drain(..) {
-                    old.removeFromSuperview();
+                    old.detach();
                 }
+            }
+            if next.appended_since(&row.text).is_none() {
+                row.bars.reset();
             }
             row.text = next.clone();
         } else {
@@ -221,6 +284,7 @@ pub(super) fn set(view: &NSTextView, next: &TextSnapshot) {
                 view: key,
                 text: next.clone(),
                 buttons: Vec::new(),
+                bars: flow::Bars::new(style),
             });
         }
     });
@@ -251,6 +315,7 @@ pub(super) fn place(view: &NSTextView) {
         let visible = unsafe {
             layout.characterRangeForGlyphRange_actualGlyphRange(glyphs, std::ptr::null_mut())
         };
+        row.bars.place(view, &row.text, visible);
         let mut count = 0;
         let buttons = &mut row.buttons;
         row.text.visit_snippets(
@@ -276,18 +341,19 @@ pub(super) fn place(view: &NSTextView) {
                 };
                 let left = f64::from(block.inset);
                 let right = f64::from(block.end_inset);
-                let width = (line.size.width - left - right).max(0.);
+                let width = (container.size().width - left - right).max(0.);
                 let frame = NSRect::new(
-                    NSPoint::new(origin.x + line.origin.x + left, origin.y + line.origin.y),
+                    NSPoint::new(origin.x + left, origin.y + line.origin.y),
                     NSSize::new(width, f64::from(Snippet::HEADER_HEIGHT)),
                 );
+                button.place_toggle(view, frame);
                 if button.frame() != frame {
                     button.setFrame(frame);
                 }
             },
         );
         for (_, old) in buttons.drain(count..) {
-            old.removeFromSuperview();
+            old.detach();
         }
     });
 }

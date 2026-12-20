@@ -224,7 +224,12 @@ fn apply_paragraph(
     if layout.right_aligned {
         paragraph.setAlignment(NSTextAlignment::Right);
     }
-    paragraph.setHeadIndent(layout.inset.into());
+    let continuation = if layout.header_height > 0 {
+        f64::from(style.size) * 1.25
+    } else {
+        0.
+    };
+    paragraph.setHeadIndent(f64::from(layout.inset) + continuation);
     paragraph.setFirstLineHeadIndent(layout.first_line_inset.unwrap_or(layout.inset).into());
     paragraph.setTailIndent(-f64::from(layout.end_inset));
     paragraph.setParagraphSpacingBefore(layout.before.into());

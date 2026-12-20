@@ -334,11 +334,12 @@ fn desktop_with_preferences(
         store,
         dictation::service(runtime.clone(), preferences.clone()),
     )
+    .with_appearance(&appearance)
+    .with_saved_fonts(preferences.fonts.as_ref())
     .with_voice_devices(dictation::Devices {
         runtime: runtime.clone(),
         preferences,
     })
-    .with_appearance(&appearance)
     .with_custom_themes(custom_themes)
     .with_thread_notifications(thread_notifications.as_ref())
     .with_about(about::service(runtime.clone()));

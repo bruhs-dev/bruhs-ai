@@ -164,6 +164,13 @@ impl DesktopServices {
         self
     }
 
+    /// Choose whether long code lines in replies wrap on first display.
+    #[must_use]
+    pub fn with_saved_fonts(mut self, saved: Option<&serde_json::Value>) -> Self {
+        self.appearance = self.appearance.with_fonts(saved);
+        self
+    }
+
     /// Apply the selected theme for the current appearance without importing workspace data.
     #[must_use]
     pub fn with_custom_themes(mut self, library: Option<serde_json::Value>) -> Self {

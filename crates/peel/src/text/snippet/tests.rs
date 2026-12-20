@@ -84,3 +84,28 @@ fn reply_snippet_visits_only_visible_starts_without_renumbering() {
     snap.visit_snippets(10..23, |_, _| panic!("offscreen header"));
     assert!(history.0.borrow().pending.is_some());
 }
+
+#[test]
+fn reply_wrap_lookup_tracks_unicode_and_a_growing_tail() {
+    let mut text = TextBuffer::default();
+    text.push("🍊\n");
+    text.push_snippet_with_wrap(false, "SQL", "select\n1", TextStyle::default(), []);
+    text.push("\n");
+    let mut tail = TextBuffer::default();
+    tail.push_snippet("Code", "🍏", TextStyle::default(), []);
+    text.push_snapshot(&tail.snapshot());
+    let before = text.snapshot();
+    tail.push("\n");
+    tail.push_snippet_with_wrap(false, "Rust", "let", TextStyle::default(), []);
+    assert!(text.extend_snapshot(&tail.snapshot()));
+    let after = text.snapshot();
+    for at in [0, 2, 11, 14, 18] {
+        assert!(after.snippet_at(at).is_none());
+    }
+    assert_eq!(after.snippet_at(10).unwrap().utf16, 3..11);
+    assert!(!after.snippet_at(3).unwrap().wrap);
+    assert!(after.snippet_at(13).unwrap().wrap);
+    assert!(before.snippet_at(15).is_none());
+    assert_eq!(after.snippet_at(16).unwrap().utf16, 15..18);
+    assert!(!after.snippet_at(16).unwrap().wrap);
+}
