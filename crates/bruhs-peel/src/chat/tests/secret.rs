@@ -549,6 +549,102 @@ fn a_tall_credential_card_scrolls_inside_sixty_percent_of_the_window() {
 }
 
 #[test]
+fn compact_secret_prompts_keep_long_reviews_and_actions_reachable() {
+    let mut credential = request("credential");
+    credential.operation.reason = "Review the deployment. ".repeat(10_000);
+    credential.operation.command.push("x".repeat(200_000));
+    credential.saved_available = true;
+    credential.saved_source = Some(SavedSource::Project);
+    let mut service = request("service");
+    service.operation.command.push("x".repeat(1_000));
+    service.connection = Some(Box::new(ServiceConnection {
+        id: Some("conn-1".into()),
+        provider: ServiceProvider::Github,
+        configured: true,
+        account: Some("deployment-team-".repeat(100)),
+        scopes: vec!["repository:read".into(); 15_000],
+        state: ConnectionState::Connected,
+        mailbox_id: None,
+    }));
+
+    for request in [credential, service] {
+        let (detail, expected) = match request.connection.as_deref() {
+            Some(account) => ("secret-scopes", account.scopes.join(", ")),
+            None => ("secret-reason", request.operation.reason.clone()),
+        };
+        let account = request.connection.is_some();
+        let argument = request.operation.command.last().unwrap().clone();
+        let host = Shared::default();
+        let (model, log) = test_model(None);
+        let mut ui = Session::with_scroll_areas(model, 380., 480.);
+        send(&mut ui, "Deploy");
+        deliver(&mut ui, &log, secret(request, &host));
+        let area = *ui
+            .scroll_areas()
+            .iter()
+            .find(|area| area.key == "secret-scroll")
+            .expect("the prompt scrolls");
+        assert!(area.viewport.height > 0. && area.viewport.height <= 288.);
+        assert!(area.content_height > area.viewport.height);
+        assert!(area.viewport.y + area.viewport.height <= ui.node("draft").unwrap().bounds.y);
+        let detail = ui.node(detail).unwrap();
+        let Control::Document { text, .. } = &detail.control else {
+            panic!("oversized review text should scroll without clipping");
+        };
+        assert!(text.text().contains(&expected));
+        assert!(detail.bounds.height <= 160.);
+        let operation = ui.node("secret-operation").unwrap();
+        let review = shown(&ui);
+        assert!(review.contains(&argument));
+        let actions: &[&str] = if account {
+            assert!(review.contains(&"deployment-team-".repeat(100)));
+            assert!(
+                operation.bounds.height > 160.,
+                "service command scrolls with the account"
+            );
+            assert!(ui.node("secret-value").is_none());
+            &["secret-connection", "secret-decline"]
+        } else {
+            assert_eq!(operation.bounds.height, 160.);
+            let field = ui.node("secret-value").unwrap();
+            assert!(field.control.is_secure());
+            assert_eq!(field.bounds.height, 30.);
+            &[
+                "secret-once",
+                "secret-save",
+                "secret-saved",
+                "secret-forget",
+                "secret-decline",
+            ]
+        };
+        for key in actions {
+            let button = ui.node(key).unwrap();
+            assert_eq!(button.scroll, Some(area.key));
+            assert_eq!(button.group, Some("secret-card"));
+            let bounds = button.bounds;
+            assert_eq!(bounds.height, 32., "{key}");
+            assert!(
+                bounds.x >= 0. && bounds.x + bounds.width <= area.viewport.width,
+                "{key}"
+            );
+            assert!(bounds.y + bounds.height <= area.content_height, "{key}");
+        }
+        ui.set_scroll_offset(area.key, area.content_height - area.viewport.height);
+        assert!(decisions(&host).is_empty());
+        if account {
+            press(&mut ui, "secret-connection");
+            assert_eq!(decisions(&host), ["connection conn-1"]);
+        } else {
+            assert!(ui.input("secret-value", Input::Secret(SecretText::from(CANARY))));
+            assert!(!shown(&ui).contains(CANARY));
+            assert!(ui.input("secret-value", Input::Activate));
+            ui.poll_local(|| {});
+            assert_eq!(decisions(&host), [format!("provide {CANARY} false")]);
+        }
+    }
+}
+
+#[test]
 fn the_card_is_one_named_group_and_its_error_an_alert() {
     let (mut ui, _log, _host) = opened(request("one"));
     let card = ui.node("secret-card").expect("the card's group");

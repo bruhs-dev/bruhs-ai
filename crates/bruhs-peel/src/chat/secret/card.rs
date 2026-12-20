@@ -21,7 +21,7 @@ const PADDING: u16 = 12;
 const CONTROL: u16 = 32;
 const REVEAL: u16 = 24;
 const REVEAL_ICON: u16 = 14;
-const OPERATION_MAX: u16 = 160;
+const REVIEW_HEIGHT: u16 = 160;
 const SUBMITTING: &str = "Submitting privately…";
 const CREDENTIAL_NOTE: &str =
     "This command can access the credential. Only its exit status returns to the AI.";
@@ -40,17 +40,52 @@ struct Paint {
 
 impl Paint {
     fn text(&self, key: peel::Key, text: String, ink: Rgb, font: Font) -> (View<Action>, u16) {
-        let height = LINE * lines(&text, self.width);
+        self.review(key, text, ink, font, u16::MAX)
+    }
+
+    fn review(
+        &self,
+        key: peel::Key,
+        text: String,
+        ink: Rgb,
+        font: Font,
+        limit: u16,
+    ) -> (View<Action>, u16) {
+        let style = TextStyle {
+            font,
+            size: 12,
+            foreground: Some(ink),
+            ..self.regular
+        };
+        let count = lines(&text, self.width);
+        if count > limit / LINE {
+            let name = match key {
+                "secret-title" => "Credential needed",
+                "secret-reason" => "Reason",
+                "secret-operation" if limit == REVIEW_HEIGHT => "Credential operation",
+                "secret-operation" => "Account operation",
+                "secret-account" => "Account",
+                "secret-scopes" => "Permissions",
+                "secret-error" => "Error",
+                _ => "Request details",
+            };
+            let mut buffer = TextBuffer::default();
+            buffer.push_styled(&text, style);
+            let view = document(key, name, buffer.snapshot().start_at_top(true))
+                .control_style(ControlStyle {
+                    fill: Some(self.fill),
+                    text_padding: Some((0, 0)),
+                    ..Default::default()
+                })
+                .height(REVIEW_HEIGHT);
+            return (view, REVIEW_HEIGHT);
+        }
+        let height = LINE * count;
         let view = label(key, text)
             .control_style(ControlStyle {
                 wrap_label: true,
                 line_height: Some(f64::from(LINE)),
-                text: TextStyle {
-                    font,
-                    size: 12,
-                    foreground: Some(ink),
-                    ..self.regular
-                },
+                text: style,
                 ..Default::default()
             })
             .height(height);
@@ -125,31 +160,17 @@ impl Paint {
             review_text(&request.cwd),
             request.operation.env_var
         );
-        let height = LINE * lines(&text, self.width);
-        if height <= OPERATION_MAX {
-            return self.plain("secret-operation", text, self.body);
+        if request.connection.is_some() {
+            self.plain("secret-operation", text, self.body)
+        } else {
+            self.review(
+                "secret-operation",
+                text,
+                self.body,
+                self.regular.font,
+                REVIEW_HEIGHT,
+            )
         }
-        let mut buffer = TextBuffer::default();
-        buffer.push_styled(
-            &text,
-            TextStyle {
-                size: 12,
-                foreground: Some(self.body),
-                ..self.regular
-            },
-        );
-        let view = document(
-            "secret-operation",
-            "Credential operation",
-            buffer.snapshot().start_at_top(true),
-        )
-        .control_style(ControlStyle {
-            fill: Some(self.fill),
-            text_padding: Some((0, 0)),
-            ..Default::default()
-        })
-        .height(OPERATION_MAX);
-        (view, OPERATION_MAX)
     }
 
     fn buttons(&self, items: Vec<(View<Action>, u16)>) -> (View<Action>, u16) {
@@ -185,26 +206,8 @@ fn most_height(window: f64) -> u16 {
 }
 
 fn lines(text: &str, width: f64) -> u16 {
-    let columns = (width / ADVANCE).floor().max(1.);
-    text.split('\n')
-        .map(|line| {
-            let mut used = 0.;
-            let mut count = 1u16;
-            for word in line.split_whitespace() {
-                let length = f64::from(u32::try_from(word.chars().count()).unwrap_or(u32::MAX));
-                if used > 0. && used + 1. + length > columns {
-                    count = count.saturating_add(1);
-                    used = length;
-                } else {
-                    used += length + if used > 0. { 1. } else { 0. };
-                }
-                while used > columns {
-                    count = count.saturating_add(1);
-                    used -= columns;
-                }
-            }
-            count
-        })
+    text.split(['\n', '\u{2028}', '\u{2029}'])
+        .map(|line| appearance::wrapped_lines(line, width, ADVANCE))
         .fold(0u16, u16::saturating_add)
 }
 
@@ -422,7 +425,7 @@ impl super::Live {
         if height <= most {
             return Some(card.height(height));
         }
-        Some(column([card.scroll_y("secret-scroll", height)]).height(most))
+        Some(column([card.scroll_y_fit("secret-scroll")]).height(most))
     }
 }
 
