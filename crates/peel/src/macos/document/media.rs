@@ -2,10 +2,12 @@ use crate::{DocumentMedia, Rgb, TextSnapshot};
 use objc2::{
     define_class, msg_send, rc::Retained, runtime::ProtocolObject, DefinedClass, MainThreadOnly,
 };
-use objc2_app_kit::{NSAccessibility, NSTextView};
+use objc2_app_kit::{
+    NSAccessibility, NSImageScaling, NSImageView, NSScrollView, NSTextView, NSView,
+};
 use objc2_foundation::{
     MainThreadMarker, NSData, NSDataBase64EncodingOptions, NSMutableString, NSObject,
-    NSObjectProtocol, NSRect, NSString, NSURL,
+    NSObjectProtocol, NSPoint, NSRect, NSString, NSURL,
 };
 use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
@@ -43,9 +45,48 @@ define_class!(
 #[derive(Default)]
 pub(super) struct Previews(RefCell<Vec<Player>>);
 
+enum Surface {
+    Browser {
+        _navigation: Retained<Navigation>,
+        view: Retained<WKWebView>,
+    },
+    Image(Retained<NSScrollView>),
+}
+
+impl Surface {
+    fn view(&self) -> &NSView {
+        match self {
+            Self::Browser { view, .. } => view,
+            Self::Image(scroll) => scroll,
+        }
+    }
+
+    fn zoom(mtm: MainThreadMarker, frame: NSRect, image: crate::DocumentImage) -> Option<Self> {
+        let picture = super::super::decoration::picture(image.index())?;
+        let page = NSImageView::new(mtm);
+        page.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+        page.setImage(Some(&picture));
+        page.setFrameSize(frame.size);
+        let scroll = NSScrollView::new(mtm);
+        scroll.setFrame(frame);
+        scroll.setDrawsBackground(false);
+        scroll.setHasVerticalScroller(true);
+        scroll.setHasHorizontalScroller(true);
+        scroll.setAutohidesScrollers(true);
+        scroll.setDocumentView(Some(&page));
+        scroll.setAllowsMagnification(true);
+        scroll.setMinMagnification(1.);
+        scroll.setMaxMagnification(16.);
+        scroll.setMagnification_centeredAtPoint(
+            2.,
+            NSPoint::new(frame.size.width / 2., frame.size.height / 2.),
+        );
+        Some(Self::Image(scroll))
+    }
+}
+
 struct Player {
-    _navigation: Retained<Navigation>,
-    view: Retained<WKWebView>,
+    surface: Surface,
     mime: &'static str,
     bytes: Arc<[u8]>,
     resources: Option<Arc<crate::MediaResources>>,
@@ -53,19 +94,42 @@ struct Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.view.removeFromSuperview();
+        self.surface.view().removeFromSuperview();
+        let Surface::Browser { view, .. } = &self.surface else {
+            return;
+        };
         // SAFETY: The view belongs to this main-thread document. Replacing its page ends playback.
         unsafe {
-            self.view.stopLoading();
-            self.view.setNavigationDelegate(None);
-            self.view
-                .loadHTMLString_baseURL(&NSString::from_str(""), None);
+            view.stopLoading();
+            view.setNavigationDelegate(None);
+            view.loadHTMLString_baseURL(&NSString::from_str(""), None);
         }
     }
 }
 
 impl Player {
     fn new(
+        mtm: MainThreadMarker,
+        frame: NSRect,
+        anchor: &crate::MediaAnchor,
+        fill: Option<Rgb>,
+    ) -> Option<Self> {
+        let media = &anchor.media;
+        let surface = match anchor.zoom {
+            Some(image) => Surface::zoom(mtm, frame, image)?,
+            None => Surface::browser(mtm, frame, media, fill)?,
+        };
+        Some(Self {
+            surface,
+            mime: media.mime,
+            bytes: media.bytes.clone(),
+            resources: media.resources.clone(),
+        })
+    }
+}
+
+impl Surface {
+    fn browser(
         mtm: MainThreadMarker,
         frame: NSRect,
         media: &DocumentMedia,
@@ -101,12 +165,9 @@ impl Player {
             }
             browser
         };
-        Some(Self {
+        Some(Self::Browser {
             view,
             _navigation: navigation,
-            mime: media.mime,
-            bytes: media.bytes.clone(),
-            resources: media.resources.clone(),
         })
     }
 }
@@ -125,7 +186,8 @@ impl Previews {
             };
             let media = &anchor.media;
             let player = if let Some(i) = old.iter().position(|player| {
-                player.mime == media.mime
+                matches!(player.surface, Surface::Image(_)) == anchor.zoom.is_some()
+                    && player.mime == media.mime
                     && Arc::ptr_eq(&player.bytes, &media.bytes)
                     && match (&player.resources, &media.resources) {
                         (None, None) => true,
@@ -135,10 +197,10 @@ impl Previews {
             }) {
                 old.swap_remove(i)
             } else {
-                let Some(player) = Player::new(view.mtm(), frame, media, fill) else {
+                let Some(player) = Player::new(view.mtm(), frame, anchor, fill) else {
                     continue;
                 };
-                view.addSubview(&player.view);
+                view.addSubview(player.surface.view());
                 player
             };
             let name = view
@@ -147,9 +209,16 @@ impl Previews {
                     anchor.utf16.start,
                     anchor.utf16.len(),
                 ));
-            player.view.setAccessibilityLabel(Some(&name));
-            if player.view.frame() != frame {
-                player.view.setFrame(frame);
+            let mounted_view = player.surface.view();
+            mounted_view.setAccessibilityLabel(Some(&name));
+            if mounted_view.frame() != frame {
+                let resized = mounted_view.frame().size != frame.size;
+                mounted_view.setFrame(frame);
+                if let Surface::Image(scroll) = &player.surface {
+                    if let Some(page) = scroll.documentView().filter(|_| resized) {
+                        page.setFrameSize(frame.size);
+                    }
+                }
             }
             mounted.push(player);
         }

@@ -630,3 +630,40 @@ fn video_extras_are_bounded_and_a_missing_track_leaves_the_video_usable() {
     press(&mut ui, "Preview · Movie");
     assert_eq!(load(&mut ui), 0);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn zoom_and_fit_reuse_the_approved_picture_and_expire_on_thread_switch() {
+    let (mut ui, asked) = with_threads(
+        Ok(b"approved-zoom-sample".to_vec()),
+        json!([
+            {"id":"a","title":"One","project_name":"","messages":[{"role":"assistant","content":"![Chart](https://example.invalid/chart.png)"}]},
+            {"id":"b","title":"Two","project_name":"","messages":[{"role":"assistant","content":"Welcome"}]}
+        ]),
+    );
+    assert!(!transcript(&ui).contains("Zoom"));
+    press(&mut ui, "Load external media · Chart");
+    assert_eq!(load(&mut ui), 1);
+    let original = shown(&ui).unwrap();
+    let bytes = original.bytes().unwrap();
+    press(&mut ui, "Zoom · Chart");
+    assert!(pictures(&ui).is_empty());
+    let enlarged = document(&ui);
+    assert_eq!(enlarged.media().len(), 1);
+    assert!(Arc::ptr_eq(&enlarged.media()[0].media.bytes, &bytes));
+    press(&mut ui, "Fit · Chart");
+    assert_eq!(shown(&ui), Some(original));
+    press(&mut ui, "Zoom · Chart");
+    press(&mut ui, "Source · Chart");
+    assert!(document(&ui).media().is_empty());
+    press(&mut ui, "Preview · Chart");
+    assert_eq!(shown(&ui), Some(original));
+    press(&mut ui, "Zoom · Chart");
+    assert!(ui.input("threads", Input::Open(1)));
+    assert!(document(&ui).media().is_empty());
+    assert!(original.bytes().is_none());
+    assert!(ui.input("threads", Input::Open(0)));
+    assert!(transcript(&ui).contains("Load external media"));
+    assert_eq!(load(&mut ui), 0);
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}

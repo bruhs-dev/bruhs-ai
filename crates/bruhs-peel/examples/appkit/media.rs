@@ -90,6 +90,57 @@ fn image(step: usize, directory: PathBuf) {
     }
     let window = test_window();
     assert_eq!(EXTERNAL.load(Ordering::SeqCst), 0);
+    super::mac::press_text(&window, "reply", "Zoom · Build chart");
+    after(0, move |step| zoom(step, directory, true));
+}
+
+fn zoom(step: usize, directory: PathBuf, enlarged: bool) {
+    use objc2_app_kit::{NSAccessibility, NSImageView, NSScrollView};
+    use objc2_foundation::NSPoint;
+    let window = test_window();
+    let mut views = control(&window, "reply")
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .filter_map(|view| view.downcast::<NSScrollView>().ok())
+        .filter(|scroll| scroll.allowsMagnification());
+    let scroll = views.next();
+    assert!(views.next().is_none());
+    if scroll.is_some() != enlarged {
+        assert!(step < 150, "image did not switch between Zoom and Fit");
+        return after(step, move |step| zoom(step, directory, enlarged));
+    }
+    assert_eq!(EXTERNAL.load(Ordering::SeqCst), 0);
+    if let Some(scroll) = scroll {
+        assert_eq!(scroll.magnification(), 2.);
+        assert_eq!(
+            scroll
+                .accessibilityLabel()
+                .expect("zoomed image label")
+                .to_string(),
+            "Build chart"
+        );
+        let page = scroll
+            .documentView()
+            .expect("zoomed image content")
+            .downcast::<NSImageView>()
+            .expect("native image");
+        assert!(page.image().is_some());
+        let mut region = scroll.frame();
+        region.origin.y -= 64.;
+        region.size.height += 64.;
+        control(&window, "reply").scrollRectToVisible(region);
+        if step < 18 {
+            return after(step, move |step| zoom(step, directory, enlarged));
+        }
+        save_window(&window, &directory.join("zoomed-image.png"));
+        scroll.setMagnification(3.);
+        page.scrollPoint(NSPoint::new(30., 20.));
+        let origin = scroll.documentVisibleRect().origin;
+        assert!(origin.x > 0. && origin.y > 0., "zoomed image cannot pan");
+        super::mac::press_text(&window, "reply", "Fit · Build chart");
+        return after(0, move |step| zoom(step, directory, false));
+    }
     super::mac::press_text(&window, "reply", "Source · Remote chart");
     after(0, move |step| consent(step, 0, directory));
 }

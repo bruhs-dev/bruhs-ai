@@ -111,6 +111,7 @@ pub(super) struct Card {
     owner: Weak<super::StoredMessage>,
     source: Arc<Source>,
     show_source: bool,
+    zoomed: bool,
     save_error: Option<String>,
     picture: Picture,
 }
@@ -119,6 +120,7 @@ pub(super) struct Card {
 pub(crate) enum ImageAction {
     Load(Arc<Source>),
     Close(Arc<Source>),
+    Zoom(Arc<Source>, bool),
     Source(Arc<Source>),
     Download(Arc<Source>),
     Destination(Arc<Source>, Result<Vec<std::path::PathBuf>, String>),
@@ -224,6 +226,7 @@ impl History {
                             picture: source.initial(),
                             source,
                             show_source: false,
+                            zoomed: false,
                             save_error: None,
                         }
                     });
@@ -400,6 +403,7 @@ impl Card {
         self.source = Arc::new((*self.source).clone());
         self.picture = self.source.initial();
         self.show_source = false;
+        self.zoomed = false;
         self.save_error = None;
     }
 
@@ -444,6 +448,17 @@ impl Card {
                 buffer,
                 "Download",
                 ImageAction::Download(self.source.clone()),
+            );
+        }
+        if cfg!(target_os = "macos")
+            && !self.show_source
+            && matches!(self.picture, Picture::Shown(_))
+        {
+            buffer.push_styled("  ", note);
+            link(
+                buffer,
+                if self.zoomed { "Fit" } else { "Zoom" },
+                ImageAction::Zoom(self.source.clone(), !self.zoomed),
             );
         }
         if matches!(self.picture, Picture::Media(_)) {
@@ -513,6 +528,13 @@ impl Card {
                     ImageAction::Load(self.source.clone()),
                 );
             }
+            Picture::Shown(image) if self.zoomed => {
+                let mime = bruhs_models::logic::attachments::mime_for(
+                    self.source.file_kind(),
+                    &self.source.name(),
+                );
+                buffer.push_zoomed_image(name, note, *image, mime, BOX, GAP);
+            }
             Picture::Shown(image) => {
                 buffer.set_paragraph(Some(Paragraph {
                     after: GAP + BOX + GAP,
@@ -554,6 +576,7 @@ impl Sidebar {
         history.prune_pictures();
         let source = match &event {
             ImageAction::Source(source)
+            | ImageAction::Zoom(source, _)
             | ImageAction::Close(source)
             | ImageAction::Load(source)
             | ImageAction::Download(source)
@@ -614,7 +637,25 @@ impl Sidebar {
                 }
                 Err(error) => card.save_error = Some(format!("Could not save media: {error}")),
             },
+            ImageAction::Zoom(_, zoomed) => {
+                if card.show_source
+                    || card.zoomed == zoomed
+                    || !matches!(card.picture, Picture::Shown(_))
+                {
+                    return;
+                }
+                if zoomed {
+                    for other in history.pictures.get_mut().values_mut() {
+                        other.zoomed = Arc::ptr_eq(&other.source, source);
+                    }
+                } else {
+                    card.zoomed = false;
+                }
+                history.invalidate();
+                return;
+            }
             ImageAction::Source(_) => {
+                card.zoomed = false;
                 card.show_source = !card.show_source;
                 card.save_error = None;
             }

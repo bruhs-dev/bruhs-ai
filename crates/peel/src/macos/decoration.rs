@@ -681,7 +681,7 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-fn picture(index: u32) -> Option<Retained<objc2_app_kit::NSImage>> {
+pub(super) fn picture(index: u32) -> Option<Retained<objc2_app_kit::NSImage>> {
     PICTURES.with_borrow_mut(|pictures| {
         if let Some(known) = pictures.get(&index) {
             return known.clone();

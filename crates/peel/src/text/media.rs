@@ -35,12 +35,53 @@ pub struct MediaAnchor {
     pub inset: u16,
     pub end_inset: u16,
     pub media: DocumentMedia,
+    /// Registered picture to magnify in place of a media player.
+    pub zoom: Option<crate::DocumentImage>,
 }
 
 impl TextBuffer {
     /// Append a caption and reserve space for a media control below it.
     /// The caption stays in the document's copy, search and selection ranges.
     pub fn push_media(&mut self, caption: &str, style: TextStyle, media: DocumentMedia) {
+        self.push_preview(caption, style, media, None);
+    }
+
+    /// Reserve a pannable image viewport on AppKit using the same registration
+    /// as the fitted image. Keep the image registered while the preview is open.
+    pub fn push_zoomed_image(
+        &mut self,
+        caption: &str,
+        style: TextStyle,
+        image: crate::DocumentImage,
+        mime: &'static str,
+        height: u16,
+        gap: u16,
+    ) {
+        let Some(bytes) = image.bytes() else {
+            self.push_styled(caption, style);
+            return;
+        };
+        self.push_preview(
+            caption,
+            style,
+            DocumentMedia {
+                bytes,
+                mime,
+                resources: None,
+                height,
+                gap,
+            },
+            Some(image),
+        );
+    }
+
+    fn push_preview(
+        &mut self,
+        caption: &str,
+        style: TextStyle,
+        media: DocumentMedia,
+        zoom: Option<crate::DocumentImage>,
+    ) {
         if caption.is_empty() {
             return;
         }
@@ -61,6 +102,7 @@ impl TextBuffer {
             inset: column.inset,
             end_inset: column.end_inset,
             media,
+            zoom,
         });
     }
 }
