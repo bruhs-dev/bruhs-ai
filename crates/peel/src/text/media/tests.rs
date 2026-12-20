@@ -68,6 +68,7 @@ fn only_the_current_documents_widget_can_deliver_a_bounded_message() {
                     },
                     "left",
                     17,
+                    "Interactive example",
                 );
             } else {
                 buffer.push("Closed");

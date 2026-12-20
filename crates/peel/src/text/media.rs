@@ -45,13 +45,14 @@ pub struct MediaAnchor {
     pub end_inset: u16,
     pub media: DocumentMedia,
     pub presentation: MediaPresentation,
+    pub accessible_name: Option<Arc<str>>,
 }
 
 impl TextBuffer {
     /// Append a caption and reserve space for a media control below it.
     /// The caption stays in the document's copy, search and selection ranges.
     pub fn push_media(&mut self, caption: &str, style: TextStyle, media: DocumentMedia) {
-        self.push_preview(caption, style, media, MediaPresentation::Preview);
+        self.push_preview(caption, style, media, MediaPresentation::Preview, None);
     }
 
     /// Mount a trusted UTF-8 HTML shell in an ephemeral WebKit view.
@@ -65,12 +66,14 @@ impl TextBuffer {
         media: DocumentMedia,
         control: crate::Key,
         session: u64,
+        accessible_name: &str,
     ) {
         self.push_preview(
             caption,
             style,
             media,
             MediaPresentation::Widget(control, session),
+            Some(Arc::from(accessible_name)),
         );
     }
 
@@ -100,6 +103,7 @@ impl TextBuffer {
                 gap,
             },
             MediaPresentation::Zoom(image),
+            None,
         );
     }
 
@@ -109,6 +113,7 @@ impl TextBuffer {
         style: TextStyle,
         media: DocumentMedia,
         presentation: MediaPresentation,
+        accessible_name: Option<Arc<str>>,
     ) {
         if caption.is_empty() {
             return;
@@ -131,6 +136,7 @@ impl TextBuffer {
             end_inset: column.end_inset,
             media,
             presentation,
+            accessible_name,
         });
     }
 }

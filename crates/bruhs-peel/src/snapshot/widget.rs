@@ -13,6 +13,7 @@ use peel::{Context, DocumentMedia, TextAction, TextBuffer, TextStyle};
 use std::sync::{Arc, Weak};
 
 const LOAD: &str = "chat-widget-load";
+const EXPORT: &str = "chat-widget-html";
 const SAVE: &str = "chat-widget-save";
 
 /// Resolve a reply's source and saved values outside the UI thread.
@@ -55,6 +56,12 @@ pub(super) struct Slot {
 pub(crate) enum Command {
     Open(Arc<Target>),
     Close(u64),
+    Reload(u64),
+    Reset(u64),
+    Source(u64),
+    Export(u64),
+    Destination(u64, Result<Vec<std::path::PathBuf>, String>),
+    Exported(u64, Result<(), String>),
     Loaded(u64, Result<Arc<Loaded>, String>),
     Packet(u64, String),
     Saved(u64, Result<(), String>),
@@ -63,6 +70,7 @@ pub(crate) enum Command {
 
 pub(crate) struct Loaded {
     key: String,
+    html: Arc<str>,
     document: Arc<[u8]>,
     state: WidgetState,
 }
@@ -105,7 +113,9 @@ struct Open {
 
 struct Page {
     key: String,
+    html: Arc<str>,
     document: Arc<[u8]>,
+    source: bool,
     height: u16,
     state: WidgetState,
 }
@@ -180,6 +190,18 @@ impl History {
                 Command::Review(open.id, proposal.clone(), false),
             );
         }
+        link(buffer, "Reload", Command::Reload(open.id));
+        link(buffer, "Reset saved values", Command::Reset(open.id));
+        link(buffer, "Save HTML", Command::Export(open.id));
+        link(
+            buffer,
+            if page.source {
+                "Hide source"
+            } else {
+                "Show source"
+            },
+            Command::Source(open.id),
+        );
         buffer.push_styled("  ", note);
         let start = buffer.snapshot().utf16_len();
         buffer.push_widget(
@@ -197,13 +219,35 @@ impl History {
             },
             "reply",
             open.id,
+            title,
         );
         actions.push(TextAction::new(
             start..buffer.snapshot().utf16_len(),
             format!("Close widget · {title}"),
             Action::Widget(Command::Close(open.id)),
         ));
+        if page.source {
+            buffer.push_styled("\n", note);
+            crate::appearance::prose().append_code_block(buffer, Some("html"), &page.html);
+        }
         true
+    }
+}
+
+impl Loaded {
+    fn prepare(
+        html: Arc<str>,
+        key: String,
+        state: WidgetState,
+        nonce: &str,
+    ) -> Result<Arc<Self>, String> {
+        let shell = protocol::document(&html, &state, nonce)?;
+        Ok(Arc::new(Self {
+            key,
+            html,
+            document: shell.into_bytes().into(),
+            state,
+        }))
     }
 }
 
@@ -287,12 +331,8 @@ impl Sidebar {
         cx.latest(LOAD, move || {
             let result = host.load(&request).and_then(|(html, state)| {
                 let _theme = appearance.enter();
-                let shell = protocol::document(&html, &state, &nonce)?;
-                Ok(Arc::new(Loaded {
-                    key: widget_state_key(&request.scope, &html),
-                    document: shell.into_bytes().into(),
-                    state,
-                }))
+                let key = widget_state_key(&request.scope, &html);
+                Loaded::prepare(html.into(), key, state, &nonce)
             });
             Action::Widget(Command::Loaded(id, result))
         });
@@ -338,10 +378,89 @@ impl Sidebar {
                 cx.cancel(LOAD);
                 history.widget.open = None;
             }
+            Command::Source(id) if open.id == id => {
+                let Some(page) = open.page.as_mut() else {
+                    return;
+                };
+                page.source = !page.source;
+            }
+            Command::Reload(id) | Command::Reset(id) if open.id == id => {
+                let Some(page) = open.page.take() else { return };
+                let reset = matches!(command, Command::Reset(_));
+                widgets.generation = widgets.generation.wrapping_add(1);
+                open.id = widgets.generation;
+                open.nonce = bruhs_models::Uuid::new_v4().to_string();
+                open.error = None;
+                open.proposal = None;
+                let id = open.id;
+                let state = if reset {
+                    widgets.pending = Some(Write {
+                        id,
+                        key: page.key.clone(),
+                        state: WidgetState::default(),
+                    });
+                    widgets.flush(cx);
+                    WidgetState::default()
+                } else {
+                    page.state
+                };
+                let appearance = self.appearance;
+                let nonce = open.nonce.clone();
+                cx.latest(LOAD, move || {
+                    let _theme = appearance.enter();
+                    Action::Widget(Command::Loaded(
+                        id,
+                        Loaded::prepare(page.html, page.key, state, &nonce),
+                    ))
+                });
+            }
+            Command::Export(id) if open.id == id && open.page.is_some() => {
+                if cx.save_file("widget.html", move |paths| {
+                    Action::Widget(Command::Destination(id, paths.map_err(|e| e.to_string())))
+                }) {
+                    return;
+                }
+                open.error = Some("The save dialog is unavailable.".into());
+            }
+            Command::Destination(id, destination) if open.id == id => {
+                let Some(page) = &open.page else { return };
+                open.error = Some(match destination {
+                    Ok(mut paths) => {
+                        let Some(path) = paths.pop() else { return };
+                        let html = page.html.clone();
+                        let theme = protocol::theme();
+                        if cx.submit(EXPORT, move || {
+                            let source =
+                                bruhs_models::logic::rich_response::standalone_widget_document(
+                                    &html,
+                                    &WidgetState::default(),
+                                    &theme,
+                                );
+                            let result =
+                                crate::workspace_copy::install(&path, source.as_bytes(), false)
+                                    .map_err(|e| e.to_string());
+                            Action::Widget(Command::Exported(id, result))
+                        }) {
+                            return;
+                        }
+                        "Another widget is being saved.".into()
+                    }
+                    Err(error) => error,
+                });
+            }
+            Command::Exported(id, result) if open.id == id => match result {
+                Ok(()) => {
+                    cx.announce("Widget HTML saved.");
+                    return;
+                }
+                Err(error) => open.error = Some(format!("Could not save HTML. {error}")),
+            },
             Command::Loaded(id, result) if open.id == id && open.page.is_none() => match result {
                 Ok(loaded) => {
                     open.page = Some(Page {
                         key: loaded.key.clone(),
+                        source: false,
+                        html: loaded.html.clone(),
                         state: loaded.state.clone(),
                         document: loaded.document.clone(),
                         height: 360,

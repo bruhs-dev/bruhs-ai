@@ -146,6 +146,27 @@ fn resized(step: usize, original: (usize, f64), directory: PathBuf) {
     widget.scrollRectToVisible(widget.bounds());
     assert!(widget.visibleRect().size.height > 0.);
     save_window(&window, &directory.join("inline-widget.png"));
+    let name = objc2_app_kit::NSAccessibility::accessibilityLabel(&*widget).expect("widget label");
+    assert_eq!(
+        name.to_string(),
+        "Counter",
+        "the web view needs its own title"
+    );
+    press_text(&window, "reply", "Show source · Counter");
+    after(0, move |step| source(step, original.0, true));
+}
+
+fn source(step: usize, retained: usize, visible: bool) {
+    if step < 10 {
+        return after(step, move |step| source(step, retained, visible));
+    }
+    let window = test_window();
+    let widget = mounted(&window).expect("widget retained when inspecting source");
+    assert_eq!(Retained::as_ptr(&widget) as usize, retained);
+    if visible {
+        press_text(&window, "reply", "Hide source · Counter");
+        return after(0, move |step| source(step, retained, false));
+    }
     press_text(&window, "reply", "Close widget · Counter");
     after(0, closed);
 }

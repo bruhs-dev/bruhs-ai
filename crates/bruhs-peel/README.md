@@ -403,8 +403,8 @@ Imported text stays out of automatic retry and side-chat context. Files,
 tool details, provider sessions, project associations and pending work stay
 in the original workspace. Changes to the copy do not sync back. Explicit
 launch options skip the first-run copy. Use the GPUI fallback for creating
-phone threads outside shared projects, browser profile
-management and interactive widgets.
+phone threads outside shared projects, browser profile management and
+expanded or fullscreen interactive widgets.
 Peel can [share live project chats](../bruhs-mobile/README.md#read-project-chats-on-the-same-network)
 on the same network or use [Remote](../bruhs-mobile/README.md#connect-away-from-home)
 on a provisioned computer. Each mode has separate keys and devices.
@@ -637,8 +637,25 @@ even if the original has changed. The desktop host limits images to
 Malformed response blocks show the reason and the original source.
 HTML appears as literal, selectable code. Published artifacts show their
 title and ID even when the tool returns them without a final message.
-Use **Export** to save the reply with its artifacts. Interactive widget
-playback still requires the GPUI client.
+Use **Export** to save the reply with its artifacts.
+
+On macOS, **Open widget** runs one completed HTML block or published
+artifact in the chat. The native viewer uses a private WebKit store and
+an isolated frame. It permits embedded images and media and blocks
+external requests and navigation. Switching threads or leaving chat
+closes the viewer. Form values are saved under the same content and
+reply key as the exported conversation.
+
+**Show source** keeps the preview running. **Reload** starts a fresh
+view with the last values received from the widget. **Reset saved
+values** clears them. **Save HTML** writes a standalone copy without
+the values you entered. A widget can suggest text. Review it and
+choose **Add to draft** or **Dismiss**. Adding text preserves your
+existing draft and leaves sending to you.
+
+Other desktop hosts retain selectable HTML and publication details.
+Expanded and fullscreen views, widget diagnostics sent back to the
+provider and flushing pending edits on application quit remain open.
 
 While a reply streams, tool activity follows the answer. When the reply
 finishes, activity moves above the answer. Zen waits for completion and
@@ -1147,7 +1164,7 @@ Run these commands from the repository root.
 | `python3 scripts/peel_appkit.py` | Launches a temporary signed Mac app, checks the key window, opens and cancels a synthetic QR, stops hosting and checks draft focus |
 | `python3 scripts/peel_appkit.py --reader` | Checks selection, reading position, focus, the working indicator, tool activity and final Markdown. Repeats while following the end. |
 | `python3 scripts/peel_appkit.py --credentials` | Checks secure entry, reveal, disabled controls during submission, Tab order, accessibility grouping and scrolling to the end of long reviews in a 760 × 560 window. Uses a synthetic credential and command. |
-| `python3 scripts/peel_appkit.py --media` | Checks consent, image zoom, pan and fit, Source and Preview, Find, WAV and MP4 metadata, player resizing, PDF pixels, the sent file viewer, compact question controls and draft focus. All files are synthetic. |
+| `python3 scripts/peel_appkit.py --media` | Checks consent, image zoom, pan and fit, Source and Preview, Find, WAV and MP4 metadata, player resizing, PDF pixels, widget isolation, saved values, source toggling and accessibility labels, the sent file viewer, compact question controls and draft focus. All files are synthetic. |
 | `python3 scripts/peel_appkit.py --branch` | Checks the branch switcher’s expanded state, paste routing and pull request suggestions in a synthetic checkout. |
 | `python3 scripts/peel_appkit.py --fields target/field-pairs` | Checks a light input in a dark theme with native and drawn buttons. Captures the composer and Settings search and verifies their text, hints, caret, labels, focus, emoji selection and undo. |
 | `python3 scripts/peel_appkit.py --dock [CAPTURES]` | Runs the same synthetic workspace through native and drawn buttons. Checks code language selection and undo, task modes, keyboard and draft selection, calendar scrolling and gestures, settings, archive recovery and meeting notes. Supply a directory to save composer and picker screenshots. |

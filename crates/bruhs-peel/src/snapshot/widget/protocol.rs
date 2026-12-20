@@ -7,6 +7,29 @@ fn valid_nonce(nonce: &str) -> bool {
     !nonce.is_empty() && nonce.encode_utf16().count() <= 64
 }
 
+pub(super) fn theme() -> std::collections::BTreeMap<String, String> {
+    let palette = crate::appearance::prose().palette;
+    let scheme = if crate::appearance::theme().dark {
+        "dark"
+    } else {
+        "light"
+    };
+    [
+        ("color-scheme".into(), scheme.into()),
+        (
+            "--bruhs-background".into(),
+            format!("#{:06x}", palette.surface[0]),
+        ),
+        ("--bruhs-text".into(), format!("#{:06x}", palette.text[2])),
+        (
+            "--bruhs-accent".into(),
+            format!("#{:06x}", palette.accent[3]),
+        ),
+        ("--bruhs-font".into(), "ui-monospace,monospace".into()),
+    ]
+    .into()
+}
+
 pub(super) fn document(html: &str, state: &WidgetState, nonce: &str) -> Result<String, String> {
     if !valid_nonce(nonce) {
         return Err("Invalid widget nonce.".into());
@@ -15,23 +38,11 @@ pub(super) fn document(html: &str, state: &WidgetState, nonce: &str) -> Result<S
         return Err("The interactive response is empty.".into());
     }
     state.validate()?;
-    let palette = crate::appearance::prose().palette;
-    let scheme = if crate::appearance::theme().dark {
-        "dark"
-    } else {
-        "light"
-    };
     let init = serde_json::json!({
         "bruhs": WIDGET_PROTOCOL,
         "type": "init",
         "state": state,
-        "theme": {
-            "color-scheme": scheme,
-            "--bruhs-background": format!("#{:06x}", palette.surface[0]),
-            "--bruhs-text": format!("#{:06x}", palette.text[2]),
-            "--bruhs-accent": format!("#{:06x}", palette.accent[3]),
-            "--bruhs-font": "ui-monospace,monospace",
-        },
+        "theme": theme(),
     })
     .to_string()
     .replace('<', "\\u003c");

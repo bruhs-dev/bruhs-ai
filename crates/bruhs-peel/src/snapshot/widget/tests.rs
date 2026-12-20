@@ -190,3 +190,99 @@ fn opened_widget_has_one_selectable_heading_and_one_close_action() {
         1
     );
 }
+
+fn page(ui: &Session<Sidebar>) -> &Page {
+    opened(ui).page.as_ref().expect("page prepared")
+}
+
+#[test]
+fn reload_keeps_the_latest_local_values_and_reset_follows_the_pending_save() {
+    let (mut ui, storage) = session();
+    press(&mut ui, "Open widget · Counter");
+    finish(&mut ui, LOAD);
+    let old = opened(&ui).id;
+    let nonce = opened(&ui).nonce.clone();
+    packet(
+        &mut ui,
+        json!({"type":"state","state":{"custom":"private"}}),
+    );
+    let writing = request(&mut ui, SAVE);
+    press(&mut ui, "Reload · Counter");
+    finish(&mut ui, LOAD);
+    assert_ne!(nonce, opened(&ui).nonce);
+    assert!(!ui.input("reply", Input::Widget(old, "{}".into())));
+    assert_eq!(page(&ui).state.custom, json!("private"));
+    assert_eq!(storage.loads.lock().expect("loads").len(), 1);
+    let before_reset = opened(&ui).id;
+    press(&mut ui, "Reset saved values · Counter");
+    finish(&mut ui, LOAD);
+    assert_eq!(page(&ui).state, WidgetState::default());
+    assert!(!ui.input("reply", Input::Widget(before_reset, "{}".into())));
+    assert!(ui.complete(writing.run().expect("previous write")));
+    finish(&mut ui, SAVE);
+    let saves = storage.saves.lock().expect("saved values");
+    assert_eq!(saves.len(), 2);
+    assert_eq!(saves[0].0, saves[1].0);
+    assert_eq!(saves[0].1.custom, json!("private"));
+    assert_eq!(saves[1].1, WidgetState::default());
+}
+
+#[test]
+fn artifact_source_toggles_without_replacing_the_sandbox_or_exposing_saved_values() {
+    let (mut ui, _) = session();
+    press(&mut ui, "Open widget · Chart");
+    finish(&mut ui, LOAD);
+    let id = opened(&ui).id;
+    let bytes = page(&ui).document.clone();
+    packet(
+        &mut ui,
+        json!({"type":"state","state":{"custom":"private-value"}}),
+    );
+    for (label, shown) in [
+        ("Show source · Chart", true),
+        ("Hide source · Chart", false),
+    ] {
+        press(&mut ui, label);
+        let Control::Document { text, .. } = &ui.node("reply").expect("reply").control else {
+            panic!("missing transcript")
+        };
+        assert_eq!(text.text().contains("<p>Publication</p>"), shown);
+        assert!(!text.text().contains("private-value"));
+        assert!(Arc::ptr_eq(&bytes, &page(&ui).document));
+        assert_eq!(opened(&ui).id, id);
+    }
+}
+
+#[test]
+fn html_export_uses_clean_source_and_ignores_a_dialog_from_a_previous_page() {
+    let (mut ui, _) = session();
+    press(&mut ui, "Open widget · Counter");
+    finish(&mut ui, LOAD);
+    packet(
+        &mut ui,
+        json!({"type":"state","state":{"custom":"private-value"}}),
+    );
+    finish(&mut ui, SAVE);
+    let dir = bruhs_os::temp::tempdir().expect("scratch");
+    let path = dir.path().join("chosen.html");
+    press(&mut ui, "Save HTML · Counter");
+    let dialog = ui.take_file_prompt().expect("save dialog");
+    assert_eq!(dialog.suggested_name.as_deref(), Some("widget.html"));
+    assert!(ui.complete(dialog.finish(Ok(vec![path.clone()])).expect("destination")));
+    finish(&mut ui, EXPORT);
+    let html = std::fs::read_to_string(path).expect("HTML file");
+    assert!(html.contains("Increment"));
+    assert!(html.contains("frame.setAttribute('sandbox', 'allow-scripts')"));
+    assert!(!html.contains("private-value"));
+    assert!(!html.contains(&opened(&ui).nonce));
+    assert!(!html.contains("window.webkit.messageHandlers.peel"));
+    press(&mut ui, "Save HTML · Counter");
+    let stale = ui.take_file_prompt().expect("second dialog");
+    press(&mut ui, "Close widget · Counter");
+    let path = dir.path().join("stale.html");
+    if let Some(done) = stale.finish(Ok(vec![path.clone()])) {
+        ui.complete(done);
+    }
+    assert!(!ui.take_requests().iter().any(|r| r.key() == Some(EXPORT)));
+    assert!(!path.exists());
+}

@@ -211,12 +211,15 @@ impl Previews {
                 view.addSubview(player.surface.view());
                 player
             };
-            let name = view
-                .string()
-                .substringWithRange(objc2_foundation::NSRange::new(
-                    anchor.utf16.start,
-                    anchor.utf16.len(),
-                ));
+            let name = match anchor.accessible_name.as_deref() {
+                Some(name) => NSString::from_str(name),
+                None => view
+                    .string()
+                    .substringWithRange(objc2_foundation::NSRange::new(
+                        anchor.utf16.start,
+                        anchor.utf16.len(),
+                    )),
+            };
             let mounted_view = player.surface.view();
             mounted_view.setAccessibilityLabel(Some(&name));
             if mounted_view.frame() != frame {
