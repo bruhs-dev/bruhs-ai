@@ -65,9 +65,14 @@ impl Host {
         }
         let directory = bruhs_os::temp::tempdir().map_err(|error| error.to_string())?;
         let store = RichStore::at(directory.path());
+        let limit = match kind {
+            AssetKind::Captions => CAPTION_LIMIT,
+            AssetKind::Media(MediaKind::Image) => IMAGE_LIMIT,
+            AssetKind::Media(_) => MAX_FILE_BYTES,
+        };
         let asset = self
             .0
-            .block_on(remote::download(&store, url))
+            .block_on(remote::download_with_limit(&store, url, limit))
             .map_err(|_| match kind {
                 AssetKind::Media(MediaKind::Image) => "Could not load this external image.",
                 AssetKind::Captions => "Could not load these external captions.",

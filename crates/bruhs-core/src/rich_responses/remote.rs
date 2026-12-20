@@ -81,6 +81,29 @@ pub(crate) fn client() -> Result<&'static reqwest::Client, RichError> {
 }
 
 pub async fn download(store: &RichStore, raw: &str) -> Result<super::CapturedMedia, RichError> {
+    download_with_limit(store, raw, MAX_FILE_BYTES).await
+}
+
+fn check_length(bytes: u64, limit: u64) -> Result<(), RichError> {
+    if bytes > MAX_FILE_BYTES {
+        return Err(RichError::Invalid(
+            "External media exceeds the 50 MiB attachment budget.".into(),
+        ));
+    }
+    if bytes > limit {
+        return Err(RichError::Invalid(
+            "External media exceeds the preview size limit.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Apply a caller's smaller byte budget to both declared and streamed lengths.
+pub async fn download_with_limit(
+    store: &RichStore,
+    raw: &str,
+    limit: u64,
+) -> Result<super::CapturedMedia, RichError> {
     let url = url::Url::parse(raw)
         .map_err(|error| RichError::Invalid(format!("Invalid download URL: {error}")))?;
     validate_url(&url)?;
@@ -91,13 +114,8 @@ pub async fn download(store: &RichStore, raw: &str) -> Result<super::CapturedMed
         .map_err(|error| RichError::Invalid(format!("Media download failed: {error}")))?
         .error_for_status()
         .map_err(|error| RichError::Invalid(format!("Media download failed: {error}")))?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_FILE_BYTES)
-    {
-        return Err(RichError::Invalid(
-            "External media exceeds the 50 MiB attachment budget.".into(),
-        ));
+    if let Some(length) = response.content_length() {
+        check_length(length, limit)?;
     }
     let mime = response
         .headers()
@@ -173,11 +191,7 @@ pub async fn download(store: &RichStore, raw: &str) -> Result<super::CapturedMed
         bytes = bytes.saturating_add(
             u64::try_from(chunk.len()).map_err(|e| RichError::Invalid(e.to_string()))?,
         );
-        if bytes > MAX_FILE_BYTES {
-            return Err(RichError::Invalid(
-                "External media exceeds the 50 MiB attachment budget.".into(),
-            ));
-        }
+        check_length(bytes, limit)?;
         file.write_all(&chunk).await?;
     }
     file.sync_all().await?;

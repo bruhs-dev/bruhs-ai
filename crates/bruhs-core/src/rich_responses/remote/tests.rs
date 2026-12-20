@@ -31,3 +31,12 @@ fn redirects_and_embedded_credentials_share_the_same_validation() {
         assert!(validate_url(&url::Url::parse(url).unwrap()).is_err());
     }
 }
+
+#[test]
+fn preview_budget_can_only_narrow_the_attachment_limit() {
+    let captions = 1024 * 1024;
+    assert!(check_length(captions, captions).is_ok());
+    assert!(check_length(captions + 1, captions).is_err());
+    assert!(check_length(MAX_FILE_BYTES, u64::MAX).is_ok());
+    assert!(check_length(MAX_FILE_BYTES + 1, u64::MAX).is_err());
+}
