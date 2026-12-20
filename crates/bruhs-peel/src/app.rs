@@ -272,7 +272,8 @@ impl App for Sidebar {
         if self.dock.open() {
             return self.dock_dialog(bounds);
         }
-        self.remove_dialog(bounds)
+        self.widget_dialog(bounds)
+            .or_else(|| self.remove_dialog(bounds))
             .or_else(|| self.task_thread_dialog(bounds))
             .or_else(|| self.language_dialog(bounds))
             .or_else(|| self.slash_dialog(bounds))
@@ -291,6 +292,10 @@ impl App for Sidebar {
                     self.panel_overlay(bounds)
                 }
             })
+    }
+
+    fn dialog_full_screen(&self) -> bool {
+        self.widget_full_screen()
     }
 
     fn dialog_row(&self) -> Option<(Key, u64)> {

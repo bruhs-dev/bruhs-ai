@@ -44,7 +44,7 @@ define_class!(
 );
 
 #[derive(Default)]
-pub(super) struct Previews(RefCell<Vec<Player>>);
+pub(super) struct Previews(RefCell<Vec<Player>>, Cell<bool>);
 
 enum Surface {
     Browser {
@@ -181,7 +181,32 @@ impl Surface {
 }
 
 impl Previews {
+    pub(super) fn needs_layout(&self) -> bool {
+        self.1.get()
+    }
+
+    pub(super) fn adopt_widgets(&self, source: &Self, next: &TextSnapshot) {
+        if source.0.borrow().is_empty() {
+            return;
+        }
+        let mut from = source.0.borrow_mut();
+        for anchor in next.media().iter() {
+            if !matches!(anchor.presentation, MediaPresentation::Widget(..)) {
+                continue;
+            }
+            if let Some(i) = from.iter().position(|player| {
+                player.presentation == anchor.presentation
+                    && Arc::ptr_eq(&player.bytes, &anchor.media.bytes)
+            }) {
+                self.0.borrow_mut().push(from.swap_remove(i));
+                self.1.set(true);
+                source.1.set(true);
+            }
+        }
+    }
+
     pub(super) fn sync(&self, view: &NSTextView, next: &TextSnapshot, fill: Option<Rgb>) {
+        self.1.set(false);
         let anchors = next.media();
         let mut old = std::mem::take(&mut *self.0.borrow_mut());
         if anchors.is_empty() {
@@ -208,7 +233,6 @@ impl Previews {
                 let Some(player) = Player::new(view.mtm(), frame, anchor, fill) else {
                     continue;
                 };
-                view.addSubview(player.surface.view());
                 player
             };
             let name = match anchor.accessible_name.as_deref() {
@@ -221,6 +245,9 @@ impl Previews {
                     )),
             };
             let mounted_view = player.surface.view();
+            if !mounted_view.isDescendantOf(view) {
+                view.addSubview(mounted_view);
+            }
             mounted_view.setAccessibilityLabel(Some(&name));
             if mounted_view.frame() != frame {
                 let resized = mounted_view.frame().size != frame.size;

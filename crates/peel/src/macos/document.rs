@@ -212,6 +212,11 @@ pub(super) struct Document {
 }
 
 impl Document {
+    #[cfg(feature = "webview")]
+    pub(super) fn adopt_widgets(&self, previous: &Self, next: &TextSnapshot) {
+        self.media.adopt_widgets(&previous.media, next);
+    }
+
     pub fn new(_mtm: MainThreadMarker, overlay: bool) -> Self {
         // SAFETY: Use AppKit's text view factory on the subclass, on the main thread.
         let scroll: Retained<NSScrollView> =
@@ -469,6 +474,8 @@ impl Document {
             || wrap_changed
             || height_changed
             || self.footer_changed.get();
+        #[cfg(feature = "webview")]
+        let resize = resize || self.media.needs_layout();
         let unchanged = delta.is_some_and(|(_, units)| units == next.utf16_len());
         let mut links = self.links.borrow_mut();
         let anchors = actions.iter().map(|a| (a.id(), a.utf16.clone()));

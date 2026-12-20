@@ -1,3 +1,4 @@
+mod presentation;
 use super::mounted::{framed_field, is_image};
 use super::*;
 
@@ -21,6 +22,7 @@ pub(super) struct Host<M: App> {
     pub(super) move_mark: Option<(Key, Retained<NSView>)>,
     pub(super) suspended: crate::runtime::SuspendedEditors<Mounted>,
     pub(super) covered: Option<Covered>,
+    pub(super) presentation: presentation::Presentation,
     pub(super) row_opener: Option<(Key, rows::Held)>,
     pub(super) theme: Option<Theme>,
     pub(super) scrollbars: Option<crate::ScrollbarStyle>,
@@ -397,6 +399,10 @@ impl<M: App> Host<M> {
                 }
                 true
             }
+            Event::FullScreen(entered) => {
+                self.presentation.settled(entered);
+                return self.event(Event::Resize);
+            }
             Event::Resize => {
                 let size = self.content.bounds().size;
                 if let Some(bar) = self.content.ivars().bar {
@@ -511,6 +517,20 @@ impl<M: App> Host<M> {
             if let Some((key, _)) = previous.held {
                 hold_row(&previous.controls, key, None);
             }
+            #[cfg(feature = "webview")]
+            for (key, restored) in &previous.controls {
+                if let (
+                    Widget::Document(to),
+                    Some(Widget::Document(from)),
+                    Some(Control::Document { text, .. }),
+                ) = (
+                    &restored.widget,
+                    self.mounted.get(key).map(|m| &m.widget),
+                    self.ui.node(key).map(|n| &n.control),
+                ) {
+                    to.adopt_widgets(from, text);
+                }
+            }
             self.content.removeFromSuperview();
             self.content = previous.content;
             self.mounted = previous.controls;
@@ -597,6 +617,14 @@ impl<M: App> Host<M> {
             });
         });
         self.sync_dialog();
+        if self.presentation.toggle(
+            self.covered.is_some() && self.ui.model().dialog_full_screen(),
+            self.window
+                .styleMask()
+                .contains(NSWindowStyleMask::FullScreen),
+        ) {
+            self.window.toggleFullScreen(None);
+        }
         self.row_opener = None;
         self.sync_preview();
         let mtm = self.window.mtm();
@@ -752,6 +780,21 @@ impl<M: App> Host<M> {
                 let mounted =
                     Mounted::make(mtm, node.key, &node.control, self.theme, self.scrollbars);
                 parent.addSubview(mounted.view());
+                #[cfg(feature = "webview")]
+                if let (
+                    Widget::Document(to),
+                    Some(Widget::Document(from)),
+                    Control::Document { text, .. },
+                ) = (
+                    &mounted.widget,
+                    self.covered
+                        .as_ref()
+                        .and_then(|c| c.controls.get(node.key))
+                        .map(|m| &m.widget),
+                    &node.control,
+                ) {
+                    to.adopt_widgets(from, text);
+                }
                 mounted
             });
             if moved(control.view()) {

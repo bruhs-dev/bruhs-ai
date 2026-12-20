@@ -56,6 +56,7 @@ pub(super) struct Slot {
 pub(crate) enum Command {
     Open(Arc<Target>),
     Close(u64),
+    Expand(u64, Presentation),
     Reload(u64),
     Reset(u64),
     Source(u64),
@@ -79,6 +80,7 @@ pub(crate) struct Target {
     message: usize,
     block: usize,
     owner: Weak<StoredMessage>,
+    title: String,
     source: WidgetSource,
 }
 
@@ -101,6 +103,13 @@ impl Target {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Presentation {
+    Inline,
+    Expanded,
+    FullScreen,
+}
+
 struct Open {
     target: Arc<Target>,
     id: u64,
@@ -109,6 +118,7 @@ struct Open {
     error: Option<String>,
     proposal: Option<Arc<WidgetAction>>,
     waiting: bool,
+    presentation: Presentation,
 }
 
 struct Page {
@@ -133,22 +143,6 @@ impl History {
         if !self.widget.enabled {
             return false;
         }
-        let mut link = |buffer: &mut TextBuffer, label: &str, command: Command| {
-            buffer.push_styled("  ", note);
-            let start = buffer.snapshot().utf16_len();
-            buffer.push_styled(
-                label,
-                TextStyle {
-                    underline: true,
-                    ..note
-                },
-            );
-            actions.push(TextAction::new(
-                start..buffer.snapshot().utf16_len(),
-                format!("{label} · {title}"),
-                Action::Widget(command),
-            ));
-        };
         let open = self
             .widget
             .open
@@ -158,11 +152,60 @@ impl History {
             let target = Arc::new(Target {
                 message: at.0,
                 block: at.1,
+                title: title.to_owned(),
                 owner: Arc::downgrade(&self.messages[at.0].data),
                 source,
             });
-            link(buffer, "Open widget", Command::Open(target));
+            link(
+                buffer,
+                actions,
+                note,
+                title,
+                "Open widget",
+                Command::Open(target),
+            );
             return false;
+        };
+        open.append(buffer, actions, note, None)
+    }
+}
+
+fn link(
+    buffer: &mut TextBuffer,
+    actions: &mut Vec<TextAction<Action>>,
+    note: TextStyle,
+    title: &str,
+    label: &str,
+    command: Command,
+) {
+    buffer.push_styled("  ", note);
+    let start = buffer.snapshot().utf16_len();
+    buffer.push_styled(
+        label,
+        TextStyle {
+            underline: true,
+            ..note
+        },
+    );
+    actions.push(TextAction::new(
+        start..buffer.snapshot().utf16_len(),
+        format!("{label} · {title}"),
+        Action::Widget(command),
+    ));
+}
+
+impl Open {
+    fn append(
+        &self,
+        buffer: &mut TextBuffer,
+        actions: &mut Vec<TextAction<Action>>,
+        note: TextStyle,
+        expanded_height: Option<u16>,
+    ) -> bool {
+        let open = self;
+        let title = &open.target.title;
+        let mut link = |buffer: &mut TextBuffer, label: &str, command: Command| {
+            link(buffer, actions, note, title, label, command)
         };
         if let Some(error) = &open.error {
             buffer.push_styled("\n", note);
@@ -190,6 +233,20 @@ impl History {
                 Command::Review(open.id, proposal.clone(), false),
             );
         }
+        if expanded_height.is_none() {
+            link(
+                buffer,
+                "Expand",
+                Command::Expand(open.id, Presentation::Expanded),
+            );
+        }
+        if open.presentation != Presentation::FullScreen {
+            link(
+                buffer,
+                "Fullscreen",
+                Command::Expand(open.id, Presentation::FullScreen),
+            );
+        }
         link(buffer, "Reload", Command::Reload(open.id));
         link(buffer, "Reset saved values", Command::Reset(open.id));
         link(buffer, "Save HTML", Command::Export(open.id));
@@ -213,7 +270,7 @@ impl History {
             DocumentMedia {
                 bytes: page.document.clone(),
                 resources: None,
-                height: page.height,
+                height: expanded_height.unwrap_or(page.height),
                 gap: 8,
                 mime: "text/html",
             },
@@ -267,6 +324,65 @@ impl Widgets {
 }
 
 impl Sidebar {
+    pub(crate) fn widget_full_screen(&self) -> bool {
+        self.threads
+            .get(&self.current)
+            .and_then(|thread| thread.reply.widget.open.as_ref())
+            .is_some_and(|open| open.presentation == Presentation::FullScreen)
+    }
+
+    pub(crate) fn widget_dialog(&self, bounds: peel::Rect) -> Option<peel::Dialog<Action>> {
+        use peel::{button, column, document, row, spacer, ControlStyle, Dialog, Rect};
+        let history = &self.threads.get(&self.current)?.reply;
+        let open = history
+            .widget
+            .open
+            .as_ref()
+            .filter(|o| o.presentation != Presentation::Inline && o.target.current(history))?;
+        let dismiss = Action::Widget(Command::Expand(open.id, Presentation::Inline));
+        let bounds = Rect {
+            x: 12.,
+            y: 44.,
+            width: (bounds.width - 24.).max(0.),
+            height: (bounds.height - 56.).max(0.),
+        };
+        let fill = crate::appearance::theme().window;
+        let mut text = TextBuffer::default();
+        let mut actions = Vec::new();
+        let note = crate::appearance::small_label();
+        text.push_styled(&open.target.title, note);
+        open.append(
+            &mut text,
+            &mut actions,
+            note,
+            Some((bounds.height - 128.).max(80.).to_u16_saturating()),
+        );
+        let body = column([
+            row([
+                spacer(),
+                button("widget-collapse", "Close expanded view", dismiss.clone())
+                    .width(180)
+                    .height(28),
+            ])
+            .height(28),
+            document("reply", "Expanded interactive response", text.snapshot())
+                .text_actions(actions.into())
+                .control_style(ControlStyle {
+                    fill: Some(fill),
+                    ..Default::default()
+                }),
+        ])
+        .padding(10)
+        .background(fill)
+        .corner_radius(8)
+        .accessibility_group("widget-expanded", "Expanded interactive response");
+        Some(Dialog {
+            bounds,
+            body,
+            dismiss,
+        })
+    }
+
     pub(crate) fn reconcile_widgets(&mut self, cx: &mut Context<Action>) {
         let widgets = &mut self.layout.widgets;
         let Some(host) = widgets.host.clone().filter(|_| cfg!(target_os = "macos")) else {
@@ -365,6 +481,7 @@ impl Sidebar {
                 proposal: None,
                 error: None,
                 waiting: true,
+                presentation: Presentation::Inline,
             });
             history.invalidate();
             return;
@@ -375,8 +492,24 @@ impl Sidebar {
         let mut draft = None;
         match command {
             Command::Close(id) if open.id == id => {
+                if open.presentation != Presentation::Inline {
+                    cx.focus("reply");
+                }
                 cx.cancel(LOAD);
                 history.widget.open = None;
+            }
+            Command::Expand(id, mode)
+                if open.id == id && (mode == Presentation::Inline || open.page.is_some()) =>
+            {
+                if open.presentation == mode {
+                    return;
+                }
+                open.presentation = mode;
+                cx.focus(if mode != Presentation::Inline {
+                    "widget-collapse"
+                } else {
+                    "reply"
+                });
             }
             Command::Source(id) if open.id == id => {
                 let Some(page) = open.page.as_mut() else {
@@ -507,6 +640,7 @@ impl Sidebar {
             {
                 open.proposal = None;
                 if add {
+                    open.presentation = Presentation::Inline;
                     draft = Some(if thread.draft.trim().is_empty() {
                         proposal.message.clone()
                     } else {

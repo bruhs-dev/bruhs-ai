@@ -224,7 +224,7 @@ fn main() -> std::io::Result<()> {
         if option == "--role" {
             return role::run(args.next().expect("capture directory").into());
         }
-        if option == "--widgets" {
+        if option == "--widgets" || option == "--widgets-fullscreen" {
             return widgets::run(args.next().expect("capture directory").into());
         }
         if option == "--media" || option == "--attachments" {

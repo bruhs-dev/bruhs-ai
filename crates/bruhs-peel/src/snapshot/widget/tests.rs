@@ -286,3 +286,49 @@ fn html_export_uses_clean_source_and_ignores_a_dialog_from_a_previous_page() {
     assert!(!ui.take_requests().iter().any(|r| r.key() == Some(EXPORT)));
     assert!(!path.exists());
 }
+
+#[test]
+fn expansion_reuses_the_document_and_escape_restores_the_reading_view() {
+    let (mut ui, storage) = session();
+    ui.dispatch(Action::Draft("Keep".into()));
+    press(&mut ui, "Open widget · Counter");
+    finish(&mut ui, LOAD);
+    let bytes = page(&ui).document.clone();
+    let id = opened(&ui).id;
+    press(&mut ui, "Expand · Counter");
+    assert_eq!(ui.take_focus(), Some("widget-collapse"));
+    assert!(ui.dialog_bounds().is_some());
+    assert!(ui.node("draft").is_none());
+    let Control::Document { text, .. } = &ui.node("reply").expect("expanded").control else {
+        panic!("dialog transcript")
+    };
+    assert_eq!(text.media().len(), 1);
+    assert!(text.media()[0].media.height > 360);
+    assert!(Arc::ptr_eq(&bytes, &text.media()[0].media.bytes));
+    packet(&mut ui, json!({"type":"state","state":{"custom":2}}));
+    finish(&mut ui, SAVE);
+    assert!(ui.dismiss_dialog());
+    assert!(ui.dialog_bounds().is_none());
+    assert_eq!(ui.take_focus(), Some("reply"));
+    assert_eq!(opened(&ui).id, id);
+    assert!(Arc::ptr_eq(&bytes, &page(&ui).document));
+    assert_eq!(page(&ui).state.custom, json!(2));
+    assert_eq!(storage.loads.lock().expect("loads").len(), 1);
+    assert_eq!(ui.model().threads["one"].draft, "Keep");
+}
+
+#[test]
+fn accepting_an_expanded_proposal_closes_the_dialog_and_focuses_the_composer() {
+    let (mut ui, _) = session();
+    press(&mut ui, "Open widget · Counter");
+    finish(&mut ui, LOAD);
+    press(&mut ui, "Expand · Counter");
+    packet(
+        &mut ui,
+        json!({"type":"action","action":{"message":"Text","label":"Propose"}}),
+    );
+    press(&mut ui, "Add to draft · Counter");
+    assert!(ui.dialog_bounds().is_none());
+    assert_eq!(ui.take_focus(), Some("draft"));
+    assert_eq!(ui.model().threads["one"].draft, "Text");
+}

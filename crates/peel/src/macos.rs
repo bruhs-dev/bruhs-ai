@@ -66,6 +66,7 @@ enum Event {
     DrawnPress(Key),
     Drawing(Key, crate::DrawEvent),
     Resize,
+    FullScreen(bool),
     Active(bool),
     Focus,
     DragFiles(Option<(f64, f64)>),
@@ -535,10 +536,13 @@ define_class!(
         fn resize(&self,_:&NSNotification) {send(Event::Resize);}
 
         #[unsafe(method(windowDidEnterFullScreen:))]
-        fn entered_full_screen(&self,_:&NSNotification) {send(Event::Resize);}
+        fn entered_full_screen(&self,_:&NSNotification) {send(Event::FullScreen(true));}
 
         #[unsafe(method(windowDidExitFullScreen:))]
-        fn exited_full_screen(&self,_:&NSNotification) {send(Event::Resize);}
+        fn exited_full_screen(&self,_:&NSNotification) {send(Event::FullScreen(false));}
+
+        #[unsafe(method(windowDidFailToEnterFullScreen:))]
+        fn failed_full_screen(&self,_:&NSWindow) {send(Event::FullScreen(false));}
 
         #[unsafe(method(windowDidChangeBackingProperties:))]
         fn scale_changed(&self,_:&NSNotification) {send(Event::Resize);}
@@ -941,6 +945,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
         move_mark: None,
         suspended: Default::default(),
         covered: None,
+        presentation: Default::default(),
         row_opener: None,
         theme,
         window: window.clone(),

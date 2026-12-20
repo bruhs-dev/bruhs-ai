@@ -254,6 +254,11 @@ pub trait App: 'static {
     fn dialog(&self, _bounds: Rect) -> Option<Dialog<Self::Action>> {
         None
     }
+    /// Ask AppKit to enter full screen for this dialog. The host restores
+    /// only a transition it initiated. Other hosts retain the dialog bounds.
+    fn dialog_full_screen(&self) -> bool {
+        false
+    }
     /// Tint above the covered view on hosts that keep it visible (AppKit).
     /// Alpha ranges from 0 for an undimmed menu to 255 for an opaque cover.
     /// None keeps the host default. Input stays confined to the dialog.

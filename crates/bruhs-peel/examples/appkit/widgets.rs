@@ -77,6 +77,10 @@ fn mounted(window: &NSWindow) -> Option<Retained<WKWebView>> {
         0,
         "widget changed the draft"
     );
+    viewer(window)
+}
+
+fn viewer(window: &NSWindow) -> Option<Retained<WKWebView>> {
     let mut views = control(window, "reply")
         .subviews()
         .to_vec()
@@ -167,8 +171,65 @@ fn source(step: usize, retained: usize, visible: bool) {
         press_text(&window, "reply", "Hide source · Counter");
         return after(0, move |step| source(step, retained, false));
     }
+    let height = widget.frame().size.height;
+    press_text(&window, "reply", "Expand · Counter");
+    after(0, move |step| expansion(step, retained, height, true));
+}
+
+fn expansion(step: usize, retained: usize, height: f64, expanded: bool) {
+    if step < 12 {
+        return after(step, move |step| {
+            expansion(step, retained, height, expanded)
+        });
+    }
+    let window = test_window();
+    let widget = viewer(&window).expect("retained widget");
+    assert_eq!(
+        Retained::as_ptr(&widget) as usize,
+        retained,
+        "expanding must keep the live sandbox"
+    );
+    if expanded {
+        assert!(
+            widget.frame().size.height > height,
+            "widget height was {height} and became {}",
+            widget.frame().size.height
+        );
+        super::mac::press(&window, "widget-collapse");
+        return after(0, move |step| expansion(step, retained, height, false));
+    }
+    assert_eq!(widget.frame().size.height, height);
+    assert!(mounted(&window).is_some());
+    if std::env::args().any(|arg| arg == "--widgets-fullscreen") {
+        press_text(&window, "reply", "Fullscreen · Counter");
+        return after(0, move |step| full_screen(step, retained, 0));
+    }
     press_text(&window, "reply", "Close widget · Counter");
     after(0, closed);
+}
+
+fn full_screen(step: usize, retained: usize, stage: u8) {
+    use objc2_app_kit::NSWindowStyleMask;
+    let window = test_window();
+    let full = window.styleMask().contains(NSWindowStyleMask::FullScreen);
+    let expected = matches!(stage, 0 | 2 | 3 | 4);
+    if step < 65 || full != expected {
+        assert!(step < 300, "fullscreen transition {stage} did not settle");
+        return after(step, move |step| full_screen(step, retained, stage));
+    }
+    let widget = viewer(&window).expect("live fullscreen widget");
+    assert_eq!(Retained::as_ptr(&widget) as usize, retained);
+    match stage {
+        0 | 3 => super::mac::press(&window, "widget-collapse"),
+        1 | 4 => window.toggleFullScreen(None),
+        2 => press_text(&window, "reply", "Fullscreen · Counter"),
+        _ => {
+            println!("AppKit restored both widget fullscreen entry modes");
+            press_text(&window, "reply", "Close widget · Counter");
+            return after(0, closed);
+        }
+    }
+    after(0, move |step| full_screen(step, retained, stage + 1));
 }
 
 fn closed(step: usize) {
