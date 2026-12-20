@@ -55,6 +55,8 @@ const SETTLE_WIDTH: u16 = 76;
 const NOW: i64 = 4_000_000_000_000;
 
 enum ThreadStart {
+    Fork,
+    Scratch { id: String, path: String },
     New,
     SideChat(String),
     Placeholder,

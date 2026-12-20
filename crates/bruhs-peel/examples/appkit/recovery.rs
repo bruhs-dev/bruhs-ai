@@ -24,6 +24,13 @@ pub fn run() -> io::Result<()> {
         }
         println!("AppKit {first} and relaunch preserved the interruption, queue edit, prior draft and focus");
     }
+    let dir = bruhs_os::temp::tempdir()?;
+    let status = std::process::Command::new(std::env::current_exe()?)
+        .arg("--recover-child")
+        .arg(dir.path())
+        .arg("scratch")
+        .status()?;
+    assert!(status.success(), "AppKit scratch chat failed");
     saved_shortcut()
 }
 
@@ -35,6 +42,9 @@ impl Turn for Running {
 }
 
 pub fn child(dir: PathBuf, step: String) -> io::Result<()> {
+    if step == "scratch" {
+        return scratch(dir);
+    }
     if step == "send-shortcut" {
         return saved_shortcut();
     }
@@ -228,4 +238,120 @@ fn check_shortcut() {
     assert!(window.firstResponder().as_deref() == Some(&*editor));
     println!("AppKit saved send shortcut preserved selection, newlines, queue and focus");
     quit();
+}
+
+struct Scratch(PathBuf);
+
+impl bruhs_peel::chat::ScratchHost for Scratch {
+    fn managed(&self, path: &std::path::Path) -> bool {
+        path.parent() == Some(&self.0)
+    }
+
+    fn create(&self, id: &str) -> Result<PathBuf, String> {
+        let path = self.0.join(id);
+        std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        Ok(path)
+    }
+}
+
+fn scratch(dir: PathBuf) -> io::Result<()> {
+    use bruhs_peel::chat::{desktop_with_files, DesktopServices, FileStore};
+    let root = dir.canonicalize()?;
+    let store = root.join("desktop-state.json");
+    let folders = root.join("scratch");
+    std::fs::write(&store, r#"{"threads":[]}"#)?;
+    let model = desktop_with_files(
+        Some(&root),
+        None,
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        DesktopServices::from(FileStore::new(|_, _| Err("no uploads"), |_| false))
+            .with_scratch(Scratch(folders.clone()))
+            .with_live_store(store.clone()),
+        move |request| {
+            assert_eq!(request.prompt, "inspect scratch");
+            assert!(!request.project_scoped);
+            assert_eq!(
+                request.project_path.as_deref(),
+                folders.join(&request.thread_id).to_str()
+            );
+            println!("AppKit scratch turn used its managed folder");
+            Box::new(Running([Event::Done].into()))
+        },
+    )?;
+    DispatchQueue::main().exec_async(move || {
+        if std::panic::catch_unwind(|| {
+            let window = test_window();
+            press(&window, "new");
+            let field = window
+                .firstResponder()
+                .expect("search focus")
+                .downcast::<NSTextView>()
+                .expect("field editor");
+            // SAFETY: The main-thread command picker just mounted with an empty query.
+            unsafe {
+                field
+                    .insertText_replacementRange(&NSString::from_str("scratch"), NSRange::new(0, 0))
+            };
+            let list = control(&window, "command-results")
+                .downcast::<NSTableView>()
+                .expect("picker");
+            assert_eq!(list.numberOfRows(), 1);
+            enter(&window);
+            wait_for_scratch(store, None, 0);
+        })
+        .is_err()
+        {
+            std::process::exit(1)
+        }
+    });
+    peel::run("Peel checks", 1280, 740, model)
+}
+
+fn wait_for_scratch(store: PathBuf, first: Option<String>, step: usize) {
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&store).expect("read workspace"))
+            .expect("decode workspace");
+    let id = doc["active_thread_id"].as_str().unwrap_or_default();
+    let ready = doc["threads"].as_array().expect("threads").iter().any(|t| {
+        t["id"] == id
+            && t["run_locked"] == true
+            && t["worktree_path"] == t["project_path"]
+            && t["worktree_path"]
+                .as_str()
+                .is_some_and(|path| std::path::Path::new(path).ends_with(id))
+    });
+    if ready && first.as_deref() != Some(id) {
+        let window = test_window();
+        let editor = draft(&window);
+        assert!(window.firstResponder().as_deref() == Some(&*editor));
+        assert_eq!(editor.string().length(), 0);
+        if first.is_some() {
+            println!("AppKit scratch picker, Command-N, saved paths and focus passed");
+            return quit();
+        }
+        // SAFETY: The focused main-thread editor is empty in this new conversation.
+        unsafe {
+            editor.insertText_replacementRange(
+                &NSString::from_str("inspect scratch"),
+                NSRange::new(0, 0),
+            )
+        };
+        enter(&window);
+        assert_eq!(editor.string().length(), 0);
+        assert!(super::mac::shortcut(&window, "n", 45, false));
+        return wait_for_scratch(store, Some(id.to_owned()), 0);
+    }
+    assert!(step < 250, "scratch chat did not save");
+    DispatchQueue::main()
+        .after(
+            DispatchTime::try_from(Duration::from_millis(20)).expect("delay"),
+            move || {
+                if std::panic::catch_unwind(|| wait_for_scratch(store, first, step + 1)).is_err() {
+                    std::process::exit(1)
+                }
+            },
+        )
+        .expect("schedule scratch check");
 }

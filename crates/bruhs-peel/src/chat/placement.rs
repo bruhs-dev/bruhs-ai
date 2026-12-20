@@ -21,6 +21,8 @@ use std::{
 pub(crate) mod branches;
 pub(crate) mod cleanup;
 pub(crate) mod saved;
+mod scratch;
+pub use scratch::ScratchHost;
 pub(crate) mod settings;
 pub(crate) mod strip;
 pub use branches::{GitHost, GitSummary};
@@ -98,6 +100,7 @@ pub(crate) struct Draft {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Place {
+    pub(crate) unverified_scratch: Option<String>,
     pub(crate) settings_root: Option<String>,
     pub(crate) worktree: Option<String>,
     pub(crate) cleanup_busy: bool,
@@ -114,6 +117,7 @@ impl Place {
         draft: Option<serde_json::Value>,
     ) -> Self {
         Self {
+            unverified_scratch: None,
             settings_root: settings_root.filter(|root| !root.is_empty()),
             worktree: worktree.filter(|path| !path.trim().is_empty()),
             cleanup_busy,
@@ -212,6 +216,7 @@ pub(crate) enum Event {
     Choose(WorkspaceChoice),
     Repo(String, Option<WorkspaceChoice>, Option<String>),
     Placed(u64, Result<Placed, String>),
+    Scratch(String, Result<String, String>),
     UsePrevious,
     Cleanup(cleanup::Event),
     Settings(settings::Edit),
@@ -220,6 +225,8 @@ pub(crate) enum Event {
 
 #[derive(Default)]
 pub(crate) struct Service {
+    pub(crate) scratch: Option<Arc<dyn ScratchHost>>,
+    creating_scratch: Option<(String, u64)>,
     hide_context_after_start: bool,
     pub(crate) host: Option<Arc<dyn WorktreeHost>>,
     pub(crate) run_choice: Option<WorkspaceChoice>,
@@ -456,6 +463,7 @@ impl Sidebar {
                 live.places.repo.insert(path, Repo { placement, branch });
             }
             Event::Placed(key, result) => self.placed(key, result, cx),
+            Event::Scratch(id, result) => self.finish_scratch(id, result, cx),
             Event::Cleanup(event) => self.cleanup_event(event, cx),
             Event::Settings(_) | Event::Branch(_) => {}
         }

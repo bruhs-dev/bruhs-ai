@@ -107,6 +107,12 @@ impl Live {
                 Action::RetrySave,
             ));
         }
+        if thread.reply.place().unverified_scratch.is_some() {
+            return Some(label(
+                "notice",
+                "Scratch folder could not be verified. Sending is disabled.",
+            ));
+        }
         if self.missing_project(thread) {
             let running = self
                 .conversations

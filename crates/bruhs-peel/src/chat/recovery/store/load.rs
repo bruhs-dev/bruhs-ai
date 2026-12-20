@@ -326,6 +326,10 @@ fn overlay(
     let Some(thread) = thread_mut(sidebar, id) else {
         return;
     };
+    if thread.project.is_none() {
+        live.places
+            .restore_scratch(thread, field(saved, "project_path"));
+    }
     if let Some(draft) = blob.draft {
         thread.draft = draft;
     }

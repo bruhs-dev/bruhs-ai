@@ -391,6 +391,7 @@ fn desktop_with_preferences(
             services = services.with_knowledge_storage(knowledge::Storage(dir));
         }
         services = services
+            .with_scratch(worktrees::Scratch(runtime.clone()))
             .with_desktop_workspace(path.clone())
             .with_live_store(path);
     }

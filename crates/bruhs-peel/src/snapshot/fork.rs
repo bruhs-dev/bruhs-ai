@@ -65,6 +65,14 @@ impl Message {
 }
 
 impl History {
+    pub(crate) fn inherit_placement(&mut self, parent: &Self) {
+        self.root.clone_from(&parent.root);
+        self.branch.clone_from(&parent.branch);
+        self.place.clone_from(&parent.place);
+        self.place.cleanup_busy = false;
+        self.place.lock();
+    }
+
     pub(crate) fn fork(&self) -> Option<&Arc<ForkContext>> {
         self.fork.as_ref()
     }
@@ -144,13 +152,11 @@ impl Sidebar {
         let project = parent.project;
         let model = parent.model.clone();
         let access_override = parent.access_override;
-        let branch = parent.reply.branch.clone();
-        let key = self.insert_thread(project, crate::ThreadStart::Placeholder, model, cx);
+        let key = self.insert_thread(project, crate::ThreadStart::Fork, model, cx);
         let id = self.id(key).to_owned();
         let child = self.threads.get_mut(&id).expect("new fork");
         child.title = title;
         child.access_override = access_override;
-        child.reply.branch = branch;
         child.reply.set_fork(Some(Arc::new(fork)));
         self.save_new_thread(&id, cx);
         self.query.clear();

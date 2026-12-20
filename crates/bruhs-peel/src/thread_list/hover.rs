@@ -126,7 +126,7 @@ impl Sidebar {
                 .get(path)
                 .map_or_else(|| self.project_name(thread), String::as_str)
         } else {
-            "No project"
+            thread.projectless_label()
         };
         card.push_mark(
             project,

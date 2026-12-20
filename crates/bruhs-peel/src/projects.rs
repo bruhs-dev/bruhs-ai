@@ -193,7 +193,7 @@ impl Sidebar {
     }
 
     pub(super) fn project_crumb(&self, current: &Thread, narrow: bool) -> View<Action> {
-        let project = self.project_name(current);
+        let project = self.project_label(current);
         let title = if project.is_empty() {
             "Add project"
         } else {
@@ -238,6 +238,14 @@ impl Sidebar {
                 accessibility_label: Some(enabled_name),
                 ..Default::default()
             })
+    }
+
+    pub(super) fn project_label(&self, thread: &Thread) -> &str {
+        if thread.is_scratch() {
+            "Scratch"
+        } else {
+            self.project_name(thread)
+        }
     }
 
     pub(super) fn project_name(&self, thread: &Thread) -> &str {

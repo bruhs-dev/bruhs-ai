@@ -1,6 +1,6 @@
 use super::{Event as Placement, ProjectDefaults, Service, Settings};
 use crate::{Action, Sidebar, Thread};
-use bruhs_models::coordination::worktree::{CleanupMode, KeepWhen};
+use bruhs_models::coordination::worktree::{CleanupMode, KeepWhen, ScratchCleanup};
 use peel::Context;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,8 @@ pub struct Outcome {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct State {
     pub(crate) pending: Vec<Value>,
+    pub(crate) scratch: Vec<ScratchCleanup>,
+    attempted: std::collections::HashSet<String>,
     pub(crate) status: Option<String>,
     polling: bool,
 }
@@ -44,6 +46,7 @@ pub(crate) struct State {
 pub(crate) enum Event {
     Poll,
     Results(Vec<Outcome>),
+    Scratch(ScratchCleanup, Option<Result<(), String>>),
 }
 
 fn resolve(path: &str) -> PathBuf {
@@ -99,19 +102,27 @@ impl Sidebar {
             return;
         };
         let places = &live.places;
-        let Some(host) = places.host.clone() else {
-            return;
-        };
         let place = thread.reply.place();
         if place.cleanup_busy || !live.can_archive(thread.key) {
             return;
         }
-        let (Some(path), Some(branch)) = (place.worktree.clone(), thread.reply.branch()) else {
+        let Some(path) = place.worktree.clone() else {
             return;
         };
         let project = thread.reply.settings_path().to_owned();
         let (enabled, keep_when) = places.cleanup_rules(&self.dock.code.worktrees, &project);
         if !enabled {
+            return;
+        }
+        if thread.is_scratch() {
+            if place.unverified_scratch.is_some()
+                || thread.reply.branch().is_some()
+                || path != project
+                || !self.supports_scratch()
+            {
+                return;
+            }
+        } else if thread.reply.branch().is_none() || places.host.is_none() {
             return;
         }
         let target = resolve(&path);
@@ -125,6 +136,26 @@ impl Sidebar {
             })
             .filter(|other| !other.is_empty())
             .any(|other| resolve(other).starts_with(&target));
+        let live = self.live.as_mut().expect("live");
+        let places = &mut live.places;
+        if shared {
+            places.cleanup.status = Some(SHARED.into());
+            return;
+        }
+        if thread.is_scratch() {
+            if let Ok(thread_id) = bruhs_models::ids::ThreadId::try_from(id) {
+                places.cleanup.scratch.push(ScratchCleanup {
+                    thread_id,
+                    path,
+                    keep_when,
+                });
+                places.cleanup.status = Some(WAITING.into());
+            }
+            return;
+        }
+        let (Some(host), Some(branch)) = (&places.host, thread.reply.branch()) else {
+            return;
+        };
         let request = Request {
             thread_id: id.to_owned(),
             path: PathBuf::from(&path),
@@ -132,12 +163,6 @@ impl Sidebar {
             branch: branch.to_owned(),
             keep_when,
         };
-        let live = self.live.as_mut().expect("live");
-        let places = &mut live.places;
-        if shared {
-            places.cleanup.status = Some(SHARED.into());
-            return;
-        }
         match host.capture_cleanup(&request) {
             Some(saved) => {
                 places.cleanup.pending.push(saved);
@@ -153,6 +178,21 @@ impl Sidebar {
         };
         let places = &mut live.places;
         match event {
+            Event::Scratch(request, result) => {
+                let state = &mut places.cleanup;
+                if !state.scratch.contains(&request) {
+                    return;
+                }
+                if result.is_some() {
+                    state.scratch.retain(|saved| saved != &request);
+                    state.attempted.remove(request.thread_id.as_str());
+                }
+                state.status = Some(match result {
+                    Some(Ok(())) => "The unused scratch folder was removed.".into(),
+                    Some(Err(reason)) => format!("The scratch folder was kept. {reason}"),
+                    None => "Scratch cleanup is pending until the host is available.".into(),
+                });
+            }
             Event::Poll => {
                 let Some(host) = places.host.clone() else {
                     places.cleanup.polling = false;
@@ -187,7 +227,40 @@ impl Sidebar {
         }
     }
 
+    pub(crate) fn dispatch_scratch_cleanup(&mut self, cx: &mut Context<Action>) {
+        if !self.supports_scratch() {
+            return;
+        }
+        let Some(live) = self.live.as_mut().filter(|live| live.saved()) else {
+            return;
+        };
+        let places = &mut live.places;
+        let Some(host) = places.scratch.clone() else {
+            return;
+        };
+        let state = &mut places.cleanup;
+        let Some(request) = state
+            .scratch
+            .iter()
+            .find(|entry| {
+                !state.attempted.contains(entry.thread_id.as_str())
+                    && host.managed(Path::new(&entry.path))
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let id = request.thread_id.to_string();
+        if cx.submit("scratch-cleanup", move || {
+            let result = host.cleanup(&request);
+            Action::Placement(Placement::Cleanup(Event::Scratch(request, result)))
+        }) {
+            state.attempted.insert(id);
+        }
+    }
+
     pub(crate) fn resume_cleanup(&mut self, cx: &mut Context<Action>) {
+        self.dispatch_scratch_cleanup(cx);
         if let Some(live) = self.live.as_mut() {
             live.places.start_polling(cx);
         }

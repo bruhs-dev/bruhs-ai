@@ -212,7 +212,12 @@ impl Workspace {
                     snoozed_until_ms: t.shelf.snoozed_until_ms,
                     idle_settle_resumed_at: t.shelf.idle_settle_resumed_at,
                     project_name: sidebar.project_name(t).to_owned(),
-                    project_path: t.reply.project_path().to_owned(),
+                    project_path: t
+                        .reply
+                        .place()
+                        .unverified_scratch
+                        .clone()
+                        .unwrap_or_else(|| t.reply.project_path().to_owned()),
                     model_id: t.model.id.clone(),
                     model_options: t.model.options.clone(),
                     kiro_choices: t.model.kiro.clone(),
@@ -798,6 +803,7 @@ impl Sidebar {
         }
         if written {
             self.dispatch_saved_quota(cx);
+            self.dispatch_scratch_cleanup(cx);
         }
     }
 }

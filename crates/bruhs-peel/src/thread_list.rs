@@ -176,13 +176,17 @@ impl Sidebar {
     }
 
     pub(super) fn new_thread(&mut self, inherit_project: bool, cx: &mut Context<Action>) {
+        if inherit_project && self.threads[&self.current].is_scratch() {
+            self.new_scratch(cx);
+            return;
+        }
         let project = if inherit_project {
             self.threads[&self.current].project
         } else if self.scope.len() == 1 {
             self.scope.first().copied()
         } else if !self.allows_general_chat() {
             self.threads[&self.current].project
-        } else if self.projects.iter().any(|p| !p.path.is_empty()) {
+        } else if self.supports_scratch() || self.projects.iter().any(|p| !p.path.is_empty()) {
             self.navigate(
                 navigation::Event::Open(navigation::Page::NewThread, "new"),
                 cx,
@@ -218,7 +222,9 @@ impl Sidebar {
         cx: &mut Context<Action>,
     ) -> u64 {
         let key = u64::try_from(self.ids.len()).expect("thread count fits a key");
-        let mut id = if self.live.is_some() || self.workspace_copy.is_some() {
+        let mut id = if let ThreadStart::Scratch { id, .. } = &start {
+            id.clone()
+        } else if self.live.is_some() || self.workspace_copy.is_some() {
             bruhs_models::Uuid::new_v4().to_string()
         } else {
             format!("local-{key}")
@@ -234,7 +240,14 @@ impl Sidebar {
             .unwrap_or(self.now.as_millis())
             .max(EpochMs::now().as_millis());
         let mut reply: snapshot::History = TextBuffer::default().snapshot().into();
-        reply.set_project_path(self.working_directory(project));
+        match &start {
+            ThreadStart::Scratch { path, .. } => reply.place_on(path.clone(), None),
+            ThreadStart::SideChat(id) => reply.inherit_placement(&self.threads[id].reply),
+            ThreadStart::Fork => reply.inherit_placement(&self.threads[&self.current].reply),
+            ThreadStart::New | ThreadStart::Placeholder => {
+                reply.set_project_path(self.working_directory(project))
+            }
+        }
         let mut thread = Thread {
             key,
             parent: None,
@@ -257,7 +270,7 @@ impl Sidebar {
             }
         }
         assert!(self.threads.insert(id.clone(), thread).is_none());
-        if !matches!(start, ThreadStart::Placeholder) {
+        if !matches!(start, ThreadStart::Placeholder | ThreadStart::Fork) {
             self.save_new_thread(&id, cx);
         }
         self.ids.push(id.clone());
@@ -356,7 +369,7 @@ impl Sidebar {
                         .titles
                         .get(t.reply.settings_path())
                         .filter(|_| t.project.is_some())
-                        .map_or_else(|| self.project_name(t), String::as_str);
+                        .map_or_else(|| self.project_label(t), String::as_str);
                     thread_matches(name, &t.title, &self.query) && self.in_sidebar_scope(t)
                 })
                 .collect();
@@ -442,7 +455,7 @@ impl Sidebar {
             let item = if grouped {
                 item
             } else {
-                let project = t.project.map_or("No project", |i| {
+                let project = t.project.map_or(t.projectless_label(), |i| {
                     checkouts
                         .titles
                         .get(&self.projects[i].path)

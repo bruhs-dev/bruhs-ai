@@ -42,7 +42,7 @@ pub(crate) mod placement;
 pub(crate) use placement::Place;
 pub use placement::{
     cleanup::{Outcome as CleanupOutcome, Request as CleanupRequest},
-    CreatedWorktree, GitHost, GitSummary, WorktreeHost, WorktreeRequest,
+    CreatedWorktree, GitHost, GitSummary, ScratchHost, WorktreeHost, WorktreeRequest,
 };
 mod queued;
 mod quota;
@@ -344,6 +344,9 @@ pub fn desktop_with_files(
     live.dictation = services.dictation;
     live.quota.host = services.quota;
     live.places.host = services.worktrees;
+    if data_dir.is_some() && services.live_store.is_some() {
+        live.places.scratch = services.scratch;
+    }
     live.places.git.host = services.git;
     live.hints.host = services.hints;
     if let Some(account) = live.account.as_mut() {
@@ -671,7 +674,8 @@ impl Live {
     }
 
     pub(super) fn missing_project(&self, thread: &Thread) -> bool {
-        self.unavailable.contains(thread.reply.project_path())
+        thread.reply.place().unverified_scratch.is_some()
+            || self.unavailable.contains(thread.reply.project_path())
     }
 
     pub(super) fn can_send(&self, thread: &Thread) -> bool {

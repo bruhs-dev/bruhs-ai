@@ -257,6 +257,7 @@ pub mod keys {
         "cleanup_keep_when",
         "worktree_retention",
         "pending_worktree_cleanups",
+        "pending_scratch_cleanups",
     ];
 
     /// GPUI thread keys Peel may write.

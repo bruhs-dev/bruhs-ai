@@ -110,6 +110,29 @@ impl Host {
     }
 }
 
+pub(super) struct Scratch(pub(super) Handle);
+
+impl bruhs_peel::chat::ScratchHost for Scratch {
+    fn cleanup(
+        &self,
+        request: &bruhs_models::coordination::worktree::ScratchCleanup,
+    ) -> Option<Result<(), String>> {
+        let client = super::server_client::ServerClient::workbench_client();
+        match self.0.block_on(client.clean_deleted_scratch(request)) {
+            Ok(()) => Some(Ok(())),
+            Err(error) => error.conflict_message().map(Err),
+        }
+    }
+
+    fn managed(&self, path: &Path) -> bool {
+        bruhs_core::worktrees::scratch::is_managed_path(path)
+    }
+
+    fn create(&self, id: &str) -> Result<PathBuf, String> {
+        bruhs_core::worktrees::scratch::create(id).map_err(|error| error.to_string())
+    }
+}
+
 impl WorktreeHost for Host {
     fn repo_placement(&self, project: &Path) -> Option<WorkspaceChoice> {
         bruhs_core::git::project_checkout_defaults(project).placement

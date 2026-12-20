@@ -342,3 +342,338 @@ fn sidebar_project_artwork_replaces_generic_folders_without_changing_row_names()
     );
     assert_eq!(row("delta").detail.as_deref(), Some("No project"));
 }
+
+#[test]
+fn scratch_chat_never_sends_from_home_when_its_folder_cannot_be_verified() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let id = bruhs_models::Uuid::new_v4().to_string();
+    let folder = dir.path().join("scratch").join(&id);
+    let doc = json!({"active_thread_id":id, "threads":[{"id":id,"title":"Scratch draft",
+        "project_name":"","project_path":folder,"worktree_path":folder,"run_locked":true,
+        "model_id":"codex/fixture","messages":[]}]});
+    fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let sent = Sent::default();
+    let mut ui = launch(dir.path(), &path, None, &sent).unwrap();
+    assert!(ui.input("draft", Input::Edit("inspect files".into())));
+    ui.input("send", Input::Activate);
+    ui.poll_local(|| {});
+    assert!(
+        sent.borrow().is_empty(),
+        "scratch request escaped into the general chat directory"
+    );
+    assert_eq!(draft(&ui), "inspect files");
+    save(&mut ui);
+    assert_eq!(read(&path)["threads"][0]["project_path"], json!(folder));
+}
+
+struct Scratch(PathBuf, bool);
+
+impl crate::chat::ScratchHost for Scratch {
+    fn managed(&self, path: &Path) -> bool {
+        path.parent() == Some(&self.0)
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| bruhs_models::Uuid::parse_str(name).is_ok())
+    }
+
+    fn cleanup(
+        &self,
+        request: &bruhs_models::coordination::worktree::ScratchCleanup,
+    ) -> Option<Result<(), String>> {
+        let store = self.0.parent().unwrap().join("desktop-state.json");
+        let doc = read(&store);
+        assert!(doc["pending_scratch_cleanups"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(request)));
+        assert!(!doc["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == request.thread_id.as_str()));
+        self.1.then_some(Ok(()))
+    }
+
+    fn create(&self, id: &str) -> Result<PathBuf, String> {
+        let path = self.0.join(id);
+        fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+}
+
+fn scratch_window(root: &Path, sent: &Sent) -> Session<Sidebar> {
+    scratch_host_window(root, sent, false)
+}
+
+fn scratch_host_window(root: &Path, sent: &Sent, online: bool) -> Session<Sidebar> {
+    let log = sent.clone();
+    let mut initial = crate::chat::with_setup(
+        None,
+        "codex/fixture".into(),
+        |_| unreachable!(),
+        None,
+        move |request| {
+            log.borrow_mut().push(request);
+            Box::new(Scripted([crate::chat::Event::Done].into()))
+        },
+    )
+    .unwrap();
+    initial.live.as_mut().unwrap().places.scratch =
+        Some(Arc::new(Scratch(root.join("scratch"), online)));
+    let sidebar = open(initial, root, &root.join("desktop-state.json")).unwrap();
+    Session::new(sidebar, 1280., 740.)
+}
+
+fn pick_scratch(ui: &mut Session<Sidebar>) {
+    assert!(ui.input("new", Input::Activate));
+    assert!(ui.input("command-query", Input::Edit("scratch".into())));
+    let Control::List { rows, .. } = &ui.node("command-results").unwrap().control else {
+        panic!()
+    };
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(rows.items()[0].label.as_ref(), "New scratch chat");
+    assert!(ui.input("command-query", Input::Activate));
+}
+
+fn finish_jobs(ui: &mut Session<Sidebar>) {
+    for _ in 0..12 {
+        let jobs = ui.take_requests();
+        if jobs.is_empty() {
+            return;
+        }
+        for job in jobs {
+            if let Some(result) = job.run() {
+                ui.complete(result);
+            }
+        }
+    }
+    panic!("scratch workspace did not settle");
+}
+
+#[test]
+fn scratch_chat_picker_reopens_in_the_same_folder_and_shortcut_creates_a_fresh_one() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let sent = Sent::default();
+    let mut ui = scratch_window(dir.path(), &sent);
+    let original = ui.model().current.clone();
+    assert!(ui.input("draft", Input::Edit("original draft".into())));
+    pick_scratch(&mut ui);
+    finish_jobs(&mut ui);
+    let id = ui.model().current.clone();
+    assert_ne!(id, original);
+    let path = dir.path().join("scratch").join(&id);
+    assert!(path.is_dir());
+    assert!(ui.model().threads[&id].project.is_none());
+    assert_eq!(
+        ui.model().project_label(&ui.model().threads[&id]),
+        "Scratch"
+    );
+    assert_eq!(ui.model().threads[&original].draft, "original draft");
+    assert_eq!(ui.take_focus(), Some("draft"));
+    drop(ui);
+    let doc = read(&dir.path().join("desktop-state.json"));
+    let chat = doc["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap();
+    assert_eq!(chat["project_name"], "");
+    assert_eq!(chat["worktree_path"], json!(path));
+    assert_eq!(chat["project_path"], json!(path));
+    assert_eq!(chat["run_locked"], true);
+    let mut ui = scratch_window(dir.path(), &sent);
+    assert_eq!(ui.model().current, id);
+    send(&mut ui, "inspect scratch");
+    assert_eq!(sent.borrow().len(), 1);
+    assert_eq!(sent.borrow()[0].project_path.as_deref(), path.to_str());
+    assert!(!sent.borrow()[0].project_scoped);
+    assert!(ui.shortcut(peel::Shortcut::character('n', false, false), Some("draft")));
+    finish_jobs(&mut ui);
+    let next = &ui.model().current;
+    assert_ne!(next, &id);
+    assert_eq!(
+        ui.model().threads[next].reply.project_path(),
+        dir.path().join("scratch").join(next).to_str().unwrap()
+    );
+}
+
+#[test]
+fn scratch_chat_creation_failure_keeps_the_current_thread_and_draft() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    fs::write(dir.path().join("scratch"), "blocked").unwrap();
+    let mut ui = scratch_window(dir.path(), &Sent::default());
+    let original = ui.model().current.clone();
+    assert!(ui.input("draft", Input::Edit("before failure".into())));
+    pick_scratch(&mut ui);
+    finish_jobs(&mut ui);
+    assert_eq!(ui.model().current, original);
+    assert_eq!(ui.model().threads.len(), 1);
+    assert_eq!(draft(&ui), "before failure");
+}
+
+#[test]
+fn scratch_chat_completion_does_not_steal_a_different_thread() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let mut ui = scratch_window(dir.path(), &Sent::default());
+    pick_scratch(&mut ui);
+    ui.dispatch(crate::Action::NewThread {
+        inherit_project: true,
+    });
+    let other = ui.model().current.clone();
+    assert!(ui.input("draft", Input::Edit("stay here".into())));
+    finish_jobs(&mut ui);
+    assert_eq!(ui.model().current, other);
+    assert_eq!(draft(&ui), "stay here");
+    assert_eq!(
+        ui.model()
+            .threads
+            .values()
+            .filter(|t| t.is_scratch())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn scratch_chat_mismatched_paths_and_read_only_windows_cannot_create_or_redirect() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let id = bruhs_models::Uuid::new_v4().to_string();
+    let folder = dir.path().join("scratch").join(&id);
+    let doc = json!({"active_thread_id":id,"threads":[{"id":id,"title":"Scratch",
+        "project_name":"","project_path":dir.path(),"worktree_path":folder,
+        "model_id":"codex/fixture","messages":[]}]});
+    fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let sent = Sent::default();
+    let mut ui = scratch_window(dir.path(), &sent);
+    assert!(ui.input("draft", Input::Edit("blocked".into())));
+    ui.dispatch(crate::Action::Submit);
+    assert!(sent.borrow().is_empty());
+    let mut second = scratch_window(dir.path(), &sent);
+    assert!(!second.model().supports_scratch());
+    second.dispatch(crate::Action::NewThread {
+        inherit_project: true,
+    });
+    finish_jobs(&mut second);
+    assert!(!folder.exists());
+    assert_eq!(second.model().current, id);
+}
+
+#[test]
+fn scratch_chat_delete_persists_cleanup_only_when_enabled() {
+    use crate::{archive::Event, Action};
+    for enabled in [true, false] {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let store = dir.path().join("desktop-state.json");
+        let doc = json!({"threads":[],"cleanup_deleted_worktrees":enabled});
+        fs::write(&store, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let mut ui = scratch_window(dir.path(), &Sent::default());
+        pick_scratch(&mut ui);
+        finish_jobs(&mut ui);
+        let id = ui.model().current.clone();
+        let key = key(&ui, &id);
+        ui.dispatch(Action::Archive(Event::AskRemove(key)));
+        ui.dispatch(Action::Archive(Event::Remove));
+        assert!(!ui.model().threads.contains_key(&id));
+        finish_jobs(&mut ui);
+        let saved = read(&store);
+        let pending = saved["pending_scratch_cleanups"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        assert_eq!(
+            pending.len(),
+            usize::from(enabled),
+            "scratch deletion lost the cleanup policy"
+        );
+        if enabled {
+            assert_eq!(pending[0]["thread_id"], id);
+            assert_eq!(
+                pending[0]["path"],
+                json!(dir.path().join("scratch").join(id))
+            );
+        }
+    }
+}
+
+#[test]
+fn scratch_chat_side_chats_and_forks_keep_the_parent_directory() {
+    for fork in [false, true] {
+        let dir = bruhs_os::temp::tempdir().unwrap();
+        let store = dir.path().join("desktop-state.json");
+        let id = bruhs_models::Uuid::new_v4().to_string();
+        let folder = dir.path().join("scratch").join(&id);
+        let doc = json!({"active_thread_id":id,"threads":[{"id":id,"title":"Plan",
+            "project_name":"","project_path":folder,"worktree_path":folder,"run_locked":true,
+            "model_id":"codex/fixture","messages":[{"role":"user","content":"earlier"},
+            {"role":"assistant","content":"response"}]}]});
+        fs::write(&store, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let sent = Sent::default();
+        let mut ui = scratch_window(dir.path(), &sent);
+        if fork {
+            let Control::Document { actions, .. } = &ui.node("reply").unwrap().control else {
+                panic!()
+            };
+            let key = actions
+                .iter()
+                .find(|a| a.name == "Fork from this response")
+                .map(peel::TextAction::id)
+                .unwrap();
+            assert!(ui.input("reply", Input::Open(key)));
+        } else {
+            assert!(ui.input("details-toggle", Input::Activate));
+            assert!(ui.input("detail-new-side-chat", Input::Activate));
+        }
+        let child = ui.model().current.clone();
+        assert_ne!(child, id);
+        let thread = &ui.model().threads[&child];
+        assert_eq!(
+            thread.reply.project_path(),
+            folder.to_str().unwrap(),
+            "child chat escaped its scratch directory"
+        );
+        finish_jobs(&mut ui);
+        drop(ui);
+        let mut reopened = scratch_window(dir.path(), &sent);
+        assert_eq!(reopened.model().current, child);
+        send(&mut reopened, "continue");
+        assert_eq!(sent.borrow()[0].project_path.as_deref(), folder.to_str());
+        assert!(!sent.borrow()[0].project_scoped);
+    }
+}
+
+#[test]
+fn scratch_chat_cleanup_resumes_once_after_a_saved_deletion_and_waits_for_shared_chats() {
+    use crate::{archive::Event, Action};
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let store = dir.path().join("desktop-state.json");
+    let doc = json!({"threads":[],"cleanup_deleted_worktrees":true});
+    fs::write(&store, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let mut ui = scratch_window(dir.path(), &Sent::default());
+    pick_scratch(&mut ui);
+    finish_jobs(&mut ui);
+    let original = ui.model().current.clone();
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert!(ui.input("detail-new-side-chat", Input::Activate));
+    let child = ui.model().current.clone();
+    for id in [&original, &child] {
+        let key = key(&ui, id);
+        ui.dispatch(Action::Archive(Event::AskRemove(key)));
+        ui.dispatch(Action::Archive(Event::Remove));
+        assert!(!ui.model().threads.contains_key(id));
+        finish_jobs(&mut ui);
+        let saved = read(&store);
+        assert_eq!(
+            saved["pending_scratch_cleanups"]
+                .as_array()
+                .map_or(0, Vec::len),
+            usize::from(*id == child)
+        );
+    }
+    drop(ui);
+    let mut reopened = scratch_host_window(dir.path(), &Sent::default(), true);
+    finish_jobs(&mut reopened);
+    assert_eq!(read(&store)["pending_scratch_cleanups"], json!([]));
+}

@@ -80,6 +80,7 @@ fn root(places: &Service, settings: &Settings) -> Map<String, Value> {
     );
     put("cleanup_keep_when", value(&settings.keep_when));
     put("worktree_retention", value(&settings.retention));
+    put("pending_scratch_cleanups", value(&places.cleanup.scratch));
     put(
         "pending_worktree_cleanups",
         Value::Array(places.cleanup.pending.clone()),
@@ -175,4 +176,5 @@ pub(crate) fn load(root: &Object<'_>, places: &mut Service, settings: &mut Setti
         retention: field(root, "worktree_retention").unwrap_or_default(),
     };
     places.cleanup.pending = field(root, "pending_worktree_cleanups").unwrap_or_default();
+    places.cleanup.scratch = field(root, "pending_scratch_cleanups").unwrap_or_default();
 }

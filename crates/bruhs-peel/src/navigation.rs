@@ -32,6 +32,7 @@ enum Target {
     Project(usize),
     All,
     WithoutProject,
+    Scratch,
     Server(u16),
 }
 
@@ -229,6 +230,12 @@ impl Sidebar {
                 Target::WithoutProject,
             );
         }
+        if page == Page::NewThread
+            && self.supports_scratch()
+            && (needle.is_empty() || palette::text_matches_query("New scratch chat", needle))
+        {
+            push(Item::new(11, "New scratch chat"), Target::Scratch);
+        }
         if page != Page::Commands || (!needle.is_empty() && link.is_none() && self.live.is_none()) {
             let lower = needle.to_lowercase();
             for (index, project) in self.projects.iter().enumerate() {
@@ -278,7 +285,7 @@ impl Sidebar {
             }
             found.sort_unstable_by_key(rank);
             for thread in found {
-                let place = self.project_name(thread);
+                let place = self.project_label(thread);
                 push(
                     Item::new(thread.key * 4 + 2, thread.title.as_str())
                         .detail(if place.is_empty() { "Chat" } else { place }),
@@ -391,6 +398,7 @@ impl Sidebar {
                     Target::Project(index) if menu.page == Page::NewThread => {
                         self.create_thread(Some(index), cx)
                     }
+                    Target::Scratch => self.new_scratch(cx),
                     Target::WithoutProject => self.create_thread(None, cx),
                     Target::Project(index) => {
                         let id = u64::try_from(index).expect("project index");
@@ -398,7 +406,8 @@ impl Sidebar {
                     }
                     Target::Thread(key) => self.activate_thread(key, cx),
                     Target::Command(Command::NewThread)
-                        if self.allows_general_chat() && !self.projects.is_empty() =>
+                        if self.allows_general_chat()
+                            && (self.supports_scratch() || !self.projects.is_empty()) =>
                     {
                         self.present(Page::NewThread, menu.restore, String::new(), cx)
                     }
