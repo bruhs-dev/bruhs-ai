@@ -1347,3 +1347,48 @@ fn queue_parity_keeps_the_queue_inside_the_composer() {
         }
     }
 }
+
+#[test]
+fn embedded_expressions_match_in_drafts_and_partial_replies() {
+    let (mut ui, _) = window();
+    let prose = crate::appearance::transcript();
+    let syntax = prose.layout.unwrap().code.syntax;
+    for suffix in ["", "}`;", "}`;\n```"] {
+        let fence = format!("🍊\n\n```ts\nconst path = `/users/${{id.toString(){suffix}");
+        assert!(ui.input("draft", Input::Edit(fence.clone())));
+        let peel::Control::Editor {
+            style: Some(style),
+            presentation: Some(paint),
+            ..
+        } = &ui.node("draft").unwrap().control
+        else {
+            unreachable!()
+        };
+        let layout = (paint.render)(&fence, style, paint.accent);
+        let reply = prose.stream(&fence).snapshot();
+        let text = reply.text();
+        assert_eq!(text, fence.replace("```ts\n", "").trim_end_matches("\n```"));
+        for (token, index) in [("const", 2), ("/users/", 1), ("toString", 4)] {
+            let start = fence.find(token).unwrap();
+            let span = layout
+                .spans
+                .iter()
+                .find(|span| span.range.contains(&start))
+                .unwrap();
+            assert_eq!(
+                span.style.foreground,
+                Some(syntax[index]),
+                "composer lost {token}"
+            );
+            let start = text.find(token).unwrap();
+            let runs = reply.runs();
+            let run = runs.iter().find(|run| run.bytes.contains(&start)).unwrap();
+            assert_eq!(
+                run.style.foreground,
+                Some(syntax[index]),
+                "reply lost {token}"
+            );
+        }
+        assert_eq!(draft(&ui), fence);
+    }
+}

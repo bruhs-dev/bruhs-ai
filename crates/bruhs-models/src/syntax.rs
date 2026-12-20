@@ -107,7 +107,7 @@ pub fn highlight_code(lang_id: &str, code: &str, base: usize, out: &mut Vec<Toke
         Spec::Toml => highlight_toml(code, base, out),
         Spec::Dockerfile => highlight_dockerfile(code, base, out),
         Spec::Asm => highlight_asm(code, base, out),
-        Spec::Generic(cfg) => highlight_generic(cfg, code, base, out),
+        Spec::Generic(cfg) => generic::highlight(canonical, cfg, code, base, out),
     }
 }
 
@@ -1744,283 +1744,7 @@ fn emit(out: &mut Vec<Token>, base: usize, range: Range<usize>, color: TokenKind
     }
 }
 
-fn highlight_generic(cfg: &LangConfig, code: &str, base: usize, out: &mut Vec<Token>) {
-    let bytes = code.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-
-    while i < len {
-        let b = bytes[i];
-
-        // 1. Comments
-        match cfg.comments {
-            CommentStyle::CStyle { nested } => {
-                if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-                    let end = scan_to_eol(bytes, i + 2);
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-                if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                    let end = scan_c_block_comment(bytes, i, nested);
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-            }
-            CommentStyle::Hash { ps_block } => {
-                if ps_block && b == b'<' && i + 1 < len && bytes[i + 1] == b'#' {
-                    let end = scan_until_pair(bytes, i + 2, b'#', b'>');
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-                if b == b'#' {
-                    let end = scan_to_eol(bytes, i + 1);
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-            }
-            CommentStyle::Lua => {
-                if b == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
-                    let end = if i + 3 < len && bytes[i + 2] == b'[' && bytes[i + 3] == b'[' {
-                        scan_until_pair(bytes, i + 4, b']', b']')
-                    } else {
-                        scan_to_eol(bytes, i + 2)
-                    };
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-            }
-            CommentStyle::Sql => {
-                if b == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
-                    let end = scan_to_eol(bytes, i + 2);
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-                if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                    let end = scan_c_block_comment(bytes, i, false);
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-            }
-            CommentStyle::Haskell => {
-                if b == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
-                    let end = scan_to_eol(bytes, i + 2);
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-                if b == b'{' && i + 1 < len && bytes[i + 1] == b'-' {
-                    let end = scan_nested_pair(bytes, i, (b'{', b'-'), (b'-', b'}'));
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-            }
-            CommentStyle::Php => {
-                if (b == b'/' && i + 1 < len && bytes[i + 1] == b'/') || b == b'#' {
-                    let end = scan_to_eol(bytes, i + 1);
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-                if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-                    let end = scan_c_block_comment(bytes, i, false);
-                    emit(out, base, i..end, TokenKind::Comment);
-                    i = end;
-                    continue;
-                }
-            }
-            CommentStyle::None => {}
-        }
-
-        // 2. Rust raw strings `r#"..."#` and `br#"..."#`
-        if cfg.rust_quotes {
-            if let Some(end) = try_scan_rust_raw_string(bytes, i) {
-                emit(out, base, i..end, TokenKind::String);
-                i = end;
-                continue;
-            }
-        }
-
-        // 3. Strings (triple quotes, double quotes, single quotes, backticks)
-        if cfg.triple_quotes
-            && (b == b'"' || (cfg.single_quote_strings && b == b'\''))
-            && i + 2 < len
-            && bytes[i + 1] == b
-            && bytes[i + 2] == b
-        {
-            let end = scan_triple_quote(bytes, i + 3, b);
-            emit(out, base, i..end, TokenKind::String);
-            i = end;
-            continue;
-        }
-        if b == b'"' {
-            let end = scan_quoted(bytes, i + 1, b'"', true);
-            // In JSON, object keys (`"key":`) get Name color.
-            let is_json_key = matches!(cfg.comments, CommentStyle::None)
-                && skip_spaces(bytes, end).is_some_and(|p| bytes[p] == b':');
-            let color = if is_json_key {
-                TokenKind::Name
-            } else {
-                TokenKind::String
-            };
-            emit(out, base, i..end, color);
-            i = end;
-            continue;
-        }
-        if cfg.single_quote_strings && b == b'\'' {
-            let allow_escape = !cfg.case_insensitive;
-            let end = scan_quoted(bytes, i + 1, b'\'', allow_escape);
-            emit(out, base, i..end, TokenKind::String);
-            i = end;
-            continue;
-        }
-        if cfg.rust_quotes && b == b'\'' {
-            if let Some((end, color)) = scan_rust_single_quote(code, i) {
-                emit(out, base, i..end, color);
-                i = end;
-                continue;
-            }
-        }
-        if cfg.backtick_strings && b == b'`' {
-            let end = scan_quoted(bytes, i + 1, b'`', true);
-            emit(out, base, i..end, TokenKind::String);
-            i = end;
-            continue;
-        }
-
-        // 4. Dollar variables (`$foo`, `${foo}`)
-        if cfg.dollar_vars && b == b'$' {
-            let start = i;
-            i += 1;
-            if i < len && bytes[i] == b'{' {
-                while i < len && bytes[i] != b'}' && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                if i < len && bytes[i] == b'}' {
-                    i += 1;
-                }
-            } else {
-                while i < len && is_ident_continue(bytes[i]) {
-                    i += 1;
-                }
-            }
-            if i > start + 1 {
-                let word = &code[start..i];
-                let color = if matches_word(word, cfg.constants, cfg.case_insensitive) {
-                    TokenKind::Constant
-                } else {
-                    TokenKind::Name
-                };
-                emit(out, base, start..i, color);
-                continue;
-            }
-            continue;
-        }
-
-        if cfg.at_annotations && b == b'@' && i + 1 < len && is_ident_start(bytes[i + 1]) {
-            let start = i;
-            i += 2;
-            while i < len && is_ident_continue(bytes[i]) {
-                i += 1;
-            }
-            emit(out, base, start..i, TokenKind::Type);
-            continue;
-        }
-
-        if b == b'.' && bytes.get(i + 1) == Some(&b'.') {
-            i += if bytes[i..].starts_with(b"...") { 3 } else { 2 };
-            continue;
-        }
-        if b.is_ascii_digit() || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
-            let start = i;
-            i = scan_number(bytes, i);
-            emit(out, base, start..i, TokenKind::Constant);
-            continue;
-        }
-
-        if b == b'#'
-            && matches!(cfg.comments, CommentStyle::CStyle { .. })
-            && i + 1 < len
-            && bytes[i + 1].is_ascii_alphabetic()
-        {
-            let start = i;
-            i += 1;
-            while i < len && is_ident_continue(bytes[i]) {
-                i += 1;
-            }
-            emit(out, base, start..i, TokenKind::Keyword);
-            continue;
-        }
-
-        if is_ident_start(b) {
-            let start = i;
-            i += 1;
-            while i < len && is_ident_continue(bytes[i]) {
-                i += 1;
-            }
-            // PowerShell cmdlets like `Get-Item` or `Set-Location`.
-            let is_cmdlet = if cfg.case_insensitive && cfg.dollar_vars {
-                let mut j = i;
-                while j + 1 < len && bytes[j] == b'-' && is_ident_start(bytes[j + 1]) {
-                    j += 2;
-                    while j < len && is_ident_continue(bytes[j]) {
-                        j += 1;
-                    }
-                }
-                if j > i {
-                    i = j;
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            let word = &code[start..i];
-            let next_non_ws = skip_spaces(bytes, i).map(|p| bytes[p]);
-            let color = if is_cmdlet {
-                Some(TokenKind::Name)
-            } else if matches_word(word, cfg.keywords, cfg.case_insensitive) {
-                Some(TokenKind::Keyword)
-            } else if matches_word(word, cfg.constants, cfg.case_insensitive) {
-                Some(TokenKind::Constant)
-            } else if matches_word(word, cfg.types, cfg.case_insensitive) {
-                Some(TokenKind::Type)
-            } else if next_non_ws == Some(b'(') || (cfg.rust_quotes && next_non_ws == Some(b'!')) {
-                Some(TokenKind::Name)
-            } else if !cfg.case_insensitive
-                && b.is_ascii_uppercase()
-                && word.bytes().any(|c| c.is_ascii_lowercase())
-            {
-                Some(TokenKind::Type)
-            } else if !cfg.case_insensitive
-                && word.len() >= 2
-                && word
-                    .bytes()
-                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
-                && word.bytes().any(|c| c.is_ascii_uppercase())
-            {
-                Some(TokenKind::Constant)
-            } else {
-                None
-            };
-            if let Some(color) = color {
-                emit(out, base, start..i, color);
-            }
-            continue;
-        }
-
-        // Advance by one full UTF-8 scalar so we never split a multibyte char.
-        i += utf8_char_len(bytes[i]).min(len - i);
-    }
-}
+mod generic;
 
 fn highlight_markup(code: &str, base: usize, out: &mut Vec<Token>) {
     let bytes = code.as_bytes();
@@ -2262,7 +1986,8 @@ fn highlight_toml(code: &str, base: usize, out: &mut Vec<Token>) {
             emit(out, base + offset, lead..lead + end, TokenKind::Type);
         } else if let Some(eq) = trimmed.find('=') {
             emit(out, base + offset, lead..lead + eq, TokenKind::Name);
-            highlight_generic(
+            generic::highlight(
+                "toml",
                 &TOML_VALUE,
                 &line[lead + eq + 1..],
                 base + offset + lead + eq + 1,
@@ -2380,14 +2105,15 @@ fn highlight_dockerfile(code: &str, base: usize, out: &mut Vec<Token>) {
                     lead..lead + word_len,
                     TokenKind::Keyword,
                 );
-                highlight_generic(
+                generic::highlight(
+                    "bash",
                     &BASH,
                     &line[lead + word_len..],
                     base + offset + lead + word_len,
                     out,
                 );
             } else {
-                highlight_generic(&BASH, line, base + offset, out);
+                generic::highlight("bash", &BASH, line, base + offset, out);
             }
         }
         offset += line.len();

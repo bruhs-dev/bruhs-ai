@@ -106,7 +106,7 @@
 1016 crates/bruhs-models/src/logic/composer_text.rs
 1054 crates/bruhs-models/src/meeting_suggestions.rs
 1279 crates/bruhs-models/src/models/automation.rs
-2664 crates/bruhs-models/src/syntax.rs
+2390 crates/bruhs-models/src/syntax.rs
 2637 crates/bruhs-models/src/tex_math.rs
 1022 crates/bruhs-models/src/toml.rs
 1643 crates/bruhs-models/src/updates.rs

@@ -8,6 +8,35 @@ fn code() -> String {
     )
 }
 
+const JS: &str = r#"const path = `/users/${id.toString()}`;
+const issue = /bug-[0-9]+/i.test(label);"#;
+
+fn check_expression(view: &NSTextView, value: &str) {
+    assert!(value.contains(JS));
+    let color = |needle: &str| {
+        let index = value[..value.find(needle).expect("JS token")]
+            .encode_utf16()
+            .count();
+        // SAFETY: The UTF-16 index is inside the attached document and the attribute key is an AppKit constant.
+        unsafe {
+            view.textStorage()
+                .expect("reply storage")
+                .attribute_atIndex_effectiveRange(
+                    objc2_app_kit::NSForegroundColorAttributeName,
+                    index,
+                    std::ptr::null_mut(),
+                )
+                .expect("token color")
+                .downcast::<objc2_app_kit::NSColor>()
+                .expect("foreground")
+        }
+    };
+    assert_ne!(color("/users/"), color("toString"));
+    assert_eq!(color("test(label)"), color("toString"));
+    assert_eq!(color("/users/"), color("0-9"));
+    assert_ne!(color("0-9"), color("42, 42"));
+}
+
 fn step(index: usize) {
     let window = test_window();
     let code = code();
@@ -24,7 +53,7 @@ fn step(index: usize) {
         let after = "After.\n\n".repeat(20);
         let items = "42, ".repeat(52);
         send(Event::Text(format!(
-            "{before}First example\n\n```rust\n{code}\n```\n\nSecond example\n\n```js\nconst fruits = [{items}];\n```\n\n{after}"
+            "{before}First example\n\n```rust\n{code}\n```\n\nSecond example\n\n```js\n{JS}\nconst fruits = [{items}];\n```\n\n{after}"
         )));
         return;
     }
@@ -81,6 +110,7 @@ fn step(index: usize) {
         }
     };
     let check = || {
+        check_expression(&view, &value);
         assert_eq!(view.selectedRange(), selection);
         assert!(window.firstResponder().as_deref() == Some(&*view));
         assert!(
