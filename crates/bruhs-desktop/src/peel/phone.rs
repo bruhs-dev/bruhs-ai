@@ -25,6 +25,8 @@ use tokio::{
 mod catalog;
 #[path = "phone/diffs.rs"]
 mod diffs;
+#[path = "phone/scratch.rs"]
+mod scratch;
 #[cfg(test)]
 #[path = "phone/tests.rs"]
 mod tests;
@@ -68,6 +70,7 @@ struct Online {
     changes: Watch,
     offer: Option<Offer>,
     models: catalog::Models,
+    scratch: scratch::Folders,
     projects: std::collections::HashMap<bruhs_models::Uuid, Projects>,
     diffs: diffs::Diffs,
     observers: Vec<watch::Sender<()>>,
@@ -134,6 +137,7 @@ impl Online {
                 changes: watch_devices(&authority),
                 offer: None,
                 models: catalog::Models::default(),
+                scratch: Default::default(),
                 projects: Default::default(),
                 diffs: diffs::Diffs::default(),
                 observers: Vec::new(),
@@ -199,6 +203,28 @@ impl Online {
                     deadline: Box::pin(tokio::time::sleep(PAIRING_LIFETIME)),
                 });
             }
+            Command::Scratch { device, enabled } if self.revocation.is_none() => {
+                let eligible = authority.devices()?.into_iter().any(|row| {
+                    row.id == device
+                        && !row.revoked
+                        && [
+                            MobileScope::Read,
+                            MobileScope::Prompt,
+                            MobileScope::LinkedDrafts,
+                        ]
+                        .iter()
+                        .all(|s| row.scopes.contains(s))
+                });
+                if !eligible || (enabled && !workspace.supports_scratch()) {
+                    return Err(MobileError::Forbidden);
+                }
+                self.projects
+                    .entry(device)
+                    .or_default()
+                    .allow_scratch(enabled);
+                self.models.forget(device);
+                self.notify();
+            }
             Command::Revoke(id) if self.revocation.is_none() => {
                 authority.revoke_now(id)?;
                 self.models.forget(id);
@@ -211,7 +237,10 @@ impl Online {
                 if let Some(request) = self.pending.take() {
                     self.answer(runtime, request, workspace);
                 } else {
-                    self.models.finish(workspace);
+                    if self.scratch.finish(workspace, &mut self.projects) {
+                        self.notify();
+                    }
+                    self.models.finish(workspace, &self.projects);
                     self.diffs.finish(workspace);
                 }
             }
@@ -241,8 +270,14 @@ impl Online {
                     },
                 respond,
             } => {
-                self.models
-                    .start(runtime, workspace, lease, thread, respond);
+                let scoped = workspace.for_device(self.projects.get(&lease.id()));
+                self.models.start(
+                    runtime,
+                    &scoped,
+                    lease,
+                    bruhs_peel::phone::ModelSource::Thread(thread),
+                    respond,
+                );
             }
             MobilePending::Read {
                 lease,
@@ -258,9 +293,10 @@ impl Online {
                     None => workspace.current_model_source(),
                 });
                 match source {
-                    Ok(Some(thread)) => self
-                        .models
-                        .start(runtime, workspace, lease, thread, respond),
+                    Ok(Some(source)) => {
+                        let scoped = workspace.for_device(self.projects.get(&lease.id()));
+                        self.models.start(runtime, &scoped, lease, source, respond)
+                    }
                     Ok(None) => {
                         let _ = respond.send(Err(MobileError::Conflict(
                             "Refresh your project list.".into(),
@@ -302,13 +338,14 @@ impl Online {
                                 .ok_or(MobileError::Forbidden),
                             MobileRead::Threads { .. }
                             | MobileRead::Thread { .. }
-                            | MobileRead::Message { .. } => {
-                                workspace.read(&read, &device.scopes).ok_or_else(|| {
+                            | MobileRead::Message { .. } => workspace
+                                .for_device(self.projects.get(&lease.id()))
+                                .read(&read, &device.scopes)
+                                .ok_or_else(|| {
                                     MobileError::Conflict(
                                         "Reload the project chat on your phone.".into(),
                                     )
-                                })
-                            }
+                                }),
                             _ => Err(MobileError::Forbidden),
                         })
                         .and_then(|reply| reply)
@@ -342,7 +379,10 @@ impl Online {
                             let projects = self.projects.get_mut(&lease.id()).ok_or_else(|| {
                                 MobileError::Conflict("Refresh your project list.".into())
                             })?;
-                            projects
+                            if self.scratch.busy() && projects.is_scratch_target(target) {
+                                return Err(MobileError::Unavailable);
+                            }
+                            let job = projects
                                 .open(
                                     workspace,
                                     ticket.id(),
@@ -350,6 +390,9 @@ impl Online {
                                     self.models.choices(lease.id()),
                                 )
                                 .map_err(|reason| MobileError::Conflict(reason.into()))?;
+                            if let Some(job) = job {
+                                self.scratch.start(runtime, lease.clone(), job);
+                            }
                             chat = true;
                             return Ok(MobileDispatch::Applied);
                         }
@@ -365,7 +408,11 @@ impl Online {
                         }
                         chat = !matches!(action, MobileAction::TerminalInput { .. });
                         let choices = self.models.choices(lease.id());
-                        match workspace.apply(action, choices, &device.scopes) {
+                        match workspace.for_device(self.projects.get(&lease.id())).apply(
+                            action,
+                            choices,
+                            &device.scopes,
+                        ) {
                             Ok(Dispatch::Applied) => Ok(MobileDispatch::Applied),
                             Ok(Dispatch::Queued) => Ok(MobileDispatch::Queued),
                             Err(reason) => Err(MobileError::Conflict(reason.into())),
@@ -409,7 +456,10 @@ impl Online {
             self.changes = watch_devices(&authority);
             return Poll::Ready(authority.healthy());
         }
-        if self.models.poll(cx).is_ready() || self.diffs.poll(cx).is_ready() {
+        if self.models.poll(cx).is_ready()
+            || self.diffs.poll(cx).is_ready()
+            || self.scratch.poll(cx).is_ready()
+        {
             return Poll::Ready(Ok(()));
         }
         let Some(request) = ready!(self.requests.poll_recv(cx)) else {
@@ -525,6 +575,17 @@ impl Host for Desktop {
                     .is_some_and(|offer| !authority.pairing_pending(offer.link.id))
                 {
                     online.cancel();
+                }
+                if workspace.supports_scratch()
+                    || online.projects.values().any(Projects::scratch_enabled)
+                {
+                    status.scratch = Some(
+                        online
+                            .projects
+                            .iter()
+                            .filter_map(|(id, projects)| projects.scratch_enabled().then_some(*id))
+                            .collect(),
+                    );
                 }
                 status.running = true;
                 status.offering = online.offer.is_some();

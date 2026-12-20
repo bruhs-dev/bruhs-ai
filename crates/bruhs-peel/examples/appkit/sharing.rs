@@ -1,6 +1,10 @@
 use super::mac::{
     control, draft, enter, find_control, press, schedule_driver, send_key, shortcut, test_window,
 };
+use bruhs_models::{
+    mobile::{MobileDevice, MobileScope},
+    Uuid,
+};
 use bruhs_peel::{
     chat::{desktop_with_files, DesktopServices, FileStore},
     phone::{Command, Host, Lifetime, Status, Workspace},
@@ -15,6 +19,7 @@ use std::task::{Context, Poll};
 #[derive(Default)]
 struct Fixture {
     running: bool,
+    scratch: bool,
     remote: bool,
     lifetime: Lifetime,
     offer: Option<Command>,
@@ -22,6 +27,7 @@ struct Fixture {
 
 impl Host for Fixture {
     fn control(&mut self, command: Command, _: &mut Workspace<'_>) -> Status {
+        let phone = Uuid::from_u128(1);
         match command {
             Command::SetLifetime(value) => {
                 assert!(self.running && self.offer.is_none());
@@ -52,11 +58,34 @@ impl Host for Fixture {
                 assert!(self.running && self.offer.is_none());
                 self.offer = Some(command);
             }
+            Command::Scratch { device, enabled } => {
+                assert_eq!(device, phone);
+                assert!(self.running && self.scratch != enabled);
+                self.scratch = enabled;
+            }
             Command::Cancel => self.offer = None,
             Command::Refresh => {}
             _ => panic!("unexpected phone operation"),
         }
         Status {
+            scratch: Some(self.scratch.then_some(phone).into_iter().collect()),
+            devices: if self.running && !self.remote {
+                vec![MobileDevice {
+                    id: phone,
+                    name: "Test phone".into(),
+                    scopes: [
+                        MobileScope::Read,
+                        MobileScope::Prompt,
+                        MobileScope::LinkedDrafts,
+                    ]
+                    .into(),
+                    expires_at_ms: i64::MAX,
+                    last_seen_ms: None,
+                    revoked: false,
+                }]
+            } else {
+                vec![]
+            },
             available: true,
             lifetime: self.lifetime,
             remote: self.remote,
@@ -375,6 +404,38 @@ fn switch_modes(window: &NSWindow) {
     mode(window, false, false);
 }
 
+fn scratch_consent(window: &NSWindow) {
+    let review = || {
+        let list = control(window, "sharing-devices")
+            .downcast::<objc2_app_kit::NSTableView>()
+            .expect("paired devices");
+        assert_eq!(list.numberOfRows(), 1);
+        assert!(window.makeFirstResponder(Some(&list)));
+        list.selectRowIndexes_byExtendingSelection(
+            &objc2_foundation::NSIndexSet::indexSetWithIndex(0),
+            false,
+        );
+        enter(window);
+        focused(window, "sharing-keep");
+        let warning = control(window, "sharing-warning")
+            .downcast::<NSTextView>()
+            .expect("scratch warning");
+        assert!(warning.visibleRect().size.height >= 30.);
+        assert!(warning.string().to_string().contains("Test phone"));
+        reachable(window, "sharing-revoke");
+        reachable(window, "sharing-scratch")
+    };
+    assert_eq!(review(), "Allow scratch chats");
+    escape(window);
+    focused(window, "sharing-devices");
+    for action in ["Allow scratch chats", "Disable scratch chats"] {
+        assert_eq!(review(), action);
+        press(window, "sharing-scratch");
+        focused(window, "sharing-devices");
+    }
+    println!("AppKit scratch consent passed");
+}
+
 fn check() {
     let window = test_window();
     let editor = draft(&window);
@@ -388,6 +449,7 @@ fn check() {
     assert!(shortcut(&window, ",", 43, false));
     press(&window, "settings-sharing");
     press(&window, "sharing-start");
+    scratch_consent(&window);
     inactivity(&window, "30 days");
     diff_pairing(&window, "30 days");
     press(&window, "sharing-pair-prompts");

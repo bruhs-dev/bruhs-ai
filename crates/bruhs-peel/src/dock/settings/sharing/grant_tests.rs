@@ -464,3 +464,71 @@ fn compact_devices_show_terminal_access_and_retain_entry_points() {
         assert!(ui.input(terminal::BACK, Input::Activate));
     }
 }
+
+#[test]
+fn phone_scratch_consent_requires_a_selected_eligible_device_and_restores_focus() {
+    let eligible = |name: &str| MobileDevice {
+        id: Uuid::new_v4(),
+        name: name.into(),
+        scopes: [
+            MobileScope::Read,
+            MobileScope::Prompt,
+            MobileScope::LinkedDrafts,
+        ]
+        .into(),
+        expires_at_ms: i64::MAX,
+        last_seen_ms: None,
+        revoked: false,
+    };
+    let first = eligible("First");
+    let second = eligible("Second");
+    let (a, b) = (first.id, second.id);
+    let mut ui = page(Status {
+        devices: vec![
+            first,
+            second,
+            MobileDevice {
+                scopes: [MobileScope::Read, MobileScope::Prompt].into(),
+                ..eligible("Prompts only")
+            },
+        ],
+        scratch: Some(vec![b]),
+        ..running()
+    });
+    assert!(ui.input(DEVICES, Input::Open(1)));
+    assert_eq!(ui.take_focus(), Some(KEEP));
+    let Control::Document { text, .. } = &ui.node("sharing-warning").unwrap().control else {
+        panic!("missing access warning")
+    };
+    assert!(text.text().contains("First"));
+    assert!(text.text().contains("do not restrict agent access"));
+    for (width, height) in [(315., 480.), (650., 480.), (1180., 820.)] {
+        ui.resize(width, height);
+        let d = ui.dialog_bounds().unwrap();
+        for key in ["sharing-warning", "sharing-scratch", KEEP, "sharing-revoke"] {
+            let b = ui.node(key).unwrap().bounds;
+            assert!(b.width >= 110. && b.height >= 30., "{key} {b:?}");
+            assert!(b.x + b.width <= d.x + d.width && b.y + b.height <= d.y + d.height);
+        }
+    }
+    let stale = change(Change::Send(Command::Scratch {
+        device: a,
+        enabled: true,
+    }));
+    assert!(ui.dismiss_dialog());
+    assert!(ui.input(DEVICES, Input::Open(3)));
+    assert!(ui.node("sharing-scratch").is_none());
+    assert!(ui.input(KEEP, Input::Activate));
+    assert!(ui.input(DEVICES, Input::Open(2)));
+    ui.dispatch(stale);
+    assert!(ui.model().sent.is_empty());
+    assert_eq!(
+        ui.node("sharing-scratch").unwrap().control.name(),
+        "Disable scratch chats"
+    );
+    assert!(ui.input("sharing-scratch", Input::Activate));
+    assert_eq!(ui.take_focus(), Some(DEVICES));
+    assert!(
+        matches!(ui.model().sent.as_slice(), [Command::Scratch {device, enabled: false}] if *device == b)
+    );
+}

@@ -14,7 +14,7 @@ use std::{
 
 mod projection;
 mod projects;
-pub use projects::Projects;
+pub use projects::{Projects, ScratchJob, ScratchResult};
 
 /// A new pairing's inactivity window. Existing devices keep their own grants.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,6 +64,7 @@ pub enum Command {
     Copy,
     Cancel,
     Revoke(Uuid),
+    Scratch { device: Uuid, enabled: bool },
     Refresh,
 }
 
@@ -89,21 +90,41 @@ pub struct Status {
     pub running: bool,
     pub offering: bool,
     pub devices: Vec<MobileDevice>,
+    pub scratch: Option<Vec<Uuid>>,
     pub notice: Option<&'static str>,
 }
 
 pub struct Workspace<'a> {
     sidebar: &'a mut Sidebar,
     cx: &'a mut Context<Action>,
+    projects: Option<&'a Projects>,
+}
+
+#[derive(PartialEq, Eq)]
+pub enum ModelSource {
+    Thread(String),
+    Scratch(Uuid),
 }
 
 pub struct Choices {
-    thread: String,
+    source: ModelSource,
     path: String,
     catalog: WriterCatalog,
 }
 
 impl Workspace<'_> {
+    pub fn for_device<'a>(&'a mut self, projects: Option<&'a Projects>) -> Workspace<'a> {
+        Workspace {
+            sidebar: self.sidebar,
+            cx: self.cx,
+            projects,
+        }
+    }
+
+    pub fn supports_scratch(&self) -> bool {
+        self.sidebar.supports_scratch()
+    }
+
     pub fn read(&self, read: &MobileRead, scopes: &MobileScopes) -> Option<MobileReadReply> {
         if !scopes.contains(&MobileScope::Read) || !scopes.contains(&read.scope()) {
             return None;
@@ -120,14 +141,15 @@ impl Workspace<'_> {
                     MobileReadReply::Terminal(screen.map(|c| c.text))
                 })
             }
-            _ => self.sidebar.phone_read_scoped(read, scopes),
+            _ => self.sidebar.phone_read_for(read, scopes, self.projects),
         }
     }
 
     fn project(&self, id: &str) -> Option<&str> {
         let thread = self.sidebar.threads.get(id)?;
-        (self.sidebar.phone_visible(id) && self.sidebar.live.as_ref()?.phone_ready(thread))
-            .then(|| thread.reply.project_path())
+        (self.sidebar.phone_visible_for(id, self.projects)
+            && self.sidebar.live.as_ref()?.phone_ready(thread))
+        .then(|| thread.reply.project_path())
     }
 
     pub fn visible_project(&self, thread: &str) -> Option<&str> {
@@ -136,16 +158,29 @@ impl Workspace<'_> {
             .then(|| self.sidebar.threads[thread].reply.project_path())
     }
 
-    pub fn current_model_source(&self) -> Option<String> {
+    pub fn current_model_source(&self) -> Option<ModelSource> {
         let current = &self.sidebar.current;
-        self.project(current).map(|_| current.clone())
+        self.project(current)
+            .map(|_| ModelSource::Thread(current.clone()))
+    }
+
+    fn model_path(&self, source: &ModelSource) -> Option<&str> {
+        match source {
+            ModelSource::Thread(id) => self.project(id),
+            ModelSource::Scratch(id)
+                if self.supports_scratch() && self.projects?.scratch_offer() == Some(*id) =>
+            {
+                self.sidebar.live.as_ref()?.general_home.as_deref()
+            }
+            _ => None,
+        }
     }
 
     pub fn load_models(
         &self,
-        thread: String,
+        source: ModelSource,
     ) -> Option<impl FnOnce() -> std::io::Result<Choices> + Send + 'static> {
-        let path = self.project(&thread)?.to_owned();
+        let path = self.model_path(&source)?.to_owned();
         let load = self.sidebar.models.load.clone()?;
         let runtimes = self.sidebar.models.runtimes.clone();
         Some(move || {
@@ -158,7 +193,7 @@ impl Workspace<'_> {
                 )?;
             }
             Ok(Choices {
-                thread,
+                source,
                 path,
                 catalog,
             })
@@ -166,12 +201,12 @@ impl Workspace<'_> {
     }
 
     pub fn models(&self, choices: &Choices) -> Option<MobileReadReply> {
-        if self.project(&choices.thread)? != choices.path {
+        if self.model_path(&choices.source)? != choices.path {
             return None;
         }
-        self.sidebar
-            .phone_models(&choices.thread, &choices.catalog)
-            .map(MobileReadReply::Models)
+        Some(MobileReadReply::Models(
+            self.sidebar.phone_catalog(&choices.catalog),
+        ))
     }
 
     pub fn apply(
@@ -194,7 +229,8 @@ impl Workspace<'_> {
                 return Ok(Dispatch::Queued);
             }
             MobileAction::Prompt { thread_id, text } => {
-                self.sidebar.phone_prompt(thread_id, text, self.cx)
+                self.sidebar
+                    .phone_prompt_for(thread_id, text, self.cx, self.projects)
             }
             MobileAction::SetModel {
                 thread_id,
@@ -203,11 +239,17 @@ impl Workspace<'_> {
             } => {
                 let choices = choices
                     .filter(|c| {
-                        c.thread == *thread_id && self.project(thread_id) == Some(c.path.as_str())
+                        matches!(&c.source, ModelSource::Thread(id) if id == thread_id)
+                            && self.project(thread_id) == Some(c.path.as_str())
                     })
                     .ok_or("Reload the model list on your phone.")?;
-                self.sidebar
-                    .phone_set_model(thread_id, expected_model, model, &choices.catalog)
+                self.sidebar.phone_set_model_for(
+                    thread_id,
+                    expected_model,
+                    model,
+                    &choices.catalog,
+                    self.projects,
+                )
             }
             MobileAction::Permission { .. } | MobileAction::AnswerQuestion { .. } => {
                 self.sidebar.phone_decide(action, scopes, self.cx)
@@ -265,9 +307,14 @@ impl Sidebar {
             return;
         }
         let was_offering = self.dock.phone.offering;
-        self.dock.phone = service
-            .borrow_mut()
-            .control(command, &mut Workspace { sidebar: self, cx });
+        self.dock.phone = service.borrow_mut().control(
+            command,
+            &mut Workspace {
+                sidebar: self,
+                cx,
+                projects: None,
+            },
+        );
         if self.dock.phone.offering && !was_offering {
             self.set_pairing_qr(service.borrow().link());
         } else if was_offering && !self.dock.phone.offering {

@@ -22,6 +22,7 @@ pub(crate) mod branches;
 pub(crate) mod cleanup;
 pub(crate) mod saved;
 mod scratch;
+pub(crate) use scratch::scratch_folder;
 pub use scratch::ScratchHost;
 pub(crate) mod settings;
 pub(crate) mod strip;

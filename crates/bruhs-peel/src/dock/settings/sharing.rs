@@ -3,6 +3,7 @@ mod lifetime;
 mod mode;
 mod qr;
 mod review;
+mod scratch;
 use super::*;
 use crate::phone::{Command, Lifetime, Status};
 use bruhs_models::{
@@ -394,13 +395,20 @@ impl Page {
                     | Command::PairTerminal { .. } => false,
                     Command::Stop => status.running,
                     Command::Copy | Command::Cancel => status.running && status.offering,
+                    Command::Scratch { device, enabled } => {
+                        self.selected(status).is_some_and(|row| {
+                            row.id == device && scratch::enabled(status, row) == Some(!enabled)
+                        })
+                    }
                     Command::Revoke(id) => {
                         self.selected(status).is_some_and(|device| device.id == id)
                     }
                 };
                 if allowed {
                     self.pair = PairButtons::default();
-                    if !matches!(command, Command::Copy) {
+                    if matches!(command, Command::Scratch { .. }) {
+                        cx.focus(DEVICES);
+                    } else if !matches!(command, Command::Copy) {
                         cx.focus(LINK);
                     }
                     self.revoke = None;
@@ -521,6 +529,9 @@ impl Page {
             }));
         }
         if let Some(device) = self.selected(status) {
+            if let Some(enabled) = scratch::enabled(status, device) {
+                return scratch::panel(device, enabled, status.busy, width);
+            }
             content.push(
                 inbox::message(
                     "sharing-warning",
@@ -704,7 +715,11 @@ impl Page {
             let rows = Rows::new(active(status).map(|(id, device)| {
                 Item::new(id, device.name.as_str())
                     .detail(access(device))
-                    .trailing("Revoke…")
+                    .trailing(match scratch::enabled(status, device) {
+                        Some(true) => "Scratch on…",
+                        Some(false) => "Manage…",
+                        None => "Revoke…",
+                    })
             }))
             .expect("one row per device");
             if rows.items().is_empty() {
@@ -713,7 +728,7 @@ impl Page {
                 let count = u16::try_from(rows.items().len().min(DEVICE_ROWS)).unwrap_or(1);
                 let list = list_box(
                     DEVICES,
-                    "Paired devices, select to revoke access",
+                    "Paired devices, select to manage access",
                     rows,
                     |key| change(Change::Device(key)),
                 );

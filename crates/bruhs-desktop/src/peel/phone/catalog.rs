@@ -29,7 +29,7 @@ impl Models {
         runtime: &Handle,
         workspace: &Workspace<'_>,
         lease: MobileLease,
-        thread: String,
+        source: bruhs_peel::phone::ModelSource,
         respond: MobileResponder<MobileReadReply>,
     ) {
         if self.loading.is_some() || self.ready.is_some() {
@@ -37,7 +37,7 @@ impl Models {
             return;
         }
         let load = lease
-            .with_scope(MobileScope::Prompt, || workspace.load_models(thread))
+            .with_scope(MobileScope::Prompt, || workspace.load_models(source))
             .and_then(|load| load.ok_or_else(reload));
         match load {
             Ok(load) => {
@@ -64,7 +64,11 @@ impl Models {
         Poll::Ready(())
     }
 
-    pub(super) fn finish(&mut self, workspace: &Workspace<'_>) {
+    pub(super) fn finish(
+        &mut self,
+        workspace: &mut Workspace<'_>,
+        projects: &HashMap<Uuid, Projects>,
+    ) {
         let Some(Loaded {
             lease,
             respond,
@@ -79,7 +83,10 @@ impl Models {
         let result = lease
             .with_scope(MobileScope::Prompt, || {
                 let choices = choices.map_err(|_| MobileError::Unavailable)?;
-                let reply = workspace.models(&choices).ok_or_else(reload)?;
+                let reply = workspace
+                    .for_device(projects.get(&lease.id()))
+                    .models(&choices)
+                    .ok_or_else(reload)?;
                 self.offered.retain(|_, (at, _)| at.elapsed() < VALID);
                 self.offered.insert(lease.id(), (Instant::now(), choices));
                 Ok(reply)

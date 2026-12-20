@@ -245,3 +245,31 @@ fn settings_only_offer_global_models_on_unrestricted_hosts() {
         .model
         .is_none());
 }
+
+#[test]
+fn phone_scratch_uses_the_offered_destination_and_keeps_the_prompt_until_send() {
+    let mut ui = phone(vec![project(2, "New scratch chat", false, true)], None);
+    assert!(ui.input("new-thread", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("draft", Input::Edit("Inspect this".into())));
+    assert!(!ui.input("create-send", Input::Activate));
+    assert!(ui.input("choose-project", Input::Activate));
+    assert!(ui.node("no-project").is_none());
+    let Control::List { rows, .. } = &ui.node("sources").unwrap().control else {
+        panic!("missing scratch destination");
+    };
+    assert_eq!(&*rows.items()[0].label, "New scratch chat");
+    assert!(ui.input("sources", Input::Open(0)));
+    assert!(ui.input("model", Input::Activate));
+    finish(&mut ui);
+    assert!(ui.input("models", Input::Open(1)));
+    let draft = &ui.model().pages.draft;
+    let target = draft.target().unwrap();
+    assert_eq!(draft.text, "Inspect this");
+    assert_eq!(target.project_id, Some(Uuid::from_u128(2)));
+    assert_eq!(target.model.as_deref(), Some("gpt-5"));
+    assert!(target.repository.is_none() && target.pull_request.is_none());
+    assert!(ui.take_requests().is_empty());
+    assert!(ui.input("create-send", Input::Activate));
+    assert_eq!(ui.take_requests().len(), 1);
+}

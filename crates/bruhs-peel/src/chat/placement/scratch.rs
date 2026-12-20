@@ -21,6 +21,16 @@ pub trait ScratchHost: Send + Sync {
     }
 }
 
+pub(crate) fn scratch_folder(host: &dyn ScratchHost, id: &str) -> Result<String, String> {
+    let path = host.create(id)?;
+    if !host.managed(&path) || path.file_name().and_then(|n| n.to_str()) != Some(id) {
+        return Err("Unexpected scratch folder.".into());
+    }
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "Invalid scratch path.".into())
+}
+
 impl DesktopServices {
     /// Enable scratch chats when using the shared desktop workspace.
     #[must_use]
@@ -93,14 +103,7 @@ impl Sidebar {
         let key = self.threads[&self.current].key;
         live.places.creating_scratch = Some((id.clone(), key));
         if !cx.submit("new-scratch", move || {
-            let result = host.create(&id).and_then(|path| {
-                if !host.managed(&path) || path.file_name().and_then(|n| n.to_str()) != Some(&id) {
-                    return Err("Unexpected scratch folder.".into());
-                }
-                path.into_os_string()
-                    .into_string()
-                    .map_err(|_| "Invalid scratch path.".into())
-            });
+            let result = crate::chat::scratch_folder(host.as_ref(), &id);
             Action::Placement(Event::Scratch(id, result))
         }) {
             live.places.creating_scratch = None;

@@ -319,3 +319,288 @@ async fn peel_phone_projects_model_must_be_offered_and_destination_must_be_liste
     assert!(turns.is_empty());
     stop(&mut ui).await;
 }
+
+#[tokio::test]
+async fn peel_phone_scratch_requires_device_consent_and_keeps_the_desktop_draft_private() {
+    fn toggle(ui: &mut Session<impl App>, name: &str) {
+        let peel::Control::List { rows, .. } = &ui.node("sharing-devices").unwrap().control else {
+            panic!("missing paired devices")
+        };
+        let row = rows
+            .items()
+            .iter()
+            .find(|row| &*row.label == name)
+            .unwrap()
+            .id;
+        assert!(ui.input("sharing-devices", Input::Open(row)));
+        assert!(ui.input("sharing-scratch", Input::Activate));
+    }
+    async fn check_ownership(
+        ui: &mut Session<impl App>,
+        first: &HostClient<Pinned>,
+        second: &HostClient<Pinned>,
+        turns: &mut mpsc::UnboundedReceiver<chat::Request>,
+        id: String,
+        folders: &Path,
+    ) {
+        let rows = request(ui, first.thread_catalog()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].project, "Scratch");
+        assert!(request(ui, first.thread(&id, None))
+            .await
+            .unwrap()
+            .messages
+            .is_empty());
+        assert!(request(ui, second.thread_catalog())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(request(ui, second.thread(&id, None)).await.is_err());
+        assert!(request(ui, second.models(Some(&id), None)).await.is_err());
+        let denied = command(
+            second.session().await.unwrap().next_sequence,
+            MobileAction::Prompt {
+                thread_id: id.clone(),
+                text: "other device".into(),
+            },
+        );
+        assert!(matches!(
+            request(ui, second.command(&denied)).await.unwrap().outcome,
+            MobileCommandOutcome::Rejected { .. }
+        ));
+        assert!(turns.is_empty());
+        assert!(!request(ui, first.models(Some(&id), None))
+            .await
+            .unwrap()
+            .is_empty());
+        let send = command(
+            first.session().await.unwrap().next_sequence,
+            MobileAction::Prompt {
+                thread_id: id.clone(),
+                text: "inspect scratch".into(),
+            },
+        );
+        assert!(matches!(
+            request(ui, first.command(&send)).await.unwrap().outcome,
+            MobileCommandOutcome::Accepted { queued: false }
+        ));
+        let turn = turns.try_recv().unwrap();
+        assert_eq!(turn.thread_id, id);
+        assert_eq!(turn.project_path.as_deref(), folders.join(&id).to_str());
+        assert_eq!(turn.model, "codex/next");
+        assert!(!turn.project_scoped);
+        assert_eq!(turn.prompt, "inspect scratch");
+        assert!(
+            matches!(&ui.node("draft").unwrap().control,peel::Control::Editor{value,..} if value==DRAFT)
+        );
+        assert_eq!(ui.take_focus(), None);
+    }
+    async fn check_disabled(
+        ui: &mut Session<impl App>,
+        first: &HostClient<Pinned>,
+        destination: Uuid,
+        link: Uuid,
+        id: &str,
+        folders: &Path,
+    ) {
+        assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+        assert!(ui.input("settings-sharing", Input::Activate));
+        toggle(ui, "First");
+        assert!(request(ui, first.projects()).await.is_err());
+        assert!(request(ui, first.linked_draft(link)).await.is_err());
+        assert!(request(ui, first.thread_catalog())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(request(ui, first.thread(id, None)).await.is_err());
+        toggle(ui, "First");
+        assert_ne!(
+            request(ui, first.projects()).await.unwrap()[0].id,
+            destination
+        );
+        assert!(request(ui, first.thread(id, None)).await.is_err());
+        let stale = open(first.session().await.unwrap().next_sequence, destination);
+        assert!(matches!(
+            request(ui, first.command(&stale)).await.unwrap().outcome,
+            MobileCommandOutcome::Rejected { .. }
+        ));
+        assert_eq!(folders.read_dir().unwrap().count(), 1);
+        assert!(ui.dismiss_dialog());
+    }
+    async fn check_failed_folder(
+        ui: &mut Session<impl App>,
+        phone: &HostClient<Pinned>,
+        folders: &Path,
+    ) {
+        let destination = request(ui, phone.projects()).await.unwrap()[0].id;
+        let create = open(phone.session().await.unwrap().next_sequence, destination);
+        let marker = folders.join("unavailable");
+        std::fs::write(&marker, []).unwrap();
+        let receipt = request(ui, phone.command(&create)).await.unwrap();
+        assert!(matches!(
+            receipt.outcome,
+            MobileCommandOutcome::Accepted { .. }
+        ));
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                match request(ui, phone.linked_draft(create.id))
+                    .await
+                    .unwrap()
+                    .state
+                {
+                    MobileLinkStatus::Preparing => {
+                        tokio::time::sleep(Duration::from_millis(5)).await
+                    }
+                    MobileLinkStatus::Failed { message } => {
+                        assert_eq!(message, "Could not create the scratch folder.");
+                        break;
+                    }
+                    _ => panic!("failed creation exposed a thread"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(request(ui, phone.thread_catalog())
+            .await
+            .unwrap()
+            .is_empty());
+    }
+    fn start(
+        root: &Path,
+        folders: &Path,
+        store: std::path::PathBuf,
+    ) -> (Session<impl App>, mpsc::UnboundedReceiver<chat::Request>) {
+        struct Folders(std::path::PathBuf);
+        impl chat::ScratchHost for Folders {
+            fn managed(&self, path: &Path) -> bool {
+                path.parent() == Some(&self.0)
+            }
+            fn create(&self, id: &str) -> Result<std::path::PathBuf, String> {
+                if self.0.join("unavailable").exists() {
+                    return Err(self.0.display().to_string());
+                }
+                let path = self.0.join(id);
+                std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+                Ok(path)
+            }
+        }
+        let (tx, turns) = mpsc::unbounded_channel();
+        let app = chat::desktop_with_files(
+            Some(root),
+            None,
+            "codex/test".into(),
+            models,
+            None,
+            local_services()
+                .with_live_store(store)
+                .with_scratch(Folders(folders.to_owned())),
+            move |turn| {
+                tx.send(turn).unwrap();
+                Box::new(Reply(true))
+            },
+        )
+        .unwrap();
+        (Session::new(app, 1180., 820.), turns)
+    }
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let folders = root.join(PRIVATE_PARENT);
+    let store = root.join("desktop-state.json");
+    let (mut ui, mut turns) = start(&root, &folders, store);
+    assert!(ui.input("draft", Input::Edit(DRAFT.into())));
+    assert!(ui.shortcut(Shortcut::character(',', false, false), Some("draft")));
+    assert!(ui.input("settings-sharing", Input::Activate));
+    assert!(ui.input("sharing-start", Input::Activate));
+    let first = pair(&mut ui, "First", true).await;
+    assert!(request(&mut ui, first.projects()).await.is_err());
+    assert!(ui.input("sharing-devices", Input::Open(1)));
+    assert!(
+        ui.input("sharing-scratch", Input::Activate),
+        "missing per-device scratch consent"
+    );
+    let second = pair(&mut ui, "Second", true).await;
+    assert!(request(&mut ui, second.projects()).await.is_err());
+    toggle(&mut ui, "Second");
+    let offered = request(&mut ui, first.projects()).await.unwrap();
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].name, "New scratch chat");
+    assert!(offered[0].existing_only && !offered[0].current);
+    let destination = offered[0].id;
+    assert_ne!(
+        request(&mut ui, second.projects()).await.unwrap()[0].id,
+        destination
+    );
+    assert!(request(&mut ui, second.models(None, Some(destination)))
+        .await
+        .is_err());
+    let other = open(second.session().await.unwrap().next_sequence, destination);
+    assert!(matches!(
+        request(&mut ui, second.command(&other))
+            .await
+            .unwrap()
+            .outcome,
+        MobileCommandOutcome::Rejected { .. }
+    ));
+    assert!(!folders.exists());
+    assert!(ui.dismiss_dialog());
+    let _ = ui.take_focus();
+    let models = request(&mut ui, first.models(None, Some(destination)))
+        .await
+        .unwrap();
+    assert!(models.iter().any(|m| m.id == "codex/next"));
+    let mut create = open(first.session().await.unwrap().next_sequence, destination);
+    let MobileAction::OpenLinkedDraft { target } = &mut create.action else {
+        unreachable!()
+    };
+    target.provider = Some("codex".into());
+    target.model = Some("codex/next".into());
+    let receipt = request(&mut ui, first.command(&create)).await.unwrap();
+    assert!(matches!(
+        receipt.outcome,
+        MobileCommandOutcome::Accepted { .. }
+    ));
+    assert_eq!(
+        request(&mut ui, first.command(&create)).await.unwrap(),
+        receipt
+    );
+    let id = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match request(&mut ui, first.linked_draft(create.id))
+                .await
+                .unwrap()
+                .state
+            {
+                MobileLinkStatus::Preparing => tokio::time::sleep(Duration::from_millis(5)).await,
+                MobileLinkStatus::Ready { thread_id, .. } => break thread_id,
+                _ => panic!("scratch creation failed"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(turns.is_empty());
+    assert_eq!(folders.read_dir().unwrap().count(), 1);
+    Box::pin(check_ownership(
+        &mut ui,
+        &first,
+        &second,
+        &mut turns,
+        id.clone(),
+        &folders,
+    ))
+    .await;
+    Box::pin(check_disabled(
+        &mut ui,
+        &first,
+        destination,
+        create.id,
+        &id,
+        &folders,
+    ))
+    .await;
+    Box::pin(check_failed_folder(&mut ui, &first, &folders)).await;
+    assert!(turns.is_empty());
+    stop(&mut ui).await;
+}

@@ -39,11 +39,11 @@ pub(crate) mod languages;
 pub(crate) mod mentions;
 mod phone_prompt;
 pub(crate) mod placement;
-pub(crate) use placement::Place;
 pub use placement::{
     cleanup::{Outcome as CleanupOutcome, Request as CleanupRequest},
     CreatedWorktree, GitHost, GitSummary, ScratchHost, WorktreeHost, WorktreeRequest,
 };
+pub(crate) use placement::{scratch_folder, Place};
 mod queued;
 mod quota;
 pub(crate) use quota::Event as QuotaEvent;

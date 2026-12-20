@@ -9,13 +9,24 @@ const UNAVAILABLE: &str = "This thread is unavailable. Check the project on your
 const INVALID: &str = "Send a plain message of up to 32 KiB without desktop commands.";
 
 impl Sidebar {
+    #[cfg(test)]
     pub(crate) fn phone_prompt(
         &mut self,
         id: &str,
         text: &str,
         cx: &mut Context<Action>,
     ) -> Outcome {
-        if !self.phone_visible(id) {
+        self.phone_prompt_for(id, text, cx, None)
+    }
+
+    pub(crate) fn phone_prompt_for(
+        &mut self,
+        id: &str,
+        text: &str,
+        cx: &mut Context<Action>,
+        projects: Option<&crate::phone::Projects>,
+    ) -> Outcome {
+        if !self.phone_visible_for(id, projects) {
             return Err(UNAVAILABLE);
         }
         if !valid_mobile_prompt(text)

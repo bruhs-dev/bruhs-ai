@@ -30,6 +30,11 @@ fn offered(catalog: &WriterCatalog) -> impl Iterator<Item = (&WriterCliModel, Mo
 }
 
 impl Sidebar {
+    pub(crate) fn phone_catalog(&self, catalog: &WriterCatalog) -> Vec<ModelChoice> {
+        offered(catalog).map(|(_, choice)| choice).collect()
+    }
+
+    #[cfg(test)]
     pub(crate) fn phone_models(
         &self,
         id: &str,
@@ -38,7 +43,7 @@ impl Sidebar {
         if !self.phone_visible(id) {
             return None;
         }
-        Some(offered(catalog).map(|(_, choice)| choice).collect())
+        Some(self.phone_catalog(catalog))
     }
 
     pub(crate) fn phone_selection(
@@ -55,6 +60,7 @@ impl Sidebar {
         Some(selection)
     }
 
+    #[cfg(test)]
     pub(crate) fn phone_set_model(
         &mut self,
         id: &str,
@@ -62,8 +68,19 @@ impl Sidebar {
         model: &str,
         catalog: &WriterCatalog,
     ) -> Outcome {
+        self.phone_set_model_for(id, expected, model, catalog, None)
+    }
+
+    pub(crate) fn phone_set_model_for(
+        &mut self,
+        id: &str,
+        expected: &str,
+        model: &str,
+        catalog: &WriterCatalog,
+        projects: Option<&crate::phone::Projects>,
+    ) -> Outcome {
         const CHANGED: &str = "Refresh this thread before choosing a model.";
-        if !self.phone_visible(id) {
+        if !self.phone_visible_for(id, projects) {
             return Err(CHANGED);
         }
         if self.current == id && self.models.is_open() {

@@ -104,19 +104,35 @@ impl Visible<'_> {
 
 impl Sidebar {
     pub(crate) fn phone_visible(&self, id: &str) -> bool {
-        self.phone_thread(id).is_some()
+        self.phone_visible_for(id, None)
     }
 
-    fn phone_thread<'a>(&'a self, id: &'a str) -> Option<Visible<'a>> {
+    pub(crate) fn phone_visible_for(&self, id: &str, projects: Option<&super::Projects>) -> bool {
+        self.phone_thread(id, projects).is_some()
+    }
+
+    fn phone_thread<'a>(
+        &'a self,
+        id: &'a str,
+        projects: Option<&super::Projects>,
+    ) -> Option<Visible<'a>> {
         let live = self.live.as_ref()?;
         let thread = self.threads.get(id)?;
-        let project = self.projects.get(thread.project?)?;
+        let project = if let Some(index) = thread.project {
+            let project = self.projects.get(index)?;
+            if project.name.trim().is_empty() || project.path != thread.reply.project_path() {
+                return None;
+            }
+            project.name.as_str()
+        } else if projects?.owns(id, thread) {
+            "Scratch"
+        } else {
+            return None;
+        };
         let (imported, queued) = live.phone_state(thread.key);
         if imported
             || Uuid::parse_str(id).is_err()
-            || project.name.trim().is_empty()
-            || !std::path::Path::new(&project.path).is_absolute()
-            || project.path != thread.reply.project_path()
+            || !std::path::Path::new(thread.reply.project_path()).is_absolute()
             || live.missing_project(thread)
             || !thread.reply.phone_eligible()
         {
@@ -125,7 +141,7 @@ impl Sidebar {
         Some(Visible {
             id,
             thread,
-            project: &project.name,
+            project,
             live,
             queued,
         })
@@ -136,10 +152,20 @@ impl Sidebar {
         self.phone_read_scoped(read, &MobileScopes::default())
     }
 
+    #[cfg(test)]
     pub(crate) fn phone_read_scoped(
         &self,
         read: &MobileRead,
         scopes: &MobileScopes,
+    ) -> Option<MobileReadReply> {
+        self.phone_read_for(read, scopes, None)
+    }
+
+    pub(crate) fn phone_read_for(
+        &self,
+        read: &MobileRead,
+        scopes: &MobileScopes,
+        projects: Option<&super::Projects>,
     ) -> Option<MobileReadReply> {
         match read {
             MobileRead::Threads { offset } => {
@@ -149,7 +175,7 @@ impl Sidebar {
                 for visible in self
                     .ids
                     .iter()
-                    .filter_map(|id| self.phone_thread(id))
+                    .filter_map(|id| self.phone_thread(id, projects))
                     .skip(*offset)
                 {
                     let row = visible.summary();
@@ -168,9 +194,9 @@ impl Sidebar {
                     next_offset,
                 }))
             }
-            MobileRead::Thread { thread_id, before } => {
-                self.phone_thread(thread_id)?.snapshot(*before, scopes)
-            }
+            MobileRead::Thread { thread_id, before } => self
+                .phone_thread(thread_id, projects)?
+                .snapshot(*before, scopes),
             MobileRead::Message {
                 thread_id,
                 index,
@@ -178,7 +204,7 @@ impl Sidebar {
                 offset,
                 revision,
             } => {
-                let history = &self.phone_thread(thread_id)?.thread.reply;
+                let history = &self.phone_thread(thread_id, projects)?.thread.reply;
                 history
                     .phone_text(*index, reference, *offset, revision.as_deref())
                     .map(MobileReadReply::Text)
