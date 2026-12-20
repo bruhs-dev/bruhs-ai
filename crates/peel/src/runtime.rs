@@ -200,6 +200,11 @@ pub trait App: 'static {
     fn drop_files(&self, _zone: Key, _paths: Vec<std::path::PathBuf>) -> Option<Self::Action> {
         None
     }
+    /// Build a noninteractive preview after a row's hover delay, on hosts
+    /// that support it. Returning None suppresses it for this row.
+    fn row_tooltip(&self, _list: Key, _id: u64) -> Option<crate::RowTooltip> {
+        None
+    }
     /// Decide whether row `id` of a [`crate::View::movable_rows`] list may be
     /// dropped at `spot`, and what the drop does. None refuses the spot, so
     /// the host shows no mark there and a release does nothing.

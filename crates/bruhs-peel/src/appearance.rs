@@ -260,12 +260,16 @@ pub(crate) fn modal_ring(fill: Rgb) -> Rgb {
 }
 
 pub(crate) fn card_ring(fill: Rgb) -> Rgb {
+    surface_ring(fill, 10)
+}
+
+pub(crate) fn surface_ring(fill: Rgb, percent: u8) -> Rgb {
     let ink = ring_ink().unwrap_or(if theme().dark {
         Rgb(255, 255, 255)
     } else {
         Rgb(0, 0, 0)
     });
-    overlay(fill, ink, 10)
+    overlay(fill, ink, percent)
 }
 
 pub(crate) fn shelf_rule() -> Rgb {

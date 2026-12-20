@@ -121,6 +121,7 @@ struct Project {
 
 #[derive(Deserialize)]
 struct SavedOrigin {
+    handoff: Option<Box<str>>,
     side_chat: Option<String>,
 }
 
@@ -250,6 +251,7 @@ impl StoredMessage {
 
 #[derive(Default)]
 pub(super) struct History {
+    pub(super) handoff: Option<Box<str>>,
     changes: OnceCell<Vec<changes::Change>>,
     actions: OnceCell<changes::Links>,
     closing_links: std::cell::Cell<Option<changes::Links>>,
@@ -398,18 +400,23 @@ impl History {
         }
     }
 
+    pub(super) fn has_messages(&self) -> bool {
+        !self.messages.is_empty()
+    }
+
     pub(super) fn answer_model<'a>(&'a self, fallback: &'a str) -> Option<&'a str> {
         if self.messages.is_empty() {
             return None;
         }
-        Some(
-            self.messages
-                .iter()
-                .rev()
-                .filter(|m| Role::parse_lossy(&m.role) == Role::Assistant)
-                .find_map(|m| m.model.as_deref())
-                .unwrap_or(fallback),
-        )
+        Some(self.answer_models().next().unwrap_or(fallback))
+    }
+
+    pub(super) fn answer_models(&self) -> impl Iterator<Item = &str> {
+        self.messages
+            .iter()
+            .rev()
+            .filter(|m| Role::parse_lossy(&m.role) == Role::Assistant)
+            .filter_map(|m| m.model.as_deref())
     }
 
     pub(super) fn thread_lines(&self) -> Vec<bruhs_models::thread_link::ThreadLine<'_>> {
@@ -887,15 +894,18 @@ pub(super) fn decode_selecting(
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| sidebar.models.initial.id.clone());
         let model = super::model_picker::Selection::restored(id, &saved.model_options);
-        let parent = thread_origins
+        let (handoff, side_chat) = thread_origins
             .remove(&saved.id)
-            .and_then(|origin| origin.side_chat)
+            .map(|origin| (origin.handoff, origin.side_chat))
+            .unwrap_or_default();
+        let parent = side_chat
             .or(saved.side_chat_parent)
             .filter(|id| id != &saved.id && sidebar.threads.contains_key(id));
         let thread = sidebar
             .threads
             .get_mut(&saved.id)
             .expect("validated thread");
+        thread.reply.handoff = handoff;
         thread.draft = saved.peel_draft;
         thread.model = model;
         sidebar.layout.link(thread, parent);

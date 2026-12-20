@@ -61,6 +61,14 @@ impl App for Sidebar {
         self.title_double_clicked(label)
     }
 
+    fn row_tooltip(&self, list: Key, id: u64) -> Option<peel::RowTooltip> {
+        if list != "threads" {
+            return None;
+        }
+        let _appearance = self.appearance.enter();
+        self.thread_tooltip(id)
+    }
+
     fn move_row(&self, list: Key, id: u64, spot: RowSpot) -> Option<RowMove<Action>> {
         (list == "threads").then(|| self.thread_move(id, spot))?
     }

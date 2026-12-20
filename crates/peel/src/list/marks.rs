@@ -14,6 +14,8 @@ pub struct FooterTag {
     pub ink: Option<crate::Rgb>,
     /// The widest the tag may grow, in points.
     pub max: u16,
+    /// Text after the tag, measured independently of the tag's width cap.
+    pub suffix: Option<Arc<str>>,
 }
 
 impl Item {
@@ -21,15 +23,58 @@ impl Item {
     /// footer, such as the role a thread works in, in `ink` when set. AppKit
     /// caps it at `max` points and truncates the leading text first. Other
     /// hosts read it after the leading text. It shows only with a footer.
-    pub fn footer_tag(
+    pub fn footer_tag(self, text: impl Into<Arc<str>>, ink: Option<crate::Rgb>, max: u16) -> Self {
+        self.footer_tag_with_suffix(text, ink, max, None)
+    }
+
+    /// Keep a short identifier visible after a truncated tag. The suffix
+    /// uses the footer's normal ink and takes precedence over the tag and
+    /// leading text when space is tight. An empty tag leaves just the suffix.
+    pub fn footer_tag_with_suffix(
         mut self,
         text: impl Into<Arc<str>>,
         ink: Option<crate::Rgb>,
         max: u16,
+        suffix: Option<Arc<str>>,
     ) -> Self {
         let text = text.into();
-        self.footer_tag = (!text.is_empty()).then(|| Arc::new(FooterTag { text, ink, max }));
+        let suffix = suffix.filter(|s| !s.is_empty());
+        self.footer_tag = (!text.is_empty() || suffix.is_some()).then(|| {
+            Arc::new(FooterTag {
+                text,
+                ink,
+                max,
+                suffix,
+            })
+        });
         self
+    }
+
+    pub fn secondary_text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        let Some(footer) = self.footer.as_deref() else {
+            return self.detail_text();
+        };
+        let alt = self.footer_icon.map_or("", |icon| icon.alt);
+        let detail = self.detail_text();
+        let lead = self.footer_lead.as_deref().unwrap_or("");
+        let (tag, suffix) = self.footer_tag.as_deref().map_or(("", ""), |tag| {
+            (tag.text.as_ref(), tag.suffix.as_deref().unwrap_or(""))
+        });
+        Some(
+            [
+                detail.as_deref().unwrap_or(""),
+                lead,
+                tag,
+                suffix,
+                alt,
+                footer,
+            ]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+            .into(),
+        )
     }
 
     /// Show a small status dot in `color` where the trailing note sits, such

@@ -1,5 +1,6 @@
 use super::*;
 
+mod hover;
 pub(crate) mod moves;
 mod title;
 
@@ -412,19 +413,14 @@ impl Sidebar {
             let live = self.live.as_ref();
             let role = live.filter(|live| live.has_role(t.key));
             let grouped = matches!(entry, folds::Entry::Grouped(_));
-            let model = if grouped {
-                self.folders
-                    .two_lines
-                    .then(|| t.reply.answer_model(&t.model.id).unwrap_or(&t.model.id))
+            let show_model = if grouped {
+                self.folders.two_lines
             } else {
-                open.then(|| {
-                    t.reply
-                        .answer_model(&t.model.id)
-                        .or_else(|| t.reply.branch().map(|_| t.model.id.as_str()))
-                })
-                .flatten()
-                .or_else(|| role.map(|_| t.reply.answer_model(&t.model.id).unwrap_or(&t.model.id)))
+                role.is_some()
+                    || t.reply.handoff.is_some()
+                    || (open && (t.reply.branch().is_some() || t.reply.has_messages()))
             };
+            let model = show_model.then(|| hover::model(t));
             let footer = model.map(|id| {
                 let label = bruhs_models::agent::model_label(id);
                 let compact = label.strip_prefix("Claude ").unwrap_or(&label).to_owned();
@@ -477,24 +473,22 @@ impl Sidebar {
             } else {
                 None
             };
-            let tag = number.map(|n| match role {
-                Some(name) => format!("{name}  #{n}"),
-                None => format!("#{n}"),
-            });
             match footer {
                 Some((text, mark)) => item
                     .footer(text, Some(mark))
                     .footer_lead(t.reply.branch().unwrap_or_default())
-                    .footer_tag(
-                        tag.as_deref().or(role).unwrap_or_default(),
+                    .footer_tag_with_suffix(
+                        role.unwrap_or_default(),
                         Some(role_ink),
                         ROLE_MAX,
+                        number.map(|n| format!("#{n}").into()),
                     )
                     .footer_max(MODEL_LINE_MAX),
                 None => item,
             }
         }))
         .expect("each thread belongs to exactly one shelf")
+        .with_hover_delay(std::time::Duration::from_millis(450))
         .with_actions(appearance::thread_actions())
         .with_danger(appearance::danger_menu(), DANGER)
         .with_disclosure_style(folds::style());
@@ -530,7 +524,7 @@ impl Sidebar {
             .live
             .as_ref()
             .is_some_and(|live| live.waiting(t.key) || live.working(t.key));
-        idle && (t.reply.branch().is_some() || t.reply.answer_model("").is_some())
+        idle && (t.reply.branch().is_some() || t.reply.has_messages())
             && self.groups.active.iter().any(|active| active == id)
     }
 

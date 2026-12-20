@@ -8,6 +8,15 @@ define_class!(
     #[ivars=RefCell<Vec<crate::Background>>]
     struct Cell;
     impl Cell {
+        #[unsafe(method_id(hitTest:))]
+        fn hit(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            if self.identifier().as_deref() == Some(objc2_foundation::ns_string!("PeelTooltip")) {
+                None
+            } else {
+                // SAFETY: Standard cells keep NSView hit testing in the original coordinate space.
+                unsafe { msg_send![super(self), hitTest: point] }
+            }
+        }
         #[unsafe(method(drawRect:))]
         fn paint(&self,_dirty:NSRect){
             paint_fills(&self.ivars().borrow(),Some(self.bounds().size.height));
@@ -74,16 +83,53 @@ pub(super) fn render(
             None => (0., width - super::rows::SCROLLER_INSET),
         }
     };
+    let bounds = crate::Rect {
+        x: left + inset,
+        width: (span - inset).max(0.),
+        height,
+        ..Default::default()
+    };
+    populate(cell, layout, bounds, theme, old)
+}
+
+pub(super) fn tooltip(
+    mtm: MainThreadMarker,
+    tip: crate::RowTooltip,
+    frame: NSRect,
+    theme: Theme,
+) -> Option<Retained<NSView>> {
+    // SAFETY: Cell has initialized ivars and inherits NSView's designated initializer.
+    let cell: Retained<Cell> = unsafe {
+        msg_send![super(Cell::alloc(mtm).set_ivars(RefCell::default())), initWithFrame:frame]
+    };
+    cell.setIdentifier(Some(objc2_foundation::ns_string!("PeelTooltip")));
+    cell.setAccessibilityIdentifier(Some(objc2_foundation::ns_string!("peel-row-tooltip")));
+    cell.setAccessibilityElement(true);
+    cell.setAccessibilityLabel(Some(&NSString::from_str(&tip.label)));
+    // SAFETY: This process-lifetime role is defined by AppKit.
+    cell.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+    let bounds = crate::Rect {
+        width: frame.size.width,
+        height: frame.size.height,
+        ..Default::default()
+    };
+    populate(cell, tip.content, bounds, theme, std::iter::empty())
+}
+
+fn populate(
+    cell: Retained<Cell>,
+    layout: crate::View<()>,
+    bounds: crate::Rect,
+    theme: Theme,
+    mut old: impl Iterator<Item = Retained<NSView>>,
+) -> Option<Retained<NSView>> {
+    let mtm = cell.mtm();
+    let height = bounds.height;
     let mut fills = cell.ivars().borrow_mut();
     fills.clear();
     let mut supported = true;
     layout.place(
-        crate::Rect {
-            x: left + inset,
-            width: (span - inset).max(0.),
-            height,
-            ..Default::default()
-        },
+        bounds,
         &mut fills,
         None,
         Default::default(),

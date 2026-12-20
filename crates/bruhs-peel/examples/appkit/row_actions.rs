@@ -309,7 +309,7 @@ pub fn run() -> std::io::Result<()> {
         "idle_settle_days": 0,
         "sidebar_settled_open": true,
         "threads": [
-            {"id":"a","title":"Asked","project_name":"","model_id":"claude-sonnet-4-6","updated_at_ms":4102444800000_u64,"branch":"peel/sidebar","messages":[
+            {"id":"a","title":"Audit keyboard navigation for the sidebar","project_name":"","model_id":"claude-sonnet-4-6","updated_at_ms":4102444800000_u64,"branch":"peel/sidebar","messages":[
                 {"role":"user","content":"Hi"},
                 {"role":"assistant","content":"Hello","model":"claude-sonnet-4-6"}
             ]},
@@ -332,13 +332,33 @@ fn quick_actions() {
     let table = super::mac::control(&window, "threads")
         .downcast::<NSTableView>()
         .expect("thread list");
-    let asked = row_titled(&table, "Asked");
+    let asked = row_titled(&table, "Audit keyboard navigation for the sidebar");
     assert!(!revealed(&table, asked), "actions stay hidden until hover");
     hover(&window, &table, asked);
     let snooze = button(&table, asked, "snooze").expect("hover reveals Snooze");
     let settle = button(&table, asked, "settle").expect("hover reveals Settle");
-    assert_eq!(label(&snooze), "Snooze Asked");
-    assert_eq!(label(&settle), "Settle Asked");
+    assert_eq!(
+        label(&snooze),
+        "Snooze Audit keyboard navigation for the sidebar"
+    );
+    assert_eq!(
+        label(&settle),
+        "Settle Audit keyboard navigation for the sidebar"
+    );
+    let card = table
+        .viewAtColumn_row_makeIfNecessary(0, asked, true)
+        .expect("conversation card");
+    let title = card
+        .subviews()
+        .objectAtIndex(0)
+        .downcast::<NSTextField>()
+        .expect("thread title");
+    let title_rect = title.convertRect_toView(title.bounds(), None);
+    let snooze_rect = snooze.convertRect_toView(snooze.bounds(), None);
+    assert!(
+        title_rect.origin.x + title_rect.size.width <= snooze_rect.origin.x,
+        "hovered title overlaps the quick actions: {title_rect:?}, {snooze_rect:?}"
+    );
     assert!(!lit(&snooze) && !lit(&settle));
     assert!(
         menu_button(&table, asked).is_none(),
@@ -453,7 +473,7 @@ fn quick_actions() {
     let settle = button(&table, asked, "settle").expect("hover reveals Settle again");
     // SAFETY: As above, for the Settle button.
     unsafe { settle.performClick(None) };
-    let asked = row_titled(&table, "Asked");
+    let asked = row_titled(&table, "Audit keyboard navigation for the sidebar");
     let event = super::mac::secondary_click(&window, &table, asked);
     let menu = table.menuForEvent(&event).expect("settled thread menu");
     assert!(

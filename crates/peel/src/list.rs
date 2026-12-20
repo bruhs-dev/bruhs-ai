@@ -14,6 +14,7 @@ mod search_tests;
 #[cfg(test)]
 mod tests;
 mod tooltips;
+pub use tooltips::RowTooltip;
 
 pub use heights::Heights;
 use marks::Danger;
@@ -253,24 +254,6 @@ impl Item {
         self
     }
 
-    pub fn secondary_text(&self) -> Option<std::borrow::Cow<'_, str>> {
-        let Some(footer) = self.footer.as_deref() else {
-            return self.detail_text();
-        };
-        let alt = self.footer_icon.map_or("", |icon| icon.alt);
-        let detail = self.detail_text();
-        let lead = self.footer_lead.as_deref().unwrap_or("");
-        let tag = self.footer_tag.as_ref().map_or("", |tag| &*tag.text);
-        Some(
-            [detail.as_deref().unwrap_or(""), lead, tag, alt, footer]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(", ")
-                .into(),
-        )
-    }
-
     pub(crate) fn detail_text(&self) -> Option<std::borrow::Cow<'_, str>> {
         let detail = self.detail.as_deref()?;
         let prefix = self.detail_icon.map_or("", |i| i.alt);
@@ -424,6 +407,7 @@ struct Data {
     checkable: bool,
     disclosures: bool,
     tooltips: bool,
+    hover_delay: Option<std::time::Duration>,
 }
 
 /// How hosts with styled rows draw section headers made by
@@ -600,6 +584,7 @@ impl Rows {
                 checkable,
                 disclosures,
                 tooltips: false,
+                hover_delay: None,
             }),
             cells: None,
             check_style: None,

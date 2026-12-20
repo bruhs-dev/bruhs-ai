@@ -133,3 +133,104 @@ fn sidebar_folders_copy_keeps_the_source_and_other_shelves_intact() {
     data["labs_sidebar"]["collapsed"] = json!(["/beta"]);
     assert_eq!(read(&copy), data);
 }
+
+#[test]
+fn sidebar_folders_reserve_the_review_number_outside_the_role_width_limit() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut data = workspace();
+    let role = "Release readiness coordinator";
+    data["roles"] = json!({"roles":[{"id":"writer","name":role,"instructions":"Write plainly."}]});
+    data["threads"][0]["role"] = json!("writer");
+    data["known_thread_pulls"] = json!({"alpha":{"project":"/alpha","branch":"main","number":12345,"state":"draft","handled":false}});
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let ui = window(dir.path(), &path).unwrap();
+    let rows = &ui.model().rows;
+    let card = &rows.items()[rows.position(key(&ui, "alpha")).unwrap()];
+    let tag = card.footer_tag.as_ref().expect("the assigned role");
+    assert_eq!(tag.max, 96);
+    assert_eq!(
+        tag.text.as_ref(),
+        role,
+        "a role clipped to 96 points must not consume the review number"
+    );
+    let text = card.secondary_text().unwrap();
+    assert!(text.contains(&format!("main, {role}, #12345, ")), "{text}");
+    assert_eq!(text.matches("#12345").count(), 1);
+}
+
+#[test]
+fn sidebar_folders_hover_tracks_handoffs_and_distinct_models_without_message_text() {
+    use peel::App;
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut data = workspace();
+    data["thread_origins"] = json!({"alpha":{"handoff":"beta"},"delta":{"handoff":"removed"}});
+    data["threads"][1]["model_id"] = json!("claude-sonnet-4-6");
+    let mut messages: Vec<_> = (0..12).map(|i|
+        json!({"role":"assistant","content":"Private response","model":format!("sample-{i}")})
+    ).collect();
+    messages.push(json!({"role":"assistant","content":"Private response","model":"sample-10"}));
+    messages.push(json!({"role":"user","content":"Private request","model":"unrelated"}));
+    data["threads"][0]["messages"] = json!(messages);
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut ui = window(dir.path(), &path).unwrap();
+    let alpha = key(&ui, "alpha");
+    let model = ui.model();
+    assert_eq!(
+        model.rows.hover_delay(),
+        Some(std::time::Duration::from_millis(450))
+    );
+    let tip = model.row_tooltip("threads", alpha).unwrap();
+    assert_eq!(tip.width, 284);
+    let lines: Vec<_> = tip.label.lines().collect();
+    assert_eq!(
+        &lines[..6],
+        &[
+            "Chat alpha",
+            "Alpha nickname",
+            "This computer",
+            "main",
+            "sample-10",
+            "Handoff parent model: Claude Sonnet 4.6"
+        ]
+    );
+    assert_eq!(lines.len(), 14);
+    assert_eq!(lines[6], "Earlier model: sample-11");
+    assert_eq!(lines[7], "Earlier model: sample-9");
+    assert_eq!(lines[13], "Earlier model: sample-3");
+    assert!(!tip.label.contains("Private"));
+    assert!(model
+        .row_tooltip("threads", key(&ui, "delta"))
+        .unwrap()
+        .label
+        .ends_with("Handoff thread"));
+    assert!(model.row_tooltip("unrelated", alpha).is_none());
+    assert!(model
+        .row_tooltip("threads", model.rows.items()[0].id)
+        .is_none());
+    assert!(ui.input("filter", Input::Edit("Chat beta".into())));
+    assert!(ui.model().row_tooltip("threads", alpha).is_none());
+}
+
+#[test]
+fn inactive_handoffs_keep_the_recorded_model_in_the_standard_sidebar() {
+    let dir = bruhs_os::temp::tempdir().unwrap();
+    let path = dir.path().join("desktop-state.json");
+    let mut data = workspace();
+    data["labs_sidebar"]["enabled"] = json!(false);
+    data["thread_origins"] = json!({"alpha":{"handoff":"beta"}});
+    data["threads"][0]["messages"] =
+        json!([{"role":"assistant","content":"answer","model":"claude-sonnet-4-6"}]);
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let ui = window(dir.path(), &path).unwrap();
+    let rows = &ui.model().rows;
+    let card = |id: &str| &rows.items()[rows.position(key(&ui, id)).unwrap()];
+    assert_eq!(ui.model().current, "gamma");
+    assert_eq!(
+        card("alpha").footer.as_deref(),
+        Some("Sonnet 4.6"),
+        "an inactive handoff must keep the answering model visible"
+    );
+    assert!(card("beta").footer.is_none());
+}

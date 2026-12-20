@@ -47,6 +47,7 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
+            super::rows::tooltip::dismiss();
             let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Option
                 | NSEventModifierFlags::Control | NSEventModifierFlags::Shift;
             let press = &self.ivars().ivars().press;
@@ -134,6 +135,7 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
+            super::rows::tooltip::dismiss();
             // SAFETY: Forward the same event so the enclosing scroll view scrolls.
             unsafe { let _: () = msg_send![super(self), scrollWheel: event]; }
             if self.ivars().ivars().hover.get().is_some() {

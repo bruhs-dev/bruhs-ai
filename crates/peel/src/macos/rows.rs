@@ -1,7 +1,7 @@
 mod cell;
 pub(super) mod pulse;
 mod table_row;
-mod tooltip;
+pub(super) mod tooltip;
 
 use super::{style, Target};
 use objc2::{rc::Retained, DefinedClass, MainThreadOnly};
@@ -63,7 +63,7 @@ const NOTE_GAP: f64 = 8.;
 const FOOTER_TOP: f64 = 57.5;
 const FOOTER_GAP: f64 = 4.;
 const FOOTER_MARK: f64 = 12.;
-const FOOTER_LEAD_GAP: f64 = 6.;
+const ROW_GAP: f64 = 6.;
 const FOOTER_TRAILING_SHIFT: f64 = 1.;
 
 fn buttons<'a>(
@@ -471,7 +471,10 @@ impl Target {
         let location = location.filter(|_| self.ivars().covered.get().is_none());
         let next = location.and_then(|location| {
             let rows = self.ivars().rows.borrow();
-            if rows.row_actions().is_none() && !rows.has_disclosures() {
+            if rows.row_actions().is_none()
+                && !rows.has_disclosures()
+                && rows.hover_delay().is_none()
+            {
                 return None;
             }
             let point = table.convertPoint_fromView(location, None);
@@ -483,13 +486,18 @@ impl Target {
             if item.is_disclosure() {
                 return Some((item.id, None));
             }
-            rows.row_actions()?;
-            item.commands.as_ref()?;
+            if rows.row_actions().is_none() || item.commands.is_none() {
+                return rows.hover_delay().map(|_| (item.id, None));
+            }
             Some((item.id, action_at(table, row, location)))
         });
         let previous = self.ivars().hover.replace(next);
         if previous == next {
             return;
+        }
+        if let Some(delay) = self.ivars().rows.borrow().hover_delay() {
+            let id = next.and_then(|(id, button)| button.is_none().then_some(id));
+            tooltip::track(self.ivars().key, id, delay);
         }
         let ids = [previous.map(|(id, _)| id), next.map(|(id, _)| id)];
         for id in ids.iter().flatten() {
@@ -531,6 +539,9 @@ impl Target {
     }
 
     pub(super) fn set_menu_open(&self, table: &NSTableView, id: Option<u64>) {
+        if id.is_some() {
+            tooltip::dismiss();
+        }
         let previous = self.ivars().menu_open.replace(id);
         if previous != id {
             self.refresh_revealed(table, [previous, id]);

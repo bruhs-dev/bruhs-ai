@@ -47,6 +47,7 @@ use objc2_foundation::{
 use std::{any::Any, cell::RefCell, collections::HashMap, io, rc::Rc};
 
 enum Event {
+    RowTooltip(rows::tooltip::Signal),
     Row(crate::RowPointer),
     Range(Retained<NSEvent>),
     CancelRange,
@@ -941,6 +942,7 @@ pub(super) fn run<M: App>(title: &str, width: u16, height: u16, model: M) -> io:
     let mut host = Host {
         scrollbars,
         preview: None,
+        tooltip: Default::default(),
         move_mark: None,
         suspended: Default::default(),
         covered: None,

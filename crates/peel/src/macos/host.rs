@@ -18,6 +18,7 @@ fn hold_row(controls: &HashMap<Key, Mounted>, key: Key, held: Option<rows::Held>
 }
 
 pub(super) struct Host<M: App> {
+    pub(super) tooltip: rows::tooltip::State,
     pub(super) preview: Option<(Retained<NSView>, f64, Option<&'static str>)>,
     pub(super) move_mark: Option<(Key, Retained<NSView>)>,
     pub(super) suspended: crate::runtime::SuspendedEditors<Mounted>,
@@ -209,8 +210,24 @@ impl<M: App> Host<M> {
     }
 
     pub(super) fn event(&mut self, event: Event) -> bool {
+        if !matches!(
+            event,
+            Event::RowTooltip(_)
+                | Event::Focus
+                | Event::Pointer(Some(_))
+                | Event::Motion
+                | Event::Ready(_)
+                | Event::Local
+                | Event::ScrollbarHover(..)
+        ) {
+            self.tooltip.dismiss();
+        }
         self.report_scroll_offsets();
         let handled = match event {
+            Event::RowTooltip(signal) => {
+                self.row_tooltip(signal);
+                return true;
+            }
             #[cfg(feature = "reference-appkit")]
             Event::DrawnPress(key) => {
                 if !matches!(self.mounted.get(key).map(|m| &m.widget), Some(Widget::Drawn(view)) if view.enabled())
@@ -871,6 +888,7 @@ impl<M: App> Host<M> {
                 }
             }
         }
+        self.check_row_tooltip();
         if let Some((key, id)) = self.ui.take_row_menu() {
             self.open_row_menu(key, id);
         }

@@ -318,25 +318,48 @@ impl Target {
                     (cell.cellSize().width - 2. * LABEL_INSET).max(0.).ceil()
                 })
         };
-        let tag = (reserved <= 0.)
-            .then(|| self.footer_tag(&cell, item, detail))
-            .flatten();
-        let tag_width = tag
-            .as_ref()
-            .map_or(0., |(_, width)| width + FOOTER_LEAD_GAP);
+        let tag = item.footer_tag.as_deref().filter(|_| item.footer.is_some());
+        let tags = if reserved > 0. {
+            [None, None]
+        } else {
+            [
+                self.footer_field(
+                    &cell,
+                    ns_string!("PeelFooterSuffix"),
+                    tag.and_then(|t| t.suffix.as_deref()),
+                    detail,
+                    u16::MAX,
+                ),
+                self.footer_field(
+                    &cell,
+                    ns_string!("PeelFooterTag"),
+                    tag.map(|t| t.text.as_ref()),
+                    crate::TextStyle {
+                        foreground: tag.and_then(|t| t.ink).or(detail.foreground),
+                        ..detail
+                    },
+                    tag.map_or(0, |t| t.max),
+                ),
+            ]
+        };
+        let reserved_text = tags.iter().flatten().map(|(_, w)| w + ROW_GAP).sum::<f64>();
         let layout = FooterLayout::new(
             item,
             available,
             measure(3, footer),
-            measure(4, lead) + tag_width,
+            measure(4, lead) + reserved_text,
         );
         let end = leading + layout.end;
-        if let Some((field, width)) = &tag {
-            let x = (end - layout.group - FOOTER_LEAD_GAP - width - LABEL_INSET).max(leading);
+        let mut remaining = layout.lead;
+        for (field, natural) in tags.into_iter().flatten() {
+            let width = natural.min(remaining);
+            remaining -= width;
+            field.setHidden(width == 0.);
             field.setFrame(NSRect::new(
-                NSPoint::new(x, height - footer_top - 20.),
+                NSPoint::new(leading + remaining, height - footer_top - 20.),
                 NSSize::new(width + 2. * LABEL_INSET, 20.),
             ));
+            remaining = (remaining - ROW_GAP).max(0.);
         }
         if !footer.is_empty() {
             let field = label(3);
@@ -349,7 +372,7 @@ impl Target {
         if !lead.is_empty() {
             label(4).setFrame(NSRect::new(
                 NSPoint::new(leading, height - footer_top - 20.),
-                NSSize::new((layout.lead - tag_width).max(0.) + 2. * LABEL_INSET, 20.),
+                NSSize::new(remaining + 2. * LABEL_INSET, 20.),
             ));
         }
         set_image(
@@ -381,21 +404,20 @@ impl Target {
         Some(cell)
     }
 
-    fn footer_tag(
+    fn footer_field(
         &self,
         cell: &NSView,
-        item: &crate::Item,
+        identifier: &NSString,
+        text: Option<&str>,
         style: crate::TextStyle,
+        max: u16,
     ) -> Option<(Retained<NSTextField>, f64)> {
         let subviews = cell.subviews();
-        let existing = (0..subviews.count())
+        let existing = (CONTROLS..subviews.count())
             .map(|i| subviews.objectAtIndex(i))
-            .find(|view| {
-                view.identifier()
-                    .is_some_and(|id| &*id == ns_string!("PeelFooterTag"))
-            })
+            .find(|view| view.identifier().is_some_and(|id| &*id == identifier))
             .and_then(|view| view.downcast::<NSTextField>().ok());
-        let Some(tag) = item.footer.as_ref().and(item.footer_tag.as_deref()) else {
+        let Some(text) = text.filter(|t| !t.is_empty()) else {
             if let Some(field) = existing {
                 field.setHidden(true);
             }
@@ -403,25 +425,25 @@ impl Target {
         };
         let field = existing.unwrap_or_else(|| {
             let field = NSTextField::labelWithString(&NSString::new(), self.mtm());
-            field.setIdentifier(Some(ns_string!("PeelFooterTag")));
+            field.setIdentifier(Some(identifier));
             field.setUsesSingleLineMode(true);
             field.setMaximumNumberOfLines(1);
             field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
             field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-            field.setAccessibilityElement(false);
+            field.setAccessibilityElement(true);
             cell.addSubview(&field);
             field
         });
         field.setHidden(false);
         field.setFont(Some(&style::font(style)));
-        if let Some(ink) = tag.ink.or(style.foreground) {
+        if let Some(ink) = style.foreground {
             field.setTextColor(Some(&style::color(ink)));
         }
-        field.setStringValue(&NSString::from_str(&tag.text));
+        field.setStringValue(&NSString::from_str(text));
         let natural = field.cell().map_or(0., |cell| {
             (cell.cellSize().width - 2. * LABEL_INSET).max(0.).ceil()
         });
-        Some((field, natural.min(f64::from(tag.max))))
+        Some((field, natural.min(f64::from(max))))
     }
 
     fn reveal(&self, rows: &crate::Rows, item: &crate::Item) -> Option<Reveal> {
@@ -497,6 +519,10 @@ impl Target {
             )
         };
         container.setFrame(frame);
+        let title = subviews.objectAtIndex(0);
+        let mut bounds = title.frame();
+        bounds.size.width = (frame.origin.x - bounds.origin.x - ROW_GAP + LABEL_INSET).max(0.);
+        title.setFrame(bounds);
         let buttons = container.subviews();
         let mut x = 0.;
         for (index, width) in widths.iter().copied().enumerate() {
@@ -659,7 +685,7 @@ struct FooterLayout {
 impl FooterLayout {
     fn new(item: &crate::Item, available: f64, width: f64, lead: f64) -> Self {
         let content = (available - 2. * LABEL_INSET).max(0.);
-        let room = content - lead - FOOTER_LEAD_GAP;
+        let room = content - lead - ROW_GAP;
         let limit = match item.footer_max {
             0 => room,
             max => room.min(f64::from(max)),
@@ -678,7 +704,7 @@ impl FooterLayout {
         Self {
             end: LABEL_INSET + content + FOOTER_TRAILING_SHIFT,
             group,
-            lead: (content + FOOTER_TRAILING_SHIFT - group - FOOTER_LEAD_GAP).max(0.),
+            lead: (content + FOOTER_TRAILING_SHIFT - group - ROW_GAP).max(0.),
             text,
             mark,
         }

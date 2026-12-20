@@ -23,3 +23,25 @@ impl Item {
         self
     }
 }
+
+/// A noninteractive, themed preview with the same label and SVG support as
+/// list cell templates. The host fits it next to the row within the window.
+pub struct RowTooltip {
+    pub label: String,
+    pub content: crate::View<()>,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl Rows {
+    /// Ask the app for a preview after the pointer rests on an ordinary
+    /// row. AppKit defers construction until the delay elapses.
+    pub fn with_hover_delay(mut self, delay: std::time::Duration) -> Self {
+        Arc::make_mut(&mut self.data).hover_delay = Some(delay);
+        self
+    }
+
+    pub fn hover_delay(&self) -> Option<std::time::Duration> {
+        self.data.hover_delay
+    }
+}
