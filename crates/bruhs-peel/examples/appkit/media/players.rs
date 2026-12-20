@@ -1,9 +1,10 @@
 use super::super::mac::press_text;
-use super::{after, control, save_window, test_window, PathBuf};
+use super::{after, control, save_window, test_window, PathBuf, CAPTION_READS};
 use objc2::rc::Retained;
 use objc2_app_kit::NSWindow;
 use objc2_foundation::{NSSize, NSString};
 use objc2_web_kit::WKWebView;
+use std::sync::atomic::Ordering;
 
 pub(super) fn silence() -> Vec<u8> {
     let mut bytes = Vec::from(*b"RIFF");
@@ -53,7 +54,19 @@ fn ready(step: usize, directory: PathBuf, video: bool) {
     {
         if !loading && step.is_multiple_of(5) {
             let script = NSString::from_str(if video {
-                "var a=document.querySelector('video'); if(a && a.controls && a.paused && a.videoWidth===80 && a.videoHeight===48) document.title='video';"
+                r#"{
+                    const video = document.querySelector('video');
+                    if (video && video.textTracks.length === 1) {
+                        const track = video.textTracks[0];
+                        if (track.mode === 'disabled') track.mode = 'hidden';
+                        if (video.controls && video.paused && video.videoWidth === 80 && video.videoHeight === 48
+                            && video.poster.startsWith('data:image/')
+                            && track.kind === 'captions' && track.language === 'en'
+                            && track.cues?.length === 1 && track.cues[0].text === 'Fresh mint') {
+                            document.title = 'video';
+                        }
+                    }
+                }"#
             } else {
                 "var a=document.querySelector('audio'); if(a && a.controls && a.paused && a.duration===1) document.title='audio';"
             });
@@ -65,6 +78,7 @@ fn ready(step: usize, directory: PathBuf, video: bool) {
         return after(step, move |step| ready(step, directory, video));
     }
     if video {
+        assert_eq!(CAPTION_READS.load(Ordering::SeqCst), 1);
         assert_eq!(player.frame().size.height, 360.);
         player.scrollRectToVisible(player.bounds());
         return after(0, move |step| close(step, directory, true));
@@ -104,7 +118,8 @@ fn close(step: usize, directory: PathBuf, video: bool) {
         after(0, pdf);
     } else {
         save_window(&window, &directory.join("inline-audio.png"));
-        press_text(&window, "reply", "Show video · Mint");
+        assert_eq!(CAPTION_READS.load(Ordering::SeqCst), 0);
+        press_text(&window, "reply", "Load external media · Mint");
         after(0, move |step| ready(step, directory, true));
     }
 }
@@ -115,6 +130,7 @@ fn closed(step: usize) {
         assert!(step < 90, "player stayed mounted after close");
         return after(step, closed);
     }
+    assert_eq!(CAPTION_READS.load(Ordering::SeqCst), 1);
     println!(
         "AppKit inline image and thread find captured, audio resized, video decoded and closed, PDF rendered"
     );

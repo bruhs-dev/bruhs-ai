@@ -10,6 +10,24 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 mod players;
 
 static EXTERNAL: AtomicUsize = AtomicUsize::new(0);
+static CAPTION_READS: AtomicUsize = AtomicUsize::new(0);
+
+const REPLY: &str = r#"Here is the chart.
+
+![Build chart](chart.png)
+
+Run cargo build, then cargo test.
+
+![Remote chart](https://example.invalid/remote.png)
+
+[Voice memo](memo.wav)
+
+```bruhs-media
+{"kind":"video","src":"mint.mp4","title":"Mint","poster":"chart.png",
+ "tracks":[{"kind":"captions","src":"https://example.invalid/voice.vtt","language":"en","label":"English"}]}
+```
+
+[Sample](red.pdf)"#;
 
 struct Host;
 
@@ -42,6 +60,12 @@ impl bruhs_peel::MediaHost for Host {
         assert_eq!(src, "https://example.invalid/remote.png");
         EXTERNAL.fetch_add(1, Ordering::SeqCst);
         Ok(include_bytes!("../../assets/camera@3x.png").to_vec())
+    }
+
+    fn captions(&self, src: &str, _: Option<&str>) -> Result<Vec<u8>, String> {
+        CAPTION_READS.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(src, "https://example.invalid/voice.vtt");
+        Ok(b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nFresh mint\n\n".to_vec())
     }
 }
 
@@ -79,13 +103,11 @@ fn consent(step: usize, stage: u8, directory: PathBuf) {
         .expect("transcript")
         .string()
         .to_string();
+    let approvals = text.matches("Load external media").count();
     let ready = match stage {
-        0 => {
-            text.contains("Preview\nhttps://example.invalid/remote.png")
-                && !text.contains("Load external media")
-        }
-        1 => text.contains("Load external media"),
-        _ => text.matches("Download").count() == 2 && !text.contains("Load external media"),
+        0 => text.contains("Preview\nhttps://example.invalid/remote.png") && approvals == 1,
+        1 => approvals == 2,
+        _ => text.matches("Download").count() == 2 && approvals == 1,
     };
     if !ready {
         assert!(step < 180, "unexpected media stage {stage}: {text}");
@@ -197,7 +219,7 @@ pub fn run(directory: PathBuf, attachments: bool) -> std::io::Result<()> {
             "project_path": project, "model_id": "claude-sonnet-4-6",
             "updated_at_ms": now, "messages": [
                 {"role": "user", "content": "Chart the cargo build times."},
-                {"role": "assistant", "content": "Here is the chart.\n\n![Build chart](chart.png)\n\nRun cargo build, then cargo test.\n\n![Remote chart](https://example.invalid/remote.png)\n\n[Voice memo](memo.wav)\n\n[Mint](mint.mp4)\n\n[Sample](red.pdf)"}
+                {"role": "assistant", "content": REPLY}
             ]
         }]
     });
