@@ -2,6 +2,9 @@ mod export;
 mod find;
 mod fork;
 mod media;
+mod widget;
+pub use widget::WidgetHost;
+pub(crate) use widget::{Command as WidgetCommand, Widgets};
 mod meta;
 mod phone_transcript;
 mod render;
@@ -266,6 +269,7 @@ pub(super) struct History {
     tail: std::cell::Cell<usize>,
     starts: std::cell::RefCell<Vec<find::Placed>>,
     pictures: std::cell::RefCell<media::Gallery>,
+    widget: widget::Slot,
 }
 
 pub(super) fn saved_context(

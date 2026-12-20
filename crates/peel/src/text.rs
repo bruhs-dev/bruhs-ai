@@ -129,7 +129,7 @@ pub enum TextDecoration {
 
 mod image;
 mod media;
-pub use media::{DocumentMedia, MediaAnchor, MediaResources, MediaTrack};
+pub use media::{DocumentMedia, MediaAnchor, MediaPresentation, MediaResources, MediaTrack};
 #[cfg(any(
     test,
     all(feature = "native", any(target_os = "linux", target_os = "windows"))

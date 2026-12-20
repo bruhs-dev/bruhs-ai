@@ -381,7 +381,7 @@ impl History {
                                 buffer.push_styled("\n", prose.body);
                             }
                             buffer.set_paragraph(Some(column));
-                            super::media::append_artifact(&mut buffer, &artifact, note);
+                            self.append_artifact(&mut buffer, &mut actions, index, &artifact, note);
                             started = true;
                         }
                     }

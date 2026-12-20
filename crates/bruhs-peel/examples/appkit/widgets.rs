@@ -12,8 +12,12 @@ use std::{path::PathBuf, sync::OnceLock};
 
 const HTML: &str = r#"<label>Count <input id="count" type="number"></label>
 <script>
-bruhs.ready.then(saved => {
+bruhs.ready.then(async saved => {
     try { window.top.location.href = 'about:blank#widget-probe'; } catch {}
+    const image = new Image();
+    image.src = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="green"/></svg>');
+    await image.decode();
+    document.body.prepend(image);
     const count = saved.count + 1;
     document.getElementById('count').value = count;
     bruhs.setState({count});

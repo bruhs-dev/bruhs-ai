@@ -541,6 +541,21 @@ impl<M: App> Session<M> {
                 },
                 Input::DocumentKey(key),
             ) => handler(key),
+            (Control::Document { text, .. }, Input::Widget(id, message)) => {
+                let target = crate::MediaPresentation::Widget(node.key, id);
+                if message.len() > crate::runtime::MAX_WIDGET_PACKET
+                    || !text
+                        .media()
+                        .iter()
+                        .any(|anchor| anchor.presentation == target)
+                {
+                    return false;
+                }
+                let Some(action) = self.model.widget_message(node.key, id, message) else {
+                    return false;
+                };
+                action
+            }
             (Control::Document { actions, .. }, Input::Open(id)) => {
                 let Some(target) = actions.iter().find(|target| target.id() == id) else {
                     return false;

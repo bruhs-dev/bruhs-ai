@@ -40,7 +40,7 @@ def compare_controls(directory, candidate):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--media", action="store_true", help="Check inline images, audio, video, PDF, Find and sent and question file previews")
+    mode.add_argument("--media", action="store_true", help="Check inline images, audio, video, PDF, widget isolation, Find and sent and question file previews")
     mode.add_argument("--credentials", action="store_true", help="Check secure entry, keyboard navigation and long credential reviews")
     mode.add_argument("--branch", action="store_true", help="Check branch menu accessibility, paste routing and pull requests")
     mode.add_argument("--reader", action="store_true", help="Check live Markdown selection, reading position and tail following")
@@ -71,6 +71,7 @@ def main():
                   for scene in ("", "-edit", "-inline") for mode in ("reader", "follow")]
     if options.media:
         probes = [("--media", "audio resized, video decoded and closed, PDF rendered"),
+                  ("--widgets", "AppKit sandboxed Counter saved its state, resized and closed"),
                   ("--attachments", "AppKit sent and question file previews passed"),
                   ("--question", "AppKit questions, number keys, focused custom answer, stale choice, navigation and draft passed")]
     if options.credentials:

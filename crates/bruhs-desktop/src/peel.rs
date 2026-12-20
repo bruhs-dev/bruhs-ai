@@ -75,6 +75,9 @@ mod titles;
 mod trust;
 #[path = "peel/turn_events.rs"]
 mod turn_events;
+#[cfg(target_os = "macos")]
+#[path = "peel/widgets.rs"]
+mod widgets;
 #[path = "peel/workbench.rs"]
 mod workbench;
 #[path = "peel/worktrees.rs"]
@@ -361,6 +364,10 @@ fn desktop_with_preferences(
     });
     services = services.with_setup(account::Setup(runtime.clone()));
     services = services.with_media(media::Host(runtime.clone()));
+    #[cfg(target_os = "macos")]
+    {
+        services = services.with_widgets(widgets::Host(runtime.clone()));
+    }
     services = services.with_claude_api_key(bruhs_core::claude_uses_api_key());
     services = services.with_quota(quota::Host {
         runtime: runtime.clone(),

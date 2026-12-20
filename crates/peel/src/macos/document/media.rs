@@ -1,4 +1,5 @@
-use crate::{DocumentMedia, Rgb, TextSnapshot};
+mod widget;
+use crate::{DocumentMedia, MediaPresentation, Rgb, TextSnapshot};
 use objc2::{
     define_class, msg_send, rc::Retained, runtime::ProtocolObject, DefinedClass, MainThreadOnly,
 };
@@ -51,6 +52,7 @@ enum Surface {
         view: Retained<WKWebView>,
     },
     Image(Retained<NSScrollView>),
+    Widget(widget::Page),
 }
 
 impl Surface {
@@ -58,6 +60,7 @@ impl Surface {
         match self {
             Self::Browser { view, .. } => view,
             Self::Image(scroll) => scroll,
+            Self::Widget(page) => &page.view,
         }
     }
 
@@ -87,6 +90,7 @@ impl Surface {
 
 struct Player {
     surface: Surface,
+    presentation: MediaPresentation,
     mime: &'static str,
     bytes: Arc<[u8]>,
     resources: Option<Arc<crate::MediaResources>>,
@@ -115,12 +119,16 @@ impl Player {
         fill: Option<Rgb>,
     ) -> Option<Self> {
         let media = &anchor.media;
-        let surface = match anchor.zoom {
-            Some(image) => Surface::zoom(mtm, frame, image)?,
-            None => Surface::browser(mtm, frame, media, fill)?,
+        let surface = match anchor.presentation {
+            MediaPresentation::Zoom(image) => Surface::zoom(mtm, frame, image)?,
+            MediaPresentation::Preview => Surface::browser(mtm, frame, media, fill)?,
+            MediaPresentation::Widget(key, id) => {
+                Surface::Widget(widget::Page::new(mtm, frame, media, key, id)?)
+            }
         };
         Some(Self {
             surface,
+            presentation: anchor.presentation,
             mime: media.mime,
             bytes: media.bytes.clone(),
             resources: media.resources.clone(),
@@ -186,7 +194,7 @@ impl Previews {
             };
             let media = &anchor.media;
             let player = if let Some(i) = old.iter().position(|player| {
-                matches!(player.surface, Surface::Image(_)) == anchor.zoom.is_some()
+                player.presentation == anchor.presentation
                     && player.mime == media.mime
                     && Arc::ptr_eq(&player.bytes, &media.bytes)
                     && match (&player.resources, &media.resources) {

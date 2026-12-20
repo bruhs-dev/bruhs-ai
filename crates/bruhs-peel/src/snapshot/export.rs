@@ -58,6 +58,20 @@ fn export_markdown(message: &StoredMessage) -> String {
     markdown
 }
 
+pub(super) fn widget(
+    thread_id: &str,
+    started: i64,
+    index: usize,
+    block: usize,
+    source: WidgetSource,
+) -> ExportWidget {
+    let scope = match &source {
+        WidgetSource::Html(_) => format!("{thread_id}/{started}/{index}/{block}"),
+        WidgetSource::Artifact(id) => format!("{thread_id}/{started}/{index}/0/artifact/{id}"),
+    };
+    ExportWidget { scope, source }
+}
+
 impl History {
     pub(crate) fn exportable(&self, index: usize) -> bool {
         self.messages.get(index).is_some_and(|message| {
@@ -77,7 +91,6 @@ impl History {
         let message = &self.messages[index];
         let markdown = export_markdown(message);
         let started = message.started_at_ms.unwrap_or_default();
-        let scope = |block: usize| format!("{thread_id}/{started}/{index}/{block}");
         let widgets = response_blocks(&markdown, false)
             .into_iter()
             .filter(
@@ -85,14 +98,20 @@ impl History {
             )
             .enumerate()
             .filter_map(|(block, content)| match content {
-                ResponseBlock::Html(html) => Some(ExportWidget {
-                    scope: scope(block),
-                    source: WidgetSource::Html(html.html),
-                }),
-                ResponseBlock::Artifact(artifact) => Some(ExportWidget {
-                    scope: format!("{}/artifact/{}", scope(0), artifact.id),
-                    source: WidgetSource::Artifact(artifact.id),
-                }),
+                ResponseBlock::Html(html) => Some(widget(
+                    thread_id,
+                    started,
+                    index,
+                    block,
+                    WidgetSource::Html(html.html),
+                )),
+                ResponseBlock::Artifact(artifact) => Some(widget(
+                    thread_id,
+                    started,
+                    index,
+                    block,
+                    WidgetSource::Artifact(artifact.id),
+                )),
                 _ => None,
             })
             .collect();

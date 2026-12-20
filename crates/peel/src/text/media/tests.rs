@@ -44,3 +44,54 @@ fn media_ranges_follow_frozen_fragments_without_copying_payloads() {
     assert!(Arc::ptr_eq(&anchors[1].media.bytes, &bytes));
     assert_eq!(next.runs()[1].paragraph.unwrap().after, 50);
 }
+
+#[test]
+fn only_the_current_documents_widget_can_deliver_a_bounded_message() {
+    use crate::{column, document, App, Context, Input, Key, Session, View};
+
+    struct Window(Option<String>);
+
+    impl App for Window {
+        type Action = String;
+        fn view(&self) -> View<String> {
+            let mut buffer = TextBuffer::default();
+            if self.0.is_none() {
+                buffer.push_widget(
+                    "Example",
+                    TextStyle::default(),
+                    DocumentMedia {
+                        bytes: Arc::from(&b"<!doctype html>"[..]),
+                        mime: "text/html",
+                        height: 100,
+                        gap: 4,
+                        resources: None,
+                    },
+                    "left",
+                    17,
+                );
+            } else {
+                buffer.push("Closed");
+            }
+            column([
+                document("left", "Left", buffer.snapshot()),
+                document("other", "Other", TextBuffer::default().snapshot()),
+            ])
+        }
+        fn widget_message(&self, _: Key, _: u64, packet: String) -> Option<Self::Action> {
+            Some(packet)
+        }
+        fn update(&mut self, message: String, _: &mut Context<String>) {
+            self.0 = Some(message);
+        }
+    }
+    let mut window = Session::new(Window(None), 360., 480.);
+    assert!(!window.input("other", Input::Widget(17, "other".into())));
+    assert!(!window.input("left", Input::Widget(16, "old".into())));
+    assert!(!window.input(
+        "left",
+        Input::Widget(17, "x".repeat(crate::runtime::MAX_WIDGET_PACKET + 1))
+    ));
+    assert!(window.input("left", Input::Widget(17, "saved".into())));
+    assert!(!window.input("left", Input::Widget(17, "late".into())));
+    assert_eq!(window.model().0.as_deref(), Some("saved"));
+}

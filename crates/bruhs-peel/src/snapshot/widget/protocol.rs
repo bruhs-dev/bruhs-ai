@@ -38,7 +38,7 @@ pub(super) fn document(html: &str, state: &WidgetState, nonce: &str) -> Result<S
     let host = interactive_host_script(html, nonce);
     Ok(format!(
         r#"<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src about:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; navigate-to 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-src about:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; navigate-to 'none'">
 <meta name="referrer" content="no-referrer">
 <style>html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block}}</style>
 </head><body>

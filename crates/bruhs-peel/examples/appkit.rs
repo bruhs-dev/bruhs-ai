@@ -95,6 +95,9 @@ mod turns;
 #[cfg(target_os = "macos")]
 #[path = "appkit/voice.rs"]
 mod voice;
+#[cfg(target_os = "macos")]
+#[path = "appkit/widgets.rs"]
+mod widgets;
 #[cfg(all(target_os = "macos", feature = "test-support"))]
 #[path = "appkit/workbench.rs"]
 mod workbench;
@@ -220,6 +223,9 @@ fn main() -> std::io::Result<()> {
         }
         if option == "--role" {
             return role::run(args.next().expect("capture directory").into());
+        }
+        if option == "--widgets" {
+            return widgets::run(args.next().expect("capture directory").into());
         }
         if option == "--media" || option == "--attachments" {
             return media::run(

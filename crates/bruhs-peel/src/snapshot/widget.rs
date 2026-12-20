@@ -1,0 +1,410 @@
+mod protocol;
+
+use super::{History, Sidebar, StoredMessage};
+use crate::{
+    chat::{ExportWidget, WidgetSource},
+    Action,
+};
+use bruhs_models::logic::rich_response::{
+    widget_state_key, WidgetAction, WidgetEvent, WidgetState,
+};
+use bruhs_models::num::ToIntSaturating;
+use peel::{Context, DocumentMedia, TextAction, TextBuffer, TextStyle};
+use std::sync::{Arc, Weak};
+
+const LOAD: &str = "chat-widget-load";
+const SAVE: &str = "chat-widget-save";
+
+/// Resolve a reply's source and saved values outside the UI thread.
+pub trait WidgetHost: Send + Sync {
+    fn load(&self, widget: &ExportWidget) -> Result<(String, WidgetState), String>;
+    fn save(&self, key: &str, state: &WidgetState) -> Result<(), String>;
+}
+
+impl crate::chat::DesktopServices {
+    /// Enable sandboxed, user-opened response widgets in a desktop chat.
+    #[must_use]
+    pub fn with_widgets(mut self, host: impl WidgetHost + 'static) -> Self {
+        self.widgets = Some(Arc::new(host));
+        self
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Widgets {
+    pub(crate) host: Option<Arc<dyn WidgetHost>>,
+    visible: Option<String>,
+    generation: u64,
+    writing: bool,
+    pending: Option<Write>,
+}
+
+struct Write {
+    id: u64,
+    key: String,
+    state: WidgetState,
+}
+
+#[derive(Default)]
+pub(super) struct Slot {
+    enabled: bool,
+    open: Option<Open>,
+}
+
+#[derive(Clone)]
+pub(crate) enum Command {
+    Open(Arc<Target>),
+    Close(u64),
+    Loaded(u64, Result<Arc<Loaded>, String>),
+    Packet(u64, String),
+    Saved(u64, Result<(), String>),
+    Review(u64, Arc<WidgetAction>, bool),
+}
+
+pub(crate) struct Loaded {
+    key: String,
+    document: Arc<[u8]>,
+    state: WidgetState,
+}
+
+pub(crate) struct Target {
+    message: usize,
+    block: usize,
+    owner: Weak<StoredMessage>,
+    source: WidgetSource,
+}
+
+impl Target {
+    fn current(&self, history: &History) -> bool {
+        history
+            .messages
+            .get(self.message)
+            .is_some_and(|m| !m.streaming && self.owner.ptr_eq(&Arc::downgrade(&m.data)))
+    }
+
+    fn matches(&self, message: usize, block: usize, source: &WidgetSource) -> bool {
+        self.message == message
+            && self.block == block
+            && match (&self.source, source) {
+                (WidgetSource::Html(_), WidgetSource::Html(_)) => true,
+                (WidgetSource::Artifact(a), WidgetSource::Artifact(b)) => a == b,
+                _ => false,
+            }
+    }
+}
+
+struct Open {
+    target: Arc<Target>,
+    id: u64,
+    nonce: String,
+    page: Option<Page>,
+    error: Option<String>,
+    proposal: Option<Arc<WidgetAction>>,
+    waiting: bool,
+}
+
+struct Page {
+    key: String,
+    document: Arc<[u8]>,
+    height: u16,
+    state: WidgetState,
+}
+
+impl History {
+    pub(super) fn widget_controls(
+        &self,
+        buffer: &mut TextBuffer,
+        actions: &mut Vec<TextAction<Action>>,
+        at: (usize, usize),
+        title: &str,
+        source: WidgetSource,
+        note: TextStyle,
+    ) -> bool {
+        if !self.widget.enabled {
+            return false;
+        }
+        let mut link = |buffer: &mut TextBuffer, label: &str, command: Command| {
+            buffer.push_styled("  ", note);
+            let start = buffer.snapshot().utf16_len();
+            buffer.push_styled(
+                label,
+                TextStyle {
+                    underline: true,
+                    ..note
+                },
+            );
+            actions.push(TextAction::new(
+                start..buffer.snapshot().utf16_len(),
+                format!("{label} · {title}"),
+                Action::Widget(command),
+            ));
+        };
+        let open = self
+            .widget
+            .open
+            .as_ref()
+            .filter(|o| o.target.matches(at.0, at.1, &source) && o.target.current(self));
+        let Some(open) = open else {
+            let target = Arc::new(Target {
+                message: at.0,
+                block: at.1,
+                owner: Arc::downgrade(&self.messages[at.0].data),
+                source,
+            });
+            link(buffer, "Open widget", Command::Open(target));
+            return false;
+        };
+        if let Some(error) = &open.error {
+            buffer.push_styled("\n", note);
+            buffer.push_styled(error, note);
+        }
+        let Some(page) = &open.page else {
+            link(buffer, "Close widget", Command::Close(open.id));
+            if open.error.is_none() {
+                buffer.push_styled("  Loading…", note);
+            }
+            return false;
+        };
+        if let Some(proposal) = &open.proposal {
+            buffer.push_styled("\nSuggested draft\n", note);
+            buffer.push_styled(&proposal.message, note);
+            buffer.push_styled("\n", note);
+            link(
+                buffer,
+                "Add to draft",
+                Command::Review(open.id, proposal.clone(), true),
+            );
+            link(
+                buffer,
+                "Dismiss",
+                Command::Review(open.id, proposal.clone(), false),
+            );
+        }
+        buffer.push_styled("  ", note);
+        let start = buffer.snapshot().utf16_len();
+        buffer.push_widget(
+            "Close widget",
+            TextStyle {
+                underline: true,
+                ..note
+            },
+            DocumentMedia {
+                bytes: page.document.clone(),
+                resources: None,
+                height: page.height,
+                gap: 8,
+                mime: "text/html",
+            },
+            "reply",
+            open.id,
+        );
+        actions.push(TextAction::new(
+            start..buffer.snapshot().utf16_len(),
+            format!("Close widget · {title}"),
+            Action::Widget(Command::Close(open.id)),
+        ));
+        true
+    }
+}
+
+impl Widgets {
+    fn flush(&mut self, cx: &mut Context<Action>) {
+        if self.writing {
+            return;
+        }
+        let (Some(host), Some(write)) = (self.host.clone(), self.pending.take()) else {
+            return;
+        };
+        self.writing = cx.submit(SAVE, move || {
+            let result = host.save(&write.key, &write.state);
+            Action::Widget(Command::Saved(write.id, result))
+        });
+    }
+}
+
+impl Sidebar {
+    pub(crate) fn reconcile_widgets(&mut self, cx: &mut Context<Action>) {
+        let widgets = &mut self.layout.widgets;
+        let Some(host) = widgets.host.clone().filter(|_| cfg!(target_os = "macos")) else {
+            return;
+        };
+        let visible = self.dock.page == crate::dock::Page::Chat;
+        if !visible || widgets.visible.as_ref() != Some(&self.current) {
+            if let Some(previous) = widgets.visible.take() {
+                cx.cancel(LOAD);
+                if let Some(thread) = self.threads.get_mut(&previous) {
+                    if thread.reply.widget.open.take().is_some() {
+                        thread.reply.invalidate();
+                    }
+                }
+            }
+            if !visible {
+                return;
+            }
+            widgets.visible = Some(self.current.clone());
+        }
+        let Some(thread) = self.threads.get_mut(&self.current) else {
+            return;
+        };
+        let history = &mut thread.reply;
+        if !history.widget.enabled {
+            history.widget.enabled = true;
+            history.invalidate();
+        }
+        if history
+            .widget
+            .open
+            .as_ref()
+            .is_some_and(|o| !o.target.current(history))
+        {
+            cx.cancel(LOAD);
+            history.widget.open = None;
+            history.invalidate();
+        }
+        let Some(open) = history
+            .widget
+            .open
+            .as_mut()
+            .filter(|o| o.waiting && !widgets.writing)
+        else {
+            return;
+        };
+        open.waiting = false;
+        let id = open.id;
+        let target = &open.target;
+        let started = history.messages[target.message]
+            .started_at_ms
+            .unwrap_or_default();
+        let request = super::export::widget(
+            &self.current,
+            started,
+            target.message,
+            target.block,
+            target.source.clone(),
+        );
+        let appearance = self.appearance;
+        let nonce = open.nonce.clone();
+        cx.latest(LOAD, move || {
+            let result = host.load(&request).and_then(|(html, state)| {
+                let _theme = appearance.enter();
+                let shell = protocol::document(&html, &state, &nonce)?;
+                Ok(Arc::new(Loaded {
+                    key: widget_state_key(&request.scope, &html),
+                    document: shell.into_bytes().into(),
+                    state,
+                }))
+            });
+            Action::Widget(Command::Loaded(id, result))
+        });
+    }
+
+    pub(crate) fn widget_command(&mut self, command: Command, cx: &mut Context<Action>) {
+        let widgets = &mut self.layout.widgets;
+        if let Command::Saved(_, _) = &command {
+            widgets.writing = false;
+            widgets.flush(cx);
+        }
+        if self.dock.page != crate::dock::Page::Chat || widgets.host.is_none() {
+            return;
+        }
+        let Some(thread) = self.threads.get_mut(&self.current) else {
+            return;
+        };
+        let history = &mut thread.reply;
+        if let Command::Open(target) = command {
+            if !history.widget.enabled || !target.current(history) {
+                return;
+            }
+            cx.cancel(LOAD);
+            widgets.generation = widgets.generation.wrapping_add(1);
+            history.widget.open = Some(Open {
+                target,
+                id: widgets.generation,
+                nonce: bruhs_models::Uuid::new_v4().to_string(),
+                page: None,
+                proposal: None,
+                error: None,
+                waiting: true,
+            });
+            history.invalidate();
+            return;
+        }
+        let Some(open) = history.widget.open.as_mut() else {
+            return;
+        };
+        let mut draft = None;
+        match command {
+            Command::Close(id) if open.id == id => {
+                cx.cancel(LOAD);
+                history.widget.open = None;
+            }
+            Command::Loaded(id, result) if open.id == id && open.page.is_none() => match result {
+                Ok(loaded) => {
+                    open.page = Some(Page {
+                        key: loaded.key.clone(),
+                        state: loaded.state.clone(),
+                        document: loaded.document.clone(),
+                        height: 360,
+                    })
+                }
+                Err(error) => open.error = Some(error),
+            },
+            Command::Packet(id, packet) if open.id == id => {
+                let Some(page) = open.page.as_mut() else {
+                    return;
+                };
+                match protocol::event(&packet, &open.nonce) {
+                    Some(WidgetEvent::Resize { height }) => {
+                        let next = height.ceil().to_u16_saturating();
+                        if next == page.height {
+                            return;
+                        }
+                        page.height = next;
+                    }
+                    Some(WidgetEvent::State { state }) if page.state != state => {
+                        page.state = state.clone();
+                        widgets.pending = Some(Write {
+                            id,
+                            key: page.key.clone(),
+                            state,
+                        });
+                        widgets.flush(cx);
+                        return;
+                    }
+                    Some(WidgetEvent::Action { action }) => open.proposal = Some(Arc::new(action)),
+                    Some(WidgetEvent::Error { message }) => open.error = Some(message),
+                    _ => return,
+                }
+            }
+            Command::Saved(id, Err(error)) if open.id == id => {
+                open.error = Some(format!("Could not save widget values. {error}"));
+            }
+            Command::Review(id, proposal, add)
+                if open.id == id
+                    && open
+                        .proposal
+                        .as_ref()
+                        .is_some_and(|p| Arc::ptr_eq(p, &proposal)) =>
+            {
+                open.proposal = None;
+                if add {
+                    draft = Some(if thread.draft.trim().is_empty() {
+                        proposal.message.clone()
+                    } else {
+                        format!("{}\n\n{}", thread.draft, proposal.message)
+                    });
+                }
+            }
+            _ => return,
+        }
+        history.invalidate();
+        if let Some(text) = draft {
+            let end = text.len();
+            self.edit_draft(text, Some(end), cx);
+            cx.focus_at("draft", end);
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests;

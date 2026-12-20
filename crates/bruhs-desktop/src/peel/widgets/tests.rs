@@ -12,7 +12,7 @@ const STATE: &str = "/api/agent/rich-response/state";
 
 async fn fixture() -> (MockServer, ServerClient) {
     let server = MockServer::start().await;
-    let client = ServerClient::new(server.uri(), server.uri()).unwrap();
+    let client = ServerClient::new(server.uri(), server.uri()).expect("mock client");
     (server, client)
 }
 
@@ -54,7 +54,7 @@ async fn inline_and_artifact_state_use_the_exact_html_and_export_scope() {
             .expect(1)
             .mount(&server)
             .await;
-        let (html, mut state) = load(&client, &widget).await.unwrap();
+        let (html, mut state) = load(&client, &widget).await.expect("load widget");
         assert_eq!(html, HTML);
         assert_eq!(state.custom, count);
         state.custom = json!(count + 1);
@@ -66,9 +66,16 @@ async fn inline_and_artifact_state_use_the_exact_html_and_export_scope() {
             .expect(1)
             .mount(&server)
             .await;
-        save(&client, &key, &state).await.unwrap();
+        save(&client, &key, &state).await.expect("save state");
     }
-    assert_eq!(server.received_requests().await.unwrap().len(), 5);
+    assert_eq!(
+        server
+            .received_requests()
+            .await
+            .expect("record requests")
+            .len(),
+        5
+    );
 }
 
 #[tokio::test]
@@ -80,13 +87,24 @@ async fn invalid_ids_never_reach_the_server_and_mismatches_never_read_state() {
             Err(ServerError::Invalid(_))
         ));
     }
-    assert!(server.received_requests().await.unwrap().is_empty());
+    assert!(server
+        .received_requests()
+        .await
+        .expect("record requests")
+        .is_empty());
     serve_artifact(&server, "00000000-0000-4000-8000-000000000001").await;
     assert!(matches!(
         load(&client, &artifact(ID)).await,
         Err(ServerError::Invalid(_))
     ));
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(
+        server
+            .received_requests()
+            .await
+            .expect("record requests")
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -94,7 +112,7 @@ async fn empty_and_oversized_html_never_read_state() {
     let (server, client) = fixture().await;
     for html in [
         " \n".into(),
-        "x".repeat(usize::try_from(MAX_FILE_BYTES).unwrap() + 1),
+        "x".repeat(usize::try_from(MAX_FILE_BYTES).expect("size limit") + 1),
     ] {
         let widget = ExportWidget {
             source: WidgetSource::Html(html),
@@ -105,7 +123,11 @@ async fn empty_and_oversized_html_never_read_state() {
             Err(ServerError::Invalid(_))
         ));
     }
-    assert!(server.received_requests().await.unwrap().is_empty());
+    assert!(server
+        .received_requests()
+        .await
+        .expect("record requests")
+        .is_empty());
 }
 
 #[tokio::test]
@@ -133,7 +155,11 @@ async fn invalid_keys_and_invalid_state_never_write_or_reach_the_viewer() {
             Err(ServerError::Invalid(_))
         ));
     }
-    assert!(server.received_requests().await.unwrap().is_empty());
+    assert!(server
+        .received_requests()
+        .await
+        .expect("record requests")
+        .is_empty());
     Mock::given(method("GET"))
         .and(path(STATE))
         .and(query_param("key", key))

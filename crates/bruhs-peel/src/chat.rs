@@ -404,6 +404,7 @@ pub fn desktop_with_files(
     sidebar.trust.host = services.workspace_trust;
     sidebar.dock.inbox.service = services.inbox;
     sidebar.layout.pictures.host = services.media;
+    sidebar.layout.widgets.host = services.widgets;
     if let Some(prefs) = services
         .thread_notifications
         .filter(|_| !sidebar.alerts.saved)

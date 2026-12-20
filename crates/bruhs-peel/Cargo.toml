@@ -38,7 +38,7 @@ bruhs-ui = { workspace = true, features = ["test-support"] }
 peel = { workspace = true, features = ["reference-appkit", "test-support"] }
 libc = "0.2"
 block2 = "0.6"
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration", "WKScriptMessage", "WKScriptMessageHandler", "WKUserContentController", "WKFrameInfo"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2"] }

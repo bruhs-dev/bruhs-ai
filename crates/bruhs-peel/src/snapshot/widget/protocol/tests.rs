@@ -5,8 +5,9 @@ use serde_json::{json, Value};
 fn initialization(doc: &str) -> Value {
     let (_, data) = doc
         .split_once(r#"<script type="application/json" id="widget-init">"#)
-        .unwrap();
-    serde_json::from_str(data.split_once("</script>").unwrap().0).unwrap()
+        .expect("init data");
+    serde_json::from_str(data.split_once("</script>").expect("init closing tag").0)
+        .expect("valid init JSON")
 }
 
 #[test]
@@ -18,13 +19,16 @@ fn source_nonce_and_saved_data_cannot_close_parent_scripts() {
         scroll_y: 30.0,
         ..Default::default()
     };
-    let doc = document(html, &state, nonce).unwrap();
+    let doc = document(html, &state, nonce).expect("trusted shell");
     let lower = doc.to_ascii_lowercase();
     assert_eq!(lower.matches("<script").count(), 2);
     assert_eq!(lower.matches("</script").count(), 2);
     assert!(!lower.contains("<img"));
-    let (_, payload) = doc.split_once("window.bruhsCreateWidget(").unwrap();
-    let payload: Value = serde_json::from_str(payload.split_once(");\n").unwrap().0).unwrap();
+    let (_, payload) = doc
+        .split_once("window.bruhsCreateWidget(")
+        .expect("widget payload");
+    let payload: Value = serde_json::from_str(payload.split_once(");\n").expect("payload end").0)
+        .expect("payload JSON");
     assert_eq!(payload["html"], interactive_document(html));
     assert_eq!(payload["nonce"], nonce);
     let init = initialization(&doc);
@@ -42,7 +46,7 @@ fn initialization_uses_the_active_desktop_palette() {
     }))
     .enter();
     let palette = ThemeFamily::Grove.palette(ThemeMode::Light);
-    let doc = document("<input>", &WidgetState::default(), "instance").unwrap();
+    let doc = document("<input>", &WidgetState::default(), "instance").expect("light theme shell");
     assert_eq!(
         initialization(&doc)["theme"],
         json!({
@@ -57,12 +61,16 @@ fn initialization_uses_the_active_desktop_palette() {
 
 #[test]
 fn parent_installs_policy_and_string_bridge_before_creating_the_opaque_frame() {
-    let doc = document("<button>Test</button>", &WidgetState::default(), "instance").unwrap();
-    let (head, body) = doc.split_once("</head>").unwrap();
+    let doc = document("<button>Test</button>", &WidgetState::default(), "instance")
+        .expect("widget shell");
+    let (head, body) = doc.split_once("</head>").expect("head");
     assert!(head.contains("Content-Security-Policy"));
     for directive in [
         "default-src 'none'",
         "connect-src 'none'",
+        "img-src data: blob:;",
+        "media-src data: blob:;",
+        "font-src data:;",
         "frame-src about:",
         "form-action 'none'",
         "object-src 'none'",
@@ -72,7 +80,7 @@ fn parent_installs_policy_and_string_bridge_before_creating_the_opaque_frame() {
     }
     let (bridge, host) = body
         .split_once("window.ipc.postMessage(JSON.stringify(packet))")
-        .unwrap();
+        .expect("IPC bridge");
     assert!(bridge.contains("typeof packet === 'string'"));
     assert!(bridge.contains("window.webkit.messageHandlers.peel.postMessage(packet)"));
     assert!(host.contains("event.source !== frame.contentWindow"));
@@ -87,7 +95,7 @@ fn packet(event: WidgetEvent) -> String {
         nonce: "instance".into(),
         event,
     })
-    .unwrap()
+    .expect("serialize event")
 }
 
 #[test]

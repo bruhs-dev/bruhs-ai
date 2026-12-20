@@ -182,18 +182,34 @@ pub(super) fn worth_parsing(answer: &str) -> bool {
         })
 }
 
-pub(super) fn append_artifact(buffer: &mut TextBuffer, artifact: &ArtifactBlock, note: TextStyle) {
-    buffer.push_styled("Published artifact", note);
-    let title = artifact.title.trim();
-    if !title.is_empty() {
-        buffer.push_styled(" · ", note);
-        buffer.push_styled(title, note);
-    }
-    buffer.push_styled("\n", note);
-    buffer.push_styled(&artifact.id, note);
-}
-
 impl History {
+    pub(super) fn append_artifact(
+        &self,
+        buffer: &mut TextBuffer,
+        actions: &mut Vec<peel::TextAction<crate::Action>>,
+        index: usize,
+        artifact: &ArtifactBlock,
+        note: TextStyle,
+    ) {
+        buffer.push_styled("Published artifact", note);
+        let title = artifact.title.trim();
+        if !title.is_empty() {
+            buffer.push_styled(" · ", note);
+            buffer.push_styled(title, note);
+        }
+        if !self.widget_controls(
+            buffer,
+            actions,
+            (index, 0),
+            if title.is_empty() { "Artifact" } else { title },
+            crate::chat::WidgetSource::Artifact(artifact.id.clone()),
+            note,
+        ) {
+            buffer.push_styled("\n", note);
+            buffer.push_styled(&artifact.id, note);
+        }
+    }
+
     pub(super) fn append_answer(
         &self,
         buffer: &mut TextBuffer,
@@ -274,11 +290,23 @@ impl History {
                 }
                 ResponseBlock::Html(html) => {
                     buffer.push_styled(&html.title, note);
+                    if self.widget_controls(
+                        buffer,
+                        actions,
+                        (index, i),
+                        &html.title,
+                        crate::chat::WidgetSource::Html(html.html.clone()),
+                        note,
+                    ) {
+                        continue;
+                    }
                     buffer.push_styled(" · HTML source\n", note);
                     let text = html.html.strip_suffix('\n').unwrap_or(&html.html);
                     prose.append_code_block(buffer, Some("html"), text);
                 }
-                ResponseBlock::Artifact(artifact) => append_artifact(buffer, &artifact, note),
+                ResponseBlock::Artifact(artifact) => {
+                    self.append_artifact(buffer, actions, index, &artifact, note)
+                }
                 ResponseBlock::Error { source, message } => {
                     let (style, layout) =
                         super::render::error_row(note, Rgb::from_hex(prose.palette.surface[0]));

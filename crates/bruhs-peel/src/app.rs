@@ -2,6 +2,9 @@ use super::*;
 
 impl App for Sidebar {
     type Action = Action;
+    fn widget_message(&self, key: Key, id: u64, packet: String) -> Option<Action> {
+        (key == "reply").then_some(Action::Widget(snapshot::WidgetCommand::Packet(id, packet)))
+    }
     fn title_bar(&self) -> Option<peel::TitleBar> {
         Some(peel::TitleBar {
             buttons: (12, 15),
@@ -32,6 +35,7 @@ impl App for Sidebar {
         self.arm_warm_summary(cx);
         self.resume_cleanup(cx);
         self.resume_titles(cx);
+        self.reconcile_widgets(cx);
         self.reconcile_pictures(cx);
         if self.live.is_some() {
             cx.focus("draft");
@@ -905,6 +909,7 @@ impl App for Sidebar {
         self.reconcile_trust(cx);
         self.reconcile_secret();
         self.reconcile_unread(cx);
+        self.reconcile_widgets(cx);
         self.reconcile_pictures(cx);
         if in_boards && self.dock.page != dock::Page::Boards {
             self.dock.boards.leave(cx);

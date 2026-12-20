@@ -28,6 +28,15 @@ pub struct DocumentMedia {
     pub gap: u16,
 }
 
+/// How the host presents a document attachment.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MediaPresentation {
+    Preview,
+    Zoom(crate::DocumentImage),
+    /// A trusted shell mounted for one control and one unique session.
+    Widget(crate::Key, u64),
+}
+
 /// The caption and column of a preview in a particular document revision.
 #[derive(Clone)]
 pub struct MediaAnchor {
@@ -35,15 +44,34 @@ pub struct MediaAnchor {
     pub inset: u16,
     pub end_inset: u16,
     pub media: DocumentMedia,
-    /// Registered picture to magnify in place of a media player.
-    pub zoom: Option<crate::DocumentImage>,
+    pub presentation: MediaPresentation,
 }
 
 impl TextBuffer {
     /// Append a caption and reserve space for a media control below it.
     /// The caption stays in the document's copy, search and selection ranges.
     pub fn push_media(&mut self, caption: &str, style: TextStyle, media: DocumentMedia) {
-        self.push_preview(caption, style, media, None);
+        self.push_preview(caption, style, media, MediaPresentation::Preview);
+    }
+
+    /// Mount a trusted UTF-8 HTML shell in an ephemeral WebKit view.
+    /// Only the main frame can message the named control. Use a fresh session
+    /// on every open. The shell must set its own restrictive content policy
+    /// and confine all untrusted HTML to a sandboxed, opaque-origin iframe.
+    pub fn push_widget(
+        &mut self,
+        caption: &str,
+        style: TextStyle,
+        media: DocumentMedia,
+        control: crate::Key,
+        session: u64,
+    ) {
+        self.push_preview(
+            caption,
+            style,
+            media,
+            MediaPresentation::Widget(control, session),
+        );
     }
 
     /// Reserve a pannable image viewport on AppKit using the same registration
@@ -71,7 +99,7 @@ impl TextBuffer {
                 height,
                 gap,
             },
-            Some(image),
+            MediaPresentation::Zoom(image),
         );
     }
 
@@ -80,7 +108,7 @@ impl TextBuffer {
         caption: &str,
         style: TextStyle,
         media: DocumentMedia,
-        zoom: Option<crate::DocumentImage>,
+        presentation: MediaPresentation,
     ) {
         if caption.is_empty() {
             return;
@@ -102,7 +130,7 @@ impl TextBuffer {
             inset: column.inset,
             end_inset: column.end_inset,
             media,
-            zoom,
+            presentation,
         });
     }
 }

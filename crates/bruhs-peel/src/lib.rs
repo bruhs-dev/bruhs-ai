@@ -9,8 +9,8 @@ mod workspace_copy;
 pub use dock::library::KnowledgeStorage;
 #[cfg(feature = "test-support")]
 pub use snapshot::open_snapshot_with_runtimes;
-pub use snapshot::MediaHost;
 pub use snapshot::{open_snapshot, open_snapshot_with_voice};
+pub use snapshot::{MediaHost, WidgetHost};
 #[cfg(feature = "test-support")]
 pub use workspace_copy::open_planning_fixture;
 pub use workspace_copy::open_workspace_copy;
@@ -196,6 +196,7 @@ enum Action {
     ToggleActivity,
     Meta(snapshot::MetaEvent),
     Find(snapshot::FindEvent),
+    Widget(snapshot::WidgetCommand),
     Image(snapshot::ImageAction),
     Pictures(snapshot::Loaded),
     Context(chat::context_meter::Event),
@@ -479,6 +480,7 @@ impl Sidebar {
             }
             Action::Meta(event) => return self.meta_event(event, cx),
             Action::Find(event) => return self.find_event(event, cx),
+            Action::Widget(command) => return self.widget_command(command, cx),
             Action::Image(event) => return self.image_action(event, cx),
             Action::Pictures(loaded) => return self.pictures_loaded(loaded, cx),
             Action::Context(event) => return self.context_event(event, cx),

@@ -125,6 +125,8 @@ pub struct TitleBar {
     pub leading: u16,
 }
 
+pub(crate) const MAX_WIDGET_PACKET: usize = 512 * 1024;
+
 pub trait App: 'static {
     type Action: Clone + Send + 'static;
     /// Opt into integrated window controls. Read once at window creation.
@@ -138,6 +140,11 @@ pub trait App: 'static {
     /// Return its key and document ID only while absent. The editor retains
     /// selection and undo history, but receives no input on the other page.
     fn suspended_editor(&self) -> Option<(Key, u64)> {
+        None
+    }
+
+    /// A message from the trusted main frame of a currently mounted widget.
+    fn widget_message(&self, _key: Key, _session: u64, _message: String) -> Option<Self::Action> {
         None
     }
 
@@ -286,6 +293,7 @@ pub enum DocumentKey {
 pub enum Input {
     Divider(crate::DividerEvent),
     DocumentKey(DocumentKey),
+    Widget(u64, String),
     Edit(String),
     /// An edit to a secure input. Hosts send it instead of [`Input::Edit`].
     Secret(crate::SecretText),
