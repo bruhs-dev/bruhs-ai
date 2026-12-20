@@ -573,18 +573,19 @@ mod tests {
             (toggle.x, toggle.y, toggle.width, toggle.height),
             (1614., 6., 32., 32.)
         );
-        assert!(ui
-            .backgrounds()
-            .iter()
-            .any(|b| b.bounds == highlight && b.radius == 8));
+        let highlighted = |ui: &Session<crate::Sidebar>| {
+            ui.backgrounds().iter().any(|b| {
+                b.bounds == highlight
+                    && b.radius == 8
+                    && b.color != crate::appearance::theme().window
+            })
+        };
+        assert!(highlighted(&ui));
         assert!(ui.input("details-toggle", Input::Activate));
         assert_eq!(ui.node("details-toggle").unwrap().bounds, toggle);
-        assert!(!ui.backgrounds().iter().any(|b| b.bounds == highlight));
+        assert!(!highlighted(&ui));
         assert!(ui.input("details-toggle", Input::Activate));
-        assert!(ui
-            .backgrounds()
-            .iter()
-            .any(|b| b.bounds == highlight && b.radius == 8));
+        assert!(highlighted(&ui));
     }
 
     #[test]

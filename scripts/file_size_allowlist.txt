@@ -118,7 +118,7 @@
 1041 crates/bruhs-peel/src/dock/agenda/time_grid.rs
 1201 crates/bruhs-peel/src/dock/agenda/view.rs
 1805 crates/bruhs-peel/src/dock/inbox.rs
-2258 crates/bruhs-peel/src/dock/keyboard.rs
+2254 crates/bruhs-peel/src/dock/keyboard.rs
 1379 crates/bruhs-peel/src/workspace_copy.rs
 1008 crates/bruhs-server/src/main.rs
 1401 crates/bruhs-server/src/service.rs

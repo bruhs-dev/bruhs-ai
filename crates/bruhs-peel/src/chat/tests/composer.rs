@@ -604,3 +604,99 @@ fn footer_parity_hover_highlights_only_the_pointed_button_without_relayout() {
         assert_eq!(ui.backgrounds(), original);
     }
 }
+
+#[cfg(target_os = "macos")]
+fn header_window(rules: Vec<bruhs_models::logic::keybindings::Keybinding>) -> Session<Sidebar> {
+    let (mut model, _) = test_model(None);
+    model.terminal.launch = Some(Box::new(|_| panic!("unexpected shell")));
+    model.panel.service = Some(std::sync::Arc::new(crate::panel::tests::TestPanel));
+    model.keybindings = crate::dock::keyboard::Shortcuts::new(rules);
+    Session::new(model, 1280., 740.)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn header_toggles_match_desktop_hover_spacing_and_state() {
+    let mut ui = header_window(bruhs_models::logic::keybindings::default_keybindings());
+    let mut end = None;
+    for key in ["details-toggle", "terminal-toggle", "panel-toggle"] {
+        let bounds = ui.node(key).unwrap().bounds;
+        let original = ui.backgrounds().to_vec();
+        assert!(
+            ui.hover_at(Some((bounds.x + 14., bounds.y + 14.))),
+            "missing header hover for {key}"
+        );
+        let changed: Vec<_> = original
+            .iter()
+            .zip(ui.backgrounds())
+            .filter(|(a, b)| a.color != b.color)
+            .map(|(_, b)| b.bounds)
+            .collect();
+        assert_eq!(changed.len(), 1, "missing header highlight for {key}");
+        let fill = changed[0];
+        assert_eq!((fill.width, fill.height), (28., 28.));
+        assert_eq!((fill.x, fill.y), (bounds.x + 2., bounds.y + 2.));
+        if let Some(right) = end {
+            assert_eq!(fill.x - right, 4.);
+        }
+        end = Some(fill.x + fill.width);
+        assert!(ui.hover_at(None));
+        assert_eq!(ui.backgrounds(), original);
+        assert_eq!(ui.node(key).unwrap().control.expanded(), Some(false));
+    }
+    assert!(ui.shortcut(peel::Shortcut::character('b', false, true), Some("draft")));
+    assert_eq!(
+        ui.node("panel-toggle").unwrap().control.expanded(),
+        Some(true)
+    );
+    assert!(ui.node("panel-launcher").is_some());
+    assert!(ui.input("panel-toggle", Input::Activate));
+    assert_eq!(
+        ui.node("panel-toggle").unwrap().control.expanded(),
+        Some(false)
+    );
+    ui.resize(1800., 800.);
+    assert_eq!(
+        ui.node("details-toggle").unwrap().control.expanded(),
+        Some(true)
+    );
+    assert!(ui.input("details-toggle", Input::Activate));
+    assert_eq!(
+        ui.node("details-toggle").unwrap().control.expanded(),
+        Some(false)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn header_toggles_advertise_only_assigned_shortcuts() {
+    use bruhs_models::logic::keybindings::default_keybindings;
+    let mut rules = default_keybindings();
+    let ui = header_window(rules.clone());
+    assert_eq!(
+        ui.node("terminal-toggle").unwrap().control.name(),
+        "Toggle terminal (⌘J)",
+        "missing terminal shortcut hint"
+    );
+    assert_eq!(
+        ui.node("panel-toggle").unwrap().control.name(),
+        "Toggle right panel (⌘⌥B)"
+    );
+    rules.retain(|r| r.command != "terminal.toggle");
+    rules
+        .iter_mut()
+        .find(|r| r.command == "rightPanel.toggle")
+        .unwrap()
+        .key = "mod+u".into();
+    let mut ui = header_window(rules);
+    assert_eq!(
+        ui.node("terminal-toggle").unwrap().control.name(),
+        "Toggle terminal"
+    );
+    assert_eq!(
+        ui.node("panel-toggle").unwrap().control.name(),
+        "Toggle right panel (⌘U)"
+    );
+    assert!(ui.shortcut(peel::Shortcut::character('u', false, false), Some("draft")));
+    assert!(ui.node("panel-launcher").is_some());
+}

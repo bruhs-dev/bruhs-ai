@@ -137,17 +137,12 @@ fn menu_position(prefix: &str, command: Key) -> Option<usize> {
         .checked_sub(1)
 }
 
-fn key_text(raw: &str) -> Option<String> {
-    match caps(raw) {
-        Some((caps, _)) if cfg!(target_os = "macos") => Some(caps.concat()),
-        Some((caps, _)) => Some(caps.join("+")),
-        None if raw.is_empty() => None,
-        None => Some(raw.to_owned()),
-    }
-}
+mod labels;
+use labels::key_text;
 
 pub(crate) struct Shortcuts {
     pub(crate) map: Keymap,
+    pub(crate) header: labels::Header,
     rules: Arc<Vec<Keybinding>>,
     local: bool,
     catalog: OnceCell<Vec<Command>>,
@@ -163,6 +158,7 @@ struct Command {
 impl Shortcuts {
     pub(crate) fn new(rules: Vec<Keybinding>) -> Self {
         Self {
+            header: labels::Header::new(&rules),
             map: Keymap::desktop(rules.clone()),
             rules: Arc::new(rules),
             local: false,

@@ -714,7 +714,7 @@ impl App for Sidebar {
         let small = pane_width < 400.;
         let icon_group = cfg!(target_os = "macos") && !compact;
         let height = if compact { 44 } else { 32 };
-        let mut details = button(
+        let details = button(
             "details-toggle",
             if cfg!(target_os = "macos") || !narrow {
                 "Thread details"
@@ -726,43 +726,26 @@ impl App for Sidebar {
         .width(if narrow { 76 } else { 144 })
         .height(if tight { 32 } else { height })
         .icon(appearance::icon(icons::SQUARE_MENU, "").bytes);
-        if icon_group && self.layout.inline && self.details.is_some() {
-            let theme = appearance::theme();
-            let accent = Rgb::from_hex(appearance::prose().palette.accent[4]);
-            details = details
-                .background(appearance::overlay(theme.window, accent, 24))
-                .background_inset(2)
-                .corner_radius(8)
-                .control_style(ControlStyle {
-                    text: theme.body,
-                    ..Default::default()
-                });
-        }
+        let toggle = |view: View<Action>, open| {
+            let view = view.expanded(open);
+            if icon_group {
+                appearance::controls().header_toggle(view, open)
+            } else {
+                view
+            }
+        };
+        let details = toggle(details, self.details.is_some());
         let steps = [
             if self.terminal.available() {
-                let mut toggle = button(
+                let button = button(
                     "terminal-toggle",
-                    "Toggle terminal",
+                    self.keybindings.header.terminal.as_str(),
                     Action::Terminal(terminal::Event::Toggle),
                 )
                 .width(if narrow { 82 } else { 150 })
                 .height(height)
                 .icon(appearance::icon(icons::PANEL_BOTTOM, "").bytes);
-                if icon_group && self.terminal.open {
-                    toggle = toggle
-                        .background(appearance::overlay(
-                            appearance::theme().window,
-                            Rgb::from_hex(appearance::prose().palette.accent[4]),
-                            24,
-                        ))
-                        .background_inset(2)
-                        .corner_radius(8)
-                        .control_style(ControlStyle {
-                            text: appearance::theme().body,
-                            ..Default::default()
-                        });
-                }
-                toggle
+                toggle(button, self.terminal.open)
             } else {
                 button(
                     "previous",
@@ -785,29 +768,19 @@ impl App for Sidebar {
                 .icon(appearance::icon(icons::CHEVRON_LEFT, "").bytes)
             },
             if self.panel.available() {
-                let mut toggle = button(
+                let button = button(
                     "panel-toggle",
                     if narrow && !cfg!(target_os = "macos") {
                         "Panel"
                     } else {
-                        "Toggle right panel"
+                        self.keybindings.header.panel.as_str()
                     },
                     Action::Panel(panel::Event::Toggle(None)),
                 )
                 .width(if narrow { 60 } else { 120 })
                 .height(height)
                 .icon(appearance::icon(icons::PANEL_RIGHT, "").bytes);
-                if icon_group && self.panel.open {
-                    toggle = toggle
-                        .background(appearance::overlay(
-                            appearance::theme().window,
-                            Rgb::from_hex(appearance::prose().palette.accent[4]),
-                            24,
-                        ))
-                        .background_inset(2)
-                        .corner_radius(8);
-                }
-                toggle
+                toggle(button, self.panel.open)
             } else {
                 button(
                     "next",

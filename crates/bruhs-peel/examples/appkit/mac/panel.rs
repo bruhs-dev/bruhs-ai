@@ -1,5 +1,29 @@
 use super::*;
 
+fn shortcut(window: &NSWindow, key: &str, code: u16, flags: NSEventModifierFlags) {
+    let chars = NSString::from_str(key);
+    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown, objc2_foundation::NSPoint::new(0., 0.), flags,
+        0., window.windowNumber(), None, &chars, &chars, false, code,
+    ).expect("header shortcut");
+    assert!(window.performKeyEquivalent(&event), "unhandled {key}");
+}
+
+fn check_header(window: &NSWindow, key: &str, label: &str, expanded: bool) {
+    let button = control(window, key);
+    assert_eq!(
+        button.toolTip().expect("shortcut tooltip").to_string(),
+        label
+    );
+    assert_eq!(
+        NSAccessibility::accessibilityLabel(&*button)
+            .expect("header label")
+            .to_string(),
+        label
+    );
+    assert_eq!(button.isAccessibilityExpanded(), expanded, "{key}");
+}
+
 pub fn panel() -> std::io::Result<()> {
     let root = bruhs_os::temp::tempdir()?;
     let model = crate::chat::terminal(root.path())?;
@@ -15,7 +39,17 @@ pub fn panel() -> std::io::Result<()> {
                 );
             }
             editor.setSelectedRange(NSRange::new(5, 2));
+            let panel =
+                |open| check_header(&window, "panel-toggle", "Toggle right panel (⌘⌥B)", open);
+            panel(false);
+            let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Option;
+            shortcut(&window, "b", 11, modifiers);
+            panel(true);
+            shortcut(&window, "b", 11, modifiers);
+            panel(false);
+            assert!(window.firstResponder().as_deref() == Some(&*editor));
             press(&window, "panel-toggle");
+            panel(true);
             let heading = control(&window, "panel-launcher")
                 .downcast::<NSTextField>()
                 .expect("launcher heading");
@@ -205,7 +239,16 @@ pub fn terminal() -> std::io::Result<()> {
             }
             let selection = NSRange::new(5, 2);
             draft.setSelectedRange(selection);
+            let terminal =
+                |open| check_header(&window, "terminal-toggle", "Toggle terminal (⌘J)", open);
+            terminal(false);
+            shortcut(&window, "j", 38, Mod::Command);
+            terminal(true);
+            shortcut(&window, "j", 38, Mod::Command);
+            terminal(false);
+            assert!(window.firstResponder().as_deref() == Some(&*draft));
             press(&window, "terminal-toggle");
+            terminal(true);
             let screen = control(&window, "terminal")
                 .downcast::<NSTextView>()
                 .expect("terminal");

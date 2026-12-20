@@ -352,6 +352,39 @@ impl Controls {
         }
     }
 
+    /// Style an icon toggle in the window header. Keep the full hit target
+    /// while spacing the visible highlights four points apart.
+    pub fn header_toggle<A>(&self, button: View<A>, active: bool) -> View<A> {
+        let surface = self.theme.window;
+        let palette = self.prose.palette;
+        let ink = Rgb::from_hex(palette.text[0]);
+        let button = button
+            .background_inset(2)
+            .corner_radius(tokens::SEGMENT_RADIUS)
+            .control_style(ControlStyle {
+                text: TextStyle {
+                    foreground: Some(if active {
+                        ink
+                    } else {
+                        Rgb::from_hex(palette.text[3])
+                    }),
+                    ..self.theme.body
+                },
+                ..Default::default()
+            });
+        if active {
+            button.background(overlay(
+                surface,
+                Rgb::from_hex(palette.accent[4]),
+                if self.theme.dark { 24 } else { 18 },
+            ))
+        } else {
+            button
+                .background(surface)
+                .hover_background(overlay(surface, ink, 10))
+        }
+    }
+
     /// A sidebar action with a leading Bruhs icon and optional selection fill.
     pub fn sidebar_action<A>(
         &self,

@@ -23,20 +23,24 @@ struct Area {
     inner: (isize, isize, isize, isize),
 }
 
-fn area(window: &NSWindow) -> Area {
+fn pixel_bounds(window: &NSWindow, view: &objc2_app_kit::NSView) -> (isize, isize, isize, isize) {
     let content = window.contentView().expect("content view");
-    let editor = draft(window);
-    let scroll = editor.enclosingScrollView().expect("draft scroll view");
-    let frame = scroll.convertRect_toView(scroll.bounds(), Some(&content));
+    let frame = view.convertRect_toView(view.bounds(), Some(&content));
     let scale = window.backingScaleFactor();
     let px = |value: f64| isize::try_from((value * scale).round().to_i64_saturating()).unwrap_or(0);
     let top = content.bounds().size.height - frame.origin.y - frame.size.height;
-    let inner = (
+    (
         px(frame.origin.x),
         px(top),
         px(frame.origin.x + frame.size.width),
         px(top + frame.size.height),
-    );
+    )
+}
+
+fn area(window: &NSWindow) -> Area {
+    let editor = draft(window);
+    let scroll = editor.enclosingScrollView().expect("draft scroll view");
+    let inner = pixel_bounds(window, &scroll);
     Area {
         outer: (inner.0 - 40, inner.1 - 80, inner.2 + 40, inner.3 + 80),
         inner,
@@ -89,6 +93,28 @@ fn point_at(window: &NSWindow, key: &str) {
     unsafe {
         let _: () = objc2::msg_send![&content, mouseMoved: &*event];
     }
+}
+
+pub(super) fn check_header_hover(window: &NSWindow, key: &str) {
+    let button = super::mac::control(window, key);
+    let area = Area {
+        outer: pixel_bounds(window, &button),
+        inner: (0, 0, 0, 0),
+    };
+    point_at(window, "draft");
+    let before = pixels(window, area);
+    point_at(window, key);
+    let hovered = pixels(window, area);
+    assert!(
+        changed(&before, &hovered) > before.len() / 3,
+        "missing header hover on {key}"
+    );
+    point_at(window, "draft");
+    assert_eq!(
+        changed(&before, &pixels(window, area)),
+        0,
+        "stale {key} hover"
+    );
 }
 
 fn rest(directory: PathBuf) {

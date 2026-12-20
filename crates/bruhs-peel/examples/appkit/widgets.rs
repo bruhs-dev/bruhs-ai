@@ -158,6 +158,7 @@ fn resized(step: usize, original: (usize, f64), directory: PathBuf) {
     for key in ["details-toggle", "terminal-toggle", "panel-toggle"] {
         let button = control(&window, key);
         assert!(button.visibleRect().size.width > 0., "hidden {key}");
+        super::composer::check_header_hover(&window, key);
     }
     save_window(&window, &directory.join("inline-widget.png"));
     let name = objc2_app_kit::NSAccessibility::accessibilityLabel(&*widget).expect("widget label");
