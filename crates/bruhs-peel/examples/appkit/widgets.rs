@@ -1,0 +1,198 @@
+use super::mac::{control, draft, press_text, save_window, schedule_driver, test_window};
+use bruhs_models::logic::rich_response::{widget_state_key, WidgetState};
+use bruhs_peel::chat::{
+    desktop_with_files, DesktopServices, ExportWidget, FileStore, WidgetSource,
+};
+use objc2::rc::Retained;
+use objc2_app_kit::NSWindow;
+use objc2_foundation::{NSSize, NSString};
+use objc2_web_kit::WKWebView;
+use serde_json::json;
+use std::{path::PathBuf, sync::OnceLock};
+
+const HTML: &str = r#"<label>Count <input id="count" type="number"></label>
+<script>
+bruhs.ready.then(saved => {
+    try { window.top.location.href = 'about:blank#widget-probe'; } catch {}
+    const count = saved.count + 1;
+    document.getElementById('count').value = count;
+    bruhs.setState({count});
+});
+</script>
+"#;
+
+const CHECK_SHELL: &str = r#"{
+    const frames = document.querySelectorAll('iframe');
+    if (frames.length === 1 && frames[0].getAttribute('sandbox') === 'allow-scripts'
+        && frames[0].srcdoc && typeof window.bruhsHostInit === 'function'
+        && location.hash !== '#widget-probe') {
+        document.title = 'Counter sandbox verified';
+    }
+}"#;
+
+static SAVED: OnceLock<String> = OnceLock::new();
+
+struct Host;
+
+impl bruhs_peel::WidgetHost for Host {
+    fn load(&self, widget: &ExportWidget) -> Result<(String, WidgetState), String> {
+        let WidgetSource::Html(html) = &widget.source else {
+            panic!("expected the inline counter");
+        };
+        let state = WidgetState {
+            custom: json!({"count": 6}),
+            ..WidgetState::default()
+        };
+        Ok((html.clone(), state))
+    }
+
+    fn save(&self, key: &str, state: &WidgetState) -> Result<(), String> {
+        if state.custom == json!({"count": 7})
+            && state
+                .fields
+                .get("id:count")
+                .is_some_and(|field| field.value == "7")
+        {
+            SAVED.get_or_init(|| key.to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn after(step: usize, run: impl FnOnce(usize) + Send + 'static) {
+    use dispatch2::{DispatchQueue, DispatchTime};
+    let next = DispatchTime::try_from(std::time::Duration::from_millis(16)).expect("frame time");
+    DispatchQueue::main()
+        .after(next, move || run(step + 1))
+        .expect("schedule widget step");
+}
+
+fn mounted(window: &NSWindow) -> Option<Retained<WKWebView>> {
+    assert_eq!(
+        draft(window).string().length(),
+        0,
+        "widget changed the draft"
+    );
+    let mut views = control(window, "reply")
+        .subviews()
+        .to_vec()
+        .into_iter()
+        .filter_map(|view| view.downcast::<WKWebView>().ok());
+    let first = views.next();
+    assert!(views.next().is_none(), "multiple widget views");
+    first
+}
+
+fn open(step: usize, directory: PathBuf) {
+    let window = test_window();
+    assert!(mounted(&window).is_none(), "widget opened without a press");
+    if step < 20 {
+        return after(step, move |step| open(step, directory));
+    }
+    assert!(SAVED.get().is_none());
+    press_text(&window, "reply", "Open widget · Counter");
+    after(0, move |step| ready(step, directory));
+}
+
+fn ready(step: usize, directory: PathBuf) {
+    let window = test_window();
+    let Some(widget) = mounted(&window) else {
+        assert!(step < 420, "Counter never mounted");
+        return after(step, move |step| ready(step, directory));
+    };
+    let Some(key) = SAVED.get() else {
+        assert!(step < 420, "Counter never saved the incremented value");
+        return after(step, move |step| ready(step, directory));
+    };
+    assert_eq!(key, &widget_state_key("widgets/42/1/0", HTML));
+    // SAFETY: The test reads the widget on the main thread that owns it.
+    let (loading, title) = unsafe { (widget.isLoading(), widget.title()) };
+    if loading || title.is_none_or(|title| title.to_string() != "Counter sandbox verified") {
+        assert!(
+            step < 420,
+            "expected one sandboxed srcdoc in the trusted shell"
+        );
+        if !loading && step.is_multiple_of(5) {
+            let script = NSString::from_str(CHECK_SHELL);
+            // SAFETY: The synthetic shell is inspected on the main thread without a completion.
+            unsafe { widget.evaluateJavaScript_completionHandler(&script, None) };
+        }
+        return after(step, move |step| ready(step, directory));
+    }
+    let original = (
+        Retained::as_ptr(&widget) as usize,
+        widget.frame().size.width,
+    );
+    window.setContentSize(NSSize::new(920., 720.));
+    after(0, move |step| resized(step, original, directory));
+}
+
+fn resized(step: usize, original: (usize, f64), directory: PathBuf) {
+    let window = test_window();
+    let widget = mounted(&window).expect("widget stayed mounted through resize");
+    assert_eq!(Retained::as_ptr(&widget) as usize, original.0);
+    if step < 10 || widget.frame().size.width >= original.1 {
+        assert!(step < 120, "widget did not shrink");
+        return after(step, move |step| resized(step, original, directory));
+    }
+    assert!(widget.frame().size.width > 100.);
+    // SAFETY: The widget belongs to this test window on the main thread.
+    let title = unsafe { widget.title() }.expect("widget shell title after resize");
+    assert_eq!(title.to_string(), "Counter sandbox verified");
+    widget.scrollRectToVisible(widget.bounds());
+    assert!(widget.visibleRect().size.height > 0.);
+    save_window(&window, &directory.join("inline-widget.png"));
+    press_text(&window, "reply", "Close widget · Counter");
+    after(0, closed);
+}
+
+fn closed(step: usize) {
+    if mounted(&test_window()).is_some() {
+        assert!(step < 90, "widget stayed mounted after close");
+        return after(step, closed);
+    }
+    println!("AppKit sandboxed Counter saved its state, resized and closed");
+    std::process::exit(0);
+}
+
+/// Exercise a synthetic inline chat widget and capture its resized window.
+pub fn run(directory: PathBuf) -> std::io::Result<()> {
+    std::fs::create_dir_all(&directory)?;
+    let root = bruhs_os::temp::tempdir()?;
+    let project = root.path().join("Orchard");
+    std::fs::create_dir(&project)?;
+    let project = std::fs::canonicalize(&project)?;
+    let data = root.path().join("data");
+    std::fs::create_dir(&data)?;
+    let store = root.path().join("desktop-state.json");
+    let state = json!({
+        "active_thread_id": "widgets",
+        "threads": [{
+            "id": "widgets", "title": "Counter", "project_name": "Orchard",
+            "project_path": project, "model_id": "claude-sonnet-4-6",
+            "updated_at_ms": bruhs_models::EpochMs::now().as_millis(),
+            "messages": [
+                {"role": "user", "content": "Show a counter."},
+                {"role": "assistant", "started_at_ms": 42, "content": format!("```bruhs-html Counter\n{HTML}```")}
+            ]
+        }]
+    });
+    std::fs::write(&store, serde_json::to_vec(&state)?)?;
+    let files = FileStore::new(|_, _| Err("no uploads"), |_| false);
+    let services = DesktopServices::from(files)
+        .with_live_store(store)
+        .with_widgets(Host);
+    let model = desktop_with_files(
+        Some(&data),
+        Some(&project),
+        "claude-sonnet-4-6".into(),
+        |_| panic!("unexpected catalog request"),
+        None,
+        services,
+        |_| panic!("unexpected submission"),
+    )?;
+    schedule_driver(true, move || open(0, directory));
+    let status = peel::run("Peel checks", 1280, 900, model);
+    drop(root);
+    status
+}
